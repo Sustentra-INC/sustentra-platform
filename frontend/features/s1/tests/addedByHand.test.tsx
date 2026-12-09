@@ -165,8 +165,48 @@ describe("Add a value", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Add a value" }));
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "80" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "r" } });
     fireEvent.click(screen.getByRole("button", { name: "Add value" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This replaces a value, so it needs a reason.");
+  });
+});
+
+describe("the reason for a value that replaces one", () => {
+  const render1 = (onPersistAdd: NonNullable<React.ComponentProps<typeof ExtractionReview>["onPersistAdd"]>, missing = false) => {
+    const values = manufacturerValues.map((v) => ({ ...v, methodologyFieldId: "activity_quantity", missing, value: missing ? "" : v.value, recordIndex: null }));
+    render(<ExtractionReview engagement={engagementConfig} values={values} onValuesChange={vi.fn()} initialDocumentId={values[0].documentId} onSaveAsk={vi.fn()} onBack={vi.fn()} onPersistAdd={onPersistAdd} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add a value" }));
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "80" } });
+  };
+
+  it("is required when the field already has a value, and is sent as note", async () => {
+    const onPersistAdd = vi.fn().mockResolvedValue(undefined);
+    render1(onPersistAdd);
+    expect(screen.getByRole("button", { name: "Add value" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "  The bill says so  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Add value" }));
+    await waitFor(() => expect(onPersistAdd).toHaveBeenCalledTimes(1));
+    expect(onPersistAdd.mock.calls[0][1].note).toBe("The bill says so");
+  });
+
+  it("is optional for a value the reading missed, and no empty note is sent", async () => {
+    const onPersistAdd = vi.fn().mockResolvedValue(undefined);
+    render1(onPersistAdd, true);
+    fireEvent.click(screen.getByRole("button", { name: "Add value" }));
+    await waitFor(() => expect(onPersistAdd).toHaveBeenCalledTimes(1));
+    expect(onPersistAdd.mock.calls[0][1]).not.toHaveProperty("note");
+  });
+
+  it("shows the server's refusal of the reason under the form", async () => {
+    const onPersistAdd = vi.fn().mockRejectedValue(new Error("The reason can't hold control characters. Retype it."));
+    render1(onPersistAdd);
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "ok" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add value" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("control characters");
+  });
+
+  it("names note_invalid", () => {
+    expect(addedValueMessage(new ApiError(422, "note_invalid", { detail: "note_invalid" }, null))).toContain("reason");
   });
 });
 

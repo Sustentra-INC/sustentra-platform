@@ -92,3 +92,10 @@ export function saveWorkpaperItem(
     { method: "PUT", body: { payload: kind === "document" ? rest : stripped } }
   );
 }
+
+/** The notes on screen with what the server stored: a note with a string id takes the stored one of that id; a note with
+ *  no id is never matched to, or replaced by, another. */
+export function mergeStoredNotes<T extends { id?: unknown }>(held: T[], stored: T[]): T[] {
+  const byId = new Map(stored.filter((n) => typeof n.id === "string").map((n) => [n.id as string, n]));
+  return held.map((n) => (typeof n.id === "string" ? (byId.get(n.id) ?? n) : n));
+}

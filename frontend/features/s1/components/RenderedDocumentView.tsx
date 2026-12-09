@@ -62,7 +62,7 @@ function colours(): Record<ValueReviewState | "ink" | "selected" | "line", strin
     accepted: read("--hl-accepted", "transparent"),
     corrected: read("--hl-corrected", "transparent"),
     requested: read("--hl-requested", "transparent"),
-    rejected: read("--hl-requested", "transparent"),
+    rejected: read("--state-blocking-bg", "transparent"),
     ink: read("--ink", "inherit"),
     line: read("--line-strong", "currentColor"),
     selected: read("--brand-ink", "currentColor"),

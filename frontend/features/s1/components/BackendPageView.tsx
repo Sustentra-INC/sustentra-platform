@@ -46,7 +46,7 @@ export function BackendPageView({
   /** Saves the value with its box; answers when the server has it. */
   onAddValue?: (entry: AddedEntry) => Promise<void> | void;
   /** The fields of the document's type the figure can be saved as. */
-  fields?: { fieldName: string; label: string }[];
+  fields?: { fieldName: string; label: string; hasValue?: boolean }[];
 }) {
   const [pages, setPages] = useState<number | null>(null);
   const [page, setPage] = useState(span?.page ?? openPage ?? 1);
@@ -279,7 +279,7 @@ function PageAddForm({
   onAdd,
   onCancel,
 }: {
-  fields: { fieldName: string; label: string }[];
+  fields: { fieldName: string; label: string; hasValue?: boolean }[];
   onAdd: (entry: AddedEntry) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -287,14 +287,16 @@ function PageAddForm({
   const [value, setValue] = useState("");
   const [unit, setUnit] = useState("");
   const [newRecord, setNewRecord] = useState(false);
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const replaces = !newRecord && Boolean(fields.find((f) => f.fieldName === fieldName)?.hasValue);
   return (
     <form
       className="s1-pv__addform"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!fieldName || !value.trim() || busy) return;
+        if (!fieldName || !value.trim() || (replaces && !note.trim()) || busy) return;
         setBusy(true);
         setProblem(null);
         onAdd({
@@ -304,6 +306,7 @@ function PageAddForm({
           page: 1,
           fieldName,
           newRecord,
+          ...(note.trim() ? { note: note.trim() } : {}),
         })
           .catch((error: unknown) => setProblem(error instanceof Error ? error.message : "The value wasn't saved."))
           .finally(() => setBusy(false));
@@ -333,7 +336,11 @@ function PageAddForm({
         <span>Unit</span>
         <input className="s1-input" value={unit} onChange={(e) => setUnit(e.target.value)} />
       </label>
-      <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!value.trim() || busy}>
+      <label>
+        <span>Reason{replaces ? "" : " (optional)"}</span>
+        <input className="s1-input" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!value.trim() || (replaces && !note.trim()) || busy}>
         Add value
       </button>
       <button className="s1-linklike" type="button" onClick={onCancel}>

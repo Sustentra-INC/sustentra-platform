@@ -2133,6 +2133,9 @@ function SendPanel({
   // Only a contact the server knows (it has an id) can be written to.
   const contacts = (engagement.clientContacts ?? []).filter((c) => c.id);
   const [chosen, setChosen] = useState<string[]>(() => (contacts[0]?.id ? [contacts[0].id] : []));
+  // Mailed by hand: recording that must not email the client a second time.
+  const [mailed, setMailed] = useState(false);
+  const recordOnly = contacts.length > 0 && (chosen.length === 0 || mailed);
   const recipient = contacts.length
     ? contacts.filter((c) => chosen.includes(c.id!)).map((c) => c.email).join(",")
     : (engagement.clientContact?.email ?? "");
@@ -2197,6 +2200,7 @@ function SendPanel({
           </button>
           <a
             className="s1-button"
+            onClick={() => setMailed(true)}
             href={`mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`}
           >
             Open in mail
@@ -2204,16 +2208,16 @@ function SendPanel({
           <button
             className="s1-button s1-button--pri"
             type="button"
-            disabled={pending || (contacts.length > 0 && chosen.length === 0)}
+            disabled={pending}
             onClick={() =>
               onMarkSent(
                 orderedIds,
                 lineNumbers,
-                contacts.length ? { subject, body, recipients: chosen.map((contactId) => ({ contactId })) } : undefined
+                contacts.length && !recordOnly ? { subject, body, recipients: chosen.map((contactId) => ({ contactId })) } : undefined
               )
             }
           >
-            Send
+            {recordOnly ? "Record as sent" : "Send"}
           </button>
         </div>
       </aside>

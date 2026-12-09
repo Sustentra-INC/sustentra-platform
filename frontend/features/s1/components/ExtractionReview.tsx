@@ -135,6 +135,8 @@ export interface AddedEntry {
   newRecord?: boolean;
   /** Live: where on the file, or null for a typed value. */
   place?: AddedValueLocation | null;
+  /** Live: the reason, sent as `note`; required when the value replaces one the field already has. */
+  note?: string;
 }
 
 /** Company-prepared summary documents (Block 1): their facts are read in Methodology review, not value-extracted. */
@@ -812,7 +814,7 @@ export function ExtractionReview({
             : {}),
           onPickAmong: selectAmong,
           onAddValue: !selected.withdrawn ? (entry) => addValue(selected, entry) : undefined,
-          fields: addableFields(items, selected.documentId),
+          fields: addableFields(items, selected.documentId, selected.recordIndex ?? null),
           highlighting,
           onHighlightingChange: (on) => setHighlightDoc(on ? selected.documentId : null),
         })
@@ -1010,7 +1012,7 @@ export function ExtractionReview({
 
           {adding && (selected ?? nodeValues[0]) ? (
             <AddValueForm
-              fields={onPersistAdd ? addableFields(items, (selected ?? nodeValues[0]).documentId) : undefined}
+              fields={onPersistAdd ? addableFields(items, (selected ?? nodeValues[0]).documentId, (selected ?? nodeValues[0]).recordIndex ?? null) : undefined}
               base={(selected ?? nodeValues[0]) as ReviewValue}
               suggestions={[...new Set(items.filter((x) => x.documentType === (selected ?? nodeValues[0])?.documentType).map((x) => x.whatItIs))]}
               onCancel={() => setAdding(false)}
@@ -1226,7 +1228,7 @@ function AddValueForm({
   base: ReviewValue;
   suggestions: string[];
   /** Live: the fields of the document's type to choose from, in place of a free name and a page. */
-  fields?: { fieldName: string; label: string }[];
+  fields?: { fieldName: string; label: string; hasValue?: boolean }[];
   onCancel: () => void;
   onAdd: (entry: AddedEntry) => Promise<void> | void;
 }) {
@@ -1234,18 +1236,21 @@ function AddValueForm({
   const [fieldName, setFieldName] = useState(fields?.[0]?.fieldName ?? "");
   const [newRecord, setNewRecord] = useState(false);
   const [value, setValue] = useState("");
+  const [note, setNote] = useState("");
   const [unit, setUnit] = useState(base.unit);
   const [page, setPage] = useState(base.page);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // A highlight that replaces a value the field already has needs a reason (the server refuses without one).
+  const replaces = Boolean(fields && !newRecord && fields.find((f) => f.fieldName === fieldName)?.hasValue);
   const ready = fields
-    ? fieldName && value.trim()
+    ? fieldName && value.trim() && (!replaces || note.trim())
     : whatItIs.trim() && value.trim() && page >= 1 && page <= base.pageCount;
   const submit = () => {
     if (!ready || busy) return;
     const label = fields ? fields.find((f) => f.fieldName === fieldName)?.label ?? fieldName : whatItIs.trim();
     const entry: AddedEntry = fields
-      ? { whatItIs: label, value: value.trim(), unit: unit.trim(), page, fieldName, newRecord, place: null }
+      ? { whatItIs: label, value: value.trim(), unit: unit.trim(), page, fieldName, newRecord, place: null, ...(note.trim() ? { note: note.trim() } : {}) }
       : { whatItIs: label, value: value.trim(), unit: unit.trim(), page };
     setProblem(null);
     // The demo answers at once; live, the form waits for the server and says why when it refuses.
@@ -1308,6 +1313,12 @@ function AddValueForm({
         <span>Unit</span>
         <input className="s1-input" value={unit} onChange={(e) => setUnit(e.target.value)} />
       </label>
+      {fields ? (
+        <label>
+          <span>Reason{replaces ? "" : " (optional)"}</span>
+          <input className="s1-input" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
+        </label>
+      ) : null}
       {fields ? null : (
         <label>
           <span>Page</span>
@@ -1336,10 +1347,13 @@ function AddValueForm({
 }
 
 /** The fields of a document's type a value can be added as: those the document's values already name, once each. */
-export function addableFields(items: ReviewValue[], documentId: string): { fieldName: string; label: string }[] {
+export function addableFields(items: ReviewValue[], documentId: string, recordIndex: number | null = null): { fieldName: string; label: string; hasValue: boolean }[] {
   const seen = new Map<string, string>();
   for (const v of items) if (v.documentId === documentId && v.methodologyFieldId && !seen.has(v.methodologyFieldId)) seen.set(v.methodologyFieldId, v.whatItIs);
-  return [...seen].map(([fieldName, label]) => ({ fieldName, label }));
+  // `hasValue`: the selected record already holds a value for it (not a "not found" card), so adding one replaces it.
+  const has = (field: string) =>
+    items.some((v) => v.documentId === documentId && v.methodologyFieldId === field && (v.recordIndex ?? null) === recordIndex && !v.missing && v.value !== "" && v.value !== "not found");
+  return [...seen].map(([fieldName, label]) => ({ fieldName, label, hasValue: has(fieldName) }));
 }
 
 /* ============================ the document's key ============================ */

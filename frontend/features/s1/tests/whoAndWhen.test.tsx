@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
-import { saveWorkpaperItem, withoutServerStamps } from "../api/workpaper";
+import { mergeStoredNotes, saveWorkpaperItem, withoutServerStamps } from "../api/workpaper";
 import { useVerificationStore } from "../verification/verificationStore";
 
 const fetchMock = vi.fn();
@@ -85,5 +85,16 @@ describe("who and when are the server's (R-1)", () => {
     const { result } = renderHook(() => useVerificationStore({}, [], "M. Osei", true));
     act(() => result.current.recordExamination("line:a"));
     expect(result.current.examinations["line:a"].examinedBy).toBe("M. Osei");
+  });
+
+  it("keeps two notes with no id apart, saved twice", () => {
+    const one = { author: "A", at: "t1", text: "first" };
+    const two = { author: "A", at: "t2", text: "second" };
+    const withId = { id: "n-1", author: "A", at: "t3", text: "new" };
+    let held = [one, two, { id: "n-1", text: "new" }] as { id?: string; author?: string; at?: string; text: string }[];
+    for (let i = 0; i < 2; i += 1) held = mergeStoredNotes(held, [one, two, withId]);
+    expect(held).toEqual([one, two, withId]);
+    // What is sent for them: each whole, so the server finds its own.
+    expect((withoutServerStamps("document", { documentId: "D", notes: [one, two] }) as { notes: unknown[] }).notes).toEqual([one, two]);
   });
 });

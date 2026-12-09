@@ -49,6 +49,7 @@ const REFUSED: Record<string, string> = {
   value_required: "Enter a value.",
   value_invalid: "That value isn't valid for this field.",
   reason_required: "This replaces a value, so it needs a reason.",
+  note_invalid: "The reason can't hold control characters. Retype it.",
   location_invalid: "That place isn't on the document.",
   page_not_found: "The document has no such page.",
   record_not_found: "That record isn't on the document.",

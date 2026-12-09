@@ -123,9 +123,21 @@ describe("the send window", () => {
     expect(screen.getByText("Recorded as request 1")).toBeInTheDocument();
   });
 
-  it("cannot send with nobody chosen", () => {
-    const { panel } = open();
+  it("records as sent, with no email, when nobody is ticked", async () => {
+    const { panel, onSend } = open();
     fireEvent.click(within(panel).getByRole("checkbox", { name: /Dana Whitfield/ }));
-    expect(within(panel).getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]).toHaveLength(2); // no message, so no recipients
+  });
+
+  it("records without emailing after Open in mail, even with a contact ticked", async () => {
+    const { panel, onSend } = open();
+    const mail = within(panel).getByRole("link", { name: "Open in mail" });
+    mail.addEventListener("click", (e) => e.preventDefault());
+    fireEvent.click(mail);
+    fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]).toHaveLength(2);
   });
 });

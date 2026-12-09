@@ -119,6 +119,7 @@ import type {
   ReviewValue,
 } from "../types";
 import type { Citation, DraftRequest } from "../api/assistantAsk";
+import { mergeStoredNotes } from "../api/workpaper";
 import { addedValueMessage, deleteAddedValue, postAddedValue } from "../api/addedValues";
 import { setAuditActor, type SessionAuditEntry } from "../utils/auditIntent";
 import { useOpenEngagement } from "../utils/useOpenEngagement";
@@ -527,8 +528,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         setDocumentDecisions((cur) => {
           const held = cur[id];
           if (!held?.notes) return cur;
-          const byId = new Map(notes.map((n) => [n.id, n]));
-          return { ...cur, [id]: { ...held, notes: held.notes.map((n) => byId.get(n.id) ?? n) } };
+          return { ...cur, [id]: { ...held, notes: mergeStoredNotes(held.notes, notes) } };
         });
       }
     },
@@ -2551,6 +2551,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                         value: entry.value,
                         ...(entry.unit ? { unit: entry.unit } : {}),
                         location: entry.place ?? null,
+                        ...(entry.note?.trim() ? { note: entry.note.trim() } : {}),
                       });
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
