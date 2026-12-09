@@ -38,6 +38,7 @@ from backend.app.services.pipeline_orchestration_service import PipelineOrchestr
 from backend.tools.accuracy.ai_replay import HARNESS_ORG_ID, ReplayClaude
 from backend.tools.accuracy.keys import KeyCell, read_key
 from backend.tools.accuracy.mapping import FAMILIES
+from backend.tools.accuracy.ocr import ocr_gap
 from backend.tools.accuracy.model import MATCH, MISSED, WRONG, ExtractedDoc, Outcome
 from backend.tools.accuracy.normalize import norm_name, numbers_equal, parse_date, parse_number
 from decimal import Decimal
@@ -163,7 +164,7 @@ def _not_read(outcome: Any) -> str | None:
 
 
 def read_document(rules: PipelineOrchestrationService, ai: AiExtraction, ledger: CountingLedger, timer: TimedClient,
-                  clock: HarnessClock, path: Path) -> dict[str, Any]:
+                  clock: HarnessClock, path: Path, ocr: bool = False) -> dict[str, Any]:
     """The extractor's reading and the AI's independent one of one document, with what the AI read cost."""
 
     ledger.begin()
@@ -173,7 +174,7 @@ def read_document(rules: PipelineOrchestrationService, ai: AiExtraction, ledger:
                             "not_read": None, "dropped": {}, "conflicts": 0, "table_overlap_parts": 0,
                             "parts_planned": 0, "ai_values": Counter(), "unpriced": 0, "multi": False}
     try:
-        with _env(TEXTRACT_ENABLED="false"):
+        with _env(TEXTRACT_ENABLED="true" if ocr else "false"):
             out = rules.process_local_document(
                 str(path), engagement_id=str(uuid.uuid5(uuid.NAMESPACE_URL, "accuracy-harness")), persist_run=False,
                 org_id=None)
@@ -182,6 +183,8 @@ def read_document(rules: PipelineOrchestrationService, ai: AiExtraction, ledger:
         return {**base, "extractor": crashed, "ai": crashed}
     extractor = _doc_from(out, path.name)
     base["extractor"] = extractor
+    gap = ocr_gap(out.get("parser_output")) if ocr else None  # a scan page OCR could not read: Read in part
+    base["not_read"] = gap
     result = out.get("extraction_result") or {}
     base["multi"] = len({i.get("record_index") for i in result.get("items") or []
                          if i.get("record_index") is not None}) > 1
@@ -211,7 +214,7 @@ def read_document(rules: PipelineOrchestrationService, ai: AiExtraction, ledger:
     base.update(
         ai=ai_doc, calls=ledger.calls, parts=outcome.windows_read, kind="records" if len(records) > 1 else "parts",
         input_tokens=ledger.input_tokens, output_tokens=ledger.output_tokens, cost_microusd=ledger.cost_microusd,
-        wall_s=round(timer.seconds - seconds_before, 3), not_read=_not_read(outcome), dropped=dict(outcome.dropped),
+        wall_s=round(timer.seconds - seconds_before, 3), not_read="; ".join(x for x in (_not_read(outcome), gap) if x) or None, dropped=dict(outcome.dropped),
         conflicts=sum(1 for i in filled if AI_CONFLICT in (i.get("validation_flags") or ())),
         parts_planned=planned, table_overlap_parts=overlap,
         ai_values=Counter(str(i.get("field_name")) for i in filled

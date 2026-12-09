@@ -57,6 +57,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from backend.app.adapters.llm.base import LlmClient, ModelT, StructuredReply  # noqa: E402
 from backend.app.core.config import AiProvider, Settings, get_settings  # noqa: E402
+from backend.tools.accuracy.ocr import DEFAULT_CACHE, DEFAULT_MAX_OCR_USD, OcrSetup  # noqa: E402
 from backend.tools.accuracy.model import MATCH, MISSED, NOT_TARGETED, WRONG, ExtractedDoc, Outcome  # noqa: E402
 
 SCORED = (MATCH, WRONG, MISSED)
@@ -450,29 +451,31 @@ def run_set(name: str, docs_dir: Path, key_path: Path, read: Callable[[Path], di
                   keyed_not_found, stopped)
 
 
-def rules_reader() -> Callable[[Path], dict[str, Any]]:
+def rules_reader(ocr: OcrSetup | None = None) -> Callable[[Path], dict[str, Any]]:
     from backend.tools.accuracy.runner import _env, build_service, extract_document
 
-    service, _ = build_service(None)
+    service, _ = build_service(None, ocr.parser_service if ocr else None)
 
     def read(path: Path) -> dict[str, Any]:
-        with _env(TEXTRACT_ENABLED="false"):
-            doc = extract_document(service, None, path)
+        with _env(TEXTRACT_ENABLED="true" if ocr else "false"):
+            doc = extract_document(service, None, path, ocr=ocr is not None)
+        gap = doc.ocr_gap
         return {"filename": path.name, "extractor": doc, "ai": None, "calls": 0, "parts": 0, "input_tokens": 0,
-                "output_tokens": 0, "cost_microusd": 0, "unpriced": 0, "not_read": None, "dropped": {}, "multi": False}
+                "output_tokens": 0, "cost_microusd": 0, "unpriced": 0, "not_read": gap, "dropped": {}, "multi": False}
 
     return read
 
 
-def ai_reader(client: LlmClient, settings: Settings) -> Callable[[Path], dict[str, Any]]:
+def ai_reader(client: LlmClient, settings: Settings,
+              ocr: OcrSetup | None = None) -> Callable[[Path], dict[str, Any]]:
     from backend.tools.accuracy import independent
     from backend.tools.accuracy.runner import build_service
 
-    rules, _ = build_service(None)
+    rules, _ = build_service(None, ocr.parser_service if ocr else None)
     ai, ledger, timer, clock = independent.build_ai(client, base=settings)
 
     def read(path: Path) -> dict[str, Any]:
-        return independent.read_document(rules, ai, ledger, timer, clock, path)
+        return independent.read_document(rules, ai, ledger, timer, clock, path, ocr=ocr is not None)
 
     return read
 
@@ -610,8 +613,11 @@ def render_summary(runs: list[SetRun], mode: str, meta: dict[str, str]) -> str:
                   "rules and AI precision and recall), so both readers cover the same documents.**", ""]
     lines += [
              f"Mode: **{mode}**. " + " ".join(f"{k}: {v}." for k, v in meta.items()), "",
-             "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
-             "reader sees its text (those cells count as misses for both).", ""]
+             ("Textract (OCR) is on for this run: scans and photos are read as in the app, and both readers see the same "
+              "OCR text; a page OCR could not read leaves its document under Read in part."
+              if "OCR" in meta else
+              "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
+              "reader sees its text (those cells count as misses for both)."), ""]
     if with_ai:
         lines += ["AI values are given the extractor's document type and records (record splitting and row selection "
                   "come from the extractor). Same key, scorer and tolerances for both readers. Document recognition and "
@@ -712,6 +718,14 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="--provider bedrock: input price per million tokens, for a model with no table price")
     parser.add_argument("--price-output", metavar="USD_PER_M", default=None,
                         help="--provider bedrock: output price per million tokens, for a model with no table price")
+    parser.add_argument("--ocr", action="store_true",
+                        help="read scans and photos through Textract as the app does (default off: they halt ocr_required). "
+                             "AWS credential chain; --region sets the Textract region too")
+    parser.add_argument("--max-ocr-usd", type=float, default=DEFAULT_MAX_OCR_USD, metavar="USD",
+                        help=f"Textract budget; a page that could pass it is not read (default {DEFAULT_MAX_OCR_USD:g})")
+    parser.add_argument("--ocr-cache", type=Path, default=DEFAULT_CACHE, metavar="DIR",
+                        help="OCR output per file hash, reused on a rerun (private; never inside the repo; default "
+                             "~/.cache/sustentra-ai-t1-ocr)")
     replies = parser.add_mutually_exclusive_group()
     replies.add_argument("--save-replies", type=Path, metavar="DIR",
                          help="also save the AI's replies to DIR (they quote document text: keep DIR private)")
@@ -742,6 +756,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_usd <= 0:
         print("--max-usd must be above 0", file=sys.stderr)
         return 2
+    if not (math.isfinite(args.max_ocr_usd) and args.max_ocr_usd > 0):
+        print("--max-ocr-usd must be a number above 0", file=sys.stderr)
+        return 2
+    if args.region is not None and args.provider == "anthropic" and not args.ocr:
+        print("note: --region applies to --provider bedrock or --ocr only; ignored", file=sys.stderr)
+    ocr: OcrSetup | None = None
+    if args.ocr:
+        cache_dir = args.ocr_cache.expanduser()
+        refuse_inside_repo(cache_dir, "the OCR cache folder")
+        region = (args.region or os.environ.get("TEXTRACT_REGION") or os.environ.get("AWS_REGION")
+                  or os.environ.get("AWS_DEFAULT_REGION") or "").strip() or None
+        ocr = OcrSetup(cache_dir, args.max_ocr_usd, region)
     logging.basicConfig(level=logging.WARNING)
     for handler in logging.getLogger().handlers:
         handler.addFilter(UserWording())
@@ -752,10 +778,10 @@ def main(argv: list[str] | None = None) -> int:
     real_client: LlmClient | None = None
     if args.dry_run:
         mode = "dry-run"
-        read = rules_reader()
+        read = rules_reader(ocr) if ocr else rules_reader()
     else:
         try:
-            ai_args: dict[str, Any] = {"provider": args.provider, "model": args.model, "region": args.region,
+            ai_args: dict[str, Any] = {"provider": args.provider, "model": args.model, "region": args.region if args.provider == "bedrock" else None,
                                        "price_input": args.price_input, "price_output": args.price_output,
                                        "replay": args.replay is not None}
             settings, worst = ai_settings(args.max_usd, **ai_args)
@@ -801,14 +827,14 @@ def main(argv: list[str] | None = None) -> int:
             meta["effort"] = settings.ai_effort
         meta.update({"part tokens": str(settings.ai_part_tokens), "budget": f"${args.max_usd:.2f}",
                      "worst case per call": f"${worst:.4f}"})
-        read = ai_reader(client, settings)
+        read = ai_reader(client, settings, ocr=ocr) if ocr else ai_reader(client, settings)
 
     rules_read: Callable[[Path], dict[str, Any]] | None = None
 
     def unread(path: Path) -> dict[str, Any]:
         nonlocal rules_read
         if rules_read is None:
-            rules_read = rules_reader()
+            rules_read = rules_reader(ocr) if ocr else rules_reader()
         return unread_document(path, rules_read)
 
     runs: list[SetRun] = []
@@ -821,6 +847,8 @@ def main(argv: list[str] | None = None) -> int:
     if rejected:
         not_read = sum(1 for r in runs for d in r.docs if d.get("not_read") == NOT_READ_REJECTED)
         meta["stopped"] = f"the key was rejected (401); {not_read} documents were not read"
+    if ocr:  # a run without --ocr writes the same summary as before
+        meta["OCR"] = ocr.summary()
     modes = getattr(real_client, "modes", None) if real_client is not None else None
     if modes:
         meta["structured output mode (calls)"] = ", ".join(f"{k} {v}" for k, v in sorted(modes.items()))
@@ -852,6 +880,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  counted against the cap: ${guard.spent_micro / MICRO:.4f} of ${args.max_usd:.2f}")
         print(f"  priced cost of replies received: ${guard.priced_micro / MICRO:.4f}")
         print(f"  calls refused by the budget {guard.refused}, calls failed {guard.failed}")
+    if ocr:
+        print(f"  OCR (Textract, apart from the AI cost): {ocr.summary()}")
     if modes:
         print(f"  structured output mode (calls): {meta['structured output mode (calls)']}")
     print(f"Results: {out}")
