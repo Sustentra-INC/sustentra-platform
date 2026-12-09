@@ -383,6 +383,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     # each transaction (and its city) is where the fuel was dispensed, and each masked card is its own field; both
     # are kept per transaction and feed no number. False reads the station as the merchant and the card as the account.
     CARD_STATEMENT_AS_ISSUER = True
+    SKIP_QUANTITYLESS_DATED_ROWS = True  # oil / parts lines on a fuel-card statement carry no quantity
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
     PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
     TWO_COLUMN_CSV = False  # a two-column CSV is read for stationary fuel only (a receipt read must not be preempted)

@@ -3173,6 +3173,9 @@ class StationaryCombustionExtractor:
             return None
         return Located(found, [cell], above, CONF_TABLE)  # the unit actually found, so the fuel-fit check judges it
 
+    # A transaction list (fuel card) holds dated lines with no quantity; the stationary reader stops at one.
+    SKIP_QUANTITYLESS_DATED_ROWS = False
+
     def _table_records(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         records = self._table_records_core(rows, header_row, columns)
         # Side-by-side quantity columns that name different fuel families ("Diesel gallons | Propane gallons"): each row
@@ -3353,6 +3356,9 @@ class StationaryCombustionExtractor:
                 qty_cells = [c for c in parts if c is not None and c.text.strip() not in _BLANK_PART]
                 qty_cell = qty_cells[0]
             if qty_cell is None or number is None:
+                if (self.SKIP_QUANTITYLESS_DATED_ROWS and records and dated
+                        and self._dated_rows_follow(rows, position, header_cells, columns)):
+                    continue  # a dated purchase with no quantity (oil, parts) inside a transaction list
                 break  # a usage table's data starts right under its header
             last_top = row.top
             unit_cell = assigned.get(columns["unit"]) if "unit" in columns else None
