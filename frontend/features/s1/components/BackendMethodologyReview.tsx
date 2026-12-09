@@ -85,7 +85,20 @@ function reportPage(record: MethodologyRecord): string | undefined {
 }
 
 export function suggestedBy(origin: string | undefined): string {
+  if (origin === "setup") return "Engagement setup";
+  if (origin === "evidence") return "supporting documents";
   return origin === "rules" ? "Sustentra's rules" : "Sustentra's AI";
+}
+
+/** A value made from what the engagement already knows (Setup, or the supporting documents), not read by the AI or the rules. */
+const isKnownOrigin = (origin: string | undefined) => origin === "setup" || origin === "evidence";
+
+/** Something is on the line: a suggestion, or a decision that holds a value or a verdict (a rejected line counts). */
+function hasAnyValue(record: MethodologyRecord | undefined): boolean {
+  if (!record) return false;
+  if (record.suggestion) return true;
+  const d = record.decision;
+  return Boolean(d && (d.status !== "pending" || (d.value !== null && d.value !== undefined && d.value !== "" && !(Array.isArray(d.value) && d.value.length === 0))));
 }
 
 export const GWP_ASSUMED = "100-year (assumed — not stated)";
@@ -141,11 +154,9 @@ function requestedOn(iso: string): string {
 const foldOption = (text: string) => text.toLowerCase().replaceAll("\u00df", "ss").split(/\s+/).filter(Boolean).join(" ");
 
 /** What an empty row reads, by the server's display state. Never "Not set". */
-export function emptyWords(status: string, displayState: string | undefined): string {
-  if (status === "rejected") return "Rejected, no value";
-  if (displayState === "not_detected") return "Not detected";
-  if (displayState === "has_value") return "Not decided yet";
-  return "Not checked yet";
+export function emptyWords(status: string): string {
+  // An empty value shows nothing: "Not detected", "Not decided yet" and "Not checked yet" are gone.
+  return status === "rejected" ? "Rejected, no value" : "";
 }
 
 export function statusWord(status: string | undefined | null): string {
@@ -205,14 +216,14 @@ export function methodologyActivityFrom(data: MethodologyReviewData): Methodolog
       ...(HISTORY_ACTION[h.action] ? { source: "human" as const, action: HISTORY_ACTION[h.action] } : {}),
     }));
     if (record.suggestion) {
-      const who = suggestedBy(record.suggestion.origin);
+      const who = isKnownOrigin(record.suggestion.origin) ? "Sustentra" : suggestedBy(record.suggestion.origin);
       // The suggestion's origin says who read it: the AI, or the rules. An origin we do not know carries no label.
       const origin = record.suggestion.origin;
       entries.push({
         at: record.suggestion.suggested_at,
         who,
-        what: origin === "ai" || origin === "rules" ? `suggested on methodology: ${name}` : `Suggested by ${who} on methodology: ${name}`,
-        ...(origin === "ai" ? { source: "ai" as const } : origin === "rules" ? { source: "system" as const } : {}),
+        what: origin === "ai" || origin === "rules" ? `suggested on methodology: ${name}` : isKnownOrigin(origin) ? `suggested from ${who} on methodology: ${name}` : `Suggested by ${who} on methodology: ${name}`,
+        ...(origin === "ai" ? { source: "ai" as const } : origin === "rules" || isKnownOrigin(origin) ? { source: "system" as const } : {}),
       });
     }
     return entries;
@@ -641,7 +652,7 @@ export function FieldRow({
       {suggestion.entries_omitted} more {suggestion.entries_omitted === 1 ? "entry was" : "entries were"} found but not shown: their quotes were too long to keep.
     </span>
   ) : null;
-  const sourceLines = suggestion ? (
+  const sourceLines = suggestion && !isKnownOrigin(suggestion.origin) ? (
     suggestion.evidence?.length ? (
       <div className="s1-mb-sources">
         {suggestion.evidence.map((item, index) => (
@@ -680,6 +691,27 @@ export function FieldRow({
     )
   ) : null;
   // Only a value Sustentra's AI suggested carries the AI marker; a value the rules read does not.
+  // A value made from Setup or the supporting documents says where it came from, and for documents which ones.
+  const knownDocs = suggestion?.documents ?? [];
+  const knownMore = (suggestion?.documents_total ?? knownDocs.length) - Math.min(knownDocs.length, 3);
+  const knownMarker =
+    suggestion && isKnownOrigin(suggestion.origin) ? (
+      <span className="s1-mb-known">
+        <ProvenanceLabel source="system" from={suggestion.origin === "setup" ? "From Engagement setup" : "From supporting documents"} />
+        {suggestion.origin === "evidence" && knownDocs.length ? (
+          <span className="s1-mr-muted s1-mb-trail">
+            {" · "}
+            {knownDocs.slice(0, 3).map((d, index) => (
+              <Fragment key={d.document_id}>
+                {index ? ", " : ""}
+                <SourceLink fileName={d.file_name} reference={null} documentId={d.document_id} at={{ fieldId: def.fieldId, entry: null, page: null }} onOpen={onOpenDocument} />
+              </Fragment>
+            ))}
+            {knownMore > 0 ? ` and ${knownMore} more` : ""}
+          </span>
+        ) : null}
+      </span>
+    ) : null;
   const marker = suggestion && suggestion.origin === "ai" ? (
     <AiExplainPopover
       label={<span className="s1-mb-aimark" title={`Suggested by ${suggestedBy(suggestion.origin)}`} aria-label={`Suggested by ${suggestedBy(suggestion.origin)}`}>AI</span>}
@@ -687,7 +719,9 @@ export function FieldRow({
       explanation={explanationOf(record)!}
       onOpenDocument={(documentId, at) => onOpenDocument(documentId, { fieldId: def.fieldId, entry: at.entry, page: at.page })}
     />
-  ) : null;
+  ) : (
+    knownMarker
+  );
   // The document page's side panel keeps its status chip and who-decided line; an edit shows as the corner marker instead.
   const statusChip = status === "edited" ? null : chip ? <span className={`s1-mr-chip s1-mr-chip--${chip}`}>{statusWord(status)}</span> : !pendingStatus ? <span className="s1-chip">{statusWord(status)}</span> : null;
   // On the Methodology page the state is a compact chip in the line's actions, with who decided and when in its tooltip.
@@ -828,7 +862,8 @@ export function FieldRow({
   // A row with a fixed list of answers is chosen from inline (C-M1: selection only, no free text).
   const choices = def.kind === "enum" && Array.isArray(def.allowed) && !oldText && !suggestionIsOldText ? def.allowed : null;
   const chosen = current || (suggestion && typeof suggestion.value === "string" ? suggestion.value : "");
-  const blankLabel = def.group === "gases" ? "Not mentioned" : record.displayState === "not_detected" ? "Not detected" : "Choose…";
+  // An empty answer shows nothing; the gas lines read "Not mentioned", which is one of their own answers.
+  const blankLabel = def.group === "gases" ? "Not mentioned" : "";
   const pick = (value: string) => {
     if (!value || value === current) return;
     // The suggestion's own value is an Accept; any other choice is an Edit. Both go to the existing endpoints.
@@ -843,14 +878,15 @@ export function FieldRow({
         value={chosen}
         onChange={pick}
         // Nothing chosen yet: the blank label is the first, selected option (picking it changes nothing).
-        options={[...(chosen ? [] : [{ value: "", label: blankLabel }]), ...choices.filter((o) => chosen || o !== blankLabel).map((o) => ({ value: o, label: o }))]}
+        placeholder=""
+        options={[...(chosen || !blankLabel ? [] : [{ value: "", label: blankLabel }]), ...choices.filter((o) => chosen || o !== blankLabel).map((o) => ({ value: o, label: o }))]}
       />
     </span>
   ) : null;
   const shown = decided ? decision?.value : suggestion?.value;
   const parts = isObjectValue(shown) ? shown : {};
   const str = (v: MethodologyValue | undefined) => (typeof v === "string" ? v : "");
-  const emptyText = def.group === "gases" && status !== "rejected" ? "Not mentioned" : emptyWords(status, record.displayState);
+  const emptyText = def.group === "gases" && status !== "rejected" ? "Not mentioned" : emptyWords(status);
   const rejectedWhy = status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null;
   const bodyProps = { className: "s1-mb-tbody", "data-status": status, "data-field-id": def.fieldId, "data-selected": selected || undefined, onClick: onSelect };
   const editRow = (cols: number) => (mode !== "view" ? <tr className="s1-mr-editrow"><td colSpan={cols}>{editor}</td></tr> : null);
@@ -910,8 +946,9 @@ export function FieldRow({
                 disabled={busy || !name}
                 value={str(parts.included)}
                 onChange={(next) => saveEntity({ included: next === "" ? null : next })}
+                placeholder=""
                 options={[
-                  { value: "", label: "Not stated" },
+                  ...(str(parts.included) ? [{ value: "", label: "Not stated" }] : []),
                   { value: "Yes", label: "Yes" },
                   { value: "No", label: "No" },
                 ]}
@@ -919,7 +956,7 @@ export function FieldRow({
             </span>
             {controlQuoted ? <div className="s1-mr-muted">operational control (as quoted): {controlQuoted}</div> : null}
           </td>
-          <td className="s1-mb-valuecell">{equity || <span className="s1-mr-muted">—</span>}</td>
+          <td className="s1-mb-valuecell">{equity}</td>
           <td className="s1-mb-actionscell">
             {editedMark}
             {actions}
@@ -941,7 +978,7 @@ export function FieldRow({
             {rejectedWhy}
             {skipNote}
           </th>
-          <td className="s1-mb-valuecell">{str(parts.edition) || <span className="s1-mr-muted">—</span>}</td>
+          <td className="s1-mb-valuecell">{str(parts.edition)}</td>
           <td className="s1-mb-actionscell">
             {editedMark}
             {actions}
@@ -965,7 +1002,7 @@ export function FieldRow({
             {rejectedWhy}
             {skipNote}
           </th>
-          <td className="s1-mb-valuecell">{hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : <span className="s1-mr-muted">—</span>}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
+          <td className="s1-mb-valuecell">{hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : null}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
           <td className="s1-mb-actionscell">
             {editedMark}
             {actions}
@@ -986,7 +1023,7 @@ export function FieldRow({
           </th>
           <td className="s1-mb-valuecell">
             {selectNode ? valueCell : <ClampText>{valueCell}</ClampText>} {marker}
-            {def.value_note && !entitiesNamed && (current || suggestion) ? <span className="s1-mr-muted"> {def.value_note}</span> : null}
+            {def.value_note && !entitiesNamed && (current || suggestion) && !isKnownOrigin(suggestion?.origin) ? <span className="s1-mr-muted"> {def.value_note}</span> : null}
             {conflictNote}
             {omittedNote}
             {rejectedWhy}
@@ -1009,9 +1046,9 @@ export function FieldRow({
         <div className="s1-mb-main">
           <span className="s1-mr-label">{def.label}</span>
           {oldText || current || showEmpty ? (
-            <span className="s1-mr-value">{oldText ? <span>Recorded as: {oldText}</span> : current || <span className="s1-mr-none">{emptyWords(status, record.displayState)}</span>}</span>
+            <span className="s1-mr-value">{oldText ? <span>Recorded as: {oldText}</span> : current || <span className="s1-mr-none">{emptyWords(status)}</span>}</span>
           ) : null}
-          {def.value_note && !entitiesNamed && current ? <span className="s1-mr-muted">{def.value_note}</span> : null}
+          {def.value_note && !entitiesNamed && current && !isKnownOrigin(suggestion?.origin) ? <span className="s1-mr-muted">{def.value_note}</span> : null}
           {statusChip}
           {decidedBy}
           {status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null}
@@ -1021,7 +1058,7 @@ export function FieldRow({
             <div className="s1-mb-suggest__head">
               <span className="s1-mr-value">{valueText(suggestion.value)}</span>
               {marker}
-              {def.value_note && !entitiesNamed ? <span className="s1-mr-muted">{def.value_note}</span> : null}
+              {def.value_note && !entitiesNamed && !isKnownOrigin(suggestion.origin) ? <span className="s1-mr-muted">{def.value_note}</span> : null}
             </div>
             {sourceLines}
           </div>
@@ -1374,7 +1411,7 @@ export function BackendMethodologyReview({
                 "Entities",
                 addEntity,
                 tableOf(
-                  ["Name", "Included", "Equity %", `Review · ${entities.filter((d) => ["accepted", "edited"].includes(records.get(d.fieldId)?.decision?.status ?? "")).length} of ${entities.length}`],
+                  ["Name", "Included", "Equity %", entities.length ? `Review · ${entities.filter((d) => ["accepted", "edited"].includes(records.get(d.fieldId)?.decision?.status ?? "")).length} of ${entities.length}` : "Actions"],
                   entities.map((d) => rowFor(d, "entity", skipped)),
                   ["s1-mb-col-name", "s1-mb-col-value", "s1-mb-col-pct", "s1-mb-col-actions"]
                 )
@@ -1422,7 +1459,7 @@ export function BackendMethodologyReview({
             Sustentra&apos;s AI reads the client&apos;s reports and suggests what they state, each with a quote. Nothing counts until you accept or edit it.
           </InfoTip>
         </h2>
-        <span className="s1-mr-muted">{pending} suggested, waiting for review</span>
+        {pending > 0 ? <span className="s1-mr-muted">{pending} suggested, waiting for review</span> : null}
         <span className="s1-mr-show">
           <span className="s1-mr-muted" aria-hidden>
             Show:
@@ -1590,7 +1627,13 @@ export function BackendMethodologyReview({
               </p>
             ) : null}
             {historyOpen ? <BoxHistory engagementId={engagementId} box={box} refreshKey={data} /> : null}
-            {open ? <div className="s1-mr-card__body">{renderBody(box.box, defs, skipped)}</div> : null}
+            {open ? (
+              <div className="s1-mr-card__body">
+                {/* One quiet line when nothing in the box has a value; the rows stay, each with its Edit. */}
+                {defs.every((d) => !hasAnyValue(records.get(d.fieldId))) ? <p className="s1-mr-muted s1-mb-nothing">Nothing found yet.</p> : null}
+                {renderBody(box.box, defs, skipped)}
+              </div>
+            ) : null}
           </section>
           </Fragment>
         );

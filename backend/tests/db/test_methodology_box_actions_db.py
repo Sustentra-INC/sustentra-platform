@@ -27,7 +27,7 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     seeded,
 )
 from backend.tests.db.test_methodology_boxes_db import decided, pick, seed
-from backend.tests.db.test_methodology_review import SUGGESTION, act, add_row, record, review, suggest
+from backend.tests.db.test_methodology_review import SUGGESTION, act, add_row, no_known_values, record, review, suggest  # noqa: F401 - no_known_values is an autouse fixture
 from backend.tests.services.test_engagement_recalculation_service import _own
 from backend.tests.services.test_recalculation_lines import GAS_KC, _by_key, _engagement, _gas_store, _service
 

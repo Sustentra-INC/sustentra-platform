@@ -115,7 +115,13 @@ export interface MethodologySuggestion {
   entries_omitted?: number;
   /** True when the stored quote was cut at 1,000 characters (it was verified whole). */
   quote_truncated?: boolean;
+  /** "ai", "rules", "setup" (made from Engagement setup) or "evidence" (made from the supporting documents). */
   origin: string;
+  /** With origin "evidence": the documents placed in the category (at most 5) and how many there are in all. */
+  documents?: { document_id: string; file_name: string }[];
+  documents_total?: number;
+  /** With origin "setup" or "evidence": where it came from, in words. */
+  from?: string;
   model: string;
   request_id: string;
   suggested_at: string;

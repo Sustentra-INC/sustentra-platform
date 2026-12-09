@@ -90,14 +90,14 @@ describe("the demo backend's methodology review", () => {
     expect(reverted.suggestion).not.toBeNull();
     expect(reverted.history.map((h) => h.action)).toEqual(["accept", "revert"]);
   });
-  it("rows Claude has not looked at read Not checked yet, then Not detected after a prefill that found nothing for them", async () => {
+  it("rows Claude has not looked at show nothing, before and after a prefill that found nothing for them", async () => {
     await open();
     const biogenic = () => within(row("Indirect Biogenic")).getByRole("button", { name: /^Choose: / });
-    expect(shownIn(biogenic())).toBe("Choose…");
+    expect(shownIn(biogenic())).toBe("");
     expect(document.body.textContent).not.toContain("Not set");
     expect((await get()).fields.filter((f) => !(f as unknown as { shown: boolean }).shown).map((f) => (f as unknown as { field_id: string }).field_id).sort()).toEqual(["boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records", "scope2:instruments"]);
     await prefillViaUi();
-    expect(shownIn(biogenic())).toBe("Not detected"); // still undecided
+    expect(shownIn(biogenic())).toBe(""); // still undecided
     expect(within(row("Consolidation approach")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
   });
 
@@ -146,15 +146,15 @@ describe("the demo backend's methodology review", () => {
       expect(optionsOf(add).map((o) => o.label)).toEqual(expect.arrayContaining(["Acquisitions and divestitures", "Treatment of leased space"]));
     });
 
-    it("Add an item shows the row, it stays after a reload, and it reads Not detected once a run found nothing", async () => {
+    it("Add an item shows the row, it stays after a reload, and it stays empty once a run found nothing", async () => {
       await open();
       addItem("Acquisitions and divestitures");
-      await waitFor(() => expect(within(row("Acquisitions and divestitures")).getByText("Not checked yet")).toBeTruthy());
+      await waitFor(() => expect(row("Acquisitions and divestitures")).toBeTruthy());
       cleanup();
       await open(); // a reload
-      expect(within(row("Acquisitions and divestitures")).getByText("Not checked yet")).toBeTruthy();
+      expect(row("Acquisitions and divestitures")).toBeTruthy();
       await prefillViaUi();
-      expect(within(row("Acquisitions and divestitures")).getByText("Not detected")).toBeTruthy();
+      expect(within(row("Acquisitions and divestitures")).queryByText("Not detected")).toBeNull();
     });
 
     it("a prefill that found a quote shows the leased-space row with Claude's suggestion; the silent one stays hidden", async () => {
@@ -229,7 +229,7 @@ describe("the demo backend's methodology review", () => {
     it("adds, edits and removes entries in the editor, with non-ASCII text, and can empty the list", async () => {
       await open();
       choose(screen.getByRole("button", { name: "Add an item" }), EST);
-      await waitFor(() => expect(within(row(LABEL)).getByText("Not checked yet")).toBeTruthy());
+      await waitFor(() => expect(row(LABEL)).toBeTruthy());
       rowAction(row(LABEL), "Edit", `${LABEL}`);
       fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
       fireEvent.change(screen.getByLabelText(`Source type 1: ${LABEL}`), { target: { value: "Br\u00e4ndstoff \u71c3\u6599" } });
@@ -276,7 +276,7 @@ describe("the demo backend's methodology review", () => {
       await edit("category:market:steam", "Yes");
       cleanup();
       await open();
-      expect(within(row(INSTR)).getByText("Not checked yet")).toBeTruthy();
+      expect(row(INSTR)).toBeTruthy();
       expect(screen.queryByText(RECORDS, { selector: "span" })).toBeNull();
     });
 
@@ -291,7 +291,7 @@ describe("the demo backend's methodology review", () => {
     it("selects and deselects options with the company's wording, None stands alone, and free additions work", async () => {
       await open();
       choose(screen.getByRole("button", { name: "Add an item" }), "calculation:source_records");
-      await waitFor(() => expect(within(row(RECORDS)).getByText("Not checked yet")).toBeTruthy());
+      await waitFor(() => expect(row(RECORDS)).toBeTruthy());
       rowAction(row(RECORDS), "Edit", `${RECORDS}`);
       fireEvent.click(screen.getByRole("checkbox", { name: `Meter readings: ${RECORDS}` }));
       fireEvent.change(screen.getByLabelText(`Company's wording for Meter readings: ${RECORDS}`), { target: { value: "Z\u00e4hlerst\u00e4nde \u8868\u8bfb\u6570" } });
@@ -333,7 +333,7 @@ describe("the demo backend's methodology review", () => {
     it("the editor refuses to save nothing, refuses a free None, and a free option that is a listed one selects it", async () => {
       await open();
       choose(screen.getByRole("button", { name: "Add an item" }), "calculation:source_records");
-      await waitFor(() => expect(within(row(RECORDS)).getByText("Not checked yet")).toBeTruthy());
+      await waitFor(() => expect(row(RECORDS)).toBeTruthy());
       rowAction(row(RECORDS), "Edit", `${RECORDS}`);
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       expect((await screen.findByRole("alert")).textContent).toContain("Choose at least one option, or reject this row");

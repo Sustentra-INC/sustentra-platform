@@ -55,6 +55,7 @@ from backend.app.adapters.llm.base import (
 from backend.app.adapters.llm.factory import get_llm
 from backend.app.api import documents as documents_api
 from backend.app.api.engagements import _visible, require_open_engagement
+from backend.app.api import evidence_tree as evidence_tree_api
 from backend.app.api.evidence_tree import document_decisions
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
@@ -64,6 +65,7 @@ from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, ef_source, engagement_service
 from backend.app.services import document_parts as dp
 from backend.app.services import methodology_explanation as explanation
+from backend.app.services import methodology_known as known
 from backend.app.services import methodology_prefill as prefill
 from backend.app.services import methodology_boxes as box_rules
 from backend.app.services import methodology_review as rules
@@ -180,7 +182,8 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
 
     out = rules.public(record)
     field = rules.catalog_field(str(record["field_id"])) or rules.row_field(str(record["field_id"]))
-    if field is not None and isinstance(out.get("suggestion"), dict):
+    if field is not None and isinstance(out.get("suggestion"), dict) and out["suggestion"].get("origin") not in known.ORIGINS:
+        # (a value made from Setup or the documents is not an AI reading: it has no AI explanation)
         # from the suggestion as stored: its quotes are per entry, in the order the AI gave them
         out["explanation"] = explanation.explain(field, record.get("suggestion"))
     return out
@@ -412,6 +415,25 @@ async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[
             for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
 
 
+async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> None:
+    """Suggest what Setup and the supporting documents already say (``services/methodology_known``). Nothing is
+    decided: the values are pending suggestions, and a field a reviewer decided or the AI suggested is left alone. Only
+    a writer on an active engagement (a provider_admin only reads). A documents read that fails leaves the suggestions
+    made from documents as they are."""
+
+    if user.role == "provider_admin" or engagement.get("status") != "active":
+        return
+    placed: dict[str, list[dict[str, str]]] | None = None
+    try:
+        service = evidence_tree_api._service()
+        loaded, _ = await evidence_tree_api.loaded_for(db, engagement, user, service, await service.cache_stamp(db, engagement))
+        placed = known.placed_categories(loaded, engagement.get("settings"))
+    except Exception:  # the page must open without it
+        logging.getLogger(__name__).warning("methodology: could not read where the documents are placed", exc_info=True)
+    await known.refresh(db, engagement, user.id, known.known(engagement, placed or {}), evidence=placed is not None,
+                        now=_now())
+
+
 @router.get("/engagements/{engagement_id}/methodology-review", response_model=dict[str, Any])
 async def get_methodology_review(
     engagement_id: str,
@@ -419,6 +441,7 @@ async def get_methodology_review(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     engagement = await _visible(db, engagement_id, user)
+    await _refresh_known(db, engagement, user)
     stored = {row["item_key"]: row["payload"]
               for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)}
     meta = {**rules.new_meta(), **stored.get(rules.META_KEY, {})}

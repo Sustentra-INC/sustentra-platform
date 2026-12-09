@@ -1,0 +1,214 @@
+"""Methodology review values the engagement already knows (no AI, no cost).
+
+Setup holds the reporting period, the data scope and the facilities; the supporting documents show which emission
+categories have evidence. This module turns that into suggestions on the Methodology review fields, through the same
+suggestion mechanism the AI read uses (``methodology_review.with_suggestion``): a suggestion is only a proposal, the
+reviewer still accepts, edits or rejects it, and a field a reviewer decided is never touched.
+
+Origins (``suggestion.origin``), shown to the reviewer as "From Engagement setup" / "From supporting documents", never
+with the AI marker:
+
+    setup     reporting_period, scopes:covered, boundary:entities
+    evidence  category:scope1:{stationary,mobile,fugitive}, category:{location,market}:{electricity,heating,steam,cooling}
+              "Yes" (included) when at least one supporting document is placed in the category; the documents are
+              listed on the suggestion (``documents``, at most ``MAX_DOCUMENTS``, and ``documents_total``).
+
+Rules of ``refresh``: a field with an AI or rules suggestion keeps it; a field a reviewer decided (accepted, edited or
+rejected) is never changed; a suggestion of this module is rewritten when what it came from changed and removed when
+nothing supports it any more (only while still pending). A value is never silently changed once accepted: if Setup
+changes afterwards the accepted value stays and the page has no "changed" prompt for it yet.
+
+Pure functions plus ``refresh``, which saves under a row lock. The caller (``api/methodology_review``) loads the
+engagement and the placed documents.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from datetime import UTC, date, datetime
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.services import category_lock, workpaper_item_service
+from backend.app.services import methodology_review as rules
+from backend.app.services.request_service import stamp
+
+ORIGIN_SETUP = "setup"
+ORIGIN_EVIDENCE = "evidence"
+ORIGINS = (ORIGIN_SETUP, ORIGIN_EVIDENCE)
+SETUP_LABEL = "Engagement setup"
+EVIDENCE_LABEL = "Supporting documents"
+MAX_DOCUMENTS = 5
+YES = "Yes"
+
+PERIOD_ID = "reporting_period"
+SCOPES_ID = rules.SCOPES_ID
+ENTITIES_ID = rules.BOUNDARY_SENTENCE_ID
+
+_SCOPE1_CATEGORIES = ("stationary", "mobile", "fugitive")
+_PURCHASED = ("electricity", "heating", "steam", "cooling")
+_DIGITS = re.compile(r"[123]")
+
+
+def _as_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return rules.parse_iso_date(str(value)[:10]) if value else None
+
+
+def _suggestion(value: Any, origin: str, **extra: Any) -> dict[str, Any]:
+    return {"value": value, "origin": origin, "quote": "", "document_id": "", "file_name": "",
+            "source_reference": None, **extra}
+
+
+def _setup_value(engagement: Mapping[str, Any], field_id: str) -> Any:
+    settings = engagement.get("settings") or {}
+    if field_id == PERIOD_ID:
+        start, end = _as_date(engagement.get("reporting_period_start")), _as_date(engagement.get("reporting_period_end"))
+        return {"start": start.isoformat(), "end": end.isoformat()} if start and end and end >= start else None
+    if field_id == SCOPES_ID:
+        text = settings.get("dataScope")
+        digits = set(_DIGITS.findall(text)) if isinstance(text, str) else set()
+        options = [*(["Scope 1"] if "1" in digits else []), *(rules.SCOPE_2_BOTH if "2" in digits else [])]
+        return [{"option": o, "wording": ""} for o in options] or None
+    if field_id == ENTITIES_ID:
+        parts = []
+        for facility in settings.get("facilities") or []:
+            if not isinstance(facility, Mapping):
+                continue
+            name = " ".join(str(facility.get("name") or "").split())
+            address = " ".join(str(facility.get("address") or "").split())
+            if name:
+                parts.append(f"{name} ({address})" if address else name)
+        return "; ".join(parts)[:rules.MAX_TEXT] or None
+    return None
+
+
+def from_setup(engagement: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Field id -> suggestion for what Engagement setup already says. A field Setup leaves empty is not listed."""
+
+    out: dict[str, dict[str, Any]] = {}
+    for field_id, label in ((PERIOD_ID, "Reporting period"), (SCOPES_ID, "Data scope"), (ENTITIES_ID, "Facilities")):
+        value = _setup_value(engagement, field_id)
+        if value is not None:
+            out[field_id] = _suggestion(value, ORIGIN_SETUP, **{"from": f"{SETUP_LABEL} · {label}"})
+    return out
+
+
+def placed_categories(loaded: Any, settings: Mapping[str, Any] | None) -> dict[str, list[dict[str, str]]]:
+    """Field id -> the documents placed in that category (``[{document_id, file_name}]`` in document order), from the
+    Evidence tree's loaded documents: a document counts where one of its places is a line of the category, or (Scope 1)
+    the category's General folder. A locked category (not in scope for the engagement) and set-aside documents never
+    count. Purchased energy is split by what the line buys (electricity, heating, steam, cooling) and counts for both
+    the location-based and the market-based box."""
+
+    locked = category_lock.locked_set(settings)
+    found: dict[str, dict[str, str]] = {}
+
+    def add(field_id: str, document_id: str, file_name: str) -> None:
+        found.setdefault(field_id, {}).setdefault(document_id, file_name)
+
+    for doc in loaded.docs:
+        document_id = str(doc.document_id)
+        file_name = str(doc.document.get("file_name") or "")
+        for slot in doc.slots:
+            category = category_lock.category_of_target(slot.target)
+            if category is None or category in locked:
+                continue
+            if category in _SCOPE1_CATEGORIES:
+                add(f"category:scope1:{category}", document_id, file_name)
+            elif category == "purchased_energy":
+                parts = slot.target.split(":")
+                level2 = parts[2] if len(parts) >= 4 else ""
+                if level2 in _PURCHASED:
+                    add(f"category:location:{level2}", document_id, file_name)
+                    add(f"category:market:{level2}", document_id, file_name)
+    return {field_id: [{"document_id": d, "file_name": n} for d, n in docs.items()] for field_id, docs in found.items()}
+
+
+def from_evidence(placed: Mapping[str, list[dict[str, str]]]) -> dict[str, dict[str, Any]]:
+    """Field id -> an "Included" (Yes) suggestion for each category that has a document placed in it."""
+
+    out: dict[str, dict[str, Any]] = {}
+    for field_id, documents in placed.items():
+        if documents:
+            out[field_id] = _suggestion(YES, ORIGIN_EVIDENCE, **{"from": EVIDENCE_LABEL},
+                                        documents=list(documents[:MAX_DOCUMENTS]), documents_total=len(documents))
+    return out
+
+
+def known(engagement: Mapping[str, Any], placed: Mapping[str, list[dict[str, str]]]) -> dict[str, dict[str, Any]]:
+    return {**from_setup(engagement), **from_evidence(placed)}
+
+
+def _same(a: Mapping[str, Any] | None, b: Mapping[str, Any] | None) -> bool:
+    keys = ("value", "origin", "from", "documents", "documents_total")
+    return bool(a) and bool(b) and all((a or {}).get(k) == (b or {}).get(k) for k in keys)
+
+
+async def refresh(db: AsyncSession, engagement: Mapping[str, Any], user_id: Any, wanted: Mapping[str, dict[str, Any]],
+                  now: datetime | None = None, evidence: bool = True) -> list[str]:
+    """Put ``wanted`` (see ``known``) on the engagement's fields and take back what nothing supports any more. Returns
+    the ids of the fields changed. Only a field still pending is written; one with an AI or rules suggestion keeps it.
+    ``evidence`` False: the documents could not be read, so a suggestion made from them is left as it is."""
+
+    now = now or datetime.now(UTC)
+    items = {row["item_key"]: row["payload"]
+             for row in await workpaper_item_service.list_items(db, engagement["id"], rules.KIND)}
+
+    def mine(record: Mapping[str, Any] | None) -> bool:
+        origin = ((record or {}).get("suggestion") or {}).get("origin")
+        return origin == ORIGIN_SETUP or (origin == ORIGIN_EVIDENCE and evidence)
+
+    candidates = [field_id for field_id in wanted if rules.catalog_field(field_id) is not None]
+    candidates += [field_id for field_id, record in items.items()
+                   if field_id not in wanted and rules.catalog_field(field_id) is not None and mine(record)]
+    changed: list[str] = []
+    for field_id in candidates:
+        field = rules.catalog_field(field_id)
+        assert field is not None
+        record = items.get(field_id)
+        if record is not None and (rules.status_of(record) != rules.PENDING or record.get("removed")):
+            continue
+        current = (record or {}).get("suggestion")
+        if current and current.get("origin") not in ORIGINS:
+            continue  # an AI or rules suggestion stands
+        if field_id not in wanted and not current:
+            continue
+        if field_id in wanted:
+            try:
+                fresh = rules.with_suggestion(record or rules.new_record(field_id), field, {**wanted[field_id], "suggested_at": ""})
+            except rules.MethodologyInvalid:
+                continue
+            if current and _same(current, fresh["suggestion"]):
+                continue  # nothing changed: no write
+        # lock, then look again: a reviewer may have decided the field since the list was read
+        await workpaper_item_service.insert_item(
+            db, org_id=engagement["org_id"], engagement_id=engagement["id"], kind=rules.KIND, item_key=field_id,
+            payload=rules.new_record(field_id), user_id=user_id)
+        [locked] = await workpaper_item_service.get_items(db, engagement["id"], rules.KIND, [field_id], for_update=True)
+        payload = locked["payload"]
+        if rules.status_of(payload) != rules.PENDING or payload.get("removed"):
+            continue
+        current = payload.get("suggestion")
+        if current and current.get("origin") not in ORIGINS:
+            continue
+        if field_id in wanted:
+            try:
+                updated = rules.with_suggestion(payload, field, {**wanted[field_id], "suggested_at": stamp(now)})
+            except rules.MethodologyInvalid:
+                continue
+            if current and _same(current, updated["suggestion"]):
+                continue
+        else:
+            if not current:
+                continue
+            updated = {k: v for k, v in payload.items() if k != "suggestion"}
+            updated["suggestion"] = None
+        await workpaper_item_service.update_payload(db, engagement["id"], rules.KIND, field_id, updated, user_id)
+        changed.append(field_id)
+    return changed

@@ -128,7 +128,7 @@ MAX_EVIDENCE_BYTES = 12 * 1024
 MAX_QUOTE = 1000
 # What a suggestion may carry: key -> longest text. Anything else is dropped.
 _SUGGESTION_TEXT = {"quote": MAX_QUOTE, "document_id": 100, "file_name": 255, "model": 100, "request_id": 100,
-                    "origin": 20, "suggested_at": 40, "reason": 240}
+                    "origin": 20, "suggested_at": 40, "reason": 240, "from": 80}
 # source_reference keeps the keys of contracts/source_reference.schema.json that are plain text or a page.
 _SOURCE_REFERENCE_TEXT = ("source_reference_id", "document_id", "sheet_name", "cell_or_range", "text_snippet",
                           "source_kind")
@@ -941,6 +941,13 @@ def bound_suggestion(field: Mapping[str, Any], suggestion: Mapping[str, Any]) ->
                 out["quote_truncated"] = True
     if "source_reference" in suggestion:
         out["source_reference"] = _bound_reference(suggestion["source_reference"])
+    documents = suggestion.get("documents")
+    if isinstance(documents, list):
+        # A suggestion made from what the engagement knows (``methodology_known``): the documents it came from.
+        out["documents"] = [{"document_id": _clip(d.get("document_id"), 100) or "", "file_name": _clip(d.get("file_name"), 255) or ""}
+                            for d in documents[:5] if isinstance(d, Mapping)]
+        total = suggestion.get("documents_total")
+        out["documents_total"] = total if isinstance(total, int) and not isinstance(total, bool) else len(out["documents"])
     conflicts = suggestion.get("conflicts")
     if suggestion.get("conflicting") and isinstance(conflicts, list) and conflicts:
         # Another part of the documents states a different answer (MVP-237): kept with its quote and page.

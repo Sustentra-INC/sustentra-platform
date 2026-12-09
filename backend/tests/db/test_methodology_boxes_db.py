@@ -20,6 +20,7 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     seeded,
 )
 from backend.tests.db.test_methodology_review import act, events, record, review, suggest
+from backend.tests.db.test_methodology_review import no_known_values  # noqa: F401 - autouse fixture
 
 SCOPE_BOXES = ("scope1", "scope2_location", "scope2_market")
 

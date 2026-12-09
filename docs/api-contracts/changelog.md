@@ -1,5 +1,9 @@
 # Changelog
 
+## Methodology review fills what the engagement already knows (9 Dec 2026)
+
+No route is new, no migration, no AI call. `GET .../methodology-review` now also suggests, as pending values that still need Accept, the reporting period, Scopes covered and the facilities in the boundary from Engagement setup (`suggestion.origin: "setup"`), and "Yes" for each Scope 1 and Scope 2 category that has a supporting document placed in it (`origin: "evidence"`, with `documents` and `documents_total`). Never overwrites an accepted, edited or rejected value, nor an AI suggestion. Details in [methodology-review.md](methodology-review.md). Debo: show `origin` `setup` as "From Engagement setup" and `evidence` as "From supporting documents", not with the AI marker; an empty value shows nothing.
+
 ## Fix B2: `ai_disagrees` no longer fires on values that are equal once units and format are normalised (9 Dec 2026)
 
 No route is new, no migration, no AI call, no field change. **Behaviour only: which values get the `ai_disagrees` flag.** Sustentra's AI and the rules count as agreeing when they differ only by unit or printed form. A false agreement is worse than a false flag (Accept all would take a wrong value), so every rule fails toward "disagree":
