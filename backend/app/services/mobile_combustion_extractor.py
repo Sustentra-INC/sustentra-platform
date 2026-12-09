@@ -104,7 +104,8 @@ DECISIVE_MOBILE_CUES = re.compile(
     r"\b(?:vehicle|fleet|truck|equipment)\s+fuel(?:l)?ing\b|\bfuel(?:l)?ing\s+(?:of\s+)?(?:vehicles|trucks|fleet)\b|"
     r"\bfuel island\b|\bbox truck\b", re.I)
 SUPPORTING_MOBILE_CUES = re.compile(
-    r"\bfleet\b|\bvehicles?\b|\bpump\b|\btruck stop\b|"
+    r"\bfleet\b(?!\s+(?:energy|services?|solutions|systems|fuels?|oil|petroleum|supply|propane|co\b|inc\b|llc\b|corp))|"
+    r"\bvehicles?\b|\bpump\b|\btruck stop\b|"
     r"\bunit #(?=[ \t]*(?:$|[a-z]{1,4}-?\d))|\bunit no\.?(?=[ \t]*(?:$|[a-z]{1,4}-?\d))",
     re.I | re.M,
 )
@@ -114,6 +115,40 @@ DECISIVE_STATIONARY_CUES = re.compile(
 SUPPORTING_STATIONARY_CUES = re.compile(
     r"space heat|\bkiln|\bbuilding\b|service address|\bpremises\b|\bmeter (?:number|#|id|reading)", re.I
 )
+
+
+# Anything that says the fuel is burned at a site (a heater, a generator, a bulk tank at a building). It blocks every
+# switch TO mobile that rests on context: a wrong category is worse than a halt.
+_ISSUER_WORDS = frozenset({"card", "cards", "fuel", "network", "payments", "payment", "bank", "fleet", "energy", "services"})
+
+STATIONARY_SIGNALS = re.compile(
+    r"\bboilers?\b|\bfurnaces?\b|\bgenerators?\b|\bgensets?\b|\bstandby\b|\bheaters?\b|\bheating\b|space heat|"
+    r"radiant|\bkilns?\b|day tank|\btherms?\b|\bbuilding\b|\bpremises\b|\bwarehouse\b|bulk tank|\basme\b|"
+    r"\bsite tank\b|\bfire pump\b|\bdock heat",
+    re.I,
+)
+
+
+def _corpus_text(parser_output: dict) -> str:
+    texts = [str(p.get("text") or "") for p in parser_output.get("pages") or [] if isinstance(p, dict)]
+    if not any(texts):
+        texts = [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
+    return "\n".join(texts)
+
+
+def has_stationary_signal(parser_output: dict) -> bool:
+    return bool(STATIONARY_SIGNALS.search(_corpus_text(parser_output)))
+
+
+def has_decisive_mobile_cue(parser_output: dict) -> bool:
+    """A cue that is vehicle context on its own (a fuel card, an odometer, a forklift, "vehicle fueling"): a pump,
+    a "fleet" word or a unit number is not."""
+
+    return bool(DECISIVE_MOBILE_CUES.search(_corpus_text(parser_output)))
+
+
+def may_switch_to_mobile(parser_output: dict) -> bool:
+    return has_decisive_mobile_cue(parser_output) and not has_stationary_signal(parser_output)
 
 
 def fuel_use_cues(parser_output: dict) -> tuple[list[str], list[str]]:
@@ -500,18 +535,22 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             for cell in row.cells:
                 text = cell.text.strip()
                 words = set(re.sub(r"[\W_]+", " ", text.casefold()).split())
-                if (words & _LEGAL_SUFFIXES and len(text) < 80 and not re.search(r"\d{3,}|@|www\.|\$|:", text)
+                if (words & _LEGAL_SUFFIXES and not words & _ISSUER_WORDS and len(text) < 80 and not re.search(r"\d{3,}|@|www\.|\$|:", text)
                         and self._looks_like_org_name(text)):
                     names.append(text)
         return names
 
-    def _read_card_sections(self, rows: Sequence[Row], records: list[UsageRecord]) -> tuple[list[UsageRecord], list[tuple[str, str]]]:
-        """Lines of a statement grouped by card take the vehicle their section banner names, and the lines of a card
-        held by another company (a mis-linked account) are left out with a note. Without section banners, or when
-        no customer can be told, nothing changes."""
+    def _read_card_sections(
+        self, rows: Sequence[Row], records: list[UsageRecord]
+    ) -> tuple[list[UsageRecord], list[tuple[str, str]], list[tuple[str, str]]]:
+        """Lines of a statement grouped by card take the vehicle their section banner names. The lines of a card whose
+        holder is clearly another company are left out (with a note) only when the statement has a clear customer
+        identity AND at least one of its cards positively matches it (so the identity is confirmed by the statement
+        itself); a holder that merely differs is kept and flagged for a check. Returns (kept lines, left out
+        (card, holder), to check (card, holder))."""
 
         if not records:
-            return records, []
+            return records, [], []
         banner_of: dict[int, Row | None] = {}
         current: Row | None = None
         for row in rows:
@@ -519,31 +558,39 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 current = row
             banner_of[row.index] = current
         if current is None:
-            return records, []
+            return records, [], []
         customers = self._statement_customers(rows)
-        kept: list[UsageRecord] = []
-        skipped: dict[str, str] = {}
+        holders: list[tuple[UsageRecord, Row | None, str, str, str]] = []  # record, banner, card, holder, verdict
         for record in records:
             line = record.quantity.row
             banner = banner_of.get(line.index) if line is not None else None
             match = self._CARD_BANNER.match(banner.cells[0].text.strip()) if banner is not None else None
             if match is None or banner is None:
-                kept.append(record)
+                holders.append((record, None, "", "", "unknown"))
                 continue
-            holder = (match.group("holder") or "").strip()
-            holder = self._BANNER_HOLDER_END.split(holder)[0].strip()
+            holder = self._BANNER_HOLDER_END.split((match.group("holder") or "").strip())[0].strip()
             words = set(re.sub(r"[\W_]+", " ", holder.casefold()).split())
-            if customers and words & _LEGAL_SUFFIXES and not _is_customer(holder, customers):
-                skipped.setdefault(masked_card(match.group("card")) or "", holder)
-                continue
-            vehicle = self._BANNER_VEHICLE.search(banner.cells[0].text)
-            if vehicle is not None and "vehicle" not in record.extra:
-                record.extra["vehicle"] = Located(vehicle.group(1), [banner.cells[0]], banner, CONF_TABLE,
-                                                  context=banner.cells[0].text)
+            verdict = "unknown"
+            if customers and words & _LEGAL_SUFFIXES:
+                verdict = "own" if _is_customer(holder, customers) else "other"
+            holders.append((record, banner, masked_card(match.group("card")) or "", holder, verdict))
+        confirmed = any(v == "own" for *_, v in holders)
+        kept: list[UsageRecord] = []
+        left_out: dict[str, str] = {}
+        to_check: dict[str, str] = {}
+        for record, banner, card, holder, verdict in holders:
+            if verdict == "other":
+                if confirmed:
+                    left_out.setdefault(card, holder)
+                    continue
+                to_check.setdefault(card, holder)
+            if banner is not None:
+                vehicle = self._BANNER_VEHICLE.search(banner.cells[0].text)
+                if vehicle is not None and "vehicle" not in record.extra:
+                    record.extra["vehicle"] = Located(vehicle.group(1), [banner.cells[0]], banner, CONF_TABLE,
+                                                      context=banner.cells[0].text)
             kept.append(record)
-        if not kept:
-            return records, []  # every card looked foreign: the customer was misjudged, read them all
-        return kept, sorted(skipped.items())
+        return kept, sorted(left_out.items()), sorted(to_check.items())
 
     def _fuel(self, text: str) -> tuple[str, str] | None:
         hit = normalize_mobile_fuel(text)
@@ -585,7 +632,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             })
         doc_fuel = self._document_fuel(rows)
         records = self._quantity_records(rows)
-        records, skipped_cards = self._read_card_sections(rows, records)
+        records, skipped_cards, checked_cards = self._read_card_sections(rows, records)
         unit_hint = self._document_unit(rows)
         units = {fuel_units.find_unit(r.unit_raw or (unit_hint.raw if unit_hint else "")) for r in records}
         if records and units <= ELECTRIC_UNITS:
@@ -667,6 +714,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                     ref[key] = mask_card_numbers(ref.get(key))
         notes = [f"Left out the lines of card {card}: it is held by {holder}, not by this account's customer."
                  for card, holder in skipped_cards]
+        notes += [f"Check: card {card} is held by {holder}, which differs from this account's customer. Its lines are kept."
+                  for card, holder in checked_cards]
         return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
     # ---------------------------------------------------------------------------------
@@ -840,19 +889,34 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         return Located(f"{merchant.raw}, {place.raw}", [*merchant.cells, *place.cells], merchant.row,
                        min(merchant.confidence, place.confidence), context=merchant.context)
 
-    _DATE_WORD = re.compile(r"(?<![A-Za-z])(?:delivery date|ticket date|date)\b\s*[:#]?\s*", re.IGNORECASE)
+    # Delivery, transaction, ship and service dates are the date of the fuel; a due, statement, print or invoice date,
+    # or a terms line, is not.
+    _DATE_WORD = re.compile(
+        r"(?<![A-Za-z])(?P<label>(?:delivery|delivered|transaction|ticket|ship(?:ping|ped)?|service|sale|fill|fuel(?:ing)?)"
+        r"\s+date|date\s+(?:delivered|shipped)|(?<!due )(?<!print )(?<!statement )(?<!invoice )(?<!order )date)\b"
+        r"\s*[:#]?\s*",
+        re.IGNORECASE,
+    )
 
     def _date_in_text_line(self, rows: Sequence[Row]) -> Located | None:
-        """A date printed after the word DATE inside a line of plain text ("TKT# SR0304-7712 DATE 03/04/2025 TERMINAL
-        Boise Rack"), where the line is one cell and no label cell stands beside it."""
+        """A date printed after a delivery / transaction / ship / service DATE inside a line of plain text ("TKT#
+        SR0304-7712 DATE 03/04/2025 TERMINAL Boise Rack"). A bare DATE counts only when the line holds no due, terms
+        or statement wording; a due-date-only ticket gives no date (the record is held, as with any undated one)."""
 
+        found: list[tuple[int, Located]] = []
         for row in rows[:30]:
             for cell in row.cells:
+                low = cell.text.lower()
                 for match in self._DATE_WORD.finditer(cell.text):
                     hit = parse_date(cell.text[match.end():])
-                    if hit is not None and hit[1] == 0:
-                        return Located(cell.text[match.end():][:hit[2]], [cell], row, CONF_DOCUMENT_SCAN, context=cell.text)
-        return None
+                    if hit is None or hit[1] != 0:
+                        continue
+                    specific = " " in match.group("label").strip()
+                    if not specific and re.search(r"\bdue\b|\bterms?\b|\bnet \d+|statement|invoice|print", low):
+                        continue
+                    located = Located(cell.text[match.end():][:hit[2]], [cell], row, CONF_DOCUMENT_SCAN, context=cell.text)
+                    found.append((0 if specific else 1, located))
+        return min(found, key=lambda f: f[0])[1] if found else None
 
     def _issuer(self, rows: Sequence[Row]) -> Located | None:
         """The organisation at the top of a laid-out card statement: the largest text near the top of page 1 (a

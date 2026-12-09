@@ -76,6 +76,8 @@ from backend.app.services.mobile_combustion_extractor import (
 from backend.app.services.mobile_combustion_extractor import (
     MobileCombustionExtractor,
     fuel_use_cues,
+    has_stationary_signal,
+    may_switch_to_mobile,
     names_combusted_fuel,
 )
 from backend.app.services.refrigerant_extractor import (
@@ -461,7 +463,8 @@ class PipelineOrchestrationService:
                         other_type = MOBFUEL_TYPE_ID if canonical_type_id == FUELQTY_TYPE_ID else FUELQTY_TYPE_ID
                         other_extractor = (MobileCombustionExtractor() if other_type == MOBFUEL_TYPE_ID
                                            else StationaryCombustionExtractor())
-                        if other_extractor.confirms(parser_output):
+                        if (other_type != MOBFUEL_TYPE_ID or may_switch_to_mobile(parser_output)) and (
+                                other_extractor.confirms(parser_output)):
                             # The cues are one-sided and the other fuel type's content check
                             # passes: read it as that type (e.g. a diesel log for a standby
                             # generator that the classifier took for fleet fuel).
@@ -1010,7 +1013,7 @@ class PipelineOrchestrationService:
         else:
             fuel_type = str(next(iter(fuel_leaders)))
         if (fuel_type == FUELQTY_TYPE_ID and PipelineOrchestrationService._fuel_cues_conflict(fuel_type, mobile, stationary)
-                and MobileCombustionExtractor().confirms(parser_output)):
+                and may_switch_to_mobile(parser_output) and MobileCombustionExtractor().confirms(parser_output)):
             return MOBFUEL_TYPE_ID  # a delivery to a vehicle fuel tank: the context is the fleet's and the content reads
         if PipelineOrchestrationService._fuel_cues_conflict(fuel_type, mobile, stationary):
             # A run log (run hours plus fuel added) is a generator's, whatever the classifier guessed: read it
@@ -1121,6 +1124,8 @@ class PipelineOrchestrationService:
         texts += [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
         if re.search(r"\bvin\b|serial|model year|registration|license plate", "\n".join(texts), re.IGNORECASE):
             return False
+        if has_stationary_signal(parser_output) or not may_switch_to_mobile(parser_output):
+            return False  # a generator, a heater or a building tank in the file: not for a rule to split
         return MobileCombustionExtractor().confirms(parser_output)
 
     @staticmethod
