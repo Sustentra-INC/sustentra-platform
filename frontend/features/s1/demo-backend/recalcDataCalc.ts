@@ -10,6 +10,7 @@ import type {
   RecalcAwaitingReview, RecalcCategory, RecalcLine, RecalcStep, RollupSourceKey,
 } from "../api/recalculation";
 import type { RecalculationSettings } from "../types/engagement";
+import { periodAsData } from "../utils/formatPeriod";
 import { demoGwpChoice } from "./methodology";
 import { companyRegionCode, demoCompanyRegion } from "./calcTrace/companyRegion";
 import { fugitiveLine } from "./calcTrace/fugitive";
@@ -263,7 +264,7 @@ export function calculate(): Calculated {
     const on = recordsOn(model, ml.key).filter((r) => r.accepted && r.quantity !== null);
     const withShare = on.map((r) => ({ r, share: shareInPeriod(r, model.period) }));
     for (const { r, share } of withShare) {
-      if (share === 0) excluded.push({ document_id: r.documentId, record: r.fileName, canonical_type_id: typeId(r), period: `${r.start ?? "?"} to ${r.end ?? "?"}`, reason: "outside_reporting_period" });
+      if (share === 0) excluded.push({ document_id: r.documentId, record: r.fileName, canonical_type_id: typeId(r), period: periodAsData(r.start, r.end), reason: "outside_reporting_period" });
     }
     const used = withShare.filter((x) => x.share > 0);
     if (!used.length) continue;
