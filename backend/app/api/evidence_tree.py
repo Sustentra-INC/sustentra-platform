@@ -31,7 +31,7 @@ from backend.app.core.db import get_db_session
 from backend.app.services import workpaper_export_service, workpaper_item_service
 from backend.app.services import calc_line_review, evidence_cache, methodology_gwp  # noqa: F401 - the modules the recalculation reads the decisions and the GWP choice from
 from backend.app.services.evidence_tree_service import EvidenceTreeService
-from backend.app.services.reviewed_evidence import add_exact_copies, decides_set_aside, inherit_for_parts
+from backend.app.services.reviewed_evidence import add_exact_copies, decides_set_aside, exact_copies, inherit_for_parts
 
 router = APIRouter(prefix="/v1", tags=["evidence-tree"])
 
@@ -60,7 +60,9 @@ async def document_decisions(db: AsyncSession, engagement: dict[str, Any]) -> di
 
     decisions = await stored_document_decisions(db, engagement)
     uploads = documents_api.current_upload_service()
-    copies = await run_in_threadpool(uploads.exact_copies, str(engagement["id"]))  # a file identical to an earlier one (B6)
+    find_copies = getattr(uploads, "exact_copies", None)  # a file identical to an earlier one (B6); one small query
+    copies = (await run_in_threadpool(find_copies, str(engagement["id"])) if find_copies is not None
+              else exact_copies(await run_in_threadpool(uploads.list_documents, str(engagement["id"]))))
     decisions = add_exact_copies(decisions, copies)
     if not decides_set_aside(decisions):
         return decisions  # nothing is withdrawn, a duplicate or replaced: no part has anything to inherit
