@@ -150,6 +150,8 @@ def readable(name: str, mime: str | None) -> bool:
         ("a.jpg", b"\xff\xd8\xff\xe0" + b"\x00" * 8, "image/jpeg"),
         ("a.jpeg", b"\xff\xd8\xff\xe0" + b"\x00" * 8, "image/jpeg"),
         ("a.tif", b"II*\x00" + b"\x00" * 8, "image/tiff"),
+        ("a.heic", b"\x00\x00\x00\x18ftypheic" + b"\x00" * 8, "image/heic"),
+        ("a.heif", b"\x00\x00\x00\x18ftypmif1" + b"\x00" * 8, "image/heic"),
         ("a.png", b"\xff\xd8\xff\xe0" + b"\x00" * 8, "image/jpeg"),  # the bytes decide, not the name
         ("a.xlsx", ZIP, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         ("a.docx", ZIP, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
@@ -176,6 +178,7 @@ def test_the_content_type_comes_from_the_bytes(name: str, content: bytes, conten
         ("renamed.xlsx", EXE),
         ("renamed.xls", ZIP),
         ("renamed.doc", PDF),
+        ("renamed.heic", PDF),
         ("renamed.csv", EXE),
         ("renamed.txt", b"abc\x00def"),
         ("script.exe", EXE),

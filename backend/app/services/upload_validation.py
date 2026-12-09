@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.app.services import image_pages
 from backend.app.services.parser_service import (
     CSV_EXTENSIONS,
     DOC_EXTENSIONS,
@@ -44,7 +45,7 @@ _TEXT_TYPES = {"csv": "text/csv", "text": "text/plain", "email": "message/rfc822
 # The extensions a stored file may carry, by reader. A file with none of them (a name ending .exe, or no extension, that a
 # client called application/pdf) is refused: what a download is called says what it is.
 _EXTENSIONS = {
-    "pdf": PDF_EXTENSIONS, "image": {".png", ".jpg", ".jpeg", ".tif", ".tiff"}, "excel": EXCEL_EXTENSIONS,
+    "pdf": PDF_EXTENSIONS, "image": {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif"}, "excel": EXCEL_EXTENSIONS,
     "xls": LEGACY_EXCEL_EXTENSIONS, "docx": DOCX_EXTENSIONS, "doc": DOC_EXTENSIONS, "csv": CSV_EXTENSIONS, "text": TEXT_EXTENSIONS,
     "email": EMAIL_EXTENSIONS,
 }
@@ -129,6 +130,8 @@ def sniff_content_type(kind: str, content: bytes) -> str | None:
             return "image/jpeg"
         if content.startswith((b"II*\x00", b"MM\x00*")):
             return "image/tiff"
+        if image_pages.sniff(content[:16]) == "heic":
+            return "image/heic"
         return None
     if kind in ("excel", "docx"):
         return (_XLSX if kind == "excel" else _DOCX) if content.startswith(b"PK\x03\x04") else None
