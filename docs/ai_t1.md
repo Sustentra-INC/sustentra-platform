@@ -40,7 +40,7 @@ Options:
 | `--region REGION` | `--provider bedrock`, and the Textract region with `--ocr`. Default: `AI_BEDROCK_REGION`, else `AWS_REGION` / `AWS_DEFAULT_REGION` |
 | `--ocr` | read scans and photos through Textract, as the app does with `TEXTRACT_ENABLED` on. Default off (they halt `ocr_required` and count as misses for both readers) |
 | `--max-ocr-usd N` | Textract budget, default 2. A page that could pass it is not sent; that document is listed under Read in part |
-| `--ocr-cache DIR` | OCR output per file hash, default `~/.cache/sustentra-ai-t1-ocr`. A rerun pays nothing for a page already read. Private (0700/0600) and never inside the repo: the files quote document text |
+| `--ocr-cache DIR` | OCR output per page sent to Textract (a photo is one file; a scanned PDF is one rendered page each), default `~/.cache/sustentra-ai-t1-ocr`. A rerun pays nothing for a page already read. Private (0700/0600) and never inside the repo: the files quote document text |
 | `--price-input USD` / `--price-output USD` | `--provider bedrock` only: dollars per million tokens, for a model that has no price in `pricing.py`. Without one the run refuses to start |
 
 By default the model is the app's configured one (`AI_MODEL`) on the Anthropic API. `--provider bedrock` compares other
@@ -151,5 +151,5 @@ The spend cap is separate from `--max-usd`: at $0.065 a page the default $2 read
 refused before the call and its document appears under Read in part, as does a document whose OCR call failed (no
 credentials, access denied, a throttle). The summary opens its mode line with `OCR: on` or `OCR: off`, with the pages read by
 Textract and their cost, the pages served from the cache, failed pages and pages refused by the cap; the console prints the
-same at the end, apart from the AI cost. With OCR on, documents that were scans no longer halt, so scores for the same sets
+same at the end, apart from the AI cost. The Textract client makes one attempt per page (no retries), so a page is billed at most once; a timeout or dropped connection is counted as one page against the cap, an error AWS answered as 0. A cache file that is not valid JSON is deleted and the page is read again under the cap. `--replay --ocr` still calls Textract for a page that is not cached (it is only the AI that is replayed). The summary shows an `OCR:` line only on an `--ocr` run. With OCR on, documents that were scans no longer halt, so scores for the same sets
 change: compare an OCR run only with another OCR run.

@@ -21,10 +21,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from botocore.exceptions import ClientError
+
 from backend.app.adapters.parsers.aws_textract_parser import AwsTextractParser
 from backend.app.adapters.parsers.base import build_failed_parser_output, build_warning
 from backend.app.services.parser_service import ParserService
-from backend.app.services.pdf_scan_pages import OCR_PAGE_LIMIT, SCAN_CAP_REACHED, SCAN_UNCHECKED
+from backend.app.services.pdf_scan_pages import OCR_PAGE_LIMIT, SCAN_CAP_REACHED, SCAN_UNCHECKED, unread_scan_pages
 from backend.app.services.textract_usage import estimate_microusd, price_mode
 
 MICRO = 1_000_000
@@ -67,7 +69,18 @@ class CachingTextractClient:
         return hashlib.sha256(document_bytes + b"|" + api.encode() + b"|" + ",".join(sorted(features)).encode()).hexdigest()
 
     def has(self, key: str) -> bool:
-        return (self._dir / f"{key}.json").is_file()
+        """A usable cached response. A file that is not valid JSON is deleted and counts as a miss, so the page goes
+        through the spend cap check like any other."""
+
+        path = self._dir / f"{key}.json"
+        if not path.is_file():
+            return False
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+            return True
+        except (OSError, ValueError):
+            path.unlink(missing_ok=True)
+            return False
 
     def analyze_document(self, **kwargs: Any) -> dict[str, Any]:
         document = kwargs["Document"]["Bytes"]
@@ -81,16 +94,21 @@ class CachingTextractClient:
                 return cached
             except (OSError, ValueError):
                 pass  # an unreadable cache file is a miss
-        if self._real is None:
-            self._real = self._real_factory()
+        price = estimate_microusd(1, price_mode(features))
         try:
+            if self._real is None:
+                self._real = self._real_factory()
             response: dict[str, Any] = (self._real.analyze_document(**kwargs) if features
                                         else self._real.detect_document_text(Document=kwargs["Document"]))
-        except Exception:
-            self._meter.failed_pages += 1  # AWS does not bill an error
+        except Exception as exc:
+            self._meter.failed_pages += 1
+            if not isinstance(exc, ClientError) and self._real is not None:
+                # AWS does not bill an error it answered. A timeout or a dropped connection may follow work it did: one
+                # page counts against the cap (there are no retries, see ``boto_client``).
+                self._meter.spent_micro += price
             raise
         self._meter.billed_pages += 1
-        self._meter.spent_micro += estimate_microusd(1, price_mode(features))
+        self._meter.spent_micro += price
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(response, default=str), encoding="utf-8")
         os.chmod(tmp, 0o600)
@@ -110,12 +128,34 @@ class OcrTextractParser(AwsTextractParser):
         features = self._resolved_feature_types()
         if not self._cache.has(self._cache.key(document_bytes, features)):
             if self._meter.would_exceed(estimate_microusd(1, price_mode(features))):
-                self._meter.refused_pages += 1
                 return build_failed_parser_output(
                     document_id=document_id, processing_run_id=processing_run_id, parser_name=self.parser_name,
                     warnings=[build_warning(SCAN_CAP_REACHED, "Not read: the --max-ocr-usd budget could be exceeded "
                                             "by this page.", severity="error")])
         return super().parse_bytes(document_bytes, document_id, processing_run_id)
+
+
+class OcrParserService(ParserService):
+    """``ParserService`` that counts, per document, the pages the cap left unread (the production loop stops asking
+    after the first refusal, so the parser alone sees only one)."""
+
+    meter: OcrMeter
+
+    def parse_document(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        output: dict[str, Any] = super().parse_document(*args, **kwargs)
+        self.meter.refused_pages += refused_pages(output)
+        return output
+
+
+def refused_pages(parser_output: dict[str, Any]) -> int:
+    """Pages the spend cap left unread in one document: those the warning names, or 1 for a whole-file refusal."""
+
+    total = 0
+    for warning in parser_output.get("warnings") or []:
+        if isinstance(warning, dict) and warning.get("code") == SCAN_CAP_REACHED:
+            ranges = unread_scan_pages({"warnings": [warning]})
+            total += sum(high - low + 1 for low, high in ranges) or 1
+    return total
 
 
 class OcrSetup:
@@ -127,11 +167,15 @@ class OcrSetup:
 
         def boto_client() -> Any:
             import boto3
+            from botocore.config import Config
 
-            return boto3.client("textract", **({"region_name": region} if region else {}))
+            # One attempt per page: a retry after a timeout could bill the page twice without the cap seeing it.
+            config = Config(retries={"total_max_attempts": 1}, read_timeout=120, connect_timeout=10)
+            return boto3.client("textract", config=config, **({"region_name": region} if region else {}))
 
         client = CachingTextractClient(cache_dir, self.meter, real_factory or boto_client)
-        self.parser_service = ParserService(live_textract_parser=OcrTextractParser(client, self.meter, region))
+        self.parser_service = OcrParserService(live_textract_parser=OcrTextractParser(client, self.meter, region))
+        self.parser_service.meter = self.meter
 
     def summary(self) -> str:
         m = self.meter

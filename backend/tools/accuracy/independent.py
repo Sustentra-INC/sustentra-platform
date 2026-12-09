@@ -214,7 +214,7 @@ def read_document(rules: PipelineOrchestrationService, ai: AiExtraction, ledger:
     base.update(
         ai=ai_doc, calls=ledger.calls, parts=outcome.windows_read, kind="records" if len(records) > 1 else "parts",
         input_tokens=ledger.input_tokens, output_tokens=ledger.output_tokens, cost_microusd=ledger.cost_microusd,
-        wall_s=round(timer.seconds - seconds_before, 3), not_read=_not_read(outcome) or gap, dropped=dict(outcome.dropped),
+        wall_s=round(timer.seconds - seconds_before, 3), not_read="; ".join(x for x in (_not_read(outcome), gap) if x) or None, dropped=dict(outcome.dropped),
         conflicts=sum(1 for i in filled if AI_CONFLICT in (i.get("validation_flags") or ())),
         parts_planned=planned, table_overlap_parts=overlap,
         ai_values=Counter(str(i.get("field_name")) for i in filled

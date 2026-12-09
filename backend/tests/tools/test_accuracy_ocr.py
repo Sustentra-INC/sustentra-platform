@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError, ReadTimeoutError
 from PIL import Image
 
 from backend.scripts import ai_t1_run as t1
@@ -24,7 +25,7 @@ class StubTextract:
     def analyze_document(self, **kwargs: Any) -> dict[str, Any]:
         self.calls += 1
         if self.fail:
-            raise RuntimeError("AccessDeniedException: textract:AnalyzeDocument")
+            raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "x"}}, "AnalyzeDocument")
         return {"Blocks": [{"Id": f"l{i}", "BlockType": "LINE", "Text": t, "Page": 1, "Confidence": 99.0,
                             "Geometry": {"BoundingBox": {"Left": 0.1, "Top": 0.05 * i, "Width": 0.5, "Height": 0.04}}}
                            for i, t in enumerate(LINES)]}
@@ -145,7 +146,9 @@ def test_cli_flags_and_the_cache_must_be_outside_the_repo(tmp_path: Path, capsys
     assert not repo_cache.exists()
     assert t1.main(["--dry-run", "--ocr", "--max-ocr-usd", "0", "--ocr-cache", str(tmp_path / "c"), "--set", "T",
                     str(docs), str(key)]) == 2
-    assert t1.main(["--dry-run", "--region", "us-east-1", "--set", "T", str(docs), str(key)]) == 2
+    assert t1.main(["--dry-run", "--region", "us-east-1", "--out", str(tmp_path / "r"), "--set", "T", str(docs),
+                    str(key)]) == 0
+    assert "ignored" in capsys.readouterr().err
 
 
 def test_main_with_ocr_reports_pages_and_cost_apart_from_the_ai(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -163,8 +166,80 @@ def test_main_with_ocr_reports_pages_and_cost_apart_from_the_ai(tmp_path: Path, 
     out = tmp_path / "out"
     assert t1.main(["--dry-run", "--ocr", "--ocr-cache", str(tmp_path / "c"), "--out", str(out), "--set", "T", str(docs),
                     str(key)]) == 0
-    assert "OCR: on: 0 pages read by Textract" in (out / "summary.md").read_text()
+    text = (out / "summary.md").read_text()
+    assert "OCR: on: 0 pages read by Textract" in text and "Textract (OCR) is on for this run" in text
     assert "OCR (Textract, apart from the AI cost): on:" in capsys.readouterr().out
     off = tmp_path / "off"
     assert t1.main(["--dry-run", "--out", str(off), "--set", "T", str(docs), str(key)]) == 0
-    assert "OCR: off" in (off / "summary.md").read_text()
+    assert "OCR:" not in (off / "summary.md").read_text()  # a run without --ocr writes the same summary as before
+
+
+def _scan_pdf(folder: Path, pages: int, name: str = "scan.pdf") -> Path:
+    import fitz
+
+    pdf = fitz.open()
+    for i in range(pages):
+        page = pdf.new_page(width=300, height=300)
+        buffer = io.BytesIO()
+        Image.new("RGB", (60, 60), (30 * i + 10, 90, 150)).save(buffer, "PNG")
+        page.insert_image(fitz.Rect(0, 0, 300, 300), stream=buffer.getvalue())
+    path = folder / name
+    pdf.save(path)
+    return path
+
+
+def test_refused_and_failed_pages_are_counted_exactly(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    ocr = _setup(tmp_path, StubTextract(), cap=0.10)  # one $0.065 page fits
+    doc = t1.rules_reader(ocr)(_scan_pdf(docs, 3))
+    assert doc["not_read"] and "scan_cap_reached" in doc["not_read"]
+    assert (ocr.meter.billed_pages, ocr.meter.refused_pages, ocr.meter.failed_pages) == (1, 2, 0)  # pages 2 and 3
+    failing = _setup(tmp_path / "f", StubTextract(fail=True))
+    t1.rules_reader(failing)(_scan_pdf(docs, 2, "two.pdf"))
+    assert (failing.meter.failed_pages, failing.meter.billed_pages, failing.meter.spent_micro) == (2, 0, 0)
+
+
+def test_a_client_that_cannot_be_built_is_a_failed_page(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+
+    def no_client() -> Any:
+        raise RuntimeError("no region")
+
+    ocr = OcrSetup(tmp_path / "c", 2.0, None, real_factory=no_client)
+    doc = t1.rules_reader(ocr)(_photo(docs))
+    assert doc["not_read"] and ocr.meter.failed_pages == 1 and ocr.meter.spent_micro == 0
+
+
+def test_a_corrupt_cache_file_goes_through_the_cap_like_a_miss(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    path = _photo(docs)
+    warm = _setup(tmp_path, StubTextract())
+    t1.rules_reader(warm)(path)
+    cached = next((tmp_path / "cache").iterdir())
+    cached.write_text("{not json")
+    stub = StubTextract()
+    tight = _setup(tmp_path, stub, cap=0.05)  # below one page
+    doc = t1.rules_reader(tight)(path)
+    assert stub.calls == 0 and tight.meter.spent_micro == 0 and "scan_cap_reached" in str(doc["not_read"])
+    assert not cached.exists()  # the unreadable file is gone
+
+
+def test_a_timeout_counts_one_page_against_the_cap_and_there_are_no_retries(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+
+    class Slow:
+        def analyze_document(self, **_k: Any) -> Any:
+            raise ReadTimeoutError(endpoint_url="https://textract.us-east-1.amazonaws.com")
+
+    ocr = OcrSetup(tmp_path / "c", 2.0, "us-east-1", real_factory=Slow)
+    doc = t1.rules_reader(ocr)(_photo(docs))
+    assert doc["not_read"] and (ocr.meter.failed_pages, ocr.meter.spent_micro) == (1, 65_000)
+    import inspect
+
+    from backend.tools.accuracy import ocr as ocr_module
+
+    assert "total_max_attempts" in inspect.getsource(ocr_module.OcrSetup.__init__)  # one attempt per page

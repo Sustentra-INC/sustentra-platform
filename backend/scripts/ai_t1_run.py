@@ -613,8 +613,11 @@ def render_summary(runs: list[SetRun], mode: str, meta: dict[str, str]) -> str:
                   "rules and AI precision and recall), so both readers cover the same documents.**", ""]
     lines += [
              f"Mode: **{mode}**. " + " ".join(f"{k}: {v}." for k, v in meta.items()), "",
-             "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
-             "reader sees its text (those cells count as misses for both).", ""]
+             ("Textract (OCR) is on for this run: scans and photos are read as in the app, and both readers see the same "
+              "OCR text; a page OCR could not read leaves its document under Read in part."
+              if "OCR" in meta else
+              "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
+              "reader sees its text (those cells count as misses for both)."), ""]
     if with_ai:
         lines += ["AI values are given the extractor's document type and records (record splitting and row selection "
                   "come from the extractor). Same key, scorer and tolerances for both readers. Document recognition and "
@@ -757,8 +760,7 @@ def main(argv: list[str] | None = None) -> int:
         print("--max-ocr-usd must be a number above 0", file=sys.stderr)
         return 2
     if args.region is not None and args.provider == "anthropic" and not args.ocr:
-        print("--region applies to --provider bedrock or --ocr only", file=sys.stderr)
-        return 2
+        print("note: --region applies to --provider bedrock or --ocr only; ignored", file=sys.stderr)
     ocr: OcrSetup | None = None
     if args.ocr:
         cache_dir = args.ocr_cache.expanduser()
@@ -845,7 +847,8 @@ def main(argv: list[str] | None = None) -> int:
     if rejected:
         not_read = sum(1 for r in runs for d in r.docs if d.get("not_read") == NOT_READ_REJECTED)
         meta["stopped"] = f"the key was rejected (401); {not_read} documents were not read"
-    meta["OCR"] = ocr.summary() if ocr else "off (scans and photos are not read: they halt ocr_required)"
+    if ocr:  # a run without --ocr writes the same summary as before
+        meta["OCR"] = ocr.summary()
     modes = getattr(real_client, "modes", None) if real_client is not None else None
     if modes:
         meta["structured output mode (calls)"] = ", ".join(f"{k} {v}" for k, v in sorted(modes.items()))
