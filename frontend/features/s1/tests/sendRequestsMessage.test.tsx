@@ -89,11 +89,11 @@ describe("the send window", () => {
     ],
   };
 
-  function open(onSend = vi.fn(() => 1)) {
+  function open(onSend = vi.fn(() => 1), engagement: typeof withContacts = withContacts) {
     render(
       <EvidenceRequests
         treeApi={demoTreeApi(() => ({ asks: seedAsks })).api}
-        engagement={withContacts}
+        engagement={engagement}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
         onOpenSource={vi.fn()}
@@ -129,6 +129,14 @@ describe("the send window", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0]).toHaveLength(2); // no message, so no recipients
+  });
+
+  it("reads Record as sent, not Send, when Setup has no client contacts", async () => {
+    const { panel, onSend } = open(vi.fn(() => 1), { ...withContacts, clientContacts: [] });
+    expect(within(panel).queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]).toHaveLength(2);
   });
 
   it("records without emailing after Open in mail, even with a contact ticked", async () => {

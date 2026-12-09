@@ -569,7 +569,7 @@ describe("a call that never answers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for kent_gas_sep_2025.pdf" }));
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Send to client" }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
-    const markSent = within(panel).getByRole("button", { name: "Send" });
+    const markSent = within(panel).getByRole("button", { name: "Record as sent" });
     fireEvent.click(markSent);
     expect(markSent).toBeDisabled();
 

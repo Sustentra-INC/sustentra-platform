@@ -263,7 +263,7 @@ const useOf = (note: unknown): "general" | "refrigerants" | "embedded" =>
       : "general";
 
 export function demoGwpChoice(engagementId: string): DemoGwpChoice {
-  const DEFAULT = "AR5 (default — not set in Methodology review)";
+  const DEFAULT = "AR5 (default)";
   const base: DemoGwpChoice = { set: "AR5", refrigerantSet: "AR5", label: DEFAULT, blocked: null, row: null, refrigerantRow: null, info: [] };
   const block = (message: string, label = message): DemoGwpChoice => ({ ...base, set: null, refrigerantSet: null, label, blocked: message });
   const state = stateFor(engagementId);

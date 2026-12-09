@@ -210,7 +210,7 @@ export function RecalculationInputs({
               <legend>Method</legend>
               <p className="s1-rc__field">
                 <span>GWP set</span>
-                <span data-testid="results-gwp-set">{gwpLabel(result)}. Change it in Methodology review.</span>
+                <span data-testid="results-gwp-set">{gwpLabel(result).replace(/ \(default — not set in Methodology review\)$/, " (default)")}. Change it in Methodology review.</span>
               </p>
               {fuelAsks.map((a) => (
                 <label key={a.key} className="s1-rc__field">

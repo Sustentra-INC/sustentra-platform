@@ -142,11 +142,11 @@ describe("calculation panels in Verification results", () => {
     const wording = () => block("Step 3 · Emissions by gas").querySelector(".s1-cp-gwp strong")?.textContent;
     expect(wording()).toBe("AR5");
     cleanup();
-    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, gwp_label: "AR5 (default — not set in Methodology review)" };
+    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, gwp_label: "AR5 (default)" };
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
     fireEvent.click(await screen.findByRole("button", { name: "Kent Cannery · MMBtu" }));
-    expect(wording()).toBe("AR5 (default — not set in Methodology review)");
+    expect(wording()).toBe("AR5 (default)");
   });
 
   it("opens a reference input's citation in a popover, with no Open in Evidence", async () => {
