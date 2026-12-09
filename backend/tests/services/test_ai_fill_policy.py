@@ -330,6 +330,32 @@ def test_a_renumbered_record_is_matched_by_its_key_and_another_field_is_not_kept
     assert not grandfather.has("fuel_type", "r7::GEN-7::2025-01-08", 7)  # another field
 
 
+def test_the_carry_over_falls_back_to_the_record_number_when_a_side_has_no_usable_key() -> None:
+    keyed = ai_fill_policy.grandfathered([
+        _decision("accepted", 7, "activity_quantity", 1.0, [AI_SUGGESTED], key="r7::GEN-7::2025-01-08")])
+    assert keyed.has("activity_quantity", None, 7)  # the re-read's record has no key
+    assert keyed.has("activity_quantity", "r7", 7)  # only an r7-style key
+    assert not keyed.has("activity_quantity", None, 8)
+    bare = ai_fill_policy.grandfathered([_decision("accepted", 7, "activity_quantity", 1.0, [AI_SUGGESTED], key="r7")])
+    assert bare.has("activity_quantity", "r7::GEN-7::2025-01-08", 7)  # the decision had only r7
+    assert bare.has("activity_quantity", None, 7) and not bare.has("activity_quantity", None, 9)
+
+
+def test_a_re_read_with_no_record_keys_still_asks_again_for_the_accepted_quantity() -> None:
+    accepted = _decision("accepted", 7, "activity_quantity", 107.5, [AI_SUGGESTED], key="r7::GEN-7::2025-01-08")
+    grandfather = ai_fill_policy.grandfathered([accepted])
+    parser_output, items = fuel_log()
+    items = [i for i in items if i["field_name"] != "account_number"]
+    items += [item("account_number", r, f"ACC-{r}", f"xlsx-Fuel Log-B{r + 1}") for r in range(1, 13)]
+    for entry in items:  # this read made no record keys
+        entry.pop("record_key", None)
+        entry["source_reference"].pop("record_key", None)
+    claude = FakeClaude([quantity(parser_output, 7)])
+    outcome, _ = run("CT-S1-MOBFUEL", claude, parser_output, items, grandfather=grandfather)
+    asks = [line for line in claude.calls[0]["content"].splitlines() if line.startswith("Record R")]
+    assert asks == ["Record R7. Fields to read: activity_quantity"] and outcome.suggested == 1
+
+
 class _Reviews:
     def __init__(self, decisions: list[dict[str, Any]] | None, fail: bool = False) -> None:
         self.decisions, self.fail = decisions or [], fail

@@ -44,10 +44,10 @@ class Grandfather:
         for held_identity, held_index, held_field in self.keys:
             if held_field != field_name:
                 continue
-            if identity and held_identity:
+            if identity and held_identity:  # both name the record (hint and period): that decides, whatever the number
                 if identity == held_identity:
                     return True
-            elif held_index == record_index:
+            elif held_index == record_index:  # a key on one side only, or none (or just r7): the record number
                 return True
         return False
 
@@ -72,7 +72,7 @@ def grandfathered(decisions: Iterable[Mapping[str, Any]]) -> Grandfather:
             continue
         identity = record_identity(record_key_of(snapshot))
         index = _record_index(snapshot)
-        key = (identity, None if identity else index, field_name)
+        key = (identity, index, field_name)  # both kept: a re-read may lack the key, or the number may move
         flags = snapshot.get("validation_flags") or []
         latest[key] = decision.get("decision") in ("accepted", "edited") and AI_SUGGESTED in flags
     return Grandfather(frozenset(k for k, kept in latest.items() if kept))
