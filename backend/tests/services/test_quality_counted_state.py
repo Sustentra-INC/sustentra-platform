@@ -11,11 +11,12 @@ def _found(result: dict, check: str) -> list[dict]:
     return [c for c in result["quality_checks"] if c["check"] == check]
 
 
-def test_an_accepted_bill_on_a_line_outside_the_period_is_counted_in_full() -> None:
+def test_an_accepted_bill_on_a_line_outside_the_period_is_not_counted() -> None:
     old = _gas(300, "2023-02-01", "2023-02-28", plant="St Louis Plant")
     result = _run(_store(("GAS-KC", [_gas(30000, "2025-01-01", "2025-01-31")]), ("OLD-STL", [old])))
     [found] = _found(result, "Q-005")
-    assert found["detail"]["counted"] == "in_full" and "counted in full because it was accepted" in found["message"]
+    assert found["detail"]["counted"] == "not_counted" and found["detail"]["not_counted_reason"] == "outside_period"
+    assert "so it is not counted, although it was accepted" in found["message"]
 
 
 def test_an_accepted_bill_on_no_line_is_not_said_to_be_counted() -> None:

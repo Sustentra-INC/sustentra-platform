@@ -13,12 +13,13 @@ the documents and says what to look at. The numbers are unchanged by it.
   printed twice in a file (``duplicate_statement_in_same_file``).
 - Q-004 Overlapping periods: two bills for the same facility and source covering the same
   days (``overlap_same_source_different_document_id`` / ``overlapping_period``).
-- Q-005 Bills across or outside the reporting period (BE-11k: counted in full as accepted, never split by days
-  or left out; the user decides): a bill running across the period's start or end
-  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period``; ``detail.counted`` says what the
-  totals do with it). A dated record (delivery, fuel-card transaction, service event) outside the period gets the
-  same ``outside_period``. One finding per document and counted state, however many bills or records of it lie
-  outside, with their count and date range. (Before 4 Dec 2026 the id was ``outside_period_counted``.)
+- Q-005 Bills across or outside the reporting period (methodology decision of 9 Dec 2026, ``period_allocation``): a
+  bill running across the period's start or end counts only its share (``cross_year_counted_in_part``, with the days
+  inside and in all, and ``detail.counted_fraction``); a bill wholly outside it counts zero, accepted or not
+  (``outside_period``; ``detail.counted`` is ``not_counted`` with reason ``outside_period``). A dated record (delivery,
+  fuel-card transaction, service event) outside the period gets the same ``outside_period``. One finding per document
+  and counted state, however many bills or records of it lie outside, with their count and date range. (Before 4 Dec
+  2026 the id was ``outside_period_counted``; before 9 Dec 2026 a crossing bill was ``cross_year_counted_in_full``.)
 - Q-003 Revised bill: a bill that says it replaces an earlier one (its reference is on the record),
   while that earlier bill is also in the evidence (``revised_bill_replaces_earlier``). The finding
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
@@ -41,6 +42,7 @@ import hashlib
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
+from backend.app.services import period_allocation
 from backend.app.services.facility_identifiers import same_number
 from collections import defaultdict
 from dataclasses import dataclass
@@ -680,9 +682,19 @@ _NOT_COUNTED_WHY = {
 }
 
 
-def _counting(record: EvidenceRecord) -> str:
-    """One sentence on what the totals do with this record."""
+def _counts_nothing_here(record: EvidenceRecord) -> bool:
+    """An accepted record on a line (or on a line left with no figure, which a record outside the period causes)."""
 
+    return record.count_state == "in_full" or (record.count_state == "not_counted"
+                                               and record.not_counted_reason == "no_figure")
+
+
+def _counting(record: EvidenceRecord, outside: bool = False) -> str:
+    """One sentence on what the totals do with this record (``outside``: its service period has no day in the
+    reporting period)."""
+
+    if outside and _counts_nothing_here(record):
+        return "It is outside the reporting period, so it is not counted, although it was accepted."
     if record.count_state == "in_full":
         return "It is counted in full because it was accepted."
     if record.count_state == "rejected":
@@ -692,10 +704,14 @@ def _counting(record: EvidenceRecord) -> str:
     if record.count_state == "not_counted":
         why = _NOT_COUNTED_WHY.get(record.not_counted_reason or "", "it is in no total")
         return f"It is accepted but not counted: {why}."
+    if outside:
+        return "It is not accepted, and it is outside the reporting period, so it is not counted."
     return "It is not accepted, so it is not counted; once accepted and on a line it would be counted in full."
 
 
-def _counted_detail(record: EvidenceRecord) -> dict[str, Any]:
+def _counted_detail(record: EvidenceRecord, outside: bool = False) -> dict[str, Any]:
+    if outside and _counts_nothing_here(record):  # accepted, on a line, and still nothing counts
+        return {"counted": "not_counted", "not_counted_reason": "outside_period"}
     out: dict[str, Any] = {"counted": record.count_state}
     if record.count_state == "not_counted":
         out["not_counted_reason"] = record.not_counted_reason or "other"
@@ -706,7 +722,17 @@ OUTSIDE_PERIOD = "outside_period"  # Q-005 trigger; ``detail.counted`` carries w
 LEGACY_OUTSIDE_PERIOD = "outside_period_counted"  # its id before 4 Dec 2026: read as the same trigger, never written
 
 
-def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> list[dict[str, Any]]:
+def _outside_group(record: EvidenceRecord) -> tuple[str, str, str | None]:
+    """One finding per document and counted state: what counts nothing here (accepted, or on a line left with no
+    figure) is one state, whatever the record's line."""
+
+    if _counts_nothing_here(record):
+        return record.document_id, "not_counted", "outside_period"
+    return record.document_id, record.count_state, record.not_counted_reason
+
+
+def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None,
+            allocation: str = period_allocation.DEFAULT_ALLOCATION) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     dated: dict[tuple[str, str, str | None], list[tuple[EvidenceRecord, tuple[date, date]]]] = {}
     for record in records:
@@ -717,8 +743,7 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
             # outside the reporting period (a day cannot cross its edge), and it counts as accepted all the same.
             span = _span(record)
             if period is not None and span is not None and not record.date_missing and _overlap_days(span, period) == 0:
-                dated.setdefault((record.document_id, record.count_state, record.not_counted_reason), []).append(
-                    (record, span))
+                dated.setdefault(_outside_group(record), []).append((record, span))
             continue
         if record.date_missing or (record.start is None and record.end is None):
             tail = "so it is counted in full" if record.count_state == "in_full" else None
@@ -734,24 +759,34 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         days = (span[1] - span[0]).days + 1
         inside = _overlap_days(span, period)
         if inside == 0:
-            dated.setdefault((record.document_id, record.count_state, record.not_counted_reason), []).append(
-                (record, span))
+            dated.setdefault(_outside_group(record), []).append((record, span))
             continue
         if not crosses:
             continue
         share = round(100 * inside / days, 1)
-        how = ("The accepted amount is counted in full, not split by days." if record.count_state == "in_full"
-               else counting)
+        found = period_allocation.share_of(span[0], span[1], period, allocation)
+        fraction = found.fraction if found is not None else 1.0
+        if record.count_state == "in_full":
+            if found is not None and found.numerator == found.denominator:
+                how = "It is counted in full, because its service period ends in the reporting period."
+            elif found is not None and found.numerator == 0:
+                how = "It is not counted here: it is counted in full in the period its service period ends in."
+            else:
+                how = (f"Only the {inside} of {days} days inside the period are counted: {share}% of the accepted "
+                       "amount.")
+        else:
+            how = counting
         message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()} ({days} days); "
-                   f"{inside} days ({share}%) fall in the reporting period. {how} "
+                   f"{inside} of {days} days ({share}%) fall in the reporting period. {how} "
                    "Confirm that is right for this bill.")
-        out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
-                            days_inside=inside, days_total=days, share_percent=share, **detail))
+        out.append(_finding("Q-005", "cross_year_counted_in_part", "info", [record], message,
+                            days_inside=inside, days_total=days, share_percent=share, counted_fraction=fraction,
+                            allocation=allocation, **detail))
     if period is None:
         return out  # nothing is outside a period that is not set
     for group in dated.values():  # one finding per document (and counted state), not one per bill or transaction
         first = group[0][0]
-        counting = _counting(first)
+        counting = _counting(first, outside=True)
         dates = sorted({d for _, span in group for d in (span[0], span[1])})
         when = (dates[0].isoformat() if dates[0] == dates[-1] else f"{dates[0].isoformat()} to {dates[-1].isoformat()}")
         all_dated = all(not r.periodic for r, _ in group)
@@ -770,7 +805,7 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         out.append(_finding("Q-005", OUTSIDE_PERIOD, "warning", [r for r, _ in group], message,
                             days_inside=0, records_outside=len(group),
                             first_date=dates[0].isoformat(), last_date=dates[-1].isoformat(),
-                            **extra, **_counted_detail(first)))
+                            **extra, **_counted_detail(first, outside=True)))
     return out
 
 
@@ -778,7 +813,8 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
 # Public
 # =========================================================================================
 def run_checks(records: list[EvidenceRecord], period: tuple[date | None, date | None],
-               resolutions: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+               resolutions: dict[str, dict[str, Any]] | None = None,
+               allocation: str = period_allocation.DEFAULT_ALLOCATION) -> list[dict[str, Any]]:
     """Every finding, warnings first. ``resolutions``: the user's resolutions of duplicate and overlap findings,
     by finding id (``{resolution, reason, by, at, signature}``)."""
 
@@ -796,7 +832,7 @@ def run_checks(records: list[EvidenceRecord], period: tuple[date | None, date | 
         *revisions,
         *_overlaps(periodic, duplicate_pairs | revision_pairs),
         *(_completeness(periodic, reporting) if reporting else []),
-        *_cutoff(records, reporting),
+        *_cutoff(records, reporting, allocation),
     ]
     order = {"warning": 0, "review": 1, "info": 2}
     findings = sorted(findings, key=lambda f: order[f["severity"]])

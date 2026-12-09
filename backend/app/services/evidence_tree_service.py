@@ -16,7 +16,7 @@ from typing import Any
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
-from backend.app.services import ai_facility, ai_value_check
+from backend.app.services import ai_facility, ai_value_check, period_allocation
 from backend.app.services import calculation_lines as cl
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
@@ -715,6 +715,18 @@ class EvidenceTreeService:
             out["fuel_type_flags"] = ["fuel_type_differs_from_line"]
         return out
 
+    @staticmethod
+    def _counted_share(value: cl.Covered, period: tuple[date | None, date | None], allocation: str) -> dict[str, Any]:
+        """``counted_share`` ({days_in, days_total, fraction}: "14 of 31 days"; None for a record with no usable
+        service dates or an engagement with no reporting period, which counts whole) and ``counted_quantity`` (the
+        accepted quantity times the fraction, exact; None until the value counts)."""
+
+        found = cl.counted_share(value, period, allocation)
+        counts = value.accepted and value.quantity is not None
+        return {"counted_share": found.to_dict() if found is not None else None,
+                "counted_quantity": ((found.counted(value.quantity) if found is not None else value.quantity)
+                                     if counts and value.quantity is not None else None)}
+
     def schedule(self, engagement: dict[str, Any], can_see: Callable[[dict], bool], key: str,
                  decisions: dict[str, dict[str, Any]] | None = None,
                  name_of: Callable[[str], str] = lambda login: login,
@@ -726,6 +738,7 @@ class EvidenceTreeService:
         kept them (they are only read here); otherwise both are worked out."""
 
         loaded = loaded or self.load(engagement, can_see, decisions)
+        allocation = period_allocation.allocation_of(engagement.get("settings"))
         line = next((ln for ln in loaded.lines if ln.key == key), None)
         if line is None and key in cl.GENERAL_TARGETS:
             line = self._general_line(key)  # the tree's General folder: a place for documents, not a calculation line
@@ -776,6 +789,9 @@ class EvidenceTreeService:
                 rows[-1].update(fuel_note)
                 covered.append(cl.Covered(start, end, to_number(shown), unit, reviewed and not held,
                                           doc.document_id, tuple(waiting)))
+                # what share of the quantity counts in the reporting period: the one the recalculation counts it with
+                share = self._counted_share(covered[-1], loaded.period, allocation)
+                rows[-1].update(share)
                 who = name_of(item.reviewer) if item.reviewer else None
                 page = (item.source_reference or {}).get("page_number")
                 decision = item.status if item.status != "unreviewed" else "not_reviewed"
@@ -788,6 +804,7 @@ class EvidenceTreeService:
                     "file_name": doc.document.get("file_name"), "page": page, "candidate_id": item.candidate_id,
                     "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
                     "waiting_on": waiting, "rejected_fields": rejected,
+                    **share,
                     **self._ai_read(item),
                     "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
                     "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
@@ -829,8 +846,11 @@ class EvidenceTreeService:
             # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
             "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
             "reporting_period": {"start": _iso(loaded.period[0]), "end": _iso(loaded.period[1])},
-            "coverage": cl.month_coverage(loaded.period, covered, exact=exact_months, unit=export_unit),
-            **({"coverage_totals": cl.coverage_totals(loaded.period, covered, unit=export_unit)}
+            "period_allocation": allocation,
+            "coverage": cl.month_coverage(loaded.period, covered, exact=exact_months, unit=export_unit,
+                                          allocation=allocation),
+            **({"coverage_totals": cl.coverage_totals(loaded.period, covered, unit=export_unit,
+                                                      allocation=allocation)}
                if exact_months else {}),
             "identifiers": self._identifiers(line, on_line),
             "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},

@@ -67,7 +67,7 @@ STEAM_LEVEL2 = "Steam"
 UNIT_SOURCE = "fuel_units conversion table"
 DISTANCE_SOURCE = "Vehicle group distance entered under Recalculation inputs"
 BIOGENIC_FLAG = "biogenic_co2_reported_separately"
-UNCOUNTED_PERIOD_FLAGS = frozenset({"counted_outside_reporting_period", "crosses_reporting_period"})
+UNCOUNTED_PERIOD_FLAGS = frozenset({"not_counted_outside_reporting_period", "crosses_reporting_period"})
 log = logging.getLogger(__name__)
 NO_FIGURE_FLAG = "negative_activity_total"  # BE-11k
 

@@ -313,15 +313,15 @@ def test_one_total_per_fuel_type_across_bills_and_units() -> None:
 
 
 def test_bills_spanning_the_reporting_period_are_counted_as_accepted() -> None:
-    """BE-11k. Before: 3100 x 18/31 = 1800 MMBtu x 53.06 / 1000 = 95.508 t CO2, flag prorated_to_reporting_period.
-    After: the accepted 3,100 MMBtu x 53.06 / 1000 = 164.486 t CO2, flag crosses_reporting_period."""
+    """9 Dec 2026: a bill across the boundary counts its days inside: 3100 x 18/31 = 1800 MMBtu x 53.06 / 1000 =
+    95.508 t CO2, flag crosses_reporting_period (BE-11k had counted the accepted 3,100 MMBtu in full)."""
 
     store = FakeStore()
     # 31-day bill (Dec 19 - Jan 18), 18 days of it in the reporting year
     store.add_document("DEC-JAN", "CT-S1-FUELQTY", [_gas(3100, start="2024-12-19", end="2025-01-18")])
     result = _service(store).recalculate(_engagement(), _own)
     line = result["categories"]["stationary_combustion"]["lines"][0]
-    assert line["mass_t"]["CO2"] == pytest.approx(164.486, rel=1e-12)
+    assert line["mass_t"]["CO2"] == pytest.approx(95.508, rel=1e-12)
     assert "crosses_reporting_period" in line["flags"] and "prorated_to_reporting_period" not in line["flags"]
 
 
@@ -400,11 +400,11 @@ def test_mobile_fuel_receipts_sum_per_fuel_and_skip_other_years() -> None:
     store = FakeStore()
     store.add_document("CARD-STMT", "CT-S1-MOBFUEL", [_fill(40, "2025-03-02"), _fill(60, "2025-03-09"),
                                                       _fill(15, "2025-03-04", "gasoline"),
-                                                      _fill(500, "2024-12-30")])  # last year: still counted (BE-11k)
+                                                      _fill(500, "2024-12-30")])  # last year: counts zero
     result = _service(store).recalculate(_engagement(), _own)
     lines = {line["key"]: line for line in result["categories"]["mobile_combustion"]["lines"]}
-    # BE-11k. Before: 40 + 60 = 100 gal (the 500 gal of 2024-12-30 left out), 1.021 t. After: all accepted, 600 gal.
-    assert lines["Diesel Fuel"]["mass_t"]["CO2"] == pytest.approx(600 * 10.21 / 1000, rel=1e-12)  # Table 2: 6.126 t
+    # 9 Dec 2026: a receipt dated outside the reporting period counts zero, accepted or not: 40 + 60 = 100 gal, 1.021 t.
+    assert lines["Diesel Fuel"]["mass_t"]["CO2"] == pytest.approx(100 * 10.21 / 1000, rel=1e-12)
     assert lines["Motor Gasoline"]["mass_t"]["CO2"] == pytest.approx(15 * 8.78 / 1000)
     # receipts carry no vehicle type / model year / distance: CH4 and N2O need vehicle groups
     assert "ch4_n2o_need_vehicle_groups" in result["categories"]["mobile_combustion"]["flags"]
@@ -492,7 +492,7 @@ def test_a_credit_in_an_unusable_unit_does_not_take_the_valid_records_with_it() 
     # the credit is shown, not counted: no "counted because you accepted it" for it, no overlap "counted twice"
     assert result["outside_period_items"] == []
     assert "counted twice" not in json.dumps(result)
-    assert "counted_outside_reporting_period" not in json.dumps(result)  # the uncounted 2024 bill sets no line flag
+    assert "not_counted_outside_reporting_period" not in json.dumps(result)  # the uncounted 2024 bill sets no line flag
 
 
 def test_a_credit_in_an_unusable_mobile_unit_keeps_the_gallons() -> None:
@@ -542,9 +542,9 @@ def test_settings_validation() -> None:
             validate_recalculation_settings(bad)
 
 
-def test_records_outside_the_reporting_period_count_as_accepted_and_say_so() -> None:
-    """BE-11k. Before: the 2024 bills were listed under ``excluded`` and counted nothing (CO2 = 1000 x 53.06 / 1000 =
-    53.06 t). After: the system flags, the user decides: all 1,500 MMBtu count, 79.59 t."""
+def test_records_outside_the_reporting_period_count_zero_and_say_so() -> None:
+    """9 Dec 2026. BE-11k had counted all 1,500 MMBtu (79.59 t) as accepted. A record with no day inside the reporting
+    period counts zero, accepted or not: CO2 = 1000 x 53.06 / 1000 = 53.06 t. It is flagged and listed."""
 
     store = FakeStore()
     store.add_document("GAS-2024", "CT-S1-FUELQTY", [_gas(500, start="2024-01-01", end="2024-01-31")])
@@ -553,10 +553,11 @@ def test_records_outside_the_reporting_period_count_as_accepted_and_say_so() -> 
     result = _service(store).recalculate(_engagement(), _own)
     assert result["excluded"] == []
     line = result["categories"]["stationary_combustion"]["lines"][0]
-    assert line["mass_t"]["CO2"] == pytest.approx(1500 * 53.06 / 1000, rel=1e-12)
-    assert "counted_outside_reporting_period" in line["flags"]
-    # the electricity bill counts too, so it asks for its grid region
-    assert any(item["kind"] == "grid_region" for item in result["needs_input"])
+    assert line["mass_t"]["CO2"] == pytest.approx(1000 * 53.06 / 1000, rel=1e-12)
+    assert "not_counted_outside_reporting_period" in line["flags"]
+    # the 2024 gas bill is listed as outside the period (the electricity bill counts 0 MWh)
+    assert {i["document_id"] for i in result["outside_period_items"]} == {"GAS-2024"}
+    assert all(i["counted"] is False for i in result["outside_period_items"])
 
 
 # --- the reviewer's document decisions and Setup facilities ----------------------------------
@@ -684,10 +685,10 @@ def test_refrigerant_records_need_the_reviewed_amounts_their_service_type_uses()
     result = _service(store).recalculate(_engagement(), _own)
     waiting = {a["document_id"]: a["fields"] for a in result["awaiting_review"]}
     assert waiting == {"RETIRE": ["equipment_capacity"]}
-    assert result["excluded"] == []  # BE-11k: before, OLD (2024-11-01) was left out as outside the reporting period
+    assert result["excluded"] == []
     fugitive = result["categories"]["fugitive_refrigerants"]
-    # before: 72 oz = 4.5 lb; after: OLD's 3 lb counts too (BE-11k), 7.5 lb
-    assert fugitive["lines"][0]["steps"][0]["result"] == pytest.approx(7.5, rel=1e-12)
+    # 72 oz = 4.5 lb; OLD (2024-11-01) is outside the reporting period and counts zero (9 Dec 2026)
+    assert fugitive["lines"][0]["steps"][0]["result"] == pytest.approx(4.5, rel=1e-12)
 
 
 def test_refrigerant_gwps_are_validated() -> None:

@@ -404,7 +404,7 @@ def line_parts(contribs: list[Any], *, gas: str, gwp: Mapping[str, Any] | None, 
             "period_start": iso(c.start), "period_end": iso(c.end or c.start), "document_id": c.record.document_id,
             "evidence_code": None, "file_name": c.record.file_name, "record": c.record.label,
             "candidate_id": getattr(main, "candidate_id", None),
-            "review": getattr(main, "status", None), "quantity": c.quantity, "unit": unit, "share_in_period": 1.0,
+            "review": getattr(main, "status", None), "quantity": c.quantity, "unit": unit, "share_in_period": c.share,
             "counted_quantity": c.counted, "counted_in_base": c.counted, "service_type": kind, "terms": own,
             "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing, "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary,
             "candidates": {k: getattr(fields.get(_TERM_FIELD[k]), "candidate_id", None) for k in own}})

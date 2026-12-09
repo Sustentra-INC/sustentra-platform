@@ -31,6 +31,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
+from backend.app.services import period_allocation
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
     MOBILE,
@@ -1021,15 +1022,26 @@ def main_unit(values: list[Covered], preferred: str | None = None) -> str | None
     return max(held, key=lambda u: held[u]) if held else None
 
 
+def counted_share(value: Covered, period: tuple[date | None, date | None],
+                  allocation: str = period_allocation.DEFAULT_ALLOCATION) -> period_allocation.PeriodShare | None:
+    """The share of this value's quantity that counts in the reporting period (``period_allocation``): the one the
+    recalculation counts it with. None when the value has no usable service dates or the engagement no period."""
+
+    return period_allocation.share_of(value.start or value.end, value.end or value.start, period, allocation)
+
+
 def coverage_totals(period: tuple[date | None, date | None], values: list[Covered], *,
-                    unit: str | None = None) -> dict[str, Any] | None:
+                    unit: str | None = None, allocation: str = period_allocation.DEFAULT_ALLOCATION
+                    ) -> dict[str, Any] | None:
     """What the months of ``month_coverage(..., exact=True)`` leave out, so they can be tied to the line's total
-    (None when no accepted value has a quantity). In the months' unit: ``line_total`` (every accepted quantity,
-    as the recalculation counts it, whatever its dates), ``outside_period`` (the share of dated values on days
-    outside the reporting period) and ``undated`` (accepted quantities with no usable service dates). The months
-    plus ``outside_period`` plus ``undated`` are ``line_total``. A quantity in another dimension that cannot be
-    converted (ccf next to MMBtu) is in none of those: ``other_units`` gives each such unit's whole accepted
-    quantity (dated, undated or outside the period), which the totals count in that unit. Display only."""
+    (None when no accepted value has a quantity). In the months' unit: ``line_total`` (what the recalculation
+    counts: each accepted quantity times the share of its service period inside the reporting period, whole when it
+    has no usable dates), ``undated`` (the accepted quantities with no usable service dates, counted whole) and
+    ``outside_period`` (the part of dated quantities NOT counted, on days outside the reporting period). The months
+    plus ``undated`` are ``line_total``; ``outside_period`` is the part left out, for information. A quantity in
+    another dimension that cannot be converted (ccf next to MMBtu) is in none of those: ``other_units`` gives each
+    such unit's counted quantity (dated, undated or outside the period), which the totals count in that unit.
+    Display only."""
 
     dated = [(v.start or v.end, v.end or v.start, v) for v in values]
     usable = [(s, e, v) for s, e, v in dated if s is not None and e is not None and s <= e]
@@ -1049,28 +1061,34 @@ def coverage_totals(period: tuple[date | None, date | None], values: list[Covere
             try:
                 quantity = fuel_units.convert_exact(quantity, value.unit, unit)
             except ValueError:
-                other[str(value.unit)] = other.get(str(value.unit), 0.0) + value.quantity
+                shown = counted_share(value, period, allocation)
+                other[str(value.unit)] = other.get(str(value.unit), 0.0) + (
+                    shown.counted(value.quantity) if shown is not None else value.quantity)
                 found = True
                 continue
         found = True
-        total += quantity
         if start is None or end is None or start > end:
+            total += quantity
             undated += quantity
-        elif first is not None and last is not None:
-            span = (end - start).days + 1
-            inside = max(0, (min(end, last) - max(start, first)).days + 1)
-            outside += quantity * (span - inside) / span
+        else:
+            share = counted_share(value, period, allocation)
+            counted = share.counted(quantity) if share is not None else quantity
+            total += counted
+            outside += quantity - counted
     if not found:
         return None
     return {"unit": unit, "line_total": total, "outside_period": outside, "undated": undated, "other_units": other}
 
 
 def month_coverage(period: tuple[date | None, date | None], values: list[Covered], *,
-                   exact: bool = False, unit: str | None = None) -> list[dict[str, Any]]:
-    """Display only (BE-11k): feeds no total. Per month of the reporting period (else the months the values span): counted when
+                   exact: bool = False, unit: str | None = None,
+                   allocation: str = period_allocation.DEFAULT_ALLOCATION) -> list[dict[str, Any]]:
+    """Display only: feeds no total, but adds up to the line's counted total with the same share
+    (``period_allocation``). Per month of the reporting period (else the months the values span): counted when
     accepted values cover all its days, counted in part when they cover some, not reviewed
     when a document covers it but no accepted value does, no document otherwise. A value's
-    quantity is spread evenly over its service period's days. The quantity is rounded to 4 decimals (the Evidence
+    counted quantity (the share of it inside the reporting period) is spread evenly over the service period's days
+    inside the period. The quantity is rounded to 4 decimals (the Evidence
     schedule's contract); ``exact=True`` gives it as summed, for the workpaper; ``unit`` names the unit the months are in (default: the
     first accepted dated value's, as before)."""
 
@@ -1112,7 +1130,9 @@ def month_coverage(period: tuple[date | None, date | None], values: list[Covered
             if value.accepted:
                 counted |= overlap
                 if value.quantity is not None:
-                    share = value.quantity * len(overlap) / len(span)
+                    judged = counted_share(value, period, allocation) if clip else None
+                    share = (judged.spread(value.quantity, len(overlap)) if judged is not None
+                             else value.quantity * len(overlap) / len(span))
                     if value.unit == unit or not unit or not value.unit:
                         quantity, has_quantity = quantity + share, True
                     else:

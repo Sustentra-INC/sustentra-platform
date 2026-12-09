@@ -137,9 +137,9 @@ def test_each_gas_record_keeps_its_own_pages_and_key(targets: list[dict]) -> Non
     assert len(set(keys.values())) == 12 and "2024-12-12..2025-01-12" in keys[1]
 
 
-def test_the_first_statement_crossing_the_year_end_is_counted_as_accepted(targets: list[dict]) -> None:
-    """BE-11k. 12 of its 32 days (12/12/2024 to 01/12/2025) fall in 2025. Before: 3,484.8 therms -> 1,306.8 therms,
-    348.48 x 12/32 x 53.06 / 1000 = 6.9339 t CO2. After: the accepted 348.48 MMBtu, 348.48 x 53.06 / 1000 = 18.4903 t."""
+def test_the_first_statement_crossing_the_year_end_is_counted_in_part(targets: list[dict]) -> None:
+    """12 of its 32 days (12/12/2024 to 01/12/2025) fall in 2025: 348.48 x 12/32 x 53.06 / 1000 = 6.9339 t CO2
+    (BE-11k had counted the accepted 348.48 MMBtu, 18.4903 t)."""
 
     first = _read(_bundle(), targets)[0]
     start, end = first["service_period_start"]["normalized_value"], first["service_period_end"]["normalized_value"]
@@ -150,7 +150,7 @@ def test_the_first_statement_crossing_the_year_end_is_counted_as_accepted(target
         "service_address": (ADDRESS, None)}], canonical_type_id="CT-S1-FUELQTY")
     line = recalculate(store, FACILITIES)["categories"]["stationary_combustion"]["lines"][0]
     assert "crosses_reporting_period" in line["flags"] and "prorated_to_reporting_period" not in line["flags"]
-    assert line["mass_t"]["CO2"] == pytest.approx(348.48 * 53.06 / 1000, rel=1e-12)
+    assert line["mass_t"]["CO2"] == pytest.approx(348.48 * 12 / 32 * 53.06 / 1000, rel=1e-12)
 
 
 def test_a_statement_repeated_from_another_document_is_flagged_and_nothing_is_excluded(targets: list[dict]) -> None:

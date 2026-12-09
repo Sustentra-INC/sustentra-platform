@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 from typing import Any
 
+import pytest
 from openpyxl import Workbook, load_workbook
 
 from backend.app.services.workpaper_export_service import build_workbook
@@ -420,9 +421,10 @@ def test_sources_cover_every_category_of_a_real_recalculation_with_no_record_twi
     found = [(r["Document"], r["Record"]) for r in rows]
     assert len(found) == len(set(found)) and set(found) == set(expected) and len(found) == len(expected) == 8
     by_document = {r["Document"]: r for r in rows}
-    # BE-11k. Before: share 18/31 and 1,800 counted of the 3,100. After: the accepted 3,100 in full.
-    assert by_document["GAS-2.pdf"]["Share counted in the period"] == 1
-    assert by_document["GAS-2.pdf"]["Quantity"] == 3100 and by_document["GAS-2.pdf"]["Quantity counted"] == 3100
+    # 9 Dec 2026: share 18/31, 1,800 counted of the 3,100 (BE-11k had counted the accepted 3,100 in full).
+    assert by_document["GAS-2.pdf"]["Share counted in the period"] == pytest.approx(18 / 31)
+    assert by_document["GAS-2.pdf"]["Quantity"] == 3100
+    assert by_document["GAS-2.pdf"]["Quantity counted"] == pytest.approx(3100 * 18 / 31)
     assert "Not on a line" not in {r["Line"] for r in rows}  # records on no line are not counted by the categories
 
 
@@ -451,7 +453,7 @@ def test_warnings_names_a_record_the_totals_do_not_count_as_not_counted() -> Non
         return _finding(trigger=trigger, check="Q-005", severity="warning",
                         message="old.pdf ...", detail={"counted": state})
 
-    states = ["not_accepted", "not_counted", "rejected", "needs_evidence", "in_full"]
+    states = ["not_accepted", "not_counted", "rejected", "needs_evidence"]
     legacy = _rows(_book(recalculation={"quality_checks": [outside(s, "outside_period_counted") for s in states]}),
                    "Warnings", header_row=2)  # a finding saved under the id used before 4 Dec 2026 reads the same
     rows = _rows(_book(recalculation={"quality_checks": [outside(s) for s in states]}), "Warnings", header_row=2)
@@ -460,5 +462,12 @@ def test_warnings_names_a_record_the_totals_do_not_count_as_not_counted() -> Non
         "Bill is outside the reporting period (not accepted, not counted)",
         "Bill is outside the reporting period (accepted, not counted)",
         "Bill is outside the reporting period (rejected, not counted)",
-        "Bill is outside the reporting period (needs more evidence, not counted)",
-        "Bill is outside the reporting period (counted)"]
+        "Bill is outside the reporting period (needs more evidence, not counted)"]
+    # a finding saved before 9 Dec 2026 says "counted" (in_full); a new one says the bill is not counted
+    old_counted = _rows(_book(recalculation={"quality_checks": [outside("in_full", "outside_period_counted")]}),
+                        "Warnings", header_row=2)
+    assert old_counted[0]["Check"] == "Bill is outside the reporting period (counted)"
+    new_outside = _finding(trigger="outside_period", check="Q-005", severity="warning", message="old.pdf ...",
+                           detail={"counted": "not_counted", "not_counted_reason": "outside_period"})
+    assert _rows(_book(recalculation={"quality_checks": [new_outside]}), "Warnings", header_row=2)[0]["Check"] == \
+        "Bill is outside the reporting period (not counted)"
