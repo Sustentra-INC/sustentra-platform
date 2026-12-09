@@ -120,6 +120,11 @@ describe("Methodology review with values the engagement already knows", () => {
     expect(screen.queryByRole("button", { name: /Suggested by Sustentra's AI/ })).toBeNull();
   });
 
+  it("shows no read summary when nothing was read: values from Setup and the documents are not a read", async () => {
+    await open(withKnown());
+    expect(screen.queryByLabelText("Summary of the read")).toBeNull();
+  });
+
   it("counts them as waiting for review and offers Accept on each", async () => {
     await open(withKnown());
     expect(screen.getByText("2 suggested, waiting for review")).toBeTruthy();
