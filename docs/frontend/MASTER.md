@@ -239,11 +239,12 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | 6 | 6 Dec 2026 | Do not build the read-only earlier notes list: the moved notes would show twice. | Report section 2, row 2 |
 | 7 | 6 Dec 2026 | The `drawnWhole` gate (`S1WorkpaperApp.tsx:2506-2507`) stays demo-only. | Report section 1 |
 | 8 | 6 Dec 2026 | Remove "Keep me signed in". Making it work needs a server session-length setting, which is not ticketed. | Report section 3 |
-| 9 | 6 Dec 2026 | Word and email in their original layout (B-9) is parked: nothing to do for it now. | Report section 4.1 |
+| 9 | 6 Dec 2026 | Word and email in their original layout (B-9) is parked: nothing to do for it now. Superseded 9 Dec: B-9 is live, built on `fe-backup/b-live-wiring` (decision 14). | Report section 4.1 |
 | 10 | 6 Dec 2026 | The engagement switcher is High, and the first fix after this PR. | Report sections 9 and START HERE |
 | 11 | 6 Dec 2026 | A provider admin is read-only across client organizations by design; the server keeps its 403 "Forbidden". | Report section 6 |
 | 12 | 6 Dec 2026 | Build only the frontend part of a BOTH item, and only after its backend ticket is live. | Report, header |
 | 13 | 7 Dec 2026 | Picking an engagement in the sidebar switcher opens it in place (as Setup's engagement picker does) and shows its Dashboard. | Debo |
+| 14 | 9 Dec 2026 | Word and email files show in their original layout from `GET /documents/{id}/rendered`: the `html` is only the `srcDoc` of an iframe with no `allow-scripts` and a CSP of `script-src 'none'`, never `innerHTML`. A value is outlined at the characters of the server's `line_map`; a value whose line has `block: null` shows in the lines view. Layout and Lines are a toggle. Click a mark to pick its value. | for-debo-8dec-next.md, section 3 (B-9) |
 
 ## 5. Dependencies
 
@@ -261,7 +262,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | B-6 | Findings count from the tree (4.9b) | no |
 | B-7 | Activity Setup rows (4.9e) | no |
 | B-8 | Ask Sustentra on real data (4.8, 9.M1) | no |
-| B-9 | Word and email original layout | no (parked) |
+| B-9 | Word and email original layout | yes; wired on `fe-backup/b-live-wiring` |
 | B-11 | Line sets fuel type: `fuel_type_source`, `fuel_type_flags` | no |
 | R-1 | "Examined by" picker (9.H2) | yes; wired on `fe-backup/b-live-wiring` |
 | R-2 | Removes the old demo evidence routes; nothing calls them today (per audit 6 Dec, not re-checked) | no |

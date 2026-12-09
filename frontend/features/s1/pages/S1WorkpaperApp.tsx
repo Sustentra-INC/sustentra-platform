@@ -2652,6 +2652,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 <DocumentContentView
                   key={documentId}
                   documentId={documentId}
+                  layout={format === "docx" || /\.eml$/i.test(item?.filename ?? "")}
                   marks={marks ?? []}
                   selectedId={pick?.selectedId ?? null}
                   onPickAmong={pick?.onPickAmong}

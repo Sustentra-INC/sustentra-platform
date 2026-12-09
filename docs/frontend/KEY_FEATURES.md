@@ -24,6 +24,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Jump to source: opens the page and outlines the quote — `frontend/features/s1/tests/backendPageViewOpenAt.test.tsx` › "opens at that page and outlines every box of the selected quote"
 - Highlight in an Excel cell, on its sheet — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a workbook value in its cell, on its sheet"
 - Highlight in a CSV file — `frontend/features/s1/tests/documentContent.test.tsx` › "finds a CSV value's cell in its row by the value's text"
+- Word and email in their original layout, in a sandboxed frame with no script — `frontend/features/s1/tests/renderedDocument.test.tsx` › "shows the html only in an iframe that runs no script, never in the page"
 - Highlight in a Word file — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a Word value's words in its line and picks every value read there"
 - Add a value by hand: highlight a figure on the page, or type it — `frontend/features/s1/tests/addedByHand.test.tsx` › "saves the box drawn as fractions of the page image"
 - Accept a single value — no test yet
