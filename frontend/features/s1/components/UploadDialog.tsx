@@ -429,15 +429,24 @@ function UploadProgress({
     <div className="s1-upq">
       <div className="s1-upq__head" aria-live="polite">
         <strong>
+          {/* One count at a time: bytes while sending, then files read. */}
           {running
-            ? `Uploading ${sending.length} file${sending.length === 1 ? "" : "s"} · ${percent}%`
+            ? percent < 100
+              ? `Uploading ${sending.length} file${sending.length === 1 ? "" : "s"} · ${percent}%`
+              : `Reading · ${finished} of ${tasks.length} done`
             : `${tasks.length - failed - notUploaded} of ${tasks.length} file${tasks.length === 1 ? "" : "s"} uploaded and read`}
         </strong>
-        <span className="s1-muted">
-          {finished} of {tasks.length} done{failed ? ` · ${failed} failed` : ""}
-          {notUploaded ? ` · ${notUploaded} not uploaded` : ""}
-          {needsYou ? ` · ${needsYou} need${needsYou === 1 ? "s" : ""} you in Supporting documents` : ""}
-        </span>
+        {failed || notUploaded || needsYou ? (
+          <span className="s1-muted">
+            {[
+              failed ? `${failed} failed` : "",
+              notUploaded ? `${notUploaded} not uploaded` : "",
+              needsYou ? `${needsYou} need${needsYou === 1 ? "s" : ""} you in Supporting documents` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        ) : null}
         {onCancel && running && waiting ? (
           <button className="s1-linklike" type="button" onClick={onCancel}>
             Cancel the rest
@@ -506,7 +515,7 @@ const UploadRow = memo(function UploadRow({ task: t, outcome }: { task: UploadTa
           <span className={`s1-upq__tag s1-upq__tag--${ext}`}>{ext.toUpperCase()}</span>
         </span>
         <span className="s1-upq__info">
-          <BreakableName className="s1-upq__name" name={t.path ?? t.filename} title={rowTitle(t)} />
+          <BreakableName className="s1-upq__name" name={t.filename} title={rowTitle(t)} />
           <span className="s1-upq__status-text">
             {statusText}
             <span className="s1-muted s1-upq__size"> · {formatSize(t.size)}</span>

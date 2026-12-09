@@ -349,12 +349,14 @@ function Sidebar({
 }) {
   const [switcherAnchor, setSwitcherAnchor] = useState<HTMLElement | null>(null);
   const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
-  const initials = engagement.clientName
+  // No company yet: fall back to the engagement's own name, and show no "?" placeholder.
+  const switcherName = engagement.clientName.trim() || engagement.engagementName?.trim() || "";
+  const initials = switcherName
     .split(/\s+/)
     .slice(0, 2)
     .map((w) => w[0] ?? "")
     .join("")
-    .toUpperCase() || "?";
+    .toUpperCase();
 
   const workflowDests = DESTINATIONS.filter(
     (d) => WORKFLOW_KEYS.includes(d.key) && !hidden?.includes(d.key),
@@ -389,7 +391,7 @@ function Sidebar({
       >
         <span className="s1-side__switcher-av" aria-hidden="true">{initials}</span>
         <span className="s1-side__switcher-body">
-          <span className="s1-side__switcher-name">{engagement.clientName}</span>
+          <span className="s1-side__switcher-name">{switcherName || "No engagement yet"}</span>
           <span className="s1-side__switcher-sub">
             {engagement.reportingPeriod.start
               ? `FY ${engagement.reportingPeriod.start.slice(0, 4)}`

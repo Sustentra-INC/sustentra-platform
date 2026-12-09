@@ -1132,7 +1132,7 @@ select:focus-visible,
 .s1-setup-card p { margin: 0; }
 .s1-setup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--setup-grid-col-min), 100%), 1fr)); gap: var(--sp-4-5) var(--sp-4); }
 .s1-setup-field { display: flex; flex-direction: column; gap: var(--sp-1-5); font-size: var(--text-sm); color: var(--ink-3); }
-.s1-setup-inline { display: flex; align-items: flex-end; gap: var(--sp-2); --setup-control-h: 2.5rem; }
+.s1-setup-inline { display: flex; align-items: flex-end; gap: var(--sp-2); --setup-control-h: var(--input-h); }
 .s1-setup-inline > .s1-button { white-space: nowrap; height: var(--setup-control-h); padding-block: 0; }
 .s1-setup-inline > .s1-linklike, .s1-setup-inline > .s1-muted { display: inline-flex; align-items: center; min-height: var(--setup-control-h); }
 .s1-setup-field--name { flex: 0 1 20rem; min-width: 0; }
@@ -5057,3 +5057,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-mb-table th.s1-mb-item { width: 22%; }
 .s1-mb-subhead--end { justify-content: flex-end; border-bottom: 0; }
 .s1-mb-section { margin: var(--sp-3) 0 0; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); }
+
+/* Engagement picker: the right column stacks the picker row and the new-engagement form. */
+.s1-setup-card__stack { display: flex; flex-direction: column; gap: var(--sp-3); }
