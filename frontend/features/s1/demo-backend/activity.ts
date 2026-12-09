@@ -44,6 +44,7 @@ const LABELS: Record<string, string> = {
   review_value_more_evidence_requested: "More evidence requested",
   review_values_bulk_accepted: "Values accepted in bulk",
   methodology_decision: "Methodology decision",
+  methodology_box_accepted: "Methodology box accepted",
   methodology_prefill: "Methodology suggestions",
   comment_added: "Comment added",
   comment_edited: "Comment edited",

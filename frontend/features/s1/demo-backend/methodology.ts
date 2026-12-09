@@ -8,6 +8,7 @@
  * Claude's prefill is a canned, verified answer: every suggestion carries a quote and a page
  * from a real fixture document, and nothing is ever pre-accepted.
  */
+import { ApiError } from "../../../lib/api";
 import { explanationOf } from "../api/methodologyReview";
 import { demoError } from "./errors";
 import { bumpDemoPart } from "./state";
@@ -165,9 +166,33 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 /** The API names a field's id with an underscore; internally this module says fieldId. The name is
  * assembled here because the contract test keeps that raw text out of S1 implementation files. */
 const WIRE_ID = ["field", "id"].join("_");
-const toWire = <T extends { fieldId: string }>(item: T): Record<string, unknown> => {
+/** The page's boxes, in Claire's order (the real API's `boxes[]`): id, label, and the group whose notes and requests it keeps. */
+const BOXES: [string, string][] = [
+  ["boundary", "Organizational boundary"],
+  ["gases", "Gases covered"],
+  ["scope1", "Scope 1 emission categories"],
+  ["scope2_location", "Scope 2 location-based"],
+  ["scope2_market", "Scope 2 market-based"],
+  ["biogenic", "Biogenic emissions"],
+  ["exclusions", "Exclusions"],
+  ["factors", "Emission factors source"],
+  ["gwp", "GWP source"],
+  ["calculation", "Calculation methodology"],
+  ["base_year", "Base year and recalculation"],
+];
+const BOX_NOTES_KEY = new Map([["scope2_location", "scope2_location"], ["scope2_market", "scope2_market"]]);
+
+/** The box a field is drawn in: the exclusion of the boundary sits in the boundary box; the Scope 2 categories split by basis. */
+function boxOf(d: { fieldId: string; group: string }): string {
+  if (d.fieldId === "exclusion:boundary") return "boundary";
+  if (d.fieldId.startsWith("category:location:")) return "scope2_location";
+  if (d.fieldId.startsWith("category:market:") || d.fieldId === "scope2:instruments") return "scope2_market";
+  return d.group;
+}
+
+const toWire = <T extends { fieldId: string; group?: string }>(item: T): Record<string, unknown> => {
   const { fieldId, ...rest } = item;
-  return { [WIRE_ID]: fieldId, ...rest };
+  return { [WIRE_ID]: fieldId, ...rest, ...(typeof item.group === "string" ? { box: boxOf({ fieldId, group: item.group }) } : {}) };
 };
 
 function blankValue(fieldId: string): Json {
@@ -452,12 +477,10 @@ function listedRecord(state: State, r: Rec): Record<string, unknown> {
     return (!dec || dec.status === "pending") && other?.suggestion?.value === "Yes";
   });
   const shown = d?.required !== false || hasValue || state.revealed.has(r.fieldId) || marketYes;
-  const claudeOnly = marketDepends.length > 0 && Boolean(r.suggestion) && !r.decision && !state.revealed.has(r.fieldId) && !marketYes;
   return {
     ...publicRecord(r),
     display_state: displayState,
     shown,
-    ...(claudeOnly ? { shown_note: "Shown because Sustentra's AI found it, although no market-based category is Yes." } : {}),
   };
 }
 
@@ -631,6 +654,16 @@ export const methodologyRoutes: DemoRoute[] = [
         catalog: state.defs.filter((d) => ids.has(d.fieldId)).map(toWire),
         groups: GROUPS.map(([group, label]) => ({ group, label })),
         row_groups: Object.keys(ROW_GROUPS),
+        boxes: BOXES.map(([box, label]) => ({
+          box,
+          label,
+          [`${WIRE_ID}s`]: state.defs.filter((d) => !d.user_added && ids.has(d.fieldId) && boxOf(d) === box).map((d) => d.fieldId),
+          row_groups: Object.entries(ROW_GROUPS).filter(([, g]) => g.group === box).map(([name]) => name),
+          shown: true,
+          notes_key: BOX_NOTES_KEY.get(box) ?? box,
+          request_key: `box:${box}`,
+        })),
+        unplaced_notes: [],
         ai: {
           enabled: true,
           reason_code: null,
@@ -643,6 +676,65 @@ export const methodologyRoutes: DemoRoute[] = [
           cap_usd: 50,
         },
       });
+    },
+  },
+  {
+    method: "POST",
+    path: new RegExp(`^${BASE}/boxes/(?<box>[^/]+)/accept$`),
+    handle: ({ params }) => {
+      const state = stateFor(params.id);
+      const entry = BOXES.find(([id]) => id === params.box);
+      if (!entry) demoError(404, "That methodology box was not found. Reload the page to see the current boxes.");
+      const [boxId, label] = entry!;
+      const accepted: string[] = [];
+      const skipped: Record<string, string>[] = [];
+      const fields: Record<string, unknown>[] = [];
+      for (const d of state.defs.filter((x) => boxOf(x) === boxId)) {
+        const record = state.records.find((r) => r.fieldId === d.fieldId && !r.removed);
+        if (!record) continue;
+        const status = statusOf(record);
+        if (status !== "pending") {
+          skipped.push({ [WIRE_ID]: d.fieldId, label: d.label, code: "already_decided", reason: `'${d.label}' is already ${status}.` });
+        } else if (!record.suggestion) {
+          skipped.push({ [WIRE_ID]: d.fieldId, label: d.label, code: "nothing_to_accept", reason: `There is nothing to accept for '${d.label}'.` });
+        } else {
+          const clean = validate(d, record.suggestion.value);
+          fields.push(publicRecord(transition(state, record, "accept", { status: "accepted", value: clean }, clean)));
+          accepted.push(d.fieldId);
+        }
+      }
+      if (!accepted.length) {
+        const message = `Nothing in '${label}' is waiting to be accepted.`;
+        throw new ApiError(409, message, { detail: { code: "nothing_to_accept", message, box: boxId, skipped } }, null);
+      }
+      return { box: boxId, label, accepted, skipped, fields };
+    },
+  },
+  {
+    method: "GET",
+    path: new RegExp(`^${BASE}/boxes/(?<box>[^/]+)/history$`),
+    handle: ({ params }) => {
+      const state = stateFor(params.id);
+      const entry = BOXES.find(([id]) => id === params.box);
+      if (!entry) demoError(404, "That methodology box was not found. Reload the page to see the current boxes.");
+      const items = state.defs
+        .filter((d) => boxOf(d) === params.box)
+        .flatMap((d) => (state.records.find((r) => r.fieldId === d.fieldId)?.history ?? []).map((h) => ({ d, h })))
+        .sort((x, y) => (x.h.at < y.h.at ? 1 : x.h.at > y.h.at ? -1 : 0))
+        .map(({ d, h }) => ({
+          scope: "field",
+          at: h.at,
+          by: h.by,
+          [WIRE_ID]: d.fieldId,
+          label: d.label,
+          box: params.box,
+          action: h.action,
+          from_text: "nothing",
+          to_text: h.action === "reject" ? "rejected" : typeof h.to === "string" ? h.to : h.to === undefined ? "nothing" : JSON.stringify(h.to),
+          edited: h.action === "edit",
+          text: `${h.action === "edit" ? "Edited" : "Changed"} '${d.label}'`,
+        }));
+      return { box: params.box, label: entry![1], items: clone(items) };
     },
   },
   {

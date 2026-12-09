@@ -1,22 +1,13 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, within } from "@testing-library/react";
 
 /**
- * Picks one of a Methodology row's actions: from its "⋯" menu (Edit, Reject, Revert, Assign to…,
- * Mark for client follow-up, Remove row), or the "Add value" button a row with no value shows instead of Edit.
+ * Picks one of a Methodology row's actions: its own button (Edit, Reject, Revert, Remove row). The row has no "⋯" menu.
  */
 export function rowAction(scope: HTMLElement, action: string, label: string) {
-  const add = within(scope).queryByRole("button", { name: `Add value: ${label}` });
-  if (action === "Edit" && add) return fireEvent.click(add);
-  fireEvent.click(within(scope).getByRole("button", { name: `More actions: ${label}` }));
-  fireEvent.click(screen.getByRole("menuitem", { name: action }));
+  fireEvent.click(within(scope).getByRole("button", { name: `${action}: ${label}` }));
 }
 
-/** The items a row's "⋯" menu offers, or [] when the row has no menu. The menu is closed again. */
+/** The actions a row offers as buttons, in order (Accept, Edit, Reject, Revert, Remove row). */
 export function menuItems(scope: HTMLElement, label: string): string[] {
-  const trigger = within(scope).queryByRole("button", { name: `More actions: ${label}` });
-  if (!trigger) return [];
-  fireEvent.click(trigger);
-  const names = screen.getAllByRole("menuitem").map((i) => i.textContent ?? "");
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-  return names;
+  return ["Accept", "Edit", "Reject", "Revert", "Remove row"].filter((a) => within(scope).queryByRole("button", { name: `${a}: ${label}` }));
 }

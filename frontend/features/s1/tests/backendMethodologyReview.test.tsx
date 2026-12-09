@@ -15,7 +15,6 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 }));
 
 import { api, ApiError } from "../../../lib/api";
-import { AssignTaskProvider } from "../../tasks/AssignTaskContext";
 import type { EngagementConfig } from "../types";
 import type { Ask } from "../types/requests";
 import type { AskDraft } from "../requests/requestsStore";
@@ -167,62 +166,32 @@ describe("Methodology review on real data", () => {
     expect(within(screen.getByRole("dialog")).getByText("We use the operational control approach.")).toBeInTheDocument();
   });
 
-  it("says so when a stored quote was cut", async () => {
-    const data = fixture() as { fields: { field_id: string; suggestion: Record<string, unknown> }[] };
-    data.fields[0].suggestion.quote_truncated = true;
-    await open(vi.fn(), data);
-    expect(within(row("Consolidation approach")).getByText("(quote shortened)")).toBeTruthy();
-  });
-
-  it("renders the API's group headings, then each field with value, suggestion chip, quote, status word and who decided", async () => {
-    const { onOpenDocument, onActivity } = await open();
-    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Organizational boundary", "GWP factors source", "Emission factors source"]);
+  it("renders the boxes, then each field with its value, the suggestion chip and the rejection's reason", async () => {
+    const { onActivity } = await open();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Methodology review", "Inventory Boundary", "Organizational boundary", "Methods", "GWP factors source", "Emission factors source"]);
     const approach = row("Consolidation approach");
-    expect(within(approach).getByText("Suggested by Sustentra's AI")).toBeTruthy();
-    expect(within(approach).getByText("We use the operational control approach.")).toBeTruthy();
-    expect(within(approach).queryByText("Pending")).toBeNull(); // no Pending chip: a status chip only for Accepted, Edited, Rejected
-    fireEvent.click(within(approach).getByRole("button", { name: "GHG report.pdf, page 4" }));
-    expect(onOpenDocument).toHaveBeenCalledWith("d1", expect.objectContaining({ fieldId: expect.any(String) }));
-
+    expect(within(approach).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
+    expect(within(approach).queryByText("Pending")).toBeNull();
     const period = row("Reporting period");
     expect(within(period).getByText("2025-01-01 to 2025-12-31")).toBeTruthy();
-    expect(within(period).getByText("Edited")).toBeTruthy();
-    expect(within(period).getByText(/M\. Osei/)).toBeTruthy();
+    expect(within(period).getByRole("img", { name: "Edited" })).toBeTruthy();
+    expect(within(period).queryByText(/M\. Osei/)).toBeNull(); // no "Corrected by" line: who and when are in the box's History
     const gwp = row("GWP");
-    expect(within(gwp).getByText("Rejected")).toBeTruthy();
+    expect(within(gwp).getByText("Rejected, no value")).toBeTruthy();
     expect(within(gwp).getByText("Reason: Wrong set")).toBeTruthy();
     expect(onActivity).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ who: "M. Osei", what: expect.stringContaining("Reporting period") })]));
   });
 
-  it("shows Accept as the only visible action on a suggestion; Edit, Reject and the rest sit in the ⋯ menu, Revert only on a decided one", async () => {
+  it("offers Accept, Edit and Reject on a suggestion and Edit and Revert on a decided line, as buttons on the line", async () => {
     await open();
     const pending = row("Consolidation approach");
-    expect(within(pending).getByRole("button", { name: /^Accept:/ })).toBeTruthy();
-    expect(within(pending).queryByRole("button", { name: /^(Edit|Reject|Revert|Assign)/ })).toBeNull();
-    expect(menuItems(pending, "Consolidation approach")).toEqual(["Edit", "Reject"]);
+    expect(menuItems(pending, "Consolidation approach")).toEqual(["Accept", "Edit", "Reject"]);
     const period = row("Reporting period");
-    expect(within(period).queryByRole("button", { name: /^Accept:/ })).toBeNull();
     expect(menuItems(period, "Reporting period")).toEqual(["Edit", "Revert"]);
-    // A rejected row has no value: it offers Add value, and Revert in the menu.
-    const gwp = row("GWP");
-    expect(within(gwp).getByRole("button", { name: "Add value: GWP" })).toBeTruthy();
-    expect(menuItems(gwp, "GWP")).toEqual(["Revert"]);
-  });
-
-  it("opens the ⋯ menu from the keyboard: focus lands on the first item, arrows move, Escape closes and returns to the button", async () => {
-    await open();
-    const trigger = within(row("Consolidation approach")).getByRole("button", { name: "More actions: Consolidation approach" });
-    trigger.focus();
-    fireEvent.click(trigger);
-    const items = screen.getAllByRole("menuitem");
-    expect(document.activeElement).toBe(items[0]);
-    fireEvent.keyDown(items[0], { key: "ArrowDown" });
-    expect(document.activeElement).toBe(items[1]);
-    fireEvent.keyDown(items[1], { key: "ArrowDown" });
-    expect(document.activeElement).toBe(items[0]);
-    fireEvent.keyDown(items[0], { key: "Escape" });
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    expect(within(period).getByRole("button", { name: "Revert: Reporting period" }).querySelector("svg")).toBeTruthy(); // Revert is an icon
+    // A rejected line has no value: it offers Edit, and Revert.
+    expect(menuItems(row("GWP"), "GWP")).toEqual(["Edit", "Revert"]);
+    expect(screen.queryByRole("menuitem")).toBeNull(); // there is no ⋯ menu
   });
 
   it("accepts, rejects with a reason, edits with an allowed value and reverts, sending no actor", async () => {
@@ -452,48 +421,47 @@ describe("Methodology review on real data", () => {
     await open();
     expect(statusWord("frobnicated")).toBe("Status unknown");
     const weird = row("Brand new field");
-    expect(within(weird).getByText("Status unknown")).toBeTruthy();
     // The row still offers Edit and Revert; the server decides what is allowed.
-    expect(within(weird).getByRole("button", { name: "Add value: Brand new field" })).toBeTruthy();
-    expect(menuItems(weird, "Brand new field")).toContain("Revert");
+    expect(menuItems(weird, "Brand new field")).toEqual(["Edit", "Revert"]);
   });
-  describe("source location after the file name", () => {
+  describe("the Source button", () => {
     const withRef = (source_reference: unknown, file_name = "GHG report.pdf") => {
       const d = fixture() as { fields: { suggestion: Record<string, unknown> | null }[] };
       d.fields[0].suggestion = { ...d.fields[0].suggestion!, source_reference, file_name };
       return d;
     };
-    const link = (name: RegExp) => within(row("Consolidation approach")).getByRole("button", { name });
+    const button = () => within(row("Consolidation approach")).queryByRole("button", { name: "Source: Consolidation approach" });
 
-    it("shows the page of an object reference", async () => {
+    it("shows the page of an object reference in its title", async () => {
       await open(vi.fn(), withRef({ page_number: 4, text_snippet: "We use the operational control approach." }));
-      expect(link(/^GHG report\.pdf, page 4$/)).toBeTruthy();
+      expect(button()?.getAttribute("title")).toBe("GHG report.pdf, page 4");
       expect(document.body.textContent).not.toContain("[object Object]");
     });
 
     it("shows the sheet and cell of a spreadsheet reference", async () => {
       await open(vi.fn(), withRef({ sheet_name: "Sheet1", cell_or_range: "B12" }, "Energy.xlsx"));
-      expect(link(/^Energy\.xlsx, Sheet1, B12$/)).toBeTruthy();
+      expect(button()?.getAttribute("title")).toBe("Energy.xlsx, Sheet1, B12");
     });
 
-    it("shows only the file name when the reference is null, empty or has nothing usable", async () => {
+    it("is not shown when the reference is null, empty or has nothing usable", async () => {
       for (const ref of [null, {}, { page_number: "4" }, { page_number: 0 }]) {
         cleanup();
         await open(vi.fn(), withRef(ref));
-        expect(link(/^GHG report\.pdf$/)).toBeTruthy();
+        expect(button()).toBeNull();
         expect(document.body.textContent).not.toContain("[object Object]");
       }
     });
 
-    it("still renders an old string reference", async () => {
+    it("still reads an old string reference", async () => {
       await open(vi.fn(), withRef("page 4"));
-      expect(link(/^GHG report\.pdf, page 4$/)).toBeTruthy();
+      expect(button()?.getAttribute("title")).toBe("GHG report.pdf, page 4");
     });
 
     it("works with a non-ASCII file name and opens the document", async () => {
       const { onOpenDocument } = await open(vi.fn(), withRef({ page_number: 2 }, "Müller Käserei – Zürich 排放.pdf"));
-      fireEvent.click(link(/^Müller Käserei – Zürich 排放\.pdf, page 2$/));
-      expect(onOpenDocument).toHaveBeenCalledWith("d1", expect.objectContaining({ fieldId: expect.any(String) }));
+      expect(button()?.getAttribute("title")).toBe("Müller Käserei – Zürich 排放.pdf, page 2");
+      fireEvent.click(button()!);
+      expect(onOpenDocument).toHaveBeenCalledWith("d1", { fieldId: "consolidation_approach", entry: null, page: 2 });
     });
   });
   describe("row states", () => {
@@ -554,18 +522,18 @@ describe("Methodology review on real data", () => {
 
     it("shows an optional row once a suggestion has arrived", async () => {
       await open(vi.fn(), withStates({}, { shown: true, state: "has_value", suggestion: true }));
-      expect(within(row(LABEL)).getByText("Suggested by Sustentra's AI")).toBeTruthy();
+      expect(within(row(LABEL)).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Add an item" })).toBeNull();
     });
 
-    it("offers Accept only where there is a suggestion; an empty row shows Add value and no Reject", async () => {
+    it("offers Accept only where there is a suggestion; an empty row shows Edit and no Reject", async () => {
       const d = withStates({ reporting_period: "not_detected" });
       (d.fields[1] as { decision: unknown }).decision = null;
       await open(vi.fn(), d);
       const empty = row("Reporting period");
       expect(within(empty).queryByRole("button", { name: /^Accept:/ })).toBeNull();
-      expect(within(empty).getByRole("button", { name: "Add value: Reporting period" })).toBeTruthy();
-      expect(menuItems(empty, "Reporting period")).not.toContain("Reject");
+      expect(within(empty).queryByRole("button", { name: /^Add value/ })).toBeNull();
+      expect(menuItems(empty, "Reporting period")).toEqual(["Edit"]);
       expect(within(row("Consolidation approach")).getByRole("button", { name: /^Accept:/ })).toBeTruthy();
     });
 
@@ -607,7 +575,6 @@ describe("Methodology review on real data", () => {
       await open(vi.fn(), withPeriod({ status: "edited", value: "Fiscal 2025 \u2013 Z\u00fcrich \u6392\u653e", by, at: "2026-11-02T10:00:00Z" }));
       const period = row("Reporting period");
       expect(within(period).getByText("Recorded as: Fiscal 2025 \u2013 Z\u00fcrich \u6392\u653e")).toBeTruthy();
-      expect(within(period).getByText("Enter the start and end dates with Edit.")).toBeTruthy();
       edit();
       expect((screen.getByLabelText("Start date: Reporting period") as HTMLInputElement).value).toBe("");
       expect(document.body.textContent).not.toContain("[object Object]");
@@ -624,7 +591,7 @@ describe("Methodology review on real data", () => {
     });
   });
   describe("list suggestions", () => {
-    it("says when a quote was cut and when entries were left out", async () => {
+    it("says when entries were left out and opens the first entry's source", async () => {
       const d = fixture() as unknown as { catalog: Record<string, unknown>[]; fields: Record<string, unknown>[] };
       d.catalog.push({ group_label: "x", user_added: false, field_id: "calculation:estimation", group: "boundary", label: "Estimation method", kind: "entry_list", required: false });
       d.fields.push({
@@ -650,9 +617,8 @@ describe("Methodology review on real data", () => {
       });
       await open(vi.fn(), d);
       const est = row("Estimation method");
-      expect(within(est).getByText("(quote shortened)")).toBeTruthy();
       expect(within(est).getByText(/3 more entries were found but not shown/)).toBeTruthy();
-      expect(within(est).getByRole("button", { name: "Report.pdf, page 2" })).toBeTruthy();
+      expect(within(est).getByRole("button", { name: "Source: Estimation method" })).toBeTruthy();
     });
   });
 });
@@ -693,13 +659,12 @@ describe("the Scopes covered row", () => {
     suggested_at: "2026-11-01T10:00:00Z",
   };
 
-  it("shows each suggested scope with the company's wording and its own quote", async () => {
-    await open(vi.fn(), withScopes({ suggestion }, "has_value"));
+  it("shows each suggested scope with the company's wording, and a Source button for the cited page", async () => {
+    const { onOpenDocument } = await open(vi.fn(), withScopes({ suggestion }, "has_value"));
     const r = row(SCOPES);
     expect(within(r).getByText("Scope 1 (Scope 1); Scope 3 (category 6, business air travel)")).toBeTruthy();
-    expect(within(r).getByText("Scope 1 emissions of Café Québec")).toBeTruthy();
-    expect(within(r).getByText("Scope 3 is reported only for category 6")).toBeTruthy();
-    expect(within(r).getByRole("button", { name: "Plan.pdf, page 4" })).toBeTruthy();
+    fireEvent.click(within(r).getByRole("button", { name: `Source: ${SCOPES}` }));
+    expect(onOpenDocument).toHaveBeenCalledWith("d1", { fieldId: "scopes:covered", entry: null, page: 3 });
   });
 
   it("reads Not detected when the document names no scope", async () => {
@@ -762,13 +727,12 @@ describe("a GWP set with no stated horizon and a use note", () => {
     return d;
   };
 
-  it("shows the set, a missing horizon as '100-year (assumed — not stated)' and the use note, beside the quote", async () => {
+  it("shows the set, a missing horizon as '100-year (assumed — not stated)' and the use note", async () => {
     await open(vi.fn(), gwpFixture());
     const gwp = row("GWP");
     expect(within(gwp).getByText("AR5 (IPCC Fifth Assessment)")).toBeTruthy();
     expect(within(gwp).getByText(/100-year \(assumed — not stated\)/)).toBeTruthy();
     expect(gwp.textContent).toContain("embed AR5 values");
-    expect(within(gwp).getByText("Supplier factors (CEDA, DESNZ) embed AR5 values")).toBeTruthy();
   });
 
   it("offers Not stated as a horizon and sends the use note with the edit", async () => {
@@ -805,11 +769,10 @@ describe("a reporting period with an implied start", () => {
     return d;
   };
 
-  it("says the start is implied and shows the derived calendar or fiscal choice beside the quote that holds the end date", async () => {
+  it("says the start is implied and shows the derived calendar or fiscal choice", async () => {
     await open(vi.fn(), impliedFixture({ start: "2024-01-01", end: "2024-12-31", start_implied: true, basis: "Calendar year" }));
     const period = row("Reporting period");
     expect(within(period).getByText("2024-01-01 implied to 2024-12-31, calendar year")).toBeTruthy();
-    expect(within(period).getByText("for the year ended December 31, 2024")).toBeTruthy();
     cleanup();
     await open(vi.fn(), impliedFixture({ start: "2024-07-01", end: "2025-06-30", start_implied: true, basis: "Fiscal year" }, "fiscal year ended June 30, 2025"));
     expect(within(row("Reporting period")).getByText("2024-07-01 implied to 2025-06-30, fiscal year")).toBeTruthy();
@@ -823,7 +786,7 @@ describe("a reporting period with an implied start", () => {
     expect(within(row("Reporting period")).getByText("2025-01-01 to 2025-12-31")).toBeTruthy();
   });
 
-  it("flags both dates when the year came from the document's title, and shows both quotes", async () => {
+  it("flags both dates when the year came from the document's title", async () => {
     const d = impliedFixture({ start: "2023-01-01", end: "2023-12-31", start_implied: true, end_implied: true, implied_from: "calendar year, year from title", basis: "Calendar year" }, "calendar reporting year basis") as { fields: { field_id: string; suggestion: Record<string, unknown> }[] };
     const sug = d.fields.find((f) => f.field_id === "reporting_period")!.suggestion;
     sug.evidence = [
@@ -835,8 +798,6 @@ describe("a reporting period with an implied start", () => {
     expect(
       within(period).getByText("2023-01-01 implied (calendar year, year from title) to 2023-12-31 implied (calendar year, year from title), calendar year")
     ).toBeTruthy();
-    expect(within(period).getByText("calendar reporting year basis")).toBeTruthy();
-    expect(within(period).getByText("2023 Statement of GHG Emissions")).toBeTruthy();
   });
 
   it("edits as two dates only, so a typed start is never sent as implied", async () => {
@@ -890,13 +851,13 @@ describe("entities and the boundary sentence", () => {
     return d;
   };
 
-  it("shows the boundary sentence as the value, marked 'Boundary sentence only', with its quote, when no entity is named", async () => {
+  it("shows the boundary sentence as the value, marked 'Boundary sentence only', with its Source button, when no entity is named", async () => {
     await open(vi.fn(), withBoundary(SENTENCE));
     const r = row("Entities and facilities in the boundary");
     expect(within(r).getAllByText(SENTENCE).length).toBeGreaterThanOrEqual(1);
     expect(within(r).getByText("Boundary sentence only")).toBeTruthy();
     expect(within(r).queryByText("Not detected")).toBeNull();
-    expect(within(r).getByRole("button", { name: "Assertion.pdf, page 2" })).toBeTruthy();
+    expect(within(r).getByRole("button", { name: "Source: Entities and facilities in the boundary" })).toBeTruthy();
   });
 
   it("reads Not detected, not an invented sentence, when the document has none", async () => {
@@ -1012,35 +973,13 @@ describe("entities and the boundary sentence", () => {
 });
 
 
-describe("Assign to… on a methodology row", () => {
-  it("opens the window for that row, with the row's name", async () => {
-    mock.data = fixture();
-    render(
-      <AssignTaskProvider orgId="org-1" engagementId="e1">
-        <BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} onActivity={vi.fn()} />
-      </AssignTaskProvider>,
-    );
-    await screen.findByText("Consolidation approach");
-    rowAction(row("Consolidation approach"), "Assign to…", "Consolidation approach");
-    const dialog = await screen.findByRole("dialog", { name: "Assign to…" });
-    expect(dialog).toHaveTextContent("Methodology row");
-    expect(dialog).toHaveTextContent("Consolidation approach");
-    expect(screen.getByLabelText("Task")).toHaveValue("Review methodology: Consolidation approach");
-  });
-
-  it("is not offered where assigning is not available", async () => {
-    await open();
-    expect(screen.queryByRole("button", { name: /^Assign to…/ })).toBeNull();
-  });
-});
-
-describe("Mark for client follow-up", () => {
+describe("Add to request on a box", () => {
   const engagement = { reportingPeriod: { start: "2025-01-01", end: "2025-12-31" }, signedInLogin: "ada@acme.test", signedInName: "Ada Admin", engagementTeam: [] } as unknown as EngagementConfig;
   const ask = (over: Partial<Ask> & { fieldKey?: string; origin?: Ask["source"]["origin"] } = {}): Ask => ({
-    id: "ASK-METH-consolidation_approach",
+    id: "ASK-METH-box:boundary",
     type: "clarify",
     whatIsNeeded: "x",
-    source: { origin: over.origin ?? "methodology_row", fieldKey: over.fieldKey ?? "consolidation_approach", itemLabel: "Consolidation approach", facilityName: null, period: "FY 2025" },
+    source: { origin: over.origin ?? "methodology_row", fieldKey: over.fieldKey ?? "box:boundary", itemLabel: "Organizational boundary", facilityName: null, period: "FY 2025" },
     raisedByName: "Ada Admin",
     raisedByLogin: "ada@acme.test",
     raisedAt: "2026-11-20T15:04:05.000Z",
@@ -1056,48 +995,48 @@ describe("Mark for client follow-up", () => {
     await screen.findByText("Consolidation approach");
     return { onSaveAsk, onOpenRequests };
   };
+  const head = (label: string) => screen.getByRole("button", { name: `Add to request: ${label}` }).closest(".s1-mb-boxactions") as HTMLElement;
 
-  it("offers the action on a row, opens the same Add to requests window and raises a methodology request", async () => {
+  it("opens the Add to requests window for the box and raises a methodology request on its request key", async () => {
     const { onSaveAsk } = await mount([]);
-    const r = row("Consolidation approach");
-    rowAction(r, "Mark for client follow-up", "Consolidation approach");
+    fireEvent.click(screen.getByRole("button", { name: "Add to request: Organizational boundary" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "Add to requests" })).toBeTruthy();
-    expect(within(dialog).getByText("Consolidation approach")).toBeTruthy(); // the Item line
+    expect(within(dialog).getByText("Organizational boundary")).toBeTruthy(); // the Item line
     fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests$/ }));
     await waitFor(() => expect(onSaveAsk).toHaveBeenCalledTimes(1));
     const draft = (onSaveAsk.mock.calls[0] as unknown as [AskDraft])[0];
-    expect(draft).toMatchObject({ origin: "methodology_row", fieldKey: "consolidation_approach", itemLabel: "Consolidation approach", type: "clarify", period: "FY 2025" });
-    expect(draft.whatIsNeeded).toContain("Operational Control"); // what the row holds now
+    expect(draft).toMatchObject({ origin: "methodology_row", fieldKey: "box:boundary", itemLabel: "Organizational boundary", type: "clarify", period: "FY 2025" });
     await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/added to requests, not sent yet/));
   });
 
-  it("shows a 'Requested · <date>' chip instead of the button once the row has an open request, and links to the requests", async () => {
+  it("shows a 'Requested · <date>' chip instead of the button once the box has an open request, and links to the requests", async () => {
     const { onSaveAsk, onOpenRequests } = await mount([ask()]);
-    const r = row("Consolidation approach");
-    expect(within(r).getByText("Requested · Nov 20, 2026")).toBeTruthy();
-    expect(menuItems(r, "Consolidation approach")).not.toContain("Mark for client follow-up"); // so it cannot be raised twice
-    fireEvent.click(within(r).getByRole("button", { name: "View in requests: Consolidation approach" }));
+    expect(screen.queryByRole("button", { name: "Add to request: Organizational boundary" })).toBeNull(); // so it cannot be raised twice
+    const chip = screen.getAllByText("Requested · Nov 20, 2026")[0];
+    expect(chip).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "View in requests: Organizational boundary" }));
     expect(onOpenRequests).toHaveBeenCalledTimes(1);
     expect(onSaveAsk).not.toHaveBeenCalled();
     cleanup();
     await mount([ask({ state: "requested" })]);
-    expect(within(row("Consolidation approach")).getByText(/^Requested · /)).toBeTruthy();
+    expect(screen.getAllByText(/^Requested · /).length).toBeGreaterThan(0);
   });
 
-  it("offers the action again when the earlier request is closed, and ignores other rows' and other pages' requests", async () => {
+  it("offers the action again when the earlier request is closed, and ignores other boxes' and other pages' requests", async () => {
     await mount([ask({ state: "resolved" })]);
-    expect(menuItems(row("Consolidation approach"), "Consolidation approach")).toContain("Mark for client follow-up");
+    expect(screen.getByRole("button", { name: "Add to request: Organizational boundary" })).toBeTruthy();
     cleanup();
-    await mount([ask({ state: "withdrawn" }), ask({ fieldKey: "reporting_period" }), ask({ origin: "data_point" })]);
-    expect(menuItems(row("Consolidation approach"), "Consolidation approach")).toContain("Mark for client follow-up");
-    expect(within(row("Reporting period")).getByText(/^Requested · /)).toBeTruthy(); // the period row's own request
+    await mount([ask({ state: "withdrawn" }), ask({ fieldKey: "box:gwp" }), ask({ origin: "data_point" })]);
+    expect(screen.getByRole("button", { name: "Add to request: Organizational boundary" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add to request: GWP factors source" })).toBeNull(); // that box's own request
+    expect(head("Emission factors source")).toBeTruthy();
   });
 
   it("keeps the window open with the server's sentence when the request fails, and sends one request per click", async () => {
     const onSaveAsk = vi.fn(() => Promise.reject(new Error("The request could not be saved. Try again.")));
     await mount([], onSaveAsk);
-    rowAction(row("Consolidation approach"), "Mark for client follow-up", "Consolidation approach");
+    fireEvent.click(screen.getByRole("button", { name: "Add to request: Organizational boundary" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests$/ }));
     await waitFor(() => expect(within(screen.getByRole("dialog")).getByText(/could not be saved/)).toBeTruthy());
@@ -1105,29 +1044,29 @@ describe("Mark for client follow-up", () => {
     expect(screen.queryByText(/Requested ·/)).toBeNull();
   });
 
-  it("reads a hostile or non-ASCII row label and value as plain text", async () => {
-    const d = fixture() as { catalog: Record<string, unknown>[]; fields: Record<string, unknown>[] };
+  it("reads a hostile or non-ASCII box label and value as plain text", async () => {
+    const d = fixture() as { boxes?: { box: string; label: string }[]; groups: { group: string; label: string }[]; catalog: Record<string, unknown>[]; fields: Record<string, unknown>[] };
     const hostile = `Zürich 排放 <img src=x onerror=alert(1)> "quoted" & more`;
-    d.catalog.find((c) => c.field_id === "exclusion:boundary")!.label = hostile;
+    d.groups.find((g) => g.group === "boundary")!.label = hostile;
     const r = d.fields.find((f) => f.field_id === "exclusion:boundary")!;
     r.decision = { status: "edited", value: "Käserei <b>bold</b> 燃料", by, at: "2026-11-02T10:00:00Z" };
     const { onSaveAsk } = await mount([], vi.fn(() => Promise.resolve({})), d);
-    rowAction(row(hostile), "Mark for client follow-up", `${hostile}`);
+    expect(screen.getByText("Käserei <b>bold</b> 燃料")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `Add to request: ${hostile}` }));
     expect(document.querySelector("img")).toBeNull(); // nothing was parsed as markup
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^Add to requests$/ }));
     await waitFor(() => expect(onSaveAsk).toHaveBeenCalled());
     const draft = (onSaveAsk.mock.calls[0] as unknown as [AskDraft])[0];
     expect(draft.itemLabel).toBe(hostile);
-    expect(draft.whatIsNeeded).toContain("Käserei <b>bold</b> 燃料");
   });
 
   it("shows no action where the page cannot raise requests", async () => {
     await open();
-    expect(screen.queryByRole("menuitem", { name: /Mark for client follow-up/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add to request/ })).toBeNull();
   });
 });
 
-describe("row declutter: quote, source link, filter and accept all", () => {
+describe("filter: the lines that need review", () => {
   type Rec = { field_id: string; suggestion: unknown };
   const twoSuggestions = () => {
     const d = fixture() as { fields: Rec[] };
@@ -1136,34 +1075,13 @@ describe("row declutter: quote, source link, filter and accept all", () => {
     return d;
   };
 
-  it("shows the value, then the quote, then a small p. N link that opens the same document", async () => {
-    const d = twoSuggestions();
-    const { onOpenDocument } = await open(vi.fn(), d);
+  it("shows the value and a Source button that opens the same document at the page", async () => {
+    const { onOpenDocument } = await open(vi.fn(), twoSuggestions());
     const r = row("Excluded from boundary");
-    const link = within(r).getByRole("button", { name: "GHG report.pdf, page 5" });
-    expect(link.textContent).toBe("p. 5");
-    fireEvent.click(link);
+    expect(within(r).getByText("Stockton JV")).toBeTruthy();
+    fireEvent.click(within(r).getByRole("button", { name: "Source: Excluded from boundary" }));
     expect(onOpenDocument).toHaveBeenCalledWith("d1", { fieldId: "exclusion:boundary", entry: null, page: 5 });
-    const text = r.textContent ?? "";
-    expect(text.indexOf("Stockton JV")).toBeLessThan(text.indexOf("Stockton cold storage joint venture"));
     expect(within(r).queryByText("Not decided yet")).toBeNull();
-  });
-
-  it("clamps a long quote to two lines and expands it on request", async () => {
-    const sh = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(60);
-    const ch = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(30);
-    try {
-      await open(vi.fn(), twoSuggestions());
-      const r = row("Excluded from boundary");
-      const quote = r.querySelector("q") as HTMLElement;
-      expect(quote.className).toContain("is-clamped");
-      fireEvent.click(within(r.querySelector(".s1-mb-quote-wrap") as HTMLElement).getByRole("button", { name: "Show more" }));
-      expect(quote.className).not.toContain("is-clamped");
-      expect(within(r.querySelector(".s1-mb-quote-wrap") as HTMLElement).getByRole("button", { name: "Show less" })).toBeTruthy();
-    } finally {
-      sh.mockRestore();
-      ch.mockRestore();
-    }
   });
 
   it("filters to the rows that need review", async () => {
@@ -1176,29 +1094,13 @@ describe("row declutter: quote, source link, filter and accept all", () => {
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     expect(screen.getByText("Reporting period")).toBeTruthy();
   });
-
-  it("accepts every suggestion in a section only after a confirm that says how many", async () => {
-    await open(vi.fn(), twoSuggestions());
-    fireEvent.click(screen.getByRole("button", { name: "Accept all suggestions in this section" }));
-    const dialog = screen.getByRole("alertdialog", { name: /Accept all suggestions in/ });
-    expect(dialog.textContent).toMatch(/Accept 2 suggestions in/);
-    expect(calls()).toHaveLength(0);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(calls()).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Accept all suggestions in this section" }));
-    fireEvent.click(screen.getByRole("button", { name: "Accept 2" }));
-    await waitFor(() => expect(calls().map(([p]) => p)).toEqual([`${BASE}/consolidation_approach/accept`, `${BASE}/exclusion%3Aboundary/accept`]));
-  });
 });
 
-describe("the two cards", () => {
-  it("sets the groups under Inventory Boundary and Methods, and folds a section from its header", async () => {
+describe("the boxes", () => {
+  it("sets each group in a box of its own and folds a box from its title", async () => {
     await open();
-    const h2 = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(h2).toEqual(expect.arrayContaining(["Inventory Boundary", "Methods"]));
-    const methods = screen.getByRole("heading", { name: "Methods" }).closest("section") as HTMLElement;
-    expect(within(methods).getByRole("heading", { name: "GWP factors source" })).toBeTruthy();
-    expect(within(methods).queryByRole("heading", { name: "Organizational boundary" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Inventory Boundary" }).closest(".s1-mr-card")).toBeNull(); // plain heading, no card
+    expect(screen.getByRole("heading", { name: "Methods" }).closest(".s1-mr-card")).toBeNull();
     const toggle = screen.getByRole("button", { name: "Organizational boundary" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(toggle);
@@ -1290,13 +1192,13 @@ describe("the summary of the read and the tables", () => {
 
   it("draws each section as a table: left-aligned header row, one body per field, gases by chemical name", async () => {
     await open(vi.fn(), summaryFixture());
-    const gases = screen.getByRole("heading", { name: "Gases covered" }).closest(".s1-mr-group") as HTMLElement;
+    const gases = screen.getByRole("heading", { name: "Gases covered" }).closest("section") as HTMLElement;
     const table = within(gases).getByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Gas", "Value", "Source", "Status", "Actions"]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Gas", "Value", "Actions"]);
     expect(within(table).getByRole("rowheader", { name: "CO₂" })).toBeTruthy();
     expect(within(table).getByRole("rowheader", { name: "N₂O" })).toBeTruthy();
-    const scope1 = screen.getByRole("heading", { name: "Scope 1 emission categories" }).closest(".s1-mr-group") as HTMLElement;
-    expect(within(within(scope1).getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Category", "Included", "Source", "Status", "Actions"]);
+    const scope1 = screen.getByRole("heading", { name: "Scope 1 emission categories" }).closest("section") as HTMLElement;
+    expect(within(within(scope1).getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Category", "Included", "Actions"]);
   });
 });
 
@@ -1314,17 +1216,26 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
       { group: "gwp", label: "GWP factors source" },
     ],
     row_groups: ["entities", "factor:scope1", "factor:scope2", "gwp"],
+    boxes: ["boundary", "scope2_location", "scope2_market", "exclusions", "factors", "gwp"].map((id) => ({
+      box: id,
+      label: { boundary: "Organizational boundary", scope2_location: "Scope 2 location-based", scope2_market: "Scope 2 market-based", exclusions: "Exclusions", factors: "Emission factors source", gwp: "GWP factors source" }[id],
+      field_ids: id === "boundary" ? ["reporting_period", "consolidation_approach", "exclusion:boundary", "boundary:acquisitions"] : [],
+      row_groups: [],
+      shown: true,
+      notes_key: id,
+      request_key: `box:${id}`,
+    })),
     catalog: [
       { ...d0, field_id: "reporting_period", group: "boundary", label: "Reporting period", kind: "date_range" },
       { ...d0, field_id: "consolidation_approach", group: "boundary", label: "Consolidation approach", kind: "enum", allowed: ["Operational Control"] },
       { ...d0, field_id: "boundary:acquisitions", group: "boundary", label: "Acquisitions and divestitures", kind: "text" },
-      { ...d0, field_id: "exclusion:boundary", group: "exclusions", label: "Excluded from organizational boundary", kind: "text" },
+      { ...d0, field_id: "exclusion:boundary", group: "exclusions", box: "boundary", label: "Excluded from organizational boundary", kind: "text" },
       { ...d0, field_id: "exclusion:inventory", group: "exclusions", label: "Excluded from this inventory", kind: "text" },
       ...["electricity", "heating", "steam", "cooling"].flatMap((k) => [
-        { ...d0, field_id: `category:location:${k}`, group: "scope2", label: `Location-based Purchased ${k[0].toUpperCase()}${k.slice(1)}`, kind: "enum", allowed: ["Yes", "No"] },
-        { ...d0, field_id: `category:market:${k}`, group: "scope2", label: `Market-based Purchased ${k[0].toUpperCase()}${k.slice(1)}`, kind: "enum", allowed: ["Yes", "No"] },
+        { ...d0, field_id: `category:location:${k}`, group: "scope2", box: "scope2_location", label: `Location-based Purchased ${k[0].toUpperCase()}${k.slice(1)}`, kind: "enum", allowed: ["Yes", "No"] },
+        { ...d0, field_id: `category:market:${k}`, group: "scope2", box: "scope2_market", label: `Market-based Purchased ${k[0].toUpperCase()}${k.slice(1)}`, kind: "enum", allowed: ["Yes", "No"] },
       ]),
-      { ...d0, field_id: "scope2:instruments", group: "scope2", label: "Scope 2 instrument types (market-based)", kind: "multiselect", allowed: ["PPA or VPPA"] },
+      { ...d0, field_id: "scope2:instruments", group: "scope2", box: "scope2_market", label: "Scope 2 instrument types (market-based)", kind: "multiselect", allowed: ["PPA or VPPA"] },
       { ...d0, field_id: "entity:e1", group: "boundary", label: "Entity", kind: "entity", user_added: true },
       { ...d0, field_id: "entity:e2", group: "boundary", label: "Entity", kind: "entity", user_added: true },
       { ...d0, field_id: "factor:scope1:f1", group: "factors", label: "Scope 1 emission factor source", kind: "factor", user_added: true },
@@ -1350,30 +1261,33 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
 
   it("puts the boundary exclusion with the boundary, after the entities and before the other exclusions", async () => {
     await open(vi.fn(), full());
-    const boundary = screen.getByRole("button", { name: "Organizational boundary" }).closest(".s1-mr-group") as HTMLElement;
+    const boundary = screen.getByRole("heading", { name: "Organizational boundary" }).closest("section") as HTMLElement;
     expect(within(boundary).getByText("Excluded from organizational boundary")).toBeTruthy();
     const text = boundary.textContent ?? "";
     expect(text.indexOf("Entities")).toBeLessThan(text.indexOf("Excluded from organizational boundary"));
     expect(text.indexOf("Excluded from organizational boundary")).toBeLessThan(text.indexOf("Acquisitions and divestitures"));
-    const exclusions = screen.getByRole("button", { name: "Exclusions" }).closest(".s1-mr-group") as HTMLElement;
+    const exclusions = screen.getByRole("heading", { name: "Exclusions" }).closest("section") as HTMLElement;
     expect(within(exclusions).queryByText("Excluded from organizational boundary")).toBeNull();
     expect(within(exclusions).getByText("Excluded from this inventory")).toBeTruthy();
   });
 
-  it("draws Scope 2 as a matrix: electricity, steam, heating, cooling by location-based and market-based; instruments follow", async () => {
+  it("draws Scope 2 as two boxes, location-based and market-based, with the instruments after the market categories", async () => {
     await open(vi.fn(), full());
-    const scope2 = screen.getByRole("button", { name: "Scope 2 emission categories" }).closest(".s1-mr-group") as HTMLElement;
-    const tables = within(scope2).getAllByRole("table");
-    expect(within(tables[0]).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Category", "Location-based", "Market-based"]);
-    expect(within(tables[0]).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["Purchased Electricity", "Purchased Steam", "Purchased Heating", "Purchased Cooling"]);
-    expect(within(tables[0]).getByRole("button", { name: "Accept: Location-based Purchased Electricity" })).toBeTruthy();
-    expect(within(tables[1]).getByText("Scope 2 instrument types (market-based)")).toBeTruthy(); // right after the matrix
+    const location = screen.getByRole("heading", { name: "Scope 2 location-based" }).closest("section") as HTMLElement;
+    const locationTable = within(location).getByRole("table");
+    expect(within(locationTable).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Category", "Included", "Actions"]);
+    expect(within(locationTable).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["Location-based Purchased Electricity", "Location-based Purchased Heating", "Location-based Purchased Steam", "Location-based Purchased Cooling"]);
+    expect(within(locationTable).getByRole("button", { name: "Accept: Location-based Purchased Electricity" })).toBeTruthy();
+    const market = screen.getByRole("heading", { name: "Scope 2 market-based" }).closest("section") as HTMLElement;
+    const names = within(market).getAllByRole("rowheader").map((h) => h.textContent);
+    expect(names[names.length - 1]).toBe("Scope 2 instrument types (market-based)");
+    expect(within(market).queryByText("Location-based Purchased Electricity")).toBeNull();
   });
 
   it("draws entities as Name | Included | Equity % with the Add button in the header, and labels an empty row", async () => {
     await open(vi.fn(), full());
     const block = screen.getByText("Entities").closest(".s1-mb-block") as HTMLElement;
-    expect(within(block).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Name", "Included", "Equity %", "Source", "Review · 0 of 2"]);
+    expect(within(block).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Name", "Included", "Equity %", "Review · 0 of 2"]);
     const e1 = within(block).getByDisplayValue("Cascade Provisions Co.").closest("tbody") as HTMLElement;
     expect(e1.textContent).toContain("2 facilities");
     expect(within(e1).getByText("100%")).toBeTruthy();
@@ -1386,9 +1300,9 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
 
   it("draws emission factor sources as Database | Edition, Scope 1 and Scope 2 apart, each with its Add button; no Identified by or Flag", async () => {
     await open(vi.fn(), full());
-    const factors = screen.getByRole("button", { name: "Emission factors source" }).closest(".s1-mr-group") as HTMLElement;
+    const factors = screen.getByRole("heading", { name: "Emission factors source" }).closest("section") as HTMLElement;
     const heads = within(factors).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(heads.slice(0, 4)).toEqual(["Database", "Edition", "Source", "Actions"]);
+    expect(heads.slice(0, 3)).toEqual(["Database", "Edition", "Actions"]);
     expect(heads).not.toContain("Identified by");
     expect(heads).not.toContain("Flag");
     expect(within(factors).getByText("EPA GHG Emission Factors Hub")).toBeTruthy();
@@ -1399,19 +1313,20 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
 
   it("shows the GWP set and a missing horizon as 100-year, assumed", async () => {
     await open(vi.fn(), full());
-    const gwp = screen.getByRole("button", { name: "GWP factors source" }).closest(".s1-mr-group") as HTMLElement;
-    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 4)).toEqual(["GWP set", "Time horizon", "Source", "Actions"]);
+    const gwp = screen.getByRole("heading", { name: "GWP factors source" }).closest("section") as HTMLElement;
+    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 3)).toEqual(["GWP set", "Time horizon", "Actions"]);
     expect(within(gwp).getByText("IPCC Fifth Assessment Report (AR5)")).toBeTruthy();
     expect(within(gwp).getByText("100-year (assumed — not stated)")).toBeTruthy();
   });
 });
 
-describe("the Status column", () => {
-  it("shows only in a table where some row is accepted, edited or rejected, with the chip", async () => {
+describe("the Status column is gone", () => {
+  it("has no Status column or chip: an edited line carries the corner marker only", async () => {
     await open();
-    const boundary = screen.getByRole("button", { name: "Organizational boundary" }).closest(".s1-mr-group") as HTMLElement;
-    expect(within(boundary).getAllByRole("columnheader").map((h) => h.textContent)).toContain("Status");
-    expect(within(row("Reporting period")).getByText("Edited")).toBeTruthy();
+    const boundary = screen.getByRole("heading", { name: "Organizational boundary" }).closest("section") as HTMLElement;
+    expect(within(boundary).getAllByRole("columnheader").map((h) => h.textContent)).not.toContain("Status");
+    expect(within(row("Reporting period")).queryByText("Edited")).toBeNull();
+    expect(within(row("Reporting period")).getByRole("img", { name: "Edited" })).toBeTruthy();
   });
 
   it("gives the long-text expand control an accessible name", async () => {
@@ -1453,7 +1368,7 @@ describe("inline selects: the answer is chosen in the row, no free text", () => 
     await open(vi.fn(), data());
     const approach = select("Consolidation approach");
     expect(valueOf(approach)).toBe("Operational Control");
-    expect(within(row("Consolidation approach")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
+    expect(within(row("Consolidation approach")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
     expect(optionsOf(approach).map((o) => o.label)).toEqual(["Equity Share", "Financial Control", "Operational Control"]);
     choose(approach, "Equity Share");
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/consolidation_approach/edit`, expect.objectContaining({ body: { value: "Equity Share" } })]));
@@ -1484,13 +1399,13 @@ describe("inline selects: the answer is chosen in the row, no free text", () => 
     expect(valueOf(select("Gas: CO2"))).toBe("Included"); // the suggestion, awaiting Accept
   });
 
-  it("is keyboard accessible: a named field, reachable and not disabled, with the row's ⋯ menu beside it", async () => {
+  it("is keyboard accessible: a named field, reachable and not disabled, with the row's own buttons beside it", async () => {
     await open(vi.fn(), data());
     const approach = select("Consolidation approach");
     approach.focus();
     expect(document.activeElement).toBe(approach);
     expect(approach).not.toBeDisabled();
-    expect(within(row("Consolidation approach")).getByRole("button", { name: "More actions: Consolidation approach" })).toBeTruthy();
+    expect(within(row("Consolidation approach")).getByRole("button", { name: "Edit: Consolidation approach" })).toBeTruthy();
   });
 
   it("changes an entity's Included with a Yes / No / blank select and its name inline, sending the whole entity", async () => {

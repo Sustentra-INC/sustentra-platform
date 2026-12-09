@@ -226,7 +226,6 @@ export function useMethodologyFacts({
                     record={records.get(def.fieldId)!}
                     busy={busy}
                     entitiesNamed={false}
-                    onMarkFollowUp={() => undefined}
                     onAct={(run) => void act(run)}
                     onOpenDocument={(_id, source: SourceAt | undefined) => select(def.fieldId, source?.entry ?? first?.entry ?? null, source?.page)}
                     selected={sel?.fieldId === def.fieldId}
