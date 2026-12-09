@@ -110,3 +110,43 @@ def test_a_reason_keeps_its_newline_and_tab_and_is_capped_at_1000(env) -> None: 
     assert saved.status_code == 200 and saved.json()["reviewer_note"] == "\u200bok\u200b\nline two\tend"
     assert _put(env, item, reviewer_note="r" * 1000).status_code == 200
     assert _put(env, item, reviewer_note="r" * 1001).status_code == 422
+
+
+def _basis(env: dict[str, Any]) -> dict[str, Any]:  # noqa: F811
+    item = _item("D", "quantity_basis", "primary")
+    env["add"]("D", [item])
+    return item
+
+
+def _put_basis(env: dict[str, Any], item: dict[str, Any], **extra: Any) -> Any:  # noqa: F811
+    return env["client"].put("/v1/evidence/EV-1/fields/quantity_basis/review", json={
+        "candidate": item, "decision": "edited", "reviewed_value": "alternate", **extra})
+
+
+def test_choosing_which_printed_quantity_counts_needs_no_reason(env) -> None:  # noqa: F811
+    """E8 follow-up: quantity_basis is a choice between two printed values, not a correction of a misread one."""
+
+    item = _basis(env)
+    saved = _put_basis(env, item)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["reviewed_value"] == "alternate" and saved.json()["reviewer_note"] is None
+    assert _put_basis(env, item, reviewed_value="primary").status_code == 200  # over its own earlier choice too
+    kept = _put_basis(env, item, reviewer_note="  The bill bills in therms  ")
+    assert kept.status_code == 200 and kept.json()["reviewer_note"] == "The bill bills in therms"
+
+
+def test_every_other_field_still_needs_the_reason_over_a_read_value(env) -> None:  # noqa: F811
+    item = _read(env, READ_VALUE)
+    refused = _put(env, item)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"})
+    from backend.app.api.reviews import REASON_EXEMPT_FIELDS
+
+    assert REASON_EXEMPT_FIELDS == {"quantity_basis"}
+
+
+@pytest.mark.parametrize("note", ["ok\x00", "\x00", "a\x01b", "a\x1bb"])
+def test_quantity_basis_still_cleans_its_note(env, note) -> None:  # noqa: F811
+    item = _basis(env)
+    refused = _put_basis(env, item, reviewer_note=note)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "note_invalid"})
+    assert _stored(env) == 0
