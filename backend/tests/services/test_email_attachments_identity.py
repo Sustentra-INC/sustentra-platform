@@ -169,3 +169,17 @@ def test_queued_the_children_wait_for_the_reader_as_runs_of_their_own(
     world.read(parent)
     child = world.children(parent)[0]
     assert world.uploads.get_document(child["document_id"])["processing_status"] == "queued"
+
+
+def test_images_left_out_as_signatures_are_named_on_the_email(world: World) -> None:
+    small = b"\x89PNG\r\n\x1a\n" + b"\x00" * 2000
+    names = [f"image00{i}.png" for i in range(1, 8)]
+    parent = world.upload(eml([("a.csv", "text", "csv", CSV), *[(n, "image", "png", small + bytes([i])) for i, n in enumerate(names)]]))
+    world.read(parent)
+    message = world.run_of(parent["document_id"])["halt_reason"]["message"]
+    assert "7 images were not added (they look like signature or inline images): " in message
+    assert "image001.png, image002.png, image003.png, image004.png, image005.png +2." in message
+    assert [c["file_name"] for c in world.children(parent)] == ["a.csv"]
+    clean = world.upload(eml([("a.csv", "text", "csv", CSV)], body="Attached."))
+    world.read(clean)
+    assert "not added" not in world.run_of(clean["document_id"])["halt_reason"]["message"]

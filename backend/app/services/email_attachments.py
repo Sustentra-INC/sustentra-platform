@@ -52,6 +52,7 @@ class Found:
     attachments: list[Attachment] = field(default_factory=list)
     not_added: int = 0  # readable attachments past the limit
     body_has_quantities: bool = False
+    skipped_images: list[str] = field(default_factory=list)  # images left out as signature or inline images
 
 
 def is_email(file_name: str | None, mime_type: str | None) -> bool:
@@ -99,7 +100,10 @@ def find(path: Path) -> Found:
         if name is None or refuses_macros(name, part.data):
             continue
         kind = ParserService.parser_kind(Path(name), None)
-        if kind not in _KINDS or _is_signature_image(part, shown, kind):
+        if kind not in _KINDS:
+            continue
+        if _is_signature_image(part, shown, kind):
+            found.skipped_images.append(name)
             continue
         try:
             checked = check_file(name, None, part.data, max_bytes,
@@ -124,6 +128,11 @@ def message(found: Found) -> str:
     if found.not_added:
         text += (f" {found.not_added} more attachment{'s were' if found.not_added != 1 else ' was'} not added "
                  f"(at most {MAX_ATTACHMENTS} are).")
+    if found.skipped_images:
+        shown = ", ".join(found.skipped_images[:5])
+        more = len(found.skipped_images) - 5
+        text += (f" {len(found.skipped_images)} image{'s were' if len(found.skipped_images) != 1 else ' was'} not added "
+                 f"(they look like signature or inline images): {shown}{f' +{more}' if more > 0 else ''}.")
     if found.body_has_quantities:
         text += f" {BODY_QUANTITIES_NOTE}"
     return text
