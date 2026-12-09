@@ -164,51 +164,54 @@ async def refresh(db: AsyncSession, engagement: Mapping[str, Any], user_id: Any,
         origin = ((record or {}).get("suggestion") or {}).get("origin")
         return origin == ORIGIN_SETUP or (origin == ORIGIN_EVIDENCE and evidence)
 
-    candidates = [field_id for field_id in wanted if rules.catalog_field(field_id) is not None]
-    candidates += [field_id for field_id, record in items.items()
-                   if field_id not in wanted and rules.catalog_field(field_id) is not None and mine(record)]
-    changed: list[str] = []
-    for field_id in candidates:
+    def stands(current: Mapping[str, Any] | None, field_id: str) -> bool:
+        """An AI or rules suggestion that keeps its place. An AI "Not detected" does not stand against a Yes from the
+        documents placed in the category (a decided value is never reached here: only pending fields are looked at)."""
+
+        if not current or current.get("origin") in ORIGINS:
+            return False
+        return not (current.get("value") == "Not detected" and wanted.get(field_id, {}).get("origin") == ORIGIN_EVIDENCE)
+
+    def plan(field_id: str, record: Mapping[str, Any] | None, stamp_text: str) -> dict[str, Any] | None:
+        """The record to save for the field, or None when nothing changes."""
+
         field = rules.catalog_field(field_id)
         assert field is not None
-        record = items.get(field_id)
-        if record is not None and (rules.status_of(record) != rules.PENDING or record.get("removed")):
-            continue
-        current = (record or {}).get("suggestion")
-        if current and current.get("origin") not in ORIGINS:
-            continue  # an AI or rules suggestion stands
-        if field_id not in wanted and not current:
-            continue
+        record = record or rules.new_record(field_id)
+        if rules.status_of(record) != rules.PENDING or record.get("removed"):
+            return None
+        current = record.get("suggestion")
+        if stands(current, field_id):
+            return None
         if field_id in wanted:
             try:
-                fresh = rules.with_suggestion(record or rules.new_record(field_id), field, {**wanted[field_id], "suggested_at": ""})
+                updated = rules.with_suggestion(record, field, {**wanted[field_id], "suggested_at": stamp_text})
             except rules.MethodologyInvalid:
-                continue
-            if current and _same(current, fresh["suggestion"]):
-                continue  # nothing changed: no write
-        # lock, then look again: a reviewer may have decided the field since the list was read
+                return None
+            return None if current and _same(current, updated["suggestion"]) else updated
+        if not current:
+            return None
+        return {**{k: v for k, v in record.items() if k != "suggestion"}, "suggestion": None}
+
+    candidates = sorted({field_id for field_id in wanted if rules.catalog_field(field_id) is not None}
+                        | {field_id for field_id, record in items.items()
+                           if field_id not in wanted and rules.catalog_field(field_id) is not None and mine(record)})
+    # Work out the changes first, from the list read above; only the fields that change are locked.
+    todo = [f for f in candidates if plan(f, items.get(f), stamp(now)) is not None]
+    if not todo:
+        return []
+    for field_id in todo:  # a missing row is created (never replaced), in key order
         await workpaper_item_service.insert_item(
             db, org_id=engagement["org_id"], engagement_id=engagement["id"], kind=rules.KIND, item_key=field_id,
             payload=rules.new_record(field_id), user_id=user_id)
-        [locked] = await workpaper_item_service.get_items(db, engagement["id"], rules.KIND, [field_id], for_update=True)
-        payload = locked["payload"]
-        if rules.status_of(payload) != rules.PENDING or payload.get("removed"):
+    # ONE lock, in key order (the same order the box Accept and the AI store lock in), then look again: a reviewer may
+    # have decided a field since the list was read.
+    locked = await workpaper_item_service.get_items(db, engagement["id"], rules.KIND, todo, for_update=True)
+    changed: list[str] = []
+    for row in sorted(locked, key=lambda r: r["item_key"]):
+        updated = plan(row["item_key"], row["payload"], stamp(now))
+        if updated is None:
             continue
-        current = payload.get("suggestion")
-        if current and current.get("origin") not in ORIGINS:
-            continue
-        if field_id in wanted:
-            try:
-                updated = rules.with_suggestion(payload, field, {**wanted[field_id], "suggested_at": stamp(now)})
-            except rules.MethodologyInvalid:
-                continue
-            if current and _same(current, updated["suggestion"]):
-                continue
-        else:
-            if not current:
-                continue
-            updated = {k: v for k, v in payload.items() if k != "suggestion"}
-            updated["suggestion"] = None
-        await workpaper_item_service.update_payload(db, engagement["id"], rules.KIND, field_id, updated, user_id)
-        changed.append(field_id)
+        await workpaper_item_service.update_payload(db, engagement["id"], rules.KIND, row["item_key"], updated, user_id)
+        changed.append(row["item_key"])
     return changed

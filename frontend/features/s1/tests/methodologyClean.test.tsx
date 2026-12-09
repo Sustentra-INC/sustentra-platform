@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ data: null as unknown }));
@@ -133,5 +133,17 @@ describe("Methodology review with values the engagement already knows", () => {
     expect(within(scope1).queryByText("Nothing found yet.")).toBeNull();
     const gwp = screen.getByRole("heading", { name: "GWP factors source" }).closest("section") as HTMLElement;
     expect(within(gwp).getByText("Nothing found yet.")).toBeTruthy();
+  });
+});
+
+describe("a stored Not detected", () => {
+  it("shows as empty and is not offered as a choice", async () => {
+    await open(page([{ field_id: "reporting_period" }, { field_id: "category:scope1:stationary", decision: { status: "accepted", value: "Not detected", by: { name: "A", login: "a" }, at: "2026-11-02T10:00:00Z" } }, { field_id: "category:scope1:mobile" }, { field_id: "gwp" }]));
+    const select = screen.getByRole("button", { name: "Choose: Scope 1 Stationary Combustion" });
+    expect(select.textContent).toBe("");
+    expect(document.body.textContent).not.toContain("Not detected");
+    fireEvent.click(select);
+    expect(screen.queryByRole("option", { name: "Not detected" })).toBeNull();
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Yes", "No"]);
   });
 });

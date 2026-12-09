@@ -113,6 +113,31 @@ def test_a_pending_category_suggestion_goes_when_its_documents_go_and_an_ai_sugg
     assert mobile["origin"] == "ai" and mobile["value"] == "No"
 
 
+def test_yes_from_documents_wins_over_a_pending_ai_not_detected_but_not_over_a_decision() -> None:
+    from backend.tests.db.test_methodology_boxes_db import decided, seed
+
+    eid = make()
+    ai = {"value": "Not detected", "quote": "q", "document_id": "x", "file_name": "r.pdf", "source_reference": None,
+          "origin": "ai", "model": "m", "request_id": "r", "suggested_at": "2026-12-01T10:00:00.000Z"}
+    seed(eid, "category:scope1:stationary", {"suggestion": ai})
+    seed(eid, "category:scope1:mobile", {"suggestion": ai, **decided("No")})
+    PLACED["docs"] = [doc("d1", "Boiler log.pdf", "s1:stationary:natural-gas:fac-f1"), doc("d2", "Fleet.pdf", "s1:mobile:diesel:v1")]
+    assert record(eid, "category:scope1:stationary")["suggestion"]["origin"] == "evidence"
+    mobile = record(eid, "category:scope1:mobile")
+    assert mobile["suggestion"]["origin"] == "ai" and mobile["decision"]["value"] == "No"
+
+
+def test_a_refresh_that_fails_still_returns_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(known, "refresh", boom)
+    eid = create(settings=SETUP, reporting_period_start="2025-01-01", reporting_period_end="2025-12-31")["id"]
+    response = review(eid)
+    assert response.status_code == 200 and len(response.json()["fields"]) > 0
+    assert record(eid, "reporting_period")["suggestion"] is None
+
+
 def test_accepting_a_known_value_is_an_ordinary_accept() -> None:
     eid = make()
     assert act(eid, "scopes:covered", "accept").status_code == 200

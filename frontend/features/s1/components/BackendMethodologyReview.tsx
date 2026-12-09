@@ -860,8 +860,10 @@ export function FieldRow({
   );
 
   // A row with a fixed list of answers is chosen from inline (C-M1: selection only, no free text).
-  const choices = def.kind === "enum" && Array.isArray(def.allowed) && !oldText && !suggestionIsOldText ? def.allowed : null;
-  const chosen = current || (suggestion && typeof suggestion.value === "string" ? suggestion.value : "");
+  // "Not detected" stays a stored value (older records) but is not offered, and a stored one shows as empty.
+  const choices = def.kind === "enum" && Array.isArray(def.allowed) && !oldText && !suggestionIsOldText ? def.allowed.filter((o) => o !== "Not detected") : null;
+  const rawChosen = current || (suggestion && typeof suggestion.value === "string" ? suggestion.value : "");
+  const chosen = rawChosen === "Not detected" ? "" : rawChosen;
   // An empty answer shows nothing; the gas lines read "Not mentioned", which is one of their own answers.
   const blankLabel = def.group === "gases" ? "Not mentioned" : "";
   const pick = (value: string) => {

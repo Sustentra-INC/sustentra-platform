@@ -430,8 +430,12 @@ async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: Cur
         placed = known.placed_categories(loaded, engagement.get("settings"))
     except Exception:  # the page must open without it
         logging.getLogger(__name__).warning("methodology: could not read where the documents are placed", exc_info=True)
-    await known.refresh(db, engagement, user.id, known.known(engagement, placed or {}), evidence=placed is not None,
-                        now=_now())
+    try:
+        async with db.begin_nested():  # a failed refresh is rolled back alone; the page still opens
+            await known.refresh(db, engagement, user.id, known.known(engagement, placed or {}),
+                                evidence=placed is not None, now=_now())
+    except Exception:
+        logging.getLogger(__name__).warning("methodology: could not suggest from Setup and the documents", exc_info=True)
 
 
 @router.get("/engagements/{engagement_id}/methodology-review", response_model=dict[str, Any])
