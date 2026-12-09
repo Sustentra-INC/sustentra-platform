@@ -366,7 +366,13 @@ class SetScorer:
                 self._out(cell, family, MISSED, reason="no_value")
                 return
             day = min(days) if family == "period_start" else max(days)
-            item = next(r.items[fields[0]] for r in chosen if r.day(fields[0]) == day)
+            # The record is found by the date that locates it (for the AI's reading, the rule reader's date); the value
+            # scored is this reading's own. A reading with no value there is a miss, never a crash.
+            at = next(r for r in chosen if r.day(fields[0]) == day)
+            item = at.items.get(fields[0])
+            if item is None:
+                self._out(cell, family, MISSED, reason="no_value", item=at.null_item(fields), record=at.index)
+                return
             used.add(id(item))
             self._compare(cell, family, spec.kind, item, chosen[0], used)
             return
