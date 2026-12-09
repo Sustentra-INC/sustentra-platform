@@ -193,7 +193,7 @@ EXTRA_COLUMNS: dict[str, tuple[str, ...]] = {
     # location and transaction are matched before merchant: "site city" / "merchant city" / "site address" are
     # a place, not the merchant's name, and a header is claimed by the first group that names it
     "location": ("site city", "site location", "site address", "site state", "merchant city", "merchant location",
-                 "merchant address", "site / city", "site/city", "merchant / location", "merchant/location", "station city", "station location", "station address", "city", "city/state",
+                 "merchant address", "station city", "station location", "station address", "city", "city/state",
                  "city, st", "location", "address", "state"),
     "transaction": ("transaction #", "trans #", "transaction id", "trans id", "transaction no", "transaction number",
                     "trans no", "trans ref", "txn #", "txn id", "txn no", "receipt #", "receipt no",
@@ -512,20 +512,20 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
 
         if not records:
             return records, []
-        banner_of: dict[int, Row] = {}
+        banner_of: dict[int, Row | None] = {}
         current: Row | None = None
         for row in rows:
             if len(row.cells) == 1 and self._CARD_BANNER.match(row.cells[0].text.strip()):
                 current = row
-            banner_of[row.index] = current  # type: ignore[assignment]
+            banner_of[row.index] = current
         if current is None:
             return records, []
         customers = self._statement_customers(rows)
         kept: list[UsageRecord] = []
         skipped: dict[str, str] = {}
         for record in records:
-            row = record.quantity.row
-            banner = banner_of.get(row.index) if row is not None else None
+            line = record.quantity.row
+            banner = banner_of.get(line.index) if line is not None else None
             match = self._CARD_BANNER.match(banner.cells[0].text.strip()) if banner is not None else None
             if match is None or banner is None:
                 kept.append(record)
@@ -967,18 +967,20 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
 
         records: list[UsageRecord] = []
         for row in rows:
-            for cell in row.cells:
-                match = self._DELIVERY_LINE_RE.search(cell.text)
-                if match is None or NON_FUEL_PATTERNS.search(cell.text):
-                    continue
-                label = cell.text[:match.start()].strip()
-                qty, price, amount = (float(match.group(g).replace(",", "")) for g in ("qty", "price", "amount"))
-                if self._fuel(label) is None or abs(qty * price - amount) > max(0.005 * amount, 0.02):
-                    continue
-                records.append(UsageRecord(
-                    quantity=Located(match.group("qty").replace(",", ""), [cell], row, CONF_TABLE, context=cell.text),
-                    unit_raw=match.group("unit"), unit_located=None, hint=None,
-                    fuel=Located(label, [cell], row, CONF_TABLE)))
+            line = row.text
+            match = self._DELIVERY_LINE_RE.search(line)
+            if match is None or NON_FUEL_PATTERNS.search(line):
+                continue
+            label = line[:match.start()].strip()
+            qty, price, amount = (float(match.group(g).replace(",", "")) for g in ("qty", "price", "amount"))
+            if self._fuel(label) is None or abs(qty * price - amount) > max(0.005 * amount, 0.02):
+                continue
+            # the cell that holds the quantity (a whole line when the ticket is plain text)
+            cell = next((c for c in row.cells if match.group("qty") in c.text), row.cells[0])
+            records.append(UsageRecord(
+                quantity=Located(match.group("qty").replace(",", ""), [cell], row, CONF_TABLE, context=line),
+                unit_raw=match.group("unit"), unit_located=None, hint=None,
+                fuel=Located(label, [row.cells[0]], row, CONF_TABLE)))
         return records
 
     def _receipt_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
