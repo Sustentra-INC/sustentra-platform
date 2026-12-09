@@ -488,7 +488,7 @@ function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryI
 }
 
 /** What the system found about one row: data quality signals on its records, then the recalculation's flags. */
-function causeOf(
+export function causeOf(
   result: Recalculation,
   source: RollupSourceKey,
   line: RecalcLine,
@@ -502,7 +502,14 @@ function causeOf(
   const flags = line.flags.map((flag) => FLAG_NOTE[flag]).filter(Boolean);
   const review = checks.length > 0 || line.flags.some((f) => REVIEW_FLAGS.has(f));
   const records = new Set(input?.documents.map((d) => d.record) ?? []).size;
-  const parts = [...checks.map((q) => q.message), ...flags];
+  // A finding is named by its short label, with a count when several share one; its sentence is in Data quality checks.
+  const labels = new Map<string, number>();
+  for (const q of checks) {
+    const label = q.title ? (q.summary ? `${q.title}: ${q.summary}` : q.title) : q.message;
+    labels.set(label, (labels.get(label) ?? 0) + 1);
+  }
+  const named = Array.from(labels, ([label, n]) => (n > 1 ? `${label} (${n})` : label)).join(" · ");
+  const parts = [...(named ? [named] : []), ...flags];
   return {
     cause: parts.length
       ? parts.join(" ")

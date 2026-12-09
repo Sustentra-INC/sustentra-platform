@@ -17,6 +17,30 @@ No route is new, no migration, no AI call, no field change. **Behaviour only: wh
 
 No route is new, no migration. `GET /engagements/{id}/activity`: `actor.initials` is `""` (it was `"?"`) when the actor name has no letters. The frontend already falls back to its own initials and shows an empty avatar. See [activity-log.md](activity-log.md).
 
+## Data quality findings carry a short title, a summary and the documents they name (9 Dec 2026)
+
+No route is new, no migration, no number moves. Every finding in `recalculation.quality_checks[]` gains fields so a screen can show one readable line per finding instead of the whole sentence: **`title`** (2 to 5 words; `message` is unchanged and stays the detail to fold behind a "Details" control), **`document_refs[] {document_id, file_name}`** (the documents the finding is about, in order, with their file names, so no screen has to parse the sentence) and, for some findings, **`summary`** (the key fact in a few words, shown after the title). The same `title`, `trigger` and `document_refs` are on each unresolved possible duplicate in `needs_input[]` (`kind: "possible_double_count"`), and `title` is on each record flag (`rows[].quality[]`, `calculation_lines[].records[].quality[]`). Old clients ignore them; a client that gets no `title` (an older backend) shows `message`.
+
+| Trigger | Title | Summary |
+|---|---|---|
+| `missing_month` | Missing months | the months: `Mar, Apr` (year only when they span years; at most 4, then `+N`) |
+| `incomplete_year` | Period gap | the days not covered: `15 Jan – 2 Feb` (at most 2, then `+N`) |
+| `duplicate_statement_in_same_file` | Statement printed twice | |
+| `same_document_reuploaded_with_different_file_name` | Same document twice | |
+| `duplicate_period_amount_with_different_invoice_id` | Same bill on two documents (vehicle fuel: Same fill-up on two documents; refrigerants: Same service entry on two documents) | |
+| `duplicate_counting_risk` | Possible duplicate (vehicle fuel: Same fill-up twice; refrigerants: Same service entry twice) | |
+| `revised_bill_replaces_earlier` | Bill revised | |
+| `overlapping_period` | Overlapping days | |
+| `overlap_same_source_different_document_id` | Overlapping bills | |
+| `cross_year_counted_in_full` | Bill crosses period edge | `14 of 31 days in the period` |
+| `outside_period` | Outside reporting period | the records' dates: `1 Mar – 31 Mar` |
+| `date_missing` | No service period | |
+
+- **Who is named.** `missing_month` and `incomplete_year` are about bills that are missing or short, so `document_refs` is `[]` for them (the bills that exist are not the problem); a screen offers no document link.
+- **One sentence corrected.** The different-accounts duplicate and overlap messages said "Confirm they are separate meters" for every source. For vehicle fuel it now says "separate fill-ups" (and "not one fill-up counted twice"), for refrigerants "separate service entries"; bills and every other source still say "meters" and "bill".
+- The Excel workpaper's Warnings sheet is unchanged (it already has a short name column and the full message).
+- Debo: show `title` (never cut) and `summary` after it, then the `document_refs` file names as compact links (ellipsis, full name on hover; more than two behind a "+N" button), then one action; put `message` behind "Details". Fall back to `message` when `title` is absent.
+
 ## AI agreement check: a second, independent reading labels each value (9 Dec 2026)
 
 PR 3 of 3 of the AI agreement work. No route is new, no migration. **The check is off by default and is not turned on in the staging or production config files (`AI_AGREEMENT_CHECK_ENABLED`, needs `AI_SUGGESTIONS_ENABLED`): with it off every route, payload and number is byte-identical to today (a test proves it).** With it on, Sustentra's AI reads each document once more, independently (up to 10 calls per document; a log is sampled evenly; it stops at 80% of the organization's monthly AI limit), and every value the rules read gets a state on its extraction item: `agree`, `disagree` (carries the AI's value, and raises the existing `ai_disagrees` flag and `ai_alternative`), `ai_silent` or `not_checked`. Full contract: [ai-agreement.md](ai-agreement.md).
