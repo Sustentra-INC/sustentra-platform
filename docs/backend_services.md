@@ -294,6 +294,34 @@ only suggests.
   cost $x, windows k of m`. Logs carry ids, counts, cost and duration, never text. AI off: the
   pipeline output is byte-identical.
 
+### Where Sustentra's AI may fill a field the rules left empty (per type)
+
+`reference-data/extraction-config/ai_fill_policy.json` (loader `reference/ai_fill_policy_loader.py`, rule
+`services/ai_fill_policy.py`) says, per document type and shape, which fields Sustentra's AI may fill when the rules
+left them empty. Its `source` note says where the table comes from (AI-T1 run 8 Dec 2026, 72 fictional documents). A
+malformed file (a missing `source`, an unknown family, a type that is not in the extraction config, a field in two
+families) fails at startup with a plain error. Global, no per-client customisation, no migration.
+
+| Type | One record | Several records |
+|---|---|---|
+| `CT-S2-ELEC`, `CT-S2-THERMAL` | any targeted field | any targeted field (a utility bundle counts as bills) |
+| `CT-S1-FUELQTY` | any targeted field | header fields only (a generator or fuel log) |
+| `CT-S1-MOBFUEL`, `CT-S1-REFRSVC` | header fields only | header fields only |
+
+Header fields: supplier (`supplier_name`, `merchant_or_supplier`, `service_provider`), `account_number`, facility
+(`facility_name`, `service_address`) and `statement_date`. Row values (quantity, unit, fuel, dates of a row, vehicle,
+refrigerant amounts, the AI-only fields) are never filled on a log. Shape comes from the read: more than one record
+means several.
+
+- **A type that is not in the table keeps today's behaviour** (any field may be filled), and is logged once per run
+  (`ai fill policy: type ... is not in the table`) so it can be added.
+- A field the rule refuses is not asked, so it also saves the call: a log whose only blanks are row values makes none.
+- **A re-read keeps offering what a person accepted.** A field whose latest decision (retractions applied) is an
+  accept or an edit of a value Sustentra's AI suggested may be asked again (matched by record key, else record number),
+  so the same value comes back and the accept still applies. If the decisions cannot be read, nothing is narrowed.
+- A suggestion is pending until a person accepts it, so no calculated number moves (tests recalculate with and without
+  the rule and compare). The accuracy harness (`independent` reads) is not narrowed.
+
 ### How the key reaches the api container (staging)
 
 1. The key lives only in SSM Parameter Store as the SecureString `/staging/anthropic_api_key`.
