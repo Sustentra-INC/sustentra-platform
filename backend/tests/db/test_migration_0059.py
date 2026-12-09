@@ -1,4 +1,4 @@
-"""Migration 0058 on the real database: ``s1_documents.content_sha256`` and ``exact_duplicate_of`` (B6).
+"""Migration 0059 on the real database: ``s1_documents.content_sha256`` and ``exact_duplicate_of`` (B6).
 
 Up, down, up; each column must equal the record's own value (a CHECK); documents stored before keep their rows and
 have NULL; a downgrade keeps the values in the records and a re-upgrade fills the columns from them; the unique index
@@ -28,9 +28,9 @@ APP_URL = os.environ.get("TEST_APP_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not (ADMIN_URL and APP_URL), reason="TEST_DATABASE_URL / TEST_APP_DATABASE_URL not set")
 
 BACKEND = Path(__file__).resolve().parents[2]
-NEW, OLD = "0058_document_exact_duplicate", "0057_exam_notes_rerun"
-ORG_A = uuid.UUID("dddddddd-0000-0000-0000-000000005801")
-ORG_B = uuid.UUID("dddddddd-0000-0000-0000-000000005802")
+NEW, OLD = "0059_document_exact_duplicate", "0058_email_attachment_key"
+ORG_A = uuid.UUID("dddddddd-0000-0000-0000-000000005901")
+ORG_B = uuid.UUID("dddddddd-0000-0000-0000-000000005902")
 SHA = "a" * 64
 
 
@@ -63,7 +63,7 @@ def _wipe() -> None:
 def seeded() -> Iterator[None]:
     assert alembic("upgrade", "head").returncode == 0
     _wipe()
-    run("INSERT INTO organizations (id, name, slug) VALUES ($1, 'A', 'mig-0058-a'), ($2, 'B', 'mig-0058-b')", ORG_A, ORG_B)
+    run("INSERT INTO organizations (id, name, slug) VALUES ($1, 'A', 'mig-0059-a'), ($2, 'B', 'mig-0059-b')", ORG_A, ORG_B)
     try:
         yield
     finally:
@@ -79,7 +79,7 @@ def _insert(doc: str, org: uuid.UUID, engagement: str = "ENG-1", sha: str | None
         run("INSERT INTO s1_documents (org_id, document_id, engagement_id, evidence_id, processing_status, batch_id, "
             "content_sha256, exact_duplicate_of, record) VALUES ($1, $2, $3, $4, 'completed', NULL, $5, $6, $7::jsonb)",
             org, doc, engagement, f"EV-{doc}", sha, copy_of, json.dumps(record))
-    else:  # a document stored before 0058: its record has neither key
+    else:  # a document stored before 0059: its record has neither key
         record = {k: v for k, v in record.items() if k not in ("content_sha256", "exact_duplicate_of")}
         run("INSERT INTO s1_documents (org_id, document_id, engagement_id, evidence_id, processing_status, batch_id, record) "
             "VALUES ($1, $2, $3, $4, 'completed', NULL, $5::jsonb)", org, doc, engagement, f"EV-{doc}", json.dumps(record))
@@ -89,7 +89,7 @@ def _columns() -> set[str]:
     return {r["column_name"] for r in run("SELECT column_name FROM information_schema.columns WHERE table_name = 's1_documents'")}
 
 
-def test_0058_goes_down_and_up(seeded: None) -> None:
+def test_0059_goes_down_and_up(seeded: None) -> None:
     assert {"content_sha256", "exact_duplicate_of"} <= _columns()
     down = alembic("downgrade", OLD)
     assert down.returncode == 0, down.stderr

@@ -39,6 +39,7 @@ from backend.app.core.auth import CLIENT_REFUSED_DETAIL, CurrentUser, allows_cli
 from backend.app.core.config import get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services import client_portal_service as portal
+from backend.app.services import document_audit
 from backend.app.services import request_notification_service as notifications
 from backend.app.services.client_portal_service import PortalError
 from backend.app.services.otp_delivery import TaskEmailSender, get_task_email_sender
@@ -234,6 +235,7 @@ def _store_document(engagement: dict[str, Any], user: CurrentUser, content: byte
             engagement_id=engagement_id, file_name=checked.file_name, content=content, mime_type=checked.content_type,
             document_role="source_evidence", uploaded_by=user.email, org_id=org_id,
             client_upload_id=client_upload_id, uploaded_by_client=True)
+        document_audit.record_exact_copy(user, org_id, document)
         return document, True  # queued for reading only after its placement and audit row are written
 
     if guard is None:

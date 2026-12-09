@@ -36,8 +36,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from backend.app.core.config import Settings, get_settings
-from backend.app.domain import fuel_units
-from backend.app.domain.refrigerants import parse_mass
 from backend.app.services.ai_extraction import (
     AI_DISAGREES,
     AI_SUGGESTED,
@@ -45,7 +43,14 @@ from backend.app.services.ai_extraction import (
     AiExtraction,
     AssistOutcome,
     CheckPlan,
+    parse_day,
+    quantities_agree,
+    quantity_converts,
+    paired_quantity,
+    same_unit,
     same_value,
+    text_agrees,
+    unit_agrees_with_quantity,
 )
 from backend.app.services.ai_locator import norm
 from backend.app.services.ai_record_fill import PLACEMENT_FIELDS, CheckCoverage
@@ -65,7 +70,6 @@ CAP_REACHED, CHECK_LIMIT, READ_STOPPED, NO_TEXT, AI_OFF, UNPARSEABLE, NOT_ASKED 
 # disagree kinds
 KIND_VALUE, KIND_OTHER_QUANTITY, KIND_UNIT = "value", "other_quantity", "unit"
 
-_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}")
 _MASKED = re.compile(r"[*•●]{2,}|(?<![A-Za-z])[xX]{3,}")
 _AI_SUFFIX = re.compile(r"::ai\d+$")
 
@@ -92,71 +96,21 @@ def _has_value(item: Mapping[str, Any]) -> bool:
     return item.get("normalized_value") is not None or item.get("raw_value") is not None
 
 
-def _in_unit(value: Any, unit: str, target: str) -> float | None:
-    """``value`` of ``unit`` in ``target`` (units of the same kind: fuel volumes and masses, energy; refrigerant
-    masses in lb, kg, oz and g), by production's own factors (``fuel_units``, ``refrigerants.parse_mass``), or None when
-    the two have no fixed-factor conversion (ccf and therm, klb and MMBtu)."""
-
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    wanted = fuel_units.canonical_unit(target, True) or target
-    have = fuel_units.canonical_unit(unit, True) or unit
-    try:
-        return fuel_units.convert_exact(number, have, wanted)
-    except fuel_units.UnitError:
-        pass
-    mass = parse_mass(f"{value} {unit}")  # ounces and grams, as the refrigerant reader reads them
-    if mass is None:
-        return None
-    try:
-        return fuel_units.convert_exact(mass.value, mass.unit, wanted)
-    except fuel_units.UnitError:
-        return None
-
-
 def _quantity_kind(rule: Mapping[str, Any], ai: Mapping[str, Any]) -> str | None:
     """None when the two quantities agree, else what differs (``value`` or ``other_quantity``)."""
 
     r_unit, a_unit = rule.get("unit"), ai.get("unit")
-    if same_value(rule.get("normalized_value"), ai.get("normalized_value"), r_unit, a_unit):
+    if quantities_agree(rule.get("normalized_value"), r_unit, ai.get("normalized_value"), a_unit):
         return None
     if r_unit and a_unit and norm(str(r_unit)) != norm(str(a_unit)):
-        moved = _in_unit(ai.get("normalized_value"), str(a_unit), str(r_unit))
-        if moved is not None:
-            return None if same_value(rule.get("normalized_value"), moved) else KIND_VALUE
+        if quantity_converts(r_unit, a_unit):
+            return KIND_VALUE
         # No fixed-factor conversion (ccf and therm, klb and MMBtu): the same printed number in another unit is a unit
         # disagreement, a different printed number is another quantity.
         if same_value(rule.get("raw_value"), ai.get("raw_value")):
             return KIND_UNIT
         return KIND_OTHER_QUANTITY
     return KIND_VALUE
-
-
-# Fields that hold a name or free text: one side a whole-token prefix of the other agrees. Every other string (account,
-# meter, invoice, equipment and vehicle ids, fuel type) must match exactly after spaces, dashes and case are ignored.
-NAME_FIELDS = frozenset({"supplier_name", "merchant_or_supplier", "facility_name", "service_address", "technician_name",
-                         "customer_name"})
-
-
-def _id_key(text: str) -> str:
-    return re.sub(r"[\s\-]+", "", norm(text))
-
-
-def _tokens(text: str) -> list[str]:
-    return re.sub(r"[^\w\s-]", " ", norm(text)).split()
-
-
-def _name_agrees(a: str, b: str) -> bool:
-    """Case and spacing ignored; one side a whole-token prefix of the other counts ("POLAR RIDGE" and "POLAR RIDGE
-    Refrigeration"). A different name does not."""
-
-    ta, tb = _tokens(a), _tokens(b)
-    if not ta or not tb:
-        return False
-    short, long_ = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
-    return long_[: len(short)] == short
 
 
 def compare(rule: Mapping[str, Any], ai_values: Sequence[Mapping[str, Any]], value_type: str | None) -> dict[str, Any]:
@@ -169,7 +123,7 @@ def compare(rule: Mapping[str, Any], ai_values: Sequence[Mapping[str, Any]], val
     usable: list[Mapping[str, Any]] = []
     for value in ai_values:
         text = str(value.get("normalized_value"))
-        if dated and not _ISO_DAY.match(text):
+        if dated and parse_day(text) is None and value_type != "date_range":
             continue  # "October 1": no year, not a date
         if not numeric and not dated and _MASKED.search(text) and not _MASKED.search(str(rule.get("normalized_value"))):
             continue  # a masked number (****4410) against a printed one is never a disagreement
@@ -181,12 +135,12 @@ def compare(rule: Mapping[str, Any], ai_values: Sequence[Mapping[str, Any]], val
         if numeric:
             kind = _quantity_kind(rule, value)
         elif dated:
-            kind = None if str(rule.get("normalized_value"))[:10] == str(value.get("normalized_value"))[:10] else KIND_VALUE
+            day_r, day_a = parse_day(rule.get("normalized_value")), parse_day(value.get("normalized_value"))
+            same_day = day_r == day_a if day_r is not None and day_a is not None else (
+                norm(str(rule.get("normalized_value"))) == norm(str(value.get("normalized_value"))))
+            kind = None if same_day else KIND_VALUE
         else:
-            r, a = rule.get("normalized_value"), value.get("normalized_value")
-            same = same_value(r, a) or (
-                isinstance(r, str) and isinstance(a, str)
-                and (_name_agrees(r, a) if rule.get("field_name") in NAME_FIELDS else _id_key(r) == _id_key(a)))
+            same = text_agrees(str(rule.get("field_name")), rule.get("normalized_value"), value.get("normalized_value"))
             kind = None if same else (KIND_UNIT if rule.get("field_name") == "activity_unit" else KIND_VALUE)
         if kind is None:
             return _label(AGREE)
@@ -227,7 +181,29 @@ def labels_for(rule_result: Mapping[str, Any], ai_result: Mapping[str, Any], cov
             continue
         reason = _unread_reason(item, coverage, types)
         out[cid] = _label(NOT_CHECKED, reason) if reason else _label(AI_SILENT)
+    _agree_units_of_agreeing_quantities(rule_result, found, out)
     return out
+
+
+def _agree_units_of_agreeing_quantities(rule_result: Mapping[str, Any], found: Mapping[str, Sequence[Mapping[str, Any]]],
+                                        out: dict[str, dict[str, Any]]) -> None:
+    """A ``*_unit`` value that differs only by a convertible unit ("MWh" and "kWh") is the unit of its paired quantity:
+    when that quantity agrees after conversion, it is no disagreement of its own."""
+
+    items = [i for i in rule_result.get("items") or [] if i.get("candidate_id")]
+    for item in items:
+        label = out.get(str(item["candidate_id"]))
+        pair = paired_quantity(str(item.get("field_name")))
+        if label is None or label["state"] != DISAGREE or pair is None:
+            continue
+        sibling = next((i for i in items if i.get("field_name") == pair and i.get("record_index") == item.get(
+            "record_index") and out.get(str(i["candidate_id"]), {}).get("state") == AGREE), None)
+        ai_unit = next((v.get("normalized_value") for v in found.get(str(item["candidate_id"]), [])), None)
+        ai_quantity_unit = next((v.get("unit") for v in found.get(str(sibling["candidate_id"]), [])), None) \
+            if sibling is not None else None
+        if sibling is not None and same_unit(ai_unit, ai_quantity_unit) \
+                and unit_agrees_with_quantity(item.get("normalized_value"), ai_unit, True):
+            out[str(item["candidate_id"])] = _label(AGREE)
 
 
 def _unread_reason(item: Mapping[str, Any], coverage: CheckCoverage, types: Mapping[str, str]) -> str | None:

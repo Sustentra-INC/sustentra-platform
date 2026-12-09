@@ -291,6 +291,41 @@ def address_conflict(bill_address: Any, setup_address: Any) -> str | None:
     return None
 
 
+def _other_sites_the_address_points_at(address: Any, found: dict[str, Any],
+                                       facilities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Setup facilities OTHER than ``found`` that a bill's printed address points at, when the bill's name placed it
+    on ``found`` and the address does not fit ``found``. Two evidences, neither needing a city or a state:
+    the street (house number and street, as ``_address_rank`` compares it) is another facility's; or the address is
+    a PO box with a city and state that belong to another facility (the box itself is never evidence of the site)."""
+
+    others = [f for f in facilities if f is not found]
+    service = _service_part(address)
+    if service.strip():
+        bill = _Address(service)
+        mine = _Address(found.get("address"))
+        if bill.street is not None and _address_rank(bill, mine) is None:
+            by_street = [f for f in others
+                         if f.get("address") and _address_rank(bill, _Address(f.get("address"))) is not None]
+            if by_street:
+                return by_street
+    text = str(address or "")
+    box = re.search(r"\bp\.?\s?o\.?\s*box\b|\bpost\s+office\s+box\b", text, re.I)
+    if box is None:
+        return []
+    place = re.sub(r"^[\s#\d-]*", "", text[box.end():])
+    state = _state_of(place)
+    if not state or state == _state_of(found.get("address")):
+        return []
+    noise = {*_US_STATES, "usa", "us"}
+
+    def words(a: Any) -> set[str]:
+        return {w for seg in _segments(a, drop_po_box=True) for w in seg if not w[0].isdigit() and w not in noise}
+
+    bill_city = words(place)
+    same = [f for f in others if _state_of(f.get("address")) == state]
+    return [f for f in same if not bill_city or not words(f.get("address")) or bill_city & words(f.get("address"))]
+
+
 def printed_place(address: Any, limit: int = 120) -> str:
     """How a printed address is named in a note to a reviewer: its city and state ("Seattle, WA") when it ends in
     them (commas, semicolons and line breaks all separate parts), else the address line itself, whitespace-
@@ -350,6 +385,12 @@ def match_facility_state(name: Any, address: Any, facilities: list[dict[str, Any
     sites share) nothing is matched. None when nothing matches clearly."""
 
     bill_names = _facility_names(name, company)
+    company_key = _company_key(company)
+    if bill_names and company_key and _company_key(name) == company_key \
+            and not any(_norm_text(f.get("name")) in bill_names for f in facilities):
+        # the bill's "facility" is the engagement's own company (a bill-to read as the site), and no Setup facility
+        # carries that name: it says nothing about which site, so the address and meter decide
+        bill_names = set()
     narrowed = False
     if bill_names:
         named = [f for f in facilities if _norm_text(f.get("name")) in bill_names]
@@ -452,7 +493,9 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     if found is not None:
         by_name = match_facility(name, None, facilities, company) is found
         where = address_conflict(address, found.get("address")) if by_name and address else None
-        if where is not None:  # the name says X, the address says somewhere else: never placed silently
+        points_elsewhere = _other_sites_the_address_points_at(address, found, facilities) \
+            if by_name and address and where is None else []
+        if where is not None or points_elsewhere:  # the name says X, the address says somewhere else: never placed silently
             by_number = match_by_identifier(
                 clean_account(record.for_placement("account_number"))
                 if record.for_placement("account_number") is not None else None,
@@ -461,12 +504,16 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                 return FacilityPlacement(  # placed as before; the note only tells the reviewer about the address
                     found, by_number.reason, by=f"{by_number.kind}_number",
                     reason=matches_sentence(by_number.kind, found.get("name")),
-                    address_differs=(by_number.kind or "", printed_place(address)))
-            other = match_facility(None, address, [f for f in facilities if f is not found], company)
+                    address_differs=(by_number.kind or "", printed_place(address)) if found.get("address") else None)
+            other: dict[str, Any] | None
+            if points_elsewhere:  # a street, or a PO box's city and state, that is another facility's
+                other = points_elsewhere[0]
+            else:
+                other = match_facility(None, address, [f for f in facilities if f is not found], company)
             why = f"matches {other.get('name')}" if other is not None else f"is {where}"
             return FacilityPlacement(
                 note=f"Facility name matches {found.get('name')} but the address {why}. Choose the facility.",
-                candidates=(found, other) if other is not None else (found,), conflict=True)
+                candidates=(found, *(points_elsewhere or ([other] if other is not None else []))), conflict=True)
         return FacilityPlacement(
             found, "Facility name in Setup" if by_name else "Service address in Setup",
             by="facility_name" if by_name else "service_address",
@@ -1428,6 +1475,9 @@ def decides_set_aside(decisions: dict[str, dict[str, Any]]) -> bool:
     return False
 
 
+NOT_DUPLICATE = "not_duplicate"  # a reviewer's relationship on an exact copy's decision: count this file after all
+
+
 def exact_copies(documents: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """copy document id -> the document it is a byte-identical copy of, from the documents' own records (B6)."""
 
@@ -1448,6 +1498,8 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
     for copy_id, original in copies.items():
         own = dict(decisions.get(copy_id) or {})
         rels = own.get("relationships")
+        if any(isinstance(r, dict) and r.get("kind") == NOT_DUPLICATE for r in (rels if isinstance(rels, list) else [])):
+            continue  # a reviewer restored it: it counts, whatever its bytes
         own["relationships"] = [*(rels if isinstance(rels, list) else []),
                                 {"kind": "duplicate", "otherDocumentId": original, "exact": True}]
         out[copy_id] = own

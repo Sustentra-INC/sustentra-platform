@@ -2,7 +2,7 @@
 
 Real app, Postgres S1 stores as ``app_user`` (RLS applies). An exact copy is stored and listed, but set aside as a
 duplicate of the original ("Exact copy of <file>") so it counts in nothing; the first file stored is the original, also
-when identical files arrive together (the unique index of migration 0058). Identical bytes in another engagement or
+when identical files arrive together (the unique index of migration 0059). Identical bytes in another engagement or
 another organization are never a match.
 
 Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user).
@@ -250,3 +250,32 @@ def test_the_database_allows_one_original_per_engagement_and_content(stores: Any
             ORG_A, eng, first["content_sha256"],
             f'{{"document_id": "D-2", "engagement_id": "{eng}", "evidence_id": "EV-2", "processing_status": "completed", '
             f'"org_id": "{ORG_A}", "content_sha256": "{first["content_sha256"]}"}}'))
+
+
+def test_the_system_logs_the_automatic_set_aside_and_only_for_a_copy(stores: Any) -> None:
+    eng = engagement("a_member", "Activity")
+    upload("a_member", eng, "FresnoDC_Gas_2025-07.txt")
+    copy = upload("a_member", eng, "EDGE_copy.txt")
+    upload("a_member", eng, "august.txt", OTHER)
+    items = call("GET", f"/api/v1/engagements/{eng}/activity?limit=200", "a_member").json()["items"]
+    found = [i for i in items if "exact copy" in i["summary"]]
+    assert len(found) == 1, items
+    assert found[0]["summary"] == "Set aside: exact copy of FresnoDC_Gas_2025-07.txt (EDGE_copy.txt)"
+    assert copy["document_id"] in str(found[0])
+
+
+def test_a_reviewer_can_restore_an_exact_copy(stores: Any) -> None:
+    eng = engagement("a_member", "Restore")
+    first = upload("a_member", eng, "july.txt")
+    copy = upload("a_member", eng, "july_copy.txt")
+    assert [e["document_id"] for e in tree(eng)["set_aside"]] == [copy["document_id"]]
+    path = f"/api/v1/engagements/{eng}/workpaper-items/document/{copy['document_id']}"
+    saved = call("PUT", path, "a_member", json={"payload": {"documentId": copy["document_id"], "relationships": [
+        {"kind": "not_duplicate", "otherDocumentId": first["document_id"]}]}})
+    assert saved.status_code == 200, saved.text
+    assert tree(eng)["set_aside"] == []  # it counts again
+    assert listed(eng)["july_copy.txt"]["set_aside"] is None
+    assert "duplicate_of" not in listed(eng)["july_copy.txt"]
+    # taking the mark off puts it aside again
+    call("PUT", path, "a_member", json={"payload": {"documentId": copy["document_id"], "relationships": []}})
+    assert [e["document_id"] for e in tree(eng)["set_aside"]] == [copy["document_id"]]

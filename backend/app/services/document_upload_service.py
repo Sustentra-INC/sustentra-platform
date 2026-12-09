@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from backend.app.domain.document import Document
 from backend.app.repositories import s1_stores
-from backend.app.repositories.document_repository import OriginalTaken
+from backend.app.repositories.document_repository import AttachmentAlreadyAdded, OriginalTaken
 
 _ALLOWED_PROCESSING_STATUSES = {
     "not_started",
@@ -55,6 +55,7 @@ class DocumentUploadService:
         parent_document_id: str | None = None,
         parent_pages: dict[str, int] | None = None,
         pages_not_added: str | None = None,
+        parent_attachment_key: str | None = None,
     ) -> dict:
         """``parent_document_id`` and ``parent_pages`` (``{"from", "to"}``): the document is a part split off another
         file (DB-10). They are on the stored record only for such a document, so every other record is as it was."""
@@ -98,16 +99,24 @@ class DocumentUploadService:
         if parent_document_id:
             record["parent_document_id"] = parent_document_id
             record["parent_pages"] = dict(parent_pages) if parent_pages else None
+            if parent_attachment_key:  # B7: which attachment of the email this is; the store refuses a second
+                record["parent_attachment_key"] = parent_attachment_key
             if pages_not_added:  # C-1: written with the record, before any read of the part is asked for
                 record["split_pages_not_added"] = pages_not_added
-            return self._document_repository.save(record)
+            try:
+                return self._document_repository.save(record)
+            except AttachmentAlreadyAdded:  # another read made it first: its file is the one kept
+                delete = getattr(self._storage_service, "delete_upload", None)
+                if delete is not None:
+                    delete(upload_result["storage_uri"])
+                raise
         return self._save_checking_for_exact_copy(record, bytes(content))
 
     def _save_checking_for_exact_copy(self, record: dict[str, Any], content: bytes) -> dict:
         """Save the document; when a document of the same engagement already holds exactly these bytes, save it as that
         original's copy (``exact_duplicate_of``): stored and visible, but set aside, so it counts in nothing (B6).
         The first file stored is the original. The database decides when two identical files arrive together: only
-        one document per engagement and content hash may be saved without ``exact_duplicate_of`` (migration 0058), so
+        one document per engagement and content hash may be saved without ``exact_duplicate_of`` (migration 0059), so
         the one that loses that race is saved again as the copy of the one that won."""
 
         digest = hashlib.sha256(content).hexdigest()

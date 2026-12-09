@@ -70,3 +70,12 @@ def test_a_reviewers_own_decision_for_the_copy_is_kept_and_nothing_is_changed_in
     assert out["copy"]["note"] == "client sent it twice" and len(out["copy"]["relationships"]) == 2
     assert stored["copy"]["relationships"] == [{"kind": "supersedes", "otherDocumentId": "x"}]  # the saved decision
     assert add_exact_copies(stored, {}) is stored
+
+
+def test_a_not_duplicate_relationship_on_the_copy_restores_it() -> None:
+    from backend.app.services.reviewed_evidence import NOT_DUPLICATE
+
+    decisions = add_exact_copies({"copy": {"relationships": [{"kind": NOT_DUPLICATE, "otherDocumentId": "orig"}]}},
+                                 {"copy": "orig", "other": "orig"})
+    assert set_aside_reason(decisions, "copy", superseded_ids(decisions)) is None  # restored
+    assert set_aside_reason(decisions, "other", superseded_ids(decisions)) == "duplicate"  # another copy: still aside

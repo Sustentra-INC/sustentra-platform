@@ -16,8 +16,8 @@ organization's (or another engagement's) identical file is never a match and the
 The downgrade drops the index, the checks and the columns; the records keep ``content_sha256`` and
 ``exact_duplicate_of``, and a re-upgrade fills the columns from them. Nothing is deleted.
 
-Revision ID: 0058_document_exact_duplicate
-Revises: 0057_exam_notes_rerun
+Revision ID: 0059_document_exact_duplicate
+Revises: 0058_email_attachment_key
 Create Date: 2026-12-09
 """
 
@@ -28,9 +28,9 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0058_document_exact_duplicate"
+revision: str = "0059_document_exact_duplicate"
 # Re-point when another PR lands first: the head of staging when this was written.
-down_revision: str | None = "0057_exam_notes_rerun"
+down_revision: str | None = "0058_email_attachment_key"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

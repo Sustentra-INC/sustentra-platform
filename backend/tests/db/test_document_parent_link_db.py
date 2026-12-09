@@ -88,7 +88,7 @@ def _columns() -> set[str]:
 
 def test_0056_goes_down_and_up(seeded: None) -> None:
     assert "parent_document_id" in _columns()
-    assert run("SELECT version_num FROM alembic_version")[0]["version_num"] in (NEW, "0057_exam_notes_rerun", "0058_document_exact_duplicate")
+    assert run("SELECT version_num FROM alembic_version")[0]["version_num"] in (NEW, "0057_exam_notes_rerun", "0058_email_attachment_key", "0059_document_exact_duplicate")
     down = alembic("downgrade", OLD)
     assert down.returncode == 0, down.stderr
     assert "parent_document_id" not in _columns()

@@ -25,7 +25,19 @@ DOCUMENT_UPLOADED = "document_uploaded"
 DOCUMENT_DOWNLOADED = "document_downloaded"
 DOCUMENT_READ_REQUESTED = "document_read_requested"
 DOCUMENT_TYPE_CONFIRMED = "document_type_confirmed"
-EVENT_TYPES = (DOCUMENT_UPLOADED, DOCUMENT_DOWNLOADED, DOCUMENT_READ_REQUESTED, DOCUMENT_TYPE_CONFIRMED)
+DOCUMENT_EXACT_COPY_SET_ASIDE = "document_exact_copy_set_aside"  # B6: the system set an exact copy of a file aside
+EVENT_TYPES = (DOCUMENT_UPLOADED, DOCUMENT_DOWNLOADED, DOCUMENT_READ_REQUESTED, DOCUMENT_TYPE_CONFIRMED,
+               DOCUMENT_EXACT_COPY_SET_ASIDE)
+
+
+def record_exact_copy(user: CurrentUser | None, org_id: str, document: dict[str, Any]) -> None:
+    """The system set an uploaded file aside because it repeats a document already in the engagement (B6): one
+    automatic event naming the copy and its original by id. Nothing when the document is not an exact copy."""
+
+    original = document.get("exact_duplicate_of")
+    if original:
+        record_automatic(DOCUMENT_EXACT_COPY_SET_ASIDE, org_id, document, original_document_id=str(original))
+
 
 
 def record(event: str, request: Request | None, user: CurrentUser, document: dict[str, Any], **extra: Any) -> None:

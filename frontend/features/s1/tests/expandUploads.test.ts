@@ -18,7 +18,7 @@ const folderPick = (paths: Record<string, string>): UploadPick => ({
 const byPath = (r: Awaited<ReturnType<typeof expandUploads>>) => Object.fromEntries(r.items.map((i) => [i.path, i]));
 
 describe("zips", () => {
-  it("lists each inner file with its path, skips system files and folders, and says so in one line", async () => {
+  it("lists each inner file with its path, skips system files and folders without counting them, in one line", async () => {
     const zip = zipFile({
       "Plant A/2025/jan.pdf": "pdf one",
       "Plant A/2025/feb.csv": "a,b",
@@ -44,7 +44,7 @@ describe("zips", () => {
     const file = await items["Plant A/2025/jan.pdf"].open!();
     expect(file.name).toBe("jan.pdf");
     expect(await file.text()).toBe("pdf one");
-    expect(r.summaries).toEqual(["4 files found in Evidence.zip, 2 can't be read, 5 system files skipped"]);
+    expect(r.summaries).toEqual(["4 files found in Evidence.zip, 2 can't be read"]);
   });
 
   it("keeps two files with the same name in different folders, each with its own path and a name that tells them apart", async () => {
@@ -235,7 +235,7 @@ describe("folders", () => {
       })
     );
     expect(r.items.map((i) => i.path)).toEqual(["Evidence/Plant A/jan.pdf", "Evidence/Plant A/jan.pdf.bak", "Evidence/empty.csv"]);
-    expect(r.summaries).toEqual(["3 files found in Evidence, 2 can't be read, 1 system file skipped"]);
+    expect(r.summaries).toEqual(["3 files found in Evidence, 2 can't be read"]);
   });
 
   it("refuses a folder over the file limit, and a pick over the total limit", async () => {

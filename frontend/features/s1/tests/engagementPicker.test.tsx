@@ -14,7 +14,7 @@ describe("EngagementPicker (S1-BE-002)", () => {
   it("asks for a first engagement when the org has none", async () => {
     const onCreate = vi.fn().mockResolvedValue(undefined);
     render(<EngagementPicker engagements={[]} selectedId="" onSelect={vi.fn()} onCreate={onCreate} />);
-    expect(screen.getByText(/create your first engagement/i)).toBeInTheDocument();
+    expect(screen.getByText(/create one to start uploading evidence/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(screen.getByRole("alert")).toHaveTextContent(/give the engagement a name/i);
     expect(onCreate).not.toHaveBeenCalled();

@@ -29,7 +29,6 @@ import {
   IconClose,
   IconDocument,
   IconLock,
-  IconTag,
   IconVerification,
   IconWarning,
 } from "./icons";
@@ -563,10 +562,6 @@ function FocusCard({
               <span className="s1-focus__doc-line" style={{ width: "90%" }} />
               <span className="s1-focus__doc-line" style={{ width: "78%" }} />
               <span className="s1-focus__doc-line" style={{ width: "85%" }} />
-            </span>
-            <span className="s1-focus__doc-pill">
-              <IconTag size={13} aria-hidden />
-              Type?
             </span>
           </span>
         )}

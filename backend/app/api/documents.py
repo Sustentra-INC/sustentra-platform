@@ -338,6 +338,7 @@ def store_upload(*, engagement_id: str, file_name: str, content: bytes, mime_typ
             client_upload_id=client_upload_id,
         )
     document_audit.record(document_audit.DOCUMENT_UPLOADED, request, user, document, via="upload")
+    document_audit.record_exact_copy(user, org_id, document)
     return document
 
 
@@ -489,7 +490,7 @@ async def with_set_aside(db: AsyncSession, engagement_id: str, documents: list[d
         document_id = str(d.get("document_id"))
         item = {**d, "withdrawn": states.get(document_id) == "withdrawn", "set_aside": states.get(document_id)}
         original = d.get("exact_duplicate_of")
-        if original:  # B6: a byte-identical copy of a file already in the engagement; counts in nothing
+        if original and states.get(document_id) == "duplicate":  # B6: a byte-identical copy of a file already in the engagement; counts in nothing
             item["duplicate_of"] = {"document_id": str(original), "file_name": names.get(str(original)), "exact": True}
         out.append(item)
     return out
