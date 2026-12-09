@@ -57,6 +57,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from typing import Any, Literal
@@ -65,6 +66,8 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.app.adapters.llm.base import MAX_RETRIES, REQUEST_TIMEOUT_S, LlmClient
 from backend.app.core.config import Settings, get_settings
+from backend.app.domain import fuel_units
+from backend.app.domain.refrigerants import parse_mass
 from backend.app.reference.ai_fill_policy_loader import ShapeRule
 from backend.app.services import ai_fill_policy, ai_read_cache, ai_read_progress, ai_record_fill
 from backend.app.services import document_parts as dp
@@ -492,10 +495,212 @@ def same_value(a: Any, b: Any, unit_a: str | None = None, unit_b: str | None = N
     return same and (unit_a is None or unit_b is None or norm(unit_a) == norm(unit_b))
 
 
+# --- agreeing after normalising ------------------------------------------------------------------
+# Two readings of one value agree when they are equal once units and printed form are normalised: 13,620 therm is
+# 1,362 MMBtu, 318.4 MWh is 318,400 kWh, "Feb 04, 2025" is 2025-02-04, "NATURAL GAS" is natural_gas. A name that is
+# another name ("Halvorsen Cold Storage Inc." and "Halvorsen Fresno DC") stays a disagreement, as do units with no
+# fixed factor (ccf and therm).
+
+CONVERTED_REL_TOL = 0.005  # after a unit conversion only: a printed value is rounded ("13,619 therm" for 1,362 MMBtu)
+
+# Fields that hold a name or free text: one side a whole-token prefix of the other agrees. Every other string (account,
+# meter, invoice, equipment and vehicle ids, fuel type) must match exactly after spaces, dashes, underscores and case
+# are ignored.
+NAME_FIELDS = frozenset({"supplier_name", "merchant_or_supplier", "facility_name", "service_address", "technician_name",
+                         "customer_name"})
+FUEL_FIELDS = frozenset({"fuel_type"})
+_DAY_FORMATS = ("%b %d %Y", "%B %d %Y", "%d %b %Y", "%d %B %Y", "%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y", "%Y/%m/%d")
+
+
+def quantity_in(value: Any, unit: str, target: str) -> float | None:
+    """``value`` of ``unit`` in ``target`` (units of the same kind: fuel volumes and masses, energy; refrigerant
+    masses in lb, kg, oz and g), by production's own factors (``fuel_units``, ``refrigerants.parse_mass``), or None when
+    the two have no fixed-factor conversion (ccf and therm, klb and MMBtu)."""
+
+    read = _read_number(value)
+    if read is None:
+        return None
+    number = float(read[0])
+    wanted = fuel_units.canonical_unit(target, True) or target
+    have = fuel_units.canonical_unit(unit, True) or unit
+    try:
+        return fuel_units.convert_exact(number, have, wanted)
+    except fuel_units.UnitError:
+        pass
+    mass = parse_mass(f"{number} {unit}")  # ounces and grams, as the refrigerant reader reads them
+    if mass is None:
+        return None
+    try:
+        return fuel_units.convert_exact(mass.value, mass.unit, wanted)
+    except fuel_units.UnitError:
+        return None
+
+
+def quantity_converts(unit_a: Any, unit_b: Any) -> bool:
+    """The two unit labels are different units that convert by a fixed factor."""
+
+    if not unit_a or not unit_b or norm(str(unit_a)) == norm(str(unit_b)):
+        return False
+    return quantity_in(1, str(unit_b), str(unit_a)) is not None
+
+
+def quantities_agree(rule_value: Any, rule_unit: Any, ai_value: Any, ai_unit: Any) -> bool:
+    """Two readings of one quantity: equal, or equal once the AI's is converted to the rules' unit (within
+    ``CONVERTED_REL_TOL``). Units that do not convert, or a missing unit, keep ``same_value``'s plain rule."""
+
+    if same_value(rule_value, ai_value, rule_unit, ai_unit):
+        return True
+    if not quantity_converts(rule_unit, ai_unit):
+        return False
+    moved = quantity_in(ai_value, str(ai_unit), str(rule_unit))
+    rule = _read_number(rule_value)
+    if moved is None or rule is None:
+        return False
+    return math.isclose(float(rule[0]), moved, rel_tol=CONVERTED_REL_TOL, abs_tol=1e-9)
+
+
+def parse_day(value: Any) -> date | None:
+    """A printed day as a date: ISO ("2025-02-04"), "Feb 04, 2025", "February 4th, 2025", "4 Feb 2025", "02/04/2025"
+    (month first, as the rules read it). None when it is no full date ("October 1")."""
+
+    text = " ".join(str(value).replace(",", " ").split())
+    if not text:
+        return None
+    iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?!\d)", text)
+    try:
+        if iso:
+            return date(int(iso[1]), int(iso[2]), int(iso[3]))
+    except ValueError:
+        return None
+    text = re.sub(r"(?<=\d)(st|nd|rd|th)\b", "", text, flags=re.I)
+    text = re.sub(r"\bsept\b", "Sep", text, flags=re.I)
+    for fmt in _DAY_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _code_key(text: str) -> str:
+    return re.sub(r"[\s_\-]+", "", norm(text))
+
+
+def _name_tokens(text: str) -> list[str]:
+    return re.sub(r"[^\w\s-]", " ", norm(text)).split()
+
+
+def name_agrees(a: str, b: str) -> bool:
+    """Case, spacing and punctuation ignored; one side a whole-token prefix of the other counts ("POLAR RIDGE" and
+    "POLAR RIDGE Refrigeration"). A different name does not."""
+
+    ta, tb = _name_tokens(a), _name_tokens(b)
+    if not ta or not tb:
+        return False
+    short, long_ = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+    return long_[: len(short)] == short
+
+
+def _fuel_code(text: str) -> str | None:
+    from backend.app.services.stationary_combustion_extractor import detect_fuel  # the rules' own fuel words
+
+    found = detect_fuel(" ".join(re.split(r"[\s_\-]+", norm(text))))
+    return found[0] if found else None
+
+
+def text_agrees(field_name: str | None, a: Any, b: Any) -> bool:
+    """Two readings of a text value. Names: ``name_agrees``. A fuel: the same text with case, spaces, ``_`` and ``-``
+    alike, or the same fuel code by the rules' own fuel words. Any other text: the same with case, spaces, ``_`` and
+    ``-`` ignored."""
+
+    if not isinstance(a, str) or not isinstance(b, str):
+        return same_value(a, b)
+    if same_value(a, b):
+        return True
+    if field_name in NAME_FIELDS:
+        return name_agrees(a, b)
+    if _code_key(a) == _code_key(b):
+        return True
+    if field_name in FUEL_FIELDS:
+        fuel = _fuel_code(a)
+        return fuel is not None and fuel == _fuel_code(b)
+    return False
+
+
+def paired_quantity(unit_field: str) -> str | None:
+    """``activity_unit`` is the unit of ``activity_quantity``."""
+
+    return f"{unit_field[:-5]}_quantity" if unit_field.endswith("_unit") and len(unit_field) > 5 else None
+
+
+def values_agree(field_name: str | None, value_type: str | None, rule_value: Any, rule_unit: Any, ai_value: Any,
+                 ai_unit: Any) -> bool:
+    """One value, two readings, equal once normalised. ``value_type`` None: told from the values (a number, a date,
+    else text)."""
+
+    if value_type in NUMERIC_TYPES or (
+            value_type is None and _read_number(rule_value) is not None and _read_number(ai_value) is not None):
+        return quantities_agree(rule_value, rule_unit, ai_value, ai_unit)
+    day_a, day_b = parse_day(rule_value), parse_day(ai_value)
+    if day_a is not None and day_b is not None:
+        return day_a == day_b
+    return text_agrees(field_name, rule_value, ai_value)
+
+
+def unit_agrees_with_quantity(rule_unit: Any, ai_unit: Any, quantity_agrees: bool) -> bool:
+    """A ``*_unit`` reading that differs only in unit ("MWh" and "kWh") is no disagreement when the paired quantity
+    agrees after conversion: it is the unit of that same quantity."""
+
+    return quantity_agrees and quantity_converts(rule_unit, ai_unit)
+
+
+def alternative_agrees(item: Mapping[str, Any], items: Sequence[Mapping[str, Any]]) -> bool:
+    """A stored ``ai_disagrees`` whose ``ai_alternative`` is, once normalised, the rules' own value (a result stored
+    before the agreement was normalised): the flag holds nothing. Judged from the stored item and its siblings, so it
+    applies to documents read earlier without a re-read."""
+
+    alternative = item.get("ai_alternative")
+    if not isinstance(alternative, Mapping):
+        return False
+    name = str(item.get("field_name"))
+    if values_agree(name, None, item.get("normalized_value"), item.get("unit"), alternative.get("value"),
+                    alternative.get("unit")):
+        return True
+    pair = paired_quantity(name)
+    if pair is None or not quantity_converts(item.get("normalized_value"), alternative.get("value")):
+        return False
+    for sibling in items:
+        other = sibling.get("ai_alternative")
+        if sibling.get("field_name") == pair and sibling.get("record_index") == item.get("record_index") \
+                and isinstance(other, Mapping):
+            return unit_agrees_with_quantity(item.get("normalized_value"), alternative.get("value"), quantities_agree(
+                sibling.get("normalized_value"), sibling.get("unit"), other.get("value"), other.get("unit")))
+    return False
+
+
 # --- merging -----------------------------------------------------------------------------------
 
 def _candidate_id(base: str, extra: int) -> str:
     return base if extra == 0 else f"{base}::ai{extra + 1}"
+
+
+def _agrees_with(existing: Mapping[str, Any], field_: AskField, read: Verified, items: Sequence[Mapping[str, Any]],
+                 found: Mapping[str, list[Verified]], record: int | None) -> bool:
+    """The AI's reading of a value the rules read agrees with it once normalised (``values_agree``). A ``*_unit`` value
+    that differs only by a convertible unit agrees when its paired quantity does."""
+
+    rule_value, rule_unit = existing.get("normalized_value"), existing.get("unit")
+    if values_agree(field_.name, field_.value_type, rule_value, rule_unit, read.normalized, read.unit):
+        return True
+    pair = paired_quantity(field_.name) if field_.value_type not in NUMERIC_TYPES else None
+    if pair is None or not quantity_converts(rule_value, read.normalized):
+        return False
+    rule_quantity = next((i for i in items if i.get("field_name") == pair and i.get("record_index") == record), None)
+    if rule_quantity is None:
+        return False
+    return unit_agrees_with_quantity(rule_value, read.normalized, any(
+        quantities_agree(rule_quantity.get("normalized_value"), rule_quantity.get("unit"), q.normalized, q.unit)
+        for q in found.get(pair, [])))
 
 
 def merge(extraction_result: Mapping[str, Any], found: Mapping[str, list[Verified]],
@@ -520,8 +725,7 @@ def merge(extraction_result: Mapping[str, Any], found: Mapping[str, list[Verifie
         existing = next((i for i in items if i.get("field_name") == name and i.get("record_index") == record), None)
         if field_.role == "check":
             assert existing is not None
-            if not any(same_value(existing.get("normalized_value"), d.normalized, existing.get("unit"), d.unit)
-                       for d in distinct):
+            if not any(_agrees_with(existing, field_, d, items, found, record) for d in distinct):
                 first = distinct[0]
                 existing["validation_flags"] = [*existing.get("validation_flags", []), AI_DISAGREES]
                 existing["ai_alternative"] = {"value": first.normalized, "unit": first.unit,

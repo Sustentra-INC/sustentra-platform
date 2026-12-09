@@ -1,5 +1,12 @@
 # Changelog
 
+## Fix B2: `ai_disagrees` no longer fires on values that are equal once units and format are normalised (9 Dec 2026)
+
+No route is new, no migration, no AI call, no field change. **Behaviour only: which values get the `ai_disagrees` flag.** Sustentra's AI and the rules now count as agreeing when they differ only by unit or printed form: 13,620 therm and 1,362 MMBtu, 318.4 MWh and 318,400 kWh (within 0.5% after a unit conversion, never within one unit), "Feb 04, 2025" / "02/04/2025" / "4 Feb 2025" and 2025-02-04, "NATURAL GAS" and `natural_gas` (case, spaces, `_` and `-` alike, and the rules' own fuel words), punctuation and spacing in a name. An `activity_unit` that differs only by a convertible unit is no flag of its own when its quantity agrees. A different name ("Halvorsen Cold Storage Inc." and "Halvorsen Fresno DC"), a different quantity (1,362 MMBtu and 1,400 therm) and units with no fixed factor (ccf and therm) are still flagged.
+
+- **Existing documents:** the flag is stored at read time, but Accept all now also checks a stored `ai_disagrees` against its `ai_alternative` when it runs, so documents read earlier stop being held without a re-read. The flag and `ai_alternative` still appear on those items until the document is re-read; a held value (`skipped[].reason: "ai_disagrees"`) is now only a real disagreement.
+- Debo: nothing to wire.
+
 ## AI agreement check: a second, independent reading labels each value (9 Dec 2026)
 
 PR 3 of 3 of the AI agreement work. No route is new, no migration. **The check is off by default and is not turned on in the staging or production config files (`AI_AGREEMENT_CHECK_ENABLED`, needs `AI_SUGGESTIONS_ENABLED`): with it off every route, payload and number is byte-identical to today (a test proves it).** With it on, Sustentra's AI reads each document once more, independently (up to 10 calls per document; a log is sampled evenly; it stops at 80% of the organization's monthly AI limit), and every value the rules read gets a state on its extraction item: `agree`, `disagree` (carries the AI's value, and raises the existing `ai_disagrees` flag and `ai_alternative`), `ai_silent` or `not_checked`. Full contract: [ai-agreement.md](ai-agreement.md).
