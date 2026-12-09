@@ -389,7 +389,7 @@ function Sidebar({
         aria-expanded={switcher ? switcherAnchor !== null : undefined}
         onClick={switcher ? (e) => setSwitcherAnchor(switcherAnchor ? null : e.currentTarget) : undefined}
       >
-        <span className="s1-side__switcher-av" aria-hidden="true">{initials}</span>
+        {initials ? <span className="s1-side__switcher-av" aria-hidden="true">{initials}</span> : null}
         <span className="s1-side__switcher-body">
           <span className="s1-side__switcher-name">{switcherName || "No engagement yet"}</span>
           <span className="s1-side__switcher-sub">
