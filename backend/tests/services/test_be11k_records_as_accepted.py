@@ -1,5 +1,7 @@
-"""BE-11k: Step 1 shows exactly what the user accepted. No proration, no automatic exclusion by date, a negative record
-counts with its sign (operator "−"), and only an accepted value counts. Expected values are worked by hand.
+"""BE-11k: Step 1 shows exactly what the user accepted, a negative record counts with its sign (operator "−"), and only
+an accepted value counts. Since 9 Dec 2026 a record counts only for the days of its service period inside the
+reporting period: a bill across the boundary counts its share, one wholly outside counts zero (BE-11k had counted both
+in full). Expected values are worked by hand.
 
 Natural gas, Kansas City Plant, EPA Hub Table 1 (AR5): 53.06 kg CO2, 1 g CH4 and 0.1 g N2O per MMBtu."""
 
@@ -40,51 +42,65 @@ def _line(store: FakeStore) -> dict:
 
 
 # --- a bill crossing the reporting period -------------------------------------------------------------------------
-def test_a_bill_across_the_period_gives_its_accepted_quantity_before_and_after() -> None:
-    """12/22/2024 - 01/10/2025 is 20 days, 10 inside 2025. Before BE-11k: 1,000 x 10/20 = 500 MMBtu, 26.53 t CO2.
-    After: the 1,000 MMBtu accepted, 1,000 x 53.06 / 1000 = 53.06 t CO2."""
+def test_a_bill_across_the_period_counts_its_days_inside() -> None:
+    """12/22/2024 - 01/10/2025 is 20 days, 10 inside 2025: 1,000 x 10/20 = 500 MMBtu, 26.53 t CO2. (BE-11k had counted
+    the 1,000 MMBtu accepted, 53.06 t, between 4 Nov and 9 Dec 2026.)"""
 
     store = _store(("CROSS", _gas_record(1000, "2024-12-22", "2025-01-10")))
     result = _run(store)
     line = _by_key(result)[GAS_KC]
     (row,) = line["step1"]["rows"]
     assert (row["quantity"], row["counted_quantity"], row["counted_in_base"], row["share_in_period"]) == (
-        1000, 1000, 1000, 1)
-    assert line["step1"]["total"] == {"quantity": 1000, "unit": "MMBtu"}
+        1000, 500, 500, 0.5)
+    assert line["step1"]["total"] == {"quantity": 500, "unit": "MMBtu"}
     assert row["crosses_period"] is True and row["outside_period"] is False
     assert row["period_boundary"]["days_inside"] == 10 and row["period_boundary"]["days_total"] == 20
-    assert line["results"]["mass_t"]["CO2"] == pytest.approx(1000 * CO2_T_PER_MMBTU, rel=1e-12)
-    assert result["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == pytest.approx(53.06, rel=1e-12)
+    assert row["period_boundary"]["counted_fraction"] == 0.5
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(500 * CO2_T_PER_MMBTU, rel=1e-12)
+    assert result["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == pytest.approx(26.53, rel=1e-12)
     assert "crosses_reporting_period" in line["flags"]
 
 
-def test_a_bill_wholly_outside_the_period_still_counts_and_is_flagged() -> None:
-    store = _store(("OLD", _gas_record(200, "2024-02-01", "2024-02-29")))
+def test_a_bill_wholly_outside_the_period_counts_zero_and_is_flagged() -> None:
+    store = _store(("OLD", _gas_record(200, "2024-02-01", "2024-02-29")),
+                   ("NOW", _gas_record(1000, "2025-01-01", "2025-01-31")))
     line = _line(store)
-    (row,) = line["step1"]["rows"]
-    assert line["step1"]["total"]["quantity"] == 200 and row["outside_period"] is True
-    assert row["period_boundary"] == {"service_start": "2024-02-01", "service_end": "2024-02-29",
+    old, now = line["step1"]["rows"]
+    assert old["quantity"] == 200 and old["counted_quantity"] == 0 and old["share_in_period"] == 0
+    assert line["step1"]["total"]["quantity"] == 1000 and old["outside_period"] is True
+    assert old["period_boundary"] == {"service_start": "2024-02-01", "service_end": "2024-02-29",
                                       "reporting_start": "2025-01-01", "reporting_end": "2025-12-31",
-                                      "days_inside": 0, "days_total": 29}
-    assert line["results"]["mass_t"]["CO2"] == pytest.approx(200 * CO2_T_PER_MMBTU, rel=1e-12)  # 10.612 t
+                                      "days_inside": 0, "days_total": 29, "counted_fraction": 0.0,
+                                      "allocation": "pro_rata"}
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(1000 * CO2_T_PER_MMBTU, rel=1e-12)
 
 
-def test_a_counted_outside_bill_is_an_open_item_that_never_blocks_and_never_reads_as_left_out() -> None:
+def test_a_line_with_only_a_bill_outside_the_period_shows_no_figure() -> None:
+    result = _run(_store(("OLD", _gas_record(200, "2024-02-01", "2024-02-29"))))
+    line = _by_key(result)[GAS_KC]
+    assert line["results"] is None and line["step1"]["rows"][0]["counted_quantity"] == 0
+    (item,) = _negative_items(result)
+    assert "outside the reporting period" in item["message"] and "credits" not in item["message"]
+
+
+def test_an_outside_bill_is_an_item_that_never_blocks_and_says_it_is_not_counted() -> None:
     store = _store(("OLD", _gas_record(200, "2024-02-01", "2024-02-29")),
                    ("NOW", _gas_record(1000, "2025-01-01", "2025-01-31")))
     result = _run(store)
     line = _by_key(result)[GAS_KC]
-    assert "counted_outside_reporting_period" in line["flags"] and "outside_reporting_period" not in line["flags"]
+    assert "not_counted_outside_reporting_period" in line["flags"] and "outside_reporting_period" not in line["flags"]
     (item,) = result["outside_period_items"]
-    assert item["kind"] == "outside_reporting_period" and item["document_id"] == "OLD" and item["counted"] is True
+    assert item["kind"] == "outside_reporting_period" and item["document_id"] == "OLD" and item["counted"] is False
     assert item["period"] == "2024-02-01 to 2024-02-29"
     assert item["reporting_period"] == {"start": "2025-01-01", "end": "2025-12-31"}
-    assert "left out" not in item["message"] and "counted" in item["message"]
+    assert "not counted" in item["message"]
     assert result["needs_input"] == [] and result["awaiting_review"] == [] and result["excluded"] == []
     (finding,) = [f for f in result["quality_checks"] if f["check"] == "Q-005"]
     assert finding["trigger"] == "outside_period" and finding["severity"] == "warning"
-    assert finding["detail"] == {"days_inside": 0, "days_total": 29, "counted": "in_full", "records_outside": 1,
+    assert finding["detail"] == {"days_inside": 0, "days_total": 29, "counted": "not_counted",
+                                 "not_counted_reason": "outside_period", "records_outside": 1,
                                  "first_date": "2024-02-01", "last_date": "2024-02-29"}
+    assert "not counted" in finding["message"] and "counted in full" not in finding["message"]
     assert result["calculation_lines"] and _run(_store(("NOW", _gas_record(1000)))).get("outside_period_items") == []
 
 
@@ -108,7 +124,7 @@ def test_the_trace_row_carries_the_boundary_dates() -> None:
     (row,) = line["trace"]["inputs"]["activity.total"]["rows"]
     assert row["crosses_period"] is True and row["period_boundary"]["reporting_start"] == "2025-01-01"
     assert "operator" not in row and "date_missing" not in row and "outside_period" not in row
-    assert row["recomputed"]["value"] == 1000
+    assert row["recomputed"]["value"] == 500  # the 10 of 20 days inside
 
 
 def test_bills_inside_the_period_give_the_same_numbers_as_always() -> None:
@@ -487,8 +503,8 @@ def test_a_line_that_fails_to_build_leaves_its_category_incomplete(monkeypatch: 
 
 
 def test_a_counted_delivery_dated_outside_the_period_is_in_every_place_a_bill_would_be() -> None:
-    """A delivery (one day) accepted and counted: the Step 1 row flag, the open item, the Q-005 warning and the
-    workpaper's Warnings row, all in the counted wording. The totals are the same as before."""
+    """A delivery (one day) accepted but dated outside the period counts zero: the Step 1 row flag, the open item, the
+    Q-005 warning and the workpaper's Warnings row, all in the not-counted wording."""
 
     from backend.app.services.workpaper_export_service import _warning_rows
 
@@ -497,14 +513,15 @@ def test_a_counted_delivery_dated_outside_the_period_is_in_every_place_a_bill_wo
     result = _run(store)
     line = _by_key(result)[GAS_KC]
     row = next(r for r in line["step1"]["rows"] if r["outside_period"])
-    assert row["period_boundary"]["days_inside"] == 0 and line["step1"]["total"]["quantity"] == 1200
-    assert line["results"]["mass_t"]["CO2"] == pytest.approx(1200 * CO2_T_PER_MMBTU, rel=1e-12)
+    assert row["period_boundary"]["days_inside"] == 0 and line["step1"]["total"]["quantity"] == 1000
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(1000 * CO2_T_PER_MMBTU, rel=1e-12)
     assert [i["document_id"] for i in result["outside_period_items"]] == ["DEL"]
     (finding,) = [f for f in result["quality_checks"] if f["check"] == "Q-005"]
     assert finding["trigger"] == "outside_period" and finding["records"] == ["DEL.pdf"]
-    assert "It is counted in full because it was accepted." in finding["message"]
+    assert "so it is not counted, although it was accepted" in finding["message"]
     names = [r[0] for r in _warning_rows(result)]
-    assert "Record is outside the reporting period (counted)" in names and "Bill is outside the reporting period (counted)" not in names
+    assert "Record is outside the reporting period (not counted)" in names
+    assert "Bill is outside the reporting period (counted)" not in names
 
 
 def _q005(store: FakeStore) -> list[dict]:
@@ -514,15 +531,16 @@ def _q005(store: FakeStore) -> list[dict]:
     return [f for f in result["quality_checks"] if f["check"] == "Q-005"]
 
 
-def test_a_counted_refrigerant_disposal_and_a_montreal_gas_outside_the_period_are_worded_by_what_counts() -> None:
+def test_a_refrigerant_disposal_and_a_montreal_gas_outside_the_period_are_worded_by_what_counts() -> None:
     from backend.tests.services.test_engagement_recalculation_service import _refrigerant
 
     store = FakeStore()
     store.add_document("RET", "CT-S1-REFRSVC",
                        [_refrigerant("R-410A", "2024-05-01", "disposal", recovered=9, capacity=12)])
     (finding,) = _q005(store)
-    assert finding["detail"]["counted"] == "in_full"  # a disposal has no refrigerant added: still counted
-    assert "counted in full because it was accepted" in finding["message"]
+    assert finding["detail"]["counted"] == "not_counted"  # accepted, but nothing counts outside the period
+    assert finding["detail"]["not_counted_reason"] == "outside_period"
+    assert "not counted, although it was accepted" in finding["message"]
 
     store = FakeStore()
     store.add_document("R22", "CT-S1-REFRSVC", [_refrigerant("R-22", "2024-05-01", added=10)])

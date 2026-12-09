@@ -841,7 +841,8 @@ def test_a_value_filled_into_a_read_record_follows_that_record_when_a_re_read_re
     """Hand-worked (MMBtu x 53.06 / 1000). January 100 is read, February's quantity was not found and is filled with 120:
     220 MMBtu = 11.6732 t. The re-read finds December (90) first: January is now record 2 and February record 3 (still no
     quantity). The filled 120 stays on FEBRUARY (record 3), never on January (record 2). The reviewer accepts everything
-    the re-read shows: December 90 + January 100 + February 120 = 310 MMBtu = 16.4486 t, and January's own 100 is not masked."""
+    the re-read shows: December 90 (2024, outside the reporting period: counts zero since 9 Dec 2026) + January 100 +
+    February 120 = 220 MMBtu = 11.6732 t, and January's own 100 is not masked."""
 
     def lacking(items: list[dict]) -> list[dict]:  # the read made February's record with no quantity candidate at all
         return [i for i in items if i["field_name"] != "activity_quantity"]
@@ -867,7 +868,7 @@ def test_a_value_filled_into_a_read_record_follows_that_record_when_a_re_read_re
         env.service.submit_decision(candidate_of(one), "accepted", "member@example.com", org_id=str(ORG_A))
     assert _field(env, reread, 2, "activity_quantity").status == "accepted" and _field(
         env, reread, 2, "activity_quantity").value == 100
-    assert _co2(env) == pytest.approx((90 + 100 + 120) * KG_PER_MMBTU / 1000, rel=1e-12)
+    assert _co2(env) == pytest.approx((0 + 100 + 120) * KG_PER_MMBTU / 1000, rel=1e-12)
     # a re-read with no February at all: the fill applies to nothing, and is still listed
     env.store.results[DOCUMENT].append(extraction_result(dec, str(ORG_A)))
     assert items_with_added(dec, env.saved()) == dec

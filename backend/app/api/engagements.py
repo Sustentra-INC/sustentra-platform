@@ -28,6 +28,7 @@ from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import category_lock, client_portal_service, engagement_member_service, engagement_service
+from backend.app.services import period_allocation
 from backend.app.services.calculation_lines import assign_group_ids, check_new_lines
 from backend.app.services.engagement_recalculation_service import (
     setup_facilities,
@@ -62,6 +63,9 @@ SETTINGS_KEYS = frozenset(
         "materialityThreshold",
         "enabledCategories",  # BE-14: emission categories not listed are locked; null/absent = all enabled
         "recalculation",
+        # How a bill that crosses the reporting period's edge counts: "pro_rata" (default) or "full_in_end_year"
+        # (services/period_allocation.py). A bill wholly outside the period counts zero whichever is set.
+        "period_allocation",
         # Calculation lines reviewers added on the Evidence page (the system's own lines are
         # never stored here). See services/calculation_lines.py.
         "evidenceLines",
@@ -99,6 +103,8 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("settings are too large")
     if "recalculation" in value:
         validate_recalculation_settings(value["recalculation"])
+    if "period_allocation" in value:
+        period_allocation.validate_allocation(value["period_allocation"])
     if "facilities" in value:
         validate_facilities(value["facilities"])
     if "outOfScopeDataPoints" in value:

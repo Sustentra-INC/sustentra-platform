@@ -119,18 +119,17 @@ def test_the_months_and_the_rows_after_them_add_up_to_the_line_total_that_source
     # G1: 310 over 31 days, 16 in January, 15 in February; G2: 300 x 17/30 = 170 in March
     assert (jan, feb, mar) == (pytest.approx(160, rel=1e-12), pytest.approx(150, rel=1e-12),
                                pytest.approx(170, rel=1e-12))
-    outside = rows["Outside the reporting period"][3]
+    outside = rows["Outside the reporting period (not counted)"][3]  # 9 Dec 2026: not counted, shown for information
     assert outside == pytest.approx(300 * 13 / 30 + 100, rel=1e-12) and outside == pytest.approx(230, rel=1e-12)
     assert rows["No dates on the bill"][3] == pytest.approx(40, rel=1e-12)
     total = rows["Line total (activity, before ownership share)"][3]
-    assert total == pytest.approx(750, rel=1e-12)  # 310 + 300 + 100 + 40
-    assert 750 == pytest.approx(480 + 270, rel=1e-12) and total == pytest.approx(jan + feb + mar + outside + 40,
-                                                                                 rel=1e-12)
+    assert total == pytest.approx(520, rel=1e-12)  # 310 + 300 x 17/30 + 0 + 40: what the totals count
+    assert total == pytest.approx(jan + feb + mar + 40, rel=1e-12)
     assert rows["Line total (activity, before ownership share)"][4] == "MMBtu"
     sources = book["Sources"]
     counted = sum(r[7].value for r in sources.iter_rows(min_row=3)
                   if str(r[1].value).startswith("Natural Gas, Kansas City") and isinstance(r[7].value, (int, float)))
-    assert counted == pytest.approx(total, rel=1e-12)  # the Sources sheet counts the same 750
+    assert counted == pytest.approx(total, rel=1e-12)  # the Sources sheet counts the same 520
 
 
 def test_a_bill_in_a_unit_that_cannot_be_added_has_its_own_row_and_the_total_lists_it(
@@ -148,7 +147,7 @@ def test_a_bill_in_a_unit_that_cannot_be_added_has_its_own_row_and_the_total_lis
     rows = {r[2].value: [c.value for c in r] for r in book["Monthly"].iter_rows(min_row=3)}
     # the MMBtu bill is as before: 160 + 150 + 0 in the months, nothing outside, nothing undated
     assert rows["2025-01"][3] == pytest.approx(160, rel=1e-12) and rows["2025-02"][3] == pytest.approx(150, rel=1e-12)
-    assert rows["Outside the reporting period"][3] == 0 and rows["No dates on the bill"][3] == 0
+    assert rows["Outside the reporting period (not counted)"][3] == 0 and rows["No dates on the bill"][3] == 0
     other = rows["In another unit (not added): ccf"]  # 1,000 dated in January + 250 undated
     assert (other[3], other[4]) == (pytest.approx(1250, rel=1e-12), "ccf")
     total = rows["Line total (activity, before ownership share)"]
