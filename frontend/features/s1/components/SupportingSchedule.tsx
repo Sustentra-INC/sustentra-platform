@@ -564,9 +564,11 @@ function barShare(m: CoverageMonth, max: number): number {
   return m.quantity / max;
 }
 
+/** The figure over a bar: the counted quantity, "None" when the month has no document, else nothing
+ *  (a month waiting for review has no counted figure; its colour and the counts above say so). */
 function barValue(m: CoverageMonth): string {
   if (m.quantity !== null) return formatQuantity(m.quantity);
-  return m.status === "no_document" ? "None" : "?";
+  return m.status === "no_document" ? "None" : "";
 }
 
 /** Coverage as one bar per month, coloured and patterned by state; a month with one document opens it. */
@@ -642,7 +644,7 @@ function CoverageChart({
               const body = (
                 <>
                   <span className="s1-sch-bar__plot">
-                    <span className="s1-sch-bar__val">{barValue(m)}</span>
+                    {barValue(m) ? <span className="s1-sch-bar__val">{barValue(m)}</span> : null}
                     <span className="s1-sch-bar__fill" style={{ "--bar": barShare(m, max) } as CSSProperties} />
                   </span>
                   <span className="s1-sch-bar__label">{label(m)}</span>
