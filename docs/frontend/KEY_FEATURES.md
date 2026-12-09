@@ -35,6 +35,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Who did it: Read by AI, Checked by system, a person — `frontend/features/s1/tests/provenanceLabels.test.tsx` › "reads Read by AI, Checked by system, and a person's action with their name"
 - Accept all names a value Sustentra's AI read differently and counts it as needing a look — `frontend/features/s1/tests/feBackupA.test.tsx` › "counts ai_disagrees among the values that need a look, and names what the AI read"
 - Accept all on a document — `frontend/features/s1/tests/acceptAll.test.tsx` › "counts from the preview, lists its fields, sends one POST with that count, and records each accept"
+- Fold the document list and the review panel to their edge, and bring them back; the choice is remembered per person — `frontend/features/s1/tests/reviewPanes.test.tsx` › "remembers the choice for the signed-in person, and opens with it next time"
 - Keyboard ↑/↓ through the values — `frontend/features/s1/tests/keyboardNavigation.test.ts` › "moves down without passing the final row"
 - Page filter chips — no test yet
 - Document-only view for a summary document — `frontend/features/s1/tests/summaryBlockReview.test.tsx` › "opens document-only with the summary note, and offers no values to accept"
@@ -77,7 +78,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - Verification work entered before the saved work has loaded is kept and saved — `frontend/features/s1/tests/workpaperSyncLateLoad.test.tsx` › "is kept when the load lands, and is then saved: a late load never overwrites it"
 - A failed Verification save is shown on Verification — `frontend/features/s1/tests/workpaperSyncLateLoad.test.tsx` › "is shown at the top of Verification"
-- Values awaiting review on Verification: one line per document, each opens its document — `frontend/features/s1/tests/recalculation.test.tsx` › "lists the values awaiting review one line per document, each opening its document, with the GWP set in the header"
+- Values awaiting review on Verification: one summary line that folds open to one row per document, each opens its document — `frontend/features/s1/tests/recalculation.test.tsx` › "opens to one row per document: its name as a link, and a count (a multi-record file collapses to its records)"
 - Resolve a possible duplicate or overlap on screen, with a reason — `frontend/features/s1/tests/qualityChecks.test.tsx` › "offers Not a duplicate and Separate meters, asks for a reason, and sends it"
 - A resolved duplicate shows who, when and why, and can be reopened — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows who resolved it, when and why, and offers Reopen"
 - Duplicate and overlap flags show on the records themselves — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows a record's own open flags with the server's sentence and the other document, and hides a resolved one"
@@ -122,6 +123,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Requests the page holds are listed when the tree can't be read — `frontend/features/s1/tests/requestsPage.test.tsx` › "says so and lists the requests the page holds, with their status and no folders"
 - "N values waiting for review" on Requests, with Review now — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows the count of values waiting for review, and Review now opens the review"
 - Sidebar badge on Requests: how many await your review — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows how many requests await review, and nothing at 0"
+- A request row says the request, then its document, facility and period, each once; who raised it and when sit in Last activity — `frontend/features/s1/tests/requestsPage.test.tsx` › "names the document, facility and who raised it once each, and the status column is the chip alone"
 - Requests filed on their node, with status and counts — `frontend/features/s1/tests/requestsPage.test.tsx` › "files each request on one node, with its status, counts and the strip's tabCounts"
 
 ## Dashboard

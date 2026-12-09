@@ -106,7 +106,11 @@ function setup({
   return { last: () => states[states.length - 1], posts: threads.posts };
 }
 
-const row = (file: string) => [...document.querySelectorAll("tr.s1-req-row")].find((r) => r.textContent?.includes(file)) as HTMLElement;
+// The request's own title carries the full text on hover; its second line says the document.
+const row = (file: string) =>
+  [...document.querySelectorAll("tr.s1-req-row")].find(
+    (r) => r.textContent?.includes(file) || r.querySelector("[data-thread-for]")?.getAttribute("title")?.includes(file)
+  ) as HTMLElement;
 const thread = (file: string) => screen.getByRole("region", { name: `Thread: ${file}` });
 const openThread = (file: string) => fireEvent.click(row(file).querySelector("[data-thread-for]")!);
 const type = (file: string, text: string) => fireEvent.change(within(thread(file)).getByRole("textbox", { name: "Reply" }), { target: { value: text } });

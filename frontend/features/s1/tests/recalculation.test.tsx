@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import { liveOutputFrom } from "../components/BackendOutputScreen";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -185,40 +185,87 @@ describe("recalculation inputs panel", () => {
     });
   });
 
-  it("lists the values awaiting review one line per document, each opening its document, with the GWP set in the header", () => {
+  describe("values awaiting review", () => {
     const wait = (document_id: string, record: string, fields: string[]) => ({ document_id, record, canonical_type_id: "CT-S1-FUELQTY", fields });
-    const result: Recalculation = {
-      ...RESULT,
-      needs_input: [],
-      awaiting_review: [wait("D1", "d1.csv (record 1)", ["fuel_type"]), wait("D1", "d1.csv (record 2)", ["fuel_type", "activity_quantity"]), wait("D2", "jan.pdf", ["activity_quantity"])],
-    } as unknown as Recalculation;
-    const onOpenDocument = vi.fn();
-    render(<RecalculationInputs result={result} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} onOpenDocument={onOpenDocument} />);
-    const head = screen.getByRole("button", { name: /Recalculation inputs/ });
-    expect(head.textContent).toContain("3 awaiting review");
-    expect(within(head).getByTestId("results-gwp-set").textContent).toMatch(/^GWP set: /);
-    if (head.getAttribute("aria-expanded") !== "true") fireEvent.click(head);
-    const lines = Array.from(document.querySelectorAll(".s1-rc__asks li")).map((li) => li.textContent);
-    expect(lines).toEqual([
-      "d1.csv (record 1), d1.csv (record 2): fuel type, activity quantity not reviewed yet. Open it from Supporting documents to review it.",
-      "jan.pdf: activity quantity not reviewed yet. Open it from Supporting documents to review it.",
-    ]);
-    expect(document.body.textContent).not.toContain("Extraction Review");
-    fireEvent.click(screen.getByRole("button", { name: "jan.pdf" }));
-    expect(onOpenDocument).toHaveBeenCalledWith("D2");
-  });
+    const withWaiting = (awaiting_review: ReturnType<typeof wait>[]) => ({ ...RESULT, needs_input: [], awaiting_review }) as unknown as Recalculation;
+    const renderWaiting = (awaiting_review: ReturnType<typeof wait>[], onOpenDocument?: (id: string) => void) =>
+      render(<RecalculationInputs result={withWaiting(awaiting_review)} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} onOpenDocument={onOpenDocument} />);
+    const summary = () => document.querySelector(".s1-rc__awaithead") as HTMLElement;
+    const rows = () => Array.from(document.querySelectorAll(".s1-rc__awaitrow"));
+    const many = [wait("D1", "d1.csv (record 1)", ["fuel_type"]), wait("D1", "d1.csv (record 2)", ["fuel_type", "activity_quantity"]), wait("D2", "jan.pdf", ["activity_quantity"])];
 
-  it("never says Complete beside values awaiting review: the badge only reports the entered inputs", () => {
-    const result: Recalculation = {
-      ...RESULT,
-      needs_input: [],
-      awaiting_review: [{ document_id: "D1", record: "d1.csv (record 1)", canonical_type_id: "CT-S1-FUELQTY", fields: ["fuel_type"] }],
-    } as unknown as Recalculation;
-    render(<RecalculationInputs result={result} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
-    const head = screen.getByRole("button", { name: /Recalculation inputs/ });
-    expect(head.textContent).toContain("Inputs entered");
-    expect(head.textContent).toContain("1 awaiting review");
-    expect(head.textContent).not.toContain("Complete");
+    it("says how many values wait in how many documents, with the list folded", () => {
+      renderWaiting(many);
+      expect(summary().textContent).toBe("Awaiting review in 2 documentsShow");
+      expect(summary().getAttribute("aria-expanded")).toBe("false");
+      expect(rows()).toHaveLength(0);
+      expect(document.body.textContent).not.toContain("not reviewed yet");
+      expect(document.body.textContent).not.toContain("Open it from Supporting documents");
+    });
+
+    it("keeps a count in the header, so a folded card still says how much is open", () => {
+      renderWaiting(many);
+      const head = screen.getByRole("button", { name: /Recalculation inputs/ });
+      expect(head.textContent).toContain("3 awaiting review");
+      fireEvent.click(head);
+      expect(head.getAttribute("aria-expanded")).toBe("false");
+      expect(head.textContent).toContain("3 awaiting review");
+      cleanup();
+      renderWaiting([]);
+      expect(screen.getByRole("button", { name: /Recalculation inputs/ }).textContent).not.toContain("awaiting review");
+    });
+
+    it("counts the fields of a single-record document, not one value", () => {
+      renderWaiting([wait("D3", "dallas.pdf", ["fuel_type", "activity_quantity", "service_period_start", "service_period_end"])]);
+      fireEvent.click(summary());
+      expect(rows()[0].textContent).toBe("dallas.pdf4 fields: fuel type, activity quantity, service period start, service period end");
+    });
+
+    it("keeps the one-value and one-document wording", () => {
+      renderWaiting([wait("D2", "jan.pdf", ["activity_quantity"])]);
+      expect(summary().textContent).toContain("Awaiting review in 1 document");
+    });
+
+    it("opens to one row per document: its name as a link, and a count (a multi-record file collapses to its records)", () => {
+      const onOpenDocument = vi.fn();
+      renderWaiting(many, onOpenDocument);
+      fireEvent.click(summary());
+      expect(summary().textContent).toContain("Hide");
+      expect(rows().map((r) => r.textContent)).toEqual(["d1.csv2 records: fuel type, activity quantity", "jan.pdf1 field: activity quantity"]);
+      // The records are not listed one by one.
+      expect(screen.queryByText(/record 1/)).toBeNull();
+      // The open fields are visible text, not only a tooltip.
+      expect(rows()[0].querySelector(".s1-muted")!.textContent).toContain("fuel type, activity quantity");
+      fireEvent.click(screen.getByRole("button", { name: "jan.pdf" }));
+      expect(onOpenDocument).toHaveBeenCalledWith("D2");
+      fireEvent.click(screen.getByRole("button", { name: "d1.csv" }));
+      expect(onOpenDocument).toHaveBeenCalledWith("D1");
+    });
+
+    it("reaches every document, however many there are, and folds shut again", () => {
+      renderWaiting(Array.from({ length: 22 }, (_, i) => wait(`D${i}`, `bill_${i}.pdf`, ["activity_quantity"])), vi.fn());
+      expect(summary().textContent).toContain("Awaiting review in 22 documents");
+      fireEvent.click(summary());
+      expect(rows()).toHaveLength(22);
+      fireEvent.click(summary());
+      expect(rows()).toHaveLength(0);
+    });
+
+    it("says the GWP set once: in the Method group, not also in the header", () => {
+      renderWaiting(many);
+      const head = screen.getByRole("button", { name: /Recalculation inputs/ });
+      expect(head.textContent).not.toContain("GWP set");
+      expect(screen.getAllByText(/AR5/)).toHaveLength(1);
+      expect(screen.getByTestId("results-gwp-set").textContent).toMatch(/Change it in Methodology review\.$/);
+    });
+
+    it("never says Complete beside values awaiting review: the badge only reports the entered inputs", () => {
+      renderWaiting([wait("D1", "d1.csv (record 1)", ["fuel_type"])]);
+      const head = screen.getByRole("button", { name: /Recalculation inputs/ });
+      expect(head.textContent).toContain("Inputs entered");
+      expect(head.textContent).not.toContain("Complete");
+      expect(summary().textContent).toContain("Awaiting review in 1 document");
+    });
   });
 
   it("will not save a reported value that is not a number", () => {

@@ -25,6 +25,7 @@ import { valueCards } from "../utils/valueCards";
 import { Dialog } from "./Dialog";
 import type { HighlightEntry } from "./demo/DemoDocument";
 import type { MethodologyFacts } from "./SummaryDocumentReview";
+import { PaneToggle, useReviewPanes } from "./ReviewPanes";
 import { useToast } from "./Toast";
 
 /**
@@ -210,6 +211,7 @@ export function ExtractionReview({
     setExpanded(new Set(initial.rootKey ? [initial.rootKey] : []));
   }
   const [filter, setFilter] = useState<ValueReviewState | null>(null);
+  const { panes, toggle: togglePane } = useReviewPanes(engagement.signedInLogin);
   // A long document: show the values of one page at a time.
   const [pageFilter, setPageFilter] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
@@ -866,12 +868,15 @@ export function ExtractionReview({
 
   return (
     <section className="s1-content s1-xr">
-      <div className="s1-xr-grid">
+      <div className={`s1-xr-grid${panes.list ? " s1-xr-grid--list-folded" : ""}${panes.panel ? " s1-xr-grid--panel-folded" : ""}`}>
         {/* Navigator */}
         <aside className="s1-xr-nav" aria-label="Navigator">
-          <button className="s1-linklike s1-backlink s1-xr-back" type="button" onClick={onBack}>
-            ‹ Back to {backLabel}
-          </button>
+          <div className="s1-xr-pane-bar">
+            <button className="s1-linklike s1-backlink s1-xr-back" type="button" onClick={onBack}>
+              ‹ Back to {backLabel}
+            </button>
+            <PaneToggle side="list" folded={false} onToggle={() => togglePane("list")} />
+          </div>
           {tree.map((root) => (
             <div key={root.key} className="s1-xr-navgroup">
               <button
@@ -907,9 +912,22 @@ export function ExtractionReview({
             </div>
           ))}
         </aside>
+        {panes.list ? (
+          <div className="s1-xr-edge s1-xr-edge--list">
+            <PaneToggle side="list" folded onToggle={() => togglePane("list")} />
+            <button className="s1-linklike s1-xr-edge__back" type="button" aria-label={`Back to ${backLabel}`} onClick={onBack}>
+              ‹
+            </button>
+          </div>
+        ) : null}
 
         {/* Values */}
         <div className="s1-xr-values" ref={valuesPane} tabIndex={-1} onKeyDown={onListKey}>
+          {facts && tab === "facts" ? (
+            <div className="s1-xr-pane-bar s1-xr-pane-bar--end">
+              <PaneToggle side="panel" folded={false} onToggle={() => togglePane("panel")} />
+            </div>
+          ) : null}
           {facts ? (
             <div className="s1-xr-tabs s1-ws-factabs s1-ws-factabs--seg" role="tablist" aria-label="What was read from this document">
               {(["values", "facts"] as const).map((key) => (
@@ -940,11 +958,14 @@ export function ExtractionReview({
                 <span className="s1-xr-vhead__context">Reviewing</span>
                 <h2>{nodeHeaderLabel(nodeKey, engagement)}</h2>
               </div>
-              {allowAddValue && (selected ?? nodeValues[0]) ? (
-                <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
-                  <Plus aria-hidden /> Add a value
-                </button>
-              ) : null}
+              <div className="s1-xr-vhead__tools">
+                {allowAddValue && (selected ?? nodeValues[0]) ? (
+                  <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+                    <Plus aria-hidden /> Add a value
+                  </button>
+                ) : null}
+                <PaneToggle side="panel" folded={false} onToggle={() => togglePane("panel")} />
+              </div>
             </div>
             {typeItem ? <AiTypeNote item={typeItem} /> : null}
             {typeItem?.facilitySuggestion && onPlaceOnFacility ? (
@@ -965,7 +986,7 @@ export function ExtractionReview({
                   onClick={() => setFilter((cur) => (cur === k ? null : k))}
                 >
                   <span className="s1-xr-filter__n">{counts[k]}</span>
-                  <span className="s1-xr-filter__label">{filterLabel(k)}</span>
+                  <span className={`s1-xr-filter__label s1-dd-key s1-dd-key--${k}`}>{filterLabel(k)}</span>
                 </button>
               ))}
             </div>
@@ -1141,6 +1162,12 @@ export function ExtractionReview({
           )}
         </div>
 
+        {panes.panel ? (
+          <div className="s1-xr-edge s1-xr-edge--panel">
+            <PaneToggle side="panel" folded onToggle={() => togglePane("panel")} />
+          </div>
+        ) : null}
+
         {/* Source */}
         <aside className="s1-xr-source" aria-label="Source">
           <SourcePane value={selected} realPage={realPage} />
@@ -1261,8 +1288,8 @@ function AddValueForm({
 
 /* ============================ the document's key ============================ */
 
-/** Pinned above the cards: what the colours on the document mean, and the switch to
- *  highlight a figure the reading missed. */
+/** Pinned above the cards: how many values were read (and not found), and the switch to highlight a figure the
+ *  reading missed. The colours on the document are the swatches on the state counts above it. */
 function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?: { on: boolean; toggle: () => void } }) {
   const missing = values.filter((v) => v.missing || v.value === "not found").length;
   const read = valueCards(values.filter((v) => !(v.missing || v.value === "not found"))).length;
@@ -1274,7 +1301,9 @@ function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?:
           {missing ? (
             <>
               {" · "}
-              <strong className="s1-dd-legend__miss">{missing} not found</strong>
+              <span className="s1-dd-key s1-dd-key--missing">
+                <strong className="s1-dd-legend__miss">{missing} not found</strong>
+              </span>
             </>
           ) : null}
         </span>
@@ -1288,14 +1317,6 @@ function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?:
             <Highlighter aria-hidden /> {highlight.on ? "Done extracting" : "Extract"}
           </button>
         ) : null}
-      </div>
-      <div className="s1-xr-key__keys">
-        <span className="s1-dd-key s1-dd-key--to_review">To review</span>
-        <span className="s1-dd-key s1-dd-key--accepted">Accepted</span>
-        <span className="s1-dd-key s1-dd-key--corrected">Corrected</span>
-        <span className="s1-dd-key s1-dd-key--requested">{filterLabel("requested")}</span>
-        <span className="s1-dd-key s1-dd-key--rejected">{filterLabel("rejected")}</span>
-        <span className="s1-dd-key s1-dd-key--missing">Not found</span>
       </div>
     </div>
   );
@@ -1728,21 +1749,14 @@ function SourcePane({
   }
   const page = pageState.id === value.id ? pageState.page : value.page;
   const setPage = (nextPage: number) => setPageState({ id: value.id, page: nextPage });
-  const placed = Boolean(value.span || value.anchor);
   return (
     <div className="s1-xr-src">
       <div className="s1-xr-src-head">
         <div className="s1-xr-src-info">
           <div className="s1-xr-src-fn">{value.filename}</div>
-          <div className="s1-muted">
-            {realPage && value.reviewToken
-              ? placed
-                ? "The uploaded document, the value outlined where it was read."
-                : "The uploaded document. Check the value against it."
-              : realPage
-                ? "Click a highlighted figure to review it."
-                : "Highlight unavailable for this value."}
-          </div>
+          {realPage && value.reviewToken ? null : (
+            <div className="s1-muted">{realPage ? "Click a highlighted figure to review it." : "Highlight unavailable for this value."}</div>
+          )}
         </div>
         {value.sourceKind !== "text" && !realPage && !value.span ? (
           <div className="s1-xr-pager">
