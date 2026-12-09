@@ -18,6 +18,12 @@ from backend.app.services.halt_text import plain_note
 from backend.tests.services.test_ai_extraction import ORG, FakeClaude, parsed, settings, target
 from backend.tests.services.test_ai_routing import FakeLedger
 
+# A type that is not in the per-type fill table (reference-data ai_fill_policy.json): the AI may fill any field, as
+# before the table. The table's own rows are tested in test_ai_fill_policy.py.
+TYPE = "CT-S1-UNLISTED-LOG"
+# A type that is not in the per-type fill table (reference-data ai_fill_policy.json): the AI may fill any field, as
+# before the table. The table's own rows are tested in test_ai_fill_policy.py.
+TYPE = "CT-S1-UNLISTED-LOG"
 SHEET = "Fuel Log"
 HEADER = ["Date", "Unit", "Fuel", "Gallons", "Note"]
 TARGETS = [
@@ -103,7 +109,7 @@ def run(claude: FakeClaude | None, parser_output: dict[str, Any], items: list[di
     outcome = service.assist(
         parser_output=parser_output, extraction_result={"evidence_id": "EV-1", "document_id": "DOC-1",
                                                         "candidate_count": len(items), "items": items},
-        extraction_targets=targets, canonical_type_id="CT-S1-MOBFUEL", file_name="fuel-log.xlsx", org_id=ORG,
+        extraction_targets=targets, canonical_type_id=TYPE, file_name="fuel-log.xlsx", org_id=ORG,
         engagement_id="ENG-1")
     return outcome, ledger
 
@@ -479,7 +485,7 @@ def _passes(store: Any, claude: FakeClaude, parser_output: dict[str, Any], items
     return service.assist(
         parser_output=parser_output, extraction_result={"evidence_id": "EV-1", "document_id": "DOC-1",
                                                         "candidate_count": len(items), "items": items},
-        extraction_targets=targets, canonical_type_id="CT-S1-MOBFUEL", file_name="fuel-log.xlsx", org_id=ORG,
+        extraction_targets=targets, canonical_type_id=TYPE, file_name="fuel-log.xlsx", org_id=ORG,
         engagement_id="ENG-1", started=0.0, gap_targets=lambda: gap or [],
         progress=arp.ReadScope(store, ORG, "ENG-1", run_id, "DOC-1") if store is not None else None)
 
@@ -652,7 +658,7 @@ def _gap_run(claude: FakeClaude, parser_output: dict[str, Any], items: list[dict
     return service.assist(
         parser_output=parser_output, extraction_result={"evidence_id": "EV-1", "document_id": "DOC-1",
                                                         "candidate_count": len(items), "items": items},
-        extraction_targets=TARGETS, canonical_type_id="CT-S1-MOBFUEL", file_name="fuel-log.xlsx", org_id=ORG,
+        extraction_targets=TARGETS, canonical_type_id=TYPE, file_name="fuel-log.xlsx", org_id=ORG,
         engagement_id="ENG-1", gap_targets=lambda: gap), ledger
 
 

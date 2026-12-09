@@ -1,5 +1,15 @@
 # Changelog
 
+## Sustentra's AI fills a log's header fields only (9 Dec 2026)
+
+No route is new, no migration, no field changes. **Behaviour only: where Sustentra's AI may suggest a value the rules left empty.** A per-type table (`reference-data/extraction-config/ai_fill_policy.json`, source "AI-T1 run 8 Dec 2026, 72 fictional documents") now decides it. **No calculated number moves**: a suggestion is pending until a person accepts it and counts in no total, so a suggestion that is no longer offered never changed one. Hand-worked (fictional, natural gas, 53.06 kg CO2 per MMBtu): a two-record log with record 1 reviewed at 1,000 MMBtu and a pending AI suggestion of 2,000 MMBtu on record 2 is 1,000 x 53.06 / 1000 = 53.06 t CO2 today; with the suggestion no longer offered it is 53.06 t. A test recalculates fixtures both ways and the results are identical.
+
+- Single bills (`CT-S2-ELEC`, `CT-S2-THERMAL`, one-record `CT-S1-FUELQTY`) and utility bundles (several records of `CT-S2-ELEC` or `CT-S2-THERMAL`): any targeted field may be suggested, as before.
+- Logs (several records of `CT-S1-FUELQTY`, and `CT-S1-MOBFUEL` and `CT-S1-REFRSVC` at any size): only the header fields (supplier, account number, facility, service address, statement date). Row values (quantity, unit, fuel, vehicle, refrigerant amounts) are no longer suggested.
+- A document type that is not in the table is suggested as today, and logged once per run so it can be added.
+- A re-read still offers a suggestion a person already accepted, so an accepted value is never voided by the new rule.
+- Debo: probably nothing to wire. On a log, an empty row value now stays empty (`field_not_found`) instead of showing a suggestion; the Review page already handles both.
+
 ## AI-T1: optional OCR (`--ocr`) (9 Dec 2026)
 
 **No number changes; internal test tool; production unchanged.** `backend/scripts/ai_t1_run.py` gains `--ocr`, `--max-ocr-usd` (default 2) and `--ocr-cache`. Default off: a run without `--ocr` behaves as before. With it, scans and photos go through the app's own Textract path, the output is cached per file hash, a page that could pass the cap is not read (Read in part), and the summary reports Textract pages and cost apart from the AI cost. No route, migration or app setting changes. Debo: nothing to do.

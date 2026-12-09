@@ -8,6 +8,10 @@ It is committed to the repository (it is not a local sample and is not ignored).
 - `extraction_config_seed.json` — a handwritten array of extraction configs for a
   small S1 utility/fuel pilot.
 
+- `ai_fill_policy.json` — per document type and shape, where Sustentra's AI may fill a field the rules left empty
+  (a type that is not listed is filled as before). It has a `source` note and is checked at startup; see
+  `docs/backend_services.md`, "Where Sustentra's AI may fill a field".
+
 ## What this is
 
 Each object follows the intent of `contracts/extraction_config.schema.json` and
