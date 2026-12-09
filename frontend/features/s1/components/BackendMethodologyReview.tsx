@@ -619,9 +619,10 @@ export function FieldRow({
       setReason("");
     }
   };
+  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by?.name ?? "a reviewer"} · ${when(decision.at)}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
-  const editedMark = status === "edited" ? <span className="s1-mb-edited" role="img" aria-label="Edited" title="Edited" /> : null;
+  const editedMark = status === "edited" ? <span className="s1-mb-edited" role="img" aria-label="Edited" title={decidedTip ?? "Edited"} /> : null;
   const skipNote = skipReason ? <span className="s1-mr-muted s1-mb-skip">{skipReason}</span> : null;
   const chip = status === "accepted" ? "accepted" : status === "edited" ? "corrected" : status === "rejected" ? "rejected" : null;
   // With a suggestion showing, "Not decided yet" would only repeat it.
@@ -678,7 +679,8 @@ export function FieldRow({
       </div>
     )
   ) : null;
-  const marker = suggestion ? (
+  // Only a value Sustentra's AI suggested carries the AI marker; a value the rules read does not.
+  const marker = suggestion && suggestion.origin === "ai" ? (
     <AiExplainPopover
       label={<span className="s1-mb-aimark" title={`Suggested by ${suggestedBy(suggestion.origin)}`} aria-label={`Suggested by ${suggestedBy(suggestion.origin)}`}>AI</span>}
       className="s1-mb-aibtn"
@@ -688,6 +690,8 @@ export function FieldRow({
   ) : null;
   // The document page's side panel keeps its status chip and who-decided line; an edit shows as the corner marker instead.
   const statusChip = status === "edited" ? null : chip ? <span className={`s1-mr-chip s1-mr-chip--${chip}`}>{statusWord(status)}</span> : !pendingStatus ? <span className="s1-chip">{statusWord(status)}</span> : null;
+  // On the Methodology page the state is a compact chip in the line's actions, with who decided and when in its tooltip.
+  const lineState = status === "accepted" || status === "rejected" ? <span className={`s1-mr-chip s1-mr-chip--${chip}`} title={decidedTip}>{statusWord(status)}</span> : null;
   // A value the client stated in its report was not decided by a person here: it reads "Stated by client".
   const statedByClient = decision?.by?.login === CLIENT_STATED_LOGIN && status !== "pending";
   const decidedBy =
@@ -713,6 +717,7 @@ export function FieldRow({
   const actions =
     mode === "view" ? (
       <span className="s1-mr-actions s1-mb-actions">
+        {layout !== "list" ? lineState : null}
         {where && layout !== "list" ? (
           <button
             type="button"
@@ -1284,10 +1289,8 @@ export function BackendMethodologyReview({
   }
   // A year field goes up to the year the reporting period ends.
   const periodEnd = (() => {
-    const record = records.get("reporting_period");
-    const value = record?.decision && record.decision.status !== "pending" ? record.decision.value : record?.suggestion?.value;
-    const end = isObjectValue(value) && typeof value.end === "string" ? value.end : followUp?.engagement.reportingPeriod?.end;
-    const year = Number(String(end ?? "").slice(0, 4));
+    // The engagement's reporting period, as the backend checks it; the current year when it has none.
+    const year = Number(String(followUp?.engagement.reportingPeriod?.end ?? "").slice(0, 4));
     return Number.isInteger(year) && year >= 1990 ? year : new Date().getFullYear();
   })();
 

@@ -65,10 +65,9 @@ describe("Methodology review rows", () => {
     expect(screen.queryByText(/Accepted by/)).toBeNull();
   });
 
-  it("a pending rules suggestion is marked as the rules', not the AI's", async () => {
+  it("a pending rules suggestion carries no AI marker", async () => {
     await show(review({ suggestion: { origin: "rules" } }));
-    expect(screen.getByRole("button", { name: "Suggested by Sustentra's rules" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Suggested by Sustentra's AI" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Suggested by/ })).toBeNull(); // the AI marker is for the AI's suggestions only
   });
 
   it("a suggestion of an unknown origin carries no label", async () => {

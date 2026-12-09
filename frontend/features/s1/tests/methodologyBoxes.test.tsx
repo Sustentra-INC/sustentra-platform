@@ -192,7 +192,7 @@ describe("the fields", () => {
   });
 
   it("edits the base year in a number input from 1990 to the year the period ends, and sends a number", async () => {
-    await open();
+    await open(fixture(), { followUp: { engagement, asks: [], onSaveAsk: vi.fn(), serverRecordsActor: true } });
     fireEvent.click(within(card("Base year and recalculation")).getByRole("button", { name: "Edit: Base year" }));
     const input = screen.getByLabelText("Value: Base year") as HTMLInputElement;
     expect(input.type).toBe("number");
@@ -359,6 +359,30 @@ describe("what Claire's sheet took away", () => {
   it("offers Edit on a line with no value", async () => {
     await open();
     expect(within(card("Base year and recalculation")).getByRole("button", { name: "Edit: Recalculation policy" })).toBeTruthy();
+  });
+});
+
+describe("each line's state", () => {
+  it("shows an Accepted chip with who decided in its tooltip, and none on a pending line", async () => {
+    await open();
+    const period = rowOf(card("Organizational boundary"), "Reporting period");
+    const chip = within(period).getByText("Accepted");
+    expect(chip.getAttribute("title")).toMatch(/^Accepted by M\. Osei · /);
+    expect(within(rowOf(card("Organizational boundary"), "Consolidation approach")).queryByText("Accepted")).toBeNull();
+  });
+
+  it("marks only the AI's suggestions with the AI marker", async () => {
+    const data = fixture();
+    (data.fields as { field_id: string; suggestion: Record<string, unknown> | null }[]).find((f) => f.field_id === "consolidation_approach")!.suggestion!.origin = "rules";
+    await open(data);
+    expect(screen.queryByRole("button", { name: /^Suggested by Sustentra's AI/ })).toBeTruthy(); // scopes:covered is still the AI's
+    expect(within(rowOf(card("Organizational boundary"), "Consolidation approach")).queryByRole("button", { name: /^Suggested by/ })).toBeNull();
+  });
+
+  it("takes the year maximum from the engagement's reporting period, else the current year", async () => {
+    await open();
+    fireEvent.click(within(card("Base year and recalculation")).getByRole("button", { name: "Edit: Base year" }));
+    expect((screen.getByLabelText("Value: Base year") as HTMLInputElement).max).toBe(String(new Date().getFullYear()));
   });
 });
 
