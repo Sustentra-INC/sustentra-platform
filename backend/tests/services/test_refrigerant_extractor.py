@@ -1007,3 +1007,56 @@ def test_a_work_context_around_service_clears_the_purchase_label(targets: list[d
             "R-410A refrigerant 25 lb cylinder    1    cyl    $395.00    $395.00\n")
     for work in ["Serviced rooftop unit RTU-3", "Service performed: leak found", "Service call, 2 hours"]:
         assert _purchase_flags(base.format(work=work), targets) == ([False], []), work
+
+
+# --- one service event is one record ----------------------------------------------------------
+EVENT_WORK_ORDER = """ArcticPeak Mechanical Services
+SERVICE WORK ORDER
+Date of service\tJul 22, 2025
+Technician\tLuis Arredondo
+Equipment\tRTU-3, rooftop unit serving Dock Freezer Zone B
+Refrigerant\tR-404A
+Full system charge (nameplate)\t68.0 lb
+REFRIGERANT ACCOUNTING
+Item\tRefrigerant\tQuantity (lb)
+Refrigerant recovered\tR-404A\t0.0
+Refrigerant added (top-up)\tR-404A\t12.5
+Cylinder no. used\tAP-CYL-4471
+Net refrigerant added to system\tR-404A\t12.5
+WORK PERFORMED
+Found a leak at the liquid line flare fitting. Evacuated and charged 12.5 lb R-404A.
+CHARGES
+Description\tQty\tRate\tAmount
+Labor, refrigeration technician\t3.4 hr\t$145.00\t$493.00
+R-404A refrigerant\t12.5 lb\t$38.50\t$481.25
+Subtotal\t\t\t$974.25
+TOTAL\t\t\t$1,062.54
+"""
+
+
+def test_recovered_added_net_and_billing_lines_are_one_record(targets: list[dict]) -> None:
+    outcome = RefrigerantServiceExtractor().extract(_text_output(EVENT_WORK_ORDER), targets, "EV-1")
+    assert outcome.halt_reason is None and outcome.records == 1
+    fields = _by_field(outcome.candidates)
+    assert (fields["refrigerant_added"]["normalized_value"], fields["refrigerant_added"]["unit"]) == (12.5, "lb")
+    assert fields["refrigerant_recovered"]["normalized_value"] == 0
+    assert fields["refrigerant_type"]["normalized_value"] == "R-404A"
+    assert fields["equipment_id"]["normalized_value"].startswith("RTU-3")
+    assert fields["service_date"]["normalized_value"] == "2025-07-22"
+
+
+def test_recovered_amount_lands_on_the_same_record(targets: list[dict]) -> None:
+    text = EVENT_WORK_ORDER.replace("Refrigerant recovered\tR-404A\t0.0", "Refrigerant recovered\tR-404A\t4.0")
+    text = text.replace("Net refrigerant added to system\tR-404A\t12.5", "Net refrigerant added to system\tR-404A\t8.5")
+    outcome = RefrigerantServiceExtractor().extract(_text_output(text), targets, "EV-1")
+    assert outcome.records == 1
+    fields = _by_field(outcome.candidates)
+    assert fields["refrigerant_added"]["normalized_value"] == 12.5  # the net line is not the added amount
+    assert fields["refrigerant_recovered"]["normalized_value"] == 4.0
+
+
+def test_supplier_invoice_without_a_service_table_keeps_its_lines(targets: list[dict]) -> None:
+    text = ("Coastal Refrigerant Supply\nInvoice\nDescription\tQty\tRate\tAmount\n"
+            "R-404A refrigerant 25 lb cylinder\t2\t$300.00\t$600.00\n")
+    outcome = RefrigerantServiceExtractor().extract(_text_output(text), targets, "EV-1")
+    assert outcome.records == 1

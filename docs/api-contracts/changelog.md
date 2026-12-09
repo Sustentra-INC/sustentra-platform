@@ -1,5 +1,12 @@
 # Changelog
 
+## The rules reader no longer turns summary lines into records (9 Dec 2026)
+
+No route is new, no migration, no AI call. Two readings of the rules reader (not the AI) double-counted a document. **A fleet-card statement's "STATEMENT TOTAL" line is no longer a fuel transaction** (it was record 19 of the Halvorsen Q1 statement: 1,765.31 gal borrowed the first row's date, on top of the 18 real fills). A row whose label cell (in any column) is only a total, subtotal, grand total, statement total, total gallons or summary is never a record, and neither is anything under it; a last line with no date and no identifier that equals the sum of the dated lines above it is skipped too. **A refrigerant work order's quantity table is one service event, one record**: the recovered, added (top-up) and net lines of a gas are fields of one record (recovered goes to `refrigerant_recovered`, added to `refrigerant_added`; a net line is ignored when an added line is printed), and a priced invoice line repeating the same gas and quantity is dropped. Logs (a row per date) and supplier invoices with no service table are read as before.
+
+- **Numbers.** Halvorsen fuel card, before: 19 records, 1,686.259 + 79.051 + 1,765.31 = 3,530.62 gal (the total counted twice over); after: 18 records, 1,686.259 gal diesel and 79.051 gal gasoline. Work order RTU-3 R-404A, before: 4 records and 12.5 + 12.5 + 12.5 = 37.5 lb counted as added; after: 1 record, 12.5 lb added, 0 lb recovered.
+- Debo: nothing to wire. Already-read documents keep their records until re-read.
+
 ## AI agreement check: a second, independent reading labels each value (9 Dec 2026)
 
 PR 3 of 3 of the AI agreement work. No route is new, no migration. **The check is off by default and is not turned on in the staging or production config files (`AI_AGREEMENT_CHECK_ENABLED`, needs `AI_SUGGESTIONS_ENABLED`): with it off every route, payload and number is byte-identical to today (a test proves it).** With it on, Sustentra's AI reads each document once more, independently (up to 10 calls per document; a log is sampled evenly; it stops at 80% of the organization's monthly AI limit), and every value the rules read gets a state on its extraction item: `agree`, `disagree` (carries the AI's value, and raises the existing `ai_disagrees` flag and `ai_alternative`), `ai_silent` or `not_checked`. Full contract: [ai-agreement.md](ai-agreement.md).

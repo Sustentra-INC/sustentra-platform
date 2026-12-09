@@ -318,3 +318,42 @@ def test_cue_strength() -> None:
     assert fuel_use_cues(fleet)[0] == ["fleet", "fleet card", "unit #"]
     one_weak = _text_output("Fleet Street Gas Company\nTotal Usage: 120 therms\n")
     assert fuel_use_cues(one_weak) == ([], ["therms"])
+
+
+# --- a statement's total and summary lines are not transactions -------------------------------
+_CARD_ROWS = (
+    "Fleet Account Statement\nAccount number: RL-0093-2271-45\n"
+    "Date\tUnit\tDriver\tMerchant\tProduct\tGallons\tPrice/gal\tAmount\n"
+    "01/03/25\tTRK-101\tM Quintero\tKings Corner Fuel\tDiesel\t120.834\t$4.727\t$571.18\n"
+    "01/04/25\tTRK-102\tO Pettibone\tKings Corner Fuel\tDiesel\t110.092\t$4.698\t$517.21\n"
+    "01/07/25\tTRK-105\tP Ramanathan\tSierra Gate Fuel Stop\tGasoline\t27.409\t$3.959\t$108.51\n"
+)
+
+
+def test_statement_total_and_summary_by_product_are_not_records(targets: list[dict]) -> None:
+    text = (
+        _CARD_ROWS
+        + "\t\t\tSTATEMENT TOTAL\t\t258.335\t\t$1,196.90\n"
+        "SUMMARY BY PRODUCT\nProduct\tTransactions\tGallons\tAmount\n"
+        "Diesel #2\t2\t230.926\t$1,088.39\nUnleaded gasoline\t1\t27.409\t$108.51\nTotal\t3\t258.335\t$1,196.90\n"
+    )
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV-1")
+    assert outcome.records == 3
+    gallons = {1: 120.834, 2: 110.092, 3: 27.409}
+    for index, value in gallons.items():
+        assert _by_field(outcome.candidates, index)["activity_quantity"]["normalized_value"] == pytest.approx(value)
+    assert sum(c["normalized_value"] for c in outcome.candidates
+               if c["field_name"] == "activity_quantity") == pytest.approx(258.335)
+
+
+@pytest.mark.parametrize("label", ["Statement total", "Grand Total", "Subtotal", "Total gallons", "Summary"])
+def test_total_label_in_any_column_ends_the_transactions(targets: list[dict], label: str) -> None:
+    text = _CARD_ROWS + f"{label}\t\t\t\t\t258.335\t\t$1,196.90\n"
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV-1")
+    assert outcome.records == 3
+
+
+def test_unlabelled_sum_line_without_a_date_is_not_a_record(targets: list[dict]) -> None:
+    text = _CARD_ROWS + "\t\t\t\t\t258.335\t\t$1,196.90\n"
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV-1")
+    assert outcome.records == 3

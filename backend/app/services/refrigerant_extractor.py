@@ -189,6 +189,11 @@ _NO_AMOUNT_RE = re.compile(r"\s*(?:[-\u2013\u2014]+|n/?a|none|nil)?\s*", re.I)
 _NOT_A_CHARGE_RE = re.compile(r"\b(?:tons?|btu\w*|mbh|kw|hp|cfm|gallons?|gal)\b", re.I)
 # An approximate amount: "~3", "approx. 3", "3 (est.)", "3*" is read as 3 and flagged.
 _APPROX_RE = re.compile(r"[~\u2248*]|\bapprox(?:imately|imate)?\b\.?|\(\s*est(?:imated|\.)?\s*\)|\bestimated\b|\best\.", re.I)
+# The label of a line in a work order's refrigerant-quantity table. Recovered / added / net are fields of one
+# service event, not three events; "net" (added less recovered) only restates them.
+_ROLE_RECOVERED_RE = re.compile(r"\b(?:recover(?:ed|y)|removed|reclaim(?:ed)?|evacuated)\b", re.I)
+_ROLE_NET_RE = re.compile(r"\bnet\b", re.I)
+_ROLE_ADDED_RE = re.compile(r"\b(?:added|charged|top[- ]?(?:up|off)|recharge[ds]?)\b", re.I)
 _TOTAL_KEYS = ("total", "total qty", "total quantity")
 _BUSINESS_WORD_RE = re.compile(
     r"\b(?:supply|supplies|services?|mechanical|refrigeration|company|co\.?|inc\.?|llc|ltd\.?|corp\.?|systems|"
@@ -213,6 +218,7 @@ class ServiceRecord:
     priced: bool = False  # the table has a price column
     packaged: bool = False  # counted in cylinders or named by a package size
     purchase: bool = False
+    role: str | None = None  # a work order's quantity-table line: "added", "recovered" or "net" (from its label)
     unit_missing: set[str] = field(default_factory=set)
     flags: dict[str, list[str]] = field(default_factory=dict)  # field -> extra validation flags
     not_a_number: set[str] = field(default_factory=set)  # amount cells holding words ("TBD"), left empty
@@ -346,7 +352,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         document_unit = self._document_mass_unit(rows)
         groups, skipped = self._service_table_groups(rows, document_unit)
         notes: list[str] = []
-        table = [r for group in groups for r in group]
+        table = self._merge_event_lines(groups)
         if skipped:
             notes.append(TOTALS_NOTE)
         if table:
@@ -586,6 +592,11 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
             return None
         record.priced = priced
         record.packaged = in_packages or package is not None
+        if not ({"date", "equipment", "service_type"} & columns.keys()) and row.cells:
+            record.role = self._line_role(row.cells[0].text)
+            if record.role == "recovered" and record.recovered is None and record.added is not None:
+                # the quantity column is headed "Quantity", so the amount was read as added: it is the recovered one
+                record.recovered, record.added = record.added, None
         date_cell = cell("date")
         if date_cell is not None and (hit := parse_date(date_cell.text)):
             record.date = (located(date_cell), hit[0])
@@ -603,6 +614,69 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                 record.service_type = (Located(row.text, list(row.cells), row, CONF_DOCUMENT_SCAN,
                                                context=context), kind)
         return record
+
+    @staticmethod
+    def _line_role(label: str) -> str | None:
+        if _ROLE_RECOVERED_RE.search(label):
+            return "recovered"
+        if _ROLE_NET_RE.search(label):
+            return "net"
+        if _ROLE_ADDED_RE.search(label):
+            return "added"
+        return None
+
+    @staticmethod
+    def _same_gas(a: ServiceRecord, b: ServiceRecord) -> bool:
+        return (a.refrigerant is not None and b.refrigerant is not None
+                and a.refrigerant[1].name == b.refrigerant[1].name)
+
+    def _merge_event_lines(self, groups: list[list[ServiceRecord]]) -> list[ServiceRecord]:
+        """One service event, one record. In a work order's quantity table the recovered, added and net lines of
+        a gas are fields of the same event: they are folded into one record (the added line, carrying the
+        recovered amount; a net line only when no added line is printed). A priced billing line of the same gas
+        and the same quantity as the merged event restates it and is dropped. Only when each role appears once
+        per gas: several of a role could be several events, and are then left as they are."""
+
+        flat = [r for g in groups for r in g]
+        keyed = [r for r in flat if r.role is not None]
+        if not keyed:
+            return flat
+        merged: list[ServiceRecord] = []
+        dropped: set[int] = set()
+        for gas in {r.refrigerant[1].name for r in keyed if r.refrigerant is not None}:
+            lines = [r for r in keyed if r.refrigerant is not None and r.refrigerant[1].name == gas]
+            by_role: dict[str, list[ServiceRecord]] = {}
+            for r in lines:
+                by_role.setdefault(r.role or "", []).append(r)
+            if any(len(v) > 1 for v in by_role.values()) or len(lines) < 2:
+                continue
+            added = by_role.get("added", [None])[0]
+            recovered = by_role.get("recovered", [None])[0]
+            net = by_role.get("net", [None])[0]
+            base = added or (net if recovered is not None else None) or recovered
+            if base is None:
+                continue
+            if base is not recovered and recovered is not None:
+                base.recovered = recovered.recovered
+                if "recovered" in recovered.flags:
+                    base.flags["recovered"] = recovered.flags["recovered"]
+                base.unit_missing |= recovered.unit_missing & {"recovered"}
+            if base.service_type is None:
+                base.service_type = next((r.service_type for r in lines if r.service_type), None)
+            dropped.update(id(r) for r in lines if r is not base)
+        for r in flat:
+            if id(r) not in dropped:
+                merged.append(r)
+        # a billing line repeating a quantity already captured from the service table
+        events = [r for r in merged if r.role is not None and r.added is not None]
+        result: list[ServiceRecord] = []
+        for r in merged:
+            if (r.role is None and r.priced and r.added is not None and r.date is None
+                    and any(self._same_gas(r, e) and e.added is not None and e.added[1].unit == r.added[1].unit
+                            and abs(e.added[1].value - r.added[1].value) < 1e-9 for e in events)):
+                continue
+            result.append(r)
+        return result
 
     def _fill_from_document(self, records: list[ServiceRecord], rows: Sequence[Row]) -> None:
         """A work order's materials table: date, equipment and service type are on the

@@ -415,6 +415,13 @@ _PER_HUNDRED_RE = re.compile(r"/\s*\d+\s*[a-z]+")
 _GENERIC_PRODUCT_HEADERS = ("description", "item")
 _FUEL_PRODUCT_HEADERS = ("fuel", "fuel type", "fuel grade", "grade", "product", "commodity")
 _TOTAL_ROW_WORDS = ("total", "totals", "subtotal", "grand total", "annual", "year to date", "ytd", "year total")
+# A label cell that is only a total: "STATEMENT TOTAL", "Grand total", "Total", "Summary by product". It sits in
+# whichever column the statement puts it (often not the first), so any cell of a row that is just this label marks
+# the row as a total, never a transaction.
+_TOTAL_LABEL_CELL_RE = re.compile(
+    r"(?:(?:statement|grand|sub|account|invoice|fleet|period|quarter(?:ly)?|monthly|annual|overall|card)\s+)?"
+    r"totals?(?:\s+(?:gallons?|litres?|liters?|usage|quantity|volume|fuel))?\s*:?"
+    r"|summary(?:\s+by\s+\w+)?\s*:?")
 # In a run log, a carried-forward line (no date) repeats figures already counted: it is skipped and the table
 # goes on. Whole phrases only: a meter "BAL 7" or a run called "Balance test" is a real line.
 _CARRIED_ROW_PHRASES = ("b/f", "c/f", "brought forward", "carried forward", "opening balance", "closing balance",
@@ -3125,6 +3132,10 @@ class StationaryCombustionExtractor:
                 continue
             assigned = self._assign_columns(row, header_cells)
             first = _norm(row.cells[0].text)
+            if any(_TOTAL_LABEL_CELL_RE.fullmatch(_norm(c.text).strip()) for c in row.cells):
+                widened = False
+                after_total = True  # a statement total or summary line, whichever column its label is in
+                continue
             if any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS):
                 if first.split(" ")[0] in ("total", "totals", "subtotal"):
                     widened = False  # a flagged block ends at its Total
@@ -3240,6 +3251,17 @@ class StationaryCombustionExtractor:
             records.append(record)
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
+        if len(records) >= 3:
+            # An unlabelled total: the last line has no date and no identifier, every line above it has one, and its
+            # quantity is the sum of them. It restates them, so it is not a record. (A table whose lines carry no
+            # dates at all is not judged this way: a third line may equal the first two by chance.)
+            last = records[-1]
+            parsed = [parse_number(r.quantity.raw) for r in records]
+            if (last.start is None and last.end is None and not last.hint and all(parsed)
+                    and all(r.start is not None or r.hint for r in records[:-1])
+                    and (summed := math.fsum(p[0] for p in parsed[:-1] if p)) > 0
+                    and parsed[-1] is not None and abs(parsed[-1][0] - summed) <= SUMMARY_TOLERANCE * summed):
+                records = records[:-1]
         if labels and any(self._MONTH_LABEL.match(t) for t in labels.values()):
             # months and quarters together: the quarters are subtotals of the months (as in the period-row read)
             records = [r for r in records
