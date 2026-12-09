@@ -529,7 +529,9 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     if by_number.facility is None:
         near = near_names(name, facilities) if not _norm_text(address) else []
         return FacilityPlacement(candidates=tuple(near)) if near else FacilityPlacement()
-    given = _norm_text(address) and ("address", address) or _norm_text(name) and ("facility name", name) or None
+    own_company = bool(_company_key(company)) and _company_key(name) == _company_key(company)
+    given = (_norm_text(address) and ("address", address)
+             or (not own_company) and _norm_text(name) and ("facility name", name) or None)  # the company is no site's name
     if given is None:
         return FacilityPlacement(by_number.facility, by_number.reason, by=f"{by_number.kind}_number",
                                  reason=matches_sentence(by_number.kind, by_number.facility.get("name")))
