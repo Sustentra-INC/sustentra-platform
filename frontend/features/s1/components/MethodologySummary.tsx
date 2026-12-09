@@ -22,7 +22,7 @@ export function currentValue(record: MethodologyRecord | undefined): Methodology
 
 const hasValue = (v: MethodologyValue | undefined) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0);
 
-/** Suggestions still waiting for a reviewer. The header count and the summary footer both use this one number. */
+/** Suggestions still waiting for a reviewer. The page header shows it. */
 export function waitingForReview(data: MethodologyReviewData): number {
   return data.fields.filter((r) => r.suggestion && (!r.decision || r.decision.status === "pending")).length;
 }
@@ -154,7 +154,6 @@ export function MethodologySummary({
   const latest = suggestions.map((s) => s.suggested_at).sort().at(-1) ?? "";
   const lines = summaryLines(data);
   const attention = attentionItems(data);
-  const waiting = waitingForReview(data);
   const setAside = result ? Object.entries(result.dropped).filter(([, n]) => n > 0) : [];
   const setAsideTotal = setAside.reduce((sum, [, n]) => sum + n, 0);
   const [firstId, firstName] = [...docs][0];
@@ -171,7 +170,7 @@ export function MethodologySummary({
           ) : (
             `${docs.size} documents`
           )}{" "}
-          · read by Sustentra&apos;s AI{latest ? ` · ${readOn(latest)}` : ""}
+          {latest ? `· ${readOn(latest)}` : ""}
         </p>
         <button type="button" className="s1-linklike" aria-expanded={!collapsed} onClick={toggle}>
           {collapsed ? "Show summary" : "Hide summary"}
@@ -204,18 +203,14 @@ export function MethodologySummary({
               </span>
             </div>
           ) : null}
-          <p className="s1-mb-summary__foot s1-mr-muted">
-            {waiting} {waiting === 1 ? "value" : "values"} suggested, waiting for review
-            {setAsideTotal ? (
-              <>
-                {" "}
-                · {setAsideTotal} set aside{" "}
-                <button type="button" className="s1-linklike" aria-expanded={details} onClick={() => setDetails(!details)}>
-                  Details {details ? "▾" : "▸"}
-                </button>
-              </>
-            ) : null}
-          </p>
+          {setAsideTotal ? (
+            <p className="s1-mb-summary__foot s1-mr-muted">
+              {setAsideTotal} set aside{" "}
+              <button type="button" className="s1-linklike" aria-expanded={details} onClick={() => setDetails(!details)}>
+                Details {details ? "▾" : "▸"}
+              </button>
+            </p>
+          ) : null}
           {details && setAsideTotal ? (
             <ul className="s1-mb-summary__reasons">
               {setAside.map(([code, n]) => (
