@@ -129,6 +129,14 @@ def _company_key(value: Any) -> str:
     return " ".join(words)
 
 
+def _is_company(name: Any, company: Any) -> bool:
+    """Whether ``name`` is the engagement's own company, as a bill-to line prints it: the name itself, or the name
+    before a comma ("Acme Brewing Co., Accounts Payable")."""
+
+    key = _company_key(company)
+    return bool(key) and key in {_company_key(name), _company_key(str(name or "").split(",")[0])}
+
+
 def _facility_names(name: Any, company: Any) -> set[str]:
     """What a bill's facility name may be called: as written, and without a leading "Company - " when that
     company is the engagement's own (the site name is what follows the dash)."""
@@ -403,7 +411,7 @@ def match_facility_state(name: Any, address: Any, facilities: list[dict[str, Any
 
     bill_names = _facility_names(name, company)
     company_key = _company_key(company)
-    if bill_names and company_key and _company_key(name) == company_key \
+    if bill_names and company_key and _is_company(name, company) \
             and not any(_setup_names(f, company) & bill_names for f in facilities):
         # the bill's "facility" is the engagement's own company (a bill-to read as the site), and no Setup facility
         # carries that name: it says nothing about which site, so the address and meter decide
@@ -546,7 +554,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     if by_number.facility is None:
         near = near_names(name, facilities) if not _norm_text(address) else []
         return FacilityPlacement(candidates=tuple(near)) if near else FacilityPlacement()
-    own_company = bool(_company_key(company)) and _company_key(name) == _company_key(company)
+    own_company = _is_company(name, company)
     given = (_norm_text(address) and ("address", address)
              or (not own_company) and _norm_text(name) and ("facility name", name) or None)  # the company is no site's name
     if given is None:

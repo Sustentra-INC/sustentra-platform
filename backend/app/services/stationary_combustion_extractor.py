@@ -1408,6 +1408,12 @@ class StationaryCombustionExtractor:
             inherited = self._inherited_values(rows, [part for part, *_ in parts])
             by_sheet = bool(parts[0][0]) and parts[0][0][0].sheet is not None
             for part, part_hint, part_records, more in parts:
+                if self.SUMS_METERS and part_records and all(
+                        self._find_unit(r.unit_raw or (part_hint.raw if part_hint else "")) in ELECTRIC_UNITS
+                        for r in part_records):
+                    part_notes.append("A statement of electricity in this file is not read as fuel: add it as its own "
+                                      "document so that it is counted as purchased electricity.")
+                    continue  # another service's statement of a bundle (electricity) is not this reader's
                 candidates.extend(self._statement_candidates(
                     part, parser_output, targets, evidence_id, document_id, self._part_energy(part) or doc_fuel,
                     list(part_records), part_hint, first_index=first_index, multi=True,
