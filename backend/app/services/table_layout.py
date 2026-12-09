@@ -677,7 +677,33 @@ def layout_tables(rows: Sequence[Row]) -> list[_Table]:
             _read_table(table)
             if table.records:
                 tables.append(table)
-    return tables
+    return [t for t in tables if not any(o is not t and _summarises(t, o) for o in tables)]
+
+
+def _amount(record: UsageRecord) -> float | None:
+    number = parse_number(record.quantity.raw)
+    return number[0] if number else None
+
+
+def _summarises(small: _Table, big: _Table) -> bool:
+    """Whether ``small`` only restates ``big`` over longer periods: it has fewer lines, and each of its quantities (nearly all of
+    them) is the sum of the lines of ``big`` that fall inside its period, in the same unit ("Gallons by month" under a dispense
+    log). A table of the document that does is a summary, not more readings."""
+
+    if len(small.records) >= len(big.records) or len(small.records) < 2:
+        return False
+    detail = [(r.start.raw, r.end.raw if r.end else r.start.raw, _amount(r), r.unit_raw)
+              for r in big.records if r.start is not None and _amount(r) is not None]
+    hits = 0
+    for record in small.records:
+        value = _amount(record)
+        if record.start is None or record.end is None or value is None:
+            return False
+        inside = [a for start, end, a, unit in detail
+                  if unit == record.unit_raw and start >= record.start.raw and end <= record.end.raw]
+        if inside and abs(math.fsum(a for a in inside if a is not None) - value) <= SUM_TOLERANCE * abs(value or 1):
+            hits += 1
+    return hits >= 0.8 * len(small.records)
 
 
 def rollup_sheets(tables: Sequence[_Table]) -> set[str]:

@@ -3668,13 +3668,17 @@ class StationaryCombustionExtractor:
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
         laid_out = self._layout_records(rows)
-        return laid_out if laid_out and len(laid_out) >= len(records) else records
+        if laid_out and (len(laid_out) > len(records) or (
+                len(laid_out) == len(records) and any("layout_site" in r.extra for r in laid_out)
+                and not any("site" in r.extra for r in records))):
+            return laid_out
+        return records
 
     @staticmethod
     def _layout_records(rows: Sequence[Row]) -> list[UsageRecord]:
         """The records of the data tables of a spreadsheet, CSV or Word document read by their layout (table_layout.py):
         a header over several rows, units on a row of their own, months down and sites across, a pivot, a long format.
-        Used when it finds at least as many as the label and column reads above, never for a laid-out page."""
+        Used when it finds more than the label and column reads above (or as many, and names the place), never for a laid-out page."""
 
         from backend.app.services import table_layout  # it imports this module
 
