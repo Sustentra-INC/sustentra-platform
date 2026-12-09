@@ -25,7 +25,6 @@ import {
 import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig, RecalculationSettings } from "../types";
 import type { Finding } from "../types/verification";
-import type { TeamMember } from "../types/engagement";
 import type { VerificationStore } from "../verification/verificationStore";
 import { CalculationPanels, panelIds } from "./CalculationPanels";
 import { QualityChecksPanel } from "./QualityChecksPanel";
@@ -44,13 +43,6 @@ const DRAWER_PANELS: Record<string, string> = {
  * the engagement's recalculation (reviewed evidence only) by the live results adapter. Its
  * inputs and data quality checks fold above the boxes.
  */
-
-/** Who can be recorded as examiner: the engagement team, or the signed-in person while Setup has none. */
-export function examinerOptions(engagement: EngagementConfig): TeamMember[] {
-  if (engagement.engagementTeam?.length) return engagement.engagementTeam;
-  const login = engagement.signedInLogin;
-  return login ? [{ name: engagement.signedInName ?? login, login }] : [];
-}
 
 /** What the numbers rest on, for the page's ⓘ. */
 export function resultsBasis(result: Recalculation): string {
@@ -201,8 +193,6 @@ export function BackendVerificationResults({
     settings: engagement.recalculation ?? {},
     onSave: (next: RecalculationSettings) => save(next, { quiet: true }),
     store,
-    team: examinerOptions(engagement),
-    signedInLogin: engagement.signedInLogin,
     onOpenDocument,
     onOpenEvidence,
     // A decision on a line's working: fetch the recalculation again (the result stays on screen while it loads).
@@ -232,8 +222,6 @@ export function BackendVerificationResults({
       lines={live.lines}
       boxTotals={live.boxTotals}
       gasRows={live.gasRows}
-      team={examinerOptions(engagement)}
-      signedInLogin={engagement.signedInLogin}
       basis={resultsBasis(result)}
       onOpenDocument={onOpenDocument}
       registerFindings

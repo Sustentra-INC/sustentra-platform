@@ -106,13 +106,13 @@ import {
   saveEngagement,
   type BackendEngagement,
 } from "../api/engagements";
-import { andThen } from "../requests/maybePromise";
 import { useBackendRequestsStore } from "../requests/backendRequestsStore";
 import { useRequestsStore, type AskDraft, type AttachedFiles } from "../requests/requestsStore";
 import { createRequestWithFiles, requestActionMessage, requestBodyFromDraft, RequestActionError } from "../api/requests";
 import type {
   ContainerState,
   DocumentDecision,
+  NoteEntry,
   VehicleGroupSetting,
   EvidenceItem,
   ExtractedField,
@@ -347,7 +347,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const verification = useVerificationStore(
     persisted?.examinations ?? (dataMode === "fixture" ? seedExaminations : {}),
     persisted?.findings ?? [],
-    dataMode === "backend" ? user?.firstName ?? user?.email : DEMO_ACTOR
+    dataMode === "backend" ? user?.firstName ?? user?.email : DEMO_ACTOR,
+    dataMode === "fixture"
   );
   const [sessionUploads, setSessionUploads] = useState<string[]>(persisted?.sessionUploads ?? []);
   // Engagement config is editable on Setup; facilities here feed the Workspace.
@@ -503,6 +504,19 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     replaceAsks: requests.replaceAsks,
     replaceVerification: verification.replaceAll,
     replaceDocuments: setDocumentDecisions,
+    // Who and when are the server's (R-1): what it stored is what the screens show.
+    onSaved: (kind, id, stored) => {
+      if (kind === "finding" || kind === "examination") verification.applyStored(kind, id, stored);
+      else if (kind === "document" && Array.isArray(stored.notes)) {
+        const notes = stored.notes as NoteEntry[];
+        setDocumentDecisions((cur) => {
+          const held = cur[id];
+          if (!held?.notes) return cur;
+          const byId = new Map(notes.map((n) => [n.id, n]));
+          return { ...cur, [id]: { ...held, notes: held.notes.map((n) => byId.get(n.id) ?? n) } };
+        });
+      }
+    },
     onError: (error) => {
       if (handleSessionEnded(error)) return;
       setBackendError({ title: "Your last change wasn't saved", message: userFacingApiError(error) });
