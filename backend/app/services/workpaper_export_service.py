@@ -700,7 +700,7 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
         ["Documents with values extracted (latest read)", sum(1 for d in documents if d.get("candidate_count"))],
         ["Documents halted: read stopped with nothing to review (see Evidence)",
          sum(1 for d in documents if d.get("halted"))],
-        ["Documents set aside by the reviewer (withdrawn, duplicate or replaced)", set_aside],
+        ["Documents set aside (withdrawn, duplicate, exact copy or replaced)", set_aside],
         ["Documents counted in the totals (on a calculation line)", recalculation.get("documents_considered")],
         ["Documents counted in the totals and fully reviewed (nothing open)", recalculation.get("documents_reviewed")],
         ["Documents left out: not on a calculation line (see Left out)", len(left_out)],

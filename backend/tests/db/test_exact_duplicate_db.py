@@ -318,3 +318,36 @@ def test_withdrawing_the_original_after_the_copy_exists_leaves_one_that_counts(s
     call("PUT", f"/api/v1/engagements/{eng}/workpaper-items/document/{first['document_id']}", "a_member",
          json={"payload": {"documentId": first["document_id"], "disposition": "active"}})
     assert counting(eng) == ["x.txt"]  # restored: the original counts again, the copy goes back aside
+
+
+def test_the_documents_list_names_the_file_that_counts_like_the_tree(stores: Any) -> None:
+    eng = engagement("a_member", "Names")
+    first = upload("a_member", eng, "x.txt")
+    withdraw(eng, first["document_id"])
+    second = upload("a_member", eng, "y.txt")
+    third = upload("a_member", eng, "z.txt")
+    shown = listed(eng)["z.txt"]
+    assert shown["duplicate_of"] == {"document_id": second["document_id"], "file_name": "y.txt", "exact": True}
+    in_tree = [e for e in tree(eng)["set_aside"] if e["document_id"] == third["document_id"]][0]
+    assert in_tree["duplicate_of"] == shown["duplicate_of"]
+    assert "duplicate_of" not in listed(eng)["y.txt"] and "duplicate_of" not in listed(eng)["x.txt"]
+
+
+def test_the_exports_set_aside_count_matches_the_tree(stores: Any) -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    eng = engagement("a_member", "Export")
+    upload("a_member", eng, "x.txt")
+    upload("a_member", eng, "y.txt")  # identical to x
+    upload("a_member", eng, "august.txt", OTHER)
+    assert len(tree(eng)["set_aside"]) == 1
+    asyncio.run(_admin("UPDATE engagements SET reporting_period_start = '2025-01-01', "
+                       "reporting_period_end = '2025-12-31' WHERE id = $1", uuid.UUID(eng)))
+    response = call("GET", f"/api/v1/engagements/{eng}/export", "a_member")
+    assert response.status_code == 200, response.text[:300]
+    summary = {row[0]: row[1] for row in load_workbook(io.BytesIO(response.content))["Summary"].iter_rows(
+        min_row=2, max_col=2, values_only=True)}
+    assert summary["Documents uploaded"] == 3
+    assert [v for k, v in summary.items() if str(k).startswith("Documents set aside")] == [1]

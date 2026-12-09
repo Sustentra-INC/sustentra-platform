@@ -33,6 +33,20 @@ SUGGESTION = {"value": "Yes", "quote": "We report stationary combustion.", "docu
               "request_id": "req-1", "suggested_at": "2026-11-11T09:00:00.000Z"}
 
 
+@pytest.fixture(autouse=True)
+def no_known_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about the reviewer's actions and the AI read, on engagements that have a period and facilities:
+    the values the page now suggests from Setup and the documents (``methodology_known``, tested in
+    ``test_methodology_known_db.py``) are switched off here so each test starts from an empty page."""
+
+    from backend.app.api import methodology_review as api
+
+    async def nothing(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(api, "_refresh_known", nothing)
+
+
 def review(engagement_id: str, token: str = "a_member") -> Any:
     return call("GET", f"{BASE}/{engagement_id}/methodology-review", token)
 

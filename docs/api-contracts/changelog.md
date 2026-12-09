@@ -57,6 +57,9 @@ No route is new, no migration, no number moves. Every finding in `recalculation.
 - **One sentence corrected.** The different-accounts duplicate and overlap messages said "Confirm they are separate meters" for every source. For vehicle fuel it now says "separate fill-ups" (and "not one fill-up counted twice"), for refrigerants "separate service entries"; bills and every other source still say "meters" and "bill".
 - The Excel workpaper's Warnings sheet is unchanged (it already has a short name column and the full message).
 - Debo: show `title` (never cut) and `summary` after it, then the `document_refs` file names as compact links (ellipsis, full name on hover; more than two behind a "+N" button), then one action; put `message` behind "Details". Fall back to `message` when `title` is absent.
+## Methodology review fills what the engagement already knows (9 Dec 2026)
+
+No route is new, no migration, no AI call. `GET .../methodology-review` now also suggests, as pending values that still need Accept, the reporting period, Scopes covered and the facilities in the boundary from Engagement setup (`suggestion.origin: "setup"`), and "Yes" for each Scope 1 and Scope 2 category that has a supporting document placed in it (`origin: "evidence"`, with `documents` and `documents_total`). Never overwrites an accepted, edited or rejected value, nor an AI suggestion. Details in [methodology-review.md](methodology-review.md). Debo: show `origin` `setup` as "From Engagement setup" and `evidence` as "From supporting documents", not with the AI marker; an empty value shows nothing.
 
 ## Fix B2: `ai_disagrees` no longer fires on values that are equal once units and format are normalised (9 Dec 2026)
 

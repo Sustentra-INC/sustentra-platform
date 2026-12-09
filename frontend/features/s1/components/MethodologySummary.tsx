@@ -148,7 +148,10 @@ export function MethodologySummary({
     }
   };
 
-  const suggestions = data.fields.flatMap((r) => (r.suggestion ? [r.suggestion] : []));
+  // A read of the client's documents only: values pre-filled from Setup or the supporting documents are not a read.
+  const suggestions = data.fields.flatMap((r) =>
+    r.suggestion && r.suggestion.origin !== "setup" && r.suggestion.origin !== "evidence" ? [r.suggestion] : []
+  );
   if (suggestions.length === 0) return null;
   const docs = new Map(suggestions.map((s) => [s.document_id, s.file_name]));
   const latest = suggestions.map((s) => s.suggested_at).sort().at(-1) ?? "";

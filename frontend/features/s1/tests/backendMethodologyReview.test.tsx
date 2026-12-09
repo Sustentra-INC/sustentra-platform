@@ -488,19 +488,20 @@ describe("Methodology review on real data", () => {
       return d;
     };
 
-    it("reads Not checked yet before Claude has run, and never Not set", async () => {
+    it("shows nothing for an empty row before Claude has run, and never Not set", async () => {
       const d = withStates({ reporting_period: "not_checked" });
       (d.fields[1] as { decision: unknown }).decision = null; // the fixture's reporting period is decided
       await open(vi.fn(), d);
-      expect(within(row("Reporting period")).getByText("Not checked yet")).toBeTruthy();
+      expect(within(row("Reporting period")).queryByText("Not checked yet")).toBeNull();
       expect(document.body.textContent).not.toContain("Not set");
     });
 
-    it("reads Not detected after a run that found nothing", async () => {
+    it("shows nothing, not Not detected, after a run that found nothing", async () => {
       const d = withStates({ reporting_period: "not_detected" });
       (d.fields[1] as { decision: unknown }).decision = null;
       await open(vi.fn(), d);
-      expect(within(row("Reporting period")).getByText("Not detected")).toBeTruthy();
+      expect(within(row("Reporting period")).queryByText("Not detected")).toBeNull();
+      expect(document.body.textContent).not.toContain("Not detected");
       expect(document.body.textContent).not.toContain("Not set");
     });
 
@@ -511,11 +512,12 @@ describe("Methodology review on real data", () => {
       expect(optionsOf(add).map((o) => o.label)).toContain(LABEL);
     });
 
-    it("asks the server to reveal the row when it is picked, and shows it as Not detected after the reload", async () => {
+    it("asks the server to reveal the row when it is picked, and shows it empty after the reload", async () => {
       await open(vi.fn(), withStates({}, { shown: false, state: "not_detected" }));
       mock.data = withStates({}, { shown: true, state: "not_detected" });
       choose(screen.getByRole("button", { name: "Add an item" }), OPTIONAL);
-      await waitFor(() => expect(within(row(LABEL)).getByText("Not detected")).toBeTruthy());
+      await waitFor(() => expect(row(LABEL)).toBeTruthy());
+      expect(within(row(LABEL)).queryByText("Not detected")).toBeNull();
       expect(calls().map(([path, o]) => `${(o as { method: string }).method} ${path}`)).toContain(`POST ${BASE}/${encodeURIComponent(OPTIONAL)}/reveal`);
       expect(screen.queryByRole("button", { name: "Add an item" })).toBeNull();
     });
@@ -667,9 +669,9 @@ describe("the Scopes covered row", () => {
     expect(onOpenDocument).toHaveBeenCalledWith("d1", { fieldId: "scopes:covered", entry: null, page: 3 });
   });
 
-  it("reads Not detected when the document names no scope", async () => {
+  it("shows nothing when the document names no scope", async () => {
     await open(vi.fn(), withScopes());
-    expect(within(row(SCOPES)).getByText("Not detected")).toBeTruthy();
+    expect(within(row(SCOPES)).queryByText("Not detected")).toBeNull();
   });
 
   it("Not stated stands alone: choosing it clears the scopes and choosing a scope clears it; it can't be a free option", async () => {
@@ -860,10 +862,10 @@ describe("entities and the boundary sentence", () => {
     expect(within(r).getByRole("button", { name: "Source: Entities and facilities in the boundary" })).toBeTruthy();
   });
 
-  it("reads Not detected, not an invented sentence, when the document has none", async () => {
+  it("shows nothing, not an invented sentence, when the document has none", async () => {
     await open(vi.fn(), withBoundary(null));
     const r = row("Entities and facilities in the boundary");
-    expect(within(r).getByText("Not detected")).toBeTruthy();
+    expect(within(r).queryByText("Not detected")).toBeNull();
     expect(within(r).queryByText("Boundary sentence only")).toBeNull();
   });
 
@@ -1379,11 +1381,11 @@ describe("inline selects: the answer is chosen in the row, no free text", () => 
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/consolidation_approach/accept`, expect.objectContaining({ body: {} })]));
   });
 
-  it("leaves a Not detected row undecided until a value is picked, and records the pick as an edit", async () => {
+  it("leaves an empty row undecided until a value is picked, and records the pick as an edit", async () => {
     await open(vi.fn(), data());
     const mobile = select("Scope 1 Mobile Combustion");
     expect(valueOf(mobile)).toBe("");
-    expect(shownIn(mobile)).toBe("Not detected");
+    expect(shownIn(mobile)).toBe("");
     expect(calls()).toHaveLength(0);
     choose(mobile, "Yes");
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/category%3Ascope1%3Amobile/edit`, expect.objectContaining({ body: { value: "Yes" } })]));
