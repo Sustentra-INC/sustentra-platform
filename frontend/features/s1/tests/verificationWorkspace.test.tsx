@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { summaryKey } from "../api/comments";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
 import { VerificationWorkspace } from "../components/VerificationWorkspace";
-import { engagementConfig } from "../fixtures/engagementConfig";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
 import type { FacilityResult, ResultLine, SourceRef } from "../types/verificationResults";
 import { fuelByEnergy } from "../utils/calculationChains";
