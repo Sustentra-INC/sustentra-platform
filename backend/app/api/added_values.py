@@ -424,6 +424,22 @@ def _replaces_a_value(target: "Target", standing: dict[str, dict[str, Any] | Non
     return False
 
 
+def edit_replaces_a_value(items: list[dict[str, Any]], decisions: list[dict[str, Any]], candidate_id: str) -> bool:
+    """E8: whether an edit of this candidate through the review PUT corrects a value the field already has, by the same
+    rule as the highlighter (``_replaces_a_value``): the read has a non-blank value for it, or an accepted or edited
+    decision stands on it. Judged on the server's own items and decisions, never the client's candidate. A candidate the
+    read does not have is an addition."""
+
+    merged = items_with_added(items, decisions)
+    item = next((i for i in merged if i.get("candidate_id") == candidate_id), None)
+    if item is None:
+        return False
+    standing = {str(i.get("candidate_id")): r.decision for i, r in zip(merged, resolve_decisions(merged, decisions))}
+    twins = [i for i in merged if i is not item and i.get("field_name") == item.get("field_name")
+             and i.get("record_index") == item.get("record_index")]
+    return _replaces_a_value(Target(item, twins=twins), standing)
+
+
 def _source_of(document_id: str, place: dict[str, Any] | None) -> dict[str, Any]:
     shown = place or {}
     return {
