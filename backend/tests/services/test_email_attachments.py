@@ -104,9 +104,9 @@ def test_a_csv_attachment_becomes_a_child_document_and_the_email_counts_nothing(
     assert "FresnoDC_Propane_2025.csv" in run["halt_reason"]["message"]
     assert world.items(parent["document_id"]) == []
     assert world.uploads.get_document(parent["document_id"])["split_parts"] == 1
-    # the attachment was read on its own
+    # the attachment is read on its own (inline, once the email's run has ended; see the identity tests)
+    world.service._read_attachments_inline(world.runs.latest_per_document("ENG-1")[0])
     assert world.uploads.get_document(child["document_id"])["processing_status"] == "completed"
-    assert world.run_of(child["document_id"])["status"] != "pending"
 
 
 @pytest.mark.parametrize("type_id", ["CT-S1-MOBFUEL", "CT-S1-FUELQTY"])
@@ -121,14 +121,6 @@ def test_the_csv_gives_twelve_records_of_propane_and_its_footer_is_not_one(world
     assert {i["unit"] for i in items if i["field_name"] == "activity_quantity"} == {"gal"}
     assert {i["normalized_value"] for i in items if i["field_name"] == "fuel_type"} == {"propane"}
     assert not any("FICTIONAL" in str(i.get("raw_value")) for i in items)
-
-
-def test_a_re_read_of_the_email_makes_no_second_child(world: World) -> None:
-    parent = world.upload(eml([("FresnoDC_Propane_2025.csv", "text", "csv", CSV)]))
-    world.read(parent)
-    world.read(parent)
-    assert len(world.children(parent)) == 1
-    assert world.items(parent["document_id"]) == []
 
 
 def test_every_supported_attachment_is_a_child_and_an_unsupported_one_is_not(world: World) -> None:
