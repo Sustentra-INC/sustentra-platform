@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import type { AddedEntry } from "./ExtractionReview";
+
 import { api, apiPath } from "../../../lib/api";
 import type { PageMark, ReviewSpan } from "../types/review";
 import { markName, markState } from "../utils/markState";
@@ -24,6 +26,9 @@ export function BackendPageView({
   openPage,
   selectedMarkIds,
   pageNote,
+  highlighting = false,
+  onAddValue,
+  fields,
 }: {
   documentId: string;
   span: ReviewSpan | null;
@@ -35,12 +40,22 @@ export function BackendPageView({
   selectedMarkIds?: string[];
   /** A line under the page bar for the page being shown, such as "Quote not located on this page". */
   pageNote?: string | null;
+  /** Highlight mode: drag a box over the page to add the figure under it (B-1). */
+  highlighting?: boolean;
+  /** Saves the value with its box; answers when the server has it. */
+  onAddValue?: (entry: AddedEntry) => Promise<void> | void;
+  /** The fields of the document's type the figure can be saved as. */
+  fields?: { fieldName: string; label: string }[];
 }) {
   const [pages, setPages] = useState<number | null>(null);
   const [page, setPage] = useState(span?.page ?? openPage ?? 1);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(0);
   const mark = useRef<HTMLElement | null>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  // The box being drawn, then the box drawn, as fractions of the page image.
+  const [drag, setDrag] = useState<{ x: number; y: number; x2: number; y2: number } | null>(null);
+  const [drawn, setDrawn] = useState<{ page: number; x: number; y: number; width: number; height: number } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -56,6 +71,13 @@ export function BackendPageView({
     };
   }, [documentId]);
 
+  const drawing = highlighting && Boolean(onAddValue) && Boolean(fields?.length);
+  const at = (event: { clientX: number; clientY: number }) => {
+    const box = sheet.current?.getBoundingClientRect();
+    if (!box || !box.width || !box.height) return null;
+    const clamp = (n: number) => Math.min(1, Math.max(0, n));
+    return { x: clamp((event.clientX - box.left) / box.width), y: clamp((event.clientY - box.top) / box.height) };
+  };
   const onThisPage = span && span.page === page;
   const boxes = onPickMark ? boxesOnPage(marks, page) : [];
   const selectedKey = onThisPage ? boxKey(span) : null;
@@ -166,13 +188,22 @@ export function BackendPageView({
           ))}
         </div>
       ) : null}
+      {drawing && drawn && fields && onAddValue ? (
+        <PageAddForm
+          fields={fields}
+          onCancel={() => setDrawn(null)}
+          onAdd={(entry) =>
+            Promise.resolve(onAddValue({ ...entry, page: drawn.page, place: { kind: "page", page: drawn.page, region: { x: drawn.x, y: drawn.y, width: drawn.width, height: drawn.height } } })).then(() => setDrawn(null))
+          }
+        />
+      ) : null}
       {pageNote ? (
         <p className="s1-mb-notlocated s1-pv__note" role="status">
           {pageNote}
         </p>
       ) : null}
       <div className="s1-pv__page">
-        <div className="s1-pv__sheet" style={{ width: `${ZOOM_STEPS[zoom]}%` }}>
+        <div className="s1-pv__sheet" ref={sheet} style={{ width: `${ZOOM_STEPS[zoom]}%` }}>
           {/* eslint-disable-next-line @next/next/no-img-element -- an authenticated API image, not a static asset */}
           <img
             className="s1-pv__img"
@@ -199,6 +230,36 @@ export function BackendPageView({
               />
             );
           })}
+          {drawing ? (
+            <div
+              className="s1-pv__draw"
+              data-testid="highlight-layer"
+              onPointerDown={(e) => {
+                const p = at(e);
+                if (!p) return;
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                setDrawn(null);
+                setDrag({ x: p.x, y: p.y, x2: p.x, y2: p.y });
+              }}
+              onPointerMove={(e) => {
+                const p = at(e);
+                if (p && drag) setDrag({ ...drag, x2: p.x, y2: p.y });
+              }}
+              onPointerUp={(e) => {
+                const p = at(e);
+                if (!drag || !p) return setDrag(null);
+                const box = { x: Math.min(drag.x, p.x), y: Math.min(drag.y, p.y), width: Math.abs(p.x - drag.x), height: Math.abs(p.y - drag.y) };
+                setDrag(null);
+                if (box.width > 0.002 && box.height > 0.002) setDrawn({ page, ...box });
+              }}
+            />
+          ) : null}
+          {drag ? (
+            <div className="s1-pv__drawn" style={{ left: `${Math.min(drag.x, drag.x2) * 100}%`, top: `${Math.min(drag.y, drag.y2) * 100}%`, width: `${Math.abs(drag.x2 - drag.x) * 100}%`, height: `${Math.abs(drag.y2 - drag.y) * 100}%` }} />
+          ) : null}
+          {drawn && drawn.page === page ? (
+            <div className="s1-pv__drawn" style={{ left: `${drawn.x * 100}%`, top: `${drawn.y * 100}%`, width: `${drawn.width * 100}%`, height: `${drawn.height * 100}%` }} />
+          ) : null}
           {/* The selected value has no highlight of its own here (its document was withdrawn, or
               the page is not interactive): its place is still shown. */}
           {onThisPage && !boxes.some((group) => boxKey(group[0].span) === selectedKey) ? (
@@ -208,6 +269,82 @@ export function BackendPageView({
       </div>
       {!span && !pageNote ? <p className="s1-muted s1-pv__note">The value&rsquo;s position was not recorded; check it on the page.</p> : null}
     </div>
+  );
+}
+
+/** The figure under a drawn box: which field it is, its value and unit. */
+function PageAddForm({
+  fields,
+  onAdd,
+  onCancel,
+}: {
+  fields: { fieldName: string; label: string }[];
+  onAdd: (entry: AddedEntry) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [fieldName, setFieldName] = useState(fields[0]?.fieldName ?? "");
+  const [value, setValue] = useState("");
+  const [unit, setUnit] = useState("");
+  const [newRecord, setNewRecord] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <form
+      className="s1-pv__addform"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!fieldName || !value.trim() || busy) return;
+        setBusy(true);
+        setProblem(null);
+        onAdd({
+          whatItIs: fields.find((f) => f.fieldName === fieldName)?.label ?? fieldName,
+          value: value.trim(),
+          unit: unit.trim(),
+          page: 1,
+          fieldName,
+          newRecord,
+        })
+          .catch((error: unknown) => setProblem(error instanceof Error ? error.message : "The value wasn't saved."))
+          .finally(() => setBusy(false));
+      }}
+    >
+      <label>
+        <span>What it is</span>
+        <select className="s1-input" value={fieldName} onChange={(e) => setFieldName(e.target.value)}>
+          {fields.map((f) => (
+            <option key={f.fieldName} value={f.fieldName}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span>Record</span>
+        <select className="s1-input" value={newRecord ? "new" : "this"} onChange={(e) => setNewRecord(e.target.value === "new")}>
+          <option value="this">This record</option>
+          <option value="new">A new record</option>
+        </select>
+      </label>
+      <label>
+        <span>Value</span>
+        <input className="s1-input" value={value} onChange={(e) => setValue(e.target.value)} />
+      </label>
+      <label>
+        <span>Unit</span>
+        <input className="s1-input" value={unit} onChange={(e) => setUnit(e.target.value)} />
+      </label>
+      <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!value.trim() || busy}>
+        Add value
+      </button>
+      <button className="s1-linklike" type="button" onClick={onCancel}>
+        Cancel
+      </button>
+      {problem ? (
+        <p className="s1-field-error" role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </form>
   );
 }
 

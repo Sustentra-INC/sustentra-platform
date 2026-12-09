@@ -1453,6 +1453,10 @@ select:focus-visible,
 .s1-pv__box:hover { background: var(--hl-to-review-hover); }
 .s1-pv__box:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-pv__box--alone { cursor: default; pointer-events: none; }
+/* Highlight mode: a box drawn over the page to add a value. */
+.s1-pv__draw { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.s1-pv__drawn { position: absolute; box-sizing: border-box; border: 0.125rem solid var(--brand-ink); background: var(--hl-to-review); pointer-events: none; }
+.s1-pv__addform { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2); }
 /* A workbook, CSV or Word value: the same stroke on its cell or words. */
 .s1-cv__mark {
   font: inherit; color: inherit; text-align: inherit; margin: 0; padding: 0 0.15rem; border: 0; border-radius: 0.2rem; cursor: pointer; white-space: inherit;

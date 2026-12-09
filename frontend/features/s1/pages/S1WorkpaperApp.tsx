@@ -118,6 +118,7 @@ import type {
   ExtractedField,
   ReviewValue,
 } from "../types";
+import { addedValueMessage, deleteAddedValue, postAddedValue } from "../api/addedValues";
 import { setAuditActor, type SessionAuditEntry } from "../utils/auditIntent";
 import { useOpenEngagement } from "../utils/useOpenEngagement";
 import { dashboardFigures, engagementActivity, firstValueToReview } from "../utils/engagementActivity";
@@ -2508,7 +2509,42 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onBack={() => goBack({ name: "evidence" })}
             backLabel={backLabel}
             reviewerName={dataMode === "backend" ? user?.firstName ?? user?.email : undefined}
-            allowAddValue={dataMode === "fixture"}
+            onPersistAdd={
+              dataMode === "backend"
+                ? async (base, entry) => {
+                    try {
+                      if (!entry.fieldName) throw new Error("Choose what the value is.");
+                      await postAddedValue(base.documentId, {
+                        field_name: entry.fieldName,
+                        record_index: entry.newRecord ? "new" : (base.recordIndex ?? null),
+                        value: entry.value,
+                        ...(entry.unit ? { unit: entry.unit } : {}),
+                        location: entry.place ?? null,
+                      });
+                    } catch (error) {
+                      if (handleSessionEnded(error)) return;
+                      throw new Error(error instanceof ApiError ? addedValueMessage(error) : error instanceof Error ? error.message : addedValueMessage(error));
+                    }
+                    await refreshBackendWorkspace();
+                    setTreeNudge((n) => n + 1);
+                  }
+                : undefined
+            }
+            onPersistRemoveAdded={
+              dataMode === "backend"
+                ? async (value) => {
+                    try {
+                      if (value.addedDecisionId) await deleteAddedValue(value.documentId, value.addedDecisionId);
+                    } catch (error) {
+                      if (handleSessionEnded(error)) return;
+                      throw new Error(addedValueMessage(error));
+                    }
+                    await refreshBackendWorkspace();
+                    setTreeNudge((n) => n + 1);
+                  }
+                : undefined
+            }
+            highlightable={(id) => dataMode === "backend" && ["pdf", "image"].includes(evidenceItems.find((e) => e.documentId === id)?.format ?? "")}
             onValueAdded={(value, filled) => {
               // The document follows its new value: a field it was missing is found, and the
               // Evidence row's status and issue update with it.
@@ -2605,6 +2641,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                   openPage={pick?.openPage}
                   selectedMarkIds={pick?.selectedMarkIds}
                   pageNote={pick?.pageNote}
+                  highlighting={pick?.highlighting}
+                  onAddValue={pick?.onAddValue}
+                  fields={pick?.fields}
                   marks={marks}
                   onPickMark={onPickBox ? (m) => m.span && onPickBox(m.span, m.id) : undefined}
                 />

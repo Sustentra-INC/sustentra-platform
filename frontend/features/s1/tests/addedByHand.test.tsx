@@ -1,0 +1,199 @@
+/* @vitest-environment jsdom */
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+import { ApiError } from "../../../lib/api";
+import { addedValueMessage, deleteAddedValue, postAddedValue } from "../api/addedValues";
+import { fieldsFromExtraction, handAddedFields, type BackendReviewDecision } from "../api/s1Backend";
+import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
+import { BackendPageView } from "../components/BackendPageView";
+import { ExtractionReview } from "../components/ExtractionReview";
+import { engagementConfig } from "../fixtures/engagementConfig";
+import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
+import type { EvidenceItem } from "../types";
+
+vi.mock("../../../lib/api", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../../lib/api")>();
+  return { ...real, api: vi.fn().mockResolvedValue({ pages: 1 }) };
+});
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = () => {};
+});
+afterEach(cleanup);
+
+const DOC = { documentId: "DOC-1", filename: "bill.pdf", format: "pdf", uploadedAt: "2026-12-01T00:00:00Z", detectedType: "Natural gas bill" } as unknown as EvidenceItem;
+const candidate = (field: string, value: string | null) => ({
+  candidate_id: `cand-${field}`,
+  document_id: "DOC-1",
+  field_name: field,
+  display_label: field,
+  normalized_value: value,
+  unit: null,
+  record_index: 1,
+});
+const decision = (extra: Partial<BackendReviewDecision>): BackendReviewDecision => ({
+  candidate_id: "cand-activity_quantity",
+  field_name: "activity_quantity",
+  decision: "edited",
+  reviewed_value: "9011.3",
+  live: true,
+  ...extra,
+});
+
+describe("values added by hand come from the live decisions", () => {
+  it("draws a value the reviewer placed where they put it, and lets it be taken back", () => {
+    const fields = fieldsFromExtraction(
+      { items: [candidate("activity_quantity", "100")] as never, created_at: "x" },
+      [
+        decision({
+          review_decision_id: "rd-1",
+          reviewer_entered: true,
+          reviewed_location: { kind: "page", page_number: 2, bounding_box: { x: 0.12, y: 0.41, width: 0.18, height: 0.02 } },
+        }),
+      ],
+      "CT-X"
+    );
+    const [card] = reviewValuesFromFields(fields, [DOC]);
+    expect(card.span).toEqual({ page: 2, x: 0.12, y: 0.41, w: 0.18, h: 0.02 });
+    expect(card.addedDecisionId).toBe("rd-1");
+    expect(card.record.at(-1)).toMatchObject({ action: "added by hand" });
+  });
+
+  it("ignores a decision that was taken back, and a marker that retracts one", () => {
+    const fields = fieldsFromExtraction(
+      { items: [candidate("activity_quantity", "100")] as never, created_at: "x" },
+      [
+        decision({ review_decision_id: "rd-1", reviewer_entered: true, live: false }),
+        decision({ review_decision_id: "rd-2", decision: "retracted", reviewed_value: null, live: false }),
+      ],
+      "CT-X"
+    );
+    expect(fields[0].reviewStatus).toBe("unreviewed");
+    expect(fields[0].addedDecisionId).toBeUndefined();
+  });
+
+  it("builds a card for a record the read missed from its live decision, and none from a retracted or replaced one", () => {
+    const base = { reviewer_entered: true, added_by_reviewer: true, reviewed_unit: "MMBtu", added_record: "added-abc", record_index_now: 3, candidate_snapshot: candidate("activity_quantity", null) };
+    const built = handAddedFields(
+      [
+        decision({ ...base, review_decision_id: "rd-live", reviewed_value: 80 }),
+        decision({ ...base, review_decision_id: "rd-old", live: false }),
+        decision({ ...base, review_decision_id: "rd-gone", decision: "retracted", reviewed_value: null }),
+      ],
+      "CT-X"
+    );
+    expect(built).toHaveLength(1);
+    expect(built[0]).toMatchObject({ addedByHand: true, addedRecord: "added-abc", addedDecisionId: "rd-live", recordIndex: 3, correctedValue: "80", correctedUnit: "MMBtu" });
+    const [card] = reviewValuesFromFields(built, [DOC]);
+    expect(card).toMatchObject({ value: "80", unit: "MMBtu", reviewState: "corrected", addedByHand: true, recordIndex: 3 });
+  });
+
+  it("marks a hand-added cell or line where the reviewer put it", () => {
+    const [cell, line] = reviewValuesFromFields(
+      handAddedFields(
+        [
+          decision({ review_decision_id: "a", reviewer_entered: true, added_by_reviewer: true, candidate_snapshot: candidate("q", null), reviewed_location: { kind: "cell", sheet_name: "Jan", cell_or_range: "B12" } }),
+          decision({ review_decision_id: "b", reviewer_entered: true, added_by_reviewer: true, candidate_snapshot: candidate("q", null), reviewed_location: { kind: "line", line: 7 } }),
+        ],
+        "CT-X"
+      ),
+      [{ ...DOC, format: "xlsx" } as EvidenceItem]
+    );
+    expect(cell.anchor).toEqual({ kind: "cell", sheet: "Jan", row: 12, column: 1 });
+    expect(line.anchor).toEqual({ kind: "line", line: 7 });
+  });
+});
+
+describe("the added-values client", () => {
+  const fetchMock = vi.fn();
+  beforeEach(() => {
+    fetchMock.mockReset();
+  });
+
+  it("names a refusal by its code", () => {
+    expect(addedValueMessage(new ApiError(422, "reason_required", { detail: "reason_required" }, null))).toBe("This replaces a value, so it needs a reason.");
+    expect(addedValueMessage(new ApiError(409, "Engagement is archived.", { detail: "Engagement is archived." }, null))).toBe("This engagement is archived, so its values can't change.");
+    expect(addedValueMessage(new Error("offline"))).toContain("Check your connection");
+  });
+
+  it("posts the body as given, and takes one back by its decision id", async () => {
+    const { api } = await import("../../../lib/api");
+    await postAddedValue("DOC/1", { field_name: "activity_quantity", record_index: "new", value: "80", location: null });
+    expect(api).toHaveBeenLastCalledWith("/documents/DOC%2F1/added-values", {
+      method: "POST",
+      body: { field_name: "activity_quantity", record_index: "new", value: "80", location: null },
+      signal: undefined,
+    });
+    await deleteAddedValue("DOC/1", "review::1");
+    expect(api).toHaveBeenLastCalledWith("/documents/DOC%2F1/added-values/review%3A%3A1", { method: "DELETE", signal: undefined });
+  });
+});
+
+describe("Add a value", () => {
+  it("is offered without the demo gate, and saves live with the field, the record and no place", async () => {
+    const onPersistAdd = vi.fn().mockResolvedValue(undefined);
+    const first = manufacturerValues.find((v) => v.methodologyFieldId) ?? manufacturerValues[0];
+    const values = manufacturerValues.map((v) => ({ ...v, methodologyFieldId: v.methodologyFieldId ?? "activity_quantity" }));
+    render(
+      <ExtractionReview
+        engagement={engagementConfig}
+        values={values}
+        onValuesChange={vi.fn()}
+        initialDocumentId={first.documentId}
+        onSaveAsk={vi.fn()}
+        onBack={vi.fn()}
+        onPersistAdd={onPersistAdd}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add a value" }));
+    fireEvent.change(screen.getByLabelText("Record"), { target: { value: "new" } });
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "80" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add value" }));
+    await waitFor(() => expect(onPersistAdd).toHaveBeenCalledTimes(1));
+    expect(onPersistAdd.mock.calls[0][1]).toMatchObject({ value: "80", newRecord: true, place: null });
+    expect(onPersistAdd.mock.calls[0][1].fieldName).toBeTruthy();
+  });
+
+  it("says why when the server refuses, and stays open", async () => {
+    const onPersistAdd = vi.fn().mockRejectedValue(new Error("This replaces a value, so it needs a reason."));
+    const values = manufacturerValues.map((v) => ({ ...v, methodologyFieldId: v.methodologyFieldId ?? "activity_quantity" }));
+    render(
+      <ExtractionReview engagement={engagementConfig} values={values} onValuesChange={vi.fn()} initialDocumentId={values[0].documentId} onSaveAsk={vi.fn()} onBack={vi.fn()} onPersistAdd={onPersistAdd} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add a value" }));
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "80" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add value" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This replaces a value, so it needs a reason.");
+  });
+});
+
+describe("the highlighter on a page", () => {
+  it("saves the box drawn as fractions of the page image", async () => {
+    const onAddValue = vi.fn().mockResolvedValue(undefined);
+    render(<BackendPageView documentId="DOC" span={null} marks={[]} highlighting onAddValue={onAddValue} fields={[{ fieldName: "activity_quantity", label: "Activity quantity" }]} />);
+    const layer = await screen.findByTestId("highlight-layer");
+    const sheet = layer.parentElement as HTMLElement;
+    sheet.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 2000, right: 1000, bottom: 2000, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(layer, { clientX: 100, clientY: 400, pointerId: 1 });
+    fireEvent.pointerMove(layer, { clientX: 300, clientY: 440, pointerId: 1 });
+    fireEvent.pointerUp(layer, { clientX: 300, clientY: 440, pointerId: 1 });
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "9011.3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add value" }));
+    await waitFor(() => expect(onAddValue).toHaveBeenCalledTimes(1));
+    const entry = onAddValue.mock.calls[0][0];
+    expect(entry.fieldName).toBe("activity_quantity");
+    expect(entry.place.kind).toBe("page");
+    expect(entry.place.page).toBe(1);
+    expect(entry.place.region.x).toBeCloseTo(0.1);
+    expect(entry.place.region.y).toBeCloseTo(0.2);
+    expect(entry.place.region.width).toBeCloseTo(0.2);
+    expect(entry.place.region.height).toBeCloseTo(0.02);
+  });
+
+  it("offers no box to draw when highlight mode is off", () => {
+    render(<BackendPageView documentId="DOC" span={null} marks={[]} onAddValue={vi.fn()} fields={[{ fieldName: "a", label: "A" }]} />);
+    expect(screen.queryByTestId("highlight-layer")).toBeNull();
+  });
+});

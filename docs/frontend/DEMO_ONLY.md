@@ -26,7 +26,7 @@ Results on `fc5f4915`:
 
 | Where | What the user sees in the demo | Live today | Needs for real data |
 |---|---|---|---|
-| `S1WorkpaperApp.tsx:2441` (`allowAddValue`), used at `ExtractionReview.tsx:922-926` | The highlighter ("Extract") and "+ Add a value" in Extraction review | Not offered | Backend B-1 (save an added value with its place on the page), then the frontend part in report section 1. Not live: B-1 is not in `docs/api-contracts/changelog.md` on `fc5f4915`. |
+| (removed) the `allowAddValue` gate | The highlighter and "+ Add a value" in Extraction review | Offered on uploaded pages and typed; in the demo they keep the session only | Live on `fe-backup/b-live-wiring` (B-1): saves through `POST /documents/{id}/added-values`; the demo still keeps the value in the session (`ExtractionReview` without `onPersistAdd`). |
 | `S1WorkpaperApp.tsx:2506-2507` (`drawnWhole`) and `:2516-2519` (`DemoDocument`) | The demo's bills drawn whole, every value highlighted in the text | The real page image, with boxes only where the reader recorded a position | Stays demo-only (report section 1). |
 | `S1WorkpaperApp.tsx:2017-2035` (`assistantData`), `S1Chrome.tsx:212-214` | Ask Sustentra answers from the engagement's figures and offers actions such as drafting a request | Signed in (`live={Boolean(user)}`), it answers from fixed help text (`LIVE_KB`, `AssistantWidget.tsx:159-226`) | Backend B-8 (not live). Report section 4.8 names a frontend-only option that touches coverage; ask Thanishque first. |
 | `app/api/assistant/route.ts:49` | The demo assistant's server route | Answers 404 | Same as the row above (B-8). |

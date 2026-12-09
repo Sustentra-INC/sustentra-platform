@@ -102,7 +102,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
-| 1.1 | Highlighter / "+ Add a value" on real data: draw a box on the page, pick a cell or a line, save it, show cards for values added by hand | BOTH (B-1) | blocked: B-1 not live | Gate `S1WorkpaperApp.tsx:2441`; button `ExtractionReview.tsx:922-926` |
+| 1.1 | Highlighter / "+ Add a value" on real data: draw a box on the page, pick a cell or a line, save it, show cards for values added by hand | BOTH (B-1) | done (branch `fe-backup/b-live-wiring`, B-1): `api/addedValues.ts` posts `location` (page region as fractions, cell, line, or null) and `record_index` (`"new"` for a missed record) and takes one back with DELETE. Cards and boxes come from decisions with `live` and `reviewer_entered` (`handAddedFields`, `fieldsFromExtraction`); `retracted` and non-live decisions draw nothing. The `allowAddValue` gate is removed (approved). A box is drawn on an uploaded page image in highlight mode (`BackendPageView`); "+ Add a value" picks a field of the document, This record or A new record. Not built: picking a cell or a line to add (the client sends them; no screen yet); the reason box (branch A: the server answers `reason_required`, shown as a sentence). | `ExtractionReview.tsx`, `BackendPageView.tsx` |
 | 1.2 | Page zoom and a larger page (the highlight boxes are about 7 px tall) | FRONTEND-ONLY | done (branch `feat/haul-2`), as 4.1 | as 4.1 |
 
 **Section 2: lost since 29 Nov (also in REMOVED.md)**
@@ -155,7 +155,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
-| 5.1 | Highlighter / "+ Add a value" | BOTH (B-1) | blocked: B-1 not live | as 1.1 |
+| 5.1 | Highlighter / "+ Add a value" | BOTH (B-1) | done on `fe-backup/b-live-wiring` | as 1.1 |
 | 5.2 | Reply file preview for CSV, Excel, Word and email. If B-5 is late: the browser CSV table from `/download`. | BOTH (B-5) | blocked: B-5 not live | `api/requestThreads.ts:104-110` (server preview: PDF, PNG, JPEG) |
 | 5.3 | Demo Evidence layout: collapsible summary row, Supporting section, "N unassigned documents" card | FRONTEND-ONLY | needs a decision (haul 2, 7 Dec): staging has its own layout, two tabs with folders ("Summary documents and workbook" / "Supporting evidence") and an "Unassigned documents" fold (`EvidenceTree.tsx:899-914`). The demo's layout puts both blocks on one page. The report does not say whether the demo's rows replace the tabs or sit beside them; replacing the tabs is a removal. | checked on `6a9c61b5` |
 
@@ -253,7 +253,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 
 | Ticket | Frontend work waiting | Live? |
 |---|---|---|
-| B-1 | Highlighter and "+ Add a value" (1.1, 5.1) | no |
+| B-1 | Highlighter and "+ Add a value" (1.1, 5.1) | yes; wired on `fe-backup/b-live-wiring` |
 | B-2 | Nothing (2.2) | no changelog entry; merged in #518 (`b726ce7a`) |
 | B-3 | Nothing: refusal sentences shown as sent (2.6) | yes |
 | B-4 | Nothing: server sentences shown as sent (4.2d); tests and mocks (10.5) | yes |

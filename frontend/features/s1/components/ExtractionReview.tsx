@@ -23,7 +23,7 @@ import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsMod
 import { readablePeriod } from "../utils/formatPeriod";
 import { valueCards } from "../utils/valueCards";
 import { Dialog } from "./Dialog";
-import type { HighlightEntry } from "./demo/DemoDocument";
+import type { AddedValueLocation } from "../api/addedValues";
 import type { MethodologyFacts } from "./SummaryDocumentReview";
 import { useToast } from "./Toast";
 
@@ -103,16 +103,37 @@ interface ExtractionReviewProps {
   onPersistReject?: (value: ReviewValue, reason: string) => Promise<void>;
   /** Records a correction on the backend; on failure the card goes back to how it was. */
   onPersistCorrect?: (value: ReviewValue, next: { value: string; unit: string }) => Promise<void>;
-  /** Lets the reviewer key a value the reading missed (kept in the session; not yet saved to the backend). */
-  allowAddValue?: boolean;
+  /** Saves a value the reviewer added (B-1): `place` is where on the file (a page region, a cell, a line) or null when typed.
+   *  Without it (the demo) the value is kept in the session only. On success the app loads the values again. */
+  onPersistAdd?: (base: ReviewValue, entry: AddedEntry) => Promise<void>;
+  /** Takes back a value added by hand (DELETE …/added-values). */
+  onPersistRemoveAdded?: (value: ReviewValue) => Promise<void>;
+  /** The document's page lets the reviewer draw a box on it to add a value (an uploaded page image). */
+  highlightable?: (documentId: string) => boolean;
   /** A value was added or filled in by the reviewer: the rest of the workspace follows. */
   onValueAdded?: (value: ReviewValue, filled: boolean) => void;
-  /** The document is drawn whole by the app (the demo's documents): with allowAddValue, the
+  /** The document is drawn whole by the app (the demo's documents): the
    *  key above the cards offers the switch to highlight a figure on it. The key itself shows
    *  for any document the source pane draws (renderPage), in both data modes. */
   drawnWhole?: (documentId: string) => boolean;
   /** Opens Methodology review, where a summary document's facts are read. */
   onOpenMethodology?: () => void;
+}
+
+/** A value the reviewer adds: typed, or highlighted on the document. Live it carries the field and where it is (B-1). */
+export interface AddedEntry {
+  whatItIs: string;
+  value: string;
+  unit: string;
+  page: number;
+  scope?: ReviewValue["scope"];
+  docAnchor?: string;
+  /** Live: the document type's field (`field_name`). */
+  fieldName?: string;
+  /** Live: a record the read missed, not a field of the selected record. */
+  newRecord?: boolean;
+  /** Live: where on the file, or null for a typed value. */
+  place?: AddedValueLocation | null;
 }
 
 /** Company-prepared summary documents (Block 1): their facts are read in Methodology review, not value-extracted. */
@@ -166,7 +187,9 @@ export function ExtractionReview({
   onAcceptedAll,
   onPersistReject,
   onPersistCorrect,
-  allowAddValue = false,
+  onPersistAdd,
+  onPersistRemoveAdded,
+  highlightable,
   onValueAdded,
   drawnWhole,
   onOpenMethodology,
@@ -241,7 +264,7 @@ export function ExtractionReview({
     (v) => (!filter || v.reviewState === filter) && (pageFilter === null || v.page === pageFilter)
   );
   const selected = items.find((v) => v.id === selectedId) ?? null;
-  const canHighlight = Boolean(selected && drawnWhole?.(selected.documentId) && allowAddValue && !selected.withdrawn);
+  const canHighlight = Boolean(selected && (drawnWhole?.(selected.documentId) || highlightable?.(selected.documentId)) && !selected.withdrawn);
   const highlighting = canHighlight && highlightDoc === selected?.documentId;
 
   // Counted by card: values that share one reading are one card.
@@ -480,6 +503,18 @@ export function ExtractionReview({
     void loadPreview(v.documentId);
   }
 
+  /** Takes back a value added by hand; the app loads the values again, so the card goes (or the earlier value returns). */
+  function removeAdded(v: ReviewValue) {
+    if (!onPersistRemoveAdded || isSaving([v])) return;
+    holdWhileSaving(
+      [v.id],
+      onPersistRemoveAdded(v).then(
+        () => flash("Added value removed"),
+        (error: unknown) => flash(error instanceof Error ? error.message : "The value wasn't removed.")
+      )
+    );
+  }
+
   /** Asks the server what Accept all would take on a document, once every decision still saving has been saved. */
   async function loadPreview(documentId: string): Promise<AcceptAllPreview | null> {
     if (!acceptAllApi) return null;
@@ -641,10 +676,14 @@ export function ExtractionReview({
   /** A value the reading missed, keyed by the reviewer: reviewed on entry, with no machine
    *  reading behind it, and recorded as added by hand. Highlighted on the page, it keeps
    *  where (``docAnchor``); named like a value the reading could not find, it fills that in. */
-  function addValue(
-    base: ReviewValue,
-    entry: { whatItIs: string; value: string; unit: string; page: number; scope?: ReviewValue["scope"]; docAnchor?: string }
-  ) {
+  function addValue(base: ReviewValue, entry: AddedEntry): Promise<void> | void {
+    // Live, the server keeps it and the app loads the values again; a failure goes back to the form that asked.
+    if (onPersistAdd) {
+      return onPersistAdd(base, entry).then(() => {
+        setAdding(false);
+        flash(`Added: ${entry.whatItIs}`);
+      });
+    }
     const now = new Date().toISOString();
     const where = entry.docAnchor ? `highlighted on page ${entry.page}` : `keyed from page ${entry.page}`;
     const gap = items.find(
@@ -771,7 +810,8 @@ export function ExtractionReview({
             ? { openPage: facts.page, selectedMarkIds: facts.selectedMarkIds, pageNote: facts.pageNote, viewerKey: facts.viewerKey }
             : {}),
           onPickAmong: selectAmong,
-          onAddValue: allowAddValue && !selected.withdrawn ? (entry) => addValue(selected, entry) : undefined,
+          onAddValue: !selected.withdrawn ? (entry) => addValue(selected, entry) : undefined,
+          fields: addableFields(items, selected.documentId),
           highlighting,
           onHighlightingChange: (on) => setHighlightDoc(on ? selected.documentId : null),
         })
@@ -920,7 +960,7 @@ export function ExtractionReview({
                 <span className="s1-xr-vhead__context">Reviewing</span>
                 <h2>{nodeHeaderLabel(nodeKey, engagement)}</h2>
               </div>
-              {allowAddValue && (selected ?? nodeValues[0]) ? (
+              {selected ?? nodeValues[0] ? (
                 <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
                   <Plus aria-hidden /> Add a value
                 </button>
@@ -969,6 +1009,7 @@ export function ExtractionReview({
 
           {adding && (selected ?? nodeValues[0]) ? (
             <AddValueForm
+              fields={onPersistAdd ? addableFields(items, (selected ?? nodeValues[0]).documentId) : undefined}
               base={(selected ?? nodeValues[0]) as ReviewValue}
               suggestions={[...new Set(items.filter((x) => x.documentType === (selected ?? nodeValues[0])?.documentType).map((x) => x.whatItIs))]}
               onCancel={() => setAdding(false)}
@@ -1103,6 +1144,7 @@ export function ExtractionReview({
                       }}
                       onAccept={() => accept(vs)}
                       onCorrect={(next) => correct(vs, next)}
+                      onRemoveAdded={onPersistRemoveAdded && vs[0].addedDecisionId ? () => removeAdded(vs[0]) : undefined}
                       onReject={(reason) => reject(vs, reason)}
                       busy={vs.some((x) => saving.has(x.id))}
                       onAddToRequests={() => openAddToRequests(vs)}
@@ -1175,42 +1217,88 @@ export function ExtractionReview({
 function AddValueForm({
   base,
   suggestions,
+  fields,
   onCancel,
   onAdd,
 }: {
   base: ReviewValue;
   suggestions: string[];
+  /** Live: the fields of the document's type to choose from, in place of a free name and a page. */
+  fields?: { fieldName: string; label: string }[];
   onCancel: () => void;
-  onAdd: (entry: { whatItIs: string; value: string; unit: string; page: number }) => void;
+  onAdd: (entry: AddedEntry) => Promise<void> | void;
 }) {
   const [whatItIs, setWhatItIs] = useState("");
+  const [fieldName, setFieldName] = useState(fields?.[0]?.fieldName ?? "");
+  const [newRecord, setNewRecord] = useState(false);
   const [value, setValue] = useState("");
   const [unit, setUnit] = useState(base.unit);
   const [page, setPage] = useState(base.page);
-  const ready = whatItIs.trim() && value.trim() && page >= 1 && page <= base.pageCount;
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const ready = fields
+    ? fieldName && value.trim()
+    : whatItIs.trim() && value.trim() && page >= 1 && page <= base.pageCount;
+  const submit = () => {
+    if (!ready || busy) return;
+    const label = fields ? fields.find((f) => f.fieldName === fieldName)?.label ?? fieldName : whatItIs.trim();
+    const entry: AddedEntry = fields
+      ? { whatItIs: label, value: value.trim(), unit: unit.trim(), page, fieldName, newRecord, place: null }
+      : { whatItIs: label, value: value.trim(), unit: unit.trim(), page };
+    setProblem(null);
+    // The demo answers at once; live, the form waits for the server and says why when it refuses.
+    const answer = onAdd(entry);
+    if (!answer) return;
+    setBusy(true);
+    answer
+      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : "The value wasn't saved."))
+      .finally(() => setBusy(false));
+  };
   return (
     <form
       className="s1-xr-addform"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) onAdd({ whatItIs: whatItIs.trim(), value: value.trim(), unit: unit.trim(), page });
+        submit();
       }}
     >
       <div className="s1-xr-addform__title">
         A value the reading missed on <strong>{base.filename}</strong>
       </div>
-      <label className="s1-xr-addform__what">
-        <span>What it is</span>
-        <div className="s1-xr-addform__what-wrap">
-          <input className="s1-input" list="s1-xr-addform-suggestions" value={whatItIs} autoFocus onChange={(e) => setWhatItIs(e.target.value)} placeholder="e.g. Peak demand" />
-          <IconChevronDown size={16} aria-hidden />
-        </div>
-        <datalist id="s1-xr-addform-suggestions">
-          {suggestions.map((s) => (
-            <option key={s} value={s} />
-          ))}
-        </datalist>
-      </label>
+      {fields ? (
+        <>
+          <label className="s1-xr-addform__what">
+            <span>What it is</span>
+            <select className="s1-input" value={fieldName} onChange={(e) => setFieldName(e.target.value)}>
+              {fields.map((f) => (
+                <option key={f.fieldName} value={f.fieldName}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Record</span>
+            <select className="s1-input" value={newRecord ? "new" : "this"} onChange={(e) => setNewRecord(e.target.value === "new")}>
+              <option value="this">This record</option>
+              <option value="new">A new record</option>
+            </select>
+          </label>
+        </>
+      ) : (
+        <label className="s1-xr-addform__what">
+          <span>What it is</span>
+          <div className="s1-xr-addform__what-wrap">
+            <input className="s1-input" list="s1-xr-addform-suggestions" value={whatItIs} autoFocus onChange={(e) => setWhatItIs(e.target.value)} placeholder="e.g. Peak demand" />
+            <IconChevronDown size={16} aria-hidden />
+          </div>
+          <datalist id="s1-xr-addform-suggestions">
+            {suggestions.map((s) => (
+              <option key={s} value={s} />
+            ))}
+          </datalist>
+        </label>
+      )}
       <label>
         <span>Value</span>
         <input className="s1-input" value={value} inputMode="decimal" onChange={(e) => setValue(e.target.value)} />
@@ -1219,10 +1307,17 @@ function AddValueForm({
         <span>Unit</span>
         <input className="s1-input" value={unit} onChange={(e) => setUnit(e.target.value)} />
       </label>
-      <label>
-        <span>Page</span>
-        <input className="s1-input" type="number" min={1} max={base.pageCount} value={page} onChange={(e) => setPage(Number(e.target.value))} />
-      </label>
+      {fields ? null : (
+        <label>
+          <span>Page</span>
+          <input className="s1-input" type="number" min={1} max={base.pageCount} value={page} onChange={(e) => setPage(Number(e.target.value))} />
+        </label>
+      )}
+      {problem ? (
+        <p className="s1-field-error" role="alert">
+          {problem}
+        </p>
+      ) : null}
       <div className="s1-xr-addform__actions">
         <span className="s1-xr-addform__note">
           <IconInfo size={14} aria-hidden />
@@ -1231,12 +1326,19 @@ function AddValueForm({
         <button className="s1-linklike" type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!ready}>
+        <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!ready || busy}>
           Add value
         </button>
       </div>
     </form>
   );
+}
+
+/** The fields of a document's type a value can be added as: those the document's values already name, once each. */
+export function addableFields(items: ReviewValue[], documentId: string): { fieldName: string; label: string }[] {
+  const seen = new Map<string, string>();
+  for (const v of items) if (v.documentId === documentId && v.methodologyFieldId && !seen.has(v.methodologyFieldId)) seen.set(v.methodologyFieldId, v.whatItIs);
+  return [...seen].map(([fieldName, label]) => ({ fieldName, label }));
 }
 
 /* ============================ the document's key ============================ */
@@ -1291,6 +1393,7 @@ function ValueCard({
   onSelect,
   onAccept,
   onCorrect,
+  onRemoveAdded,
   onReject,
   busy,
   onAddToRequests,
@@ -1304,6 +1407,8 @@ function ValueCard({
   onSelect: () => void;
   onAccept: () => void;
   onCorrect: (next: { value: string; unit: string }) => void;
+  /** A value added by hand: takes it back. */
+  onRemoveAdded?: () => void;
   /** Rejects the reading with the reason the reviewer gave. */
   onReject: (reason: string) => void;
   /** A decision on this reading is still being saved: no other decision until it is. */
@@ -1490,6 +1595,11 @@ function ValueCard({
               <button className="s1-linklike s1-xr-recorrect" type="button" disabled={busy} onClick={startEditing}>
                 Correct
               </button>
+              {onRemoveAdded ? (
+                <button className="s1-linklike" type="button" disabled={busy} onClick={onRemoveAdded}>
+                  Remove
+                </button>
+              ) : null}
             </>
           ) : v.missing ? (
             <>
@@ -1639,8 +1749,10 @@ export interface SourcePick {
   pageNote?: string | null;
   viewerKey?: string;
   onPickAmong: (ids: string[]) => void;
-  /** Add (or fill in) a value from a figure the reviewer highlighted on the page. */
-  onAddValue?: (entry: HighlightEntry) => void;
+  /** Add (or fill in) a value from a figure the reviewer highlighted on the page. Live it answers when the server has it. */
+  onAddValue?: (entry: AddedEntry) => Promise<void> | void;
+  /** Live: the fields of the document's type a highlighted figure can be saved as. */
+  fields?: { fieldName: string; label: string }[];
   /** Highlight mode, switched from the values pane. */
   highlighting?: boolean;
   onHighlightingChange?: (on: boolean) => void;
