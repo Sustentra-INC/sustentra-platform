@@ -18,7 +18,7 @@ export interface AcceptAllSkip {
   ai_alternative?: { value: string | number | boolean | null; unit: string | null } | null;
 }
 
-/** What Sustentra's AI read on a held value, as text ("6,939.6 therm"); null when the skip carries none. */
+/** What Sustentra's AI read on a held value, as text ("6939.6 therm", as sent); null when the skip carries none. */
 export function aiAlternativeText(skip: Pick<AcceptAllSkip, "ai_alternative">): string | null {
   const alt = skip.ai_alternative;
   if (!alt || alt.value === null || alt.value === undefined || alt.value === "") return null;

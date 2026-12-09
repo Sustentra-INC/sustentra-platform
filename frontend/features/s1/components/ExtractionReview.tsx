@@ -482,8 +482,10 @@ export function ExtractionReview({
         onPersistCorrect(one, next, note).catch((error: unknown) => {
           onValuesChange((cur) => cur.map((x) => (x.id === one.id ? one : x)));
           const detail = error instanceof Error ? error.message : "";
-          flash(`Correction not saved, back as it was. ${detail}`.trim());
-          refusal ??= detail || "Correction not saved.";
+          // Only the reason's own 422s go under the Reason box; any other failure is a toast, never a raw code.
+          if (detail === "reason_required" || detail === "note_invalid") refusal ??= detail;
+          const sentence = /^[a-z][a-z0-9_]*$/.test(detail) ? "" : detail;
+          flash(`Correction not saved, back as it was. ${sentence}`.trim());
         })
       )
     );

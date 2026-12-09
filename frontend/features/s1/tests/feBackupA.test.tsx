@@ -135,6 +135,28 @@ describe("the Reason box on Correct", () => {
     expect(screen.getByLabelText("Value")).toHaveValue("Meridian Energy");
   });
 
+  it("shows other failures as a toast, not under the Reason box, and never a raw code", async () => {
+    const persist = vi.fn<PersistCorrect>(() => Promise.reject(new Error("busy_try_again")));
+    render(<Harness initial={valuesOf([candidate("supplier_name", "Meridian")])} onPersistCorrect={persist} />);
+    fireEvent.click(screen.getByRole("button", { name: "Correct" }));
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "Meridian Energy" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    await waitFor(() => expect(screen.getByText(/Correction not saved, back as it was/)).toBeInTheDocument());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/busy_try_again/)).toBeNull();
+  });
+
+  it("saves a value the reading missed without a reason", async () => {
+    const persist = vi.fn<PersistCorrect>(() => Promise.resolve());
+    render(<Harness initial={valuesOf([candidate("activity_quantity", null)])} onPersistCorrect={persist} />);
+    fireEvent.click(screen.getByRole("button", { name: "Enter value" }));
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "Meridian" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    await waitFor(() => expect(persist).toHaveBeenCalledTimes(1));
+    expect(persist.mock.calls[0][2]).toBeUndefined();
+  });
+
   it("shows note_invalid as the server sent it", async () => {
     const persist = vi.fn<PersistCorrect>(() => Promise.reject(new Error("note_invalid")));
     render(<Harness initial={valuesOf([candidate("supplier_name", "Meridian")])} onPersistCorrect={persist} />);
