@@ -62,7 +62,7 @@ Upload one file and register it as a document.
 | 404 | `Batch not found.` | bad `batch_id` |
 | 409 | `Engagement is archived.` | |
 | 413 | `File is too large. The maximum upload size is 25 MB.` | file or whole body over the limit |
-| 415 | `<file name> can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml), or a scan or photo (PNG, JPG or TIFF).` | type no reader opens (also `.msg`) |
+| 415 | `<file name> can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml), or a scan or photo (PNG, JPG or TIFF).` | type no reader opens (also `.msg`) |
 | 422 | `client_upload_id must be a UUID.` | |
 | 400 | sentence | the upload service refused the input |
 
@@ -136,7 +136,7 @@ One page as a PNG (about 144 dpi), or the image itself for page 1. `page` is 1-b
 
 ### GET /api/v1/documents/{document_id}/content  `[live on staging]`
 
-Content of a spreadsheet, CSV, Word, text or email file, for files that have no page to outline a value on. Response `200`:
+Content of a spreadsheet, CSV, Word (`.doc` or `.docx`), text or email file, for files that have no page to outline a value on. Response `200`:
 
 ```json
 { "kind": "sheets", "sheets": [ { "name": "Sheet1", "columns": 4, "rows": [ { "number": 2, "cells": ["Jan", "1200", "gal", ""] } ] } ], "truncated": false }

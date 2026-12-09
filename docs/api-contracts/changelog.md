@@ -548,6 +548,15 @@ One new route, one migration (0055), one new validation flag, one new audit even
 - **New audit event** `document_type_confirmed` (target: the engagement; metadata `{document_id, canonical_type_id}`), written once per real confirmation; activity-log label "Document type confirmed".
 - **Before -> after.** A document the rules type as fuel and the AI reads as another type: values accepted in bulk -> values left (`flagged`) until confirmed. Every other read: unchanged.
 - **Frontend (separate).** "Confirm this type" calls the new route; the chip and the count come from `ai_routing.disagrees` and the absence of `type_confirmation`.
+## DB-2: old Word (.doc) files upload and are read (5 Dec 2026)
+
+No route is new, no migration, no parser-output key changes. **Additive: `.doc` (Word 97-2003) is accepted at `POST /api/v1/engagements/{engagement_id}/documents/upload`, where before it was `415`.** No value of the repository corpus moves (no `.doc` is in it; every other reader is untouched).
+
+- **Accepted.** The extension `.doc`, or the media type `application/msword` with any name. A `.doc` is read like a `.docx`: a paragraph is one line and a table row is one tab-separated line, so the extractors read a Word bill's tables as they read a `.docx`'s. Parser name `doc_parser`; blocks are `doc_parser-p1-b<N>`, and `GET /documents/{id}/content` returns the same lines (`kind: "lines"`), so a value's block number is its line in the source pane.
+- **Routed by content.** A `.docx` saved under the name `.doc` (a zip) is read by the `.docx` reader.
+- **Refusals are halts, never errors.** An encrypted `.doc` halts as `password_protected` (same sentence as an encrypted workbook). A Word 95 or older file, a file that is not a Word document (an `.xls` renamed `.doc`), a damaged file and a file over 32 MB each halt as unreadable with a plain sentence in the parser warning (`old_word_document`, `not_a_word_document`, `doc_load_failed`, `file_too_large`); `GET /documents/{id}/content` answers `422` with the same sentence. A macro-bearing `.doc` is read (the macros are never run) with an info note `contains_macros`.
+- **The 415 sentence changes** (same status, same shape): `<file name> can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml), or a scan or photo (PNG, JPG or TIFF).` Frontend: add `.doc` and `application/msword` to `READABLE_UPLOAD_EXTENSIONS` and `READABLE_UPLOAD_TYPES` in `frontend/features/s1/constants/uploads.ts`, and use the new sentence in `unreadableUploadMessage` (`tests/uploadTypes.test.ts` reads the backend's lists and fails until you do).
+- **Proxy.** `deploy/Caddyfile` limits uploads by path and size only (26 MiB on the upload routes), never by extension or media type: nothing to change.
 
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
