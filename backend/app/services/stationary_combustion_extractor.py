@@ -893,6 +893,16 @@ def _norm(text: str) -> str:
     return " ".join(str(text).lower().replace("–", "-").replace("—", "-").split())
 
 
+_HYPHEN_LOOKALIKES = str.maketrans({"­": "-", "‐": "-", "‑": "-", "−": "-"})
+
+
+def _plain_hyphens(text: str) -> str:
+    """Soft hyphens, non-breaking hyphens and the minus sign are how many PDFs draw the hyphen in an account number, a
+    date range or a negative amount ("13 Feb 2025 <soft hyphen> 12 Mar 2025"). Every rule reads them as the plain hyphen."""
+
+    return text.translate(_HYPHEN_LOOKALIKES)
+
+
 # =========================================================================================
 # Value parsing helpers
 # =========================================================================================
@@ -1847,7 +1857,7 @@ class StationaryCombustionExtractor:
         for block in parser_output.get("text_blocks", []) or []:
             if not isinstance(block, dict):
                 continue
-            text = str(block.get("text") or "")
+            text = _plain_hyphens(str(block.get("text") or ""))
             position = sheet_positions.get(str(block.get("source_reference_id") or ""))
             if position is not None:
                 # A spreadsheet cell: one visual row per sheet row, columns by letter.
@@ -1875,7 +1885,7 @@ class StationaryCombustionExtractor:
             for page in parser_output.get("pages", []) or []:
                 if not isinstance(page, dict):
                     continue
-                for line in str(page.get("text") or "").splitlines():
+                for line in _plain_hyphens(str(page.get("text") or "")).splitlines():
                     if line.strip():
                         order += 1
                         cells.append(Cell(line.strip(), page.get("page_number"), None, None, None, None, order))
