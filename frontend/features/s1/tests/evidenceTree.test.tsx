@@ -204,6 +204,34 @@ describe("the Evidence tree", () => {
     expect(screen.getByText("Set aside")).toBeInTheDocument();
   });
 
+  it("says why an exact copy is set aside, with the original's name opening that document", async () => {
+    const original = "FresnoDC_Gas_2025-07.pdf";
+    mocks.byPath = {
+      [TREE_PATH]: {
+        ...TREE,
+        set_aside: [
+          {
+            document_id: "copy",
+            file_name: "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf",
+            reason: "duplicate",
+            reason_text: `Exact copy of ${original}`,
+            duplicate_of: { document_id: "orig", file_name: original, exact: true },
+          },
+          { document_id: "old", file_name: "old-bill.pdf", reason: "withdrawn" },
+        ],
+      },
+    };
+    const onOpenExtraction = vi.fn();
+    render(<Harness onOpenExtraction={onOpenExtraction} />);
+    const title = await screen.findByText("Set aside");
+    await expandAll();
+    const section = title.closest("section") as HTMLElement;
+    expect(within(section).getByText("Exact copy of", { exact: false })).toBeInTheDocument();
+    expect(within(section).getByText("withdrawn")).toBeInTheDocument(); // no reason_text: the reason as before
+    fireEvent.click(within(section).getByRole("button", { name: original }));
+    expect(onOpenExtraction).toHaveBeenCalledWith("orig");
+  });
+
   it("shows Set aside with None yet when nothing is set aside", async () => {
     mocks.byPath = { [TREE_PATH]: { ...TREE, set_aside: [] } };
     render(<Harness />);

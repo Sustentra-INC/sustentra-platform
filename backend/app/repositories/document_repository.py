@@ -14,6 +14,12 @@ from backend.app.domain.document import Document
 from backend.app.repositories.s1_postgres import S1Table, upload_lock
 
 DEFAULT_JSONL_PATH = "local-data/documents/documents.jsonl"
+ORIGINAL_INDEX = "uq_s1_documents_one_original_per_content"  # migration 0059
+
+
+class OriginalTaken(Exception):
+    """Another document of the engagement already holds these bytes as the original (B6): the document being saved
+    must be saved as its exact copy instead. Raised by ``save`` of the Postgres store when the unique index says so."""
 
 
 class AttachmentAlreadyAdded(Exception):
@@ -103,6 +109,22 @@ class _BaseDocumentRepository:
                 return record
         return None
 
+    def find_original_by_content(self, engagement_id: str, org_id: str | None, content_sha256: str) -> dict | None:
+        """The first document of this organization's engagement stored with exactly these bytes that is not itself a
+        copy (the original), or None. Never matches another organization's or engagement's document."""
+
+        for record in self.list_by_engagement(engagement_id):
+            if (record.get("content_sha256") == content_sha256 and not record.get("exact_duplicate_of")
+                    and _same_owner(record.get("org_id"), org_id)):
+                return record
+        return None
+
+    def exact_copies(self, engagement_id: str) -> dict[str, str]:
+        """document id -> the document it is a byte-identical copy of, for the engagement's documents (B6)."""
+
+        return {str(r["document_id"]): str(r["exact_duplicate_of"])
+                for r in self.list_by_engagement(engagement_id) if r.get("exact_duplicate_of")}
+
     def update_processing_status(self, document_id: str, processing_status: str) -> dict:
         existing = self.get_by_id(document_id)
         if existing is None:
@@ -170,6 +192,8 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
         try:
             self._table.insert(record)
         except IntegrityError as exc:
+            if ORIGINAL_INDEX in str(exc.orig):
+                raise OriginalTaken from exc
             if ATTACHMENT_INDEX in str(exc):
                 raise AttachmentAlreadyAdded(record.get("parent_attachment_key")) from exc
             raise
@@ -195,6 +219,15 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
 
     def upload_guard(self, key: str) -> Any:
         return upload_lock(key, self._table.engine)
+
+    def exact_copies(self, engagement_id: str) -> dict[str, str]:
+        return self._table.exact_copies(engagement_id)
+
+    def find_original_by_content(self, engagement_id: str, org_id: str | None, content_sha256: str) -> dict | None:
+        for record in self._table.select(engagement_id=engagement_id, content_sha256=content_sha256):
+            if not record.get("exact_duplicate_of") and _same_owner(record.get("org_id"), org_id):
+                return record
+        return None
 
     def get_by_client_upload_id(self, engagement_id: str, org_id: str | None, client_upload_id: str) -> dict | None:
         return self._table.find_in_record(
