@@ -2289,8 +2289,10 @@ class StationaryCombustionExtractor:
                     site = Located(text, [cell], row, CONF_NEXT_CELL, label_cell=head, context=f"{head.text} {text}")
                     name_located, inline_address = self._split_name_address(site)
                     address_located = inline_address
-                if address_located is None and street is not None:
-                    parts = [street] + ([city] if city is not None else [])
+                # A name with only a "City, ST" line (a PO box before it is never read): the city is kept as the
+                # address, so placement can tell that the name and the printed place belong to different sites.
+                if address_located is None and (street is not None or (name_located is not None and city is not None)):
+                    parts = ([street] if street is not None else []) + ([city] if city is not None else [])
                     address_located = Located(", ".join(t for _, t in parts), [c for c, _ in parts], row,
                                               CONF_NEXT_CELL - 0.05, label_cell=head,
                                               context=f"{head.text} {', '.join(t for _, t in parts)}")

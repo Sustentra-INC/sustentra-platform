@@ -5,6 +5,7 @@ service address, so no bill reached its Setup facility."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ import pytest
 from backend.app.services import stationary_combustion_extractor as stationary
 from backend.app.services.electricity_extractor import CANONICAL_TYPE_ID as ELECTRIC_TYPE, ElectricityExtractor
 from backend.app.services.extraction_target_service import ExtractionTargetService
-from backend.app.services.reviewed_evidence import match_facility, match_facility_state
+from backend.app.services.reviewed_evidence import match_facility, match_facility_state, place_on_facility
 
 COMPANY = "Halvorsen Cold Storage Inc."
 FACILITIES = [
@@ -171,3 +172,41 @@ def test_an_attention_line_in_the_service_block_is_skipped_not_a_block_end() -> 
     read, placed = _placed(["Attn: Facilities Manager", "Halvorsen Fresno DC", "4410 E Harlan Ave", "Fresno, CA"])
     assert read["facility_name"] == "Halvorsen Fresno DC"
     assert placed == "F1"
+
+
+# --- a name that matches one facility with an address that points at another is never a silent pick -----------------
+def _placement(name: str, address: str | None):  # type: ignore[no-untyped-def]
+    record = SimpleNamespace(for_placement=lambda field: {"facility_name": name, "service_address": address}.get(field))
+    return place_on_facility(FACILITIES, {}, "D1", record, COMPANY)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("address", ["4410 E Harlan Ave", "4410 E Harlan Ave, Fresno, CA"])
+def test_a_name_and_a_street_that_belong_to_two_facilities_asks_for_a_choice(address: str) -> None:
+    placed = _placement("Halvorsen Reno Plant", address)
+    assert placed.facility is None and placed.conflict
+    assert placed.note == "Facility name matches Halvorsen Reno Plant but the address matches Halvorsen Fresno DC. Choose the facility."
+    assert [c["facilityId"] for c in placed.candidates] == ["F2", "F1"]
+
+
+def test_a_po_box_in_another_facilitys_city_does_not_let_a_name_win_silently() -> None:
+    placed = _placement("Halvorsen Reno Plant", "PO Box 77, Fresno, CA 93725")
+    assert placed.facility is None and placed.conflict
+    assert placed.note == "Facility name matches Halvorsen Reno Plant but the address matches Halvorsen Fresno DC. Choose the facility."
+
+
+def test_a_po_box_alone_or_in_the_facilitys_own_city_still_places_by_name() -> None:
+    assert (_placement("Halvorsen Reno Plant", "PO Box 77").facility or {}).get("facilityId") == "F2"
+    assert (_placement("Halvorsen Reno Plant", "PO Box 77, Reno, NV 89501").facility or {}).get("facilityId") == "F2"
+
+
+def test_a_name_with_its_own_street_is_still_placed() -> None:
+    placed = _placement("Halvorsen Reno Plant", "900 Sierra Gate Rd")
+    assert (placed.facility or {}).get("facilityId") == "F2" and not placed.conflict
+
+
+def test_a_name_then_a_po_box_then_another_sites_city_is_not_placed_silently_end_to_end() -> None:
+    read = _read("gas", _bill("gas", right=["Halvorsen Reno Plant", "PO Box 77", "Fresno, CA 93725"]))
+    assert read["facility_name"] == "Halvorsen Reno Plant"
+    assert read["service_address"] == "Fresno, CA 93725"  # the box is dropped, the city is kept as the evidence
+    placed = _placement(read["facility_name"], read["service_address"])
+    assert placed.facility is None and placed.conflict
