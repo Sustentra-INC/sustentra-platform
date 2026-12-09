@@ -16,8 +16,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "prod"]
 # Who serves Claude: the Anthropic API (ANTHROPIC_API_KEY) or Amazon Bedrock (the
-# instance role, no key). See backend/app/adapters/llm/.
-AiProvider = Literal["anthropic", "bedrock"]
+# instance role, no key). "bedrock_converse" is the Bedrock Converse API for non-Anthropic models: an opt-in
+# for the AI accuracy test tool (backend/scripts/ai_t1_run.py), never a default. See backend/app/adapters/llm/.
+AiProvider = Literal["anthropic", "bedrock", "bedrock_converse"]
 AiEffort = Literal["low", "medium", "high"]
 
 
@@ -121,6 +122,9 @@ class Settings(BaseSettings):
     # Only for AI_PROVIDER=bedrock: the full Bedrock model id, sent as given. Unset, the
     # adapter sends "anthropic." + AI_MODEL. Prices still come from AI_MODEL.
     ai_bedrock_model_id: str | None = None
+    # Only for AI_PROVIDER=bedrock_converse (the AI accuracy test): the AWS region of the Converse client. Unset, the
+    # AWS_REGION / AWS_DEFAULT_REGION of the environment is used.
+    ai_bedrock_region: str | None = None
     ai_effort: AiEffort = "low"
     # Automatic methodology read (services/auto_read.py): seconds with no new summary document of an
     # engagement before Sustentra's AI reads them (one read for a batch of uploads).
@@ -162,7 +166,7 @@ class Settings(BaseSettings):
             return True
         return False
 
-    @field_validator("ai_bedrock_model_id", mode="before")
+    @field_validator("ai_bedrock_model_id", "ai_bedrock_region", mode="before")
     @classmethod
     def _blank_bedrock_id_is_unset(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

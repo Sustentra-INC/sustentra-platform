@@ -35,9 +35,13 @@ Options:
 | `--max-usd N` | the AI stops before the run's cost could pass N. Production's spend guard is set to N less one worst-case call, and a wrapper refuses any call that could still cross N. The worst case of a call is a declined attempt plus a full reply at the dearest rate among the model and its refusal-fallback models, times the retries; a call that times out, drops the connection or comes back unpriced is counted at that worst case. A call the service refuses before any work is counted at 0: a 400, 401, 403, 404, 413 or 422, or a 429 or other 4xx on the first attempt (the SDK's retry count is 0). A 429 that follows a retry stays at the worst case, because the earlier attempt may have timed out after billed work. A cap that is not above one worst-case call is refused up front, with the smallest cap that works (one worst-case call rounded up to the cent, plus a cent). A rejected key (401) stops the run at once: the summary and CSVs are written for what was read, the rest is marked "Read in part" and left out of every comparison (so both readers cover the same documents), `summary.md` opens with a sentence naming how many were not read, and the exit code is 2. The run ends with two separate lines: "counted against the cap" and "priced cost of replies received". A document the budget stops is listed as "Read in part" |
 | `--save-replies DIR` | also save the AI's replies, so the run can be scored again for free. Replies quote document text, so keep DIR private and outside the repo |
 | `--replay DIR` | answer from saved replies: no key, no network, no cost |
+| `--provider {anthropic,bedrock}` | who serves the AI. `anthropic` (default) is the app's configured model; `bedrock` is the Amazon Bedrock Converse API for other models |
+| `--model ID` | the model id. Required with `--provider bedrock`. With `anthropic` it replaces `AI_MODEL` (the model must have a price) |
+| `--region REGION` | `--provider bedrock` only. Default: `AI_BEDROCK_REGION`, else `AWS_REGION` / `AWS_DEFAULT_REGION` |
+| `--price-input USD` / `--price-output USD` | `--provider bedrock` only: dollars per million tokens, for a model that has no price in `pricing.py`. Without one the run refuses to start |
 
-The model is the app's configured default (`AI_MODEL`); the tool's output never names it. AI suggestions
-are switched on for this process only. The short inline deadline is lifted so a whole document is read.
+By default the model is the app's configured one (`AI_MODEL`) on the Anthropic API. `--provider bedrock` compares other
+models (see "Comparing Bedrock models" below). AI suggestions are switched on for this process only. The short inline deadline is lifted so a whole document is read.
 
 ## Output
 
@@ -67,3 +71,53 @@ and are not compared.
   its text, so its cells count as misses for both.
 - On a multi-record file the AI fills the extractor's records and cannot make a new one. Production does not ask the
   AI for a record's placement fields (facility, address, dates).
+
+## Comparing Bedrock models
+
+`--provider bedrock` sends the same whole-document read (same parts, prompts, multi-record fill and spend guard) to a
+non-Anthropic model through the Amazon Bedrock Converse API (`backend/app/adapters/llm/bedrock_converse.py`). It is a
+test tool option: production and staging keep using the Anthropic API, and `AI_PROVIDER=bedrock_converse` is never a
+default anywhere. It signs with the standard AWS credential chain (`AWS_PROFILE`, `aws sso login`, environment or a role);
+the tool never asks for, reads or prints an AWS key, and there is no key prompt.
+
+**Before the first run, in the AWS console:** Bedrock, in the region you will run in, then Model access (or the model's
+page): enable the model and accept its terms. A run on a model that is not enabled stops with "the model is not enabled for
+this account and region". Our account blocks Anthropic models on Bedrock, so this path is for other vendors.
+
+Run one command per model (add the three `--set` lines of the first example to each; `--max-usd` caps the spend as usual):
+
+    # xAI Grok 4.6, US geographic profile (Standard tier $2.20 in / $6.60 out per million tokens)
+    .venv/bin/python backend/scripts/ai_t1_run.py --provider bedrock --model us.xai.grok-4.6 --region us-east-1 \
+      --max-usd 15 --save-replies ~/ai-t1-replies --set STG ... --set NPL ... --set LHF ...
+
+    # xAI Grok 4.6, global profile ($2.00 / $6.00)
+    .venv/bin/python backend/scripts/ai_t1_run.py --provider bedrock --model global.xai.grok-4.6 --region us-east-1 --max-usd 15 --set ...
+
+    # DeepSeek V3.2, in-Region ($0.62 / $1.85 in US East, Ohio, US West Oregon)
+    .venv/bin/python backend/scripts/ai_t1_run.py --provider bedrock --model deepseek.v3.2 --region us-east-1 --max-usd 15 --set ...
+
+Another model (for example Grok 4.7 or 4.3, or DeepSeek in another region) is refused until it has a price. Either add it
+to `CONVERSE_PRICES` in `backend/app/adapters/llm/pricing.py` with its source, or give it for this run:
+`--price-input 2.5 --price-output 7.5`. Take the model id and price from the model's page in the Bedrock documentation
+("Models at a glance"), not from memory. Grok 4.6 and DeepSeek V3.2 prices in `pricing.py` were read on 2026-12-08 from
+the Grok 4.6 model card and aws.amazon.com/bedrock/pricing.
+
+How the call is made: one tool whose input schema is the output model's schema, forced with `toolChoice`. If the model
+refuses tool use, the run switches for that model to JSON in text, checks it against the schema, and retries once with the
+list of fields that were wrong (never the document text) before it counts the part as unreadable. Text is the only content
+the read sends today; an image or PDF block for a model that cannot take it fails the call with a typed error, so the
+document is listed under Read in part (never silently dropped). Prices count Standard tier; cache reads are priced from the
+model card, and a cache write is priced as input. Bedrock bills at its own rates: the cost is an estimate.
+
+Keeping runs per model apart:
+
+- The summary opens with the provider and the model (and region) of the run, for example `provider: Amazon Bedrock (Converse
+  API). model: us.xai.grok-4.6. region: us-east-1.` This is an internal tool, so naming the model here is fine; the app's
+  customer-facing text still never names a vendor or model.
+- The default results folder is `~/.cache/sustentra-ai-t1/<timestamp>-bedrock-<model>`. With `--out` pick a folder per model.
+- Saved replies are keyed by a hash that includes the model id, so two models can share one `--save-replies` folder without
+  mixing, and `--replay DIR --provider bedrock --model ID` reads only that model's replies (a model with no saved reply
+  for a request is a miss and the run says "re-record"). One folder per model is still tidier.
+
+**Data:** test only on the fictional sets (STG, NPL, LHF). A model must be added to the DPA sub-processor list, and
+approved, before any customer document reaches it. This option is not wired into the app's upload or read path.

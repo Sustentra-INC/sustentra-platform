@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backend.app.adapters.llm import anthropic_api, bedrock
+from backend.app.adapters.llm import anthropic_api, bedrock, bedrock_converse
 from backend.app.adapters.llm.base import MAX_RETRIES, REQUEST_TIMEOUT_S, LlmClient
 from backend.app.adapters.llm.pricing import price_for
 from backend.app.core.config import Settings, get_settings
@@ -18,6 +18,8 @@ def get_llm(settings: Settings | None = None, *, timeout_s: float = REQUEST_TIME
     """
     settings = settings or get_settings()
     price_for(settings.ai_provider, settings.ai_model)
+    if settings.ai_provider == "bedrock_converse":
+        return bedrock_converse.build_client(settings, timeout_s=timeout_s, max_retries=max_retries)
     if settings.ai_provider == "bedrock":
         return bedrock.build_client(settings, timeout_s=timeout_s, max_retries=max_retries)
     if settings.anthropic_api_key is None:

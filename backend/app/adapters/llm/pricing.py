@@ -60,14 +60,48 @@ ANTHROPIC_LONG_PROMPT_PRICES: Mapping[str, ModelPrice] = {
 BEDROCK_PRICES: Mapping[str, ModelPrice] = dict(ANTHROPIC_PRICES)
 BEDROCK_LONG_PROMPT_PRICES: Mapping[str, ModelPrice] = dict(ANTHROPIC_LONG_PROMPT_PRICES)
 
+# Bedrock Converse (non-Anthropic models, used by the AI accuracy test only), Standard tier, keyed by the exact
+# model id sent to Bedrock: a geographic ("us.") or global profile and the in-Region id bill differently.
+# Cache reads are from the model card; Bedrock lists no cache-write rate for these, so a write is priced as input.
+# Sources (read 2026-12-08), re-check on any change:
+#   Grok 4.6: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-xai-grok-4-6.html (Pricing table)
+#   DeepSeek V3.2: https://aws.amazon.com/bedrock/pricing/ (US East N. Virginia / Ohio, US West Oregon)
+# Other Grok models (4.7, 4.3) and other regions' DeepSeek rates are not here: give --price-input/--price-output.
+CONVERSE_PRICES_SOURCE = "docs.aws.amazon.com model cards and aws.amazon.com/bedrock/pricing, read 2026-12-08"
+CONVERSE_PRICES: Mapping[str, ModelPrice] = {
+    "us.xai.grok-4.6": _usd("2.20", "6.60", "0.55", "2.20", "2.20"),
+    "global.xai.grok-4.6": _usd("2.00", "6.00", "0.50", "2.00", "2.00"),
+    "deepseek.v3.2": _usd("0.62", "1.85", "0.62", "0.62", "0.62"),
+}
+
 PRICES: Mapping[AiProvider, Mapping[str, ModelPrice]] = {
     "anthropic": ANTHROPIC_PRICES,
     "bedrock": BEDROCK_PRICES,
+    "bedrock_converse": CONVERSE_PRICES,
 }
 LONG_PROMPT_PRICES: Mapping[AiProvider, Mapping[str, ModelPrice]] = {
     "anthropic": ANTHROPIC_LONG_PROMPT_PRICES,
     "bedrock": BEDROCK_LONG_PROMPT_PRICES,
+    "bedrock_converse": {},
 }
+
+# Prices given explicitly for a model with no table entry (the AI accuracy test's --price-input / --price-output).
+_EXPLICIT_PRICES: dict[tuple[AiProvider, str], ModelPrice] = {}
+
+
+def set_explicit_price(provider: AiProvider, model: str, *, input_per_m: str, output_per_m: str) -> None:
+    """Price a model that is not in the table. Cache reads and writes are priced as input (an upper bound)."""
+
+    price = _usd(input_per_m, output_per_m, input_per_m, input_per_m, input_per_m)
+    if price.input <= 0 or price.output <= 0:
+        raise UnknownModelError("An explicit price must be above 0 per million tokens.")
+    _EXPLICIT_PRICES[(provider, model.strip())] = price
+
+
+def prices_for_provider(provider: AiProvider) -> list[ModelPrice]:
+    """Every price in force for a provider: its table plus explicit prices."""
+
+    return [*PRICES[provider].values(), *(p for (prov, _), p in _EXPLICIT_PRICES.items() if prov == provider)]
 
 
 def canonical_model(model: str) -> str:
@@ -78,9 +112,14 @@ def canonical_model(model: str) -> str:
 
 def price_for(provider: AiProvider, model: str, *, prompt_tokens: int = 0) -> ModelPrice:
     model = canonical_model(model)
+    explicit = _EXPLICIT_PRICES.get((provider, model))
+    if explicit is not None:
+        return explicit
     table = PRICES[provider]
     if model not in table:
-        raise UnknownModelError(f"No price for model {model!r} on {provider}: add it to pricing.py first.")
+        raise UnknownModelError(f"No price for model {model!r} on {provider}: add it to pricing.py first"
+                                + (" (or give --price-input and --price-output, USD per million tokens)."
+                                   if provider == "bedrock_converse" else "."))
     long_prompt = LONG_PROMPT_PRICES[provider]
     if prompt_tokens > LONG_PROMPT_TOKENS and model in long_prompt:
         return long_prompt[model]
