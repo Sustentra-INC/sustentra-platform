@@ -10,8 +10,8 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 
 const ZIP_MESSAGE =
-  "qa_archive.zip can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, " +
-  "an email (.eml), or a scan or photo (PNG, JPG or TIFF).";
+  "qa_archive.zip can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, " +
+  "an email (.eml or .msg), or a scan or photo (PNG, JPG, TIFF or HEIC).";
 
 const file = (name: string, type = "") => new File(["x"], name, { type });
 
@@ -43,6 +43,11 @@ describe("upload: files no parser can read", () => {
     ["export", "text/csv; charset=utf-8"],
     ["export", "application/vnd.ms-excel"],
     ["message", "message/rfc822"],
+    ["old-bill.doc", "application/msword"],
+    ["Fwd March bill.msg", "application/vnd.ms-outlook"],
+    ["Fwd March bill.msg", "message/rfc822"],
+    ["scan", "image/heic"],
+    ["photo.heic", "image/heic"],
   ])("reads %s (%s)", (name, type) => {
     expect(isReadableUpload(file(name, type))).toBe(true);
   });
@@ -50,10 +55,6 @@ describe("upload: files no parser can read", () => {
   it.each([
     ["qa_archive.zip", "application/zip"],
     ["page.html", "text/html"],
-    ["old-bill.doc", "application/msword"],
-    // Outlook's own format is not read yet, whatever media type the browser gives it.
-    ["Fwd March bill.msg", "application/vnd.ms-outlook"],
-    ["Fwd March bill.msg", "message/rfc822"],
     ["readings", ""],
     // Images Textract can't read (it takes PNG, JPEG and TIFF): by extension, then media type.
     ["photo.webp", "image/webp"],
@@ -61,8 +62,6 @@ describe("upload: files no parser can read", () => {
     ["scan.bmp", "image/bmp"],
     ["photo.webp", "image/png"],
     ["logo.svg", "image/svg+xml"],
-    ["scan", "image/heic"],
-    ["photo.heic", "image/heic"],
   ])("does not read %s (%s)", (name, type) => {
     expect(isReadableUpload(file(name, type))).toBe(false);
   });
@@ -75,8 +74,8 @@ describe("upload: files no parser can read", () => {
     expect(UPLOAD_PICKER_ACCEPT).toBe(`${UPLOAD_ACCEPT},.zip`);
     // The same formats the refusal names: PDF, Word, Excel, CSV, text, email, and PNG, JPG or TIFF.
     expect(UPLOAD_ACCEPT.split(",")).toEqual([
-      ".pdf", ".docx", ".xlsx", ".xlsm", ".xls", ".csv", ".txt", ".md", ".markdown", ".eml", ".png", ".jpg", ".jpeg",
-      ".tif", ".tiff",
+      ".pdf", ".doc", ".docx", ".xlsx", ".xlsm", ".xls", ".csv", ".txt", ".md", ".markdown", ".eml", ".msg", ".png",
+      ".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif",
     ]);
   });
 
@@ -84,8 +83,8 @@ describe("upload: files no parser can read", () => {
     const [webp, png] = uploadTasksFor([file("photo.webp", "image/webp"), file("meter.png", "image/png")], "b1");
     expect(webp.stage).toBe("not_uploaded");
     expect(webp.error).toBe(
-      "photo.webp can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, " +
-        "an email (.eml), or a scan or photo (PNG, JPG or TIFF)."
+      "photo.webp can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, " +
+        "an email (.eml or .msg), or a scan or photo (PNG, JPG, TIFF or HEIC)."
     );
     expect(png.stage).toBe("waiting");
   });

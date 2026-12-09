@@ -294,6 +294,8 @@ export interface ScheduleRow {
   candidate_id: string | null;
   /** Duplicate and overlap flags on this record; present only on a flagged record (verification.md). */
   quality?: RecordQualityFlag[];
+  /** True when the record has no accepted service period. The server decides; the page never works it out. */
+  date_missing?: boolean;
 }
 
 export interface IdentifierDocument {
