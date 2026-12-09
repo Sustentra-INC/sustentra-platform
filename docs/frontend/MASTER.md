@@ -245,6 +245,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | 12 | 6 Dec 2026 | Build only the frontend part of a BOTH item, and only after its backend ticket is live. | Report, header |
 | 13 | 7 Dec 2026 | Picking an engagement in the sidebar switcher opens it in place (as Setup's engagement picker does) and shows its Dashboard. | Debo |
 | 14 | 9 Dec 2026 | Word and email files show in their original layout from `GET /documents/{id}/rendered`: the `html` is only the `srcDoc` of an iframe with no `allow-scripts` and a CSP of `script-src 'none'`, never `innerHTML`. A value is outlined at the characters of the server's `line_map`; a value whose line has `block: null` shows in the lines view. Layout and Lines are a toggle. Click a mark to pick its value. | for-debo-8dec-next.md, section 3 (B-9) |
+| 15 | 9 Dec 2026 | A Data point review row shows "Fuel type taken from the line (placed by <name>, <date>)" for `fuel_type_source.source` "line", and "Fuel type differs from the line: check which is right" for `fuel_type_differs_from_line`. Nothing for a record whose fuel is its own. The recalculation's `fuel_type_notes[]` is not shown. | changelog B-11 |
 
 ## 5. Dependencies
 
@@ -263,7 +264,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | B-7 | Activity Setup rows (4.9e) | no |
 | B-8 | Ask Sustentra on real data (4.8, 9.M1) | yes; wired on `fe-backup/b-live-wiring` |
 | B-9 | Word and email original layout | yes; wired on `fe-backup/b-live-wiring` |
-| B-11 | Line sets fuel type: `fuel_type_source`, `fuel_type_flags` | no |
+| B-11 | Line sets fuel type: `fuel_type_source`, `fuel_type_flags` | yes; wired on `fe-backup/b-live-wiring` (Data point review rows, `fuelTypeNotes`) |
 | R-1 | "Examined by" picker (9.H2) | yes; wired on `fe-backup/b-live-wiring` |
 | R-2 | Removes the old demo evidence routes; nothing calls them today (per audit 6 Dec, not re-checked) | no |
 | R-3, R-4 | Output's emission factor sources (9.H3), Scope 2 source item (10.4) | yes |

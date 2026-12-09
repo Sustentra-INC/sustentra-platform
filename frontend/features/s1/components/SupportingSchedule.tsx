@@ -275,6 +275,11 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
                           <td className="s1-sch-values__period">
                             <span>{formatPeriod(r.date)}</span>
                             {flag ? <span className="s1-sch-row__flag">{flag}</span> : null}
+                            {fuelTypeNotes(r).map((note) => (
+                              <span key={note} className="s1-sch-row__flag">
+                                {note}
+                              </span>
+                            ))}
                             <RecordQualityFlags flags={r.quality} onOpenDocument={onOpenDocument} />
                           </td>
                         ) : (
@@ -489,6 +494,18 @@ export function rowFlag(r: ScheduleRow): string | null {
   if (isAcceptedWithRejectedSibling(r)) return `Not counted — ${r.rejected_fields?.join(", ")} rejected`;
   if (isWaitingOnOtherFields(r)) return `Not counted yet — waiting on ${r.waiting_on?.join(", ")}`;
   return null;
+}
+
+/** B-11: where a record's fuel type came from, in the changelog's words. Nothing for a record whose fuel is its own. */
+export function fuelTypeNotes(r: Pick<ScheduleRow, "fuel_type_source" | "fuel_type_flags">): string[] {
+  const notes: string[] = [];
+  const source = r.fuel_type_source;
+  if (source?.source === "line") {
+    const placed = [source.placed_by ? `placed by ${source.placed_by}` : null, source.placed_at ? formatLocal(source.placed_at, false) : null].filter(Boolean);
+    notes.push(`Fuel type taken from the line${placed.length ? ` (${placed.join(", ")})` : ""}`);
+  }
+  if (r.fuel_type_flags?.includes("fuel_type_differs_from_line")) notes.push("Fuel type differs from the line: check which is right");
+  return notes;
 }
 
 function formatDateTime(iso: string): string {
