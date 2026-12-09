@@ -1699,6 +1699,12 @@ html { font-size: 82%; }
 .s1-rc__num .s1-dd { flex: 1; min-width: 0; }
 
 .s1-rc__out { color: var(--ink-2); }
+.s1-rc__await { display: flex; flex-direction: column; gap: var(--sp-2); }
+.s1-rc__awaithead { display: flex; align-items: center; gap: var(--sp-3); width: 100%; padding: 0; font: inherit; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); background: none; border: 0; cursor: pointer; text-align: left; }
+.s1-rc__awaithead:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-radius: var(--r-xs); }
+.s1-rc__awaitlist { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; font-size: var(--text-base); }
+.s1-rc__awaitrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); padding: var(--sp-1-5) 0; border-top: var(--hairline-width) solid var(--line); }
+.s1-rc__awaitrow > :first-child { min-width: 0; overflow-wrap: anywhere; text-align: left; }
 /* Setup facilities: flex rows with icon, name, address, optional grid region. */
 .s1-fac { display: flex; flex-direction: column; gap: var(--sp-2-5); }
 .s1-fac__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2-5); padding: var(--sp-2-5); border-radius: var(--r-card); background: var(--sf-sunken); }
@@ -3196,6 +3202,11 @@ html, body { margin: 0; padding: 0; }
 }
 /* Requests (W-05): the open request is a bordered card, the row as its header and the thread under it. */
 .s1-reqtree-title { padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+/* One line for the request itself; the full text is on hover and in the open thread. */
+.s1-reqtree-request > .s1-reqtree-title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s1-reqtree-request > .s1-req-meta { margin-top: 0; overflow-wrap: anywhere; }
+.s1-reqtree-c-last > span { display: block; }
+.s1-reqtree-c-last > .s1-req-last__by { font-size: var(--text-sm); color: var(--ink-3); overflow-wrap: anywhere; }
 .s1-reqtree-title:hover { color: var(--accent); }
 .s1-reqtree-title:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-radius: var(--r-sm); }
 .s1-req-row { cursor: pointer; }
@@ -4989,4 +5000,41 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
   .s1-sch > .s1-sch-cov { grid-column: 1; }
   .s1-sch > .s1-sch-ids { grid-column: 2; }
   .s1-sch > .s1-backlink { justify-self: start; }
+}
+
+/* ===================================================================
+   Document review (9 Dec): the list and the review panel fold to their edge, and
+   the header over the cards (counts, key, card) sits on one grid.
+   ========================================================================== */
+.s1-xr-pane-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding-right: var(--sp-2); }
+.s1-xr-pane-bar--end { justify-content: flex-end; padding: var(--sp-2) 0 0; }
+.s1-xr-pane-bar .s1-xr-back { flex: 1; min-width: 0; }
+.s1-xr-pane-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--button-h-sm); height: var(--button-h-sm); padding: 0; color: var(--ink-3); background: none; border: 0; border-radius: var(--r-sm); cursor: pointer; }
+.s1-xr-pane-toggle:hover { color: var(--accent); background: var(--accent-softer); }
+.s1-xr-pane-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.s1-xr-vhead__tools { display: flex; align-items: center; gap: var(--sp-2); }
+.s1-xr-edge { display: none; }
+.s1-xr-edge__back { padding: 0; font-size: var(--text-md); }
+
+/* Header over the cards: one column, one gap, every box the full width of the panel. */
+.s1-xr-vhead { display: flex; flex-direction: column; gap: var(--sp-3); }
+.s1-xr-vhead__top { margin-bottom: 0; }
+.s1-xr-vhead .s1-xr-filters { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.s1-xr-vhead .s1-xr-key { margin-top: 0; }
+.s1-xr-filter__label.s1-dd-key { justify-content: center; max-width: 100%; }
+/* The AI's suggestion is a line of text with its action, not a boxed control. */
+.s1-xr-vhead .s1-explain__btn { padding: 0; font-weight: var(--weight-strong); color: var(--accent); text-align: left; background: none; border: 0; }
+.s1-xr-vhead .s1-ai-facility { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+
+@media (min-width: 48.01rem) {
+  .s1-xr-grid--list-folded { grid-template-columns: calc(var(--icon-btn-lg) + var(--sp-2)) minmax(0, 1fr) clamp(var(--xr-panel-min), 28vw, var(--xr-panel-w)); }
+  .s1-xr-grid--panel-folded { grid-template-columns: clamp(var(--xr-nav-min), 18vw, var(--xr-nav-w)) minmax(0, 1fr) calc(var(--icon-btn-lg) + var(--sp-2)); }
+  .s1-xr-grid--list-folded.s1-xr-grid--panel-folded { grid-template-columns: calc(var(--icon-btn-lg) + var(--sp-2)) minmax(0, 1fr) calc(var(--icon-btn-lg) + var(--sp-2)); }
+  .s1-xr-grid--list-folded > .s1-xr-nav, .s1-xr-grid--panel-folded > .s1-xr-values { display: none; }
+  .s1-xr-edge { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding-top: var(--sp-2); background: var(--sf-card); border-radius: var(--r-card); }
+  .s1-xr-edge--list { order: 1; }
+  .s1-xr-edge--panel { order: 3; }
+}
+@media (max-width: 48rem) {
+  .s1-xr-pane-toggle, .s1-xr-edge { display: none; }
 }

@@ -1,4 +1,6 @@
 /* @vitest-environment jsdom */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -10,6 +12,7 @@ import { EvidenceRequests } from "../components/EvidenceRequests";
 import { S1Chrome } from "../components/S1Chrome";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedAsks } from "../fixtures/requests/seedAsks";
+import { requestSubject, requestWords } from "../requests/requestText";
 import type { Ask } from "../types/requests";
 import { demoTreeApi } from "./demoRequestTree";
 
@@ -150,7 +153,8 @@ describe("Requests page", () => {
     await loaded();
     expect(requestRows()).toHaveLength(2);
     const kent = requestRows().find((r) => r.textContent?.includes("kent_gas_sep_2025.pdf"))!;
-    expect(kent).toHaveTextContent("Raised on kent_gas_sep_2025.pdf · M. Osei · Sep 15, 2025");
+    expect(kent.querySelector(".s1-req-meta")).toHaveTextContent(/^kent_gas_sep_2025\.pdf · Kent Cannery · Sep 2025/);
+    expect(kent.querySelector(".s1-req-last__by")).toHaveTextContent("Raised by M. Osei");
     expect(kent.querySelector(".s1-req-state__label")).toHaveTextContent("Not yet sent");
     const rows = [...document.querySelectorAll(".s1-reqtree tbody tr")];
     expect(rows.indexOf(kent)).toBeGreaterThan(rows.indexOf(folderRow("Natural gas")));
@@ -160,11 +164,87 @@ describe("Requests page", () => {
     expect(groups.slice(0, 2)).toEqual(["Summary documents and workbook", "Uncategorised"]);
   });
 
+  describe("a request row says each fact once", () => {
+    const JOINED = "NPL_Fresno_Gas_2025-01.pdf · FRESNO PLANT · General · Fresno Plant · Jan 2025: I dont htink its filled right";
+    const joined = () =>
+      ask({
+        id: "ASK-JOINED",
+        whatIsNeeded: JOINED,
+        source: { ...seedAsks[1].source, documentId: "DOC-NPL", itemLabel: "NPL_Fresno_Gas_2025-01.pdf", facilityName: "Fresno Plant", period: "Jan 2025" },
+        raisedByName: "Thanishque Harshaa",
+        raisedAt: "2025-11-19T21:00:00Z",
+        history: [{ kind: "raised", actorName: "Thanishque Harshaa", actorLogin: "tharshaa", at: "2025-11-19T21:00:00Z" }],
+      });
+    const row = () => requestRows().find((r) => r.querySelector('[data-thread-for="ASK-JOINED"]'))!;
+    // The narrow screen's copy of Replies and Last activity (hidden on a wide one) is not a second place on screen.
+    const seen = (r: HTMLElement) => {
+      const clone = r.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll(".s1-reqtree-inline").forEach((n) => n.remove());
+      return clone;
+    };
+
+    it("puts the person's words on line 1 and the document, facility and period on line 2", async () => {
+      setup([...seedAsks, joined()]);
+      await loaded();
+      const title = row().querySelector<HTMLElement>("[data-thread-for]")!;
+      expect(title.textContent).toBe("I dont htink its filled right");
+      // The whole saved text stays one hover away.
+      expect(title.getAttribute("title")).toBe(JOINED);
+      expect(row().querySelector(".s1-req-meta")!.textContent?.split(" · ").slice(0, 3)).toEqual(["NPL_Fresno_Gas_2025-01.pdf", "Fresno Plant", "Jan 2025"]);
+    });
+
+    it("keeps the title to one line, with the rest on hover", async () => {
+      setup([...seedAsks, joined()]);
+      await loaded();
+      const title = row().querySelector<HTMLElement>("[data-thread-for]")!;
+      expect(title.closest(".s1-reqtree-request")!.firstElementChild).toBe(title);
+      // The one-line rule is the stylesheet's (nowrap with an ellipsis).
+      const css = readFileSync(resolve(__dirname, "../styles/s1-workpaper.css"), "utf8");
+      const rule = /\.s1-reqtree-request > \.s1-reqtree-title \{([^}]*)\}/.exec(css)?.[1] ?? "";
+      expect(rule).toContain("white-space: nowrap");
+      expect(rule).toContain("text-overflow: ellipsis");
+    });
+
+    it("names the document, facility and who raised it once each, and the status column is the chip alone", async () => {
+      setup([...seedAsks, joined()]);
+      await loaded();
+      const text = seen(row()).textContent ?? "";
+      const count = (needle: string) => text.split(needle).length - 1;
+      expect(count("NPL_Fresno_Gas_2025-01.pdf")).toBe(1);
+      expect(count("Fresno Plant")).toBe(1);
+      expect(count("FRESNO PLANT")).toBe(0);
+      expect(count("Raised by")).toBe(1);
+      expect(count("Thanishque Harshaa")).toBe(1);
+      expect(count("General")).toBe(0);
+      expect(count("Jan 2025")).toBe(1);
+      // Who and when sit in Last activity; Status holds the chip alone.
+      const cells = row().querySelectorAll("td");
+      const status = [...cells].find((c) => c.querySelector(".s1-req-state__label"))!;
+      expect(status.textContent).toBe("Not yet sent");
+      expect(row().querySelector(".s1-reqtree-c-last")!.textContent).toContain("Raised by Thanishque Harshaa");
+    });
+
+    it("splits only text that has the lead-in, and shows other text whole", () => {
+      expect(requestWords(JOINED)).toBe("I dont htink its filled right");
+      expect(requestWords("Please send the March bill")).toBe("Please send the March bill");
+      expect(requestWords("Note: please send it")).toBe("Note: please send it");
+      expect(requestWords("a.pdf · Plant · Jan 2025: ")).toBe("a.pdf · Plant · Jan 2025: ");
+      expect(requestWords(": nothing before")).toBe(": nothing before");
+    });
+
+    it("lists the subject without repeating a part", () => {
+      const a = joined();
+      expect(requestSubject(a, "NPL_Fresno_Gas_2025-01.pdf")).toEqual(["NPL_Fresno_Gas_2025-01.pdf", "Fresno Plant", "Jan 2025"]);
+      expect(requestSubject({ ...a, source: { ...a.source, facilityName: "FRESNO PLANT", itemLabel: "Fresno Plant" } }, "Fresno Plant")).toEqual(["Fresno Plant", "Jan 2025"]);
+      expect(requestSubject({ ...a, source: { ...a.source, origin: "requests_tab", facilityName: null, period: null } }, null)).toEqual(["Added from Requests"]);
+    });
+  });
+
   it("counts the request itself in Replies, says Withdrawn, and shows the server's last activity", async () => {
     const withdrawn = ask({ id: "ASK-W", state: "withdrawn", whatIsNeeded: "Old ask", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } });
     setup([...seedAsks, withdrawn]);
     await loaded();
-    const kent = requestRows().find((r) => r.textContent?.includes("kent_gas_sep_2025.pdf · Kent Cannery"))!;
+    const kent = requestRows().find((r) => r.textContent?.includes("kent_gas_sep_2025.pdf"))!;
     // A fresh request: the server's replyCount is 0, Claire's column shows 1.
     expect(kent.querySelector(".s1-reqtree-c-replies")).toHaveTextContent(/^1$/);
     const old = requestRows().find((r) => r.textContent?.includes("Old ask"))!;
@@ -336,7 +416,11 @@ describe("Requests page when the tree can't be read", () => {
     expect(await screen.findByText("Couldn’t load Requests", {}, SOON)).toBeInTheDocument();
     expect(requestRows()).toHaveLength(seedAsks.length);
     expect(document.querySelectorAll("tr.s1-reqtree-group")).toHaveLength(0);
-    for (const ask of seedAsks) expect(document.querySelector(`[data-thread-for="${ask.id}"]`)).toHaveTextContent(ask.whatIsNeeded);
+    for (const ask of seedAsks) {
+      const title = document.querySelector(`[data-thread-for="${ask.id}"]`);
+      expect(title).toHaveTextContent(requestWords(ask.whatIsNeeded));
+      expect(title).toHaveAttribute("title", ask.whatIsNeeded);
+    }
     expect(screen.queryByText("No requests match.")).toBeNull();
   });
 });

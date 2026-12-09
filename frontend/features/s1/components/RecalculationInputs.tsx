@@ -69,7 +69,7 @@ export function RecalculationInputs({
   );
   // A calculation_lines item has no key or message: the questions below are the keyed ones.
   const asks = result.needs_input.map((a) => ({ ...a, key: a.key ?? "", message: a.message ?? (a.kind === "calculation_lines" ? "The per-line calculations could not be built. The totals are not affected." : "") }));
-  const [open, setOpen] = useState(asks.length > 0);
+  const [open, setOpen] = useState(asks.length > 0 || result.awaiting_review.length > 0);
 
   const facilities = Array.from(
     new Set([
@@ -150,17 +150,14 @@ export function RecalculationInputs({
         <span className={`s1-state s1-state--${asks.length ? "open" : "resolved"}`}>
           {asks.length ? `${asks.length} needed` : "Inputs entered"}
         </span>
-        {result.awaiting_review.length ? (
-          <span className="s1-state s1-state--unverifiable">{result.awaiting_review.length} awaiting review</span>
-        ) : null}
         <span className="s1-muted s1-rc__meta">
-          {reference.dataset} · <span data-testid="results-gwp-set">GWP set: {gwpLabel(result)}</span> · ±{result.tolerance_pct}% tolerance
+          {reference.dataset} · ±{result.tolerance_pct}% tolerance
         </span>
       </button>
 
       {open ? (
         <div className="s1-rc__body">
-          {otherAsks.length || result.awaiting_review.length || (result.excluded ?? []).length ? (
+          {otherAsks.length || (result.excluded ?? []).length ? (
             <ul className="s1-rc__asks">
               {otherAsks.map((a) => (
                 <li key={`${a.kind}|${a.key}`}>{a.message}</li>
@@ -170,20 +167,9 @@ export function RecalculationInputs({
                   {leftOutMessage(e)}
                 </li>
               ))}
-              {awaitingByDocument(result.awaiting_review).map((d) => (
-                <li key={d.documentId}>
-                  {onOpenDocument ? (
-                    <button className="s1-linklike" type="button" onClick={() => onOpenDocument(d.documentId)}>
-                      {d.records.join(", ")}
-                    </button>
-                  ) : (
-                    d.records.join(", ")
-                  )}
-                  : {d.fields.map((f) => f.replace(/_/g, " ")).join(", ")} not reviewed yet. Open it from Supporting documents to review it.
-                </li>
-              ))}
             </ul>
           ) : null}
+          <AwaitingReview awaiting={result.awaiting_review} onOpenDocument={onOpenDocument} />
 
           <div className="s1-rc__grid">
             <fieldset className="s1-rc__group">
@@ -221,7 +207,7 @@ export function RecalculationInputs({
               <legend>Method</legend>
               <p className="s1-rc__field">
                 <span>GWP set</span>
-                <span>{gwpLabel(result)}. Change it in Methodology review.</span>
+                <span data-testid="results-gwp-set">{gwpLabel(result)}. Change it in Methodology review.</span>
               </p>
               {fuelAsks.map((a) => (
                 <label key={a.key} className="s1-rc__field">
@@ -450,4 +436,49 @@ export function awaitingByDocument(awaiting: Recalculation["awaiting_review"]): 
     byDocument.set(a.document_id, entry);
   }
   return [...byDocument.values()];
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** "d1.csv (record 3)" is a record of d1.csv; any other name is the document's own. */
+const documentName = (record: string) => record.replace(/ \(record \d+\)$/, "");
+
+/**
+ * The values still to review, as one summary line that folds open to one row per document: its name
+ * (opens it) and how much is open in it. A multi-record file is one row, "14 records".
+ */
+function AwaitingReview({ awaiting, onOpenDocument }: { awaiting: Recalculation["awaiting_review"]; onOpenDocument?: (documentId: string) => void }) {
+  const [shown, setShown] = useState(false);
+  if (!awaiting.length) return null;
+  const documents = awaitingByDocument(awaiting);
+  return (
+    <div className="s1-rc__await">
+      <button className="s1-rc__awaithead" type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)}>
+        <span>
+          {plural(awaiting.length, "value", "values")} awaiting review in {plural(documents.length, "document", "documents")}
+        </span>
+        <span className="s1-rc__meta s1-muted">{shown ? "Hide" : "Show"}</span>
+      </button>
+      {shown ? (
+        <ul className="s1-rc__awaitlist">
+          {documents.map((d) => {
+            const name = documentName(d.records[0]);
+            return (
+              <li key={d.documentId} className="s1-rc__awaitrow">
+                {onOpenDocument ? (
+                  <button className="s1-linklike" type="button" onClick={() => onOpenDocument(d.documentId)}>
+                    {name}
+                  </button>
+                ) : (
+                  <span>{name}</span>
+                )}
+                <span className="s1-muted" title={d.fields.map((f) => f.replace(/_/g, " ")).join(", ")}>
+                  {d.records.length > 1 ? plural(d.records.length, "record", "records") : "1 value"}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
+  );
 }

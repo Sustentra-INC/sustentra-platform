@@ -312,7 +312,6 @@ export function SummaryDocumentReview({
           <div className="s1-xr-src">
             <div className="s1-xr-src-head">
               <div className="s1-xr-src-fn">{fileName}</div>
-              <div className="s1-muted">The uploaded document, each fact outlined where it was read.</div>
             </div>
             <div className="s1-xr-src-body">
               <div className="s1-xr-page s1-xr-realpage">
