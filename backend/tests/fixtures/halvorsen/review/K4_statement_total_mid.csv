@@ -1,0 +1,7 @@
+NorthWind Fleet Card statement,Q1 2025
+Card,Date,Vehicle,Fuel,Gallons,Cost
+0193,2025-01-03,T-101,Diesel,50.10,180.00
+0193,2025-01-05,T-101,Diesel,60.20,200.00
+Card 0193 total,,,,110.30,380.00
+0207,2025-01-04,T-102,Diesel,70.30,230.00
+Card 0207 total,,,,70.30,230.00
