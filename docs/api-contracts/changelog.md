@@ -13,6 +13,10 @@ No route is new, no migration, no AI call, no field change. **Behaviour only: wh
 - **Existing documents:** the flag is stored at read time, but Accept all now also checks a stored `ai_disagrees` against its `ai_alternative` when it runs (same rules), so documents read earlier stop being held without a re-read. The flag and `ai_alternative` still appear on those items until the document is re-read; a held value (`skipped[].reason: "ai_disagrees"`) is now only a real disagreement.
 - Debo: nothing to wire.
 
+## Activity log: empty initials instead of "?" (9 Dec 2026)
+
+No route is new, no migration. `GET /engagements/{id}/activity`: `actor.initials` is `""` (it was `"?"`) when the actor name has no letters. The frontend already falls back to its own initials and shows an empty avatar. See [activity-log.md](activity-log.md).
+
 ## AI agreement check: a second, independent reading labels each value (9 Dec 2026)
 
 PR 3 of 3 of the AI agreement work. No route is new, no migration. **The check is off by default and is not turned on in the staging or production config files (`AI_AGREEMENT_CHECK_ENABLED`, needs `AI_SUGGESTIONS_ENABLED`): with it off every route, payload and number is byte-identical to today (a test proves it).** With it on, Sustentra's AI reads each document once more, independently (up to 10 calls per document; a log is sampled evenly; it stops at 80% of the organization's monthly AI limit), and every value the rules read gets a state on its extraction item: `agree`, `disagree` (carries the AI's value, and raises the existing `ai_disagrees` flag and `ai_alternative`), `ai_silent` or `not_checked`. Full contract: [ai-agreement.md](ai-agreement.md).

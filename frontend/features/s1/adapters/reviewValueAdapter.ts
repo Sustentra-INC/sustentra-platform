@@ -3,6 +3,7 @@ import type { EvidenceItem, ExtractedField } from "../types";
 import type { ReviewValue, ScopePlacement, SourceKind, ValueRecordEntry } from "../types/review";
 import type { Ask } from "../types/requests";
 import { resolveCanonicalTypeDisplayName } from "./evidenceAdapter";
+import { periodAsData } from "../utils/formatPeriod";
 import { anchorOf } from "../utils/sourceAnchor";
 import { decodeReviewCandidateToken } from "./fieldAdapter";
 import { asPrinted, printedUnitsByRecord } from "./printedValue";
@@ -188,7 +189,7 @@ function periodsByDocument(fields: ExtractedField[]): Map<string, string> {
         const first = [...start].sort()[0];
         const last = [...end].sort().at(-1);
         out.set(documentId, first && last ? `${first} to ${last}` : "Several service periods");
-      } else out.set(documentId, `${[...start][0] ?? "?"} to ${[...end][0] ?? "?"}`);
+      } else out.set(documentId, periodAsData([...start][0], [...end][0]));
     } else if (dates.length) {
       const sorted = [...dates].sort();
       out.set(documentId, sorted[0] === sorted.at(-1) ? sorted[0] : `${sorted[0]} to ${sorted.at(-1)}`);

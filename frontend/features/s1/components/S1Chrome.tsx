@@ -510,7 +510,7 @@ function Sidebar({
           onClick={onSignOut ? (e) => setAccountAnchor((cur) => (cur ? null : e.currentTarget)) : undefined}
         >
           <span className="s1-side__account-av" aria-hidden="true">
-            {(user.firstName || user.email)[0]?.toUpperCase() ?? "?"}
+            {(user.firstName || user.email)[0]?.toUpperCase() ?? ""}
           </span>
           <span className="s1-side__account-body">
             <span className="s1-side__account-name">
