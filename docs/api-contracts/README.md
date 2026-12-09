@@ -28,6 +28,7 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [activity-log.md](activity-log.md) | Engagement activity log, Evidence activity, organization audit log |
 | [dashboard.md](dashboard.md) | Which calls feed the dashboard (it has no route of its own) |
 | [workpaper-and-output.md](workpaper-and-output.md) | Excel workpaper, kept copies, workpaper items (findings, examinations) |
+| [ai-agreement.md](ai-agreement.md) | AI agreement check: a second, independent reading labels each value `agree`, `disagree`, `ai_silent` or `not_checked` (off by default) |
 | [assistant.md](assistant.md) | Ask Sustentra: questions answered from the engagement's live data, with citations and draft requests; the read-only Methodology routes |
 | [members-and-invites.md](members-and-invites.md) | Org users, invites (with `engagement_ids`), engagement members, member directory, org settings |
 | [client-portal.md](client-portal.md) | Client contact invites, and the client's portal routes |

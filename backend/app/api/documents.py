@@ -575,6 +575,8 @@ def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_re
         # the model id stays in the stored record; no customer sees it
         **({"facility_suggestion": {k: v for k, v in latest["facility_suggestion"].items() if k != "model"}}
            if isinstance(latest.get("facility_suggestion"), dict) and latest["facility_suggestion"] else {}),
+        # the agreement check's counts (counts and codes only); absent unless the check ran for this read
+        **({"ai_check_summary": latest["ai_check_summary"]} if isinstance(latest.get("ai_check_summary"), dict) else {}),
     }
 
 

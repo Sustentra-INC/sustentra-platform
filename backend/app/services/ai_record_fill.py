@@ -388,6 +388,30 @@ def render_batch(header: str, header_lines: Sequence[DocumentLine], batch: Seque
 # --- the run ----------------------------------------------------------------------------------------------------
 
 @dataclass
+class CheckCoverage:
+    """What an agreement check (``ai_value_check``) managed to read, for the values it must label. ``stop``: why the
+    read ended early (``cap_reached``, ``check_limit``, ``read_stopped``, ``no_text``, ``ai_off``), None when it ran to the
+    end. ``records`` (a document with several records): record -> ``read`` or the code it was not read under; a record
+    that is not in it was never asked (``not_asked``). None for a document with one record: the whole read is the unit."""
+
+    stop: str | None = None
+    calls: int = 0
+    records: dict[int, str] | None = None
+
+
+def even_sample(items: Sequence[Any], count: int) -> list[Any]:
+    """``count`` of ``items`` spread evenly over the whole sequence (first and last included), in order."""
+
+    if count >= len(items):
+        return list(items)
+    if count <= 1:
+        return list(items[:count])
+    last = len(items) - 1
+    picked = sorted({round(i * last / (count - 1)) for i in range(count)})
+    return [items[i] for i in picked]
+
+
+@dataclass
 class RecordFillResult:
     result: dict[str, Any]
     warnings: list[str]
@@ -400,6 +424,7 @@ class RecordFillResult:
     skipped: dict[str, int]
     replayed: int = 0  # calls an earlier pass made, taken from the saved progress
     reading: bool = False  # stopped for time with progress kept: the reader's next pass goes on
+    check: CheckCoverage | None = None  # an agreement check: which records were read
 
 
 Verifier = Callable[[Any, Mapping[str, Any], Sequence[DocumentLine]], Any]
@@ -439,7 +464,8 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         clock: Callable[[], float], independent: bool = False, ai_only: Sequence[str] = (),
         progress: ai_read_progress.ReadScope | None = None,
         digest_of: Callable[[Any], str] | None = None,
-        allow: Callable[[int, str], bool] | None = None) -> RecordFillResult | None:
+        allow: Callable[[int, str], bool] | None = None, check_max_calls: int | None = None
+        ) -> RecordFillResult | None:
     """Fill the records' empty fields; None when no record has anything to ask (no call, no cost).
 
     ``targets``: field name -> ``ai_extraction.AskField``. ``verify(reading, by_name, record_lines)``: the
@@ -455,7 +481,11 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
 
     ``independent`` (accuracy harness only): ask every field of every record the extractor made, and fill an emptied
     copy of the result, so the returned values are the AI's alone. The records and their rows are still the
-    extractor's (the AI cannot make a record)."""
+    extractor's (the AI cannot make a record).
+
+    ``check_max_calls`` (an agreement check, with ``independent``): at most this many calls; when there are more
+    batches than that, an even sample of them across the document is read and the other records are named
+    ``check_limit`` in the result's ``check`` (``CheckCoverage``)."""
 
     items: list[dict[str, Any]] = list(extraction_result.get("items") or [])
     rows = record_rows(lines, items)
@@ -465,12 +495,22 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         if skipped:
             logger.info("ai record fill: nothing to ask, skipped=%s", dict(skipped))
         return None
+    chosen: list[list[RecordAsk]] | None = None
+    sampled_out: set[int] = set()
+    if check_max_calls is not None:
+        every = list(batches(asks, lines, max_chars))
+        chosen = even_sample(every, check_max_calls)
+        kept = {id(b) for b in chosen}
+        sampled_out = {ask.index for b in every if id(b) not in kept for ask in b}
+        asks = [ask for b in chosen for ask in b]
     names = tuple(dict.fromkeys(name for ask in asks for name in ask.fields))
     asked_fields = {name: targets[name] for name in names}
     system = system_prompt(asked_fields, min_quote)
     output_type = record_reading_output(names)
     header_lines = [lines[p] for p in rows.header[:MAX_HEADER_LINES]]
-    planned = sum(1 for _ in batches(asks, lines, max_chars))
+    planned = len(chosen) if chosen is not None else sum(1 for _ in batches(asks, lines, max_chars))
+    answered: Counter[int] = Counter()  # an agreement check: the windows of each record that got an answer
+    stop: str | None = None
     found: dict[tuple[int, str], list[Any]] = defaultdict(list)
     dropped: Counter[str] = Counter()
     warnings: list[str] = []
@@ -494,7 +534,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         last = asks[-1].index
         return f"record {first}" if first == last else f"records {first}–{last}"
 
-    for number, batch in enumerate(batches(asks, lines, max_chars), start=1):
+    for number, batch in enumerate(chosen if chosen is not None else batches(asks, lines, max_chars), start=1):
         if log is not None and number <= log.done_at_open:
             _replay(log.parts[number - 1], targets, found, dropped)
             replayed += 1
@@ -504,6 +544,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
             warnings.append(dp.read_in_part(not_read, dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)))
             break
         if not deadline.allows(worst_case_s):
+            stop = "read_stopped"
             not_read = left(batch)
             if log is not None:  # out of time, not out of records: the next pass goes on from here
                 reading = True
@@ -512,6 +553,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
                 warnings.append(dp.read_in_part(not_read, dp.TIME_REASON))
             break
         if (calls and spend.reached()) or (not calls and capped):
+            stop = "cap_reached"
             not_read = left(batch)
             if not calls and not replayed:
                 warnings.append(dp.read_in_part(NO_VALUES, dp.LIMIT_REASON))  # C-1: partly read (the ruling names the limit)
@@ -533,6 +575,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         except Exception as exc:  # network, auth, rate limit: no reply, nothing to record
             logger.warning("ai record fill: call failed (%s)", type(exc).__name__)
             warnings.append(f"{UNAVAILABLE}: Sustentra's AI could not be reached after {replayed + calls} of {planned} calls.")
+            stop = "read_stopped"
             not_read = left(batch)
             warnings.append(dp.read_in_part(not_read, dp.FAILED_REASON))
             if log is not None:
@@ -546,6 +589,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
                     planned, reply.outcome, len(batch), reply.cost_microusd, int((clock() - began) * 1000))
         if reply.outcome != "ok" or reply.output is None:
             warnings.append(f"{UNAVAILABLE}: Sustentra's AI gave no usable answer ({reply.outcome}) for call {number}.")
+            stop = "read_stopped"
             not_read = left(batch)
             warnings.append(dp.read_in_part(not_read, dp.FAILED_REASON))
             if log is not None:
@@ -583,6 +627,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         for index, verdict in call_found:
             found[(index, verdict.field.name)].append(verdict)
         dropped.update(call_dropped)
+        answered.update(ask.index for ask in batch)
 
     result, suggested, conflicts = fill(blank_values(extraction_result) if independent else extraction_result, found,
                                         new_fields)
@@ -597,8 +642,16 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         warnings.append("ai_extraction: records not asked by Sustentra's AI: "
                         + ", ".join(f"{n} {plain.get(code, code)}" for code, n in sorted(skipped.items())) + ".")
     cost = (log.cost_at_open if log is not None else 0) + spend.cost
+    coverage: CheckCoverage | None = None
+    if check_max_calls is not None:
+        windows = {ask.index: ask.windows for ask in asks}
+        by_record = {index: "read" if answered[index] >= count else
+                     "check_limit" if index in sampled_out else (stop or "read_stopped")
+                     for index, count in windows.items()}
+        by_record.update({index: "check_limit" for index in sampled_out if index not in by_record})
+        coverage = CheckCoverage(stop=stop or ("check_limit" if sampled_out else None), calls=calls, records=by_record)
     return RecordFillResult(result, warnings, suggested, dict(dropped), cost, calls, planned, not_read,
-                            dict(skipped), replayed, reading)
+                            dict(skipped), replayed, reading, coverage)
 
 
 def _printed_elsewhere(quote: str, own: Sequence[DocumentLine], lines: Sequence[DocumentLine]) -> bool:
