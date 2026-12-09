@@ -101,7 +101,9 @@ HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be th
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
 FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
-_LEADING_FLAT_LINES = 3  # flat charge lines (label and amount only) a charges table may list before its first usage line
+_IDENTIFYING_COLUMNS = frozenset({"date", "start", "end", "range", "label_period", "id", "meter"})
+_CHARGE_HEADER = re.compile(r"\b(?:rate|amount|price|charges?)\b")
+_LEADING_FLAT_LINES = 3 # flat charge lines (label and amount only) a charges table may list before its first usage line
 MAX_SHEETS_READ = 50 # sheets of one workbook read as parts of their own (the parser's cell caps already span all)
 
 # Confidence by how a value was located (then capped by the parser's own confidence).
@@ -3524,6 +3526,20 @@ class StationaryCombustionExtractor:
             records.append(record)
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
+        if (len(records) >= 2 and not _IDENTIFYING_COLUMNS & columns.keys()
+                and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)):
+            # A charges table (description, quantity, unit, rate, amount) with no date, period or id column prices one
+            # usage on several lines (delivery, supply, tax): the same quantity again is the same usage, not another
+            seen_quantities: set[tuple[float, str]] = set()
+            kept = []
+            for record in records:
+                parsed_quantity = parse_number(record.quantity.raw)
+                key = (parsed_quantity[0] if parsed_quantity else math.nan, _norm(record.unit_raw or ""))
+                if parsed_quantity is not None and key in seen_quantities:
+                    continue
+                seen_quantities.add(key)
+                kept.append(record)
+            records = kept
         if len(records) >= 3:
             # An unlabelled total: the last line has no date and no identifier, every line above it has one, and its
             # quantity is the sum of them. It restates them, so it is not a record. (A table whose lines carry no
