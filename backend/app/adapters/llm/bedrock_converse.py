@@ -310,10 +310,12 @@ class BedrockConverseClient(LlmClient):
         self.modes["json_text_repair"] += 1
         try:
             second = self._call(system=[{"text": instruction}], messages=repair, inferenceConfig={"maxTokens": max_tokens})
-        except LlmProviderError:
-            # The first call was billed: report it (invalid, with its usage) so the cost is counted. A failure that
-            # persists (expired login...) stops the run on the next call.
-            logger.warning("ai converse: the repair call failed after a billed first call")
+        except LlmProviderError as exc:
+            if not _refused_before_work(exc):
+                raise  # a timeout, a 5xx, a retried throttle may have been billed: the guard counts the worst case
+            # The repair was refused before any work, so only the first call was billed: report it (invalid, with its
+            # usage) so its cost is counted. A failure that persists (expired login...) stops the run on the next call.
+            logger.warning("ai converse: the repair call was refused after a billed first call")
             return self._reply("invalid", None, first, extra=None)
         outcome = _stop_outcome(second.get("stopReason"))
         output = None
@@ -343,6 +345,22 @@ class BedrockConverseClient(LlmClient):
 
 
 _REFUSED = frozenset({"content_filtered", "guardrail_intervened"})
+
+
+NEVER_BILLED_STATUSES = frozenset({400, 401, 403, 404, 413, 422})
+
+
+def _refused_before_work(exc: LlmProviderError) -> bool:
+    """The service refused the request before doing any work (so nothing was billed): the statuses the guard counts at
+    0, and a 429 on a first attempt (botocore's RetryAttempts is 0). Anything else, or not known, is not."""
+
+    if exc.status_code in NEVER_BILLED_STATUSES:
+        return True
+    if exc.status_code == 429:
+        cause = exc.__cause__
+        meta = cause.response.get("ResponseMetadata", {}) if isinstance(cause, ClientError) else {}
+        return meta.get("RetryAttempts") == 0
+    return False
 
 
 def _stop_outcome(stop: Any) -> Outcome | None:

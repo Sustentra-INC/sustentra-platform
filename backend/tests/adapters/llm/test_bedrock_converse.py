@@ -495,3 +495,63 @@ def test_converse_summaries_show_no_effort() -> None:
 
     src = open(t1.__file__, encoding="utf-8").read()
     assert _re.search(r'if settings.ai_provider != "bedrock_converse":.*meta\["effort"\]', src, _re.S)
+
+
+class _FlakyRepair:
+    """First call answers (billed, not valid JSON); the repair raises ``error``."""
+
+    def __init__(self, error: Exception) -> None:
+        self.real = Spy()
+        self.real.stub.activate()
+        self.real.stub.add_client_error("converse", "ValidationException", "This model doesn't support tool use.", 400)
+        self.real.stub.add_response("converse", _text_reply("not json", usage=_usage(40_000, 6_000)))
+        self.error = error
+
+    def converse(self, **kwargs: Any) -> dict[str, Any]:
+        if len(self.real.requests) >= 2:
+            raise self.error
+        return self.real.converse(**kwargs)
+
+
+def _counted(error: Exception) -> tuple[int, int]:
+    settings, worst = t1.ai_settings(5.0, provider="bedrock", model=DEEPSEEK, region="us-east-1")
+    del settings
+    guard = t1.BudgetGuard(BedrockConverseClient(_FlakyRepair(error), model=DEEPSEEK), 5.0, worst)  # type: ignore[arg-type]
+    try:
+        _ask(guard)  # type: ignore[arg-type]
+    except Exception:
+        pass
+    return guard.spent_micro, round(worst * 1_000_000)
+
+
+def _client_error(code: str, status: int, retries: int | None = None) -> Any:
+    from botocore.exceptions import ClientError
+
+    meta: dict[str, Any] = {"HTTPStatusCode": status}
+    if retries is not None:
+        meta["RetryAttempts"] = retries
+    return ClientError({"Error": {"Code": code, "Message": "x"}, "ResponseMetadata": meta}, "Converse")
+
+
+def test_a_repair_that_may_have_been_billed_is_counted_at_the_worst_case() -> None:
+    from botocore.exceptions import ReadTimeoutError
+
+    for error in (ReadTimeoutError(endpoint_url="https://bedrock-runtime.us-east-1.amazonaws.com"),
+                  _client_error("ServiceUnavailableException", 503),
+                  _client_error("ThrottlingException", 429),  # retry count unknown
+                  _client_error("ThrottlingException", 429, retries=2)):
+        spent, worst = _counted(error)
+        assert spent == worst, error
+
+
+def test_a_repair_refused_before_any_work_counts_only_the_first_call() -> None:
+    for error in (_client_error("ValidationException", 400), _client_error("AccessDeniedException", 403),
+                  _client_error("ThrottlingException", 429, retries=0)):
+        spent, worst = _counted(error)
+        assert spent == 35_900 < worst, error
+
+
+def test_get_llm_refuses_converse_in_staging_and_prod_even_for_copied_settings() -> None:
+    copied = Settings(environment="prod").model_copy(update={"ai_provider": "bedrock_converse", "ai_model": GROK})
+    with pytest.raises(LlmNotConfigured, match="accuracy test only"):
+        get_llm(copied)
