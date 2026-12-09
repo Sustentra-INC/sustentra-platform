@@ -1384,6 +1384,8 @@ class StationaryCombustionExtractor:
         unit_hint = self._document_unit(rows)
         records, more_notes = self._part_records(rows, unit_hint)
         notes.extend(more_notes)
+        if records and (other := self._other_service_note(rows)) is not None:
+            notes.append(other)
 
         units = {self._find_unit(r.unit_raw or (unit_hint.raw if unit_hint else "")) for r in records}
         if records and units <= ELECTRIC_UNITS and any("electric" in _norm(r.text) for r in rows):
@@ -1431,6 +1433,24 @@ class StationaryCombustionExtractor:
             records = self._inline_total_records(rows, energy)
         return self._bill_total_of_meters(records, rows), []
 
+    OTHER_SERVICE = "electricity"  # what the other service of a combined bill is, from this reader's side
+
+    def _other_service_note(self, rows: Sequence[Row]) -> str | None:
+        """A combined gas and electric bill is read as the one type the file was classified as; the other service is
+        another document type and is not read from it. Said, so that it is not missed in silence."""
+
+        if not self.SUMS_METERS or not self._has_other_service(rows):
+            return None
+        return (f"This file also holds another service ({self.OTHER_SERVICE}: a second usage table in another unit). "
+                "Only this file's own type is read here: add the other service as a document of its own, for example "
+                "its page on its own, so that it is counted too.")
+
+    def _has_other_service(self, rows: Sequence[Row]) -> bool:
+        from backend.app.services.electricity_extractor import ElectricityExtractor  # it imports this module
+
+        electric = ElectricityExtractor()
+        return any(electric._record_unit(r, None) in ELECTRIC_UNITS for r in electric._quantity_records(rows))
+
     # --- one bill of several meters: the bill's own total, not a record per meter ------------------------------
     _METER_TOTAL_RE = re.compile(
         r"\btotal\b(?:[^\d\n]{0,40}?)(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", re.IGNORECASE)
@@ -1454,11 +1474,36 @@ class StationaryCombustionExtractor:
             by_table.setdefault((record.quantity.context or "").split(" | ", 1)[0], []).append(record)
         out: list[UsageRecord] = []
         for table in by_table.values():
+            table = self._without_read_total(table, out)
             meters = {_norm(r.hint) for r in table if r.hint and r.hint_kind == "meter" and r.hint.strip()}
             total = self._printed_meter_total(table, rows) if len(table) >= 2 and len(meters) == len(table) else None
             out.extend([total] if total is not None else table)
         order = {id(r): i for i, r in enumerate(records)}
         return sorted(out, key=lambda r: order.get(id(r), len(records)))
+
+    def _without_read_total(self, table: list[UsageRecord], out: list[UsageRecord]) -> list[UsageRecord]:
+        """The table reader may have read the bill's total line itself as a last record ("Billing demand 1,058 kW |
+        Total 509,560 kWh"): a line labelled total whose figure is the sum of the meters above it. It is then the one
+        reading and the meters are dropped; the table is returned unchanged when it is not so."""
+
+        if len(table) < 3:
+            return table
+        *lines, last = table
+        cell = last.quantity.cells[0] if last.quantity.cells else None
+        if cell is None or re.match(r"\s*total\b", cell.text, re.IGNORECASE) is None:
+            return table
+        numbers = [parse_number(r.quantity.raw) for r in lines]
+        total = parse_number(last.quantity.raw)
+        units = {self._find_unit(r.unit_raw) for r in lines if r.unit_raw}
+        if (not all(numbers) or total is None or len(units) != 1 or None in units
+                or not all(r.hint and r.hint_kind == "meter" for r in lines)):
+            return table
+        wanted = math.fsum(n[0] for n in numbers if n)
+        if abs(total[0] - wanted) > SUMMARY_TOLERANCE * wanted:
+            return table
+        out.append(replace(last, unit_raw=lines[0].unit_raw, unit_located=lines[0].unit_located, hint=None,
+                           hint_kind=None, start=lines[0].start, end=lines[0].end, fuel=lines[0].fuel))
+        return []
 
     def _printed_meter_total(self, table: list[UsageRecord], rows: Sequence[Row]) -> UsageRecord | None:
         units = {self._find_unit(r.unit_raw) if r.unit_raw else None for r in table}
@@ -3044,14 +3089,22 @@ class StationaryCombustionExtractor:
         # two-column summary above the detail must not replace it.
         two = self.TWO_COLUMN_USAGE and not any(
             len(r.cells) >= 3 and self._usage_header(r) is not None for r in rows)
+        first: list[UsageRecord] = []
         for row in rows:
             header = self._usage_header(row, two_columns=two, csv_two_columns=csv_two_columns)
             if header is None or (csv_two_columns and "label_period" in header):
                 continue  # a CSV table of months or quarters stays with the period-row read (and its history rule)
             records = self._table_records(rows, row, header)
-            if records:
+            if records and self._table_fits(records):
                 return records
-        return []
+            first = first or records
+        return first  # no table is this reader's own kind: the first one read, as before
+
+    def _table_fits(self, records: Sequence[UsageRecord]) -> bool:
+        """Whether a usage table is this reader's kind of service. A bill that holds a gas table and an electric one
+        (a combined bill) is read for its own kind: the first table is not always the one."""
+
+        return any(not (u := self._find_unit(r.unit_raw or "")) or u not in ELECTRIC_UNITS for r in records)
 
     def _usage_header(self, row: Row, two_columns: bool = False,
                       csv_two_columns: bool = False) -> dict[str, int] | None:
@@ -3534,10 +3587,10 @@ class StationaryCombustionExtractor:
             kept = []
             for record in records:
                 parsed_quantity = parse_number(record.quantity.raw)
-                key = (parsed_quantity[0] if parsed_quantity else math.nan, _norm(record.unit_raw or ""))
-                if parsed_quantity is not None and key in seen_quantities:
+                repeat_key = (parsed_quantity[0] if parsed_quantity else math.nan, _norm(record.unit_raw or ""))
+                if parsed_quantity is not None and repeat_key in seen_quantities:
                     continue
-                seen_quantities.add(key)
+                seen_quantities.add(repeat_key)
                 kept.append(record)
             records = kept
         if len(records) >= 3:

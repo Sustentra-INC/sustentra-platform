@@ -245,6 +245,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 "message": "No electricity quantity in kWh or MWh was found, so this is not purchased-"
                 "electricity evidence (for example a gas, fuel or water bill).",
             })
+        if (other := self._other_service_note(rows)) is not None:
+            notes.append(other)
         outcome = self._statement_bundle(rows, parser_output, targets, evidence_id, document_id, unit_hint,
                                          doc_energy, notes)
         if outcome is None:
@@ -252,6 +254,16 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                                                   doc_energy, unit_hint)
             outcome.notes.extend(notes)
         return outcome
+
+    OTHER_SERVICE = "natural gas or fuel"
+
+    def _table_fits(self, records: Sequence[UsageRecord]) -> bool:
+        return any(self._record_unit(r, None) in ELECTRIC_UNITS for r in records)
+
+    def _has_other_service(self, rows: Sequence[Row]) -> bool:
+        gas = StationaryCombustionExtractor()
+        return (gas._document_fuel(rows) is not None
+                and any(gas._find_unit(r.unit_raw or "") not in ELECTRIC_UNITS for r in gas._quantity_records(rows)))
 
     # --- the readings of one statement (hooks the thermal extractor overrides) ---------------------------
     def _part_records(self, rows: Sequence[Row], unit_hint: Located | None) -> tuple[list[UsageRecord], list[str]]:
