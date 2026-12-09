@@ -617,12 +617,16 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
 
     @staticmethod
     def _line_role(label: str) -> str | None:
-        if _ROLE_RECOVERED_RE.search(label):
-            return "recovered"
+        """Net lines restate the others. A charging verb wins over "reclaimed" ("Charged into system: R-22 reclaimed
+        refrigerant" is added: reclaimed says where the gas came from); only recovered / removed / evacuated (or
+        reclaimed with no charging verb) is a recovered line."""
+
         if _ROLE_NET_RE.search(label):
             return "net"
         if _ROLE_ADDED_RE.search(label):
             return "added"
+        if _ROLE_RECOVERED_RE.search(label):
+            return "recovered"
         return None
 
     @staticmethod
@@ -656,6 +660,15 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
             base = added or (net if recovered is not None else None) or recovered
             if base is None:
                 continue
+            if added is None and net is not None and recovered is not None:
+                # No added line: the invoice line holding what recovered + net imply is the added amount
+                implied = self._implied_added(net, recovered)
+                bill = next((r for r in flat if r.role is None and r.priced and r.added is not None
+                             and self._same_gas(r, net) and implied is not None
+                             and r.added[1].unit == implied[1] and abs(r.added[1].value - implied[0]) < 1e-6), None)
+                if bill is not None:
+                    net.added = bill.added
+                    dropped.add(id(bill))
             if base is not recovered and recovered is not None:
                 base.recovered = recovered.recovered
                 if "recovered" in recovered.flags:
@@ -671,12 +684,24 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         events = [r for r in merged if r.role is not None and r.added is not None]
         result: list[ServiceRecord] = []
         for r in merged:
-            if (r.role is None and r.priced and r.added is not None and r.date is None
-                    and any(self._same_gas(r, e) and e.added is not None and e.added[1].unit == r.added[1].unit
-                            and abs(e.added[1].value - r.added[1].value) < 1e-9 for e in events)):
-                continue
+            if r.role is None and r.priced and r.added is not None and r.date is None and id(r) not in dropped:
+                same = [e for e in events if self._same_gas(r, e) and e.added is not None
+                        and e.added[1].unit == r.added[1].unit]
+                total = sum(e.added[1].value for e in same if e.added is not None)
+                # one event's amount, or the sum of several units' amounts (one invoice line for the visit)
+                if same and (any(e.added is not None and abs(e.added[1].value - r.added[1].value) < 1e-6
+                                 for e in same) or (len(same) > 1 and abs(total - r.added[1].value) < 1e-6)):
+                    continue
             result.append(r)
         return result
+
+    @staticmethod
+    def _implied_added(net: ServiceRecord, recovered: ServiceRecord) -> tuple[float, str] | None:
+        """What recovered + net imply was added, when both are printed in one unit."""
+
+        if net.added is None or recovered.recovered is None or recovered.recovered[1].unit != net.added[1].unit:
+            return None
+        return net.added[1].value + recovered.recovered[1].value, net.added[1].unit
 
     def _fill_from_document(self, records: list[ServiceRecord], rows: Sequence[Row]) -> None:
         """A work order's materials table: date, equipment and service type are on the

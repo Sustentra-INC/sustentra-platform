@@ -419,7 +419,7 @@ _TOTAL_ROW_WORDS = ("total", "totals", "subtotal", "grand total", "annual", "yea
 # whichever column the statement puts it (often not the first), so any cell of a row that is just this label marks
 # the row as a total, never a transaction.
 _TOTAL_LABEL_CELL_RE = re.compile(
-    r"(?:(?:statement|grand|sub|account|invoice|fleet|period|quarter(?:ly)?|monthly|annual|overall|card)\s+)?"
+    r"(?:(?:statement|grand|sub-?|account|invoice|fleet|period|quarter(?:ly)?|monthly|annual|overall|card)\s*)?"
     r"totals?(?:\s+(?:gallons?|litres?|liters?|usage|quantity|volume|fuel))?\s*:?"
     r"|summary(?:\s+by\s+\w+)?\s*:?")
 # In a run log, a carried-forward line (no date) repeats figures already counted: it is skipped and the table
@@ -3089,6 +3089,23 @@ class StationaryCombustionExtractor:
                 result.append(alternatives[target].get(record.quantity.row.index, record))
         return result
 
+    @staticmethod
+    def _total_label_at(row: Row, date_cells: Sequence[Cell] = ()) -> int | None:
+        """The column of a total label ("Total", "Statement total", "Summary") when the row is a total line, else
+        None. A row with a date is a transaction (a merchant called Total, a vehicle called TOTAL). Without one it
+        is a total when the label is in the first column or sits where the date should be, or when every other
+        cell holds only a number or nothing."""
+
+        if any(parse_date(c.text) for c in row.cells):
+            return None
+        at = next((i for i, c in enumerate(row.cells) if _TOTAL_LABEL_CELL_RE.fullmatch(_norm(c.text).strip())), None)
+        if at is None:
+            return None
+        if at == 0 or any(row.cells[at] is d for d in date_cells) or all(not c.text.strip() or parse_number(c.text) is not None
+                          for i, c in enumerate(row.cells) if i != at):
+            return at
+        return None
+
     def _table_records_core(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         header_cells = header_row.cells
         header_text = header_cells[columns["quantity"]].text
@@ -3132,10 +3149,15 @@ class StationaryCombustionExtractor:
                 continue
             assigned = self._assign_columns(row, header_cells)
             first = _norm(row.cells[0].text)
-            if any(_TOTAL_LABEL_CELL_RE.fullmatch(_norm(c.text).strip()) for c in row.cells):
+            date_cells = [assigned[columns[k]] for k in ("date", "start", "end", "range", "label_period")
+                          if k in columns and columns[k] in assigned]
+            total_at = self._total_label_at(row, date_cells)
+            if total_at == 0:
                 widened = False
-                after_total = True  # a statement total or summary line, whichever column its label is in
+                after_total = True  # a statement total or summary line labelled in the first column
                 continue
+            if total_at is not None:
+                continue  # a total labelled in a later column: this row only is skipped, the table goes on
             if any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS):
                 if first.split(" ")[0] in ("total", "totals", "subtotal"):
                     widened = False  # a flagged block ends at its Total
@@ -3259,6 +3281,9 @@ class StationaryCombustionExtractor:
             parsed = [parse_number(r.quantity.raw) for r in records]
             if (last.start is None and last.end is None and not last.hint and all(parsed)
                     and all(r.start is not None or r.hint for r in records[:-1])
+                    and last.quantity.row is not None
+                    and all(not c.text.strip() or parse_number(c.text) is not None
+                            for c in last.quantity.row.cells)  # a line naming a merchant or vehicle is a fill
                     and (summed := math.fsum(p[0] for p in parsed[:-1] if p)) > 0
                     and parsed[-1] is not None and abs(parsed[-1][0] - summed) <= SUMMARY_TOLERANCE * summed):
                 records = records[:-1]
