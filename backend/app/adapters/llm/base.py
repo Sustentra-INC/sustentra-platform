@@ -54,6 +54,13 @@ class LlmRequestRejected(LlmProviderError):
     """The provider refused the request itself (HTTP 400, 401, 403, 404 or 422): retrying cannot help."""
 
 
+class LlmUnsupportedContent(LlmRequestRejected):
+    """The request carries a kind of content (an image, a PDF page...) that this provider or model cannot take.
+
+    Never silent: the caller sees a failed call, so the AI-T1 run records the document as "Read in part".
+    """
+
+
 class LlmUnavailable(LlmProviderError):
     """The provider could not serve the request now (network, timeout, rate limit, server error)."""
 
