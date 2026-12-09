@@ -138,7 +138,7 @@ def test_an_unconvertible_quantity_pair_that_differs_is_another_quantity() -> No
 ])
 def test_dates_names_and_ids(rule: str, ai: str, state: str, reason: str | None) -> None:
     value_type = "date" if rule[:2] == "20" and rule[4] == "-" and len(rule) == 10 else "string"
-    label = avc.compare({"field_name": "x", "normalized_value": rule, "raw_value": rule, "unit": None},
+    label = avc.compare({"field_name": "supplier_name", "normalized_value": rule, "raw_value": rule, "unit": None},
                         [{"normalized_value": ai, "raw_value": ai, "unit": None}], value_type)
     assert label["state"] == state and label.get("reason") == reason
 
