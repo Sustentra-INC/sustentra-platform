@@ -1,9 +1,11 @@
 "use client";
 
+import { DocumentContentView, type DocumentContent } from "./DocumentContentView";
 import { IconActivity, IconArrowRight, IconChecklist, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
 import {
   deleteReply,
   getPlacementSuggestions,
+  getReplyFileContent,
   getReplyFilePreview,
   getThread,
   newIdempotencyKey,
@@ -159,6 +161,8 @@ export interface RequestThreadApi {
   loadNow?: (askId: string) => ThreadResponse;
   /** The file inline (PDF, PNG, JPEG); 415 preview_not_available otherwise. */
   preview: (askId: string, replyId: string, fileId: string) => Promise<Blob>;
+  /** A CSV, Excel, Word, text or email file's content (B-5); 415 for a PDF or an image. */
+  content?: (askId: string, replyId: string, fileId: string) => Promise<DocumentContent>;
   suggestions: (askId: string, replyId: string, fileId: string) => Promise<PlacementSuggestions>;
   save: (askId: string, replyId: string, fileId: string, folderKey: string, newFolderLabel: string | null) => Promise<FiledAnswer>;
   replace: (askId: string, replyId: string, fileId: string, documentId: string) => Promise<FiledAnswer>;
@@ -174,6 +178,7 @@ export function apiRequestThreads(engagementId: string): RequestThreadApi {
     deleteReply: (askId, replyId) => deleteReply(engagementId, askId, replyId),
     fileUrl: (askId, replyId, fileId) => replyFileDownloadPath(engagementId, askId, replyId, fileId),
     preview: (askId, replyId, fileId) => getReplyFilePreview(engagementId, askId, replyId, fileId),
+    content: (askId, replyId, fileId) => getReplyFileContent(engagementId, askId, replyId, fileId),
     suggestions: (askId, replyId, fileId) => getPlacementSuggestions(engagementId, askId, replyId, fileId),
     save: (askId, replyId, fileId, folderKey, label) => saveReplyFile(engagementId, askId, replyId, fileId, folderKey, label),
     replace: (askId, replyId, fileId, documentId) => replaceWithReplyFile(engagementId, askId, replyId, fileId, documentId),
@@ -329,6 +334,7 @@ export function EvidenceRequests({
           threadApi
             ? {
                 preview: (askId, replyId, fileId) => threadRef.current!.preview(askId, replyId, fileId),
+                content: threadApi.content ? (askId, replyId, fileId) => threadRef.current!.content!(askId, replyId, fileId) : undefined,
                 suggestions: (askId, replyId, fileId) => threadRef.current!.suggestions(askId, replyId, fileId),
                 // Save or replace; then the first read if the server didn't queue it; then the thread (the server's
                 // system line) and the tree are read again.
@@ -426,6 +432,7 @@ function RequestsView({
   /** A reply file's preview, placement suggestions, and Save to / Replace (requests.md); null without a thread API. */
   fileApi: {
     preview: (askId: string, replyId: string, fileId: string) => Promise<Blob>;
+    content?: (askId: string, replyId: string, fileId: string) => Promise<DocumentContent>;
     suggestions: (askId: string, replyId: string, fileId: string) => Promise<PlacementSuggestions>;
     file: (
       askId: string,
@@ -1507,6 +1514,7 @@ function RequestsView({
           placeable={!previewFile.opening}
           canFile={Boolean(fileApi && previewFile.file.replyId) && !previewFile.thread?.fileActions?.[previewFile.file.id]}
           load={fileApi && previewFile.file.replyId ? () => fileApi.preview(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
+          loadContent={fileApi?.content && previewFile.file.replyId ? () => fileApi.content!(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
           busy={filePending === previewFile.file.id}
           onClose={() => {
             const id = previewFile.file.id;
@@ -2965,6 +2973,9 @@ function ReplaceChoices({
 
 /** Preview of a reply file in a side panel (Claire's artboard 3): the open request stays on the left. The file comes
  *  from the server's preview route; its page count is the server's (`pageCount`). */
+/** The files the content route reads (B-5): they have no page to show. */
+const CONTENT_EXTENSIONS = new Set(["csv", "xlsx", "xls", "docx", "txt", "eml"]);
+
 function PreviewPanel({
   file,
   from,
@@ -2972,6 +2983,7 @@ function PreviewPanel({
   placeable,
   canFile,
   load,
+  loadContent,
   busy,
   onClose,
   onSave,
@@ -2986,17 +2998,23 @@ function PreviewPanel({
   canFile: boolean;
   /** The preview route; null when the server has no preview of this file. */
   load: (() => Promise<Blob>) | null;
+  /** A CSV, Excel, Word, text or email file's content (B-5); null when the server has none. */
+  loadContent: (() => Promise<DocumentContent>) | null;
   busy: boolean;
   onClose: () => void;
   onSave: (anchor: HTMLElement) => void;
   onReplace: (anchor: HTMLElement) => void;
 }) {
   const ext = fileExt(file.name);
-  const [view, setView] = useState<{ url: string | null; pdf: boolean; problem: "unsupported" | "failed" | null }>({ url: null, pdf: false, problem: load ? null : "unsupported" });
+  // These files are read as content, not shown as a page; any other file that has no preview falls back to it too.
+  const asContent = Boolean(loadContent) && CONTENT_EXTENSIONS.has(ext);
+  const [content, setContent] = useState(asContent);
+  const [view, setView] = useState<{ url: string | null; pdf: boolean; problem: "unsupported" | "failed" | null }>({ url: null, pdf: false, problem: load || asContent ? null : "unsupported" });
   const loadRef = useRef(load);
+  const contentRef = useRef(loadContent);
   useEffect(() => {
     const read = loadRef.current;
-    if (!read) return;
+    if (!read || asContent) return;
     let live = true;
     let made: string | null = null;
     read()
@@ -3009,13 +3027,17 @@ function PreviewPanel({
       .catch((error: unknown) => {
         if (!live) return;
         const unsupported = (error as { status?: number } | null)?.status === 415 || isTreeCode(error, "preview_not_available");
+        if (unsupported && contentRef.current) {
+          setContent(true);
+          return;
+        }
         setView({ url: null, pdf: false, problem: unsupported ? "unsupported" : "failed" });
       });
     return () => {
       live = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [ext]);
+  }, [ext, asContent]);
   const pages = file.pageCount ?? null;
   const pagesText = pages ? ` · ${pages} ${pages === 1 ? "page" : "pages"}` : "";
   return (
@@ -3050,7 +3072,15 @@ function PreviewPanel({
           </button>
         </div>
         <div className="s1-reqpreview__body">
-          {view.problem === "unsupported" ? (
+          {content && loadContent ? (
+            <DocumentContentView
+              documentId={file.id}
+              load={loadContent}
+              marks={[]}
+              selectedId={null}
+              failure={<p className="s1-muted" role="alert">The preview couldn&rsquo;t be loaded. Download the file to open it.</p>}
+            />
+          ) : view.problem === "unsupported" ? (
             <p className="s1-muted">Preview isn&rsquo;t available for this file type. Download it to open it.</p>
           ) : view.problem === "failed" ? (
             <p className="s1-muted" role="alert">The preview couldn&rsquo;t be loaded. Download the file to open it.</p>

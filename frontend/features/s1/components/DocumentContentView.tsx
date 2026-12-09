@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, apiPath } from "../../../lib/api";
 import type { PageMark } from "../types/review";
@@ -81,8 +81,14 @@ export function DocumentContentView({
   marks,
   selectedId,
   onPickAmong,
+  load,
+  failure,
 }: {
   documentId: string;
+  /** Another route's content in the same shape (a reply file's), in place of the document's own. */
+  load?: () => Promise<DocumentContent>;
+  /** What to show when the content can't be read, in place of the download link of the document. */
+  failure?: ReactNode;
   marks: PageMark[];
   selectedId: string | null;
   onPickAmong?: (ids: string[]) => void;
@@ -100,7 +106,7 @@ export function DocumentContentView({
 
   useEffect(() => {
     let live = true;
-    api<DocumentContent>(`/documents/${encodeURIComponent(documentId)}/content`)
+    (load ? load() : api<DocumentContent>(`/documents/${encodeURIComponent(documentId)}/content`))
       .then((body) => {
         if (live) setContent(body);
       })
@@ -110,6 +116,8 @@ export function DocumentContentView({
     return () => {
       live = false;
     };
+    // `load` is the caller's: a new one is a new route, which comes with a new document id.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId]);
 
   const spots = useMemo(
@@ -131,6 +139,7 @@ export function DocumentContentView({
     selectedRef.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior() });
   }, [selectedSpot, content, sheet]);
 
+  if (failed && failure) return <>{failure}</>;
   if (failed) {
     return (
       <div className="s1-xr-fallback">

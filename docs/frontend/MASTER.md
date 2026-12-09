@@ -156,7 +156,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
 | 5.1 | Highlighter / "+ Add a value" | BOTH (B-1) | done on `fe-backup/b-live-wiring` | as 1.1 |
-| 5.2 | Reply file preview for CSV, Excel, Word and email. If B-5 is late: the browser CSV table from `/download`. | BOTH (B-5) | blocked: B-5 not live | `api/requestThreads.ts:104-110` (server preview: PDF, PNG, JPEG) |
+| 5.2 | Reply file preview for CSV, Excel, Word and email. If B-5 is late: the browser CSV table from `/download`. | BOTH (B-5) | done (branch `fe-backup/b-live-wiring`, B-5): the preview panel reads `GET …/replies/{reply_id}/files/{file_id}/content` for csv, xlsx, xls, docx, txt and eml files, and when the preview answers 415, and draws it with the document content view (`DocumentContentView` `load`). `sheet` and `cell` are supported by `getReplyFileContent` and not asked for by any screen. | `api/requestThreads.ts:104-110` (server preview: PDF, PNG, JPEG) |
 | 5.3 | Demo Evidence layout: collapsible summary row, Supporting section, "N unassigned documents" card | FRONTEND-ONLY | needs a decision (haul 2, 7 Dec): staging has its own layout, two tabs with folders ("Summary documents and workbook" / "Supporting evidence") and an "Unassigned documents" fold (`EvidenceTree.tsx:899-914`). The demo's layout puts both blocks on one page. The report does not say whether the demo's rows replace the tabs or sit beside them; replacing the tabs is a removal. | checked on `6a9c61b5` |
 
 **Section 6: Upload "Forbidden" for a provider admin**
@@ -257,7 +257,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | B-2 | Nothing (2.2) | no changelog entry; merged in #518 (`b726ce7a`) |
 | B-3 | Nothing: refusal sentences shown as sent (2.6) | yes |
 | B-4 | Nothing: server sentences shown as sent (4.2d); tests and mocks (10.5) | yes |
-| B-5 | Reply file preview (5.2) | no |
+| B-5 | Reply file preview (5.2) | yes; wired on `fe-backup/b-live-wiring` |
 | B-6 | Findings count from the tree (4.9b) | no |
 | B-7 | Activity Setup rows (4.9e) | no |
 | B-8 | Ask Sustentra on real data (4.8, 9.M1) | no |
