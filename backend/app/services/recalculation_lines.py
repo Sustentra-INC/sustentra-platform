@@ -851,9 +851,10 @@ class _Builder:
                 "counted_in_base": in_total,
                 "run": next((r["run"] for r in runs if (r["fuel"], r["base_unit"]) == c.sub), None),
                 "counted_in_run": self._in_run_unit(c, run_unit.get(c.sub)),
-                # BE-11k: the record is exactly what the user accepted. Its sign is its Step 1 operator; a bill with
-                # no date still counts and says so (the red dot); a bill across the period is counted in full and
-                # carries its dates for the Evidence flag.
+                # The record is what the user accepted, times the share of its days inside the reporting period
+                # (``share_in_period``). Its sign is its Step 1 operator; a bill with no date still counts whole and
+                # says so (the red dot); a bill across the period counts its share and carries its dates for the
+                # Evidence flag.
                 "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
                 "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
         return {"rows": rows, "total": {"quantity": total, "unit": total_unit}, "runs": runs}

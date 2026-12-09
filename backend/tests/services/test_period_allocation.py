@@ -265,3 +265,45 @@ def test_the_coverage_helpers_agree_without_the_tree() -> None:
     assert totals["outside_period"] == pytest.approx(286_560 * 17 / 31 + 1000, rel=1e-12)
     months = cl.month_coverage(YEAR, values, exact=True, unit="kWh")
     assert months[0]["month"] == "2025-01" and months[0]["quantity"] == pytest.approx(286_560 * 14 / 31, rel=1e-12)
+
+
+def test_a_sign_off_made_under_the_old_counting_rules_reads_changed_since_signing() -> None:
+    from backend.app.services import signoff_service as so
+
+    now = {"methodology": "m", "values": "v", "lines": "l", "documents": "d", "settings": "s",
+           "rules": so.CALCULATION_RULES_VERSION}
+    old = {"action": "signed", "target_type": "page", "target_key": "verification", "role": "reviewer", "name": "A",
+           "initials": "A", "user_id": "u", "at": "t", "basis": {k: v for k, v in now.items() if k != "rules"}}
+    state = so._state(old, now)
+    assert state["stale"] is True and state["stale_parts"] == ["rules"] and state["stale_reason"] == "calculation rules"
+    fresh = so._state({**old, "basis": now}, now)
+    assert fresh["stale"] is False
+    # the methodology page does not depend on the counting rules
+    assert so._state({**old, "target_key": "methodology_review"}, now)["stale"] is False
+
+
+# --- a rejected service period is no service period, on every screen ------------------------------------------------
+def test_rejected_dates_count_as_no_service_period_in_the_recalculation_the_schedule_and_the_workpaper() -> None:
+    """A rejected period is no date (``ReviewedRecord.dated``): the record has no service period and counts in full,
+    as an undated accepted quantity does today (``date_missing``, flag ``no_service_period``). The rejected dates read
+    by the rules lie outside the period, but nothing may count them: every screen agrees."""
+
+    from backend.app.services.workpaper_export_service import MONTHLY_TOTAL, MONTHLY_UNDATED
+    from backend.tests.services.test_calculation_lines import _engagement as _eng
+    from backend.tests.services.test_date_missing import _case_store
+    from backend.tests.services.test_engagement_recalculation_service import _service as _svc
+
+    store = _case_store("rejected", True, "2023-11-01", "2023-11-30")
+    result = _svc(store).recalculate(_eng(), _own)
+    (line,) = result["calculation_lines"]
+    (row,) = line["step1"]["rows"]
+    assert row["date_missing"] is True and row["outside_period"] is False and row["counted_quantity"] == 10
+    schedule = _tree_service(store).schedule(_eng(), _own, GAS_KC, exact_months=True)
+    assert schedule is not None
+    (value,) = schedule["values"]
+    assert value["counted_share"] is None and value["counted_quantity"] == 10
+    totals = schedule["coverage_totals"]
+    assert (totals["line_total"], totals["undated"], totals["outside_period"]) == (10, 10, 0)
+    rows = {r["reconciliation"]: r["quantity"] for r in reconciliation_entries(totals)}
+    assert rows[MONTHLY_TOTAL] == 10 and rows[MONTHLY_UNDATED] == 10
+    assert line["step1"]["total"]["quantity"] == totals["line_total"]  # Sources counts the same

@@ -952,6 +952,21 @@ def record_period(record: ReviewedRecord) -> tuple[date | None, date | None]:
     return start or end, end or start
 
 
+def counting_period(record: ReviewedRecord) -> tuple[date | None, date | None]:
+    """The dates the recalculation counts the record by: ``record_period`` but only dates somebody accepted
+    (``ReviewedRecord.dated``): a rejected date, or an AI suggestion nobody decided, is no date, and the record has no
+    service period. Every period share (coverage, counted_share, the workpaper's months) reads this."""
+
+    if record.canonical_type_id == MOBILE:
+        day = to_date(record.dated("transaction_date"))
+        return day, day
+    if record.canonical_type_id == REFRIGERANT:
+        day = to_date(record.dated("service_date"))
+        return day, day
+    start, end = to_date(record.dated("service_period_start")), to_date(record.dated("service_period_end"))
+    return start or end, end or start
+
+
 def date_label(canonical_type_id: str | None) -> str:
     """What the document calls its date: a bill's service period, a fuel purchase's
     transaction date, a service visit's service date."""

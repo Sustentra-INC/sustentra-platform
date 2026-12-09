@@ -120,11 +120,17 @@ PART_NAMES = {
     "lines": "calculation lines",
     "settings": "engagement settings",
     "documents": "documents",
+    "rules": "calculation rules",
 }
+
+# The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
+# input (a methodology decision), so sign-offs made under the old rules read "changed since signing". A sign-off
+# stored before this part existed has no "rules" and counts as the first version ("").
+CALCULATION_RULES_VERSION = "2026-12-09-period-share"  # a record counts only for its days in the reporting period
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)
-VERIFICATION_PARTS = ("values", "lines", "methodology", "settings", "documents")
+VERIFICATION_PARTS = ("values", "lines", "methodology", "settings", "documents", "rules")
 
 # Fail safe: the WHOLE settings object counts (the recalculation reads facilities, materialityThreshold,
 # outOfScopeDataPoints, recalculation, evidenceLines, evidenceLevel2Names and may read more tomorrow), except
@@ -176,7 +182,8 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
     settings = engagement.get("settings")
     counted = {k: v for k, v in settings.items() if k not in SETTINGS_NOT_COUNTED} if isinstance(settings, dict) else {}
     return {"methodology": row["methodology"], "values": row["values"], "lines": row["lines"],
-            "documents": row["documents"], "settings": evidence_cache.digest(counted)}
+            "documents": row["documents"], "settings": evidence_cache.digest(counted),
+            "rules": CALCULATION_RULES_VERSION}
 
 
 def parts_of(target_type: str, target_key: str) -> tuple[str, ...]:
@@ -200,7 +207,7 @@ def _state(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, 
     if signed and isinstance(event.get("basis"), dict):
         stored = event["basis"]
         changed = [p for p in parts_of(event["target_type"], event["target_key"])
-                   if p in stored and stored[p] != now_basis.get(p)]
+                   if (p in stored or p == "rules") and stored.get(p, "") != now_basis.get(p)]
     return {
         "target_type": event["target_type"], "target_key": event["target_key"], "role": event["role"],
         "signed": signed,

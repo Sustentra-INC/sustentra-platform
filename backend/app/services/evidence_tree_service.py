@@ -787,7 +787,8 @@ class EvidenceTreeService:
                 held = bool(waiting or rejected)  # the recalculation does not count this record yet
                 rows.append(self._row_of(doc, record, item, shown, unit, (start, end), name_of, waiting, rejected, line))
                 rows[-1].update(fuel_note)
-                covered.append(cl.Covered(start, end, to_number(shown), unit, reviewed and not held,
+                counted_start, counted_end = cl.counting_period(record)
+                covered.append(cl.Covered(counted_start, counted_end, to_number(shown), unit, reviewed and not held,
                                           doc.document_id, tuple(waiting)))
                 # what share of the quantity counts in the reporting period: the one the recalculation counts it with
                 share = self._counted_share(covered[-1], loaded.period, allocation)

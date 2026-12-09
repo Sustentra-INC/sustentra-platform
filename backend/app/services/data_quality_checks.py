@@ -768,9 +768,10 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None,
         fraction = found.fraction if found is not None else 1.0
         if record.count_state == "in_full":
             if found is not None and found.numerator == found.denominator:
-                how = "It is counted in full, because its service period ends in the reporting period."
+                how = "Counted in full: its service period ends in the reporting period."
             elif found is not None and found.numerator == 0:
-                how = "It is not counted here: it is counted in full in the period its service period ends in."
+                how = ("Not counted: its service period ends in the next reporting period, where it is counted "
+                       "in full.")
             else:
                 how = (f"Only the {inside} of {days} days inside the period are counted: {share}% of the accepted "
                        "amount.")
