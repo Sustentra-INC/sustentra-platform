@@ -3452,6 +3452,7 @@ html, body { margin: 0; padding: 0; }
   transition: background-color 0.15s ease, transform 0.12s var(--ease-out);
 }
 span.s1-ai__ref { cursor: default; color: var(--ink-2); background: var(--sf-sunken); border-color: var(--line); }
+.s1-xr-qty { display: flex; flex-direction: column; gap: var(--sp-1); }
 .s1-ai__plain { white-space: pre-wrap; }
 button.s1-ai__ref:hover { background: var(--accent-line); }
 button.s1-ai__ref:active { transform: scale(0.97); }

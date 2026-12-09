@@ -246,6 +246,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | 13 | 7 Dec 2026 | Picking an engagement in the sidebar switcher opens it in place (as Setup's engagement picker does) and shows its Dashboard. | Debo |
 | 14 | 9 Dec 2026 | Word and email files show in their original layout from `GET /documents/{id}/rendered`: the `html` is only the `srcDoc` of an iframe with no `allow-scripts` and a CSP of `script-src 'none'`, never `innerHTML`. A value is outlined at the characters of the server's `line_map`; a value whose line has `block: null` shows in the lines view. Layout and Lines are a toggle. Click a mark to pick its value. | for-debo-8dec-next.md, section 3 (B-9) |
 | 15 | 9 Dec 2026 | A Data point review row shows "Fuel type taken from the line (placed by <name>, <date>)" for `fuel_type_source.source` "line", and "Fuel type differs from the line: check which is right" for `fuel_type_differs_from_line`. Nothing for a record whose fuel is its own. The recalculation's `fuel_type_notes[]` is not shown. | changelog B-11 |
+| 16 | 9 Dec 2026 | A bill that prints two quantities (E7): the `quantity_basis` card shows both quantities (`activity_quantity`, `alternate_quantity` of the same record) as a switch; choosing one saves an `edited` decision on `quantity_basis` (`primary` or `alternate`). The flag `two_quantities` reads "This bill prints two quantities: choose the one to count" and, like any flag not listed as informational, holds the value back from Accept all. | changelog E7 |
 
 ## 5. Dependencies
 

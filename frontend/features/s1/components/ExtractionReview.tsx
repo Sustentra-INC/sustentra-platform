@@ -14,7 +14,7 @@ import { AiValueNote, EstimatedReadNote } from "./AiValueNote";
 import { RereadNote } from "./RereadNote";
 import { ACCEPT_ALL, AI_VALUE, REJECT } from "../constants/copy";
 import { acceptAllCode, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
-import { warningWords } from "../utils/valueWarnings";
+import { TWO_QUANTITIES, warningWords } from "../utils/valueWarnings";
 import type { PageMark, ReviewSpan, ReviewValue, ScopePlacement, ValueRecordEntry, ValueReviewState } from "../types/review";
 import type { Ask } from "../types/requests";
 import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromise";
@@ -1145,6 +1145,7 @@ export function ExtractionReview({
                       onAccept={() => accept(vs)}
                       onCorrect={(next) => correct(vs, next)}
                       onRemoveAdded={onPersistRemoveAdded && vs[0].addedDecisionId ? () => removeAdded(vs[0]) : undefined}
+                      quantities={twoQuantities(items, vs[0])}
                       onReject={(reason) => reject(vs, reason)}
                       busy={vs.some((x) => saving.has(x.id))}
                       onAddToRequests={() => openAddToRequests(vs)}
@@ -1394,6 +1395,7 @@ function ValueCard({
   onAccept,
   onCorrect,
   onRemoveAdded,
+  quantities,
   onReject,
   busy,
   onAddToRequests,
@@ -1409,6 +1411,8 @@ function ValueCard({
   onCorrect: (next: { value: string; unit: string }) => void;
   /** A value added by hand: takes it back. */
   onRemoveAdded?: () => void;
+  /** E7: the bill's two quantities, when this card is the choice between them (`quantity_basis`). */
+  quantities?: { primary: string; alternate: string };
   /** Rejects the reading with the reason the reviewer gave. */
   onReject: (reason: string) => void;
   /** A decision on this reading is still being saved: no other decision until it is. */
@@ -1484,6 +1488,25 @@ function ValueCard({
           </span>
         ) : null}
       </div>
+      {quantities ? (
+        <div className="s1-xr-qty" onClick={(e) => e.stopPropagation()}>
+          {v.warnings?.includes("two_quantities") ? <span className="s1-muted">{TWO_QUANTITIES}</span> : null}
+          <div className="s1-ws-factabs" role="group" aria-label="Quantity to count">
+            {(["primary", "alternate"] as const).map((basis) => (
+              <button
+                key={basis}
+                type="button"
+                className={`s1-ws-factab${v.value === basis ? " is-on" : ""}`}
+                aria-pressed={v.value === basis}
+                disabled={busy || v.withdrawn || v.value === basis}
+                onClick={() => onCorrect({ value: basis, unit: v.unit })}
+              >
+                {quantities[basis]}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="s1-xr-prov">{cardProvenance(v, request)}</div>
       {v.reviewState === "rejected" ? <div className="s1-muted s1-xr-reread">{REJECT.notUsed}</div> : null}
       <EstimatedReadNote value={v} />
@@ -1638,6 +1661,18 @@ function ValueCard({
 /** A value as its card shows it: as the document prints it, when the backend says how. */
 function shown(v: ReviewValue): { value: string; unit: string } {
   return v.asPrinted ?? { value: v.value, unit: v.unit };
+}
+
+/** E7: for the card that chooses between a bill's two quantities (`quantity_basis`), the two as the record prints them. */
+export function twoQuantities(items: ReviewValue[], value: ReviewValue): { primary: string; alternate: string } | undefined {
+  if (value.methodologyFieldId !== "quantity_basis") return undefined;
+  const sibling = (field: string) =>
+    items.find((x) => x.documentId === value.documentId && (x.recordIndex ?? null) === (value.recordIndex ?? null) && x.methodologyFieldId === field);
+  const first = sibling("activity_quantity");
+  const second = sibling("alternate_quantity");
+  if (!first || !second) return undefined;
+  const text = (v: ReviewValue) => `${shown(v).value}${shown(v).unit ? ` ${shown(v).unit}` : ""}`;
+  return { primary: text(first), alternate: text(second) };
 }
 
 /** Every value of a document that has a position on a page, to draw as clickable boxes. */
