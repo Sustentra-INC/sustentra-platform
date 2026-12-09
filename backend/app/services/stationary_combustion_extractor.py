@@ -23,6 +23,7 @@ e.g. a water bill that has meters, CCF and a billing period).
 from __future__ import annotations
 
 import copy
+import logging
 import math
 import re
 from collections import Counter
@@ -36,6 +37,8 @@ from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_alternate as alternate_bill
 from backend.app.services import bill_notes
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
+
+_LOG = logging.getLogger("sustentra.stationary_extractor")
 
 CANONICAL_TYPE_ID = "CT-S1-FUELQTY"
 
@@ -1541,7 +1544,10 @@ class StationaryCombustionExtractor:
             return None, None
         found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] = []
         unread = 0
+        repeats = self._repeating_sheets(rows)
         for name in names:
+            if name in repeats:  # a consolidated sheet restates the others: counted once, on their own sheets
+                continue
             part = [replace(row, index=n) for n, row in enumerate(r for r in rows if r.sheet == name)]
             part_hint = self._document_unit(part) or unit_hint
             records, more = self._part_records(part, part_hint)
@@ -1559,6 +1565,17 @@ class StationaryCombustionExtractor:
         if note:
             found[0][3].append(note)
         return found, None
+
+    @staticmethod
+    def _repeating_sheets(rows: Sequence[Row]) -> set[str]:
+        """Sheets that only repeat other sheets of the workbook (see table_layout.rollup_sheets)."""
+
+        from backend.app.services import table_layout  # it imports this module
+
+        try:
+            return table_layout.rollup_sheets(table_layout.layout_tables(rows))
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, AttributeError):
+            return set()
 
     _SUMMARY_TAB = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|yearly|grand|all|combined|consolidated|company|portfolio)\b", re.IGNORECASE)
 
@@ -3650,7 +3667,22 @@ class StationaryCombustionExtractor:
         if (not records and self.TWO_COLUMN_CSV and self.TWO_COLUMN_USAGE
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
-        return records
+        laid_out = self._layout_records(rows)
+        return laid_out if laid_out and len(laid_out) >= len(records) else records
+
+    @staticmethod
+    def _layout_records(rows: Sequence[Row]) -> list[UsageRecord]:
+        """The records of the data tables of a spreadsheet, CSV or Word document read by their layout (table_layout.py):
+        a header over several rows, units on a row of their own, months down and sites across, a pivot, a long format.
+        Used when it finds at least as many as the label and column reads above, never for a laid-out page."""
+
+        from backend.app.services import table_layout  # it imports this module
+
+        try:
+            return table_layout.layout_records(rows)
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, AttributeError):
+            _LOG.warning("table_layout_failed", exc_info=True)  # a table that cannot be read is read as before, never a halt
+            return []
 
     # --- quarters and months listed one per row: "Q1  25,200", or inline "Q1 25,200; Q2 26,400" ---------------
     PERIOD_ROWS_FLAG = "period_rows_not_read"

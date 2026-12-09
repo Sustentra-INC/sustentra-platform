@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, cast
 from uuid import uuid4
 
+from backend.app.domain import fuel_units
 from backend.app.domain.pipeline import (
     CanonicalTypeSource,
     HaltReason,
@@ -87,6 +89,7 @@ from backend.app.services.stationary_combustion_extractor import (
     CANONICAL_TYPE_ID as FUELQTY_TYPE_ID,
 )
 from backend.app.services.stationary_combustion_extractor import (
+    ELECTRIC_UNITS,
     StationaryCombustionExtractor,
 )
 
@@ -111,6 +114,8 @@ AI_ROUTING_STATUSES = {"unclassified", "low_confidence"}
 # combusted fuel is named and a quantity is stated in a non-electric fuel unit).
 FUEL_CONTENT_CHECK_FLOOR = 0.4
 FUEL_TYPE_IDS = {FUELQTY_TYPE_ID, MOBFUEL_TYPE_ID}
+# A company's own GHG summary says tonnes of CO2e or scopes; a workbook that does is not read for its layout.
+_GHG_SUMMARY_WORDS = re.compile(r"\bscope\s*[123]\b|\bt?co2\s?-?e\b|\btonnes?\b.{0,12}\bco2|\bmtco2", re.IGNORECASE)
 # Types read by a layout-aware extractor. Those extractors take one type's targets, so a
 # multi-type candidate gets its primary type's targets only: mixing in a runner-up type's
 # targets (e.g. a gas bill that also mentions electricity) would send it to the generic
@@ -558,6 +563,7 @@ class PipelineOrchestrationService:
                     or self._electricity_content_confirmed(classification_result, parser_output)
                     or self._refrigerant_content_confirmed(classification_result, parser_output)
                     or self._thermal_content_confirmed(classification_result, parser_output)
+                    or self._layout_content_confirmed(classification_result, parser_output)
                 ):
                     canonical_type_id = confirmed
                     canonical_type_source = "content_check"
@@ -1006,6 +1012,39 @@ class PipelineOrchestrationService:
             fuel_type = FUELQTY_TYPE_ID
         extractor = StationaryCombustionExtractor() if fuel_type == FUELQTY_TYPE_ID else MobileCombustionExtractor()
         return fuel_type if extractor.confirms(parser_output) else None
+
+    @staticmethod
+    def _layout_content_confirmed(classification_result: dict, parser_output: dict) -> str | None:
+        """The type of a spreadsheet, CSV or Word document whose data table was read by its layout, for a low-confidence
+        classification (its headers are ordinary: "Month", "Usage (kWh)", "Facility", "Quantity", "Unit", so no type
+        scores well). The table's own units decide: kWh/MWh readings are purchased electricity, a fuel unit a combusted
+        fuel (vehicle or equipment cues decide between mobile and stationary), and the chosen type's own content check
+        must pass. A company's GHG summary (a summary type among the matches, or tonnes of CO2e and scopes in the text)
+        is never read this way."""
+
+        if classification_result.get("status") != "low_confidence":
+            return None
+        matches = [m for m in classification_result.get("candidate_matches") or [] if isinstance(m, dict)]
+        if any(m.get("canonical_type_id") in SUMMARY_TYPES and float(m.get("confidence") or 0) >= FUEL_CONTENT_CHECK_FLOOR
+               for m in matches):
+            return None
+        texts = [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
+        if _GHG_SUMMARY_WORDS.search("\n".join(texts)):
+            return None
+        reader = StationaryCombustionExtractor()
+        records = reader._layout_records(reader._rows(parser_output))
+        if not records:
+            return None
+        electric = sum(1 for r in records if fuel_units.canonical_unit(r.unit_raw) in ELECTRIC_UNITS)
+        chosen: str
+        if electric >= len(records) - electric:
+            chosen = ELEC_TYPE_ID
+            extractor: Any = ElectricityExtractor()
+        else:
+            mobile, stationary = fuel_use_cues(parser_output)
+            chosen = MOBFUEL_TYPE_ID if mobile and not stationary else FUELQTY_TYPE_ID
+            extractor = MobileCombustionExtractor() if chosen == MOBFUEL_TYPE_ID else StationaryCombustionExtractor()
+        return chosen if extractor.confirms(parser_output) else None
 
     @staticmethod
     def _electricity_reroute(canonical_type_id: str | None, parser_output: dict) -> bool:
