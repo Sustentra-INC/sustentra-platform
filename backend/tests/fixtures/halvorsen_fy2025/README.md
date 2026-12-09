@@ -27,9 +27,9 @@ Run it alone:
 
 ## Known defects: `xfail(strict=True)`
 
-A test for a defect that is not fixed yet is marked `xfail(strict=True, reason="B1: ...")`. When the fix lands the test
+A test for a defect that is not fixed yet is marked `xfail(strict=True, reason="B6: ...")`. When the fix lands the test
 passes, strict makes that a failure, and whoever lands the fix deletes the mark (search the reason id, for example
-`B1`). Never loosen an expectation to make a test pass: fix the reading, or, if the answer key is wrong, change the
+`B6`). Never loosen an expectation to make a test pass: fix the reading, or, if the answer key is wrong, change the
 key as below. Two marks are deliberately not strict: where the product has not decided a policy (an overlap between two
 documents; pro-rating a bill that crosses the year end) either answer keeps CI green.
 

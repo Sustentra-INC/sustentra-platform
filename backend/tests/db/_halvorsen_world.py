@@ -163,10 +163,23 @@ async def _build(hand_placement: dict[str, str] | None) -> dict[str, Any]:
                 run = await api.ok("POST", f"/api/v1/documents/{document_id}/processing-runs", json={})
                 latest = await api.call("GET", f"/api/v1/documents/{document_id}/extraction-result/latest")
                 reads[name] = {"run": run, "result": latest.json() if latest.status_code == 200 else {"items": []}}
+            # A file that holds other files (an e-mail with an attachment) is split: each part is a document of its
+            # own, read like any other.
+            children: dict[str, dict] = {}
+            for item in (await api.ok("GET", f"{BASE}/{eng}/documents"))["items"]:
+                if item["file_name"] not in uploaded:
+                    children[item["file_name"]] = item
+                    document_id = item["document_id"]
+                    run = await api.ok("POST", f"/api/v1/documents/{document_id}/processing-runs", json={})
+                    latest = await api.call("GET", f"/api/v1/documents/{document_id}/extraction-result/latest")
+                    reads[item["file_name"]] = {"run": run, "result": latest.json() if latest.status_code == 200
+                                                else {"items": []}}
+            everything = {**uploaded, **children}
             accepted = {name: await _accept_all(api, eng, doc["document_id"])
-                        for name, doc in uploaded.items() if reads[name]["result"].get("items")}
+                        for name, doc in everything.items() if reads[name]["result"].get("items")}
             world: dict[str, Any] = {
-                "engagement_id": eng, "uploaded": uploaded, "reads": reads, "accepted": accepted,
+                "engagement_id": eng, "uploaded": uploaded, "children": children, "reads": reads,
+                "accepted": accepted,
                 "documents": await api.ok("GET", f"{BASE}/{eng}/documents"), **await _snapshot(api, eng)}
             if hand_placement:
                 placed = {}

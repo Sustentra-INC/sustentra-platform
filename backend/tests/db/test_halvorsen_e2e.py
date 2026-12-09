@@ -15,8 +15,9 @@ Two worlds are read from the one build:
   (duplicates, periods, units) are then checked on their own, whatever placement does.
 
 Known defects are marked ``xfail(strict=True)``, each with the id of its fix: when the fix lands the test flips to
-XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` are the fixes in flight when this was written;
-``N1`` and ``N2`` are gaps found by this test that no fix covers yet. Where the product has not decided its policy
+XPASS and fails, and whoever lands it removes the mark. ``B6`` (an exact duplicate counted twice, PR #584) is the one fix from the first list still open: when #584 merges, remove
+its marks (search ``B6``). ``B1``, ``B3`` to ``B5``, ``B7`` and ``N1`` landed and their marks are gone. ``N2``, ``N3`` and
+``B7b`` are gaps this test found that no fix covers yet. Where the product has not decided its policy
 (an overlap between two documents, pro-rating a bill that crosses the year end) the mark is non-strict, so either
 answer keeps CI green and a change shows as XPASS in the report.
 
@@ -58,6 +59,7 @@ PERIOD = ("2025-01-01", "2025-12-31")
 
 GAS, ELEC, MOBILE, REFRIGERANT = "CT-S1-FUELQTY", "CT-S2-ELEC", "CT-S1-MOBFUEL", "CT-S1-REFRSVC"
 EMAIL = "Email_FresnoDC_Propane_2025.eml"
+PROPANE_CSV = "FresnoDC_Propane_2025.csv"  # the e-mail's attachment, a document of its own once the e-mail is split
 RECEIPT = "Receipt_Photo_Diesel_HandFill_2025-08-19.jpg"
 MEMO = "Memo_Site_SquareFootage_and_Hours_FY2025.docx"
 FLEET = "Fleet_Fuel_Log_FY2025.xlsx"
@@ -73,19 +75,14 @@ MISMATCH = "EDGE_usage_total_mismatch_BoiseDepot_Gas_2025-01.pdf"
 BOISE_CSV = "BoiseDepot_Electricity_kWh_2025.csv"
 
 # --- the known defects, one reason each ------------------------------------------------------------------------
-B1 = "B1: the bill's facility is read from BILL TO (the company), not the SERVICE ADDRESS or meter, so it is placed on no facility"
-B3 = "B3: the fuel card statement's total row is read as a 19th record"
-B4 = "B4: the refrigerant work order is read as 4 records (a header record and 3 copies of the one service)"
-B5 = "B5: the 3-bill bundled PDF is read as 1 record (the first bill)"
-B6 = "B6: an exact duplicate of a bill is counted a second time"
-B7 = "B7: the .eml's CSV attachment is not read (the document has no type and no records)"
-N1 = ("N1: no fix in flight: an accepted bill whose period is wholly outside the reporting period is counted in full "
-      "(and flagged), not left out of the FY2025 total")
+B6 = "B6 (PR #584, not merged yet; flip when it lands): an exact duplicate of a bill is counted a second time"
+B7 = ("B7b: the e-mail is split and its CSV attachment becomes a document of its own, but the rules do not type it "
+      "(it halts unsupported_document, no records), so its 12 propane months are not read")
+N3 = ("N3: no fix in flight: the 3rd bill of the bundled PDF (June) is read with no facility although its page prints the "
+      "SERVICE ADDRESS, so its 218 MMBtu are counted on no facility")
 N2 = "N2: no fix in flight: the Boise CSV names no facility in its content (only its file name says Boise), so it is unplaced"
 OVERLAP = ("policy undecided: the same events appear in two documents (fleet log and fuel card, refrigerant log and work "
            "order) and the totals do not net them out")
-PRORATA = ("policy: a bill that crosses the fiscal year end is counted in full and flagged crosses_reporting_period; "
-           "it is not pro-rated to the days inside the year")
 
 
 def xfail(reason: str, *, strict: bool = True) -> Any:
@@ -175,6 +172,7 @@ def read_records(world: dict[str, Any], name: str) -> list[dict[str, tuple[Any, 
     """The records of a document's latest read: field -> (normalized value, unit), in record order."""
 
     records: dict[int, dict[str, tuple[Any, Any]]] = {}
+    name = PROPANE_CSV if name == EMAIL else name  # the e-mail's data is its attachment's
     for item in world["reads"][name]["result"].get("items", []):
         records.setdefault(item.get("record_index") or 0, {})[item["field_name"]] = (item["normalized_value"],
                                                                                     item.get("unit"))
@@ -185,6 +183,7 @@ def rows_of(tree: dict[str, Any], name: str) -> list[dict[str, Any]]:
     """Every row of the Evidence tree that shows the file (a multi-facility file shows once per facility)."""
 
     found: list[dict[str, Any]] = []
+    name = PROPANE_CSV if name == EMAIL else name
 
     def walk(node: Any) -> None:
         if isinstance(node, dict):
@@ -259,14 +258,29 @@ def test_the_site_memo_is_reference_data_and_adds_no_emissions_record(world: dic
     assert row["placement_from"] == "block:unassigned" and row["values"] == 0
 
 
-@pytest.mark.parametrize("name", [
-    pytest.param(n, marks=[xfail(B7)] if n == EMAIL else []) for n in FILES
-    if canonical_type(n) is not None])
+@pytest.mark.parametrize("name", [n for n in FILES if canonical_type(n) is not None and n != EMAIL])
 def test_canonical_type(world: dict[str, Any], name: str) -> None:
     assert world["reads"][name]["result"].get("canonical_type_id") == canonical_type(name)
 
 
-READ_DEFECTS = {BUNDLE: B5, EMAIL: B7}
+def test_the_email_is_split_and_counts_nothing_itself(world: dict[str, Any]) -> None:
+    """The e-mail is a parent: its CSV attachment becomes a document of its own; the e-mail adds no record."""
+
+    assert list(world["children"]) == [PROPANE_CSV]
+    parent = world["uploaded"][EMAIL]
+    assert world["children"][PROPANE_CSV]["parent_document_id"] == parent["document_id"]
+    assert world["reads"][EMAIL]["run"]["halt_code"] == "split_into_documents"
+    assert world["reads"][EMAIL]["result"].get("items", []) == []
+
+
+@pytest.mark.xfail(strict=True, reason=B7)
+def test_the_email_attachment_is_typed_as_a_fuel_quantity(world: dict[str, Any]) -> None:
+    """Propane for forklifts: a fuel quantity (stationary or mobile, the key says both)."""
+
+    assert world["reads"][PROPANE_CSV]["result"].get("canonical_type_id") in (GAS, MOBILE)
+
+
+READ_DEFECTS = {EMAIL: B7}
 
 
 def _read_marks(name: str) -> list[Any]:
@@ -344,7 +358,7 @@ def test_fleet_fuel_log_has_95_fill_ups_and_the_keys_gallons_per_truck(world: di
     assert sums["gasoline"] == pytest.approx(FILES[FLEET]["second_quantity_converted"], abs=0.01)
 
 
-@pytest.mark.parametrize("what", [pytest.param("count", marks=xfail(B3)), pytest.param("gallons", marks=xfail(B3))])
+@pytest.mark.parametrize("what", ["count", "gallons"])
 def test_fuel_card_statement_is_its_18_transactions_and_no_total_row(world: dict[str, Any], what: str) -> None:
     row = FILES[FUEL_CARD]
     records = read_records(world, FUEL_CARD)
@@ -373,7 +387,7 @@ def test_refrigerant_log_has_17_events_and_the_keys_pounds_per_facility_and_gas(
     assert sum(added.values()) == pytest.approx(FILES[REFRIGERANT_LOG]["quantity"], abs=1e-6)
 
 
-@pytest.mark.parametrize("what", [pytest.param("count", marks=xfail(B4)), pytest.param("pounds", marks=xfail(B4))])
+@pytest.mark.parametrize("what", ["count", "pounds"])
 def test_refrigerant_work_order_is_one_service_of_12_5_lb(world: dict[str, Any], what: str) -> None:
     records = read_records(world, WORK_ORDER)
     if what == "count":
@@ -406,8 +420,6 @@ def _placement_marks(name: str) -> list[Any]:
         return [xfail(B7)]
     if name == BOISE_CSV:
         return [xfail(N2)]
-    if canonical_type(name) in (GAS, ELEC) and name.endswith(".pdf"):
-        return [xfail(reasons(B1))]
     return []
 
 
@@ -416,7 +428,7 @@ def test_document_is_placed_on_its_facility(world: dict[str, Any], name: str) ->
     assert _placed_on(world, name) == PLACED[name]
 
 
-@pytest.mark.xfail(strict=True, reason=reasons(B1, B7, N2))
+@pytest.mark.xfail(strict=True, reason=reasons(B7, N2))
 def test_no_bill_is_left_in_a_general_folder_with_no_facility(world: dict[str, Any]) -> None:
     """The headline failure: all the gas and electricity bills filed on no facility."""
 
@@ -472,7 +484,7 @@ def _line_cases() -> list[tuple[str, str, float, str]]:
     for facility, fid in FACILITY_ID.items():
         cases.append((f"gas-{fid}", f"s1:stationary:natural-gas:{fid.lower()}", _gas_expected(facility), "MMBtu"))
         cases.append((f"electricity-{fid}", f"s2:purchased_energy:electricity:{fid.lower()}",
-                      _electric_expected(facility, year_end_share=1.0), "MWh"))
+                      _electric_expected(facility, year_end_share=14 / 31), "MWh"))
     for d in DETAIL[REFRIGERANT_LOG]:
         gas = gas_name(d["item"]).lower().replace("r-134a", "hfc-134a")
         cases.append((f"{gas}-{FACILITY_ID[d['facility']]}", f"s1:fugitive:{gas}:{FACILITY_ID[d['facility']].lower()}",
@@ -487,22 +499,21 @@ def _pipeline_marks(case_id: str) -> list[Any]:
     """Why a line total cannot match in the pipeline as it ships."""
 
     why = {
-        "gas-F-FRESNO": reasons(B1, B6, N1), "gas-F-RENO": B1, "gas-F-BOISE": reasons(B1, B5),
-        "electricity-F-FRESNO": B1, "electricity-F-RENO": B1, "electricity-F-BOISE": N2,
+        "gas-F-FRESNO": B6, "gas-F-BOISE": N3, "electricity-F-BOISE": N2,
     }.get(case_id)
     if why:
         return [xfail(why)]
     if case_id == "r-404a-F-FRESNO":
-        return [xfail(reasons(B4, OVERLAP), strict=False)]
+        return [xfail(OVERLAP, strict=False)]
     return []
 
 
 def _placed_marks(case_id: str) -> list[Any]:
-    why = {"gas-F-FRESNO": reasons(B6, N1), "gas-F-BOISE": B5}.get(case_id)
+    why = {"gas-F-FRESNO": B6}.get(case_id)
     if why:
         return [xfail(why)]
     if case_id == "r-404a-F-FRESNO":
-        return [xfail(reasons(B4, OVERLAP), strict=False)]
+        return [xfail(OVERLAP, strict=False)]
     return []
 
 
@@ -546,7 +557,6 @@ def test_the_duplicate_is_at_least_reported_as_a_possible_double_count(world: di
     assert any(DUPLICATE in n["message"] and "FresnoDC_Gas_2025-07.pdf" in n["message"] for n in findings)
 
 
-@pytest.mark.xfail(strict=True, reason=N1)
 def test_the_november_2024_bill_is_left_out_of_the_fy2025_total(world: dict[str, Any]) -> None:
     rows = [r for r in _fresno_gas_rows(world) if str(r["period_start"]).startswith("2024-11")]
     assert all(not r["counted_quantity"] for r in rows)
@@ -572,29 +582,26 @@ def test_the_bill_with_no_service_period_is_held_out_of_the_totals(world: dict[s
     assert NO_PERIOD not in {r["file_name"] for r in boise["step1"]["rows"]}
 
 
-def test_the_bill_crossing_the_year_end_is_counted_as_the_system_documents_and_says_so(world: dict[str, Any]) -> None:
-    """286,560 kWh, 14 of its 31 days in FY2025: the whole bill is counted and flagged, with the days inside shown."""
+def test_the_bill_crossing_the_year_end_is_pro_rated_to_14_of_31_days(world: dict[str, Any]) -> None:
+    """286,560 kWh from 2024-12-15 to 2025-01-14, 14 of its 31 days in FY2025: 286,560 x 14/31 = 129,414 kWh counted."""
 
+    prorated = FILES[YEAR_END]["quantity"] * 14 / 31
+    assert prorated == pytest.approx(129414.19, abs=0.01)
     recalculation = world["hand_placed"]["recalculation"]
     line = calc_lines(recalculation)["s2:purchased_energy:electricity:f-reno"]
     [row] = line["step1"]["rows"]
-    assert row["quantity"] == pytest.approx(286.56) and row["unit"] == "MWh"
-    assert row["counted_quantity"] == pytest.approx(286.56) and row["share_in_period"] == 1.0
+    assert row["quantity"] == pytest.approx(286.56) and row["unit"] == "MWh"  # the bill as printed
+    assert row["share_in_period"] == pytest.approx(14 / 31)
+    assert row["counted_quantity"] == pytest.approx(prorated * KWH_TO_MWH, abs=1e-6)
+    assert line["step1"]["total"]["quantity"] == pytest.approx(prorated * KWH_TO_MWH, abs=1e-6)
     assert row["crosses_period"] is True
-    assert row["period_boundary"] == {"service_start": "2024-12-15", "service_end": "2025-01-14",
-                                      "reporting_start": PERIOD[0], "reporting_end": PERIOD[1],
-                                      "days_inside": 14, "days_total": 31}
+    expected_boundary = {"service_start": "2024-12-15", "service_end": "2025-01-14", "reporting_start": PERIOD[0],
+                         "reporting_end": PERIOD[1], "days_inside": 14, "days_total": 31}
+    assert {k: row["period_boundary"][k] for k in expected_boundary} == expected_boundary
     assert "crosses_reporting_period" in line["flags"]
-    [finding] = [q for q in recalculation["quality_checks"] if q["trigger"] == "cross_year_counted_in_full"]
-    assert finding["records"] == [YEAR_END] and finding["detail"]["days_inside"] == 14
-
-
-@pytest.mark.xfail(strict=False, reason=PRORATA)
-def test_the_bill_crossing_the_year_end_is_pro_rated_to_129_414_kwh(world: dict[str, Any]) -> None:
-    prorated = FILES[YEAR_END]["quantity"] * 14 / 31
-    assert prorated == pytest.approx(129414.19, abs=0.01)
-    found = line_total(world["hand_placed"]["recalculation"], "s2:purchased_energy:electricity:f-reno")
-    assert found is not None and found[0] == pytest.approx(prorated * KWH_TO_MWH, abs=1e-6)
+    [finding] = [q for q in recalculation["quality_checks"] if q["trigger"] == "cross_year_counted_in_part"]
+    assert finding["records"] == [YEAR_END]
+    assert finding["detail"]["days_inside"] == 14 and finding["detail"]["allocation"] == "pro_rata"
 
 
 def test_the_unit_conversions_of_the_reno_ccf_bills_are_asked_about_then_counted(world: dict[str, Any]) -> None:
@@ -610,8 +617,8 @@ def test_the_unit_conversions_of_the_reno_ccf_bills_are_asked_about_then_counted
 
 # --- the mobile fuel: by fuel and vehicle group, not by facility ---------------------------------------------------
 @pytest.mark.parametrize(("fuel", "key_fuel"), [
-    pytest.param("diesel-fuel", "diesel", marks=xfail(reasons(B3, OVERLAP), strict=False)),
-    pytest.param("motor-gasoline", "gasoline", marks=xfail(reasons(B3, OVERLAP), strict=False)),
+    pytest.param("diesel-fuel", "diesel", marks=xfail(OVERLAP, strict=False)),
+    pytest.param("motor-gasoline", "gasoline", marks=xfail(OVERLAP, strict=False)),
 ])
 def test_mobile_fuel_total_counts_the_fleet_log_once(world: dict[str, Any], fuel: str, key_fuel: str) -> None:
     """The fuel card's Q1 fills are in the fleet log too: the key's total is the fleet log alone."""
@@ -637,7 +644,7 @@ def test_the_refrigerant_log_and_the_work_order_overlap_is_reported(world: dict[
 
 
 # --- the whole result --------------------------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, reason=reasons(B1, N2))
+@pytest.mark.xfail(strict=True, reason=reasons(N2, N3))
 def test_every_accepted_record_reaches_a_total(world: dict[str, Any]) -> None:
     """Nothing accepted sits in a bucket that no total reads."""
 
@@ -657,11 +664,9 @@ def test_scope_totals_exist_for_both_scopes_once_the_bills_are_placed(world: dic
     assert set(totals["scope1"]["categories"]) == {"stationary_combustion", "mobile_combustion", "fugitive_refrigerants"}
 
 
-@pytest.mark.xfail(strict=True, reason=reasons(B1, N2))
 def test_scope_2_has_a_total_in_the_pipeline_as_it_ships(world: dict[str, Any]) -> None:
     assert world["recalculation"]["scope_totals"]["scope2_location"] is not None
 
 
-@pytest.mark.xfail(strict=True, reason=B1)
 def test_scope_1_stationary_combustion_has_a_total_in_the_pipeline_as_it_ships(world: dict[str, Any]) -> None:
     assert "stationary_combustion" in world["recalculation"]["scope_totals"]["scope1"]["categories"]
