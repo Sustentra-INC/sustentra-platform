@@ -13,7 +13,7 @@ import { AiTypeNote } from "./AiTypeNote";
 import { AiValueNote, EstimatedReadNote } from "./AiValueNote";
 import { RereadNote } from "./RereadNote";
 import { ACCEPT_ALL, AI_VALUE, REJECT } from "../constants/copy";
-import { acceptAllCode, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
+import { acceptAllCode, aiAlternativeText, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
 import { TWO_QUANTITIES, warningWords } from "../utils/valueWarnings";
 import type { PageMark, ReviewSpan, ReviewValue, ScopePlacement, ValueRecordEntry, ValueReviewState } from "../types/review";
 import type { Ask } from "../types/requests";
@@ -26,6 +26,7 @@ import { Dialog } from "./Dialog";
 import { Dropdown } from "./Dropdown";
 import type { AddedValueLocation } from "../api/addedValues";
 import type { MethodologyFacts } from "./SummaryDocumentReview";
+import { PaneToggle, useReviewPanes } from "./ReviewPanes";
 import { useToast } from "./Toast";
 
 /**
@@ -103,7 +104,7 @@ interface ExtractionReviewProps {
   /** Records a rejection and its reason on the backend; on failure the card goes back to how it was. */
   onPersistReject?: (value: ReviewValue, reason: string) => Promise<void>;
   /** Records a correction on the backend; on failure the card goes back to how it was. */
-  onPersistCorrect?: (value: ReviewValue, next: { value: string; unit: string }) => Promise<void>;
+  onPersistCorrect?: (value: ReviewValue, next: { value: string; unit: string }, reason?: string) => Promise<void>;
   /** Saves a value the reviewer added (B-1): `place` is where on the file (a page region, a cell, a line) or null when typed.
    *  Without it (the demo) the value is kept in the session only. On success the app loads the values again. */
   onPersistAdd?: (base: ReviewValue, entry: AddedEntry) => Promise<void>;
@@ -164,6 +165,13 @@ const SCOPE_LABEL: Record<ScopePlacement, string> = {
 
 /** The longest reason the API takes (backend api/reviews.py MAX_NOTE). */
 export const MAX_REJECT_REASON = 500;
+/** The longest reason the server takes with a correction (E8). */
+export const MAX_CORRECTION_REASON = 1000;
+
+/** The server's 422 on a correction's reason: `reason_required` in the words the contract gives, any other detail as sent. */
+export function correctionReasonError(detail: string): string {
+  return detail === "reason_required" ? "Say why the value is corrected" : detail;
+}
 const REVIEW_CAP = 60; // stressor render cap; the count still shows the true total
 const NO_ASKS: Ask[] = [];
 
@@ -229,6 +237,7 @@ export function ExtractionReview({
     setExpanded(new Set(initial.rootKey ? [initial.rootKey] : []));
   }
   const [filter, setFilter] = useState<ValueReviewState | null>(null);
+  const { panes, toggle: togglePane } = useReviewPanes(engagement.signedInLogin);
   // A long document: show the values of one page at a time.
   const [pageFilter, setPageFilter] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
@@ -455,8 +464,9 @@ export function ExtractionReview({
   }
 
   /** Correct one reading: every data point it feeds. */
-  function correct(vs: ReviewValue[], next: { value: string; unit: string }) {
-    if (isSaving(vs)) return;
+  function correct(vs: ReviewValue[], next: { value: string; unit: string }, reason?: string): Promise<string | null> {
+    if (isSaving(vs)) return Promise.resolve(null);
+    const note = reason?.trim().slice(0, MAX_CORRECTION_REASON) || undefined;
     const v = vs[0];
     const now = new Date().toISOString();
     const was = `${v.value}${v.unit ? ` ${v.unit}` : ""}`;
@@ -480,6 +490,7 @@ export function ExtractionReview({
                   actor: reviewerName,
                   at: now,
                   action: v.value ? `corrected from ${was}` : "entered a value the extractor did not find",
+                  ...(note ? { reason: note } : {}),
                 },
               ],
             }
@@ -490,20 +501,28 @@ export function ExtractionReview({
     if (v.reviewState === "to_review") advanceFrom(ids);
     if (!onPersistCorrect) {
       void loadPreview(v.documentId);
-      return;
+      return Promise.resolve(null);
     }
-    holdWhileSaving(
-      vs.map((x) => x.id),
-      Promise.all(
-        vs.map((one) =>
-          onPersistCorrect(one, next).catch((error: unknown) => {
-            onValuesChange((cur) => cur.map((x) => (x.id === one.id ? one : x)));
-            flash(`Correction not saved, back as it was. ${error instanceof Error ? error.message : ""}`.trim());
-          })
-        )
+    // The server's refusal of the reason (422 reason_required / note_invalid) is handed back to the card, which shows it under the box.
+    let refusal: string | null = null;
+    const saves = Promise.all(
+      vs.map((one) =>
+        onPersistCorrect(one, next, note).catch((error: unknown) => {
+          onValuesChange((cur) => cur.map((x) => (x.id === one.id ? one : x)));
+          const detail = error instanceof Error ? error.message : "";
+          // Only the reason's own 422s go under the Reason box; any other failure is a toast, never a raw code.
+          if (detail === "reason_required" || detail === "note_invalid") refusal ??= detail;
+          const sentence = /^[a-z][a-z0-9_]*$/.test(detail) ? "" : detail;
+          flash(`Correction not saved, back as it was. ${sentence}`.trim());
+        })
       )
     );
+    holdWhileSaving(
+      vs.map((x) => x.id),
+      saves
+    );
     void loadPreview(v.documentId);
+    return saves.then(() => refusal);
   }
 
   /** Takes back a value added by hand; the app loads the values again, so the card goes (or the earlier value returns). */
@@ -563,6 +582,7 @@ export function ExtractionReview({
     const lookSkips = preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason));
     const look = valueCards(valuesNamed(documentId, lookSkips.map((x) => x.field)));
     const reasonOf = new Map(lookSkips.map((x) => [x.field, x.reason]));
+    const aiReadOf = new Map(lookSkips.map((x) => [x.field, aiAlternativeText(x)]));
     return {
       take,
       count: preview.would_accept ? take.length || preview.would_accept : 0,
@@ -570,6 +590,8 @@ export function ExtractionReview({
       lookCount: look.length || lookSkips.length,
       /** Each look card's reason (its first value's), for the reasons line. */
       lookReasons: look.length ? look.map((c) => reasonOf.get(candidateIdOf(c[0])) ?? "flagged") : lookSkips.map((x) => x.reason),
+      /** What Sustentra's AI read, per look card (null where it read nothing different or the server sent none). */
+      lookAiReads: look.length ? look.map((c) => aiReadOf.get(candidateIdOf(c[0])) ?? null) : lookSkips.map((x) => aiAlternativeText(x)),
     };
   }
 
@@ -889,12 +911,15 @@ export function ExtractionReview({
 
   return (
     <section className="s1-content s1-xr">
-      <div className="s1-xr-grid">
+      <div className={`s1-xr-grid${panes.list ? " s1-xr-grid--list-folded" : ""}${panes.panel ? " s1-xr-grid--panel-folded" : ""}`}>
         {/* Navigator */}
         <aside className="s1-xr-nav" aria-label="Navigator">
-          <button className="s1-linklike s1-backlink s1-xr-back" type="button" onClick={onBack}>
-            ‹ Back to {backLabel}
-          </button>
+          <div className="s1-xr-pane-bar">
+            <button className="s1-linklike s1-backlink s1-xr-back" type="button" onClick={onBack}>
+              ‹ Back to {backLabel}
+            </button>
+            <PaneToggle side="list" folded={false} onToggle={() => togglePane("list")} />
+          </div>
           {tree.map((root) => (
             <div key={root.key} className="s1-xr-navgroup">
               <button
@@ -930,9 +955,22 @@ export function ExtractionReview({
             </div>
           ))}
         </aside>
+        {panes.list ? (
+          <div className="s1-xr-edge s1-xr-edge--list">
+            <PaneToggle side="list" folded onToggle={() => togglePane("list")} />
+            <button className="s1-linklike s1-xr-edge__back" type="button" aria-label={`Back to ${backLabel}`} onClick={onBack}>
+              ‹
+            </button>
+          </div>
+        ) : null}
 
         {/* Values */}
         <div className="s1-xr-values" ref={valuesPane} tabIndex={-1} onKeyDown={onListKey}>
+          {facts && tab === "facts" ? (
+            <div className="s1-xr-pane-bar s1-xr-pane-bar--end">
+              <PaneToggle side="panel" folded={false} onToggle={() => togglePane("panel")} />
+            </div>
+          ) : null}
           {facts ? (
             <div className="s1-xr-tabs s1-ws-factabs s1-ws-factabs--seg" role="tablist" aria-label="What was read from this document">
               {(["values", "facts"] as const).map((key) => (
@@ -963,11 +1001,14 @@ export function ExtractionReview({
                 <span className="s1-xr-vhead__context">Reviewing</span>
                 <h2>{nodeHeaderLabel(nodeKey, engagement)}</h2>
               </div>
-              {selected ?? nodeValues[0] ? (
-                <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
-                  <Plus aria-hidden /> Add a value
-                </button>
-              ) : null}
+              <div className="s1-xr-vhead__tools">
+                {selected ?? nodeValues[0] ? (
+                  <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+                    <Plus aria-hidden /> Add a value
+                  </button>
+                ) : null}
+                <PaneToggle side="panel" folded={false} onToggle={() => togglePane("panel")} />
+              </div>
             </div>
             {typeItem ? <AiTypeNote item={typeItem} /> : null}
             {typeItem?.facilitySuggestion && onPlaceOnFacility ? (
@@ -988,7 +1029,7 @@ export function ExtractionReview({
                   onClick={() => setFilter((cur) => (cur === k ? null : k))}
                 >
                   <span className="s1-xr-filter__n">{counts[k]}</span>
-                  <span className="s1-xr-filter__label">{filterLabel(k)}</span>
+                  <span className={`s1-xr-filter__label s1-dd-key s1-dd-key--${k}`}>{filterLabel(k)}</span>
                 </button>
               ))}
             </div>
@@ -1063,7 +1104,7 @@ export function ExtractionReview({
                         );
                       }
                       const { preview } = state;
-                      const { count, look, lookCount, lookReasons } = previewCards(docId, preview);
+                      const { count, look, lookCount, lookReasons, lookAiReads } = previewCards(docId, preview);
                       if (!count && !lookCount) return null;
                       return (
                         <span className="s1-xr-acceptall">
@@ -1090,7 +1131,7 @@ export function ExtractionReview({
                               {lookCount} {lookCount === 1 ? "value needs" : "values need"} a look first
                             </button>
                           ) : null}
-                          {lookCount ? <span className="s1-muted s1-xr-skipnote">{leftFor(lookReasons, look.flat())}</span> : null}
+                          {lookCount ? <span className="s1-muted s1-xr-skipnote">{leftFor(lookReasons, look.flat(), lookAiReads)}</span> : null}
                           {state.busy ? (
                             <span className="s1-muted s1-xr-skipnote">
                               {ACCEPT_ALL.busy}{" "}
@@ -1146,7 +1187,7 @@ export function ExtractionReview({
                         if (!vs.some((x) => x.id === selectedId)) selectValue(vs[0]);
                       }}
                       onAccept={() => accept(vs)}
-                      onCorrect={(next) => correct(vs, next)}
+                      onCorrect={(next, reason) => correct(vs, next, reason)}
                       onRemoveAdded={onPersistRemoveAdded && vs[0].addedDecisionId ? () => removeAdded(vs[0]) : undefined}
                       quantities={twoQuantities(items, vs[0])}
                       onReject={(reason) => reject(vs, reason)}
@@ -1166,6 +1207,12 @@ export function ExtractionReview({
             </>
           )}
         </div>
+
+        {panes.panel ? (
+          <div className="s1-xr-edge s1-xr-edge--panel">
+            <PaneToggle side="panel" folded onToggle={() => togglePane("panel")} />
+          </div>
+        ) : null}
 
         {/* Source */}
         <aside className="s1-xr-source" aria-label="Source">
@@ -1358,8 +1405,8 @@ export function addableFields(items: ReviewValue[], documentId: string, recordIn
 
 /* ============================ the document's key ============================ */
 
-/** Pinned above the cards: what the colours on the document mean, and the switch to
- *  highlight a figure the reading missed. */
+/** Pinned above the cards: how many values were read (and not found), and the switch to highlight a figure the
+ *  reading missed. The colours on the document are the swatches on the state counts above it. */
 function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?: { on: boolean; toggle: () => void } }) {
   const missing = values.filter((v) => v.missing || v.value === "not found").length;
   const read = valueCards(values.filter((v) => !(v.missing || v.value === "not found"))).length;
@@ -1371,7 +1418,9 @@ function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?:
           {missing ? (
             <>
               {" · "}
-              <strong className="s1-dd-legend__miss">{missing} not found</strong>
+              <span className="s1-dd-key s1-dd-key--missing">
+                <strong className="s1-dd-legend__miss">{missing} not found</strong>
+              </span>
             </>
           ) : null}
         </span>
@@ -1385,14 +1434,6 @@ function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?:
             <Highlighter aria-hidden /> {highlight.on ? "Done extracting" : "Extract"}
           </button>
         ) : null}
-      </div>
-      <div className="s1-xr-key__keys">
-        <span className="s1-dd-key s1-dd-key--to_review">To review</span>
-        <span className="s1-dd-key s1-dd-key--accepted">Accepted</span>
-        <span className="s1-dd-key s1-dd-key--corrected">Corrected</span>
-        <span className="s1-dd-key s1-dd-key--requested">{filterLabel("requested")}</span>
-        <span className="s1-dd-key s1-dd-key--rejected">{filterLabel("rejected")}</span>
-        <span className="s1-dd-key s1-dd-key--missing">Not found</span>
       </div>
     </div>
   );
@@ -1422,7 +1463,8 @@ function ValueCard({
   selected: boolean;
   onSelect: () => void;
   onAccept: () => void;
-  onCorrect: (next: { value: string; unit: string }) => void;
+  /** Resolves to the server's refusal of the reason, or null when saved (or not saved to a server). */
+  onCorrect: (next: { value: string; unit: string }, reason: string) => Promise<string | null>;
   /** A value added by hand: takes it back. */
   onRemoveAdded?: () => void;
   /** E7: the bill's two quantities, when this card is the choice between them (`quantity_basis`). */
@@ -1453,6 +1495,10 @@ function ValueCard({
   };
   const [draftValue, setDraftValue] = useState(v.value);
   const [draftUnit, setDraftUnit] = useState(v.unit);
+  const [draftReason, setDraftReason] = useState("");
+  const [reasonError, setReasonError] = useState<string | null>(null);
+  // A value the reading missed keeps the reason optional; replacing one that is there needs it.
+  const hasValue = !v.missing && v.value !== "" && v.value !== "not found";
   const startRejecting = () => {
     setEditing(false);
     setReason("");
@@ -1462,6 +1508,8 @@ function ValueCard({
     setRejecting(false);
     setDraftValue(v.value);
     setDraftUnit(v.unit);
+    setDraftReason("");
+    setReasonError(null);
     setEditing(true);
   };
   const changed = draftValue.trim() !== v.value || draftUnit.trim() !== v.unit;
@@ -1513,7 +1561,7 @@ function ValueCard({
                 className={`s1-ws-factab${v.value === basis ? " is-on" : ""}`}
                 aria-pressed={v.value === basis}
                 disabled={busy || v.withdrawn || v.value === basis}
-                onClick={() => onCorrect({ value: basis, unit: v.unit })}
+                onClick={() => void onCorrect({ value: basis, unit: v.unit }, "")}
               >
                 {quantities[basis]}
               </button>
@@ -1564,8 +1612,13 @@ function ValueCard({
               className="s1-xr-edit"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!draftValue.trim() || !changed) return;
-                onCorrect({ value: draftValue.trim(), unit: draftUnit.trim() });
+                if (!draftValue.trim() || !changed || (hasValue && !draftReason.trim())) return;
+                setReasonError(null);
+                void onCorrect({ value: draftValue.trim(), unit: draftUnit.trim() }, draftReason).then((refusal) => {
+                  if (!refusal) return;
+                  setReasonError(correctionReasonError(refusal));
+                  setEditing(true);
+                });
                 setEditing(false);
               }}
             >
@@ -1577,8 +1630,27 @@ function ValueCard({
                 <span>Unit</span>
                 <input className="s1-input" value={draftUnit} onChange={(e) => setDraftUnit(e.target.value)} />
               </label>
+              <label className="s1-xr-edit__field s1-xr-edit__field--reason">
+                <span>Reason</span>
+                <input
+                  className="s1-input"
+                  value={draftReason}
+                  maxLength={MAX_CORRECTION_REASON}
+                  required={hasValue}
+                  aria-invalid={reasonError ? true : undefined}
+                  onChange={(e) => {
+                    setDraftReason(e.target.value.slice(0, MAX_CORRECTION_REASON));
+                    setReasonError(null);
+                  }}
+                />
+                {reasonError ? (
+                  <span className="s1-field-error" role="alert">
+                    {reasonError}
+                  </span>
+                ) : null}
+              </label>
               <div className="s1-xr-edit__actions">
-                <button className="s1-button s1-button--pri" type="submit" disabled={!draftValue.trim() || !changed}>
+                <button className="s1-button s1-button--pri" type="submit" disabled={!draftValue.trim() || !changed || (hasValue && !draftReason.trim())}>
                   Save correction
                 </button>
                 <button className="s1-button" type="button" onClick={() => setEditing(false)}>
@@ -1722,15 +1794,20 @@ const valuesWord = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
 
 /** "Left for you: 2 with a warning (unit unclear), 1 suggested by Sustentra's AI.": the preview's reasons, with the
  *  reading's own warning words beside "with a warning". */
-function leftFor(reasons: string[], values: ReviewValue[]): string {
+function leftFor(reasons: string[], values: ReviewValue[], aiReads: (string | null)[] = []): string {
   const counts = new Map<string, number>();
-  for (const reason of reasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  const aiParts: string[] = [];
+  reasons.forEach((reason, i) => {
+    // A value Sustentra's AI read differently is named one by one, with what the AI read.
+    if (reason === "ai_disagrees") aiParts.push(ACCEPT_ALL.aiDisagrees(aiReads[i] ?? null));
+    else counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  });
   const words = warningWords(values.flatMap((v) => v.warnings ?? []));
   const parts = [...counts].map(([reason, n]) => {
     const said = `${n} ${ACCEPT_ALL.reasons[reason] ?? reason}`;
     return reason === "flagged" && words.length ? `${said} (${words.join(", ")})` : said;
   });
-  return ACCEPT_ALL.left(parts);
+  return ACCEPT_ALL.left([...parts, ...aiParts]);
 }
 
 /** "Accept N values?": what Accept all takes and what it leaves, from the server's preview. */
@@ -1833,21 +1910,14 @@ function SourcePane({
   }
   const page = pageState.id === value.id ? pageState.page : value.page;
   const setPage = (nextPage: number) => setPageState({ id: value.id, page: nextPage });
-  const placed = Boolean(value.span || value.anchor);
   return (
     <div className="s1-xr-src">
       <div className="s1-xr-src-head">
         <div className="s1-xr-src-info">
           <div className="s1-xr-src-fn">{value.filename}</div>
-          <div className="s1-muted">
-            {realPage && value.reviewToken
-              ? placed
-                ? "The uploaded document, the value outlined where it was read."
-                : "The uploaded document. Check the value against it."
-              : realPage
-                ? "Click a highlighted figure to review it."
-                : "Highlight unavailable for this value."}
-          </div>
+          {realPage && value.reviewToken ? null : (
+            <div className="s1-muted">{realPage ? "Click a highlighted figure to review it." : "Highlight unavailable for this value."}</div>
+          )}
         </div>
         {value.sourceKind !== "text" && !realPage && !value.span ? (
           <div className="s1-xr-pager">

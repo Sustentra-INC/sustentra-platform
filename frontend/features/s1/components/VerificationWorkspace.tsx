@@ -1,5 +1,6 @@
 "use client";
 
+import { CountedAsZeroNote } from "./CountedAsZeroNote";
 import { ExcludesLockedNote } from "./ExcludesLockedNote";
 import { ProvenanceLabel } from "./ProvenanceLabel";
 import {
@@ -385,6 +386,7 @@ function BoxPanel({
                 {live.state ? <StateChip state={live.state} /> : null}
                 <ExcludesLockedNote names={live.excludesLocked} />
                 {live.notes?.map((note) => <span key={note}>{note}</span>)}
+                <CountedAsZeroNote labels={live.countedAsZero} />
               </>
             ) : (
               <span>Coverage: {formatWholePercent(totals.share)}</span>

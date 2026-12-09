@@ -12,6 +12,7 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
 import { seedAsks } from "../fixtures/requests/seedAsks";
+import { requestWords } from "../requests/requestText";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import { andThen, problemText, settle } from "../requests/maybePromise";
 import { whoActed } from "../requests/whoActed";
@@ -507,7 +508,7 @@ describe("Coverage & requests waits for the server", () => {
     expect(onEdit).toHaveBeenCalledWith("ASK-SEED-2", "Something else entirely.");
 
     await act(async () => saving.reject(new Error("Request 3 was already sent, so its text can't change.")));
-    expect(screen.getByText(original)).toBeInTheDocument();
+    expect(screen.getByText(requestWords(original, [seedAsks[1].source.itemLabel]))).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Request 3 was already sent, so its text can't change.");
   });
 
@@ -655,17 +656,19 @@ describe("Coverage & requests: who acted", () => {
     resolution: { at, by: "Claire Ng" },
     history: [...seedAsks[0].history, { kind: "resolved", actorName: "Claire Ng", actorLogin: "cng", at }],
   });
-  const note = () => rowOf(SCAN).querySelector(".s1-req-state__note") as HTMLElement | null;
+  const note = () => rowOf(SCAN).querySelector(".s1-req-last__by") as HTMLElement | null;
 
   it("says who took the latest step and when, with serverRecordsActor", () => {
     renderRequests({ serverRecordsActor: true }, [resolvedBy("2026-10-28T16:04:00.000Z")]);
-    expect(note()?.textContent).toMatch(/^Resolved by Claire Ng · \S/);
-    expect(note()).toHaveClass("s1-muted");
+    // The step's time is the date above it, so it is not said again.
+    expect(note()?.textContent).toMatch(/^Resolved by Claire Ng/);
+    // Said once, under Last activity: the Status column holds the chip alone.
+    expect(rowOf(SCAN).querySelector(".s1-req-state__note")).toBeNull();
   });
 
   it("says nothing of the kind without it", () => {
     renderRequests({}, [resolvedBy("2026-10-28T16:04:00.000Z")]);
-    expect(note()).toBeNull();
+    expect(note()?.textContent).toMatch(/^Raised by /);
     expect(screen.queryByText(/Resolved by/)).toBeNull();
   });
 
@@ -673,9 +676,8 @@ describe("Coverage & requests: who acted", () => {
     const ask = resolvedBy("2026-10-28T16:04:00.000Z");
     renderRequests({ serverRecordsActor: true }, [{ ...ask, resolution: { at: ask.resolution!.at, by: "Claire Ng", link: "the re-sent file" } }]);
     const notes = Array.from(rowOf(SCAN).querySelectorAll(".s1-req-state__note")).map((n) => n.textContent ?? "");
-    expect(notes).toHaveLength(2);
-    expect(notes[0]).toMatch(/^Resolved by Claire Ng/);
-    expect(notes[1]).toBe("answered by the re-sent file");
+    expect(notes).toEqual(["answered by the re-sent file"]);
+    expect(note()?.textContent).toMatch(/^Resolved by Claire Ng/);
   });
 
   it("shows the year only when it is not this year", () => {
@@ -683,18 +685,19 @@ describe("Coverage & requests: who acted", () => {
     vi.setSystemTime(new Date(2026, 9, 28, 12, 0));
 
     const thisYear = renderRequests({ serverRecordsActor: true }, [resolvedBy(new Date(2026, 9, 28, 10, 4).toISOString())]);
-    expect(note()?.textContent).toMatch(/^Resolved by Claire Ng · /);
-    expect(note()?.textContent).not.toContain("2026");
+    expect(note()?.textContent).toMatch(/^Resolved by Claire Ng/);
+    const date = () => rowOf(SCAN).querySelector(".s1-reqtree-c-last > span:first-child")?.textContent ?? "";
+    expect(date()).not.toContain("2026");
     thisYear.unmount();
 
     renderRequests({ serverRecordsActor: true }, [resolvedBy(new Date(2025, 11, 30, 10, 4).toISOString())]);
-    expect(note()?.textContent).toMatch(/^Resolved by Claire Ng · .*2025/);
+    expect(date()).toContain("2025");
   });
 
   it("says who raised a request that is not yet sent, and who sent one that is out", () => {
     renderRequests({ serverRecordsActor: true });
-    expect(rowOf(KENT).querySelector(".s1-req-state__note")?.textContent).toMatch(/^Raised by M\. Osei · /);
-    expect(rowOf(SCAN).querySelector(".s1-req-state__note")?.textContent).toMatch(/^Sent by M\. Osei · /);
+    expect(rowOf(KENT).querySelector(".s1-req-last__by")?.textContent).toMatch(/^Raised by M\. Osei/);
+    expect(rowOf(SCAN).querySelector(".s1-req-last__by")?.textContent).toMatch(/^Sent by M\. Osei/);
   });
 });
 

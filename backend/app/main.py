@@ -7,6 +7,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from . import observability
+from .reference.ai_fill_policy_loader import default_policy as default_ai_fill_policy
 from .services import auto_read
 from .api import (
     added_values,
@@ -114,6 +115,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    default_ai_fill_policy()  # a malformed table fails here, at startup, with a clear error
 
     docs = settings.docs_enabled
     app = FastAPI(

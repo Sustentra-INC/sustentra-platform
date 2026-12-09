@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi.responses import FileResponse, Response
 
+from backend.app.services import image_pages, page_cache
 from backend.app.services.document_file_types import served_type
 
 # Served-file headers (S1-BE-001). The API's own CSP/X-Frame-Options win over the proxy defaults
@@ -39,6 +40,23 @@ NO_PAGES = "no_pages"
 PAGE_NOT_FOUND = "page_not_found"
 PDF_UNREADABLE = "pdf_unreadable"
 PAGE_UNRENDERABLE = "page_unrenderable"
+PAGE_IMAGE_UNRENDERABLE = "page_image_unrenderable"  # a TIFF frame or HEIC photo that cannot be drawn
+IMAGE_UNREADABLE = "image_unreadable"
+
+
+def _cached_page(path: Path, page: int) -> bytes:
+    """The page as a JPEG for the pane: from the cache (``page_cache``, by the file's SHA-256) when drawn before, else
+    drawn under the decode limits of ``image_pages`` and kept."""
+
+    data = path.read_bytes()
+    sha256 = page_cache.sha256_of(data)
+    settings = f"{image_pages.PANE_LONG_SIDE}|{image_pages.PANE_JPEG_QUALITY}"
+    cached = page_cache.get(sha256, page, settings)
+    if cached is not None:
+        return cached
+    jpeg = image_pages.page_jpeg(data, page)
+    page_cache.put(sha256, page, settings, jpeg)
+    return jpeg
 
 
 class RenderError(Exception):
@@ -94,11 +112,17 @@ def page_count_of(content_type: str, content: bytes) -> int | None:
                 return int(pdf.page_count) or None
         except Exception:
             return None
+    if content_type in ("image/tiff", "image/heic", "image/heif"):  # a TIFF holds one page per frame
+        try:
+            prepared = image_pages.prepare(content)
+        except image_pages.ImageRefused:
+            return None
+        return min(prepared.pages, MAX_PAGES) if prepared is not None else None
     return 1 if content_type.startswith("image/") else None
 
 
 def pages(path: Path, file_name: str | None) -> dict[str, object]:
-    """How many pages the source pane can show (an image is one page)."""
+    """How many pages the source pane can show (an image is one page; a TIFF has one per frame)."""
 
     kind = served_type(path, file_name)
     if kind.media_type == "application/pdf":
@@ -108,7 +132,22 @@ def pages(path: Path, file_name: str | None) -> dict[str, object]:
             raise RenderError(422, PDF_UNREADABLE) from exc
     if kind.previewable:
         return {"pages": 1, "kind": "image"}
+    if _converted_image(path):  # a TIFF or HEIC is shown as JPEG pages, never as the original bytes
+        try:
+            prepared = image_pages.prepare(path.read_bytes())
+        except image_pages.ImageRefused as exc:
+            raise RenderError(422, IMAGE_UNREADABLE) from exc
+        if prepared is None:
+            raise RenderError(422, IMAGE_UNREADABLE)
+        return {"pages": min(prepared.pages, MAX_PAGES), "kind": "image"}
     raise RenderError(415, NO_PAGES)
+
+
+def _converted_image(path: Path) -> bool:
+    """A TIFF or HEIC file, by its own bytes: not shown inline by a browser, so shown page by page as JPEG."""
+
+    with path.open("rb") as handle:
+        return image_pages.sniff(handle.read(16)) in ("tiff", "heic")
 
 
 def page_image_response(path: Path, file_name: str | None, page: int) -> Response:
@@ -117,6 +156,17 @@ def page_image_response(path: Path, file_name: str | None, page: int) -> Respons
     kind = served_type(path, file_name)
     headers = {**NO_STORE, "Content-Security-Policy": PREVIEW_CSP["image"]}
     if kind.media_type != "application/pdf":
+        if not kind.previewable and _converted_image(path):
+            if not 1 <= page <= MAX_PAGES:
+                raise RenderError(404, PAGE_NOT_FOUND)
+            try:
+                jpeg = _cached_page(path, page)
+            except image_pages.FrameUnreadable as exc:
+                raise RenderError(404 if exc.code == "page_not_found" else 422,
+                                  PAGE_NOT_FOUND if exc.code == "page_not_found" else PAGE_IMAGE_UNRENDERABLE) from exc
+            except image_pages.ImageRefused as exc:
+                raise RenderError(422, IMAGE_UNREADABLE) from exc
+            return Response(content=jpeg, media_type="image/jpeg", headers=headers)
         if not kind.previewable or page != 1:
             raise RenderError(404, PAGE_NOT_FOUND)
         return FileResponse(path, media_type=kind.media_type, headers=headers)

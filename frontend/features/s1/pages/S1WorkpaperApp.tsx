@@ -2626,13 +2626,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }
             onPersistCorrect={
               dataMode === "backend"
-                ? async (value, next) => {
+                ? async (value, next, reason) => {
                     try {
                       await submitFieldReview({
                         field: { reviewToken: value.reviewToken },
                         decision: "edited",
                         reviewedValue: next.value,
                         reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
+                        reviewerNote: reason,
                       });
                     } catch (error) {
                       if (handleSessionEnded(error)) return;

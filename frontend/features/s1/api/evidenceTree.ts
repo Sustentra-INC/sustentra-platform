@@ -294,6 +294,8 @@ export interface ScheduleRow {
   candidate_id: string | null;
   /** Duplicate and overlap flags on this record; present only on a flagged record (verification.md). */
   quality?: RecordQualityFlag[];
+  /** True when the record has no accepted service period. The server decides; the page never works it out. */
+  date_missing?: boolean;
   /** B-11: where the record's fuel type came from, when it is not its own decided value. */
   fuel_type_source?: FuelTypeSource;
   /** B-11: `fuel_type_differs_from_line` when the document's own fuel is not the line's. */

@@ -1,7 +1,7 @@
 "use client";
 
 import { NoteButton } from "./Notes";
-import { RecordQualityFlags } from "./QualityChecksPanel";
+import { DateMissingDot, RecordQualityFlags } from "./QualityChecksPanel";
 import { cloneElement, Fragment, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 import { useWindowedRows } from "../hooks/useWindowedRows";
@@ -280,6 +280,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
                                 {note}
                               </span>
                             ))}
+                            <DateMissingDot missing={r.date_missing} />
                             <RecordQualityFlags flags={r.quality} onOpenDocument={onOpenDocument} />
                           </td>
                         ) : (

@@ -348,7 +348,7 @@ describe("extraction review: the document's key, pinned with the cards", () => {
     );
     const key = screen.getByRole("group", { name: "Highlights on the document" });
     expect(key.textContent).toContain("1 not found");
-    expect(within(key).getByText("Not found")).toBeInTheDocument();
+    expect(Array.from(key.querySelectorAll(".s1-dd-key")).map((k) => k.textContent)).toEqual(["1 not found"]);
     fireEvent.click(within(key).getByRole("button", { name: "Extract" }));
     expect(within(key).getByRole("button", { name: "Done extracting" })).toHaveAttribute("aria-pressed", "true");
     expect(seen.at(-1)).toBe(true);
@@ -400,7 +400,9 @@ describe("extraction review: the document's key, pinned with the cards", () => {
     );
     const key = screen.getByRole("group", { name: "Highlights on the document" });
     expect(key.textContent).toContain("2 values read · 1 not found");
-    expect(Array.from(key.querySelectorAll(".s1-dd-key")).map((k) => k.textContent)).toEqual(["To review", "Accepted", "Corrected", "Requests", "Rejected", "Not found"]);
+    // The colours are the swatches on the five state counts above the key, said once; the key adds only "not found".
+    expect(Array.from(key.querySelectorAll(".s1-dd-key")).map((k) => k.textContent)).toEqual(["1 not found"]);
+    expect(Array.from(document.querySelectorAll(".s1-xr-filter .s1-dd-key")).map((k) => k.textContent)).toEqual(["To review", "Accepted", "Corrected", "Requests", "Rejected"]);
     // Adding a value is not saved on staging yet: no switch to highlight a figure.
     expect(within(key).queryByRole("button")).toBeNull();
     // The page is drawn once per render, with the document's marks.

@@ -16,7 +16,7 @@ from typing import Any
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
-from backend.app.services import ai_facility
+from backend.app.services import ai_facility, ai_value_check
 from backend.app.services import calculation_lines as cl
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
@@ -595,6 +595,10 @@ class EvidenceTreeService:
             # replaced from a request reply's file (null otherwise): "New from request · Saved by Claire Q. · ..."
             "valuesToAccept": counts["to_review"],
             "fromRequest": self._from_request(doc.document_id, decisions),
+            # The agreement check (ai_value_check), present only while it is on: the rule values still waiting for a
+            # decision by state, and how many of them Sustentra's AI read differently.
+            **(ai_value_check.row_counts([] if slot.target == cl.BLOCK_SUMMARY else records)
+               if ai_value_check.enabled() else {}),
         }
 
     @staticmethod
@@ -784,6 +788,7 @@ class EvidenceTreeService:
                     "file_name": doc.document.get("file_name"), "page": page, "candidate_id": item.candidate_id,
                     "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
                     "waiting_on": waiting, "rejected_fields": rejected,
+                    **self._ai_read(item),
                     "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
                     "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
                     **fuel_note,
@@ -864,7 +869,8 @@ class EvidenceTreeService:
             extra = record.fields.get(field_name)
             value = (extra.value if extra.status in REVIEWED else extra.extracted) if extra is not None else None
             if extra is not None and value not in (None, ""):
-                cells[key] = {"value": value, "unit": extra.unit, **EvidenceTreeService._source(extra)}
+                cells[key] = {"value": value, "unit": extra.unit, **EvidenceTreeService._source(extra),
+                              **EvidenceTreeService._ai_read(extra, with_read=False)}
         index = record.record_index
         return {
             "record_key": f"{doc.document_id}:{0 if index is None else index}", "record_index": index,
@@ -884,7 +890,8 @@ class EvidenceTreeService:
                      "days": (end - start).days + 1 if start and end and end >= start else None,
                      "label": EvidenceTreeService._date_label(line, record.canonical_type_id, start, end)},
             "activity_quantity": {"value": shown, "unit": unit,
-                                  **(EvidenceTreeService._source(item) if item is not None else {})},
+                                  **(EvidenceTreeService._source(item) if item is not None else {}),
+                                  **(EvidenceTreeService._ai_read(item) if item is not None else {})},
             "cells": cells,
             "saved_by": ({"name": name_of(item.reviewer), "at": _iso(item.reviewed_at)}
                          if reviewed and item.reviewer else None),
@@ -892,6 +899,24 @@ class EvidenceTreeService:
             "page": (item.source_reference or {}).get("page_number") if item is not None else None,
             "candidate_id": item.candidate_id if item is not None else None,
         }
+
+    @staticmethod
+    def _ai_read(item: Any, with_read: bool = True) -> dict[str, Any]:
+        """The agreement check on one value (``ai_value_check``), present only while the check is on and the value
+        has a state: ``ai_check`` and, on a disagreement, what Sustentra's AI read (``ai_read``, with where)."""
+
+        if not ai_value_check.enabled():
+            return {}
+        state = item.ai_check or ai_value_check.NOT_CHECKED
+        out: dict[str, Any] = {"ai_check": state}
+        alternative = item.ai_alternative
+        if with_read and state == ai_value_check.DISAGREE and alternative:
+            ref = alternative.get("source_reference") or {}
+            page = ref.get("page_number")
+            out["ai_read"] = {"value": alternative.get("value"), "unit": alternative.get("unit"),
+                              "page": page if isinstance(page, int) and page > 0 else None,
+                              "sheet": ref.get("sheet_name") or None, "cell": ref.get("cell_or_range") or None}
+        return out
 
     @staticmethod
     def _columns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

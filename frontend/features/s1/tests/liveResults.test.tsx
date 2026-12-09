@@ -97,6 +97,7 @@ describe("the live recalculation as Verification results lines", () => {
   it("takes each box's totals from the reported scope total and the roll-up", () => {
     expect(boxTotals.scope1).toMatchObject({ reported: 1600, state: { tone: "open", label: "Incomplete" } });
     expect(boxTotals.scope1?.recomputed).toBeCloseTo(1411.756, 3);
+    // This response carries no totals_counted_as_zero (an older server), so the browser-built line is the fallback.
     expect(boxTotals.scope1?.notes).toEqual([
       "Counted as 0 (not calculated yet): process sources, purchased industrial gases, agricultural sources.",
     ]);

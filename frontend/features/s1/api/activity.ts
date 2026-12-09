@@ -67,7 +67,7 @@ export const ALL_ACTIVITY_TABS: { key: string; label: string; types: string[] }[
     ],
   },
   { key: "finding", label: "Findings", types: ["workpaper_item_saved", "workpaper_exported", "workpaper_copy_downloaded"] },
-  { key: "methodology", label: "Methodology", types: ["methodology_decision", "methodology_prefill", "methodology_prefill_reused"] },
+  { key: "methodology", label: "Methodology", types: ["methodology_decision", "methodology_box_accepted", "methodology_prefill", "methodology_prefill_reused"] },
   { key: "note", label: "Notes", types: ["comment_added", "comment_edited", "comment_deleted"] },
   { key: "signoff", label: "Sign-offs", types: ["signoff_signed", "signoff_cancelled"] },
 ];

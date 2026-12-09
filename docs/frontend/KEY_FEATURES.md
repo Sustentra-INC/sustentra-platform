@@ -29,12 +29,15 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Add a value by hand: highlight a figure on the page, or type it — `frontend/features/s1/tests/addedByHand.test.tsx` › "saves the box drawn as fractions of the page image"
 - Accept a single value — no test yet
 - Correct a value — `frontend/features/s1/tests/reviewReject.test.tsx` › "can be corrected after it was rejected"
+- Correct asks for a reason when the value has a reading, and shows the server's 422 under the box — `frontend/features/s1/tests/feBackupA.test.tsx` › "shows the server's 422 under the box and keeps what was typed"
 - Reject a value with a reason — `frontend/features/s1/tests/reviewReject.test.tsx` › "asks why, saves the reason, and shows the value as rejected and not used"
 - A card for a key value that was not found (enter the value) — `frontend/features/s1/tests/reviewValueAdapter.test.ts` › "gives the reviewer a card for a key value that was not found, and none for others"
 - Add to requests from a value — `frontend/features/s1/tests/requestScreensFixtureParity.test.tsx` › "draws the Add to requests window for a workspace document as it always has"
 - Flags and Sustentra's AI notes on values, never pre-accepted — `frontend/features/s1/tests/aiValueNote.test.tsx` › "maps the three flags and never pre-accepts a suggested value"
 - Who did it: Read by AI, Checked by system, a person — `frontend/features/s1/tests/provenanceLabels.test.tsx` › "reads Read by AI, Checked by system, and a person's action with their name"
+- Accept all names a value Sustentra's AI read differently and counts it as needing a look — `frontend/features/s1/tests/feBackupA.test.tsx` › "counts ai_disagrees among the values that need a look, and names what the AI read"
 - Accept all on a document — `frontend/features/s1/tests/acceptAll.test.tsx` › "counts from the preview, lists its fields, sends one POST with that count, and records each accept"
+- Fold the document list and the review panel to their edge, and bring them back; the choice is remembered per person — `frontend/features/s1/tests/reviewPanes.test.tsx` › "remembers the choice for the signed-in person, and opens with it next time"
 - Keyboard ↑/↓ through the values — `frontend/features/s1/tests/keyboardNavigation.test.ts` › "moves down without passing the final row"
 - Page filter chips — no test yet
 - Document-only view for a summary document — `frontend/features/s1/tests/summaryBlockReview.test.tsx` › "opens document-only with the summary note, and offers no values to accept"
@@ -63,20 +66,21 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 ## Data point review (line schedule)
 
 - An accepted value whose record still waits on a field is listed, "Not counted yet — waiting on <field>" — `frontend/features/s1/tests/evidenceTree.test.tsx` › "lists an accepted value whose record still waits on a field, as Not counted yet"
+- A record with no accepted service period shows the red dot "No service period: check the bill's dates", on Data point review and Step 1 — `frontend/features/s1/tests/feBackupA.test.tsx` › "shows the words for a record with no accepted service period, and nothing otherwise"
 - Opening a line's schedule from a link — `frontend/features/s1/tests/scheduleDeepLink.test.tsx` › "waits for the workspace, then shows the schedule, never Evidence"
 
 ## Methodology review
 
-- Accept on a suggestion; Edit, Reject and the rest in the ⋯ menu; Revert on a decided row — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "shows Accept as the only visible action on a suggestion; Edit, Reject and the rest sit in the ⋯ menu, Revert only on a decided one"
-- Accept all suggestions in a section, after a confirm — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "accepts every suggestion in a section only after a confirm that says how many"
-- Raise a methodology request from a row — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "offers the action on a row, opens the same Add to requests window and raises a methodology request"
-- Sections grouped and folded from their header — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "sets the groups under Inventory Boundary and Methods, and folds a section from its header"
+- Accept on a suggestion; Edit and Reject as buttons on the line; Revert on a decided line — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "offers Accept, Edit and Reject on a suggestion and Edit and Revert on a decided line, as buttons on the line"
+- Accept a whole box (the server's box route), with the skipped rows' reasons — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "accepts a box and shows why each skipped row was left"
+- Add a Methodology box to the requests — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "opens the Add to requests window for the box and raises a methodology request on its request key"
+- Boxes folded from their title — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "sets each group in a box of its own and folds a box from its title"
 
 ## Verification
 
 - Verification work entered before the saved work has loaded is kept and saved — `frontend/features/s1/tests/workpaperSyncLateLoad.test.tsx` › "is kept when the load lands, and is then saved: a late load never overwrites it"
 - A failed Verification save is shown on Verification — `frontend/features/s1/tests/workpaperSyncLateLoad.test.tsx` › "is shown at the top of Verification"
-- Values awaiting review on Verification: one line per document, each opens its document — `frontend/features/s1/tests/recalculation.test.tsx` › "lists the values awaiting review one line per document, each opening its document, with the GWP set in the header"
+- Values awaiting review on Verification: one summary line that folds open to one row per document, each opens its document — `frontend/features/s1/tests/recalculation.test.tsx` › "opens to one row per document: its name as a link, and a count (a multi-record file collapses to its records)"
 - Resolve a possible duplicate or overlap on screen, with a reason — `frontend/features/s1/tests/qualityChecks.test.tsx` › "offers Not a duplicate and Separate meters, asks for a reason, and sends it"
 - A resolved duplicate shows who, when and why, and can be reopened — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows who resolved it, when and why, and offers Reopen"
 - Duplicate and overlap flags show on the records themselves — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows a record's own open flags with the server's sentence and the other document, and hides a resolved one"
@@ -85,6 +89,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - The GWP set chosen in Methodology review is named — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review and offers no picker of its own"
 - Examine a line, recorded as the signed-in person — `frontend/features/s1/tests/liveResults.test.tsx` › "opens the calculation panel on a row and records the signed-in person as examiner"
 - Register a finding on a line — `frontend/features/s1/tests/liveResults.test.tsx` › "registers a finding on a line from its calculation card, as Output and the Excel export list them"
+- Totals that count a category as 0 say so, from the server's flag — `frontend/features/s1/tests/feBackupA.test.tsx` › "carries the server's labels on the box and inventory totals, and only where the flag is true"
 - Recalculation inputs list the values not reviewed yet — no test yet
 
 ## Sign-off and notes (Methodology review, Verification and other pages)
@@ -120,6 +125,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Requests the page holds are listed when the tree can't be read — `frontend/features/s1/tests/requestsPage.test.tsx` › "says so and lists the requests the page holds, with their status and no folders"
 - "N values waiting for review" on Requests, with Review now — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows the count of values waiting for review, and Review now opens the review"
 - Sidebar badge on Requests: how many await your review — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows how many requests await review, and nothing at 0"
+- A request row says the request, then its document, facility and period, each once; who raised it and when sit in Last activity — `frontend/features/s1/tests/requestsPage.test.tsx` › "names the document, facility and who raised it once each, and the status column is the chip alone"
 - Requests filed on their node, with status and counts — `frontend/features/s1/tests/requestsPage.test.tsx` › "files each request on one node, with its status, counts and the strip's tabCounts"
 
 ## Dashboard

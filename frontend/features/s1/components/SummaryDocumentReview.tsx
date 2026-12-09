@@ -226,7 +226,6 @@ export function useMethodologyFacts({
                     record={records.get(def.fieldId)!}
                     busy={busy}
                     entitiesNamed={false}
-                    onMarkFollowUp={() => undefined}
                     onAct={(run) => void act(run)}
                     onOpenDocument={(_id, source: SourceAt | undefined) => select(def.fieldId, source?.entry ?? first?.entry ?? null, source?.page)}
                     selected={sel?.fieldId === def.fieldId}
@@ -312,7 +311,6 @@ export function SummaryDocumentReview({
           <div className="s1-xr-src">
             <div className="s1-xr-src-head">
               <div className="s1-xr-src-fn">{fileName}</div>
-              <div className="s1-muted">The uploaded document, each fact outlined where it was read.</div>
             </div>
             <div className="s1-xr-src-body">
               <div className="s1-xr-page s1-xr-realpage">

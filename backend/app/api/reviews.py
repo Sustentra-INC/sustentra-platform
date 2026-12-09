@@ -58,7 +58,7 @@ def configure_service(service: ReviewDecisionService) -> None:
     _service = service
 
 
-MAX_NOTE = 500
+MAX_NOTE = 1000
 
 
 class ReviewDecisionRequest(BaseModel):
@@ -74,6 +74,24 @@ class ReviewDecisionRequest(BaseModel):
     reviewed_by: str | None = None
     approved_value: str | float | int | bool | None = None
     approved_unit: str | None = None
+
+
+# Fields whose "edit" picks between values the bill prints instead of correcting a misread one (E7: which of the two
+# printed quantities counts, ``primary`` or ``alternate``): no reason is required. Values and notes are checked as ever.
+REASON_EXEMPT_FIELDS = frozenset({"quantity_basis"})
+
+
+def _edit_replaces_a_value(document_id: str, candidate_id: str, user: CurrentUser) -> bool:
+    """Whether an edit of this candidate replaces a value the field already has: the reading's own value, or a standing
+    accepted or edited decision (``added_values.edit_replaces_a_value``, the highlighter's rule)."""
+
+    from backend.app.api.added_values import edit_replaces_a_value
+
+    results = visible(current_pipeline_service().list_extraction_results_by_document(document_id), user)
+    if not results:
+        return False
+    items = [i for i in (results[-1].get("items") or []) if isinstance(i, dict)]
+    return edit_replaces_a_value(items, visible(_service.list_by_document(document_id), user), candidate_id)
 
 
 def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
@@ -200,6 +218,11 @@ def review_field(
         raise HTTPException(status_code=422, detail="note_invalid") from None
     if payload.decision == "rejected" and not note:
         raise HTTPException(status_code=400, detail="Say why the value is rejected: a reason is required.")
+    if (payload.decision == "edited" and not note and field_name not in REASON_EXEMPT_FIELDS
+            and _edit_replaces_a_value(document_id, candidate_id, user)):
+        # E8 (R34): a correction of a value the field already has says why (the same rule as the highlighter); the
+        # extracted value stays on record. Filling a field the read left empty keeps the note optional.
+        raise HTTPException(status_code=422, detail="reason_required")
 
     try:
         return _service.submit_decision(

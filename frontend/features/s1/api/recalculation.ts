@@ -317,6 +317,8 @@ export interface CalcLineStep1Row {
   counted_in_base: number | null;
   /** Duplicate and overlap flags on this record; present only on a flagged record (verification.md). */
   quality?: RecordQualityFlag[];
+  /** True when the record has no accepted service period. The server decides; the page never works it out. */
+  date_missing?: boolean;
 }
 
 /** The company's side of a line: its annual activity run through the same steps and factors. */
@@ -511,8 +513,18 @@ export interface EfSourceUsed {
   edition: string;
 }
 
+/** R-6: a total that adds a category not built, or with no evidence, as 0. The server sets the flag; the page never works it out. */
+export interface CountedAsZeroTotal {
+  includes_counted_as_zero: boolean;
+  counted_as_zero: { source: string; label: string; reason: string }[];
+}
+
+export type CountedAsZeroKey = "scope1" | "scope2_location" | "scope2_market" | "inventory_location" | "inventory_market";
+
 export interface Recalculation {
   engagement_id: string;
+  /** R-6: per total, whether it includes categories counted as 0, and which. Absent on an older server. */
+  totals_counted_as_zero?: Partial<Record<CountedAsZeroKey, CountedAsZeroTotal>>;
   /** R-3: the factor sources the counted lines were calculated on, default first; `[]` where nothing is counted. */
   ef_sources_used?: {
     scopes: { scope1: EfSourceUsed[]; scope2_location: EfSourceUsed[]; scope2_market: EfSourceUsed[] };

@@ -25,7 +25,7 @@ from backend.app.services import document_split as ds
 from backend.app.services.ai_extraction import AiExtraction
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
-from backend.app.services import ai_read_progress
+from backend.app.services import ai_fill_policy, ai_read_progress, ai_value_check
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_routing import AiRouting, RoutingResult
 from backend.app.services.document_parts import READ_IN_PART
@@ -203,6 +203,19 @@ class PipelineOrchestrationService:
                 str(org_id), [str(document_id)])
         except Exception:
             return False
+
+    def _grandfathered(self, document_id: str | None) -> ai_fill_policy.Grandfather:
+        """The fields a person already accepted from Sustentra's AI on this document, so a re-read may offer them again
+        under the per-type fill rule. A lookup that fails narrows nothing (today's behaviour): an accepted value is
+        never voided by the rule."""
+
+        if not document_id:
+            return ai_fill_policy.NONE
+        try:
+            return ai_fill_policy.grandfathered(self._review_service.list_by_document(str(document_id)))
+        except Exception:
+            logger.warning("ai fill policy: the document's decisions could not be read; no field is narrowed")
+            return ai_fill_policy.UNREADABLE
 
     @property
     def type_confirmation_store(self) -> Any:
@@ -753,6 +766,7 @@ class PipelineOrchestrationService:
                             f"{narrowed_to}, the match with its own reader."
                         )
                         canonical_type_id = narrowed_to
+                    rule_result = extraction_result  # what the rules alone read: the agreement check labels these values
                     assist = self._ai_extraction.assist(
                         parser_output=parser_output,
                         extraction_result=extraction_result,
@@ -768,6 +782,7 @@ class PipelineOrchestrationService:
                             if not planned_types or canonical_type_id in planned_types else []
                         ),  # a primary that is not among the planned types has no extra fields on this document
                         progress=read_scope,
+                        grandfather=lambda: self._grandfathered(resolved_document_id),
                     )
                     extraction_result = assist.result
                     warnings.extend(assist.warnings)
@@ -781,6 +796,16 @@ class PipelineOrchestrationService:
                         deadline=ai_deadline, **({"progress": read_scope} if read_scope is not None else {}))
                     if suggestion is not None:
                         extraction_result = {**extraction_result, "facility_suggestion": suggestion.as_record()}
+                    ai_settings = getattr(self._ai_extraction, "settings", None) or get_settings()
+                    if (ai_value_check.enabled(ai_settings) and ai_settings.ai_suggestions_enabled and org_id
+                            and not getattr(assist, "reading", False)):
+                        # A second, independent read that only labels the rules' values (ai_value_check). It adds no
+                        # warning: a check that stops never makes the document partly read.
+                        extraction_result = ai_value_check.run(
+                            self._ai_extraction, settings=ai_settings, parser_output=parser_output,
+                            rule_result=rule_result, result=extraction_result, targets=extraction_targets,
+                            canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
+                            engagement_id=engagement_id, started=started)
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
@@ -1162,6 +1187,9 @@ class PipelineOrchestrationService:
                     "items": copy.deepcopy(extraction_result.get("items") or []),
                     **({"facility_suggestion": copy.deepcopy(extraction_result["facility_suggestion"])}
                        if extraction_result.get("facility_suggestion") else {}),
+                    # the agreement check's counts (ai_value_check); present only when the check ran
+                    **({ai_value_check.SUMMARY_KEY: copy.deepcopy(extraction_result[ai_value_check.SUMMARY_KEY])}
+                       if isinstance(extraction_result.get(ai_value_check.SUMMARY_KEY), dict) else {}),
                     "org_id": run.get("org_id"),
                     "created_at": run.get("completed_at") or run.get("created_at"),
                 }

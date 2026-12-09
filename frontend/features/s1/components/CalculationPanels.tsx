@@ -1,7 +1,7 @@
 "use client";
 
 import { ProvenanceLabel } from "./ProvenanceLabel";
-import { RecordQualityFlags } from "./QualityChecksPanel";
+import { DateMissingDot, RecordQualityFlags } from "./QualityChecksPanel";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -414,6 +414,7 @@ function Step1Block({
                       source={{ kind: "document", file: name, documentId: r.document_id, candidateId: r.candidate_id ?? undefined }}
                       onOpen={onOpenDocument ? () => onOpenDocument(r.document_id, r.candidate_id ?? undefined) : undefined}
                     />
+                    <DateMissingDot missing={r.date_missing} />
                     <RecordQualityFlags flags={r.quality} onOpenDocument={onOpenDocument} />
                   </td>
                   <td>

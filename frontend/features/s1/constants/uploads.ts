@@ -18,6 +18,7 @@ export const UPLOAD_TOO_LARGE = `This file is larger than the ${MAX_UPLOAD_MB} M
  */
 export const READABLE_UPLOAD_EXTENSIONS = [
   ".pdf",
+  ".doc",
   ".docx",
   ".xlsx",
   ".xlsm",
@@ -27,11 +28,14 @@ export const READABLE_UPLOAD_EXTENSIONS = [
   ".md",
   ".markdown",
   ".eml",
+  ".msg",
   ".png",
   ".jpg",
   ".jpeg",
   ".tif",
   ".tiff",
+  ".heic",
+  ".heif",
 ] as const;
 
 export const READABLE_UPLOAD_TYPES: ReadonlySet<string> = new Set([
@@ -42,10 +46,14 @@ export const READABLE_UPLOAD_TYPES: ReadonlySet<string> = new Set([
   "application/vnd.ms-excel",
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/msword",
   "message/rfc822",
+  "application/vnd.ms-outlook",
   "image/png",
   "image/jpeg",
   "image/tiff",
+  "image/heic",
+  "image/heif",
 ]);
 
 /**
@@ -53,7 +61,7 @@ export const READABLE_UPLOAD_TYPES: ReadonlySet<string> = new Set([
  * decides first): image formats the parser knows but no reader opens, and Outlook messages
  * (.msg), not read yet even when the browser calls one message/rfc822.
  */
-export const UNREADABLE_EXTENSIONS: readonly string[] = [".gif", ".bmp", ".webp", ".msg"];
+export const UNREADABLE_EXTENSIONS: readonly string[] = [".gif", ".bmp", ".webp"];
 
 /** The file pickers' `accept` list. */
 export const UPLOAD_ACCEPT = READABLE_UPLOAD_EXTENSIONS.join(",");
@@ -89,8 +97,8 @@ export function isReadableUpload(file: { name: string; type?: string }): boolean
 /** The same words as the upload route's 415. */
 export function unreadableUploadMessage(filename: string): string {
   return (
-    `${filename} can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, ` +
-    "an email (.eml), or a scan or photo (PNG, JPG or TIFF)."
+    `${filename} can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, ` +
+    "an email (.eml or .msg), or a scan or photo (PNG, JPG, TIFF or HEIC)."
   );
 }
 

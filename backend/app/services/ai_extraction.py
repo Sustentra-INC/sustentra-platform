@@ -65,9 +65,11 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.app.adapters.llm.base import MAX_RETRIES, REQUEST_TIMEOUT_S, LlmClient
 from backend.app.core.config import Settings, get_settings
-from backend.app.services import ai_read_cache, ai_read_progress, ai_record_fill
+from backend.app.reference.ai_fill_policy_loader import ShapeRule
+from backend.app.services import ai_fill_policy, ai_read_cache, ai_read_progress, ai_record_fill
 from backend.app.services import document_parts as dp
 from backend.app.services import printed_numbers as pn
+from backend.app.services.ai_record_fill import CheckCoverage
 from backend.app.services.ai_locator import (
     DocumentLine,
     Located,
@@ -82,6 +84,7 @@ from backend.app.services.ai_locator import (
 from backend.app.services.ai_routing import UNAVAILABLE, DbLedger, Ledger, new_client
 from backend.app.services.extraction_candidate_service import ExtractionCandidateService
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
+from backend.app.services.reviewed_evidence import record_key_of
 
 logger = logging.getLogger(__name__)
 
@@ -189,13 +192,17 @@ def records_of(items: Sequence[Mapping[str, Any]]) -> list[int]:
 
 
 def ask_fields(items: Sequence[Mapping[str, Any]], targets: Sequence[Mapping[str, Any]],
-               gap_targets: Sequence[Mapping[str, Any]], record: int | None = None) -> list[AskField]:
+               gap_targets: Sequence[Mapping[str, Any]], record: int | None = None,
+               allow: Callable[[str, Mapping[str, Any] | None], bool] | None = None) -> list[AskField]:
     """The fields to ask for, or none when there is nothing missing and no known-gap field to add.
 
     Only the candidates of ``record`` (None: the document's own) are looked at: a document with
     several records is filled record by record by ``ai_record_fill`` instead, and no record is ever
     created. The rule-read fields are included as ``check`` fields only when a call
-    is made anyway."""
+    is made anyway.
+
+    ``allow(field, item)`` (the per-type fill rule, ``ai_fill_policy``): a missing or gap field it refuses is not asked
+    (``item``: the empty candidate, None for a gap field)."""
 
     by_field = {str(t.get("field_id")): t for t in targets}
     document_level: dict[str, Mapping[str, Any]] = {}
@@ -209,9 +216,11 @@ def ask_fields(items: Sequence[Mapping[str, Any]], targets: Sequence[Mapping[str
         if target is None:
             continue
         empty = item.get("normalized_value") is None and item.get("raw_value") is None
+        if empty and allow is not None and not allow(name, item):
+            continue
         (asked if empty else checks).append(_ask(target, "missing" if empty else "check"))
     for target in gap_targets:
-        if str(target.get("field_id")) not in document_level:
+        if str(target.get("field_id")) not in document_level and (allow is None or allow(str(target.get("field_id")), None)):
             asked.append(_ask(target, "gap"))
     if not asked or all(f.name == "statement_date" for f in asked):
         return []  # a missing statement date alone is not worth a Claude call
@@ -547,6 +556,15 @@ def merge(extraction_result: Mapping[str, Any], found: Mapping[str, list[Verifie
 # --- the service -------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
+class CheckPlan:
+    """An agreement check's limits (``ai_value_check``): the spend cap it stops at (a fraction of the monthly cap, USD)
+    and the most calls it makes for one document."""
+
+    cap_usd: float
+    max_calls: int
+
+
+@dataclass(frozen=True)
 class AssistOutcome:
     """``result`` is the extraction result to persist: the one given, unchanged, when nothing was
     added. ``warnings`` are pipeline warnings (counts and codes only)."""
@@ -562,6 +580,8 @@ class AssistOutcome:
     # True when the read stopped for time and its progress is kept: the reader's next pass reads the rest (RD-1).
     # ``not_read`` then says what is left so far; it is not an ending.
     reading: bool = False
+    # An agreement check only: what it read (``ai_record_fill.CheckCoverage``); None otherwise.
+    check: CheckCoverage | None = None
 
 
 class AiExtraction:
@@ -581,7 +601,9 @@ class AiExtraction:
                extraction_targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str,
                org_id: str | None, engagement_id: str, started: float | None = None,
                gap_targets: Callable[[], Sequence[Mapping[str, Any]]] = lambda: (),
-               independent: bool = False, progress: ai_read_progress.ReadScope | None = None) -> AssistOutcome:
+               independent: bool = False, progress: ai_read_progress.ReadScope | None = None,
+               grandfather: ai_fill_policy.Grandfather | Callable[[], ai_fill_policy.Grandfather] = ai_fill_policy.NONE,
+               check: CheckPlan | None = None) -> AssistOutcome:
         """Add Claude's verified readings to the extraction result. Never raises.
 
         ``progress``: the processing run's saved-progress scope (the reader, ``S1_PROCESSING=queued``). With it a
@@ -591,15 +613,30 @@ class AiExtraction:
         ``independent`` is for the accuracy harness only (default off, production never sets it): every field is
         asked of every part, the header says nothing of what the rules read, and the result's candidates start
         empty, so what comes back is the AI's reading alone. The record structure of a multi-record file is still
-        the extractor's."""
+        the extractor's.
+
+        Where Sustentra's AI may fill a field the rules left empty is decided per document type and shape
+        (``ai_fill_policy``; a type not in its table is filled as before). ``grandfather``: the fields a person already
+        accepted from Sustentra's AI, which may be asked again so a re-read keeps offering them (or a function giving
+        them, called only when the AI is on).
+
+        ``check`` (production's agreement check, ``ai_value_check``): an independent read, as above, that only labels
+        what the rules read. It asks the rules' fields only (never an AI-only or display-only one), stops at
+        ``check.cap_usd`` and after ``check.max_calls`` calls (a log is then sampled evenly), takes no saved progress
+        and no cache, and puts what it read in ``AssistOutcome.check``. Its warnings are the caller's to drop: a check
+        that stops must never mark the document as partly read."""
 
         settings = self.settings
+        independent = independent or check is not None
         if not settings.ai_suggestions_enabled or not org_id or extraction_result.get("halt_reason"):
-            return AssistOutcome(extraction_result)
+            return AssistOutcome(extraction_result, check=None if check is None else CheckCoverage(stop="ai_off"))
         try:
+            if callable(grandfather):
+                grandfather = grandfather()
             shown = [canonical_type_id, file_name, [[ln.alias, ln.text] for ln in row_lines(parser_output)],
                      [[i.get("record_index"), i.get("field_name"), i.get("normalized_value"), i.get("unit")]
-                      for i in extraction_result.get("items") or []]]
+                      for i in extraction_result.get("items") or []],
+                     [ai_fill_policy.fingerprint(), grandfather.fingerprint()]]
             key = ai_read_cache.digest(FEATURE, settings, shown)
             ids = {"document_id": str(extraction_result.get("document_id") or ""),
                    "evidence_id": str(extraction_result.get("evidence_id") or "")}
@@ -611,7 +648,7 @@ class AiExtraction:
                                      int(data.get("windows_read") or 0), None)
             outcome = self._assist(settings, parser_output, extraction_result, extraction_targets, canonical_type_id,
                                    file_name, org_id, engagement_id, self._clock() if started is None else started,
-                                   gap_targets, independent, None if independent else progress)
+                                   gap_targets, independent, None if independent else progress, grandfather, check)
             if shown[2] and not independent and outcome.not_read is None and outcome.windows_read \
                     and not any(str(w).startswith(UNAVAILABLE) for w in outcome.warnings):
                 result = {k: v for k, v in outcome.result.items() if k not in ids}
@@ -621,38 +658,50 @@ class AiExtraction:
             return outcome
         except Exception as exc:  # the pipeline must go on; the type only is logged
             logger.warning("ai extraction: failed (%s)", type(exc).__name__)
-            return AssistOutcome(extraction_result, [f"{UNAVAILABLE}: Sustentra's AI could not be used to read the values."])
+            return AssistOutcome(extraction_result, [f"{UNAVAILABLE}: Sustentra's AI could not be used to read the values."],
+                                 check=None if check is None else CheckCoverage(stop="read_stopped"))
 
     def _assist(self, settings: Settings, parser_output: dict[str, Any], extraction_result: dict[str, Any],
                 targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str, org_text: str,
                 engagement_id: str, started: float,
                 gap_targets: Callable[[], Sequence[Mapping[str, Any]]], independent: bool = False,
-                progress: ai_read_progress.ReadScope | None = None) -> AssistOutcome:
+                progress: ai_read_progress.ReadScope | None = None,
+                grandfather: ai_fill_policy.Grandfather = ai_fill_policy.NONE,
+                check: CheckPlan | None = None) -> AssistOutcome:
         org_id = uuid.UUID(org_text)
         client = self._client_factory(settings)
         lines = row_lines(parser_output)
         if client is None or not lines:
-            return AssistOutcome(extraction_result)
+            return AssistOutcome(extraction_result, check=None if check is None else
+                                 CheckCoverage(stop="ai_off" if client is None else "no_text"))
         original = extraction_result  # an independent read keeps the extractor's record structure from this
         if independent:
             extraction_result = ai_record_fill.blank_values(extraction_result)
         items: list[dict[str, Any]] = list(extraction_result.get("items") or [])
-        ai_gaps = [t for t in gap_targets() if t.get("ai_only")]
+        ai_gaps = [] if check is not None else [t for t in gap_targets() if t.get("ai_only")]  # a check labels the rules' values
         gaps = list(ai_gaps)
         # A display-only rule field the bill did not print has no item: Claude may still fill it.
-        gaps += [t for t in targets if t.get("field_id") in DISPLAY_ONLY_FIELDS]
+        gaps += [] if check is not None else [t for t in targets if t.get("field_id") in DISPLAY_ONLY_FIELDS]
         records = records_of(items)
+        # Where Sustentra's AI may fill what the rules left empty: per type and shape. Not for the accuracy harness,
+        # which asks every field of everything.
+        rule = ai_fill_policy.OPEN if independent else ai_fill_policy.rule_for_run(canonical_type_id, len(records) > 1)
         if len(records) > 1:  # several records: each record's own empty fields, from its own rows (MVP-238)
             return self._fill_records(settings, client, lines, parser_output, original if independent else
                                       extraction_result, targets, canonical_type_id, file_name, org_id,
                                       engagement_id, started, independent, ai_gaps,
-                                      None if independent else progress)
+                                      None if independent else progress, rule, grandfather, check)
         record = records[0] if records else None
-        asked = ask_fields(items, targets, gaps, record)
+        keys = {record: record_key_of(i) for i in items if i.get("record_index") == record and record_key_of(i)}
+
+        def allow(name: str, item: Mapping[str, Any] | None) -> bool:
+            return ai_fill_policy.allows(rule, grandfather, name, keys.get(record), record)
+
+        asked = ask_fields(items, targets, gaps, record, allow)
         if not asked:
-            return AssistOutcome(extraction_result)
+            return AssistOutcome(extraction_result, check=None if check is None else CheckCoverage(stop="not_asked"))
         ledger = self._ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
+        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd if check is None else check.cap_usd)
         capped = spend.reached(fresh=False)
         max_chars = part_chars(settings)
 
@@ -676,6 +725,8 @@ class AiExtraction:
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
                 log.stop(ai_read_progress.LIMIT)
+            if check is not None:
+                return AssistOutcome(original, check=CheckCoverage(stop="cap_reached"))
             return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
                                 not_read=ai_record_fill.NO_VALUES)  # C-1: partly read
         system = system_prompt(asked, sheets=any(isinstance(line, RowLine) for line in lines))
@@ -694,6 +745,7 @@ class AiExtraction:
         replayed = 0  # parts an earlier pass read, taken from the saved progress
         not_read: str | None = None
         reading = False
+        stop: str | None = None  # an agreement check: why the read ended before the last part
         for part in parts():
             if log is not None and part.index <= log.done_at_open:
                 _replay(log.parts[part.index - 1], by_name, found, dropped)
@@ -703,7 +755,11 @@ class AiExtraction:
                 not_read = dp.not_read(lines, part)
                 warnings.append(dp.read_in_part(not_read, dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)))
                 break
+            if check is not None and read >= check.max_calls:
+                stop = "check_limit"
+                break
             if not deadline.allows(CALL_WORST_CASE_S):
+                stop = "read_stopped"
                 not_read = dp.not_read(lines, part)
                 if log is not None:  # out of time, not out of parts: the next pass goes on from here
                     reading = True
@@ -712,6 +768,7 @@ class AiExtraction:
                     warnings.append(dp.read_in_part(not_read, dp.TIME_REASON))
                 break
             if (read and spend.reached()) or (not read and capped):
+                stop = "cap_reached"
                 not_read = dp.not_read(lines, part)
                 warnings.append(dp.read_in_part(not_read))
                 if log is not None:
@@ -731,6 +788,7 @@ class AiExtraction:
             except Exception as exc:  # network, auth, rate limit: no reply, so nothing to record
                 logger.warning("ai extraction: Claude call failed (%s)", type(exc).__name__)
                 warnings.append(f"{UNAVAILABLE}: Sustentra's AI could not be reached after {replayed + read} of {planned} parts.")
+                stop = "read_stopped"
                 not_read = dp.not_read(lines, part)
                 warnings.append(dp.read_in_part(not_read, dp.FAILED_REASON))
                 if log is not None:
@@ -745,6 +803,7 @@ class AiExtraction:
                         int((self._clock() - began) * 1000))
             if reply.outcome != "ok" or reply.output is None:
                 warnings.append(f"{UNAVAILABLE}: Sustentra's AI gave no usable answer ({reply.outcome}) for part {part.index}.")
+                stop = "read_stopped"
                 not_read = dp.not_read(lines, part)
                 warnings.append(dp.read_in_part(not_read, dp.FAILED_REASON))
                 if log is not None:
@@ -779,17 +838,22 @@ class AiExtraction:
         logger.info("ai extraction: suggested=%d disagrees=%d conflicts=%d dropped=%d parts=%d replayed=%d cost_microusd=%d",
                     counts["suggested"], counts["disagrees"], counts["conflicts"], sum(dropped.values()), read,
                     replayed, cost)
-        return AssistOutcome(result, warnings, counts["suggested"], dict(dropped), cost, parts_read, not_read, reading)
+        return AssistOutcome(result, warnings, counts["suggested"], dict(dropped), cost, parts_read, not_read, reading,
+                             None if check is None else CheckCoverage(stop=stop, calls=read))
 
     def _fill_records(self, settings: Settings, client: LlmClient, lines: Sequence[DocumentLine],
                       parser_output: Mapping[str, Any], extraction_result: dict[str, Any],
                       targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str,
                       org_id: uuid.UUID, engagement_id: str, started: float,
                       independent: bool = False, ai_gaps: Sequence[Mapping[str, Any]] = (),
-                      progress: ai_read_progress.ReadScope | None = None) -> AssistOutcome:
+                      progress: ai_read_progress.ReadScope | None = None,
+                      rule: ShapeRule = ai_fill_policy.OPEN,
+                      grandfather: ai_fill_policy.Grandfather = ai_fill_policy.NONE,
+                      check: CheckPlan | None = None) -> AssistOutcome:
         """A file with several records: ``ai_record_fill`` asks for each record's empty fields from its own rows,
         and for the AI-only fields (``ai_gaps``) of each record that has no candidate for them. The calls are the
-        parts of a resumable read (``progress``), as for a single document."""
+        parts of a resumable read (``progress``), as for a single document. ``rule``: the fields the per-type fill rule
+        lets it fill (a field it refuses is not asked, so a record with nothing else missing costs no call)."""
 
         items = list(extraction_result.get("items") or [])
         fields = {str(t["field_id"]): _ask(t, "missing") for t in targets if t.get("field_id")}
@@ -798,14 +862,24 @@ class AiExtraction:
             if gap.get("field_id") and str(gap["field_id"]) not in fields:
                 fields[str(gap["field_id"])] = _ask(gap, "missing")
         ledger = self._ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
+        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd if check is None else check.cap_usd)
         confidence_of = _confidence_of(parser_output)
         convention = pn.convention_of(line.text for line in lines)
         decimal_comma = convention.decimal_comma
         document_id = str(extraction_result.get("document_id") or parser_output.get("document_id") or "") or None
+        keys: dict[int, str] = {}
+        for entry in items:
+            if entry.get("record_index") is not None and record_key_of(entry):
+                keys.setdefault(int(entry["record_index"]), str(record_key_of(entry)))
+
+        def allow(record: int, name: str) -> bool:
+            return ai_fill_policy.allows(rule, grandfather, name, keys.get(record), record)
+
         if progress is None and spend.reached(fresh=False):  # with progress the run itself stops (and says so)
+            if check is not None:  # nothing read: the whole check stopped at the limit
+                return AssistOutcome(extraction_result, check=CheckCoverage(stop="cap_reached"))
             asks, _ = ai_record_fill.record_asks(lines, items, set(fields), ai_record_fill.record_rows(lines, items),
-                                                 ai_only=ai_only)
+                                                 ai_only=ai_only, allow=None if independent else allow)
             if not asks:
                 return AssistOutcome(extraction_result)
             return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
@@ -818,10 +892,12 @@ class AiExtraction:
             min_quote=MIN_QUOTE, spend=spend, deadline=dp.deadline_for(settings, started, self._clock),
             worst_case_s=CALL_WORST_CASE_S, max_chars=part_chars(settings), clock=self._clock,
             independent=independent, ai_only=ai_only, progress=progress,
+            allow=None if independent else allow, check_max_calls=None if check is None else check.max_calls,
             digest_of=lambda shown: ai_read_cache.digest(
                 FEATURE, settings, [VERIFY_VERSION, canonical_type_id, file_name, settings.ai_part_tokens, shown]))
         if filled is None:
-            return AssistOutcome(extraction_result)
+            return AssistOutcome(extraction_result, check=None if check is None else
+                                 CheckCoverage(stop="not_asked"))
         warnings = list(filled.warnings)
         result = filled.result
         if filled.calls or filled.replayed:
@@ -831,7 +907,7 @@ class AiExtraction:
         logger.info("ai extraction: records suggested=%d dropped=%d calls=%d cost_microusd=%d", filled.suggested,
                     sum(filled.dropped.values()), filled.calls, filled.cost_microusd)
         return AssistOutcome(result, warnings, filled.suggested, filled.dropped, filled.cost_microusd,
-                             filled.calls + filled.replayed, filled.not_read, filled.reading)
+                             filled.calls + filled.replayed, filled.not_read, filled.reading, filled.check)
 
 
 def _pack(found: Sequence[Verified], dropped: Mapping[str, int]) -> dict[str, Any]:

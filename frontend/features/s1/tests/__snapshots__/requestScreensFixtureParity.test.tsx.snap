@@ -1445,15 +1445,14 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       aria-expanded="false"
                       class="s1-reqtree-title"
                       data-thread-for="ASK-SEED-2"
+                      title="kent_gas_sep_2025.pdf · Kent Cannery · Sep 2025: the service period end date was not found · please confirm it."
                       type="button"
                     >
-                      kent_gas_sep_2025.pdf · Kent Cannery · Sep 2025: the service period end date was not found · please confirm it.
+                      the service period end date was not found · please confirm it.
                     </button>
                     <span
                       class="s1-req-meta"
                     >
-                      Raised on
-                       
                       <button
                         class="s1-doc-link s1-req-item"
                         title="kent_gas_sep_2025.pdf"
@@ -1461,11 +1460,14 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       >
                         kent_gas_sep_2025.pdf
                       </button>
-                       · M. Osei · Sep 15, 2025
+                       · 
+                      Kent Cannery
+                       · 
+                      Sep 2025
                       <span
                         class="s1-reqtree-inline"
                       >
-                         · Replies 1 · Sep 15, 2025
+                         · Replies 1 · Sep 15, 2025 · Raised by M. Osei
                       </span>
                     </span>
                   </div>
@@ -1490,10 +1492,15 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 </span>
               </td>
               <td
-                class="s1-num s1-reqtree-c-last"
+                class="s1-reqtree-c-last"
               >
                 <span>
                   Sep 15, 2025
+                </span>
+                <span
+                  class="s1-req-last__by"
+                >
+                  Raised by M. Osei
                 </span>
               </td>
               <td
@@ -2175,15 +2182,14 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       aria-expanded="false"
                       class="s1-reqtree-title"
                       data-thread-for="ASK-SEED-1"
+                      title="scan_0417.pdf · Modesto Bottling · Aug 2025: the scan is unreadable · please re-send a legible copy."
                       type="button"
                     >
-                      scan_0417.pdf · Modesto Bottling · Aug 2025: the scan is unreadable · please re-send a legible copy.
+                      the scan is unreadable · please re-send a legible copy.
                     </button>
                     <span
                       class="s1-req-meta"
                     >
-                      Raised on
-                       
                       <button
                         class="s1-doc-link s1-req-item"
                         title="scan_0417.pdf"
@@ -2191,7 +2197,10 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       >
                         scan_0417.pdf
                       </button>
-                       · M. Osei · Sep 14, 2025
+                       · 
+                      Modesto Bottling
+                       · 
+                      Aug 2025
                        · 
                       <span
                         class="s1-reqtree-new"
@@ -2205,7 +2214,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       <span
                         class="s1-reqtree-inline"
                       >
-                         · Replies 2 · 1 file · Sep 16, 2025
+                         · Replies 2 · 1 file · Sep 16, 2025 · Raised by M. Osei · Sep 14, 2025
                       </span>
                     </span>
                   </div>
@@ -2231,10 +2240,15 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 </span>
               </td>
               <td
-                class="s1-num s1-reqtree-c-last"
+                class="s1-reqtree-c-last"
               >
                 <span>
                   Sep 16, 2025
+                </span>
+                <span
+                  class="s1-req-last__by"
+                >
+                  Raised by M. Osei · Sep 14, 2025
                 </span>
               </td>
               <td

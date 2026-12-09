@@ -805,3 +805,42 @@ def test_content_stays_bounded_whatever_the_file_holds(env: dict, monkeypatch) -
     long_line = env["upload"]("long.txt", b"x" * 50 + b"\nshort\n", "text/plain")
     body = env["client"].get(url(long_line, "content")).json()
     assert body["lines"][0] == "x" * 10 + "…" and body["truncated"] is True
+
+
+def test_a_doc_uploads_is_read_as_lines_and_an_encrypted_one_halts(env: dict) -> None:
+    from backend.app.adapters.parsers.xls_parser import PASSWORD_PROTECTED
+    from backend.tests.adapters.parsers._doc_builder import Table, doc_bytes
+
+    body = ["Account Number: 12-345", Table([["Month", "Therms"], ["January", "120"]])]
+    doc = env["upload"]("old bill.doc", doc_bytes(body), "application/msword")
+    response = env["client"].get(url(doc, "content"))
+    assert response.status_code == 200
+    assert response.json() == {"kind": "lines", "lines": ["Account Number: 12-345", "Month\tTherms", "January\t120"],
+                               "truncated": False}
+
+    locked = env["upload"]("locked.doc", doc_bytes(body, encrypted=True), "application/msword")
+    env["act_as"]("org_member", ORG_A)
+    processed = env["client"].post(url(locked, "pipeline/process"), json={})
+    assert (processed.status_code, processed.json()["detail"]) == (422, PASSWORD_PROTECTED)
+    content = env["client"].get(url(locked, "content"))
+    assert (content.status_code, content.json()["detail"]) == (422, PASSWORD_PROTECTED)
+
+
+def test_a_msg_uploads_reads_as_lines_and_an_encrypted_one_halts(env: dict) -> None:
+    from backend.app.adapters.parsers.email_reader import ENCRYPTED_EMAIL
+    from backend.tests.adapters.parsers._msg_builder import OID_ENVELOPED_DATA, Attachment, Message, cms, msg_bytes
+
+    plain = msg_bytes(Message(subject="Your February bill", sender_smtp="billing@acme.example",
+                              body="Total Usage: 120 therms", attachments=[Attachment("bill.pdf", b"%PDF-1.4")]))
+    doc = env["upload"]("Fwd February bill.msg", plain, "application/vnd.ms-outlook")
+    body = env["client"].get(url(doc, "content")).json()
+    assert body == {"kind": "lines", "lines": ["From: billing@acme.example", "Subject: Your February bill",
+                                               "Total Usage: 120 therms", "Attachments: bill.pdf"],
+                    "truncated": False}
+
+    locked = msg_bytes(Message(subject="Secret", body="x", message_class="IPM.Note.SMIME",
+                               attachments=[Attachment("smime.p7m", cms(OID_ENVELOPED_DATA))]))
+    doc = env["upload"]("locked.msg", locked, "message/rfc822")
+    env["act_as"]("org_member", ORG_A)
+    response = env["client"].post(url(doc, "pipeline/process"), json={})
+    assert (response.status_code, response.json()["detail"]) == (422, ENCRYPTED_EMAIL)

@@ -72,6 +72,7 @@ import {
   type ThreadMessage,
 } from "../requests/threads";
 import { avatarTone, initials } from "../utils/personAvatar";
+import { requestSubject, requestWords } from "../requests/requestText";
 import { whoActed } from "../requests/whoActed";
 import type { EngagementConfig } from "../types";
 import type { Ask, AskState, RequestType } from "../types/requests";
@@ -903,6 +904,16 @@ function RequestsView({
     ];
     // The server's latest activity on the request.
     const last = row?.lastActivityAt ?? ask.raisedAt;
+    // Who raised, sent, resolved or withdrew it: said once, with the date, in Last activity.
+    // The step's own time is added only when it falls on another day than the date above it.
+    const acted = serverRecordsActor ? whoActed(ask) : null;
+    const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
+    const label = acted?.label ?? `Raised by ${ask.raisedByName}`;
+    const raised = label.startsWith("Raised by");
+    let actor = label;
+    if (acted?.at && !raised && !sameDay(acted.at, last)) actor += ` · ${formatActedAt(acted.at)}`;
+    // The raised date, once: only when it is not the day already shown above.
+    if (!sameDay(ask.raisedAt, last)) actor += raised ? ` · ${shortDate(ask.raisedAt)}` : ` · Raised ${shortDate(ask.raisedAt)}`;
     const rows: ReactNode[] = [
       <tr
         key={ask.id}
@@ -966,11 +977,12 @@ function RequestsView({
                 <button
                   className="s1-reqtree-title"
                   type="button"
+                  title={ask.whatIsNeeded}
                   aria-expanded={open}
                   data-thread-for={ask.id}
                   onClick={toggleThread}
                 >
-                  {ask.whatIsNeeded}
+                  {requestWords(ask.whatIsNeeded, [file, ask.source.itemLabel])}
                 </button>
               )}
               {open ? (
@@ -979,21 +991,20 @@ function RequestsView({
                 </span>
               ) : (
               <span className="s1-req-meta">
-                {file ? (
-                  <>
-                    Raised on{" "}
-                    <button className="s1-doc-link s1-req-item" type="button" onClick={() => onOpenSource(ask)} title={file}>
-                      {file}
-                    </button>
-                  </>
-                ) : ask.source.origin === "data_point" ? (
-                  <>Raised on {ask.source.itemLabel}</>
-                ) : (
-                  <>Added from Requests</>
-                )}
-                {` · ${ask.raisedByName} · ${shortDate(ask.raisedAt)}`}
+                {requestSubject(ask, file).map((part, i) => (
+                  <Fragment key={part}>
+                    {i ? " · " : null}
+                    {i === 0 && file ? (
+                      <button className="s1-doc-link s1-req-item" type="button" onClick={() => onOpenSource(ask)} title={file}>
+                        {file}
+                      </button>
+                    ) : (
+                      part
+                    )}
+                  </Fragment>
+                ))}
                 {ask.linkedFromAskId ? " · Follow-up" : ""}
-                {ask.state === "withdrawn" ? " · Withdrawn" : ""}
+                {ask.state === "withdrawn" && !acted ? " · Withdrawn" : ""}
                 {fresh ? (
                   <>
                     {" · "}
@@ -1003,20 +1014,22 @@ function RequestsView({
                     </span>
                   </>
                 ) : null}
-                <span className="s1-reqtree-inline">{` · Replies ${replies} · ${shortDate(last)}`}</span>
+                <span className="s1-reqtree-inline">{` · Replies ${replies} · ${shortDate(last)} · ${actor}`}</span>
               </span>
               )}
             </div>
           </div>
         </td>
         <td>
-          <StateCell ask={ask} status={status} serverRecordsActor={serverRecordsActor} />
+          {/* Only the chip here: who acted and when is said once, under Last activity. */}
+          <StateCell ask={ask} status={status} serverRecordsActor={false} />
         </td>
         <td className="s1-num s1-reqtree-c-replies">
           <span>{replies}</span>
         </td>
-        <td className="s1-num s1-reqtree-c-last">
+        <td className="s1-reqtree-c-last">
           <span>{shortDate(last)}</span>
+          <span className="s1-req-last__by">{actor}</span>
         </td>
         <td className="s1-reqtree-actions">
           <ActionMenu
