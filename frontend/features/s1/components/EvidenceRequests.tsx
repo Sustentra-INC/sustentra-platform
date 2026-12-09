@@ -1,9 +1,12 @@
 "use client";
 
+import type { DraftRequest } from "../api/assistantAsk";
+import { DocumentContentView, type DocumentContent } from "./DocumentContentView";
 import { IconActivity, IconArrowRight, IconChecklist, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
 import {
   deleteReply,
   getPlacementSuggestions,
+  getReplyFileContent,
   getReplyFilePreview,
   getThread,
   newIdempotencyKey,
@@ -40,6 +43,8 @@ import {
 import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { sendLine, sendWarning as sendWarningOf, type SendOutcome } from "../requests/sendOutcome";
+import type { SendMessage } from "../api/requests";
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import {
   askStatus,
@@ -158,6 +163,8 @@ export interface RequestThreadApi {
   loadNow?: (askId: string) => ThreadResponse;
   /** The file inline (PDF, PNG, JPEG); 415 preview_not_available otherwise. */
   preview: (askId: string, replyId: string, fileId: string) => Promise<Blob>;
+  /** A CSV, Excel, Word, text or email file's content (B-5); 415 for a PDF or an image. */
+  content?: (askId: string, replyId: string, fileId: string) => Promise<DocumentContent>;
   suggestions: (askId: string, replyId: string, fileId: string) => Promise<PlacementSuggestions>;
   save: (askId: string, replyId: string, fileId: string, folderKey: string, newFolderLabel: string | null) => Promise<FiledAnswer>;
   replace: (askId: string, replyId: string, fileId: string, documentId: string) => Promise<FiledAnswer>;
@@ -173,6 +180,7 @@ export function apiRequestThreads(engagementId: string): RequestThreadApi {
     deleteReply: (askId, replyId) => deleteReply(engagementId, askId, replyId),
     fileUrl: (askId, replyId, fileId) => replyFileDownloadPath(engagementId, askId, replyId, fileId),
     preview: (askId, replyId, fileId) => getReplyFilePreview(engagementId, askId, replyId, fileId),
+    content: (askId, replyId, fileId) => getReplyFileContent(engagementId, askId, replyId, fileId),
     suggestions: (askId, replyId, fileId) => getPlacementSuggestions(engagementId, askId, replyId, fileId),
     save: (askId, replyId, fileId, folderKey, label) => saveReplyFile(engagementId, askId, replyId, fileId, folderKey, label),
     replace: (askId, replyId, fileId, documentId) => replaceWithReplyFile(engagementId, askId, replyId, fileId, documentId),
@@ -328,6 +336,7 @@ export function EvidenceRequests({
           threadApi
             ? {
                 preview: (askId, replyId, fileId) => threadRef.current!.preview(askId, replyId, fileId),
+                content: threadApi.content ? (askId, replyId, fileId) => threadRef.current!.content!(askId, replyId, fileId) : undefined,
                 suggestions: (askId, replyId, fileId) => threadRef.current!.suggestions(askId, replyId, fileId),
                 // Save or replace; then the first read if the server didn't queue it; then the thread (the server's
                 // system line) and the tree are read again.
@@ -376,6 +385,8 @@ function RequestsView({
   onReplyFileFiled,
   fileApi,
   onSaveAsk,
+  requestDraft,
+  onRequestDraftOpened,
   onSend,
   onResolve,
   onWithdraw,
@@ -425,6 +436,7 @@ function RequestsView({
   /** A reply file's preview, placement suggestions, and Save to / Replace (requests.md); null without a thread API. */
   fileApi: {
     preview: (askId: string, replyId: string, fileId: string) => Promise<Blob>;
+    content?: (askId: string, replyId: string, fileId: string) => Promise<DocumentContent>;
     suggestions: (askId: string, replyId: string, fileId: string) => Promise<PlacementSuggestions>;
     file: (
       askId: string,
@@ -437,7 +449,10 @@ function RequestsView({
   /** Raise a request. The changes below may answer at once (the demo) or after the server
    *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft, attached?: AttachedFiles) => MaybePromise<unknown>;
-  onSend: (askIds: string[], lineNumbers: Record<string, number>) => MaybePromise<number>;
+  /** A draft request Ask Sustentra made (B-8): it opens as a prefilled New request, to edit and add. */
+  requestDraft?: DraftRequest | null;
+  onRequestDraftOpened?: () => void;
+  onSend: (askIds: string[], lineNumbers: Record<string, number>, message?: SendMessage) => MaybePromise<number | SendOutcome>;
   onResolve: (askId: string, resolution: { link?: string | null; note?: string | null }) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
   onEdit: (askId: string, whatIsNeeded: string) => MaybePromise<void>;
@@ -520,6 +535,8 @@ function RequestsView({
   const [expanded, setExpanded] = useState<string[]>([]);
   // The send window, as one opening of it: a new object each time it opens.
   const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
+  // The server's warning about the last send (contacts it could not reach), shown as sent.
+  const [sendWarning, setSendWarning] = useState<string | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
   const [resolveFor, setResolveFor] = useState<string | null>(null);
   // Not-yet-sent requests ticked to go out together.
@@ -531,7 +548,7 @@ function RequestsView({
   const [newCategory, setNewCategory] = useState<{ tab: RequestTab; parent: string | null } | null>(null);
   const [moveFor, setMoveFor] = useState<Ask | null>(null);
   const [deleteFor, setDeleteFor] = useState<GroupNode | null>(null);
-  const [newRequest, setNewRequest] = useState<{ tab: RequestTab } | null>(null);
+  const [newRequest, setNewRequest] = useState<{ tab: RequestTab; draft?: DraftRequest } | null>(null);
   const [requestRule, setRequestRule] = useState<CoverageRule | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -627,6 +644,18 @@ function RequestsView({
 
   // Every node, key and placement is the server's (requests.md): nothing here builds one.
   const { roots, index, placement } = requestTree;
+
+  // Ask Sustentra's draft opens the New request form, filled in; the person edits it and adds it.
+  const draftOpened = useRef<DraftRequest | null>(null);
+  useEffect(() => {
+    if (!requestDraft || draftOpened.current === requestDraft) return;
+    draftOpened.current = requestDraft;
+    const node = requestDraft.category ? index.get(requestDraft.category) : undefined;
+    setNewRequest({ tab: node?.tab ?? tab, draft: requestDraft });
+    onRequestDraftOpened?.();
+    // Opens once per draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestDraft]);
   const serverRow = (a: Ask) => requestTree.requests.get(a.id);
   /** A request's pill, from the server's status. */
   const statusOf = (a: Ask): AskStatus => {
@@ -717,6 +746,7 @@ function RequestsView({
 
   const openSend = (ids: string[]) => {
     setSendProblem(null);
+    setSendWarning(null);
     setSendWindow({ ids });
   };
 
@@ -1216,6 +1246,12 @@ function RequestsView({
         </div>
       ) : null}
 
+      {sendWarning ? (
+        <div className="s1-system-banner" role="status">
+          <span>{sendWarning}</span>
+        </div>
+      ) : null}
+
       {SHOW_COVERAGE ? <CoveragePanel coverage={coverage} isRequested={isRequested} requestOf={requestOf} onRequest={setRequestRule} onReview={onReviewRule} /> : null}
 
       <section className="s1-cr-reqs" aria-label="Requests">
@@ -1397,6 +1433,7 @@ function RequestsView({
 
       {newRequest ? (
         <NewRequestDialog
+          draft={newRequest.draft}
           initialTab={newRequest.tab}
           categoryFor={(t) => {
             const last = lastFolder ? index.get(lastFolder) : undefined;
@@ -1476,16 +1513,17 @@ function RequestsView({
             setSendProblem(null);
             setSendWindow(null);
           }}
-          onMarkSent={(orderedIds, lineNumbers) => {
+          onMarkSent={(orderedIds, lineNumbers, message) => {
             const mine = sendWindow;
             setSendProblem(null);
             setSending(true);
             settle(
-              () => onSend(orderedIds, lineNumbers),
-              (n) => {
+              () => (message ? onSend(orderedIds, lineNumbers, message) : onSend(orderedIds, lineNumbers)),
+              (sent) => {
                 setSending(false);
                 if (sendWindowOpen(mine)) setSendWindow(null);
-                flash(`Sent as request ${n}`);
+                setSendWarning(sendWarningOf(sent));
+                flash(sendLine(sent));
               },
               (error) => {
                 setSending(false);
@@ -1508,6 +1546,7 @@ function RequestsView({
           placeable={!previewFile.opening}
           canFile={Boolean(fileApi && previewFile.file.replyId) && !previewFile.thread?.fileActions?.[previewFile.file.id]}
           load={fileApi && previewFile.file.replyId ? () => fileApi.preview(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
+          loadContent={fileApi?.content && previewFile.file.replyId ? () => fileApi.content!(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
           busy={filePending === previewFile.file.id}
           onClose={() => {
             const id = previewFile.file.id;
@@ -1724,6 +1763,7 @@ function AreaPicker({ value, onChange, labelId }: { value: RequestTab; onChange:
 
 /** "+ New request" (W-06): today's request fields, plus where the request goes. */
 function NewRequestDialog({
+  draft: made,
   initialTab,
   categoryFor,
   roots,
@@ -1734,6 +1774,8 @@ function NewRequestDialog({
   onCancel,
   onAdd,
 }: {
+  /** Ask Sustentra's draft: the form opens filled with it. */
+  draft?: DraftRequest;
   initialTab: RequestTab;
   /** The default category in an area. */
   categoryFor: (tab: RequestTab) => string;
@@ -1748,11 +1790,11 @@ function NewRequestDialog({
   onAdd: (draft: AskDraft, category: string, attached: AttachedFiles | null) => MaybePromise<unknown>;
 }) {
   const [tab, setTab] = useState<RequestTab>(initialTab);
-  const [picked, setCategory] = useState(() => categoryFor(initialTab));
+  const [picked, setCategory] = useState(() => (made?.category && index.has(made.category) ? made.category : categoryFor(initialTab)));
   // Nothing picked yet because the sub-tab's tree was still on its way: its Uncategorised, once it is here.
   const category = picked || rootKey(roots, tab);
-  const [whatIsNeeded, setWhatIsNeeded] = useState("");
-  const [type, setType] = useState<RequestType>("clarify");
+  const [whatIsNeeded, setWhatIsNeeded] = useState(made?.body ?? "");
+  const [type, setType] = useState<RequestType>(made?.type ?? "clarify");
   // Raised by: as on Add to requests, the signed-in person by default; the Setup team adds choices.
   const team = engagement.engagementTeam ?? [];
   const me = engagement.signedInLogin ? { name: engagement.signedInName ?? engagement.signedInLogin, login: engagement.signedInLogin } : null;
@@ -1774,13 +1816,14 @@ function NewRequestDialog({
       origin: "requests_tab",
       documentId: null,
       fieldKey: null,
-      itemLabel: text,
+      itemLabel: made?.title || text,
       facilityName: null,
       period: null,
       type,
       whatIsNeeded: text,
       raisedByName: chosen.name,
       raisedByLogin: chosen.login,
+      ...(made?.client_contacts.length ? { clientContacts: made.client_contacts } : {}),
     };
     let attached: AttachedFiles | null = null;
     if (attach.files.length) {
@@ -2064,8 +2107,7 @@ function AskRecord({ ask }: { ask: Ask }) {
 
 /* ================================ send panel ================================ */
 
-/** The message for the selected requests. Sustentra does not email the client yet: the
- *  verifier copies it or opens it in their mail, then marks it sent. */
+/** The message for the selected requests, sent to the Setup client contacts chosen in "To". */
 function SendPanel({
   engagement,
   asks,
@@ -2081,7 +2123,7 @@ function SendPanel({
   problem: string | null;
   pending: boolean;
   onClose: () => void;
-  onMarkSent: (orderedIds: string[], lineNumbers: Record<string, number>) => void;
+  onMarkSent: (orderedIds: string[], lineNumbers: Record<string, number>, message?: SendMessage) => void;
   onCopied: () => void;
 }) {
   const year = engagement.reportingPeriod.start.slice(0, 4);
@@ -2101,7 +2143,15 @@ function SendPanel({
       built
     )
   );
-  const recipient = engagement.clientContact?.email ?? "";
+  // Only a contact the server knows (it has an id) can be written to.
+  const contacts = (engagement.clientContacts ?? []).filter((c) => c.id);
+  const [chosen, setChosen] = useState<string[]>(() => (contacts[0]?.id ? [contacts[0].id] : []));
+  // Mailed by hand: recording that must not email the client a second time.
+  const [mailed, setMailed] = useState(false);
+  const recordOnly = contacts.length > 0 && (chosen.length === 0 || mailed);
+  const recipient = contacts.length
+    ? contacts.filter((c) => chosen.includes(c.id!)).map((c) => c.email).join(",")
+    : (engagement.clientContact?.email ?? "");
   const orderedIds = built.flatMap((l) => l.askIds);
   const lineNumbers: Record<string, number> = {};
   built.forEach((line, i) => line.askIds.forEach((id) => (lineNumbers[id] = i + 1)));
@@ -2113,12 +2163,29 @@ function SendPanel({
           <strong>
             Send {asks.length} {asks.length === 1 ? "request" : "requests"} to {engagement.clientContact?.name ?? "the client"}
           </strong>
-          <span className="s1-muted">Copy the message or open it in your mail, then mark it sent.</span>
         </div>
-        <label className="s1-setup-field">
-          <span>To</span>
-          <input className="s1-input" value={recipient} readOnly />
-        </label>
+        {contacts.length ? (
+          <div className="s1-setup-field" role="group" aria-label="To">
+            <span>To</span>
+            {contacts.map((c) => (
+              <label key={c.id} className="s1-req-panel__to">
+                <input
+                  className="s1-checkbox"
+                  type="checkbox"
+                  checked={chosen.includes(c.id!)}
+                  onChange={() => setChosen((cur) => (cur.includes(c.id!) ? cur.filter((x) => x !== c.id) : [...cur, c.id!]))}
+                />
+                <span>{c.name}</span>
+                <span className="s1-muted">{c.email}</span>
+              </label>
+            ))}
+          </div>
+        ) : (
+          <label className="s1-setup-field">
+            <span>To</span>
+            <input className="s1-input" value={recipient} readOnly />
+          </label>
+        )}
         <label className="s1-setup-field">
           <span>Subject</span>
           <input className="s1-input" value={subject} onChange={(e) => setSubject(e.target.value)} />
@@ -2146,12 +2213,24 @@ function SendPanel({
           </button>
           <a
             className="s1-button"
+            onClick={() => setMailed(true)}
             href={`mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`}
           >
             Open in mail
           </a>
-          <button className="s1-button s1-button--pri" type="button" disabled={pending} onClick={() => onMarkSent(orderedIds, lineNumbers)}>
-            Mark as sent
+          <button
+            className="s1-button s1-button--pri"
+            type="button"
+            disabled={pending}
+            onClick={() =>
+              onMarkSent(
+                orderedIds,
+                lineNumbers,
+                contacts.length && !recordOnly ? { subject, body, recipients: chosen.map((contactId) => ({ contactId })) } : undefined
+              )
+            }
+          >
+            {recordOnly ? "Record as sent" : "Send"}
           </button>
         </div>
       </aside>
@@ -2934,6 +3013,9 @@ function ReplaceChoices({
 
 /** Preview of a reply file in a side panel (Claire's artboard 3): the open request stays on the left. The file comes
  *  from the server's preview route; its page count is the server's (`pageCount`). */
+/** The files the content route reads (B-5): they have no page to show. */
+const CONTENT_EXTENSIONS = new Set(["csv", "xlsx", "xls", "docx", "txt", "eml"]);
+
 function PreviewPanel({
   file,
   from,
@@ -2941,6 +3023,7 @@ function PreviewPanel({
   placeable,
   canFile,
   load,
+  loadContent,
   busy,
   onClose,
   onSave,
@@ -2955,17 +3038,23 @@ function PreviewPanel({
   canFile: boolean;
   /** The preview route; null when the server has no preview of this file. */
   load: (() => Promise<Blob>) | null;
+  /** A CSV, Excel, Word, text or email file's content (B-5); null when the server has none. */
+  loadContent: (() => Promise<DocumentContent>) | null;
   busy: boolean;
   onClose: () => void;
   onSave: (anchor: HTMLElement) => void;
   onReplace: (anchor: HTMLElement) => void;
 }) {
   const ext = fileExt(file.name);
-  const [view, setView] = useState<{ url: string | null; pdf: boolean; problem: "unsupported" | "failed" | null }>({ url: null, pdf: false, problem: load ? null : "unsupported" });
+  // These files are read as content, not shown as a page; any other file that has no preview falls back to it too.
+  const asContent = Boolean(loadContent) && CONTENT_EXTENSIONS.has(ext);
+  const [content, setContent] = useState(asContent);
+  const [view, setView] = useState<{ url: string | null; pdf: boolean; problem: "unsupported" | "failed" | null }>({ url: null, pdf: false, problem: load || asContent ? null : "unsupported" });
   const loadRef = useRef(load);
+  const contentRef = useRef(loadContent);
   useEffect(() => {
     const read = loadRef.current;
-    if (!read) return;
+    if (!read || asContent) return;
     let live = true;
     let made: string | null = null;
     read()
@@ -2978,13 +3067,17 @@ function PreviewPanel({
       .catch((error: unknown) => {
         if (!live) return;
         const unsupported = (error as { status?: number } | null)?.status === 415 || isTreeCode(error, "preview_not_available");
+        if (unsupported && contentRef.current) {
+          setContent(true);
+          return;
+        }
         setView({ url: null, pdf: false, problem: unsupported ? "unsupported" : "failed" });
       });
     return () => {
       live = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [ext]);
+  }, [ext, asContent]);
   const pages = file.pageCount ?? null;
   const pagesText = pages ? ` · ${pages} ${pages === 1 ? "page" : "pages"}` : "";
   return (
@@ -3019,7 +3112,15 @@ function PreviewPanel({
           </button>
         </div>
         <div className="s1-reqpreview__body">
-          {view.problem === "unsupported" ? (
+          {content && loadContent ? (
+            <DocumentContentView
+              documentId={file.id}
+              load={loadContent}
+              marks={[]}
+              selectedId={null}
+              failure={<p className="s1-muted" role="alert">The preview couldn&rsquo;t be loaded. Download the file to open it.</p>}
+            />
+          ) : view.problem === "unsupported" ? (
             <p className="s1-muted">Preview isn&rsquo;t available for this file type. Download it to open it.</p>
           ) : view.problem === "failed" ? (
             <p className="s1-muted" role="alert">The preview couldn&rsquo;t be loaded. Download the file to open it.</p>

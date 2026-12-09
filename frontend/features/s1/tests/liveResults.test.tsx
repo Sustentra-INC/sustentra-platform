@@ -15,7 +15,7 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 import { api } from "../../../lib/api";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
 import type { Recalculation, RecalculationReference } from "../api/recalculation";
-import { BackendVerificationResults, examinerOptions, resultsBasis } from "../components/BackendVerificationResults";
+import { BackendVerificationResults, resultsBasis } from "../components/BackendVerificationResults";
 import { OutputScreen } from "../components/OutputScreen";
 import { VerificationResults } from "../components/VerificationResults";
 import { VerificationSource } from "../components/VerificationSource";
@@ -191,7 +191,7 @@ describe("a refrigerant's material balance in the Source pane", () => {
 
   it("shows a total only where the records' listed amounts make the term, and it equals the term", () => {
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={liveResultsFromRecalculation(BALANCE).lines} store={store} team={[]} />);
+    render(<VerificationWorkspace lines={liveResultsFromRecalculation(BALANCE).lines} store={store} />);
     fireEvent.click(screen.getByRole("button", { name: "R-410A" }));
     const panel = screen.getByRole("complementary", { name: "Scope 1 · R-410A" });
     const balance = within(panel).getByText("R-410A emitted").closest("tr")!;
@@ -444,7 +444,7 @@ describe("one compare rule on Verification results and Output", () => {
 
   it("renders (d) with its chip and no difference, and leaves it out of the box's \"differ\" count", () => {
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={live.lines} store={store} team={[]} boxTotals={live.boxTotals} materiality={0.05} />);
+    render(<VerificationWorkspace lines={live.lines} store={store} boxTotals={live.boxTotals} materiality={0.05} />);
     const fugitive = screen.getByRole("button", { name: "R-410A" }).closest("tr")!;
     expect(fugitive.textContent).toContain("Not in scope");
     expect(fugitive.querySelector(".s1-vw-delta")).toBeNull();
@@ -468,7 +468,7 @@ describe("live % material colours", () => {
 
   function renderBoxes(totals = boxTotals) {
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={lines} store={store} team={[]} boxTotals={totals} materiality={0.05} />);
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={totals} materiality={0.05} />);
     fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Scope 2, market-based/ }));
     return within(screen.getByRole("region", { name: "Reported vs recomputed" }));
@@ -511,7 +511,7 @@ describe("live % material colours", () => {
     const zero: ResultLine = {
       id: "s2l-heating", box: "scope2_location", activity: "Heating", facilities: [facility("a", 20)], reported: 0, recomputed: 20, noBoundaryShare: true,
     };
-    render(<VerificationWorkspace lines={[...lines, zero]} store={store} team={[]} boxTotals={boxTotals} materiality={0.05} />);
+    render(<VerificationWorkspace lines={[...lines, zero]} store={store} boxTotals={boxTotals} materiality={0.05} />);
     fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
     const heating = screen.getByRole("button", { name: "Heating" }).closest("tr")!;
     expect(heating.querySelectorAll("td")[5].textContent).toBe("Above materiality");
@@ -550,7 +550,7 @@ describe("one threshold comparison everywhere: strictly above, as the backend", 
 
   it("calls 5.0% at a 5% threshold below materiality on the pill, the total row, the row and Output", () => {
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={lines} store={store} team={[]} boxTotals={boxTotals} materiality={0.05} />);
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={boxTotals} materiality={0.05} />);
     const head = screen.getByRole("button", { name: /^Scope 2, location-based/ });
     expect(head.querySelector(".s1-vw-pill--open")?.textContent).toBe("+5.0% · below materiality");
     fireEvent.click(head);
@@ -577,7 +577,7 @@ describe("one threshold comparison everywhere: strictly above, as the backend", 
     ];
     const totals = { scope2_location: { reported: 140, recomputed: 147, material: false } };
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={probe} store={store} team={[]} boxTotals={totals} materiality={0.05} />);
+    render(<VerificationWorkspace lines={probe} store={store} boxTotals={totals} materiality={0.05} />);
     const head = screen.getByRole("button", { name: /^Scope 2, location-based/ });
     expect(head.querySelector(".s1-vw-pill--open")?.textContent).toBe("+5.0% · below materiality");
     fireEvent.click(head);
@@ -612,7 +612,7 @@ describe("a line in a scope reported as 0", () => {
       screen.getByText("Scope 2 · electricity (location-based), +27 tCO2e: the Scope 2, location-based total is reported as 0")
     ).toBeTruthy();
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={lines} store={store} team={[]} boxTotals={totals} materiality={0.05} />);
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={totals} materiality={0.05} />);
     fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
     const row = screen.getByRole("button", { name: "Electricity" }).closest("tr")!;
     expect(row.querySelectorAll("td")[5]).toMatchObject({ textContent: "Above materiality", className: "s1-vw-num s1-vw-red" });
@@ -636,7 +636,7 @@ describe("the live box head layout", () => {
       ".s1-vw-box__head--live .s1-vw-box__figures grid-column": "1 / -1",
     });
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={LIVE_LINES} store={store} team={[]} boxTotals={LIVE_TOTALS} materiality={0.05} />);
+    render(<VerificationWorkspace lines={LIVE_LINES} store={store} boxTotals={LIVE_TOTALS} materiality={0.05} />);
     expect(screen.getByRole("button", { name: /^Scope 2, market-based/ }).className).toContain("s1-vw-box__head--live");
   });
 });
@@ -651,7 +651,7 @@ describe("live calculation cards, Source pane and dialog", () => {
         lines={ODD.lines}
         boxTotals={ODD.boxTotals}
         store={store}
-        team={[]}
+       
         registerFindings
         onOpenDocument={onOpenDocument}
         liveMateriality={0.05}
@@ -669,7 +669,7 @@ describe("live calculation cards, Source pane and dialog", () => {
     expect(within(panel).queryByText(/consolidated share/)).toBeNull();
     // The demo keeps its own (its fixture has a boundary share to show).
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={verificationLines} store={store} team={[]} />);
+    render(<VerificationWorkspace lines={verificationLines} store={store} />);
     fireEvent.click(screen.getAllByRole("button", { name: "Natural gas" })[0]);
     expect(screen.getAllByText("Consolidated share").length).toBeGreaterThan(0);
   });
@@ -833,21 +833,20 @@ describe("Verification results in backend mode", () => {
     expect(rows.filter((t) => t.endsWith("Partial")).length).toBeGreaterThan(0);
   });
 
-  it("opens the calculation panel on a row and records the signed-in person as examiner", async () => {
+  it("opens the calculation panel on a row and records the examination, with no examiner to pick", async () => {
     const { store } = renderScreen();
     fireEvent.click(await screen.findByRole("button", { name: "Natural Gas" }));
     const panel = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
     expect(within(panel).getByText("All facilities")).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: /Record examination/ }));
-    // No team in Setup: the signed-in person is the examiner, already chosen.
-    expect(within(panel).getByRole("button", { name: /Dana/, pressed: true })).toBeTruthy();
+    // The server says who examined and when: there is no examiner to pick.
+    expect(within(panel).queryByRole("button", { name: /Dana/ })).toBeNull();
     act(() => {
       fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
     });
-    expect(store.current.examinations[examinationKey("s1-stationary", "natural-gas")]).toMatchObject({
-      examinedBy: "Dana",
-      examinedByLogin: "dana@verifier.test",
-    });
+    const stored = store.current.examinations[examinationKey("s1-stationary", "natural-gas")];
+    expect(stored).toMatchObject({ examinationState: "examined_no_exceptions" });
+    expect(stored.examinedBy).toBeUndefined();
   });
 
   it("registers a finding on a line from its calculation card, as Output and the Excel export list them", async () => {
@@ -915,17 +914,20 @@ describe("Verification results in backend mode", () => {
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(lastPayload()).toMatchObject({ examinationState: "examined_no_exceptions", ...legacy });
 
-    act(() => result.current.store.recordExamination(key, { name: "M. Osei", login: "mosei" }));
-    await waitFor(() => expect(puts()).toHaveLength(2));
-    expect(lastPayload()).toMatchObject({ examinedBy: "M. Osei", ...legacy });
+    // What the server stored (who and when) is taken in without being saved again.
+    act(() => result.current.store.applyStored("examination", key, { examinationState: "examined_no_exceptions", examinedBy: "M. Osei", examinedAt: "2026-12-09T10:00:00.000Z" }));
+    await act(async () => {});
+    expect(puts()).toHaveLength(1);
+    expect(result.current.store.examinations[key]).toMatchObject({ examinedBy: "M. Osei", ...legacy });
 
     act(() => result.current.store.clearExamination(key));
-    await waitFor(() => expect(puts()).toHaveLength(3));
+    await waitFor(() => expect(puts()).toHaveLength(2));
     expect(lastPayload()).toMatchObject({ examinationState: "not_examined", ...legacy });
+    expect(lastPayload()).not.toHaveProperty("examinedBy");
 
     // A new item gains no note keys.
     act(() => result.current.store.setExaminationState("vr:new:row", "examined_no_exceptions"));
-    await waitFor(() => expect(puts()).toHaveLength(4));
+    await waitFor(() => expect(puts()).toHaveLength(3));
     expect(lastPayload()).not.toHaveProperty("note");
     expect(lastPayload()).not.toHaveProperty("notes");
   });
@@ -965,13 +967,14 @@ describe("Verification results in backend mode", () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
-  it("says in the page's ⓘ that a difference is material above the tolerance, as the backend judges it", () => {
-    expect(resultsBasis(LIVE)).toContain("A difference is material above ±5% of the reported total.");
+  it("names the factor sources the server lists in the page's ⓘ, never a fixed one", () => {
+    const hub = { id: "epa_ghg_hub_2024", label: "EPA GHG Emission Factors Hub 2024", edition: "Hub 2024" };
+    const withSources = { ...LIVE, ef_sources_used: { scopes: { scope1: [hub], scope2_location: [hub], scope2_market: [] }, categories: {} } };
+    expect(resultsBasis(withSources)).toContain("on the EPA GHG Emission Factors Hub 2024. GWP set");
+    expect(resultsBasis({ ...LIVE, ef_sources_used: undefined })).not.toMatch(/Hub 2025|Emission Factors Hub/);
   });
 
-  it("offers the engagement team as examiners when Setup has one", () => {
-    const team = [{ name: "M. Osei", login: "mosei" }];
-    expect(examinerOptions({ ...ENGAGEMENT, engagementTeam: team })).toBe(team);
-    expect(examinerOptions({ ...ENGAGEMENT, signedInLogin: undefined })).toEqual([]);
+  it("says in the page's ⓘ that a difference is material above the tolerance, as the backend judges it", () => {
+    expect(resultsBasis(LIVE)).toContain("A difference is material above ±5% of the reported total.");
   });
 });

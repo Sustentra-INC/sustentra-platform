@@ -16,9 +16,12 @@ export interface VerificationStore {
   setExaminationState: (dataPointId: string, state: ExaminationState) => void;
   setNextAction: (dataPointId: string, next: NextActionWith) => void;
   registerFinding: (finding: Omit<Finding, "id">) => Finding;
-  /** Record examination on a facility row: the examiner and now. Notes are the comments API's (data_point). */
-  recordExamination: (key: string, examiner: { name: string; login?: string }) => void;
+  /** Record examination on a facility row. Who and when are the server's: live, its answer fills them in
+   *  (`applyStored`); the demo has no server, so it stamps here. Notes are the comments API's (data_point). */
+  recordExamination: (key: string) => void;
   clearExamination: (key: string) => void;
+  /** Take the actor and time the server set on a saved finding or examination (R-1). */
+  applyStored: (kind: "finding" | "examination", id: string, stored: Record<string, unknown>) => void;
   /** Replace everything with what was loaded from the backend (an engagement was opened). */
   replaceAll: (examinations: Record<string, Examination>, findings: Finding[]) => void;
 }
@@ -29,7 +32,9 @@ export function useVerificationStore(
   initialExaminations: Record<string, Examination> = {},
   initialFindings: Finding[] = [],
   /** Who registers findings in this session (the signed-in person, in backend mode). */
-  actorName?: string
+  actorName?: string,
+  /** The demo has no server to say who and when, so it stamps here; live never does (R-1). */
+  stampHere = false
 ): VerificationStore {
   const [examinations, setExaminations] = useState<Record<string, Examination>>(initialExaminations);
   const [findings, setFindings] = useState<Finding[]>(initialFindings);
@@ -61,26 +66,35 @@ export function useVerificationStore(
     const created: Finding = {
       ...finding,
       id: `FND-${Date.now().toString(36)}-${counter}`,
-      registeredAt: finding.registeredAt ?? new Date().toISOString(),
-      registeredBy: finding.registeredBy ?? actorName,
+      ...(stampHere ? { registeredAt: finding.registeredAt ?? new Date().toISOString(), registeredBy: finding.registeredBy ?? actorName } : {}),
     };
     setFindings((cur) => [...cur, created]);
     // Raising a finding is an examination outcome.
     patch(finding.dataPointId, { examinationState: "finding_raised" });
     return created;
-  }, [actorName]);
+  }, [actorName, stampHere]);
 
-  const recordExamination = useCallback((key: string, examiner: { name: string; login?: string }) => {
+  const recordExamination = useCallback((key: string) => {
     patch(key, {
       examinationState: "examined_no_exceptions",
-      examinedBy: examiner.name,
-      examinedByLogin: examiner.login,
-      examinedAt: new Date().toISOString(),
+      ...(stampHere ? { examinedBy: actorName, examinedAt: new Date().toISOString() } : {}),
     });
-  }, []);
+  }, [actorName, stampHere]);
 
   const clearExamination = useCallback((key: string) => {
     patch(key, { examinationState: "not_examined", examinedBy: undefined, examinedByLogin: undefined, examinedAt: undefined });
+  }, []);
+
+  const applyStored = useCallback((kind: "finding" | "examination", id: string, stored: Record<string, unknown>) => {
+    const pick = (fields: string[]) => Object.fromEntries(fields.map((f) => [f, stored[f]]));
+    if (kind === "finding") {
+      const stamps = pick(["registeredBy", "registeredAt", "recordedBy", "recordedAt"]);
+      setFindings((cur) => cur.map((f) => (f.id === id ? { ...f, ...stamps } : f)));
+      return;
+    }
+    const stamps = pick(["examinedBy", "examinedByLogin", "examinedAt", "recordedBy", "recordedAt"]);
+    // An answer to an earlier save of another state is not what the screen shows now.
+    setExaminations((cur) => (cur[id] && cur[id].examinationState === stored.examinationState ? { ...cur, [id]: { ...cur[id], ...stamps } } : cur));
   }, []);
 
   const replaceAll = useCallback((nextExaminations: Record<string, Examination>, nextFindings: Finding[]) => {
@@ -90,7 +104,7 @@ export function useVerificationStore(
 
   return {
     examinations, findings, setExaminationState, setNextAction, registerFinding, recordExamination, clearExamination,
-    replaceAll,
+    replaceAll, applyStored,
   };
 }
 

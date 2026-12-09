@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, apiPath } from "../../../lib/api";
 import type { PageMark } from "../types/review";
 import { markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
+import { RenderedDocumentView, selectedLineHasBlock, type RenderedDocument } from "./RenderedDocumentView";
 import { columnLetter, findTokens, lineParts, sameText } from "../utils/sourceAnchor";
 
 /**
@@ -81,8 +82,17 @@ export function DocumentContentView({
   marks,
   selectedId,
   onPickAmong,
+  load,
+  failure,
+  layout = false,
 }: {
   documentId: string;
+  /** A Word or email file: its original layout is offered (B-9), with the lines as the other view. */
+  layout?: boolean;
+  /** Another route's content in the same shape (a reply file's), in place of the document's own. */
+  load?: () => Promise<DocumentContent>;
+  /** What to show when the content can't be read, in place of the download link of the document. */
+  failure?: ReactNode;
   marks: PageMark[];
   selectedId: string | null;
   onPickAmong?: (ids: string[]) => void;
@@ -97,10 +107,13 @@ export function DocumentContentView({
   });
   if (sheetChoice.forId !== selectedId) setSheetChoice({ forId: selectedId, sheet: null });
   const selectedRef = useRef<HTMLElement | null>(null);
+  // B-9: the file in its original layout. null while it loads; "failed" falls back to the lines view without a word.
+  const [rendered, setRendered] = useState<RenderedDocument | "failed" | null>(null);
+  const [viewChoice, setViewChoice] = useState<"layout" | "lines" | null>(null);
 
   useEffect(() => {
     let live = true;
-    api<DocumentContent>(`/documents/${encodeURIComponent(documentId)}/content`)
+    (load ? load() : api<DocumentContent>(`/documents/${encodeURIComponent(documentId)}/content`))
       .then((body) => {
         if (live) setContent(body);
       })
@@ -110,7 +123,24 @@ export function DocumentContentView({
     return () => {
       live = false;
     };
+    // `load` is the caller's: a new one is a new route, which comes with a new document id.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId]);
+
+  useEffect(() => {
+    if (!layout) return;
+    let live = true;
+    api<RenderedDocument>(`/documents/${encodeURIComponent(documentId)}/rendered`)
+      .then((body) => {
+        if (live) setRendered(body && body.kind === "html" && typeof body.html === "string" ? body : "failed");
+      })
+      .catch(() => {
+        if (live) setRendered("failed");
+      });
+    return () => {
+      live = false;
+    };
+  }, [documentId, layout]);
 
   const spots = useMemo(
     () => (content ? placeMarks(content, marks) : new Map<string, { spot: Spot; ids: string[] }>()),
@@ -131,6 +161,7 @@ export function DocumentContentView({
     selectedRef.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior() });
   }, [selectedSpot, content, sheet]);
 
+  if (failed && failure) return <>{failure}</>;
   if (failed) {
     return (
       <div className="s1-xr-fallback">
@@ -149,9 +180,40 @@ export function DocumentContentView({
         }
       : undefined;
 
+  // The layout shows unless the lines were picked, or the selected value's line has no place in it (a header or footer, or
+  // text the converter reshaped): that value is shown in the lines view.
+  const layoutAvailable = layout && rendered !== null && rendered !== "failed";
+  const layoutOn = layoutAvailable && viewChoice !== "lines" && selectedLineHasBlock(rendered as RenderedDocument, marks, selectedId);
+  const viewTabs = layoutAvailable ? (
+    <div className="s1-cv__tabs" role="tablist" aria-label="View">
+      {(["layout", "lines"] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          role="tab"
+          aria-selected={(v === "layout") === layoutOn}
+          className={`s1-cv__tab${(v === "layout") === layoutOn ? " s1-cv__tab--on" : ""}`}
+          onClick={() => setViewChoice(v)}
+        >
+          {v === "layout" ? "Layout" : "Lines"}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  if (content.kind === "lines" && layoutOn) {
+    return (
+      <div className="s1-cv">
+        {viewTabs}
+        <RenderedDocumentView rendered={rendered as RenderedDocument} marks={marks} selectedId={selectedId} onPickAmong={onPickAmong} />
+      </div>
+    );
+  }
+
   if (content.kind === "lines") {
     return (
       <div className="s1-cv">
+        {viewTabs}
         <ol className="s1-cv__lines">
           {content.lines.map((text, index) => {
             const line = index + 1;

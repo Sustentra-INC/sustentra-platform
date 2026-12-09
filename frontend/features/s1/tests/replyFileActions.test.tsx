@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+import { ApiError } from "../../../lib/api";
 import { EvidenceRequests, type ReplyFileFiled, type RequestThreadApi } from "../components/EvidenceRequests";
 // The demo backend registers its routes from its index; load it before one of its modules.
 import "../demo-backend";
@@ -270,5 +271,34 @@ describe("reply file actions", () => {
     expect(screen.queryByRole("dialog", { name: `Preview ${SEED_FILE}` })).toBeNull();
     await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
     expect(preview).toHaveFocus();
+  });
+
+  it("shows a CSV, Excel, Word or email file as its content when the file has no preview (B-5)", async () => {
+    let asked: string[] = [];
+    setup({}, (api) => ({
+      ...api,
+      preview: () => Promise.reject(new ApiError(415, "preview_not_available", { detail: "preview_not_available" }, null)),
+      content: async (...args) => {
+        asked = args;
+        return { kind: "sheets", sheets: [{ name: "Jan", columns: 2, rows: [{ number: 1, cells: ["Litres", "120"] }] }], truncated: false };
+      },
+    }));
+    fireEvent.click(within(fileRow(SEED_FILE)).getByRole("button", { name: `Preview ${SEED_FILE}` }));
+    const panel = screen.getByRole("dialog", { name: `Preview ${SEED_FILE}` });
+    await waitFor(() => expect(within(panel).getByText("Litres")).toBeInTheDocument(), SOON);
+    expect(within(panel).getByText("120")).toBeInTheDocument();
+    expect(asked[0]).toBe("ASK-SEED-1");
+    expect(within(panel).queryByText(/Preview isn.t available/)).toBeNull();
+  });
+
+  it("says the preview could not be loaded when the content cannot be read", async () => {
+    setup({}, (api) => ({
+      ...api,
+      preview: () => Promise.reject(new ApiError(415, "preview_not_available", { detail: "preview_not_available" }, null)),
+      content: () => Promise.reject(new ApiError(422, "unreadable", { detail: "unreadable" }, null)),
+    }));
+    fireEvent.click(within(fileRow(SEED_FILE)).getByRole("button", { name: `Preview ${SEED_FILE}` }));
+    const panel = screen.getByRole("dialog", { name: `Preview ${SEED_FILE}` });
+    await waitFor(() => expect(within(panel).getByRole("alert")).toHaveTextContent("The preview couldn’t be loaded."), SOON);
   });
 });

@@ -12,7 +12,7 @@ import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { NotificationBell } from "../../tasks/NotificationBell";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AnchoredPopover } from "./AnchoredPopover";
-import { AssistantWidget, type AssistantConnection } from "./AssistantWidget";
+import { AssistantWidget, type AssistantConnection, type ServerAssistant } from "./AssistantWidget";
 import { KeyHint } from "./KeyHint";
 import { SearchPanel, type SearchData, type SearchPage } from "./SearchPanel";
 
@@ -37,6 +37,8 @@ export interface WorkpaperUser {
   orgSlug: string | null;
   /** The user's organisation: the Setup team picker, tasks and notifications. */
   orgId?: string | null;
+  /** The organisation's name (`GET /auth/me` `org_name`); null for a provider admin. */
+  orgName?: string | null;
 }
 
 const ROLE_LABEL: Record<WorkpaperUser["role"], string> = {
@@ -62,6 +64,8 @@ interface S1ChromeProps {
   onReset?: () => void;
   /** The live assistant's data and links; without it the assistant gives built-in help. */
   assistant?: AssistantConnection;
+  /** Ask Sustentra on the real engagement (B-8); takes the place of `assistant`. */
+  serverAssistant?: ServerAssistant;
   /** Destinations this data mode does not have yet. */
   hiddenNav?: NavKey[];
   /** Live counts shown as badges on nav items. */
@@ -114,6 +118,7 @@ export function S1Chrome({
   onOpenActivity,
   onReset,
   assistant,
+  serverAssistant,
   hiddenNav,
   navCounts,
   search,
@@ -226,6 +231,7 @@ export function S1Chrome({
         page={current}
         live={Boolean(user)}
         assistant={assistant}
+        server={serverAssistant}
         open={assistantOpen}
         onOpenChange={changeAssistant}
         panelId={assistantPanelId}
@@ -523,6 +529,7 @@ function Sidebar({
       {user && onSignOut && accountAnchor ? (
         <AnchoredPopover anchor={accountAnchor} label="Account menu" onClose={() => setAccountAnchor(null)} className="s1-filepop">
           <div className="s1-filepop__body">
+            {user.orgName ? <p className="s1-muted">{user.orgName}</p> : null}
             <div className="s1-filepop__list">
               <button
                 type="button"

@@ -28,6 +28,8 @@ export interface AskDraft {
   linkedFromAskId?: string | null;
   /** The Requests-tree node to file it under (a key from the tree). */
   category?: string | null;
+  /** Setup client contact ids the request is for (from Ask Sustentra's draft); they are told when it is sent. */
+  clientContacts?: string[];
   /** The demo only: the id its create route answered with (a New request with files). Never sent: the create body
    *  takes the id it is given. */
   id?: string;
@@ -55,7 +57,7 @@ export interface RequestsStore {
   editAsk: (askId: string, whatIsNeeded: string) => void;
   /** Bundle checked asks into one request and mark them sent. `lineNumbers`
    *  lets collapsed asks (that one document satisfies) share a line number. */
-  sendAsks: (askIds: string[], lineNumbers?: Record<string, number>) => ClientRequest;
+  sendAsks: (askIds: string[], lineNumbers?: Record<string, number>, message?: unknown) => ClientRequest;
   resolveAsk: (askId: string, resolution?: { link?: string | null; note?: string | null }) => void;
   /** Back to requested, its resolution cleared; the earlier resolved event stays (requests.md). `answered`: the
    *  request as the demo backend's reopen route returned it, kept as is. */

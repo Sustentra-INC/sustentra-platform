@@ -24,7 +24,9 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Jump to source: opens the page and outlines the quote — `frontend/features/s1/tests/backendPageViewOpenAt.test.tsx` › "opens at that page and outlines every box of the selected quote"
 - Highlight in an Excel cell, on its sheet — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a workbook value in its cell, on its sheet"
 - Highlight in a CSV file — `frontend/features/s1/tests/documentContent.test.tsx` › "finds a CSV value's cell in its row by the value's text"
+- Word and email in their original layout, in a sandboxed frame with no script — `frontend/features/s1/tests/renderedDocument.test.tsx` › "shows the html only in an iframe that runs no script, never in the page"
 - Highlight in a Word file — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a Word value's words in its line and picks every value read there"
+- Add a value by hand: highlight a figure on the page, or type it — `frontend/features/s1/tests/addedByHand.test.tsx` › "saves the box drawn as fractions of the page image"
 - Accept a single value — no test yet
 - Correct a value — `frontend/features/s1/tests/reviewReject.test.tsx` › "can be corrected after it was rejected"
 - Correct asks for a reason when the value has a reading, and shows the server's 422 under the box — `frontend/features/s1/tests/feBackupA.test.tsx` › "shows the server's 422 under the box and keeps what was typed"
@@ -85,7 +87,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Calculation panel for a line: header, lines table and total — `frontend/features/s1/tests/calculationPanels.test.tsx` › "renders the stationary panel from the response: header, lines table and total"
 - A line as stacked step blocks, numbers as sent — `frontend/features/s1/tests/calculationPanels.test.tsx` › "lays a line out as stacked step blocks, each with the numbers as the response gives them"
 - The GWP set chosen in Methodology review is named — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review and offers no picker of its own"
-- Examine a line, recorded as the signed-in person — `frontend/features/s1/tests/liveResults.test.tsx` › "opens the calculation panel on a row and records the signed-in person as examiner"
+- Examine a line, recorded as the signed-in person — `frontend/features/s1/tests/liveResults.test.tsx` › "opens the calculation panel on a row and records the examination, with no examiner to pick"
 - Register a finding on a line — `frontend/features/s1/tests/liveResults.test.tsx` › "registers a finding on a line from its calculation card, as Output and the Excel export list them"
 - Totals that count a category as 0 say so, from the server's flag — `frontend/features/s1/tests/feBackupA.test.tsx` › "carries the server's labels on the box and inventory totals, and only where the flag is true"
 - Recalculation inputs list the values not reviewed yet — no test yet
@@ -168,3 +170,5 @@ These are listed so they are not forgotten. Each gets a test when it is brought 
 
 - Raise follow-up next to Reopen, if Claire wants both (section 2, row 6) — no test yet
 - Type the reporting period (section 2, row 7) — no test yet
+- Ask Sustentra on a real engagement: plain-text answer, a chip for each cited source — `frontend/features/s1/tests/askSustentra.test.tsx` › "is plain text with a chip for each cited ref, and no raw token, markup or Markdown"
+- Choose which of a bill's two quantities counts, with a switch — `frontend/features/s1/tests/twoQuantities.test.tsx` › "shows both with a switch, and a switch is an edit of quantity_basis"

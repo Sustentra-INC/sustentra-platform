@@ -15,7 +15,7 @@ import { useWorkpaperSync } from "../verification/useWorkpaperSync";
 const NOOP = () => {};
 
 function useSynced(engagementId: string) {
-  const store = useVerificationStore({}, [], "M. Osei");
+  const store = useVerificationStore({}, [], "M. Osei", true);
   const sync = useWorkpaperSync({
     enabled: true, engagementId, findings: store.findings, examinations: store.examinations, documents: {},
     replaceAsks: NOOP, replaceVerification: store.replaceAll, replaceDocuments: NOOP, onError: NOOP,
@@ -33,7 +33,7 @@ describe("Verification work entered before the saved work has loaded (H1)", () =
   it("is kept when the load lands, and is then saved: a late load never overwrites it", async () => {
     const { result } = renderHook(() => useSynced("ENG-1"));
     // Recorded while the load is still on its way: nothing is sent yet.
-    act(() => result.current.store.recordExamination("line:a", { name: "M. Osei", login: "mosei" }));
+    act(() => result.current.store.recordExamination("line:a"));
     expect(saveWorkpaperItem).not.toHaveBeenCalled();
     // The load lands with another line's saved examination, and an older state for this one.
     await act(async () =>

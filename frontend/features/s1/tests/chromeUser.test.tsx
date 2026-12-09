@@ -62,6 +62,16 @@ describe("workpaper chrome: signed-in user (FE-006)", () => {
     expect(screen.queryByRole("dialog", { name: "Account menu" })).toBeNull();
   });
 
+  it("names the organisation in the Account menu, and says nothing for a provider admin (org_name)", () => {
+    renderChrome({ ...member, orgName: "Acme Verification Ltd" });
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    expect(within(screen.getByRole("dialog", { name: "Account menu" })).getByText("Acme Verification Ltd")).toBeInTheDocument();
+    cleanup();
+    renderChrome({ ...member, orgName: null });
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    expect(within(screen.getByRole("dialog", { name: "Account menu" })).queryByText(/Verification Ltd/)).toBeNull();
+  });
+
   it("links org admins to their org's admin pages", () => {
     renderChrome({ ...member, role: "org_admin" });
     expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute("href", "/org/acme");

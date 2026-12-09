@@ -4,7 +4,6 @@ import { InfoTip } from "./InfoTip";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { settle } from "../requests/maybePromise";
-import type { TeamMember } from "../types/engagement";
 import type { Finding } from "../types/verification";
 import type { GasResultRow, ResultBoxKey, ResultBoxTotal, ResultLine } from "../types/verificationResults";
 import type { VerificationStore } from "../verification/verificationStore";
@@ -21,8 +20,6 @@ export function VerificationResults({
   store,
   inputs,
   lines,
-  team = [],
-  signedInLogin,
   boxTotals,
   gasRows,
   basis,
@@ -38,8 +35,6 @@ export function VerificationResults({
   inputs?: ReactNode;
   /** The client's inventory lines, by facility: Results shows reported vs recomputed in three panes. */
   lines: ResultLine[];
-  team?: TeamMember[];
-  signedInLogin?: string;
   /** Live results: each box's own totals (see VerificationWorkspace). */
   boxTotals?: Partial<Record<ResultBoxKey, ResultBoxTotal>>;
   /** Live results: the per-gas data points. */
@@ -82,8 +77,6 @@ export function VerificationResults({
       <VerificationWorkspace
         lines={lines}
         store={store}
-        team={team}
-        signedInLogin={signedInLogin}
         boxTotals={boxTotals}
         gasRows={gasRows}
         onOpenDocument={onOpenDocument}

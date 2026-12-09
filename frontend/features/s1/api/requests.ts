@@ -39,6 +39,23 @@ export interface CreateRequestBody {
   linkedFromAskId: string | null;
   /** A tree node key; left out for the request's default node. */
   category?: string;
+  /** Setup client contact ids, at most 50; they are told when it is sent. */
+  client_contacts?: string[];
+}
+
+/** One request's email in the send answer (requests.md, R-5): `queued` is true only when an email was handed to the sender. */
+export interface EmailResult {
+  ask_id: string;
+  queued: boolean;
+  /** null, or why not: no_recipients, no_address, no_portal_access. */
+  reason: string | null;
+  recipients: {
+    contact_id: string | null;
+    name: string;
+    kind: "message" | "notice";
+    status: "queued" | "no_address";
+    portal_access: boolean;
+  }[];
 }
 
 export interface SentRequest {
@@ -46,6 +63,18 @@ export interface SentRequest {
   sentAt: string;
   askIds: string[];
   asks: Ask[];
+  /** Emails handed to the sender for the whole send; 0 means nothing went out. Absent on the demo. */
+  emails_queued?: number;
+  email_results?: EmailResult[];
+  unreached_ask_ids?: string[];
+  warning?: string | null;
+}
+
+/** The message as the sender edited it. The recipients are Setup client contacts, by id. */
+export interface SendMessage {
+  subject: string;
+  body: string;
+  recipients: { contactId: string }[];
 }
 
 // The server's limits (api/requests.py). It forbids extra fields and refuses longer text.
@@ -96,6 +125,7 @@ export function requestBodyFromDraft(id: string, draft: AskDraft): CreateRequest
     },
     linkedFromAskId: draft.linkedFromAskId ?? null,
     ...(draft.category ? { category: draft.category } : {}),
+    ...(draft.clientContacts?.length ? { client_contacts: draft.clientContacts } : {}),
   };
 }
 
@@ -152,10 +182,16 @@ export function sendRequests(
   engagementId: string,
   askIds: string[],
   lineNumbers?: Record<string, number>,
+  message?: SendMessage,
   signal?: AbortSignal
 ): Promise<SentRequest> {
-  const body: { askIds: string[]; lineNumbers?: Record<string, number> } = { askIds };
+  const body: { askIds: string[]; lineNumbers?: Record<string, number> } & Partial<SendMessage> = { askIds };
   if (lineNumbers && Object.keys(lineNumbers).length > 0) body.lineNumbers = lineNumbers;
+  if (message) {
+    body.subject = message.subject;
+    body.body = message.body;
+    body.recipients = message.recipients;
+  }
   return api<SentRequest>(`${base(engagementId)}/requests/send`, { method: "POST", body, signal });
 }
 
@@ -234,6 +270,21 @@ const FIELD_MESSAGE: Record<string, string> = {
 };
 const TOO_MANY = "Send at most 200 requests at once.";
 
+/** A send refused by its code (R-5). The server sends the bare code, so the sentence is ours. */
+const SEND_CODE_TEXT: Record<string, string> = {
+  recipients_required: "Choose who to send the message to.",
+  unknown_recipient: "A recipient isn't one of this engagement's client contacts.",
+  too_many_recipients: "Send to at most 10 recipients.",
+};
+
+/** 429 too_many_emails: the hourly budget of typed messages. `Retry-After` is in seconds. */
+function tooManyEmails(retryAfter: number | null): string {
+  const lead = "You have sent a lot of messages to clients in the last hour.";
+  if (!retryAfter) return `${lead} Try again later.`;
+  const minutes = Math.max(1, Math.ceil(retryAfter / 60));
+  return `${lead} Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+}
+
 /** A create with files refused (DA-2), by its code: what went wrong with the files, and what to do. The files stay. */
 const CREATE_FILE_TEXT: Record<string, string> = {
   file_too_large: "A file, or the files together, are over the 25 MB limit. Remove it or attach a smaller one.",
@@ -301,6 +352,11 @@ export function requestActionMessage(error: unknown, action: RequestAction): str
   const fileCode = createFileCode(error);
   if (fileCode) return CREATE_FILE_TEXT[fileCode];
 
+  if (action === "send") {
+    const code = bodyDetail(error);
+    if (status === 429 && code === "too_many_emails") return tooManyEmails(error.retryAfter);
+    if (status === 422 && typeof code === "string" && Object.hasOwn(SEND_CODE_TEXT, code)) return SEND_CODE_TEXT[code];
+  }
   if (status >= 500) {
     return `Something went wrong on our side, so ${NOUN[action]}. Try again; if it happens again, tell us.`;
   }

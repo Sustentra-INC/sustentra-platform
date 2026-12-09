@@ -27,14 +27,23 @@ export default async function HomePage({
     // Keep the screen the link named (?view=review&doc=...&e=...): signing in returns to it.
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(await searchParams)) {
-      for (const one of Array.isArray(value) ? value : value === undefined ? [] : [value]) query.append(key, one);
+      for (const one of Array.isArray(value) ? value : value === undefined ? [] : [value])
+        query.append(key, one);
     }
     const search = query.toString();
     redirect(loginUrlFor(realm, search ? `/?${search}` : "/"));
   }
   return (
     <S1WorkpaperApp
-      user={{ id: me.id, email: me.email, firstName: me.first_name ?? null, role: me.role, orgSlug: me.org_slug ?? null, orgId: me.org_id ?? null }}
+      user={{
+        id: me.id,
+        email: me.email,
+        firstName: me.first_name ?? null,
+        role: me.role,
+        orgSlug: me.org_slug ?? null,
+        orgId: me.org_id ?? null,
+        orgName: me.org_name ?? null,
+      }}
     />
   );
 }

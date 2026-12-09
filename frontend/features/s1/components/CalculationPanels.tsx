@@ -29,7 +29,7 @@ import type {
 } from "../api/recalculation";
 import { reportedSourceWords } from "../api/recalculation";
 import type { RecalculationSettings } from "../types";
-import type { TeamMember } from "../types/engagement";
+import { isExamined } from "../types/verification";
 import { differs, examinationKey, formatGasTonnes, formatInputQuantity, formatPercent, formatSignedGasTonnes } from "../utils/verificationTable";
 import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
@@ -809,8 +809,6 @@ function LineDetail({
   gwpSet,
   onSave,
   store,
-  team,
-  signedInLogin,
   onOpenDocument,
   onOpenEvidence,
   inputs,
@@ -829,15 +827,13 @@ function LineDetail({
   gwpSet: string;
   onSave: (next: RecalculationSettings) => Promise<string | null>;
   store: VerificationStore;
-  team: TeamMember[];
-  signedInLogin?: string;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   onOpenEvidence?: (lineKey: string) => void;
 }) {
   const [box, setBox] = useState<"examination" | "company" | null>(null);
   const key = examinationKey("calc", line.key);
   const examination = store.examinations[key];
-  const examined = Boolean(examination?.examinedBy);
+  const examined = isExamined(examination);
   const title = `${line.label} · ${line.level2}`;
   const flags = line.flags.map((f) => FLAG_TEXT[f]).filter(Boolean);
 
@@ -903,11 +899,9 @@ function LineDetail({
         <RecordExamination
           title={title}
           examination={examined ? examination : undefined}
-          team={team}
-          signedInLogin={signedInLogin}
           onCancel={() => setBox(null)}
-          onSave={(examiner) => {
-            store.recordExamination(key, examiner);
+          onSave={() => {
+            store.recordExamination(key);
             setBox(null);
           }}
           onClear={() => {
@@ -947,8 +941,6 @@ export function CalculationPanels({
   settings,
   onSave,
   store,
-  team,
-  signedInLogin,
   onOpenDocument,
   focusLineKey,
   onOpenEvidence,
@@ -985,8 +977,6 @@ export function CalculationPanels({
   /** Saves settings.recalculation through the existing save path (which refetches); resolves to an error message or null. */
   onSave: (next: RecalculationSettings) => Promise<string | null>;
   store: VerificationStore;
-  team: TeamMember[];
-  signedInLogin?: string;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   /** Opens the panel holding this line, with the line expanded. */
   focusLineKey?: string;
@@ -1100,7 +1090,7 @@ export function CalculationPanels({
                       {panelLines.map((line, index) => {
                         const firstBiogenic = line.category === "biogenic" && panelLines.findIndex((l) => l.category === "biogenic") === index;
                         const isOpen = openLine === line.key;
-                        const examined = Boolean(store.examinations[examinationKey("calc", line.key)]?.examinedBy);
+                        const examined = isExamined(store.examinations[examinationKey("calc", line.key)]);
                         return (
                           <Fragment key={line.key}>
                             {firstBiogenic ? (
@@ -1149,8 +1139,6 @@ export function CalculationPanels({
                                     gwpSet={gwpSet}
                                     onSave={onSave}
                                     store={store}
-                                    team={team}
-                                    signedInLogin={signedInLogin}
                                     onOpenDocument={onOpenDocument}
                                     onOpenEvidence={onOpenEvidence}
                                     inputs={inputs}

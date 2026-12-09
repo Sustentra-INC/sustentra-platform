@@ -322,6 +322,7 @@ export function ActivityDrawer({ api, onClose, onEngagementGone }: { api: Activi
                         <span className="s1-actlog__what">
                           {/* The server's sentence; it starts with who did it. */}
                           <Summary entry={entry} />
+                          {entry.count && entry.count > 1 ? <> <span className="s1-chip">×{entry.count}</span></> : null}
                           {entry.actor.kind === "client" ? <> <span className="s1-chip">Client</span></> : null}
                         </span>
                         <time className="s1-actlog__when" dateTime={entry.at}>

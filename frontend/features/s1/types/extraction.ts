@@ -12,6 +12,12 @@ export interface SourceLocationCells {
   range: string;
 }
 
+/** Where a reviewer put a value (B-1), in the source-reference form. */
+export type ReviewedLocation =
+  | { kind: "page"; page_number: number; bounding_box: { x: number; y: number; width: number; height: number } }
+  | { kind: "cell"; sheet_name: string | null; cell_or_range: string }
+  | { kind: "line"; line: number };
+
 export type SourceLocation = SourceLocationPage | SourceLocationCells;
 
 export interface ExtractedField {
@@ -45,6 +51,14 @@ export interface ExtractedField {
   valueOrigin: "extracted" | "computed" | "verifier_determined" | "assigned";
   /** Which record of the document this value belongs to (a bill can hold several); null for a single record. */
   recordIndex?: number | null;
+  /** B-1: where a reviewer put this value on the file; the box is drawn here, not at the read's own place. */
+  reviewedLocation?: ReviewedLocation | null;
+  /** B-1: the decision a reviewer made through the highlighter; DELETE …/added-values takes it back. */
+  addedDecisionId?: string;
+  /** B-1: a record or field the read missed, added by hand (no read value behind it). */
+  addedByHand?: boolean;
+  /** The identity of a hand-made record, to group its fields by (never the record number). */
+  addedRecord?: string | null;
   /** A reviewer rejected this value or asked for more evidence: it must not decide which facility a bill is on. */
   placementBlocked?: boolean;
   /** The document was re-read and an earlier decision on this value no longer applies: it needs review again. */

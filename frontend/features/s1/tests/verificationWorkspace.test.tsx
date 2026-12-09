@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { summaryKey } from "../api/comments";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
 import { VerificationWorkspace } from "../components/VerificationWorkspace";
-import { engagementConfig } from "../fixtures/engagementConfig";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
 import type { FacilityResult, ResultLine, SourceRef } from "../types/verificationResults";
 import { fuelByEnergy } from "../utils/calculationChains";
@@ -182,15 +181,9 @@ describe("the demo inventory", () => {
 });
 
 function Harness() {
-  const store = useVerificationStore({}, [], "M. Osei");
-  return (
-    <VerificationWorkspace
-      lines={verificationLines}
-      store={store}
-      team={engagementConfig.engagementTeam ?? []}
-      signedInLogin={engagementConfig.signedInLogin}
-    />
-  );
+  // The demo has no server to say who examined, so its store stamps the signed-in name.
+  const store = useVerificationStore({}, [], "M. Osei", true);
+  return <VerificationWorkspace lines={verificationLines} store={store} />;
 }
 
 describe("the Verification results page", () => {
@@ -244,10 +237,10 @@ describe("the Verification results page", () => {
     fireEvent.click(within(calc).getByRole("button", { name: "53.06 kg/MMBtu" }));
     expect(within(source).getByText(/Table 1, row 38/)).toBeTruthy();
 
-    // Record examination: the signed-in member is pre-selected; Save recounts the table.
+    // Record examination: no examiner to pick (the server says who); Save recounts the table.
     fireEvent.click(within(calc).getByRole("button", { name: "Record examination" }));
     const box = within(calc).getByRole("group", { name: /Record examination · Kent Cannery · Natural gas/ });
-    expect(within(box).getByRole("button", { name: /M\. Osei/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(box).queryByText(/Examined by/)).toBeNull();
     // No note field: notes are the Notes button's (S-17b).
     expect(within(box).queryByRole("textbox")).toBeNull();
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));

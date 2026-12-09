@@ -9,6 +9,7 @@ import {
   documentsBasis,
   getRecalculation,
   efSourceLabels,
+  efSourceRows,
   gwpLabel,
   type Recalculation,
 } from "../api/recalculation";
@@ -127,6 +128,7 @@ export function liveOutputFrom(
       savedCopiesFor: process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? undefined : result.engagement_id,
       gwpBasis: gwpLabel(result),
       efSources: efSourceLabels(result),
+      efSourceRows: efSourceRows(result),
       blocked: result.gwp_blocked ?? null,
       findings,
       basisLines: [

@@ -1156,6 +1156,7 @@ select:focus-visible,
 
 /* Request-by-email side panel */
 .s1-req-panel { position: fixed; top: 0; right: 0; height: 100vh; width: min(38rem, 96vw); background: var(--sf-card); border-left: var(--border-strong); padding: var(--sp-5); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-3); z-index: var(--z-modal); }
+.s1-req-panel__to { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--text-md); font-weight: var(--weight-regular); }
 .s1-req-panel__head { display: flex; flex-direction: column; gap: var(--sp-1); }
 
 /* ---- Check Coverage (5) & Verification results (6) ---- */
@@ -1452,6 +1453,10 @@ select:focus-visible,
 .s1-pv__box:hover { background: var(--hl-to-review-hover); }
 .s1-pv__box:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-pv__box--alone { cursor: default; pointer-events: none; }
+/* Highlight mode: a box drawn over the page to add a value. */
+.s1-pv__draw { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.s1-pv__drawn { position: absolute; box-sizing: border-box; border: 0.125rem solid var(--brand-ink); background: var(--hl-to-review); pointer-events: none; }
+.s1-pv__addform { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2); }
 /* A workbook, CSV or Word value: the same stroke on its cell or words. */
 .s1-cv__mark {
   font: inherit; color: inherit; text-align: inherit; margin: 0; padding: 0 0.15rem; border: 0; border-radius: 0.2rem; cursor: pointer; white-space: inherit;
@@ -1487,6 +1492,7 @@ select:focus-visible,
 .s1-cv__tab:hover { background: color-mix(in srgb, var(--sf-card) 60%, transparent 40%); color: var(--ink); }
 .s1-cv__tab--on { background: var(--sf-card); color: var(--ink); font-weight: var(--weight-strong); box-shadow: var(--shadow-card); }
 .s1-cv__tab:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.s1-cv__layout { width: 100%; height: 70vh; border: var(--border-hairline); border-radius: var(--radius-input); background: var(--sf-card); }
 .s1-cv__scroll { overflow: auto; max-height: 70vh; border: var(--border-hairline); border-radius: var(--radius-input); background: var(--sf-card); }
 .s1-cv__grid { border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .s1-cv__grid th, .s1-cv__grid td { border: var(--border-hairline); padding: 0 var(--sp-2); height: var(--sp-6); white-space: nowrap; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; text-align: left; }
@@ -3457,6 +3463,9 @@ html, body { margin: 0; padding: 0; }
   transition: background-color 0.15s ease, transform 0.12s var(--ease-out);
 }
 span.s1-ai__ref { cursor: default; color: var(--ink-2); background: var(--sf-sunken); border-color: var(--line); }
+.s1-meth-dep, .s1-meth-dep.s1-cp-pill { color: var(--methodology-purple); }
+.s1-xr-qty { display: flex; flex-direction: column; gap: var(--sp-1); }
+.s1-ai__plain { white-space: pre-wrap; }
 button.s1-ai__ref:hover { background: var(--accent-line); }
 button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-ai__ref svg { width: 0.75rem; height: 0.75rem; flex: none; }
@@ -3556,7 +3565,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
    Methodology review: the stated boundary and methods, accepted or corrected.
    Folding groups, one "Adjusted by verifier" line under each change.
    ========================================================================== */
-.s1-mr { --mr-purple: color-mix(in srgb, var(--brand-ink) 82%, var(--sf-card)); --mr-row-line: color-mix(in srgb, var(--line) 65%, var(--sf-card)); --mr-tint: color-mix(in srgb, var(--sf-sunken) 70%, var(--sf-card)); gap: var(--sp-5); }
+.s1-mr { --mr-purple: var(--methodology-purple); --mr-row-line: color-mix(in srgb, var(--line) 65%, var(--sf-card)); --mr-tint: color-mix(in srgb, var(--sf-sunken) 70%, var(--sf-card)); gap: var(--sp-5); }
 .s1-mr-card { display: flex; flex-direction: column; background: var(--sf-card); border-radius: var(--r-lg); box-shadow: var(--shadow-card-soft); overflow: hidden; }
 .s1-mr-card__head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: var(--border-hairline); }
 .s1-mr-card__icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 2rem; height: 2rem; border-radius: 0.5rem; border: var(--border-hairline); }

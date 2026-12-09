@@ -28,8 +28,7 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { TeamMember } from "../types/engagement";
-import type { Examination } from "../types/verification";
+import { isExamined as examinedOn, type Examination } from "../types/verification";
 import type {
   CalcCell,
   CalcStep,
@@ -64,7 +63,6 @@ import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
 import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
-import { avatarTone } from "../utils/personAvatar";
 
 /**
  * Verification results. The four boxes (Reported vs recomputed) fill the page and fold
@@ -97,8 +95,6 @@ const BOX_CRUMB: Record<ResultBoxKey, string> = {
 export function VerificationWorkspace({
   lines,
   store,
-  team,
-  signedInLogin,
   boxTotals,
   gasRows,
   onOpenDocument,
@@ -110,9 +106,6 @@ export function VerificationWorkspace({
   detail?: (line: ResultLine) => ReactNode | null;
   lines: ResultLine[];
   store: VerificationStore;
-  /** "Examined by" options: the engagement team from Setup. */
-  team: TeamMember[];
-  signedInLogin?: string;
   /** Live results: each box's own reported and recalculated totals, with their state. */
   boxTotals?: Partial<Record<ResultBoxKey, ResultBoxTotal>>;
   /** Live results: the per-gas data points, in a fold of their own under the boxes. */
@@ -131,12 +124,12 @@ export function VerificationWorkspace({
   const [source, setSource] = useState<SourceRef | null>(null);
   const [openBoxes, setOpenBoxes] = useState<Set<ResultBoxKey>>(() => new Set<ResultBoxKey>(["scope1"]));
   const isExamined = (lineId: string, facilityId: string) =>
-    Boolean(store.examinations[examinationKey(lineId, facilityId)]?.examinedBy);
+    examinedOn(store.examinations[examinationKey(lineId, facilityId)]);
   const boxes = useMemo(
     () =>
       buildResultBoxes(
         lines,
-        (lineId, facilityId) => Boolean(store.examinations[examinationKey(lineId, facilityId)]?.examinedBy),
+        (lineId, facilityId) => examinedOn(store.examinations[examinationKey(lineId, facilityId)]),
         boxTotals
       ),
     [lines, store.examinations, boxTotals]
@@ -210,8 +203,6 @@ export function VerificationWorkspace({
                 key={selected.id}
                 line={selected}
                 store={store}
-                team={team}
-                signedInLogin={signedInLogin}
                 isExamined={isExamined}
                 source={source}
                 onOpenSource={setSource}
@@ -789,8 +780,6 @@ function hasShare(line: ResultLine): boolean {
 function CalculationPane({
   line,
   store,
-  team,
-  signedInLogin,
   isExamined,
   source,
   onOpenSource,
@@ -802,8 +791,6 @@ function CalculationPane({
   detail?: (line: ResultLine) => ReactNode | null;
   line: ResultLine;
   store: VerificationStore;
-  team: TeamMember[];
-  signedInLogin?: string;
   isExamined: (lineId: string, facilityId: string) => boolean;
   source: SourceRef | null;
   onOpenSource: (source: SourceRef) => void;
@@ -954,8 +941,6 @@ function CalculationPane({
                           examination={store.examinations[examinationKey(line.id, facility.facilityId)]}
                           examined={examined}
                           store={store}
-                          team={team}
-                          signedInLogin={signedInLogin}
                           source={source}
                           onOpenSource={onOpenSource}
                           onRegisterFinding={registerFinding}
@@ -1073,8 +1058,6 @@ function CalculationCard({
   examination,
   examined,
   store,
-  team,
-  signedInLogin,
   source,
   onOpenSource,
   onRegisterFinding,
@@ -1084,8 +1067,6 @@ function CalculationCard({
   examination: Examination | undefined;
   examined: boolean;
   store: VerificationStore;
-  team: TeamMember[];
-  signedInLogin?: string;
   source: SourceRef | null;
   onOpenSource: (source: SourceRef) => void;
   /** Live results: register a finding on the card's line. */
@@ -1189,11 +1170,9 @@ function CalculationCard({
         <RecordExamination
           title={title}
           examination={examined ? examination : undefined}
-          team={team}
-          signedInLogin={signedInLogin}
           onCancel={() => setBox(null)}
-          onSave={(examiner) => {
-            store.recordExamination(key, examiner);
+          onSave={() => {
+            store.recordExamination(key);
             setBox(null);
           }}
           onClear={() => {
@@ -1212,21 +1191,9 @@ function causeClass(facility: FacilityResult, different: boolean): string {
   return different ? " s1-vw-cause--differs" : " s1-vw-cause--agrees";
 }
 
-function initials(name: string): string {
-  return name
-    .split(/[\s.]+/)
-    .filter(Boolean)
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-}
-
 export function RecordExamination({
   title,
   examination,
-  team,
-  signedInLogin,
   onCancel,
   onSave,
   onClear,
@@ -1234,18 +1201,10 @@ export function RecordExamination({
   title: string;
   /** The stored examination, when the facility row is already examined. */
   examination: Examination | undefined;
-  team: TeamMember[];
-  signedInLogin?: string;
   onCancel: () => void;
-  onSave: (examiner: { name: string; login?: string }) => void;
+  onSave: () => void;
   onClear: () => void;
 }) {
-  const initial = examination?.examinedByLogin ?? (examination?.examinedBy ? undefined : signedInLogin);
-  const [login, setLogin] = useState<string | undefined>(
-    initial ?? team.find((m) => m.name === examination?.examinedBy)?.login
-  );
-  const examiner = team.find((m) => m.login === login);
-
   return (
     <div className="s1-vw-box-form" role="group" aria-label={`Record examination · ${title}`}>
       <div className="s1-vw-label">Record examination · {title}</div>
@@ -1254,28 +1213,6 @@ export function RecordExamination({
           <ProvenanceLabel source="human" action="examined" by={examination.examinedBy} at={examination.examinedAt} />
         </p>
       ) : null}
-      <div className="s1-vw-field">
-        <span>
-          Examined by <span className="s1-muted">(required)</span>
-        </span>
-        <div className="s1-ws-factabs">
-          {team.map((member) => (
-            <button
-              key={member.login}
-              className={`s1-ws-factab${member.login === login ? " is-on" : ""}`}
-              type="button"
-              aria-pressed={member.login === login}
-              onClick={() => setLogin(member.login)}
-            >
-              <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(member.name)}`} aria-hidden>
-                {initials(member.name)}
-              </span>
-              {member.name}
-            </button>
-          ))}
-        </div>
-        {team.length === 0 ? <p className="s1-muted">Add the engagement team in Engagement setup to record who examined this.</p> : null}
-      </div>
       <div className="s1-vw-form-actions">
         {examination?.examinedBy ? (
           <button className="s1-linklike s1-vw-clear" type="button" onClick={onClear}>
@@ -1285,12 +1222,7 @@ export function RecordExamination({
         <button className="s1-button" type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button
-          className="s1-button s1-button--pri"
-          type="button"
-          disabled={!examiner}
-          onClick={() => examiner && onSave({ name: examiner.name, login: examiner.login })}
-        >
+        <button className="s1-button s1-button--pri" type="button" onClick={onSave}>
           Save
         </button>
       </div>

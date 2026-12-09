@@ -105,10 +105,24 @@ export interface TraceDecision {
   at: string;
 }
 
+/** A company value judged against the recomputed one (verification.md). In the recomputed unit; `converted_from` is the
+ *  number as the company wrote it, present only when a conversion happened (E3). */
+export interface TraceComparison {
+  recomputed?: number;
+  recomputed_unit?: string;
+  company?: number;
+  difference?: number | null;
+  difference_pct?: number | null;
+  status?: string;
+  tolerance_pct?: number;
+  converted_from?: { value: number; unit: string };
+}
+
 export interface TraceSide {
   value: number | string | null;
   unit?: string;
   status: TraceSideStatus;
+  comparison?: TraceComparison;
   source?: TraceSourceRef;
   suggestion?: TraceSuggestion;
   decision?: TraceDecision;
@@ -145,7 +159,11 @@ export interface TraceInput {
   assumption?: string | null;
   /** Where a reviewer finds the value ("inventory count"): the entry form asks "Its source (…)". */
   source_hint?: string | null;
+  /** The value follows a Methodology review decision (E9): drawn in the Methodology purple. */
+  depends_on?: MethodologyDependency[];
 }
+
+export type MethodologyDependency = "method" | "ef_source" | "gwp_set" | "share";
 
 export interface TraceChoiceOption {
   id: string;
@@ -168,6 +186,8 @@ export interface TraceChoice {
   /** The option the recomputed side used. An AI suggestion never sets it. */
   chosen: string;
   chosen_by: "default" | "reviewer";
+  /** The choice follows a Methodology review decision (E9): its chosen option is drawn in the Methodology purple. */
+  depends_on?: MethodologyDependency[];
   company?: string;
   suggestion?: TraceSuggestion;
   decision?: TraceDecision;

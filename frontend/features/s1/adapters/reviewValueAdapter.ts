@@ -47,7 +47,14 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
     )
     .map((field) => {
       const document = documents.get(field.documentId);
-      const location = field.location;
+      const placed = field.reviewedLocation;
+      // A value a reviewer placed is drawn where they put it; the read's own place is not changed.
+      const location =
+        placed?.kind === "page"
+          ? ({ kind: "page", page: placed.page_number, region: { x: placed.bounding_box.x, y: placed.bounding_box.y, w: placed.bounding_box.width, h: placed.bounding_box.height } } as const)
+          : placed?.kind === "cell"
+            ? ({ kind: "cells", sheet: placed.sheet_name ?? "", range: placed.cell_or_range } as const)
+            : field.location;
       const candidate = field.reviewToken ? decodeReviewCandidateToken(field.reviewToken) : null;
       const rawValue = candidate?.raw_value ?? candidate?.normalized_value;
       const page = location?.kind === "page" ? location.page : 1;
@@ -88,7 +95,9 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
                 code: (accepted ? "accepted" : rejected ? "rejected" : field.value === null ? "keyed" : "corrected") as ProvenanceAction,
                 actor: field.reviewedBy ?? "Reviewer",
                 at: field.reviewedAt ?? "",
-                action: accepted
+                action: field.addedDecisionId
+                  ? "added by hand"
+                  : accepted
                   ? "accepted as read"
                   : rejected
                     ? REJECTED_ACTION
@@ -107,11 +116,18 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
             ? { page: location.page, ...location.region }
             : null,
         snippet: field.snippet,
-        sheet: location?.kind === "cells" ? location.sheet : null,
+        sheet: location?.kind === "cells" ? location.sheet || null : null,
         cell: location?.kind === "cells" ? location.range : null,
-        anchor: field.value === null ? null : anchorOf(document?.format, candidate?.source_reference),
+        anchor: placed
+          ? placedAnchor(document?.format, placed)
+          : field.value === null
+            ? null
+            : anchorOf(document?.format, candidate?.source_reference),
         rawText: rawValue === null || rawValue === undefined ? null : String(rawValue),
         reviewToken: field.reviewToken,
+        recordIndex: field.recordIndex ?? null,
+        ...(field.addedDecisionId ? { addedDecisionId: field.addedDecisionId } : {}),
+        ...(field.addedByHand ? { addedByHand: true } : {}),
         missing: field.value === null && field.correctedValue === null,
         asPrinted: corrected ? undefined : asPrinted(field, candidate, printedUnits),
         ai: aiOf(field),
@@ -121,6 +137,13 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         ...(field.valueChangedSinceReview ? { valueChangedSinceReview: true } : {}),
       } satisfies ReviewValue;
     });
+}
+
+/** Where a reviewer put a value, as the content views mark it. */
+function placedAnchor(format: EvidenceItem["format"] | undefined, placed: NonNullable<ExtractedField["reviewedLocation"]>) {
+  if (placed.kind === "line") return { kind: "line" as const, line: placed.line };
+  if (placed.kind === "cell") return anchorOf(format, { sheet_name: placed.sheet_name, cell_or_range: placed.cell_or_range });
+  return null;
 }
 
 /** Claude's part in a value, from the flags the backend set; undefined when it read nothing here. */

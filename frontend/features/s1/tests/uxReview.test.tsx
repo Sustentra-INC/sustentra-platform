@@ -234,7 +234,6 @@ describe("extraction review: a value the reading missed", () => {
           onSaveAsk={vi.fn()}
           onBack={vi.fn()}
           reviewerName="R. Iqbal"
-          allowAddValue
         />
       );
     }
@@ -250,15 +249,6 @@ describe("extraction review: a value the reading missed", () => {
     expect(added).toMatchObject({ documentId: first.documentId, value: "28", unit: "days", reviewState: "corrected", originalValue: null });
     expect(added?.record).toEqual([expect.objectContaining({ kind: "human", actor: "R. Iqbal", action: "added a value the reading missed" })]);
     expect(screen.getByText("entered by the reviewer")).toBeInTheDocument();
-  });
-
-  it("is not offered when the backend cannot save it", async () => {
-    const { ExtractionReview } = await import("../components/ExtractionReview");
-    const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
-    render(
-      <ExtractionReview engagement={engagementConfig} values={manufacturerValues} onValuesChange={vi.fn()} onSaveAsk={vi.fn()} onBack={vi.fn()} />
-    );
-    expect(screen.queryByRole("button", { name: "Add a value" })).toBeNull();
   });
 });
 
@@ -349,7 +339,6 @@ describe("extraction review: the document's key, pinned with the cards", () => {
         initialDocumentId="DOC-PARTIAL"
         onSaveAsk={vi.fn()}
         onBack={vi.fn()}
-        allowAddValue
         drawnWhole={() => true}
         renderPage={(_id, _span, _box, _marks, pick) => {
           seen.push(pick?.highlighting);
@@ -565,7 +554,6 @@ describe("highlight a figure the reading missed", () => {
           onSaveAsk={vi.fn()}
           onBack={vi.fn()}
           reviewerName="R. Iqbal"
-          allowAddValue
           onValueAdded={onValueAdded}
           renderPage={(_id, _span, _box, _marks, pick) => {
             add = pick?.onAddValue;

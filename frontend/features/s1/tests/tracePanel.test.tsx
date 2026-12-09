@@ -38,6 +38,28 @@ describe("TracePanel", () => {
     expect(recomputed.textContent).toContain("53.06 kg/MMBtu");
   });
 
+  it("draws a recomputed value that follows Methodology in the Methodology purple, with From Methodology on hover (depends_on)", () => {
+    const t = base();
+    const plain = render(<TracePanel trace={t} />);
+    expect(plain.container.querySelector(".s1-meth-dep")).toBeNull();
+    plain.unmount();
+    const id = Object.keys(t.inputs ?? {}).find((k) => k.startsWith("ef.") && t.inputs![k].recomputed)!;
+    t.inputs![id].depends_on = ["ef_source"];
+    const { container } = render(<TracePanel trace={t} />);
+    const marked = container.querySelectorAll(".s1-meth-dep");
+    expect(marked.length).toBeGreaterThan(0);
+    expect(marked[0].getAttribute("title")).toBe("From Methodology");
+  });
+
+  it("says on hover how the company wrote a number that was converted to the recomputed unit (comparison.converted_from)", () => {
+    const t = base();
+    const id = Object.keys(t.inputs ?? {}).find((k) => t.inputs![k].company?.value !== undefined && t.inputs![k].company?.value !== null && t.inputs![k].company?.status === "accepted");
+    if (!id) return;
+    t.inputs![id].company!.comparison = { recomputed_unit: "MMBtu", company: 3359.933, difference: 0.067, converted_from: { value: 33599.33, unit: "therm" } };
+    const { container } = render(<TracePanel trace={t} />);
+    expect(Array.from(container.querySelectorAll("[title]")).map((e) => e.getAttribute("title"))).toContain("33,599.33 therm");
+  });
+
   it("puts a note button on each box that has a notes key, on the key as given", () => {
     const t = base();
     block(t, "emissions.CO2").notes_key = "abc123:emissions.CO2";

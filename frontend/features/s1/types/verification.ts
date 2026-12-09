@@ -86,7 +86,7 @@ export type NextActionWith = "me" | "client" | "none";
 export interface Examination {
   examinationState: ExaminationState;
   nextActionWith: NextActionWith;
-  /** Record examination (Verification results): who examined a facility row, and when. */
+  /** Record examination (Verification results): who examined a facility row, and when. The server sets these (R-1). */
   examinedBy?: string;
   examinedByLogin?: string;
   examinedAt?: string;
@@ -97,6 +97,10 @@ export interface Examination {
   note?: string;
   notes?: VerifierNote[];
 }
+
+/** Examined: recorded as examined, or carrying the stamp the server keeps when a finding was raised after it. */
+export const isExamined = (examination: Examination | undefined): boolean =>
+  examination?.examinationState === "examined_no_exceptions" || Boolean(examination?.examinedBy);
 
 export interface VerifierNote {
   text: string;

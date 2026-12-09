@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 const responses = vi.hoisted(() => ({ byPath: {} as Record<string, unknown> }));
@@ -247,10 +247,16 @@ describe("calculation panels in Verification results", () => {
     expect(screen.queryByRole("button", { name: "Add notes" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Record examination" }));
     expect(within(screen.getByRole("group", { name: /Record examination/ })).queryByRole("textbox")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Dana/ }));
+    // No examiner to pick: the server says who and when.
+    expect(screen.queryByRole("button", { name: /Dana/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    // The store lives in the test's hook: read it back by the line's key.
-    expect(store.current.examinations[examinationKey("calc", STATIONARY)]?.examinedBy).toBe("Dana");
+    // The store lives in the test's hook: read it back by the line's key. Nothing of who or when is made here.
+    const key = examinationKey("calc", STATIONARY);
+    expect(store.current.examinations[key]).toMatchObject({ examinationState: "examined_no_exceptions" });
+    expect(store.current.examinations[key]?.examinedBy).toBeUndefined();
+    expect(store.current.examinations[key]?.examinedAt).toBeUndefined();
+    // What the server stored is what shows.
+    act(() => store.current.applyStored("examination", key, { examinationState: "examined_no_exceptions", examinedBy: "Dana", examinedAt: "2026-12-09T10:00:00.000Z" }));
     view.rerender(
       <BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />
     );

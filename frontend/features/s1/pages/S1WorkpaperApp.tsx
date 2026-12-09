@@ -106,18 +106,21 @@ import {
   saveEngagement,
   type BackendEngagement,
 } from "../api/engagements";
-import { andThen } from "../requests/maybePromise";
 import { useBackendRequestsStore } from "../requests/backendRequestsStore";
 import { useRequestsStore, type AskDraft, type AttachedFiles } from "../requests/requestsStore";
 import { createRequestWithFiles, requestActionMessage, requestBodyFromDraft, RequestActionError } from "../api/requests";
 import type {
   ContainerState,
   DocumentDecision,
+  NoteEntry,
   VehicleGroupSetting,
   EvidenceItem,
   ExtractedField,
   ReviewValue,
 } from "../types";
+import type { Citation, DraftRequest } from "../api/assistantAsk";
+import { mergeStoredNotes } from "../api/workpaper";
+import { addedValueMessage, deleteAddedValue, postAddedValue } from "../api/addedValues";
 import { setAuditActor, type SessionAuditEntry } from "../utils/auditIntent";
 import { useOpenEngagement } from "../utils/useOpenEngagement";
 import { dashboardFigures, engagementActivity, firstValueToReview } from "../utils/engagementActivity";
@@ -233,6 +236,17 @@ const EMPTY_ENGAGEMENT: EngagementConfig = {
 };
 
 /** The demo's signed-in verifier, who writes the notes saved in fixture mode. */
+/** Where a citation that is not a document leads. */
+const CITATION_PAGE: Record<Citation["kind"], NavKey> = {
+  document: "evidence",
+  line: "evidence",
+  request: "requests",
+  category: "requests",
+  calculation: "results",
+  methodology: "methodology",
+  engagement: "setup",
+};
+
 const DEMO_ACTOR = engagementConfig.engagementTeam?.find((m) => m.login === engagementConfig.signedInLogin)?.name;
 
 export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
@@ -347,7 +361,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const verification = useVerificationStore(
     persisted?.examinations ?? (dataMode === "fixture" ? seedExaminations : {}),
     persisted?.findings ?? [],
-    dataMode === "backend" ? user?.firstName ?? user?.email : DEMO_ACTOR
+    dataMode === "backend" ? user?.firstName ?? user?.email : DEMO_ACTOR,
+    dataMode === "fixture"
   );
   const [sessionUploads, setSessionUploads] = useState<string[]>(persisted?.sessionUploads ?? []);
   // Engagement config is editable on Setup; facilities here feed the Workspace.
@@ -431,6 +446,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // again after any note change.
   const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
   const [notesChanged, setNotesChanged] = useState(0);
+  // A draft request Ask Sustentra made, waiting to open as a prefilled new-request form on Requests.
+  const [requestDraft, setRequestDraft] = useState<DraftRequest | null>(null);
   // Reviewer sign-offs (W-10) are the server's (comments-and-signoff.md): every target's state from GET …/signoffs,
   // read when Methodology review or Verification opens and again after anything that can make one stale.
   const [signoffStates, setSignoffStates] = useState<ReadonlyMap<string, SignoffState>>(new Map());
@@ -503,6 +520,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     replaceAsks: requests.replaceAsks,
     replaceVerification: verification.replaceAll,
     replaceDocuments: setDocumentDecisions,
+    // Who and when are the server's (R-1): what it stored is what the screens show.
+    onSaved: (kind, id, stored) => {
+      if (kind === "finding" || kind === "examination") verification.applyStored(kind, id, stored);
+      else if (kind === "document" && Array.isArray(stored.notes)) {
+        const notes = stored.notes as NoteEntry[];
+        setDocumentDecisions((cur) => {
+          const held = cur[id];
+          if (!held?.notes) return cur;
+          return { ...cur, [id]: { ...held, notes: mergeStoredNotes(held.notes, notes) } };
+        });
+      }
+    },
     onError: (error) => {
       if (handleSessionEnded(error)) return;
       setBackendError({ title: "Your last change wasn't saved", message: userFacingApiError(error) });
@@ -1604,7 +1633,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             filename: uploaded.file_name,
             downloadUrl: undefined,
             format: file.name.toLowerCase().endsWith(".pdf") ? "pdf" : "other",
-            uploadedBy: { id: uploaded.uploaded_by, name: uploaded.uploaded_by, actorType: "preparer" },
+            uploadedBy: { id: uploaded.uploaded_by, name: uploaded.uploaded_by_name || uploaded.uploaded_by, actorType: "preparer" },
             uploadedAt: uploaded.uploaded_at,
             evidenceClass: "main",
             disposition: "active",
@@ -2165,6 +2194,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }}
         navCounts={{ requests: awaitingReview }}
         assistant={assistantData ? { data: assistantData, onOpenDocument: openExtraction, onNavigate } : undefined}
+        serverAssistant={
+          dataMode === "backend" && engagement.engagementId
+            ? {
+                engagementId: engagement.engagementId,
+                onOpenCitation: (citation) => {
+                  if (citation.kind === "document" && citation.document_id) openExtraction(citation.document_id);
+                  else onNavigate(CITATION_PAGE[citation.kind]);
+                },
+                onDraft: (draft) => {
+                  setRequestDraft(draft);
+                  onNavigate("requests");
+                },
+              }
+            : undefined
+        }
         onOpenGlossary={() =>
           setActiveView((current) =>
             current.name === "glossary" ? current : { name: "glossary", previous: current }
@@ -2292,7 +2336,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             onReplyFileFiled={replyFileFiled}
             onSaveAsk={saveNewRequest}
-            onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
+            requestDraft={requestDraft}
+            onRequestDraftOpened={() => setRequestDraft(null)}
+            onSend={(ids, lineNumbers, message) => requests.sendAsks(ids, lineNumbers, message)}
             onResolve={resolveRequest}
             onWithdraw={requests.withdrawAsk}
             onEdit={requests.editAsk}
@@ -2494,7 +2540,43 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onBack={() => goBack({ name: "evidence" })}
             backLabel={backLabel}
             reviewerName={dataMode === "backend" ? user?.firstName ?? user?.email : undefined}
-            allowAddValue={dataMode === "fixture"}
+            onPersistAdd={
+              dataMode === "backend"
+                ? async (base, entry) => {
+                    try {
+                      if (!entry.fieldName) throw new Error("Choose what the value is.");
+                      await postAddedValue(base.documentId, {
+                        field_name: entry.fieldName,
+                        record_index: entry.newRecord ? "new" : (base.recordIndex ?? null),
+                        value: entry.value,
+                        ...(entry.unit ? { unit: entry.unit } : {}),
+                        location: entry.place ?? null,
+                        ...(entry.note?.trim() ? { note: entry.note.trim() } : {}),
+                      });
+                    } catch (error) {
+                      if (handleSessionEnded(error)) return;
+                      throw new Error(error instanceof ApiError ? addedValueMessage(error) : error instanceof Error ? error.message : addedValueMessage(error));
+                    }
+                    await refreshBackendWorkspace();
+                    setTreeNudge((n) => n + 1);
+                  }
+                : undefined
+            }
+            onPersistRemoveAdded={
+              dataMode === "backend"
+                ? async (value) => {
+                    try {
+                      if (value.addedDecisionId) await deleteAddedValue(value.documentId, value.addedDecisionId);
+                    } catch (error) {
+                      if (handleSessionEnded(error)) return;
+                      throw new Error(addedValueMessage(error));
+                    }
+                    await refreshBackendWorkspace();
+                    setTreeNudge((n) => n + 1);
+                  }
+                : undefined
+            }
+            highlightable={(id) => dataMode === "backend" && ["pdf", "image"].includes(evidenceItems.find((e) => e.documentId === id)?.format ?? "")}
             onValueAdded={(value, filled) => {
               // The document follows its new value: a field it was missing is found, and the
               // Evidence row's status and issue update with it.
@@ -2592,6 +2674,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                   openPage={pick?.openPage}
                   selectedMarkIds={pick?.selectedMarkIds}
                   pageNote={pick?.pageNote}
+                  highlighting={pick?.highlighting}
+                  onAddValue={pick?.onAddValue}
+                  fields={pick?.fields}
                   marks={marks}
                   onPickMark={onPickBox ? (m) => m.span && onPickBox(m.span, m.id) : undefined}
                 />
@@ -2600,6 +2685,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 <DocumentContentView
                   key={documentId}
                   documentId={documentId}
+                  layout={format === "docx" || /\.eml$/i.test(item?.filename ?? "")}
                   marks={marks ?? []}
                   selectedId={pick?.selectedId ?? null}
                   onPickAmong={pick?.onPickAmong}

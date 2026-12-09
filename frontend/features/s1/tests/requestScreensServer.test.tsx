@@ -232,9 +232,9 @@ describe("fixture timing is unchanged", () => {
     expect(view.onEdit).toHaveBeenCalledWith("ASK-SEED-2", "Please re-send the Kent bill.");
 
     const panel = openSend();
-    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
     expect(view.onSend).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Sent as request 1")).toBeInTheDocument();
+    expect(screen.getByText("Recorded as request 1")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -246,7 +246,7 @@ describe("sending what is not yet sent", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Send 2 not yet sent/ }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
     expect(panel).toHaveTextContent("Send 2 requests to Dana Whitfield");
-    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
     expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-3"]), expect.anything());
 
     view.unmount();
@@ -289,7 +289,7 @@ describe("sending what is not yet sent", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send (2)" }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
     expect(panel).toHaveTextContent("Send 2 requests to Dana Whitfield");
-    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
     expect(view.onSend).toHaveBeenCalledTimes(1);
     expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-5"]), expect.anything());
     expect(view.onSend).not.toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-3"]), expect.anything());
@@ -523,7 +523,7 @@ describe("Coverage & requests waits for the server", () => {
     const onSend = vi.fn(() => sending.promise);
     renderRequests({ onSend });
     const panel = openSend();
-    const markSent = within(panel).getByRole("button", { name: "Mark as sent" });
+    const markSent = within(panel).getByRole("button", { name: "Send" });
     fireEvent.click(markSent);
     expect(markSent).toBeDisabled();
 
@@ -533,13 +533,13 @@ describe("Coverage & requests waits for the server", () => {
     expect(within(panel).getByRole("alert")).toHaveTextContent("Request 3 was already sent.");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(markSent).toBeEnabled();
-    expect(screen.queryByText(/^Sent as request/)).toBeNull();
+    expect(screen.queryByText(/^Recorded as request/)).toBeNull();
 
     onSend.mockResolvedValueOnce(4);
     fireEvent.click(markSent);
     expect(within(panel).queryByRole("alert")).toBeNull();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull());
-    expect(screen.getByText("Sent as request 4")).toBeInTheDocument();
+    expect(screen.getByText("Recorded as request 4")).toBeInTheDocument();
   });
 
   it("does not close a send window opened since when an earlier send answers late", async () => {
@@ -547,7 +547,7 @@ describe("Coverage & requests waits for the server", () => {
     const onSend = vi.fn(() => sending.promise);
     renderRequests({ onSend }, [seedAsks[0], seedAsks[1], secondUnsent]);
     const first = openSend(KENT);
-    fireEvent.click(within(first).getByRole("button", { name: "Mark as sent" }));
+    fireEvent.click(within(first).getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledTimes(1);
 
     // Close that window and open one for the other request.
@@ -557,13 +557,13 @@ describe("Coverage & requests waits for the server", () => {
     await act(async () => sending.resolve(7));
     expect(screen.getByRole("dialog", { name: "Send requests" })).toBeInTheDocument();
     // The first send did go through, and the toast says which request it became.
-    expect(screen.getByText("Sent as request 7")).toBeInTheDocument();
+    expect(screen.getByText("Recorded as request 7")).toBeInTheDocument();
   });
 
   it("does not carry a send failure into the next time the panel opens", async () => {
     renderRequests({ onSend: vi.fn(() => Promise.reject(new Error("Nope."))) });
     const panel = openSend();
-    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(within(panel).getByRole("alert")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("dialog", { name: "Send requests" }).parentElement!);
     expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull();

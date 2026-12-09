@@ -1,4 +1,5 @@
 import { api, apiPath, ApiError } from "../../../lib/api";
+import type { DocumentContent } from "../components/DocumentContentView";
 import type { TreeRequest } from "./requestTree";
 
 /**
@@ -113,6 +114,19 @@ export async function getReplyFilePreview(engagementId: string, askId: string, r
     throw new ApiError(res.status, detail, body, null);
   }
   return res.blob();
+}
+
+/** What a CSV, Excel, Word, text or email reply file holds, in the shape of `GET /documents/{id}/content`. `sheet` and
+ *  `cell` (A1) open a workbook at that cell. 415 for a PDF or an image (use the preview). */
+export function getReplyFileContent(
+  engagementId: string,
+  askId: string,
+  replyId: string,
+  fileId: string,
+  at?: { sheet: string; cell: string }
+): Promise<DocumentContent> {
+  const query = at ? `?sheet=${encodeURIComponent(at.sheet)}&cell=${encodeURIComponent(at.cell)}` : "";
+  return api<DocumentContent>(`${fileRoute(engagementId, askId, replyId, fileId)}/content${query}`);
 }
 
 /** Page n (from 1) of a PDF as a PNG: the address for an <img>. */

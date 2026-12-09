@@ -8,6 +8,7 @@ import {
   type BackendExtractionCandidateLike,
 } from "../adapters/fieldAdapter";
 import type { EvidenceItem, ExtractedField } from "../types";
+import type { ReviewedLocation } from "../types/extraction";
 import { HALT_REASONS } from "../constants/copy";
 import { isReadableUpload, MAX_UPLOAD_BYTES, unreadableUploadMessage, UPLOAD_TOO_LARGE } from "../constants/uploads";
 
@@ -56,14 +57,27 @@ export interface BackendExtractionResult {
 }
 
 export interface BackendReviewDecision {
+  /** The decision's own id: what DELETE …/added-values takes. */
+  review_decision_id?: string;
   candidate_id: string;
+  /** B-1: where the reviewer put the value; a hand-made value carries `reviewer_entered`. */
+  reviewed_location?: ReviewedLocation | null;
+  reviewer_entered?: boolean;
+  /** A record or field the read missed, built by hand (it has no card in the extraction result). */
+  added_by_reviewer?: boolean;
+  added_record?: string | null;
+  /** The record's number to show. */
+  record_index_now?: number | null;
+  /** True only for the latest decision that applies to its candidate (a taking back or a re-read leaves it false). */
+  live?: boolean;
+  candidate_snapshot?: BackendExtractionCandidateLike | null;
   /**
    * After a re-read: the candidate this decision now applies to (its record moved), or null when it
    * applies to no value of the latest read. Absent when it applies to its own candidate.
    */
   applies_to_candidate_id?: string | null;
   field_name: string;
-  decision: "accepted" | "edited" | "rejected" | "needs_more_evidence";
+  decision: "accepted" | "edited" | "rejected" | "needs_more_evidence" | "retracted";
   reviewed_value: string | number | boolean | null;
   reviewed_unit?: string | null;
   reviewer_id?: string | null;
@@ -90,11 +104,13 @@ export function fieldsFromExtraction(
 ): ExtractedField[] {
   const latestReviewByCandidate = new Map<string, BackendReviewDecision>();
   for (const review of reviews) {
+    // A taking back is a marker, not a decision; a decision that is not live (replaced, taken back) draws nothing.
+    if (review.decision === "retracted" || review.live === false) continue;
     // A decision the re-read left on no value stays in the history only: it decides nothing here.
     const target = review.applies_to_candidate_id === undefined ? review.candidate_id : review.applies_to_candidate_id;
     if (target) latestReviewByCandidate.set(target, review);
   }
-  return (
+  const read =
     extractionResult?.items.map((candidate) => {
       const field = {
         ...mapBackendCandidateToExtractedField(candidate, canonicalTypeId),
@@ -110,6 +126,8 @@ export function fieldsFromExtraction(
         return {
           ...field,
           ...who,
+          ...(review.reviewed_location && review.live !== false ? { reviewedLocation: review.reviewed_location } : {}),
+          ...(review.reviewer_entered && review.review_decision_id ? { addedDecisionId: review.review_decision_id } : {}),
           correctedUnit: review.reviewed_unit ?? null,
           correctedValue:
             review.reviewed_value === null || review.reviewed_value === undefined ? null : String(review.reviewed_value),
@@ -123,8 +141,37 @@ export function fieldsFromExtraction(
         return { ...field, ...who, placementBlocked: true };
       }
       return field;
-    }) ?? []
-  );
+    }) ?? [];
+  return [...read, ...handAddedFields(reviews, canonicalTypeId)];
+}
+
+/** The records and fields the read missed that a reviewer added by hand: no card in the extraction result, so each is
+ *  built from its live decision (`reviewer_entered`, `added_by_reviewer`) and its candidate snapshot. A taking back
+ *  (`retracted`) and anything that is not live draw nothing. */
+export function handAddedFields(reviews: BackendReviewDecision[], canonicalTypeId: string | null): ExtractedField[] {
+  const out: ExtractedField[] = [];
+  for (const review of reviews) {
+    if (review.decision === "retracted" || !review.live || !review.reviewer_entered || !review.added_by_reviewer) continue;
+    const snapshot = review.candidate_snapshot;
+    if (!snapshot || review.reviewed_value === null || review.reviewed_value === undefined) continue;
+    const base = mapBackendCandidateToExtractedField({ ...snapshot, candidate_id: review.candidate_id }, canonicalTypeId);
+    out.push({
+      ...base,
+      value: null,
+      fieldState: "populated",
+      correctedValue: String(review.reviewed_value),
+      correctedUnit: review.reviewed_unit ?? snapshot.unit ?? null,
+      reviewStatus: "keyed_by_reviewer",
+      reviewedBy: review.reviewer_id ?? null,
+      reviewedAt: review.reviewed_at ?? null,
+      recordIndex: review.record_index_now ?? base.recordIndex ?? null,
+      reviewedLocation: review.reviewed_location ?? null,
+      addedByHand: true,
+      addedRecord: review.added_record ?? null,
+      ...(review.review_decision_id ? { addedDecisionId: review.review_decision_id } : {}),
+    });
+  }
+  return out;
 }
 
 /** The signed-in user, as the workpaper needs it. */

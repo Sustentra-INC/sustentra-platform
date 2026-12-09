@@ -16,6 +16,9 @@ export const INFORMATIONAL_FLAGS: ReadonlySet<string> = new Set([
 /** Sustentra's AI flags have their own rule (needsALook in ExtractionReview). */
 const AI_FLAGS: ReadonlySet<string> = new Set(["ai_suggested", "ai_conflict"]);
 
+/** E7: a bill that prints one usage in two quantities (CCF and therms): the person chooses the one to count. */
+export const TWO_QUANTITIES = "This bill prints two quantities: choose the one to count";
+
 /** Plain words for the flags that hold a value back. A flag not named here reads "flagged by the reading". */
 const WORDS: Record<string, string> = {
   unit_ambiguous: "unit unclear",
@@ -37,6 +40,7 @@ const WORDS: Record<string, string> = {
   extracted_value_changed_since_review: "changed since it was reviewed",
   ai_disagrees: "Sustentra's AI read another value",
   unsupported_extraction_method: "could not be read",
+  two_quantities: TWO_QUANTITIES,
 };
 const UNKNOWN_WORDS = "flagged by the reading";
 

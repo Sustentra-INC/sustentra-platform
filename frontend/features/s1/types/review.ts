@@ -102,6 +102,12 @@ export interface ReviewValue {
   docAnchor?: string;
   /** Backend values only: the candidate a review decision is recorded against. */
   reviewToken?: string;
+  /** Backend values: which record of the document this value belongs to (null for a single record). */
+  recordIndex?: number | null;
+  /** B-1: the highlighter decision that made this value; "Remove" takes it back. */
+  addedDecisionId?: string;
+  /** B-1: no read value is behind it (a record or field the read missed). */
+  addedByHand?: boolean;
   /** The extractor did not find this value on the document; the reviewer can enter it. */
   missing?: boolean;
   /**

@@ -50,6 +50,28 @@ export async function loadWorkpaper(engagementId: string): Promise<SavedWorkpape
   return saved;
 }
 
+/** Who did it and when are the server's to say (R-1): it sets these on a finding and an examination, so a save never
+ *  sends them, and the answer carries them. */
+const SERVER_STAMPS: Partial<Record<WorkpaperKind, readonly string[]>> = {
+  finding: ["registeredBy", "registeredAt", "recordedBy", "recordedAt"],
+  examination: ["examinedBy", "examinedByLogin", "examinedAt", "recordedBy", "recordedAt"],
+};
+
+type Note = { id?: unknown } & Record<string, unknown>;
+
+/** The item as a save sends it: no actor or time. A document's notes go as their id and text (the server stamps a new
+ *  one and keeps a stored one); an older note with no id goes whole, because the server finds it by its author, time and
+ *  text. */
+export function withoutServerStamps(kind: WorkpaperKind, payload: object): object {
+  const fields = SERVER_STAMPS[kind];
+  const rest: Record<string, unknown> = { ...(payload as Record<string, unknown>) };
+  if (fields) for (const field of fields) delete rest[field];
+  if (kind === "document" && Array.isArray(rest.notes)) {
+    rest.notes = (rest.notes as Note[]).map((n) => (typeof n?.id === "string" ? { id: n.id, text: n.text } : n));
+  }
+  return rest;
+}
+
 export function saveWorkpaperItem(
   engagementId: string,
   kind: WorkpaperKind,
@@ -58,7 +80,8 @@ export function saveWorkpaperItem(
 ): Promise<WorkpaperItem> {
   // A document's placements change only through the Evidence move and delete actions; the server keeps what
   // it has stored, so they are not sent here (a stale copy could never undo a move).
-  const { placements: _placements, folderId: _folderId, rereadPending: _pending, ...rest } = payload as {
+  const stripped = withoutServerStamps(kind, payload);
+  const { placements: _placements, folderId: _folderId, rereadPending: _pending, ...rest } = stripped as {
     placements?: unknown;
     folderId?: unknown;
     rereadPending?: unknown;
@@ -66,6 +89,13 @@ export function saveWorkpaperItem(
   void [_placements, _folderId, _pending];
   return api<WorkpaperItem>(
     `/engagements/${encodeURIComponent(engagementId)}/workpaper-items/${kind}/${encodeURIComponent(workpaperKey(id))}`,
-    { method: "PUT", body: { payload: kind === "document" ? rest : payload } }
+    { method: "PUT", body: { payload: kind === "document" ? rest : stripped } }
   );
+}
+
+/** The notes on screen with what the server stored: a note with a string id takes the stored one of that id; a note with
+ *  no id is never matched to, or replaced by, another. */
+export function mergeStoredNotes<T extends { id?: unknown }>(held: T[], stored: T[]): T[] {
+  const byId = new Map(stored.filter((n) => typeof n.id === "string").map((n) => [n.id as string, n]));
+  return held.map((n) => (typeof n.id === "string" ? (byId.get(n.id) ?? n) : n));
 }

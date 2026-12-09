@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { loadWorkpaper, saveWorkpaperItem, type WorkpaperKind } from "../api/workpaper";
+import { loadWorkpaper, saveWorkpaperItem, withoutServerStamps, type WorkpaperKind } from "../api/workpaper";
 import type { DocumentDecision } from "../types";
 import type { Ask } from "../types/requests";
 import type { Examination, Finding } from "../types/verification";
@@ -24,6 +24,7 @@ export function useWorkpaperSync({
   replaceAsks,
   replaceVerification,
   replaceDocuments,
+  onSaved,
   onError,
 }: {
   enabled: boolean;
@@ -34,6 +35,8 @@ export function useWorkpaperSync({
   replaceAsks: (asks: Ask[]) => void;
   replaceVerification: (examinations: Record<string, Examination>, findings: Finding[]) => void;
   replaceDocuments: (documents: Record<string, DocumentDecision>) => void;
+  /** Called with what the server stored after a save, for the actor and time it set (R-1). */
+  onSaved?: (kind: WorkpaperKind, id: string, stored: Record<string, unknown>) => void;
   /** Called with the failure; the item is retried on its next change. */
   onError: (error: unknown) => void;
 }): {
@@ -48,10 +51,12 @@ export function useWorkpaperSync({
   const inflight = useRef<Map<string, Promise<void>>>(new Map());
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const onErrorRef = useRef(onError);
+  const onSavedRef = useRef(onSaved);
   // The items as they are now, for the load to read when it lands.
   const current = useRef({ findings, examinations, documents });
   useEffect(() => {
     onErrorRef.current = onError;
+    onSavedRef.current = onSaved;
     current.current = { findings, examinations, documents };
   });
 
@@ -62,20 +67,20 @@ export function useWorkpaperSync({
     // Anything that differs from it when the load lands was entered meanwhile, for this engagement.
     const before = new Map<string, string>();
     for (const [kind, id, payload] of entries(current.current.findings, current.current.examinations, current.current.documents)) {
-      before.set(`${kind}|${id}`, JSON.stringify(payload));
+      before.set(`${kind}|${id}`, signature(kind, payload));
     }
     loadWorkpaper(engagementId)
       .then((loaded) => {
         if (!live) return;
         const snapshot = new Map<string, string>();
         for (const [kind, id, payload] of entries(loaded.findings, loaded.examinations, loaded.documents)) {
-          snapshot.set(`${kind}|${id}`, JSON.stringify(payload));
+          snapshot.set(`${kind}|${id}`, signature(kind, payload));
         }
         saved.current = snapshot;
         // Edits made while the load was on its way are kept over what the load brought, and are saved
         // by the change check below once this engagement is ready: a late load never drops them.
         const now = current.current;
-        const entered = (kind: WorkpaperKind, id: string, payload: object) => before.get(`${kind}|${id}`) !== JSON.stringify(payload);
+        const entered = (kind: WorkpaperKind, id: string, payload: object) => before.get(`${kind}|${id}`) !== signature(kind, payload);
         const findingsEntered = now.findings.filter((f) => entered("finding", f.id, f));
         const examinationsEntered = Object.entries(now.examinations).filter(([id, e]) => entered("examination", id, { dataPointId: id, ...e }));
         const documentsEntered = Object.values(now.documents).filter((d) => entered("document", d.documentId, d));
@@ -99,9 +104,11 @@ export function useWorkpaperSync({
   /** One item's PUT: a failure goes to onError and the item is tried again on its next change. Rejects on failure. */
   const put = (kind: WorkpaperKind, id: string, payload: object): Promise<void> => {
     const key = `${kind}|${id}`;
-    saved.current.set(key, JSON.stringify(payload));
+    saved.current.set(key, signature(kind, payload));
     const request = saveWorkpaperItem(engagementId, kind, id, payload).then(
-      () => undefined,
+      (item) => {
+        if (item?.payload) onSavedRef.current?.(kind, id, item.payload);
+      },
       (error: unknown) => {
         saved.current.delete(key); // not saved: try again on the next change
         onErrorRef.current(error);
@@ -118,7 +125,7 @@ export function useWorkpaperSync({
   useEffect(() => {
     if (!enabled || !engagementId || readyFor !== engagementId) return;
     for (const [kind, id, payload] of entries(findings, examinations, documents)) {
-      if (saved.current.get(`${kind}|${id}`) === JSON.stringify(payload)) continue;
+      if (saved.current.get(`${kind}|${id}`) === signature(kind, payload)) continue;
       void put(kind, id, payload).catch(() => undefined);
     }
     // put reads only refs and engagementId.
@@ -127,7 +134,7 @@ export function useWorkpaperSync({
 
   /** Tells the hook a caller already saved this item, so the next change check does not save it again. */
   const markSaved = (kind: WorkpaperKind, id: string, payload: object) => {
-    saved.current.set(`${kind}|${id}`, JSON.stringify(payload));
+    saved.current.set(`${kind}|${id}`, signature(kind, payload));
   };
 
   /** Resolves once any save of this item that is on its way has finished. */
@@ -140,6 +147,12 @@ export function useWorkpaperSync({
   const save = (kind: WorkpaperKind, id: string, payload: object): Promise<void> => put(kind, id, payload);
 
   return { loaded: !enabled || readyFor === engagementId, markSaved, whenSaved, save };
+}
+
+/** An item as a save would send it: what the server sets (who and when) is not part of it, so taking those from an answer
+ *  is not a change to save. */
+function signature(kind: WorkpaperKind, payload: object): string {
+  return JSON.stringify(withoutServerStamps(kind, payload));
 }
 
 function entries(

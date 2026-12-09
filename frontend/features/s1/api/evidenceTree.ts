@@ -296,6 +296,20 @@ export interface ScheduleRow {
   quality?: RecordQualityFlag[];
   /** True when the record has no accepted service period. The server decides; the page never works it out. */
   date_missing?: boolean;
+  /** B-11: where the record's fuel type came from, when it is not its own decided value. */
+  fuel_type_source?: FuelTypeSource;
+  /** B-11: `fuel_type_differs_from_line` when the document's own fuel is not the line's. */
+  fuel_type_flags?: string[];
+}
+
+/** B-11 (changelog): the line's single fuel (`source` "line"), or the document's own value that names another fuel. */
+export interface FuelTypeSource {
+  source: "line" | "document";
+  label: string | null;
+  line_key: string;
+  fuel: string | null;
+  placed_by: string | null;
+  placed_at: string | null;
 }
 
 export interface IdentifierDocument {
@@ -329,6 +343,8 @@ export interface ScheduleValue {
   decided_by: string | null;
   decided_at: string | null;
   decision: string | null;
+  fuel_type_source?: FuelTypeSource;
+  fuel_type_flags?: string[];
 }
 
 /** One entry of the engagement setting `evidenceLines`: the lines a reviewer added. The server
