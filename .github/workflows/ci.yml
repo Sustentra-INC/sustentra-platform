@@ -24,7 +24,7 @@ jobs:
     # Which halves a pull request touches, so a frontend-only change skips the backend shards and a
     # backend-only change skips the frontend build. Pushes to main/staging and manual runs run everything.
     # Shared fixtures count for both sides: frontend tests read backend/tests/fixtures, and backend tests
-    # read frontend/features/s1/tests/fixtures.
+    # read frontend/features/s1/tests/fixtures, frontend/features/s1/api/__fixtures__ and frontend/public/demo.
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     outputs:
@@ -42,11 +42,11 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "backend=true" >> "$GITHUB_OUTPUT"; echo "frontend=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          files=$(git diff --name-only "$(git merge-base "$BASE" "$HEAD")" "$HEAD")
+          files=$(git diff --no-renames --name-only "$(git merge-base "$BASE" "$HEAD")" "$HEAD")
           echo "$files"
           # Backend runs unless every file is frontend-only (frontend code or frontend docs, not shared fixtures).
           if echo "$files" | grep -v -E '^(frontend/|docs/frontend/)' | grep -q . \
-             || echo "$files" | grep -q -E '^frontend/features/s1/tests/fixtures/'; then
+             || echo "$files" | grep -q -E '^(frontend/features/s1/tests/fixtures/|frontend/features/s1/api/__fixtures__/|frontend/public/demo/)'; then
             echo "backend=true" >> "$GITHUB_OUTPUT"; else echo "backend=false" >> "$GITHUB_OUTPUT"; fi
           # Frontend runs unless every file is backend-only (not shared fixtures).
           if echo "$files" | grep -v -E '^backend/' | grep -q . \
@@ -201,11 +201,15 @@ jobs:
     # The required status check. Always runs; fails if lint or any shard failed.
     runs-on: ubuntu-latest
     needs: [scope, backend-lint, backend-tests]
-    # Skipped for a draft (it can't be merged; marking it ready runs everything).
-    if: always() && needs.scope.result == 'success'
+    # Skipped for a draft (it can't be merged; marking it ready runs everything). Fails closed: if the
+    # scope job itself failed, this gate fails rather than reading "skipped" as green.
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     steps:
       - name: Lint and all shards must have passed
         run: |
+          if [ "${{ needs.scope.result }}" != "success" ]; then
+            echo "::error::the scope job did not succeed (${{ needs.scope.result }})"; exit 1
+          fi
           echo "scope: backend=${{ needs.scope.outputs.backend }}"
           echo "backend-lint: ${{ needs.backend-lint.result }}"
           echo "backend-tests: ${{ needs.backend-tests.result }}"
@@ -292,7 +296,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
 
-  frontend:
+  frontend-build:
     needs: scope
     if: needs.scope.outputs.frontend == 'true'
     runs-on: ubuntu-latest
@@ -319,6 +323,23 @@ jobs:
         run: npm run build
         env:
           NEXT_PUBLIC_BACKEND_API_URL: /api
+
+  frontend:
+    # The required status check for the frontend (same shape as `backend`): fails closed.
+    runs-on: ubuntu-latest
+    needs: [scope, frontend-build]
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    steps:
+      - name: The frontend build must have passed
+        run: |
+          if [ "${{ needs.scope.result }}" != "success" ]; then
+            echo "::error::the scope job did not succeed (${{ needs.scope.result }})"; exit 1
+          fi
+          if [ "${{ needs.scope.outputs.frontend }}" != "true" ]; then
+            echo "No frontend files changed: the frontend build was skipped."; exit 0
+          fi
+          echo "frontend-build: ${{ needs.frontend-build.result }}"
+          [ "${{ needs.frontend-build.result }}" = "success" ] || { echo "::error::frontend build did not succeed"; exit 1; }
 
   e2e:
     # TEST-002: one Playwright smoke test of the whole account lifecycle against the
