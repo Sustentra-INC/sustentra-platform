@@ -27,3 +27,8 @@ class Document(BaseModel):
     # BE-8: the file came through the client portal (a client user uploaded it), not from the audit team.
     # Set by the server from the signed-in user's role, never from a request field.
     uploaded_by_client: bool = False
+    # B6: the SHA-256 of the uploaded bytes (set on a file uploaded since 9 Dec 2026; older documents have None), and,
+    # when a document of the same engagement already holds exactly these bytes, that original's document_id. A document
+    # with ``exact_duplicate_of`` is stored and shown but counts in nothing (see ``reviewed_evidence.add_exact_copies``).
+    content_sha256: str | None = None
+    exact_duplicate_of: str | None = None

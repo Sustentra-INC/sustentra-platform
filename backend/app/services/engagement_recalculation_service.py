@@ -655,6 +655,8 @@ class EngagementRecalculationService:
                 "candidate_count": sum(1 for i in latest.get("items") or [] if not _suggested(i)),
                 "suggested_count": sum(1 for i in latest.get("items") or [] if _suggested(i)),
                 **({"parent_document_id": document["parent_document_id"]} if document.get("parent_document_id") else {}),
+                # B6: byte-identical to an earlier document; the Summary's set-aside count works it out as the tree does
+                **({"exact_duplicate_of": document["exact_duplicate_of"]} if document.get("exact_duplicate_of") else {}),
                 # C-1: the latest read stopped in the document (only said when it did): the Summary names it
                 **({"partly_read": True, "pipeline_run_id": runs[document_id].get("pipeline_run_id"),
                     "partly_read_reason": partly_read.reasons_of(runs.get(document_id), document)}

@@ -64,6 +64,7 @@ EVENT_LABELS: dict[str, str] = {
     "document_downloaded": "Document downloaded",
     "document_read_requested": "Document read",
     "document_type_confirmed": "Document type confirmed",  # DB-5
+    "document_exact_copy_set_aside": "Document set aside as an exact copy",  # B6
     "document_partial_accepted": "Partly read document accepted as is",  # C-1
     # value review
     "review_value_accepted": "Value accepted",
@@ -647,6 +648,9 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} downloaded {doc()}"
         case "document_read_requested":
             return f"{a} asked for {doc()} to be read"
+        case "document_exact_copy_set_aside":
+            original = _document(ctx, {"document_id": meta.get("original_document_id")})
+            return f"{a} set aside {doc()} as an exact copy of {original}"
         case "document_type_confirmed":
             return f"{a} confirmed the type of {doc()}"
         case "document_partial_accepted":

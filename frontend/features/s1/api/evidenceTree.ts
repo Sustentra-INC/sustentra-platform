@@ -204,7 +204,16 @@ export interface EvidenceTree {
   facilities: { facility_id: string; name: string; address?: string; pendingFromRequests?: number }[];
   lines: CalculationLine[];
   /** Withdrawn, duplicate or superseded documents: filed nowhere. */
-  set_aside: { document_id: string; file_name: string; reason: string; superseded_by?: { document_id: string; file_name: string } }[];
+  set_aside: {
+    document_id: string;
+    file_name: string;
+    reason: string;
+    superseded_by?: { document_id: string; file_name: string };
+    /** A duplicate: the document it repeats. `exact` is true when the system found the bytes identical. */
+    duplicate_of?: { document_id: string; file_name: string | null; exact: boolean };
+    /** The server's sentence for an exact copy, "Exact copy of <file name>". Shown as sent. */
+    reason_text?: string;
+  }[];
 }
 
 export type CoverageStatus = "counted" | "counted_in_part" | "not_reviewed" | "no_document";

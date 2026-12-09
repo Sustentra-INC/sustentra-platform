@@ -41,7 +41,7 @@ def test_summary_counts_are_labelled_and_match_the_documents() -> None:
     assert summary["Documents uploaded"] == 6
     assert summary["Documents with values extracted (latest read)"] == 5  # all but SCAN
     assert summary["Documents halted: read stopped with nothing to review (see Evidence)"] == 1
-    assert summary["Documents set aside by the reviewer (withdrawn, duplicate or replaced)"] == 1
+    assert summary["Documents set aside (withdrawn, duplicate, exact copy or replaced)"] == 1
     # ELEC-OK, GAS-OK and GAS-NEW feed the totals (a pending one is counted, not yet fully reviewed); the rejected
     # one has no accepted value and the withdrawn one is set aside
     assert summary["Documents counted in the totals (on a calculation line)"] == 3

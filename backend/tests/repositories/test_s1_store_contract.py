@@ -312,4 +312,5 @@ def test_the_filter_columns_match_migration_0013() -> None:
     expected["s1_documents"] = (*expected["s1_documents"], "batch_id")  # added by migration 0019
     expected["s1_documents"] = (*expected["s1_documents"], "parent_document_id")  # added by migration 0056
     expected["s1_documents"] = (*expected["s1_documents"], "parent_attachment_key")  # added by migration 0058
+    expected["s1_documents"] = (*expected["s1_documents"], "content_sha256", "exact_duplicate_of")  # added by 0059
     assert expected == COLUMNS

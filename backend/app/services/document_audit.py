@@ -25,7 +25,54 @@ DOCUMENT_UPLOADED = "document_uploaded"
 DOCUMENT_DOWNLOADED = "document_downloaded"
 DOCUMENT_READ_REQUESTED = "document_read_requested"
 DOCUMENT_TYPE_CONFIRMED = "document_type_confirmed"
-EVENT_TYPES = (DOCUMENT_UPLOADED, DOCUMENT_DOWNLOADED, DOCUMENT_READ_REQUESTED, DOCUMENT_TYPE_CONFIRMED)
+DOCUMENT_EXACT_COPY_SET_ASIDE = "document_exact_copy_set_aside"  # B6: the system set an exact copy of a file aside
+EVENT_TYPES = (DOCUMENT_UPLOADED, DOCUMENT_DOWNLOADED, DOCUMENT_READ_REQUESTED, DOCUMENT_TYPE_CONFIRMED,
+               DOCUMENT_EXACT_COPY_SET_ASIDE)
+
+
+def record_exact_copy(org_id: str, document: dict[str, Any], copies: dict[str, str]) -> None:
+    """The system set an uploaded file aside because it repeats a document already in the engagement (B6): one
+    automatic event naming the copy and the document that counts, by id. Nothing when the file counts (it is not a
+    copy, or the original it repeats was set aside by a reviewer, so this file is the one that counts). ``copies``:
+    the engagement's ``exact_copies`` including this file. Best effort, never raises."""
+
+    document_id = str(document.get("document_id"))
+    if not document.get("exact_duplicate_of"):
+        return
+    try:
+        from backend.app.services.reviewed_evidence import add_exact_copies, set_aside_reason, superseded_ids
+
+        decisions = add_exact_copies(_stored_document_decisions(str(document.get("engagement_id"))), copies)
+        if set_aside_reason(decisions, document_id, superseded_ids(decisions)) != "duplicate":
+            return
+        rels = (decisions.get(document_id) or {}).get("relationships") or []
+        counting = next((r["otherDocumentId"] for r in rels if r.get("exact")), None)
+        if counting:
+            record_automatic(DOCUMENT_EXACT_COPY_SET_ASIDE, org_id, document, original_document_id=str(counting))
+    except Exception as exc:
+        logger.error("document_audit_not_written", extra={"audit_event": DOCUMENT_EXACT_COPY_SET_ASIDE,
+                                                          "error_type": type(exc).__name__})
+
+
+def _stored_document_decisions(engagement_id: str) -> dict[str, dict[str, Any]]:
+    """The reviewers' saved per-document decisions of an engagement, read in the request's tenant scope."""
+
+    import uuid
+
+    from sqlalchemy import text
+
+    from backend.app.core.db import get_sync_engine, tenant_transaction
+    from backend.app.core.s1_scope import current_scope
+
+    try:
+        engagement = uuid.UUID(engagement_id)
+    except ValueError:
+        return {}  # not an engagement id: no decisions can exist for it
+    with tenant_transaction(current_scope(), get_sync_engine()) as connection:
+        rows = connection.execute(
+            text("SELECT item_key, payload FROM workpaper_items WHERE engagement_id = :e AND kind = 'document'"),
+            {"e": engagement}).all()
+    return {str(r.payload.get("documentId") or r.item_key): r.payload for r in rows}
 
 
 def record(event: str, request: Request | None, user: CurrentUser, document: dict[str, Any], **extra: Any) -> None:

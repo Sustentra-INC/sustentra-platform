@@ -340,6 +340,7 @@ def store_upload(*, engagement_id: str, file_name: str, content: bytes, mime_typ
             client_upload_id=client_upload_id,
         )
     document_audit.record(document_audit.DOCUMENT_UPLOADED, request, user, document, via="upload")
+    document_audit.record_exact_copy(org_id, document, _upload_service.exact_copies(engagement_id))
     return document
 
 
@@ -475,6 +476,7 @@ async def with_set_aside(db: AsyncSession, engagement_id: str, documents: list[d
     reviewers' document decisions, so a list that counts documents (Dashboard intake) can leave them out."""
 
     states: dict[str, str] = {}
+    decisions: dict[str, dict[str, Any]] = {}
     if documents:
         try:
             engagement_uuid = uuid.UUID(str(engagement_id))
@@ -485,8 +487,20 @@ async def with_set_aside(db: AsyncSession, engagement_id: str, documents: list[d
 
             decisions = await document_decisions(db, {"id": engagement_uuid})
             states = set_aside_states(decisions)
-    return [{**d, "withdrawn": states.get(str(d.get("document_id"))) == "withdrawn",
-             "set_aside": states.get(str(d.get("document_id")))} for d in documents]
+    names = {str(d.get("document_id")): d.get("file_name") for d in documents}
+    out = []
+    for d in documents:
+        document_id = str(d.get("document_id"))
+        item = {**d, "withdrawn": states.get(document_id) == "withdrawn", "set_aside": states.get(document_id)}
+        # B6: the file that counts instead of this exact copy, as the derived decisions name it (the Evidence tree's rule)
+        rels = (decisions.get(document_id) or {}).get("relationships")
+        exact = next((r for r in (rels if isinstance(rels, list) else [])
+                      if isinstance(r, dict) and r.get("exact") and r.get("otherDocumentId")), None)
+        if exact is not None and states.get(document_id) == "duplicate":
+            counting = str(exact["otherDocumentId"])
+            item["duplicate_of"] = {"document_id": counting, "file_name": names.get(counting), "exact": True}
+        out.append(item)
+    return out
 
 
 @router.get("/engagements/{engagement_id}/documents")

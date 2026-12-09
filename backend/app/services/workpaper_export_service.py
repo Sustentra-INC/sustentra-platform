@@ -40,7 +40,7 @@ from backend.app.reference.vocabulary_loader import load_default_vocabulary_libr
 from backend.app.services import methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
 from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
-from backend.app.services.reviewed_evidence import inherit_for_parts, set_aside_reason, superseded_ids
+from backend.app.services.reviewed_evidence import add_exact_copies, exact_copies, inherit_for_parts, set_aside_reason, superseded_ids
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _LINK_FONT = Font(color="0563C1", underline="single")
@@ -683,6 +683,7 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
     decisions = {str((i.get("payload") or {}).get("documentId") or i.get("item_key")): i.get("payload") or {}
                  for i in items if i.get("kind") == "document"}
     uploaded = {str(d.get("document_id")) for d in documents}
+    decisions = add_exact_copies(decisions, exact_copies(documents))  # an exact copy of a file is set aside (B6)
     # a part of a split file is set aside with its file (DB-10), as the Evidence page and the totals have it
     decisions = inherit_for_parts(decisions, {str(d["document_id"]): str(d["parent_document_id"])
                                               for d in documents if d.get("parent_document_id")})
@@ -699,7 +700,7 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
         ["Documents with values extracted (latest read)", sum(1 for d in documents if d.get("candidate_count"))],
         ["Documents halted: read stopped with nothing to review (see Evidence)",
          sum(1 for d in documents if d.get("halted"))],
-        ["Documents set aside by the reviewer (withdrawn, duplicate or replaced)", set_aside],
+        ["Documents set aside (withdrawn, duplicate, exact copy or replaced)", set_aside],
         ["Documents counted in the totals (on a calculation line)", recalculation.get("documents_considered")],
         ["Documents counted in the totals and fully reviewed (nothing open)", recalculation.get("documents_reviewed")],
         ["Documents left out: not on a calculation line (see Left out)", len(left_out)],

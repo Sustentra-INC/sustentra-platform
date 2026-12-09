@@ -923,7 +923,18 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                 <button className="s1-doc-link" type="button" onClick={() => props.onOpenExtraction(d.document_id)}>
                   {d.file_name}
                 </button>
-                <span className="s1-et-doc__meta">{d.reason}</span>
+                <span className="s1-et-doc__meta">
+                  {d.reason_text && d.duplicate_of?.file_name && d.reason_text.endsWith(d.duplicate_of.file_name) ? (
+                    <>
+                      {d.reason_text.slice(0, d.reason_text.length - d.duplicate_of.file_name.length)}
+                      <button className="s1-doc-link" type="button" onClick={() => props.onOpenExtraction(d.duplicate_of!.document_id)}>
+                        {d.duplicate_of.file_name}
+                      </button>
+                    </>
+                  ) : (
+                    (d.reason_text ?? d.reason)
+                  )}
+                </span>
               </div>
             ))}
           </div>

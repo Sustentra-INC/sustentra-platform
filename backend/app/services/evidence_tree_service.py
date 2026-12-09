@@ -129,6 +129,19 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
+def _duplicate_of(decision: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The document a decision's duplicate relationship names, and whether the system found it an exact copy (B6): an
+    exact one wins over a reviewer's own mark. None when the decision has no duplicate relationship."""
+
+    rels = (decision or {}).get("relationships")
+    found = [r for r in (rels if isinstance(rels, list) else [])
+             if isinstance(r, dict) and r.get("kind") == "duplicate" and r.get("otherDocumentId")]
+    if not found:
+        return None
+    pick = next((r for r in found if r.get("exact")), found[0])
+    return {"document_id": str(pick["otherDocumentId"]), "exact": bool(pick.get("exact"))}
+
+
 def superseded_by(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
     """document id -> the document that replaces it (the first, in a stable order), whichever side the reviewer
     wrote it from (``reviewed_evidence.supersede_edges``)."""
@@ -225,13 +238,24 @@ class EvidenceTreeService:
                              halt=self._halt(runs.get(document_id), document, latest, reading.get(document_id),
                                              decisions.get(document_id)))
             if reason is not None:
-                set_aside.append({"document_id": document_id, "file_name": document.get("file_name"),
-                                  "reason": reason})
+                entry = {"document_id": document_id, "file_name": document.get("file_name"), "reason": reason}
+                duplicate_of = _duplicate_of(decisions.get(document_id))
+                if reason == "duplicate" and duplicate_of is not None:
+                    entry["duplicate_of"] = duplicate_of  # the original's id; its name is filled in below
+                set_aside.append(entry)
                 aside.append(state)
                 continue
             docs.append(state)
         names = {d.document_id: d.document.get("file_name") for d in [*docs, *aside]}
         replaced_by = superseded_by(decisions)
+        for entry in set_aside:
+            if "duplicate_of" in entry:  # which file a duplicate repeats, and whether it is byte for byte (B6)
+                original = entry["duplicate_of"]
+                original_name = names.get(original["document_id"])
+                entry["duplicate_of"] = {"document_id": original["document_id"], "file_name": original_name,
+                                         "exact": original["exact"]}
+                if original["exact"]:
+                    entry["reason_text"] = f"Exact copy of {original_name or 'another file'}"
         for entry in set_aside:  # which document took a superseded one's place, so the page can say so
             new_id = replaced_by.get(entry["document_id"])
             if entry["reason"] == "superseded" and new_id is not None:
