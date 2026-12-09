@@ -103,7 +103,10 @@ def _strip(value: Any) -> Any:
 
     if isinstance(value, dict):
         out = {}
+        scope_total = "total_co2e" in value and "includes_counted_as_zero" in value  # R-6: which totals count a category as 0
         for k, v in value.items():
+            if k in ("includes_counted_as_zero", "totals_counted_as_zero") or (k == "counted_as_zero" and scope_total):
+                continue
             if k in NEW_KEYS or (k == "choice_id" and v == "unit_conversion") or be11k_usual(k, v) or (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v):
                 continue
             out[k] = _strip(v)

@@ -17,6 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...core.auth import CLIENT_ROLE, CurrentUser, allows_client, get_current_user
@@ -162,7 +163,18 @@ async def password_reset_confirm(
 @router.get("/me")
 @session_rate_limit
 @allows_client
-async def me(request: Request, user: CurrentUser = Depends(get_current_user)) -> JSONResponse:
+async def me(request: Request, user: CurrentUser = Depends(get_current_user),
+             db: AsyncSession = Depends(get_db_session, scope="function")) -> JSONResponse:
+    # R-6: the organisation's display name, so the app can show which organisation this person is signed in to.
+    # null for a provider admin (no organisation) and when the name cannot be read.
+    org_name = None
+    if user.org_id is not None:
+        try:
+            async with db.begin_nested():  # a failed lookup must not poison the request's transaction
+                org_name = (await db.execute(text("SELECT name FROM organizations WHERE id = :id"),
+                                             {"id": user.org_id})).scalar_one_or_none()
+        except Exception:  # noqa: BLE001 - a label must never take the session check down
+            org_name = None
     return JSONResponse(
         {
             "id": str(user.id),
@@ -173,6 +185,7 @@ async def me(request: Request, user: CurrentUser = Depends(get_current_user)) ->
             "role": user.role,
             "org_id": str(user.org_id) if user.org_id else None,
             "org_slug": user.org_slug,
+            "org_name": org_name,
             # Where this person's app starts: only a client user has a hint (BE-8); the others' answer is unchanged.
             **({"home": "/portal"} if user.role == CLIENT_ROLE else {}),
         }

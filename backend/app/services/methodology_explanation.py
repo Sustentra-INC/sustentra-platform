@@ -155,6 +155,10 @@ def _text_checks(field_id: str, value: Any, quote: str) -> list[str]:
     return []
 
 
+def _year_checks(value: Any, quote: str) -> list[str]:
+    return [f"The year, {value}, is printed in the quote."] if isinstance(value, int) and value_in_quote(str(value), quote) else []
+
+
 def _entry_checks(entry: Any, quote: str) -> list[str]:
     source = str(entry.get("source_type") or "") if isinstance(entry, Mapping) else ""
     return [f"The quote names the source type, {source}."] if source and value_in_quote(source, quote) else []
@@ -179,6 +183,8 @@ def _checks(field: Mapping[str, Any], value: Any, quote: str, index: int) -> tup
         return _entity_checks(value, quote), []
     if kind == "factor":
         return _factor_checks(value, quote), []
+    if kind == "year":
+        return _year_checks(value, quote), []
     if kind == "text":
         return _text_checks(field_id, value, quote), []
     return [], []

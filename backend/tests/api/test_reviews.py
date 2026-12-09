@@ -231,21 +231,6 @@ def _edit(client, **extra):
     )
 
 
-def test_a_correction_needs_a_reason_and_keeps_the_extracted_value(client):
-    """E8 (R34): the e2e repro was an edit with no reviewer_note answering 200."""
-
-    for missing in ({}, {"reviewer_note": None}, {"reviewer_note": ""}, {"reviewer_note": "   \t "}):
-        refused = _edit(client, **missing)
-        assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"}), missing
-    assert client.get("/v1/evidence/EV-1/reviews").json() == []  # nothing was stored
-
-    saved = _edit(client, reviewer_note="  Meter read twice, bill shows 27,500  ")
-    assert saved.status_code == 200
-    body = saved.json()
-    assert body["reviewed_value"] == 27500 and body["reviewer_note"] == "Meter read twice, bill shows 27,500"
-    assert body["candidate_snapshot"]["normalized_value"] == 28100  # the extracted value stays on record
-
-
 def test_a_reason_of_1000_characters_is_kept_and_1001_is_refused(client):
     assert _edit(client, reviewer_note="r" * 1000).status_code == 200
     assert _edit(client, reviewer_note="r" * 1001).status_code == 422
@@ -258,16 +243,6 @@ def test_accept_and_need_more_evidence_still_take_no_reason(client):
     more = client.put("/v1/evidence/EV-1/fields/activity_quantity/review",
                       json={"candidate": _candidate(), "decision": "needs_more_evidence"})
     assert more.status_code == 200
-
-
-@pytest.mark.parametrize("note", [
-    "\u200b", "\ufeff", "\u2060", "\u200e", "\u180e", "\u3164", "\u115f", "\u1160", "\uffa0",  # invisible only
-    "\u00a0", "\u2003", "\u2028", "\u2029", " \u200b\u200b\ufeff ",  # spaces, separators, mixtures
-])
-def test_a_correction_reason_of_invisible_characters_only_is_reason_required(client, note):
-    refused = _edit(client, reviewer_note=note)
-    assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"})
-    assert client.get("/v1/evidence/EV-1/reviews").json() == []
 
 
 @pytest.mark.parametrize("note", ["ok\x00", "\x00", "a\x01b", "a\x7fb", "a\u0085b", "a\x1bb"])

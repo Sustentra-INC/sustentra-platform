@@ -57,6 +57,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from backend.app.adapters.llm.base import LlmClient, ModelT, StructuredReply  # noqa: E402
 from backend.app.core.config import AiProvider, Settings, get_settings  # noqa: E402
+from backend.tools.accuracy.ocr import DEFAULT_CACHE, DEFAULT_MAX_OCR_USD, OcrSetup  # noqa: E402
 from backend.tools.accuracy.model import MATCH, MISSED, NOT_TARGETED, WRONG, ExtractedDoc, Outcome  # noqa: E402
 
 SCORED = (MATCH, WRONG, MISSED)
@@ -69,6 +70,10 @@ TYPE_FAMILIES = frozenset({"document_recognition", "non_evidence_rejected"})
 VALUE_CHARS = 60  # a value in the CSV is cut to this: short field values only, never text
 MICRO = 1_000_000
 DEFAULT_MAX_USD = 15.0
+PROVIDERS = ("anthropic", "bedrock")
+# Internal tool output: the run is labelled with who served it and which model.
+PROVIDER_LABELS = {"anthropic": "Anthropic API", "bedrock": "Amazon Bedrock (Claude)",
+                   "bedrock_converse": "Amazon Bedrock (Converse API)"}
 WORST_CASE_SAFETY = 1.5  # one call's worst case, times this, is held back from the budget
 
 
@@ -210,10 +215,11 @@ def worst_case_call_usd(settings: Settings, out_tokens: int | None = None) -> fl
     """The most one call can cost, retries included. The refusal fallback can bill a declined attempt on the model and
     a reply from a fallback model, so a call is priced as a full part in and the largest reply out at the model's
     rate (the declined attempt) plus the same at the dearest rate among the model and every priced fallback target
-    (the reply), times one attempt plus the client's retries, times a safety factor."""
+    (the reply), times one attempt plus the client's retries, times a safety factor. For Bedrock Converse the second
+    term also covers the JSON-in-text repair's second call: keep it."""
 
     from backend.app.adapters.llm.base import MAX_RETRIES
-    from backend.app.adapters.llm.pricing import PRICES, price_for
+    from backend.app.adapters.llm.pricing import price_for, prices_for_provider
     from backend.app.services import ai_extraction, ai_record_fill
 
     if out_tokens is None:
@@ -221,7 +227,9 @@ def worst_case_call_usd(settings: Settings, out_tokens: int | None = None) -> fl
     own = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
     tokens_in, tokens_out = Decimal(settings.ai_part_tokens), Decimal(out_tokens)
     attempt = tokens_in * own.input + tokens_out * own.output
-    reply = max(tokens_in * p.input + tokens_out * p.output for p in PRICES[settings.ai_provider].values())
+    # Bedrock Converse has no refusal fallback: the reply is at the model's own rate.
+    fallbacks = [own] if settings.ai_provider == "bedrock_converse" else prices_for_provider(settings.ai_provider)
+    reply = max(tokens_in * p.input + tokens_out * p.output for p in fallbacks)
     return float((attempt + reply) / MICRO) * (1 + MAX_RETRIES) * WORST_CASE_SAFETY
 
 
@@ -443,45 +451,80 @@ def run_set(name: str, docs_dir: Path, key_path: Path, read: Callable[[Path], di
                   keyed_not_found, stopped)
 
 
-def rules_reader() -> Callable[[Path], dict[str, Any]]:
+def rules_reader(ocr: OcrSetup | None = None) -> Callable[[Path], dict[str, Any]]:
     from backend.tools.accuracy.runner import _env, build_service, extract_document
 
-    service, _ = build_service(None)
+    service, _ = build_service(None, ocr.parser_service if ocr else None)
 
     def read(path: Path) -> dict[str, Any]:
-        with _env(TEXTRACT_ENABLED="false"):
-            doc = extract_document(service, None, path)
+        with _env(TEXTRACT_ENABLED="true" if ocr else "false"):
+            doc = extract_document(service, None, path, ocr=ocr is not None)
+        gap = doc.ocr_gap
         return {"filename": path.name, "extractor": doc, "ai": None, "calls": 0, "parts": 0, "input_tokens": 0,
-                "output_tokens": 0, "cost_microusd": 0, "unpriced": 0, "not_read": None, "dropped": {}, "multi": False}
+                "output_tokens": 0, "cost_microusd": 0, "unpriced": 0, "not_read": gap, "dropped": {}, "multi": False}
 
     return read
 
 
-def ai_reader(client: LlmClient, settings: Settings) -> Callable[[Path], dict[str, Any]]:
+def ai_reader(client: LlmClient, settings: Settings,
+              ocr: OcrSetup | None = None) -> Callable[[Path], dict[str, Any]]:
     from backend.tools.accuracy import independent
     from backend.tools.accuracy.runner import build_service
 
-    rules, _ = build_service(None)
+    rules, _ = build_service(None, ocr.parser_service if ocr else None)
     ai, ledger, timer, clock = independent.build_ai(client, base=settings)
 
     def read(path: Path) -> dict[str, Any]:
-        return independent.read_document(rules, ai, ledger, timer, clock, path)
+        return independent.read_document(rules, ai, ledger, timer, clock, path, ocr=ocr is not None)
 
     return read
 
 
-def ai_settings(max_usd: float, key: str = "") -> tuple[Settings, float]:
-    """The run's settings: Anthropic, the configured model, AI on, whole documents (no short inline deadline), and the
-    spend guard at the budget less one worst-case call. Returns (settings, worst case of one call in USD)."""
+def ai_settings(max_usd: float, key: str = "", *, provider: str = "anthropic", model: str | None = None,
+                region: str | None = None, price_input: str | None = None,
+                price_output: str | None = None, replay: bool = False) -> tuple[Settings, float]:
+    """The run's settings: the chosen provider (Anthropic by default), AI on, whole documents (no short inline
+    deadline), and the spend guard at the budget less one worst-case call. Returns (settings, worst case of one call in
+    USD). ``provider="bedrock"`` is the Converse API (``ai_provider="bedrock_converse"``): it needs ``model`` and a
+    region, signs with the AWS credential chain, and a model with no table price needs ``price_input`` and
+    ``price_output`` (USD per million tokens)."""
 
     from pydantic import SecretStr
 
     base = get_settings()
-    key = key.strip() or (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
-    settings = base.model_copy(update={
-        **({"anthropic_api_key": SecretStr(key)} if key else {}), "ai_provider": "anthropic", "ai_suggestions_enabled": True, "s1_ai_routing_shadow": False,
-        "ai_inline_budget_seconds": 600, "s1_reader_max_run_seconds": 7200})
-    worst = worst_case_call_usd(settings)
+    updates: dict[str, Any] = {"ai_suggestions_enabled": True, "s1_ai_routing_shadow": False,
+                               "ai_inline_budget_seconds": 600, "s1_reader_max_run_seconds": 7200}
+    if provider == "bedrock":
+        from backend.app.adapters.llm.pricing import set_explicit_price
+
+        if not model or not model.strip():
+            raise ValueError("--provider bedrock needs --model (for example us.xai.grok-4.6 or deepseek.v3.2)")
+        chosen_region = (region or base.ai_bedrock_region or os.environ.get("AWS_REGION")
+                         or os.environ.get("AWS_DEFAULT_REGION") or "").strip()
+        if not chosen_region and not replay:  # a replay makes no call, so it needs no region
+            raise ValueError("--provider bedrock needs a region: give --region or set AWS_REGION")
+        if (price_input is None) != (price_output is None):
+            raise ValueError("give both --price-input and --price-output, or neither")
+        if price_input is not None and price_output is not None:
+            set_explicit_price("bedrock_converse", model, input_per_m=price_input, output_per_m=price_output)
+        updates.update({"ai_provider": "bedrock_converse", "ai_model": model.strip(),
+                        "ai_bedrock_region": chosen_region or None})
+    else:
+        if region is not None or price_input is not None or price_output is not None:
+            raise ValueError("--region, --price-input and --price-output apply to --provider bedrock only")
+        key = key.strip() or (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+        if key:
+            updates["anthropic_api_key"] = SecretStr(key)
+        updates["ai_provider"] = "anthropic"
+        if model:
+            updates["ai_model"] = model.strip()
+    settings = base.model_copy(update=updates)
+    try:
+        worst = worst_case_call_usd(settings)
+    except Exception:
+        if not replay:
+            raise
+        worst = 0.0  # a replay makes no call: an unpriced model is not a problem
     return settings.model_copy(update={"ai_monthly_cap_usd": max(0.0, max_usd - worst)}), worst
 
 
@@ -491,16 +534,17 @@ def plan_text(settings: Settings, worst_call_usd: float, max_usd: float, documen
     one call. The real spend depends on the documents' length (most are one or two short parts); the cap is the only
     hard number."""
 
-    from backend.app.adapters.llm.pricing import PRICES, price_for
+    from backend.app.adapters.llm.pricing import price_for, prices_for_provider
 
     price = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
-    top_in = max(p.input for p in PRICES[settings.ai_provider].values())
-    top_out = max(p.output for p in PRICES[settings.ai_provider].values())
+    top_in = max(p.input for p in prices_for_provider(settings.ai_provider)) if settings.ai_provider != "bedrock_converse" else price.input
+    top_out = max(p.output for p in prices_for_provider(settings.ai_provider)) if settings.ai_provider != "bedrock_converse" else price.output
     first = first_line or (f"Sustentra's AI will read {documents} keyed documents in parts of up to "
                            f"{settings.ai_part_tokens:,} tokens.")
+    basis = f"{settings.ai_model} on Amazon Bedrock" if settings.ai_provider == "bedrock_converse" else "the configured model"
     return (f"{first}\n"
-            f"  Price basis: ${price.input}/M input, ${price.output}/M output tokens (the configured model); a worst-case "
-            f"call is priced as a declined attempt plus a full reply at the dearest fallback rate (${top_in}/M in, "
+            f"  Price basis: ${price.input}/M input, ${price.output}/M output tokens ({basis}); a worst-case "
+            f"call is priced as {'a first attempt plus a JSON repair call' if settings.ai_provider == 'bedrock_converse' else 'a declined attempt plus a full reply at the dearest fallback rate'} (${top_in}/M in, "
             f"${top_out}/M out), retries included.\n"
             f"  Hard cap: ${max_usd:.2f}. One call can cost at most ${worst_call_usd:.4f}, so a call that could pass the "
             f"cap is refused before it is made (at least {int(max_usd / worst_call_usd) if worst_call_usd else 0} calls fit).\n"
@@ -569,8 +613,11 @@ def render_summary(runs: list[SetRun], mode: str, meta: dict[str, str]) -> str:
                   "rules and AI precision and recall), so both readers cover the same documents.**", ""]
     lines += [
              f"Mode: **{mode}**. " + " ".join(f"{k}: {v}." for k, v in meta.items()), "",
-             "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
-             "reader sees its text (those cells count as misses for both).", ""]
+             ("Textract (OCR) is on for this run: scans and photos are read as in the app, and both readers see the same "
+              "OCR text; a page OCR could not read leaves its document under Read in part."
+              if "OCR" in meta else
+              "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
+              "reader sees its text (those cells count as misses for both)."), ""]
     if with_ai:
         lines += ["AI values are given the extractor's document type and records (record splitting and row selection "
                   "come from the extractor). Same key, scorer and tolerances for both readers. Document recognition and "
@@ -659,6 +706,26 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true", help="rule extractors only: no AI, no key, no cost")
     parser.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD,
                         help=f"stop the AI before the run's cost could pass this (default {DEFAULT_MAX_USD:g})")
+    parser.add_argument("--provider", choices=PROVIDERS, default="anthropic",
+                        help="who serves the AI: anthropic (default, the app's configured model) or bedrock (the Converse "
+                             "API, for comparing other models: needs --model; AWS credential chain, never a key)")
+    parser.add_argument("--model", metavar="ID", default=None,
+                        help="the model id (bedrock: for example us.xai.grok-4.6 or deepseek.v3.2; anthropic: default "
+                             "is the app's AI_MODEL)")
+    parser.add_argument("--region", default=None,
+                        help="AWS region for --provider bedrock (default: AI_BEDROCK_REGION, else AWS_REGION)")
+    parser.add_argument("--price-input", metavar="USD_PER_M", default=None,
+                        help="--provider bedrock: input price per million tokens, for a model with no table price")
+    parser.add_argument("--price-output", metavar="USD_PER_M", default=None,
+                        help="--provider bedrock: output price per million tokens, for a model with no table price")
+    parser.add_argument("--ocr", action="store_true",
+                        help="read scans and photos through Textract as the app does (default off: they halt ocr_required). "
+                             "AWS credential chain; --region sets the Textract region too")
+    parser.add_argument("--max-ocr-usd", type=float, default=DEFAULT_MAX_OCR_USD, metavar="USD",
+                        help=f"Textract budget; a page that could pass it is not read (default {DEFAULT_MAX_OCR_USD:g})")
+    parser.add_argument("--ocr-cache", type=Path, default=DEFAULT_CACHE, metavar="DIR",
+                        help="OCR output per file hash, reused on a rerun (private; never inside the repo; default "
+                             "~/.cache/sustentra-ai-t1-ocr)")
     replies = parser.add_mutually_exclusive_group()
     replies.add_argument("--save-replies", type=Path, metavar="DIR",
                          help="also save the AI's replies to DIR (they quote document text: keep DIR private)")
@@ -680,7 +747,8 @@ def main(argv: list[str] | None = None) -> int:
         refuse_inside_repo(docs, f"the {name} documents folder")
         refuse_inside_repo(key, f"the {name} answer key")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out: Path = (args.out or Path.home() / ".cache" / "sustentra-ai-t1" / stamp).expanduser()
+    slug = re.sub(r"[^A-Za-z0-9.\-]+", "-", f"{args.provider}-{args.model or ''}").strip("-") if args.provider != "anthropic" else ""
+    out: Path = (args.out or Path.home() / ".cache" / "sustentra-ai-t1" / (f"{stamp}-{slug}" if slug else stamp)).expanduser()
     refuse_inside_repo(out, "the output folder")
     for directory in (args.save_replies, args.replay):
         if directory is not None:
@@ -688,6 +756,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_usd <= 0:
         print("--max-usd must be above 0", file=sys.stderr)
         return 2
+    if not (math.isfinite(args.max_ocr_usd) and args.max_ocr_usd > 0):
+        print("--max-ocr-usd must be a number above 0", file=sys.stderr)
+        return 2
+    if args.region is not None and args.provider == "anthropic" and not args.ocr:
+        print("note: --region applies to --provider bedrock or --ocr only; ignored", file=sys.stderr)
+    ocr: OcrSetup | None = None
+    if args.ocr:
+        cache_dir = args.ocr_cache.expanduser()
+        refuse_inside_repo(cache_dir, "the OCR cache folder")
+        region = (args.region or os.environ.get("TEXTRACT_REGION") or os.environ.get("AWS_REGION")
+                  or os.environ.get("AWS_DEFAULT_REGION") or "").strip() or None
+        ocr = OcrSetup(cache_dir, args.max_ocr_usd, region)
     logging.basicConfig(level=logging.WARNING)
     for handler in logging.getLogger().handlers:
         handler.addFilter(UserWording())
@@ -695,12 +775,16 @@ def main(argv: list[str] | None = None) -> int:
     meta: dict[str, str] = {"run": stamp}
     guard: BudgetGuard | None = None
     replay: ReplayClaude | None = None
+    real_client: LlmClient | None = None
     if args.dry_run:
         mode = "dry-run"
-        read = rules_reader()
+        read = rules_reader(ocr) if ocr else rules_reader()
     else:
         try:
-            settings, worst = ai_settings(args.max_usd)
+            ai_args: dict[str, Any] = {"provider": args.provider, "model": args.model, "region": args.region if args.provider == "bedrock" else None,
+                                       "price_input": args.price_input, "price_output": args.price_output,
+                                       "replay": args.replay is not None}
+            settings, worst = ai_settings(args.max_usd, **ai_args)
         except Exception as exc:  # e.g. UnknownModelError: a model with no price is refused
             print(user_wording(str(exc)), file=sys.stderr)
             return 2
@@ -713,7 +797,8 @@ def main(argv: list[str] | None = None) -> int:
             keyed = sum(len({c.filename for c in read_key(k, n)} & {p.name for p in d.iterdir() if p.is_file()})
                         for n, d, k in sets)
             print(plan_text(settings, worst, args.max_usd, keyed), file=sys.stderr, flush=True)
-            settings, worst = ai_settings(args.max_usd, obtain_key())
+            if args.provider == "anthropic":
+                settings, worst = ai_settings(args.max_usd, obtain_key(), **ai_args)
         client: LlmClient
         if args.replay is not None:
             if not args.replay.is_dir():
@@ -723,24 +808,33 @@ def main(argv: list[str] | None = None) -> int:
             client, mode = replay, "ai-replay"
         else:
             from backend.app.adapters.llm.factory import get_llm
-            real = get_llm(settings)
+            try:
+                real = get_llm(settings)
+            except Exception as exc:  # no AWS credentials or region, a model with no price
+                print(user_wording(str(exc)), file=sys.stderr)
+                return 2
             if real is None:
                 print("no client for Sustentra's AI could be built (no key in this process)", file=sys.stderr)
                 return 2
+            real_client = real
             guard = BudgetGuard(real, args.max_usd, worst)
             client = RecordingClaude(guard, args.save_replies) if args.save_replies is not None else guard
             mode = "ai"
-        meta.update({"effort": settings.ai_effort,
-                     "part tokens": str(settings.ai_part_tokens), "budget": f"${args.max_usd:.2f}",
+        meta.update({"provider": PROVIDER_LABELS[settings.ai_provider], "model": settings.ai_model})
+        if settings.ai_provider == "bedrock_converse":
+            meta["region"] = str(settings.ai_bedrock_region)
+        if settings.ai_provider != "bedrock_converse":  # Converse ignores the effort setting
+            meta["effort"] = settings.ai_effort
+        meta.update({"part tokens": str(settings.ai_part_tokens), "budget": f"${args.max_usd:.2f}",
                      "worst case per call": f"${worst:.4f}"})
-        read = ai_reader(client, settings)
+        read = ai_reader(client, settings, ocr=ocr) if ocr else ai_reader(client, settings)
 
     rules_read: Callable[[Path], dict[str, Any]] | None = None
 
     def unread(path: Path) -> dict[str, Any]:
         nonlocal rules_read
         if rules_read is None:
-            rules_read = rules_reader()
+            rules_read = rules_reader(ocr) if ocr else rules_reader()
         return unread_document(path, rules_read)
 
     runs: list[SetRun] = []
@@ -753,6 +847,11 @@ def main(argv: list[str] | None = None) -> int:
     if rejected:
         not_read = sum(1 for r in runs for d in r.docs if d.get("not_read") == NOT_READ_REJECTED)
         meta["stopped"] = f"the key was rejected (401); {not_read} documents were not read"
+    if ocr:  # a run without --ocr writes the same summary as before
+        meta["OCR"] = ocr.summary()
+    modes = getattr(real_client, "modes", None) if real_client is not None else None
+    if modes:
+        meta["structured output mode (calls)"] = ", ".join(f"{k} {v}" for k, v in sorted(modes.items()))
     if guard is not None:
         meta["counted against the cap"] = f"${guard.spent_micro / MICRO:.4f}"
         meta["priced cost of replies received"] = f"${guard.priced_micro / MICRO:.4f}"
@@ -781,6 +880,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  counted against the cap: ${guard.spent_micro / MICRO:.4f} of ${args.max_usd:.2f}")
         print(f"  priced cost of replies received: ${guard.priced_micro / MICRO:.4f}")
         print(f"  calls refused by the budget {guard.refused}, calls failed {guard.failed}")
+    if ocr:
+        print(f"  OCR (Textract, apart from the AI cost): {ocr.summary()}")
+    if modes:
+        print(f"  structured output mode (calls): {meta['structured output mode (calls)']}")
     print(f"Results: {out}")
     if rejected:
         print(f"\n{KEY_REJECTED}", file=sys.stderr)

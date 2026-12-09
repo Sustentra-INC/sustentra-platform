@@ -1,20 +1,60 @@
 # Changelog
 
-## E8 (R34): a correction needs a reason (7 Dec 2026)
+## E8 (R34): a correction that replaces a value needs a reason (7 Dec 2026, rule narrowed 9 Dec)
 
-`PUT /evidence/{evidence_id}/fields/{field_name}/review` with `decision: "edited"` and no `reviewer_note` (missing, empty or blank) now answers `422 {"detail": "reason_required"}` and stores nothing; before it answered 200. `reviewer_note` max is 1000 (was 500). A reason with no visible character (spaces, U+200B, U+FEFF, U+2060, U+200E, U+180E and the like) also counts as missing; a control character other than newline and tab in any note (NUL would be a 500 in Postgres JSONB) answers `422 {"detail": "note_invalid"}`. Accept, reject (still `400`, a reason required), and needs_more_evidence are otherwise unchanged. No numbers move. Debo: the Correct form needs a required reason field (1-1000 characters) and should show the 422 as "Say why the value is corrected".
+`PUT /evidence/{evidence_id}/fields/{field_name}/review` with `decision: "edited"` and no reason (`reviewer_note` missing, empty, blank or with no visible character: spaces, U+200B, U+FEFF, U+2060, U+200E, U+180E and the like) answers `422 {"detail": "reason_required"}` and stores nothing, **when the edit replaces a value the field already has**: the reading has a non-blank value for it, or an accepted or edited decision stands on it. This is the same rule as `POST /documents/{id}/added-values` (one shared check, judged on the server's own reading and decisions, never the client's candidate). When the reading has no value and no decision stands, the note stays optional (a fill, not a correction). The extracted value stays on record in `candidate_snapshot`. `reviewer_note` max is 1000 (was 500). A control character other than newline and tab in any note (NUL would be a 500 in Postgres JSONB) answers `422 {"detail": "note_invalid"}`. Accept, reject (still `400`, a reason required), and needs_more_evidence are otherwise unchanged. No numbers move. Debo: the Correct form needs a reason field (1-1000 characters), required when the field already shows a value (send `reviewer_note`); show the 422 as "Say why the value is corrected".
+
+## Sustentra's AI fills a log's header fields only (9 Dec 2026)
+
+No route is new, no migration, no field changes. **Behaviour only: where Sustentra's AI may suggest a value the rules left empty.** A per-type table (`reference-data/extraction-config/ai_fill_policy.json`, source "AI-T1 run 8 Dec 2026, 72 fictional documents") now decides it. **No calculated number moves**: a suggestion is pending until a person accepts it and counts in no total, so a suggestion that is no longer offered never changed one. Hand-worked (fictional, natural gas, 53.06 kg CO2 per MMBtu): a two-record log with record 1 reviewed at 1,000 MMBtu and a pending AI suggestion of 2,000 MMBtu on record 2 is 1,000 x 53.06 / 1000 = 53.06 t CO2 today; with the suggestion no longer offered it is 53.06 t. A test recalculates fixtures both ways and the results are identical.
+
+- Single bills (`CT-S2-ELEC`, `CT-S2-THERMAL`, one-record `CT-S1-FUELQTY`) and utility bundles (several records of `CT-S2-ELEC` or `CT-S2-THERMAL`): any targeted field may be suggested, as before.
+- Logs (several records of `CT-S1-FUELQTY`, and `CT-S1-MOBFUEL` and `CT-S1-REFRSVC` at any size): only the header fields (supplier, account number, facility, service address, statement date). Row values (quantity, unit, fuel, vehicle, refrigerant amounts) are no longer suggested.
+- A document type that is not in the table is suggested as today, and logged once per run so it can be added.
+- A re-read still offers a suggestion a person already accepted, so an accepted value is never voided by the new rule.
+- Debo: probably nothing to wire. On a log, an empty row value now stays empty (`field_not_found`) instead of showing a suggestion; the Review page already handles both.
+
+## AI-T1: optional OCR (`--ocr`) (9 Dec 2026)
+
+**No number changes; internal test tool; production unchanged.** `backend/scripts/ai_t1_run.py` gains `--ocr`, `--max-ocr-usd` (default 2) and `--ocr-cache`. Default off: a run without `--ocr` behaves as before. With it, scans and photos go through the app's own Textract path, the output is cached per file hash, a page that could pass the cap is not read (Read in part), and the summary reports Textract pages and cost apart from the AI cost. No route, migration or app setting changes. Debo: nothing to do.
+
+## AI-T1: Bedrock Converse provider for comparing models (8 Dec 2026)
+
+**No number changes; internal test tool and an opt-in provider; production unchanged.** No route is new, no migration, no change to staging or production config. `AI_PROVIDER` stays `anthropic` by default and the deploy files are untouched.
+
+- New provider `bedrock_converse` (Amazon Bedrock Converse API, non-Anthropic models), reachable only by setting it explicitly. `backend/scripts/ai_t1_run.py` gains `--provider {anthropic,bedrock}`, `--model`, `--region`, `--price-input` and `--price-output`; the default (`anthropic`, the app's configured model) behaves as before. The summary now names the provider and model of the run (internal tool output only).
+- Prices for the compared models live in `adapters/llm/pricing.py` with their source and date; a model with no price refuses to start unless a price is given. The `--max-usd` cap works the same way as for Anthropic. See docs/ai_t1.md, "Comparing Bedrock models".
+- Debo: nothing to do.
+
+## Methodology review: PR 2 of 4, actions on a whole Methodology box (8 Dec 2026)
+
+PR 2 of 4: actions on a whole Methodology box. Two routes are new, no migration, no AI call. **No number changes except exactly as accepting each field one by one would**: a whole-box Accept runs the same accept on each field, so the stored decisions and the calculation are identical to accepting them one at a time. Hand-worked (Kansas City Plant natural gas, 65,000 MMBtu; CO2 3,448.9 t, CH4 0.065 t, N2O 0.0065 t): a pending GWP suggestion of AR4 calculates on the default AR5, 3,448.9 + 0.065 x 28 + 0.0065 x 265 = 3,452.4425 t CO2e; after Accept on the GWP box (or the GWP field) it calculates on AR4, 3,448.9 + 0.065 x 25 + 0.0065 x 298 = 3,452.462 t CO2e. Nothing moves until a person accepts.
+
+- **`POST .../methodology-review/boxes/{box}/accept`** (writers): accepts every pending field of the box that has something to accept, in one transaction. `200 { box, label, accepted[], skipped[{field_id, label, code, reason}], fields[] }`; skipped codes `not_shown`, `already_decided`, `nothing_to_accept`, `cannot_accept`, `history_full`, `would_stop_calculation` (a Scope 2 emission factor row naming a source with no electricity or no steam and heat table, 40 CFR Part 98 Subpart C: accepting it would set aside all purchased electricity or heat; left for its own Accept), `needs_single_choice` (a GWP row whose acceptance would stop the calculation: two general sets, or a 20 or 500 year horizon; left for its own Accept until PR 3) and `has_issue` (reserved for PR 3; never returned yet). A field that cannot be accepted never stops the others. `409 { code: nothing_to_accept | box_hidden, message, box, skipped[] }` when nothing could be accepted (the same `skipped` as a `200`), `409 busy_try_again` when a deadlock or lock timeout hits (also on single-field actions), `404 box_not_found` for an unknown box, `403` provider_admin, `409` archived engagement. Each accepted field's history event also carries `box`. One audit and activity event `methodology_box_accepted` (box, count, field ids; never a value).
+- A confirmed consolidation approach counts a facility no entity names as 0, flagged as an open item (it is not a fallback to Setup). That is by design and a whole-box Accept does exactly what accepting each field does, so it is not guarded.
+- **`GET .../methodology-review/boxes/{box}/history?limit=`** (readers): the box's fields' events and its own, newest first, each with the field label, before and after in plain words (`from_text`, `to_text`), who and when. `limit` 1 to 200, default 50.
+- **`boxes[]` gains `request_key`** (`box:<id>`; `notes_key` was added in PR 1): a client request on a whole box is `POST /requests` with `source.origin: "methodology_row"` and `source.fieldKey: request_key`, one open request per box, filed on the box's group node of the Requests tree (Scope 2 location-based and market-based on `methodology:scope2`). Requests on a single line work as before. An unknown `box:` key is `404 box_not_found`.
+- **Notes on a box** need no new route: post `methodology_section` notes with `target_key = notes_key`; notes written under a group id before this change stay on the box that has the same id. The notes show in the activity feed and the workpaper's Notes sheet.
+- **Activity log**: new event `methodology_box_accepted`, "<who> accepted N items in <box> in Methodology".
+- Activity filter: filtering by one Methodology field (`target_type=methodology_field&target_id=<field id>`) also returns the `methodology_box_accepted` events that included it. Debo: add `methodology_box_accepted` ("Methodology box accepted") to the Methodology event filter chip (`frontend/features/s1/api/activity.ts`).
+- History `edited` is true for an edit event; a record that lost its oldest events to make room shows `from_text: "unknown"` on its first kept event (additive stored key `history_trimmed`, never returned).
+- Debo: add an Accept button to each box (call the accept route, then reload or merge `fields`; show `skipped[].reason` for what was left; on a `409` show `detail.message` and, if useful, `detail.skipped`), a History button per box (the history route, drawn from `text`, or from `label`, `from_text` -> `to_text`, `by` and `at`), "Add to request" per box with `source.fieldKey = boxes[].request_key`, and Note per box with `target_key = boxes[].notes_key`. For Scope 2 location-based and market-based requests send the box label as `itemLabel`.
+
+## Methodology review: PR 1 of 4, Methodology boxes and new fields (8 Dec 2026)
+
+PR 1 of 4: Methodology boxes and new fields. No route is new, no migration. **No number changes**: nothing in the calculation reads any field this change touches (it reads only `consolidation_approach`, `entity:*`, `factor:scope1|2:*` and `gwp*`). Evidence: (1) the recalculation scenarios of the shared snapshot harness (`calc_trace/panel_shape_snapshot`: stationary, mobile and electricity lines, with company figures, a consolidated share, no regions, coal and propane decisions) written by the engine before and after this change are byte-identical (sha256 `0fa80989...1aae2`); (2) a test attaches the GWP set, the emission factor sources and the consolidation basis from Methodology records with and without every new or changed field and runs the engine on both: the whole result is identical. Hand-worked, fictional Kansas City Plant natural gas, 65,000 MMBtu, EPA Hub 2025 Table 1, AR5: CO2 65,000 x 53.06 kg = 3,448.9 t; CH4 65,000 g = 0.065 t x 28 = 1.82 t; N2O 6,500 g = 0.0065 t x 265 = 1.7225 t; **3,452.4425 t CO2e before and after**.
+
+- **`GET .../methodology-review` gains `boxes[]`**: `{box, label, field_ids, row_groups, shown, notes_key}` in the sheet's order (11 boxes: `boundary`, `gases`, `scope1`, `scope2_location`, `scope2_market`, `biogenic`, `exclusions`, `factors`, `gwp`, `calculation`, `base_year`). Every catalog def gains `box`. `shown` is `false` only for the three scope boxes, by Scopes covered (with no value at all all three show). The groups are unchanged. See "Boxes" in methodology-review.md.
+- **`GET` gains `unplaced_notes[]`**: counts of live section notes filed under a key that is not a box (the old combined `scope2`), `[]` when none. Never moved.
+- **Scopes covered** (`scopes:covered`) takes `Scope 1`, `Scope 2 location-based`, `Scope 2 market-based`. A stored `Scope 2` is returned as both Scope 2 options; stored `Scope 3` / `Not stated` are returned as stored; a new save of either is `422`, a Revert that brings one back works, and **Accept** of an older suggestion holding one drops it and takes the rest (nothing left: the usual "nothing to accept" `409`). A stored value naming no current scope reads as no value, so all three scope boxes show. Nothing stored is rewritten.
+- **Scope 2 instrument types** (`scope2:instruments`) is free text (was a multiselect). A stored list is returned as text and still accepts, reverts and edits. Its row shows with the Scope 2 market-based box (the "shown only while a market category is Yes" rule and `shown_note` are gone).
+- **New box "Base year and recalculation"** (group `base_year`, so a new Requests node `methodology:base_year`): `base_year:year` (new kind `year`: a whole number 1990 to the year the reporting period ends, the current year without a period; `422` otherwise), `base_year:policy` (text, must appear), `base_year:restatement` (text, only with a value).
+- **Source records** gain the option `Other` (its text in `wording`, required: `422` when blank); free additions stay.
+- **Gas rows** (`gas:*`) follow sheet row 9, one row "only if the company has a value" (they were always shown). While no gas has a value, a suggestion or a reviewer-added line, none shows; once one has, all seven show together (a gas the documents do not mention reads Not mentioned). New catalog key `shown_with_any` (the seven ids); `required` is `false` on each; `reveal` on a gas now works.
+- **Sustentra's AI** (prefill prompt version `3` to `4`, so the next read is fresh): scopes as the three options, instrument types as text, base year, recalculation policy and restatement. No customer text names a vendor or model.
+- Debo: wire `boxes[]` (draw the page box by box, hide a box with `shown: false`), the `box` on each catalog def, the new `year` kind editor (number input, 1990 to the period's end year), the Scopes covered options (three), instrument types as a text box, the new Base year box (3 fields), `Other` in source records, and "Notes on sections no longer shown" from `unplaced_notes`. Gas rows hide together until one has a value. Nothing is removed from the payload except `shown_note`.
 
 ## B-1 phase 2: a figure the read missed entirely becomes a record (6 Dec 2026)
-## E5 (R98b): a Sign-offs sheet in the Excel workpaper (7 Dec 2026)
-
-Stacked on B-10 (#520, same export file). No route is new, no migration. **No number changes**: every cell of every other sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
-
-- `GET /engagements/{id}/export` gains a sheet **Sign-offs** (after Notes, before Left out): the latest sign-off on each page, verification block and calculation line. Columns: Where (a line links to its Sources row), Kind, Signed by, Initials, Role, Signed at (UTC, written with the zone: `2026-12-02 10:00:00 UTC`), State (`Current` or `Changed since signing`), What changed since (the stale reason, e.g. "values, documents"), What it covered. A cancelled sign-off is not listed. Names and notes from people are written as text.
-- The state is the one the sign-off screens show (`signoff_service.current_states`), so the workpaper and the screens agree. If the sign-offs cannot be read the sheet carries a sentence saying so and the export still succeeds.
-- The content fingerprint covers the sheet, so a new sign-off, a cancel, or a change that makes a sign-off stale makes the next export a new saved copy.
-- Debo: nothing to wire (a sheet in the download).
-
-## B-10: a Notes sheet in the Excel workpaper (6 Dec 2026)
 
 Stacked on B-1 phase 1 (#524). No new route, no migration. **No number changes without a call to the route.** A new record adds exactly its own value, once saved; the hand-worked cases (fictional): January 100 + February 120 MMBtu = 220 x 53.06 / 1000 = 11.6732 t CO2; the missed March of 80 MMBtu added by hand: 300 x 53.06 / 1000 = 15.918 t (+4.2448 t); removed again: 11.6732 t. A February repeated by hand (120 MMBtu): 18.0404 t, flagged `Q-004 overlapping_period` (28 days), 11.6732 t once removed.
 
@@ -26,6 +66,44 @@ Stacked on B-1 phase 1 (#524). No new route, no migration. **No number changes w
 - `PUT .../review` on an `added-` candidate uses the stored candidate (the client's is ignored).
 - `contracts/review_decision.schema.json` now lists `retracted` and the B-1 keys (`reviewed_location`, `added_by_reviewer`, `reviewer_entered`, `retracts_review_decision_id`) and `org_id`.
 
+## E5 (R98b): a Sign-offs sheet in the Excel workpaper (7 Dec 2026)
+
+Stacked on B-10 (#520, same export file). No route is new, no migration. **No number changes**: every cell of every other sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
+
+- `GET /engagements/{id}/export` gains a sheet **Sign-offs** (after Notes, before Left out): the latest sign-off on each page, verification block and calculation line. Columns: Where (a line links to its Sources row), Kind, Signed by, Initials, Role, Signed at (UTC, written with the zone: `2026-12-02 10:00:00 UTC`), State (`Current` or `Changed since signing`), What changed since (the stale reason, e.g. "values, documents"), What it covered. A cancelled sign-off is not listed. Names and notes from people are written as text.
+- The state is the one the sign-off screens show (`signoff_service.current_states`), so the workpaper and the screens agree. If the sign-offs cannot be read the sheet carries a sentence saying so and the export still succeeds.
+- The content fingerprint covers the sheet, so a new sign-off, a cancel, or a change that makes a sign-off stale makes the next export a new saved copy.
+- Debo: nothing to wire (a sheet in the download).
+
+## E7 (R40): a bill printing two quantities for the same usage keeps both (6 Dec 2026)
+
+Stacked on E6 (#543; same recalculation and reviewed-evidence files). Additive: no route, status or migration. A natural gas bill that prints one usage in a volume and in energy ("1,000 CCF" and "Billed therms: 1,037") now carries two extra values on its record in the extraction result: `alternate_quantity` (the second quantity; 1,037 therms is `103.7` `MMBtu`, as therm bills are already normalised) and `quantity_basis` (`primary` or `alternate`). The reader keeps its first quantity as `activity_quantity` exactly as before. Reader rules are narrow and silent when unsure: natural gas only, a volume read first, a usage label (billed, total, used, usage...), not a rate, year, history or money line, one candidate, and within 20% of what the first quantity is worth at the typical heat content.
+
+Which counts, in order: a person's `quantity_basis` (accept keeps the default, edit to the other value switches), else the line's company unit (new setting `recalculation.company_units`, line key to unit, validated; else the unit of `reported_activity`, the located company workbook), else the reader's default (the unit the bill bills in: `alternate` when only the second quantity is labelled "billed", else `primary`). Only one ever counts: on the record the counting pair is `activity_quantity` and the other `alternate_quantity`; the counting one must be accepted like any quantity (until then the record waits in `awaiting_review`).
+
+New flag, non-informational (bulk accept skips it, `include_flagged` does not lift it): `two_quantities` on `quantity_basis`, suggested label "This bill prints two quantities: choose the one to count". Frontend (Debo): show `alternate_quantity` and `quantity_basis` as the record's two quantities with a switch; a switch is a normal review decision on `quantity_basis` (edit with value `primary` or `alternate`). The record counts in the Evidence value tally with two more values.
+
+Review follow-up: a quantity a person rejected (or asked for more evidence on) never becomes the counting one, whatever the company unit or the reader's default says; the accepted one keeps counting. A second quantity nobody has decided replaces an accepted first one only when a person chose it (the record then waits for it to be accepted). A first quantity that was rejected is replaced by an accepted second one. `awaiting_review[].fields` of such a record now also names `alternate_quantity` (second quantity open) and `quantity_basis` (choice not decided) beside `activity_quantity`.
+
+Before to after (hand-worked, 1,000 ccf = 100,000 scf; 1,037 therms = 103.7 MMBtu; Hub Table 1: 0.05444 kg CO2 per scf, 53.06 kg per MMBtu): as ccf 100,000 x 0.05444 / 1000 = 5.444 t; as therms 103.7 x 53.06 / 1000 = 5.502322 t. A line whose company counts in therms moves 5.444 to 5.502322 t CO2 for such a bill (before: the CCF quantity always counted); a bill labelled "billed therms" moves the same way with no company unit; a line whose company counts in ccf, or a bill whose person chose, does not move. Records with a single quantity, other fuels and all other readers do not change.
+
+## E6 (R30): a service period must be accepted before the record counts (6 Dec 2026)
+
+No route, field or status code is new. A stationary, electricity or steam/hot/chilled water record whose service period was read by the rules and not yet accepted (or edited) by a person is no longer counted: it is listed in `awaiting_review` with `fields` `["service_period_start", "service_period_end"]` (or the one side still open), its category and scope read `incomplete`, and the Evidence tree shows it as waiting on "Service period start" / "Service period end" (`FIELD_LABELS`). Accept all (document and bulk) already accepts the period values together with the other fields of a record (a flagged period still needs a person, or `include_flagged`); once accepted the record counts as before. Unchanged: a period with nothing read, a period only Sustentra's AI suggested, and a rejected period are `date_missing` (the record counts undated, red dot); mobile transaction dates and refrigerant service dates; facility placement (automatic, waits on Claire G-21). Debo: show the two new field labels like any other open field.
+
+Before to after (hand-worked, a record with its period read by the rules and not accepted): 100 MMBtu natural gas, Hub Table 1 53.06 kg CO2, 1 g CH4, 0.1 g N2O per MMBtu: CO2 5.306 t, CH4 0.0001 t, N2O 0.00001 t, then not counted until the period is accepted (then 5.306 t again). 2 MWh electricity on eGRID NYUP (240.99 lb CO2/MWh, 2,204.62 lb per tonne): CO2 2 x 240.99 / 2204.62 = 0.21862271 t (location and market based), then not counted until accepted. Same when only one side is unaccepted. Engagements whose periods were all accepted do not move.
+
+## B-10: a Notes sheet in the Excel workpaper (6 Dec 2026)
+
+No route is new, no migration. **No number changes**: every cell of every existing sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
+
+- `GET /engagements/{id}/export` gains a sheet **Notes** (after Findings, before Left out). Columns: Where (the place in plain words, linked to a row of another sheet where one exists), Thread, Entry ("Note", then "Reply 1", "Reply 2" in the order written), Author, Written, Edited, Text. Notes on the same place form a thread; threads are ordered by their first note. Deleted notes are not listed. Moved examination notes keep their "[Moved from the examination note]" first line. The text is written as text (a note starting with `=` is never a formula) and cut at Excel's cell limit like every other text.
+- Where, in words: "Calculation line: <category>, <line>", "Data point review: <category>, <line>, facility <id>", "Document: <file>", "Request: <id>", "Methodology review, question: <field id>", and for other places the kind and key. Links: a calculation line, its data points and boxes go to the line's first Sources row; a document to its Evidence row; a request to its Requests row. No link when the row does not exist.
+- If the notes cannot be read, the file is still sent and the sheet says "The notes could not be read for this export, so none are listed here. Totals on the other sheets are unaffected."
+- Place names for page, methodology and verification-block notes are plain words (a methodology question shows its label), never the raw key.
+- **One-off:** every engagement gets one new saved copy on its first export after this deploys (the Notes sheet, even empty, is new content). Later unchanged exports reuse it.
+- The workpaper's content fingerprint now covers the Notes sheet, so adding, editing or deleting a note makes the next export a new saved copy (an unchanged workbook still reuses its copy).
+
 ## B-1 phase 1: the highlighter, save a value the reviewer selected on the document, and take it back (6 Dec 2026)
 
 Two routes are new, no migration. **No number changes**: with no call to the new route every total is identical (decisions only gain optional keys). A number moves only from the added value itself, once saved, exactly as for any reviewer correction.
@@ -36,6 +114,7 @@ Two routes are new, no migration. **No number changes**: with no call to the new
 - **Settled AI conflicts stay settled.** When a field has two readings (an AI conflict), a highlight goes on the one whose latest decision is accepted or edited, else the one already decided, else the first, so it never reopens the conflict.
 - **Activity log**: `review_value_added` ("Value added by a reviewer"; "{actor} added {field} on {file} (page {n})") and `review_value_removed` ("Added value removed"). Ids only, never the value.
 - **Not in this change (phase 2):** a value for a record or field the read did not produce (`record_index: "new"`), duplicate checks on such a record.
+
 ## B-9: Word and email files in their original layout (6 Dec 2026)
 
 One route is new: `GET /documents/{document_id}/rendered` (documented in supporting-documents.md). No migration, no number changes, no AI call. New dependencies `mammoth` and `nh3` (with mammoth's `cobble`), pinned with uv in `backend/requirements.txt` and `requirements-dev.txt`; no system dependency (no LibreOffice).
@@ -46,6 +125,48 @@ One route is new: `GET /documents/{document_id}/rendered` (documented in support
 - Hardening: every XML part of a Word package (by name, or named by a relationship) is streamed through the readers' expat check before mammoth runs: any DOCTYPE in any encoding or position is refused, and the package's XML is capped for this route at 4 MB and 150,000 elements unpacked, counted as it inflates. Every entry that is not media is scanned (not only `.xml` and relationship-named ones); entry names with `.`/`..` segments, backslashes or a leading `/` are refused. Markup is counted the way a browser reads it and refused beyond 200 levels or 50,000 tags before sanitizing. **The frontend must show `html` in a sandboxed iframe (no scripts) or under a strict CSP, not plain `innerHTML`.**
 - Internal: `email_reader` keeps the sender's HTML body (`EmailPackage.body_html`) next to its text; `docx_parser.docx_parts` returns the header, body and footer lines (`docx_text` is unchanged).
 
+## B-11: a single-fuel line sets the fuel type of the records a person placed on it (6 Dec 2026)
+
+No route is new, no migration. **A bill the system placed is unchanged: it keeps waiting on "Fuel type" until a person accepts it (accept all still clears them in one click).** The system places a bill by the fuel it reads in it, so its placement is that reading again, never a decision. Only a bill a **person** moved onto a single-fuel line (the stored `placements` of the document's decision; a move that leaves the record where the system put it is no move) takes that line's fuel and stops waiting. Some totals rise, only for such bills (list below).
+
+- **Rule** (`services/line_fuel.py`, read by the recalculation, so the schedule, coverage months, Evidence tree counts and Results agree). For a record a person placed on a single-fuel line (a stationary, biogenic or mobile line named after one EPA fuel): (1) a fuel type accepted or edited by a person is kept; if it names another fuel than the line's it is flagged `fuel_type_differs_from_line`; (2) nobody decided it and the document states nothing or the line's fuel: the line's fuel, "from the line"; (3) nobody decided it and the document states another fuel: kept, still waiting, flagged; (4) nobody decided it and Sustentra's AI has a pending suggestion of another fuel: kept, still waiting for a person to accept or reject the fuel, flagged (the suggestion is in `own_value`); (5) rejected or "more evidence": untouched. Lines named in the reviewer's own words, records on no line, and bills the system placed: unchanged.
+- **Who placed it.** `POST …/documents/{id}/placements` now also stores `placedOn[<line key>] = {by, at}` (full name or email, time) in the document's decision; the generic item save keeps it. Moves saved before this change have no name or time: the fuel still comes from the line, `placed_by` and `placed_at` are null. A file saved from a request reply (`POST …/files/{file_id}/save`) writes `placedOn[<line>] = {by, at, picked: true}` (the person's pick, even of the line the bill reads onto). A replace gives the new document the old one's note only when a person had placed the old one; if the system placed the old bill the new one is system-placed and sets no fuel.
+- **Recalculation** `GET …/recalculation`: new `fuel_type_notes[]` (only when not empty): `{document_id, record, source: "line" | "document", line_key, line_fuel, differs, decided, own_value, placed_by, placed_at}`; `flags: ["fuel_type_differs_from_line"]` on an `awaiting_review` item; `fuel_type_from_line` and `fuel_type_differs_from_line` among a category line's `flags`. **A document with a record whose fuel came from the line is not counted in `documents_reviewed`** (nobody accepted that fuel type). Suggested labels: "Fuel type taken from the line (placed by <name>, <date>)", "Fuel type differs from the line: check which is right" (non-informational).
+- **Schedule** `GET …/calculation-lines/{key}/schedule`: `rows[]` and `values[]` carry `fuel_type_source` `{source, label, line_key, fuel, placed_by, placed_at}` and `fuel_type_flags` when it differs. `waiting_on` no longer lists "Fuel type" for such a record.
+- **Workpaper**: the Summary lists each such record ("Fuel type from the line (not accepted as a value)": `<record>: <fuel>, from the line (placed by <name>, <date>)`), the "fully reviewed" count leaves those documents out, and the Sources note says nobody accepted their fuel type. Without such records every sheet is unchanged.
+- **Accept all** (preview and POST): a `fuel_type` value that names another fuel than the single-fuel line a person placed its record on is left (`skipped[].reason` `flagged`, `warning_codes: ["fuel_type_differs_from_line"]`), even with `include_flagged`.
+- **Before → after** (hand-worked in `tests/services/test_line_fuel.py`; fictional 212 MMBtu bill, EPA Hub 2025, GWP 28 / 265; Scope 1 stationary, t):
+  1. Bill reads natural gas, system placed it on the Natural Gas line, fuel type not accepted: waits, 0 → **unchanged** (0 t CO2 / 0 t CO2e). Same for a bill reading diesel on its diesel line. (Staging values; no fixture total moves.)
+  2. Same bill, a reviewer moved it to another facility's Natural Gas line: waits, 0 t CO2 / 0 t CO2e → **11.24872 t CO2 / 11.260274 t CO2e** (212 × 53.06 = 11,248.72 kg; CH4 212 g × 28 = 0.005936; N2O 21.2 g × 265 = 0.005618).
+  3. Bill states no fuel, a reviewer filed it on the Natural Gas line (100 MMBtu): 0 → **5.306 t CO2 / 5.31145 t CO2e**.
+  4. Bill reads diesel, unaccepted, a reviewer moved it onto the Natural Gas line: waits, 0 → waits, 0 (flag added). Diesel accepted by a person on the Natural Gas line: **15.67952 t CO2 / 15.731036 t CO2e before and after** (kept; flag added). Diesel bill the system placed on the diesel line: 0 → 0.
+  5. Pending AI suggestion of diesel, reviewer put the bill on the Natural Gas line: waits, 0 → waits, 0 (flag added), until a person decides the fuel.
+  6. Fuel type rejected; own-words line; bill moved off every line: unchanged (waiting).
+
+## E2 (R05b): a company's own GHG calculation workbook is typed CT-GHG-WORKBOOK, not a mobile fuel record (6 Dec 2026)
+
+No route or field change. Classifier signal only. A workbook of three or more visible sheets whose first visible sheet is the inventory summary (title naming a GHG inventory/summary/report, Scope 1 and Scope 2, tonnes CO2e as "t CO2e" or a "CO2e (MT)" column, a year, no bill labels) is `CT-GHG-WORKBOOK` (status `classified`, no review needed), and no evidence type is offered for its tabs. It sits in Block 1 with no values to accept. Debo: nothing to wire.
+
+Review follow-up: when the workbook's tabs also read as a fleet fuel log, the document stays `classified` as `CT-GHG-WORKBOOK` (no values to accept) but `review_required` is true with note "The document may also be a fleet fuel log — confirm the type.", and the `CT-S1-MOBFUEL` candidate stays in `candidate_matches` (below its threshold, so it adds no targets). Claire's two samples both carry it.
+
+Classifier corpus check (128 tracked sample documents, before and after): only `company_workbooks/sample_a_typical.xlsx` (`CT-S1-MOBFUEL` multi_type_candidate, 0.96 -> `CT-GHG-WORKBOOK` classified, 1.0) and `sample_b_messy.xlsx` (`CT-S1-MOBFUEL` 0.66 -> `CT-GHG-WORKBOOK` 0.8) change type. No emission total changes.
+
+## E4 (R39): Eq. 2 defaults to the accepted bill heat contents (6 Dec 2026)
+
+No route, field or status change. Reverses the default #509 left: on a stationary line with no company method and no HHV entered by the reviewer, the choice `hhv_source` is `bill` with `chosen_by: "default"` when every counted record of the line has an accepted, in-band (0.5x to 2x of the source's typical) heat content; otherwise it stays `default` (the source's typical one). The reviewer can still choose `default` (or `bill`). Review follow-up: the automatic default also needs every accepted bill heat content within 0.85 to 1.20 times the source's typical one (a value outside it, e.g. 0.00126 MMBtu/scf against 0.001026, stays inside the 0.5 to 2 guard so a reviewer can still choose `bill`, but the typical one is the default; same number as staging before E4, so no extra before to after), and `inputs.hhv.assumption` says why the bills were not the default (partial: "N of M bills have no usable accepted heat content"; out of band: names the bills and the 0.85 to 1.2 band; both; or the refused values). Per-record gaps, a refused value or a credit record keep the typical heat content as the default; `bill` with gaps remains the reviewer's pick. Only Eq. 2 gases move; Eq. 1 lines, lines without accepted bill heat contents and lines with a reviewer-entered HHV do not.
+
+Before to after (hand-worked, AR5 GWP 28 and 265; Eq. 2 factors 53.06 kg, 1 g, 0.1 g per MMBtu): 1,000 ccf (100,000 scf) on a bill printing 1.037 therm/ccf (0.001037 MMBtu/scf): CO2e 5.4495477 t (typical 0.001026: 102.6 MMBtu x 0.0531145) to 5.50797365 t (103.7 MMBtu x 0.0531145). 10,000 ccf at 0.00103 MMBtu/scf: CO2 54.43956 t to 54.6518 t, CH4 0.001026 t to 0.00103 t, N2O 0.0001026 t to 0.000103 t. 10,000 ccf at 0.00103 plus 30,000 ccf at 1.05 therm/ccf: CO2 217.75824 t to 221.7908 t. Frontend: the `hhv_source` choice may now arrive already on `bill`; show it as the default like any other choice.
+
+## R-6: the last backend placeholders (8 Dec 2026)
+
+No route is new or renamed, no migration. **0 numbers changed** (recalculation run before and after over 1,079 responses from the recalculation and calc-trace fixtures: 641,193 numeric values compared, 0 differ once the new keys are set aside). Everything is additive except the Scope 3 refusal.
+
+- **Scope 3 data scope is refused (M8).** `POST /engagements` and `PATCH /engagements/{id}` answer `422 {"detail": {"code": "scope3_not_available", "message": "Scope 3 is not available yet. Sustentra calculates Scope 1 and Scope 2 only, so the data scope cannot include Scope 3."}}` unless `settings.dataScope` is exactly "Scope 1 & 2": `scope3_not_available` when the value mentions a third scope (3 in any digit form, "three", "III"), else `data_scope_invalid` (same `{code, message}` shape; also for a non-string). Offer only "Scope 1 & 2". An engagement that already saved another value (e.g. a Scope 3 one) keeps it and keeps saving (the same value sent back is accepted; any other change is checked). Nothing calculated or signed off claimed Scope 3: `dataScope` is not read by the roll-up or the workpaper export and is outside the sign-off staleness digest. See [engagement-setup.md](engagement-setup.md).
+- **Totals say when they count a category as 0 (M11).** `GET …/recalculation` carries `totals_counted_as_zero` (`scope1`, `scope2_location`, `scope2_market`, `inventory_location`, `inventory_market`, each `{includes_counted_as_zero, counted_as_zero: [{source, label, reason}]}`), the same two fields on `scope_totals.scope1|scope2_location|scope2_market` (when not null), and `includes_counted_as_zero` on every `rollup.nodes` entry (not memo rows) and `rollup.final_outputs` entry. `reason` is `not_built` or `no_evidence`; `label` is the category's display name. A total's status can still be `complete`: show "includes categories counted as 0" beside it. The workpaper export's Summary prints a "Note on <total>" row under each such total. See [verification.md](verification.md).
+- **`GET /auth/me` returns `org_name`** (R-6): the organisation's display name; `null` for a provider admin. See [auth.md](auth.md).
+- **Uploader's name (L9).** Every document the API returns (`GET /engagements/{id}/documents`, `GET /documents/{id}`, `GET /evidence/{id}/documents`) gains `uploaded_by_name` (display name or `null`). `uploaded_by` is still the email. See [supporting-documents.md](supporting-documents.md).
+- **AR4 GWPs moved to reference data (L7).** `reference-data/emission-factors/ipcc_ar4_gwp.json` (CO2 1, CH4 25, N2O 298, IPCC AR4 WG1 Table 2.14, 100-year, cited); values and each factor's source text are identical, and the list of GWP sets exists once. No contract change.
+- **Dead placeholders deleted (L6).** `ReviewService`, `S3Storage`. The `NotImplementedError` base classes under `backend/app/repositories/` stay: each is the abstract base of a live in-memory/JSONL/Postgres repository, not an unused interface.
 
 ## No AI spend, limits or provider details for customers (6 Dec)
 
@@ -59,10 +180,10 @@ No route is new, no migration, no number changes. **Fields are removed from cust
 - `GET /api/v1/orgs/{org_id}/audit-logs` (org_admin): `cost_usd`, `cost_microusd` and `model` are removed from event `metadata`, and `methodology_prefill` events are no longer written with `cost_usd`.
 - **Provider error text is never sent.** A failed read says only busy, rate limited, refused, timed out, not available or failed (the 500 detail, the 502 detail, `failed_sections[].reason` and `auto_read.reason`): never the provider's own message, which can name the vendor or the model, billing or token counts. The full message stays in the server log. `auto_read.result` is limited to `suggested, dropped, kept_reviewer_decision, documents_read, failed_sections, reused, read_at, dropped_detail`.
 - Unchanged, staff only: `GET /api/v1/admin/spend` and the `ai_usage` / `textract_usage` ledger.
+
 ## B-5: content of CSV, Excel, Word and email reply files (6 Dec 2026)
 
 One route is new: `GET /engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/content` (documented in requests.md). No migration, no number changes, no audit. Same response and limits as `GET /documents/{id}/content`, with optional `sheet` / `cell`. A PDF or image answers `415` (use preview). The client portal is not given the route.
-
 
 ## R-4: Scope 2 is calculated on the emission factor source chosen for it (6 Dec 2026)
 
@@ -93,22 +214,14 @@ One field is new, no route, no migration. **No number changes.**
 - **`GET …/recalculation` gains `ef_sources_used`** (additive): `{scopes: {scope1, scope2_location, scope2_market}, categories: {<category>: [...]}}`, every value an array of `{id, label, edition}`, for example `{"id": "epa_ghg_hub_2025", "label": "EPA GHG Emission Factors Hub 2025", "edition": "Hub 2025 (last modified January 15, 2025)"}`. It is what the counted lines were calculated on (Scope 1 fuel lines follow the scope's source and any line a reviewer moved), so Output can print it instead of the hardcoded "EF Hub 2025". The default source comes first. A category or scope with nothing counted lists `[]`; so does `fugitive_refrigerants`, which reads no factor table (its GWP set is `gwp_set`). Print "not set"/nothing for an empty list, never a default.
 - **Scope 2 and mobile list Hub 2025 today**, because they read it today, whatever Methodology chose for Scope 2. Following the Scope 2 choice is R-4; this field will then follow it with no contract change.
 - **Suggested wording for Output:** "Emission factors: " + the distinct `label`s of the scopes shown (with `edition` as a footnote); methodology text empty -> "not set".
+
 ## R-2: the two demo evidence routes are removed (6 Dec 2026)
 
 Two routes are **removed**; nothing is added, no migration. `GET /api/v1/engagements/{engagement_id}/evidence` and `GET /api/v1/evidence/{evidence_id}` returned a fixed demo payload (`ev_demo_001`, `doc_demo_001`, `eng_demo_001`) for any engagement or evidence id. They now answer `404`.
 
 - **No caller:** nothing in `frontend/` (code, tests, e2e) or `backend/` called them (`docs/api_contract.md` listed them and now says they are removed). The real equivalents already exist under other routes: the Evidence tree and `GET /engagements/{id}/documents` for an engagement's documents, `GET /evidence/{evidence_id}/documents` for one evidence's documents.
 - Unchanged: `POST /evidence/{evidence_id}/approved-evidence/project`, `GET /evidence/{evidence_id}/approved-evidence/latest`, `GET /approved-evidence/{id}`, `GET /engagements/{id}/approved-evidence` and `/evidence/{id}/fields/{field}/review`.
-## B-10: a Notes sheet in the Excel workpaper (6 Dec 2026)
 
-No route is new, no migration. **No number changes**: every cell of every existing sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
-
-- `GET /engagements/{id}/export` gains a sheet **Notes** (after Findings, before Left out). Columns: Where (the place in plain words, linked to a row of another sheet where one exists), Thread, Entry ("Note", then "Reply 1", "Reply 2" in the order written), Author, Written, Edited, Text. Notes on the same place form a thread; threads are ordered by their first note. Deleted notes are not listed. Moved examination notes keep their "[Moved from the examination note]" first line. The text is written as text (a note starting with `=` is never a formula) and cut at Excel's cell limit like every other text.
-- Where, in words: "Calculation line: <category>, <line>", "Data point review: <category>, <line>, facility <id>", "Document: <file>", "Request: <id>", "Methodology review, question: <field id>", and for other places the kind and key. Links: a calculation line, its data points and boxes go to the line's first Sources row; a document to its Evidence row; a request to its Requests row. No link when the row does not exist.
-- If the notes cannot be read, the file is still sent and the sheet says "The notes could not be read for this export, so none are listed here. Totals on the other sheets are unaffected."
-- Place names for page, methodology and verification-block notes are plain words (a methodology question shows its label), never the raw key.
-- **One-off:** every engagement gets one new saved copy on its first export after this deploys (the Notes sheet, even empty, is new content). Later unchanged exports reuse it.
-- The workpaper's content fingerprint now covers the Notes sheet, so adding, editing or deleting a note makes the next export a new saved copy (an unchanged workbook still reuses its copy).
 ## R-1: the server sets who and when on findings, examinations and document notes (6 Dec 2026)
 
 No route is new, no migration, no number changes. `PUT …/workpaper-items/{kind}/{item_key}` for `kind` = `finding`, `examination` or `document` now **ignores and overwrites** the actor and time fields of the payload with the session user and the server clock. A value the browser sent is dropped (for finding and examination the audit event `workpaper_item_saved` then carries `client_actor_ignored: true`, never the values). A person is the user's full name, else first and last name, else their login. Times are in the same `…T01:41:58.161Z` format as every other server time.
@@ -119,17 +232,15 @@ No route is new, no migration, no number changes. `PUT …/workpaper-items/{kind
 - **The "Examined by" picker:** the name the user picks is no longer stored; `examinedBy` is always the person who saved. If a different "performed by" is wanted it needs its own field (not in this change). For the frontend: stop sending these fields (including a note's `author` and `at`) and show what the response carries; the client clock is no longer used.
 - Items saved before this change keep their stored values until saved again. The export's Findings sheet already prints `registeredBy`/`registeredAt`, so it now prints the server's values.
 - The save also locks the engagement first, so two first saves of the same item cannot both win.
+
 ## E9: `depends_on` on factors and the factor-source choice also while the source is the default (7 Dec 2026)
 
 Fix to match the contract. Before, a line whose scope source was not confirmed in Methodology (a fresh engagement, an unmapped or ambiguous text: line flag `ef_source_unconfirmed` / `ef_source_ambiguous`) left `depends_on` off `ef.<gas>`, `ef2.<gas>` and the `ef_source` choice, so no purple text on a fresh engagement. Now they carry `["ef_source"]` always (the `ef_source` choice only while `chosen_by` is `default`; a reviewer's pick, a reviewer-entered factor and every other input are unchanged). No numbers move. Debo: the panel can draw them purple with no extra condition; read the line flags if you need to say Methodology has not named a source.
-## E6 (R30): a service period must be accepted before the record counts (6 Dec 2026)
 
-No route, field or status code is new. A stationary, electricity or steam/hot/chilled water record whose service period was read by the rules and not yet accepted (or edited) by a person is no longer counted: it is listed in `awaiting_review` with `fields` `["service_period_start", "service_period_end"]` (or the one side still open), its category and scope read `incomplete`, and the Evidence tree shows it as waiting on "Service period start" / "Service period end" (`FIELD_LABELS`). Accept all (document and bulk) already accepts the period values together with the other fields of a record (a flagged period still needs a person, or `include_flagged`); once accepted the record counts as before. Unchanged: a period with nothing read, a period only Sustentra's AI suggested, and a rejected period are `date_missing` (the record counts undated, red dot); mobile transaction dates and refrigerant service dates; facility placement (automatic, waits on Claire G-21). Debo: show the two new field labels like any other open field.
-
-Before to after (hand-worked, a record with its period read by the rules and not accepted): 100 MMBtu natural gas, Hub Table 1 53.06 kg CO2, 1 g CH4, 0.1 g N2O per MMBtu: CO2 5.306 t, CH4 0.0001 t, N2O 0.00001 t, then not counted until the period is accepted (then 5.306 t again). 2 MWh electricity on eGRID NYUP (240.99 lb CO2/MWh, 2,204.62 lb per tonne): CO2 2 x 240.99 / 2204.62 = 0.21862271 t (location and market based), then not counted until accepted. Same when only one side is unaccepted. Engagements whose periods were all accepted do not move.
 ## E1 (R79b): Step 1 records of real lines can be accepted, edited, rejected and previewed (7 Dec 2026)
 
 Bug fix, no new field. A Step 1 record's id is `activity.total/<document id>/<candidate id>` (217-232 characters on a real line) and the calculation-line decision routes capped ids at 200, so every per-record decision answered `422 "The input id is not valid."` and the preview `422 string_too_long`. The cap for ids (the path input id, a preview change's `id`, `option_id`, `document_id`) is now 1024. Reason (2000), note, unit (200) and text-value (200) limits are unchanged. No number changes. Debo: nothing to wire; the record buttons now work.
+
 ## E3 (R70): the company column compares values in convertible units (7 Dec 2026)
 
 A company value whose unit converts to the recomputed unit within one dimension (therm, Dth, MMBtu, kWh, MWh, GJ, Btu; scf, ccf, Mcf, MMcf, m3; gal, L, bbl; g, kg, t, kt, lb, short ton, metric ton; CO2e mass kg CO2e, t CO2e, tCO2e, mtCO2e) is now compared; a bare "ton"/"tons" is no unit and stays not comparable; fuel mass against CO2e mass stays not comparable: the company number is converted with the conversion table's factors (decimal arithmetic, no rounding) and `comparison` gives `difference`, `difference_pct` and `status` in the recomputed unit. Additive field `comparison.converted_from {value, unit}` (only when a conversion happened); in that case `comparison.company` is the converted number. Example: 33,599.33 therm against a recomputed 3,360.0 MMBtu: company 3,359.933 MMBtu, difference 0.067. Different dimensions, compound units and GGE/DGE stay `not_comparable`. A confirmed kg mass against a recomputed t is now compared (it was `not_comparable`). No recalculated number changes. Debo: show the difference in `recomputed_unit`; `converted_from` can be a tooltip ("33,599.33 therm").
@@ -180,6 +291,7 @@ Wording only. No route, field, status code, error code or number changes. The 40
 | resolve, not yet sent | "{name} hasn't been sent yet, so it can't be resolved. Send it first, or withdraw it." | "{name} hasn't been sent yet, so it can't be closed. Send it first, or withdraw it." |
 | resolve, withdrawn | "{name} is withdrawn and can't be resolved." | "{name} is withdrawn and can't be closed." |
 | reopen, Methodology row already has an open request | "{name} can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first." | "{name} can't be reopened: this Methodology row already has an open request. Close or withdraw that one first." |
+
 ## B-6: value counts leave out empty fields nobody can decide (6 Dec 2026)
 
 No route or field is new, no migration. **Counts only; no emission number changes** (the recalculation reads only accepted fields, and an accepted field always counts).
@@ -198,6 +310,7 @@ No route or field is new, no migration. **Counts only; no emission number change
 
 - **Hand-worked** (fictional bill, one record: quantity 100 found, optional meter id empty, required account number empty and flagged `field_not_found`): before `values 3, accepted 0, to_review 3, pct 0.0`; after `values 2, accepted 0, to_review 2, pct 0.0`. The reviewer enters the account number: before `3 / 1 / 2, 33.3`; after `2 / 1 / 1, 50.0`. Quantity accepted and two optional fields empty: before `1 of 3 = 33.3`; after `1 of 1 = 100.0`. A record of only empty fields: before `values 2, to_review 2`; after `0, 0`.
 - **Frontend after:** Findings should read the tree counts as the Dashboard does (`treeValueTotals`) so both screens show one number.
+
 ## B-7: Setup saves in the Activity log record only real changes and show repeats once (6 Dec 2026)
 
 No route is new, no migration, no number changes. Events already logged are untouched (the table is add-only).
@@ -206,6 +319,7 @@ No route is new, no migration, no number changes. Events already logged are unto
 - **`GET …/activity`**: runs of Setup saves by one person (each within 5 minutes of the one before, nothing else between) come back as one item with the new optional fields `count`, `first_at`, `event_ids` and the summary "{name} changed Setup ({n} saves): {keys}". A run is not split across pages. Suggested frontend text: show `summary` as is; `count` can drive a small "n saves" badge. The CSV export keeps one row per event.
 - The Setup sentence now names the other fields changed with settings ("changed Setup: assurance level, name").
 - **Frontend after (optional):** skip the PATCH when the payload equals the last saved answer.
+
 ## B-8: Ask Sustentra answers questions about an engagement from its live data (6 Dec 2026)
 
 One route is new, one placeholder is removed, no migration. **No number changes**: the assistant only reads, through the same code the screens use (evidence tree, schedule, recalculation, requests, Methodology), and states only numbers those lookups returned.
@@ -220,6 +334,7 @@ One route is new, one placeholder is removed, no migration. **No number changes*
 - **Only refs and numbers are verified**, not wording: show answers as plain text. `no_data` answers are limited to saying the data does not answer. Web addresses are removed from draft bodies. Figures are matched even with a unit attached (`98765tCO2e`).
 - **Removed:** `POST /api/v1/assistant/chat` (a placeholder returning a fixed sentence). Nothing called it.
 - **For Debo:** build the panel on `…/assistant/ask`; turn each `[ref]` into a chip from `citations`; show a draft as a prefilled new-request form. The demo route `app/api/assistant/route.ts` stays fixture-only.
+
 ## R-5: "Send requests" keeps the edited message and emails it (7 Dec 2026)
 
 `POST …/requests/send` is additive; no migration, no number changes. Details in [requests.md](requests.md#post-apiv1engagementsengagement_idrequestssend--live-on-staging).
@@ -347,6 +462,7 @@ No route is new, no migration, no schema change. **Additive: `estimated_quantity
 - **Which readers.** The flags also appear on the mobile, electricity and thermal readers (they share the table reader), on `activity_quantity` only. Not on refrigerant, which reads tables its own way and keeps its own `approximate` flag.
 - Two-column tables are unchanged: an estimated header is read and flagged, a budget/ordered/planned/forecast header is not read.
 - **Before -> after** (invented): `Site | Fuel | Estimated gallons` / `North | Diesel | 100`: 100 gal, no flag -> 100 gal, `estimated_quantity`. `Site | Fuel | Budgeted gallons`: 100 gal, no flag -> 100 gal, `planned_quantity`. No total moves.
+
 ## DB-7: Sustentra's AI help on files with many records resumes, reads long records whole and adds AI-only fields (5 Dec 2026)
 
 No route is new, no migration, no field or enum value is new. **Behaviour only: Sustentra's AI suggestions, each still accepted by a person.** Stacked on DB-6.1.
@@ -374,6 +490,7 @@ No route is new, no migration, no field changes. **Behaviour only: Sustentra's A
 - **No accepted value moves.** AI suggestions are never accepted by themselves. A suggestion that quoted a hidden sheet is no longer made; the visible sheets are read as before.
 - **Re-reads.** Routing, facility and values reads are keyed by a digest of the lines the AI is shown, so a workbook with a hidden sheet is read again once and every other file keeps its saved read. Saved methodology prefills are keyed by file hashes and a prompt version, so `PREFILL_PROMPT_VERSION` is now 3: every saved prefill is read again once.
 - **Before -> after.** Workbook with `Diesel | 100` visible and `Diesel | 9999` on a hidden sheet: the AI was shown both; now only 100. No total moves.
+
 ## Value review and re-read are refused on an archived engagement (F1, 5 Dec 2026)
 
 No route is new, no migration, no new field. **Additive refusal: three existing writes now answer `409 {"detail": "Engagement is archived."}`** (the sentence the upload and Evidence routes already use) when the document's engagement is archived: `PUT /evidence/{evidence_id}/fields/{field_name}/review` (every decision: accepted, edited, rejected, more evidence), `POST /documents/{document_id}/processing-runs` and `POST /documents/{document_id}/pipeline/process`. Another org's document is still 404; an active engagement, a document with no engagement, and every read are unchanged.
@@ -381,6 +498,7 @@ No route is new, no migration, no new field. **Additive refusal: three existing 
 - Not covered (waits on the sign-off access ruling): engagement member changes and client-portal uploads.
 - **Frontend.** Disable Accept, Edit, Reject and Read again when the engagement `status` is `archived`; handle the 409 with the existing archived message.
 - **Before -> after.** The three writes above on an archived engagement: 200/202 -> 409. No total moves; it stops values changing on a closed engagement.
+
 ## C5: hidden rows in .xls files are reported, like .xlsx (5 Dec 2026)
 
 No route is new, no migration. **Additive: the optional parser-output key `hidden_rows` (4 Dec 2026, `.xlsx` only) is now also set for `.xls` (Excel 97-2003) workbooks** (`contracts/parser_output.schema.json` description updated; CSV never sets it, a CSV has no hidden rows). No value or unit of the repository corpus moves: it holds no `.xls`, and `.xlsx`, CSV, Word, PDF and email reads are untouched.
@@ -388,6 +506,7 @@ No route is new, no migration. **Additive: the optional parser-output key `hidde
 - **What changes.** An `.xls` that hides a row (a hidden row, or one an autofilter hides) lists it as `hidden_rows: {"<sheet>": [[first, last], ...]}` (1-based row numbers, sorted runs), and the stationary extractor takes no unit from a hidden `Unit | gal` row (above or below the table) and no "All quantities in gallons" note from one, exactly as for an `.xlsx`; a shown note beside a hidden one is used. Hidden data rows are still read (their cells stay in `text_blocks`, `tables` and `source_references`), so no total moves. Before -> after (invented workbook): diesel 100 with a hidden `Unit | gal` row above the table: 100 gal -> 100, no unit (`unit_missing`); with the row shown: unchanged.
 - **Limits.** `hidden_rows` lists only rows the read actually took (sheets not reached because the loaded-row limit stopped the read are left out). A sheet whose default row height says "rows are hidden by default" (DEFAULTROWHEIGHT) hides every row that has no ROW record of its own; a ROW record that does not hide its row shows it. A workbook with no ROW records or in BIFF2-4 format reports none (every row reads as visible, as before); a walk that fails is logged (`hidden rows not read`) and the read goes on without the key.
 - **How, and why it costs nothing.** Read from the BIFF ROW records in the header-only walk the parser already makes, not through xlrd's `formatting_info=True`. Measured with xlrd on built workbooks (peak traced memory, `formatting_info` off -> on): 3 sheets of 20,000 sparse rows (the test suite's largest) 150 -> 176 MB; 4 x 50,000 sparse rows (the 200,000-row loaded-row limit) 322 -> 417 MB; one dense sheet of 38,000 rows 17 -> 24 MB; 30,000 rows of 40 blank cells 17 -> 27 MB (3.2 s -> 12.9 s). Under the 2x stop rule, but slower on blank-heavy sheets, so the ROW-record walk was used instead: no extra memory (peak within 0.02 MB of the walk), 0.3 to 2.4 s on the same files.
+
 ## Sheet viewer: a sheet with no declared dimension (F3, 5 Dec 2026)
 
 No route is new, no migration, no new field. `GET /documents/{id}/content?sheet=&cell=` on an `.xlsx` whose sheet declares no `<dimension>` (some writers leave it out; a lone `A1` counts as none) said `truncated: false` with data below the window, and answered `422 cell_not_found` for a blank cell with empty rows around it.
@@ -398,6 +517,7 @@ No route is new, no migration, no new field. `GET /documents/{id}/content?sheet=
 - **`.xls` too.** The same rule applies to `.xls` files, which always have their used range from the data: on an `.xls` longer than the window plus 50,000 rows, a blank cell in a column with data in the rows read is now 200 `value: null` (was `cell_not_found`), and a column with no data in them is still `cell_not_found`.
 - **Frontend.** Nothing to change: show an empty cell for `focus.value: null`.
 - **Before -> after.** Data in `A1:B5` and `A500`, no dimension: focus `A1` `truncated: false` -> `true`; focus `B300` (blank) `422` -> `200`, `value: null`. No total moves.
+
 ## An accepted bill heat content opens Subpart C matching (F2 / C6, 5 Dec 2026)
 
 No route is new, no migration, no new field. **Additive: lines that were open items can now calculate once a reviewer picks "bills". No line that calculates today changes by a digit.** Checked on 1,512 invented scenarios (8 fuel and unit combinations, 7 bill heat content cases, 3 scope sources, 8 reviewer decision sets, the company's method on the bills), the full response with traces, before and after: 1,452 responses identical; 60 lines started to calculate (all open items before); 245 more are still open items and only gain the `hhv_source` choice on their trace (below); 0 lines that calculated before moved.
@@ -414,6 +534,7 @@ No route is new, no migration, no new field. **Additive: lines that were open it
   - Distillate fuel oil No. 2, 4,000 gal at 0.138 MMBtu/gal: open item -> 552 MMBtu, CO2 40.82592 t, CH4 0.001656 t, N2O 0.0003312 t, CO2e 40.960056 t.
   - Petroleum coke, 4,000 short tons at 28 MMBtu/short ton: open item -> 112,000 MMBtu, CO2 11,469.92 t, CO2e 11,497.136 t. Bituminous coal, 4,000 short tons at 24.93: CO2e 9,374.87664 t.
   - One bill with no accepted heat content, a heat content outside the band, an unaccepted one, or no pick of the bills: unchanged (open item).
+
 ## DB-10: one PDF that holds several document types is split into documents (5 Dec 2026)
 
 No new route. One migration (0056), one new halt code, two new optional document fields, one new setting that is **off by default** (`S1_SPLIT_MIXED_PDFS`). **Additive. With the switch off a read is identical and nothing changes.** Stacked on DB-5 (migration 0055).
@@ -462,6 +583,7 @@ No route is new, no migration, no parser-output key changes. **Additive: a two-c
 - **Last resort only, so nothing already read moves.** The two-column table read runs on a CSV only when no other read (a labeled quantity, quarters and months listed one per row) found anything, and never for a table whose first column is a period label (`Month,Therms`, `Quarter,Gallons`): those keep the period-row read and its rule that a usage history is not the bill's usage. Fleet (mobile) and refrigerant extractors do not take it. Not parity with `.xlsx` there: a `Quarter,Gallons` workbook still reads through the table reader.
 - **Before -> after** (invented): `Fuel,Quantity (gal)` / `Diesel,100` / `Propane,50`: nothing read -> 100 gal and 50 gal, no flag. `Product,Gallons`, same rows: nothing -> 100 gal, 50 gal. `All quantities in gallons` above `Fuel,Quantity` / `Diesel,100`: nothing -> 100 gal, `unit_from_sheet_note`. Text, Word and PDF lines are unchanged (no column positions).
 - Not changed: a CSV cell that itself contains the text ` | ` (the parser joins a row's cells with it) still splits into two cells; every CSV read has done so.
+
 ## A long document between AI read passes says `reading`, not `queued` (4 Dec 2026)
 
 No route is new, no migration, no new field and no new enum value. Between reader passes a long document's processing run is queued again (RD-1, `ai_read`), so `read_outcome` (4 Dec 2026, below) said `queued` for a document partway through being read.
@@ -507,6 +629,7 @@ Three new routes and one new trace field, all additive; no migration; **no numbe
 - `identity`'s value is the facility cell's own text (the composed "facility / fuel" label is in the suggestion's `reason`).
 - `409 category_locked` on Locate when stationary combustion is locked, and on a decision on a locked line or on `category.stationary.*`.
 - The company rows live in `workpaper_items` kind `calc_line` (`target: "company"`). A locate run's suggestions leave a verification sign-off as it was; a company value decided (accepted, edited, rejected, reverted) makes it read as changed, as for any line decision. The rows are kept out of the Evidence cache stamp.
+
 ## Q-003 now reads undated vehicle-fuel and refrigerant rows, as whole documents (4 Dec 2026)
 
 No route is new or renamed, no migration, and **no number changes** (a finding is a signal; nothing is dropped or set aside, every row keeps its counted state). Additive: no new field and no new trigger id.
@@ -516,6 +639,7 @@ No route is new or renamed, no migration, and **no number changes** (a finding i
 - **Vehicle fuel rows** with no date now read the row's `vehicle_or_equipment_id`, else its `transaction_id`, as the id that tells rows apart (before, only a meter column did). Dated records are untouched: a dated duplicate keeps the same finding `id` and `signature`, so stored resolutions stay valid. T-118 and T-205 never pair. Refrigerant rows use their `equipment_id`.
 - **Known limits (not flagged):** a log of one or two repeated values (8 gal on every row, or only 19 and 20 gal), which carries no sign that it is a copy; a single undated receipt or register row (one equal row cannot be told from two fill-ups of one size); a row repeated inside one document; a copy of fewer than 30 rows whose rows were sorted differently; refrigerant rows with no equipment id, and rows whose quantity is empty or zero (an equal capacity does not make a row); any dated row (the dated check, unchanged, decides those, so two different months are never paired). The stationary bill path is unchanged, except that its wording was corrected: with three or more copies of a bill, each later copy is shown against the first (one finding per copy).
 - Contract: [verification.md](verification.md).
+
 ## A bill placed by its number although its address differs now says so (4 Dec 2026)
 
 No route is new or renamed, no migration, no calculation change: **every total is identical.** Additive on the Evidence tree (`GET /v1/engagements/{id}/evidence-tree`), for Debo.
@@ -532,6 +656,7 @@ No route is new, no migration. Additive, with one placement change.
 - **`not_evidence` (boolean, always present)** next to `halted` / `halt_code` / `halt_reason` on the documents list, the processing runs, the Evidence tree rows and `GET /documents/{id}`. `true` only when the pipeline recognised the document as not evidence: a note from a person, an index or cover sheet, or (new) a water or sewer bill (a contract is not: it may be a PPA or tariff and waits in Unassigned documents for a type). `halt_code` stays `unsupported_document` and `halt_reason` keeps its sentence, so the screen needs no change; `processing_status` is untouched. `contracts/processing_run.schema.json` gains the property.
 - **Placement.** A not-evidence document (no type, no values) now sits in the Evidence tree's *Unassigned supporting evidence* (`blocks.supporting.unassigned`, `placement_from: "supporting:unassigned"`, `flags: ["not_evidence"]`) instead of *Unassigned documents*, which is where documents that wait for a type stay. Before: the evidence-pack index sat in `blocks.unassigned`. A reviewer's own move still wins.
 - **Fixed: a water bill was "Stationary fuel consumption record".** `SC-09` (a fictional municipal water bill) shares a gas bill's labels (account, meter, usage, billing period), so the classifier typed it fuel at 1.0 and the extractor then halted it. A document that names water, sewer or wastewater service and no combusted fuel, electricity, steam, hot or chilled water is now a water bill: no type, no values, `not_evidence: true`, so `detected_type` is `null`. Over the 160 fixture documents of `parser_reliability_test_set`, `s1-test-suite`, `frontend/public` and the demo upload folder, only `SC-09_water_bill_unsupported.pdf` changes (type CT-S1-FUELQTY to none, still halted with 0 values). No number moves.
+
 ## Bills and logs of several meters: the next meter number is read after a Total (4 Dec 2026)
 
 No route is new, no migration. **One new validation flag, `meter_id_length_differs`; no existing fixture's total moves.**
@@ -564,6 +689,7 @@ No route is new or renamed, no migration, no number changes. **Additive on `POST
 - A send used to succeed with no sign that nobody could ever see or be told about a request. The response (still `200`, the request still becomes `requested`, activity and audit unchanged) gains `unreached_ask_ids` (the sent requests with no tagged client contact with portal access and no assignee who can still see the engagement; `[]` when none) and `warning` (`null`, or "N request(s) have nobody to notify: no client contact with portal access and no assignee").
 - **Show the warning** after a send. A refusal (409) can come later, once the UI can tag contacts and assignees (`PATCH .../requests/{ask_id}/people`); it is not in this change.
 - Contract: [requests.md](requests.md#post-apiv1engagementsengagement_idrequestssend--live-on-staging).
+
 ## Q-005: one finding per document and counted state; trigger id `outside_period` (4 Dec 2026)
 
 No route is new or renamed, no migration, and **no number changes** (the findings are signals; no total reads them). **For Debo: the trigger id changes.**
@@ -575,6 +701,7 @@ No route is new or renamed, no migration, and **no number changes** (the finding
 - **Before to after** (example, fictional): a propane record with four quarterly bills of 2023 and one document of two meters outside the year: 4 + 2 = 6 findings before, 2 after. Totals: no change.
 - **Workpaper export, Warnings sheet:** one row per finding, so fewer rows; the Check column reads the same ("Bill is outside the reporting period (...)"), and a finding saved under the old id reads the same too.
 - Contract: [verification.md](verification.md).
+
 ## A category's General folder has a line schedule (4 Dec 2026)
 
 No route is new, no migration, no number changes. `GET /v1/engagements/{id}/calculation-lines/{line_key}/schedule` answered `404` for `stationary:general`, `mobile:general`, `purchased_energy:general` and the other categories' General keys (the keys the Evidence tree gives each category's `general` folder), so a reviewer could not open the documents filed there.
@@ -583,6 +710,7 @@ No route is new, no migration, no number changes. `GET /v1/engagements/{id}/calc
 - **For Debo: General coverage and decisions are informational.** `feedsCalculation: false` means nothing in a General folder is in any total, whatever its `coverage`, `rows[].accepted` or decisions say. Do not show General values, coverage or accepted rows as counted; a document counts only once it is moved onto a calculation line.
 - A key that is neither a line of the engagement nor a General key of a real category is still `404 This calculation line does not exist in this engagement.`
 - Contract: [verification.md](verification.md).
+
 ## fix/workpaper-summary-counts: the workpaper Summary counts say what they count (4 Dec 2026)
 
 No route is new or renamed, no migration, no calculation change: **every total is identical**. Workpaper (`GET /v1/engagements/{id}/export`) output only.
@@ -590,6 +718,7 @@ No route is new or renamed, no migration, no calculation change: **every total i
 - **Fixed: "Documents read: 4" on an engagement with 23 documents.** That row was `documents_considered`, the documents whose records feed the totals (on a calculation line), not the documents read. It is now labelled "Documents counted in the totals (on a calculation line)", and "Documents fully reviewed" is "Documents counted in the totals and fully reviewed (nothing open)". The row "Documents read" no longer exists.
 - **New Summary rows**, each a separate question (they overlap, so they are not parts of one whole): Documents uploaded; Documents with values extracted (latest read); Documents halted: read stopped with nothing to review (see Evidence); Documents set aside by the reviewer (withdrawn, duplicate or replaced); Values extracted (latest read, not counting suggestions); Values suggested by Sustentra's AI (not reviewed); Values accepted or corrected by a reviewer; Values rejected by a reviewer; Values marked as needing more evidence; Values not reviewed yet.
 - `evidence_register()` documents gain `halted` (same rule as `halted` on the documents list). The API responses are unchanged.
+
 ## A name that matches a facility no longer places a document whose address is elsewhere (4 Dec 2026)
 
 No route is new or renamed, no migration; response fields are additive. **A total moves only where it was wrong.**
@@ -599,6 +728,7 @@ No route is new or renamed, no migration; response fields are additive. **A tota
 - **Near names are offered, never placed.** An unplaced record whose name is the first words of a Setup name, or the other way round ("Facility A" and "Facility A - Albany"), gets the facility in `facility_candidates` (no note, nothing placed).
 - **Cases.** Six cases are in the backend-only `backend/tests/fixtures/facility_placement_cases_backend.json` (the shared file `facility_placement_cases.json` is unchanged). The frontend twin (`placeRecord` / `facilityMatch`) must follow the rule above; the cases then move into the shared file.
 - **Before to after** (staging e2e, fictional): the work order for "Richmond Refinery" with a Virginia service address was on the California refinery's R-410A line by name with no note; it is now unplaced with the note and both candidates, so its refrigerant value leaves that facility's fugitive line until a reviewer chooses (no other facility's total moves). The refrigerant log's "Facility A" and "Facility B" rows were one entry labelled "Facility A"; they are now one unplaced entry labelled "Facility A, Facility B" with the note and "Facility A - Albany" offered as a candidate. Rows whose facility name matches with a consistent address are unchanged.
+
 ## fix/export-labels-and-edited-values: human type names and numeric edits in the workpaper (4 Dec 2026)
 
 No route is new or renamed, no migration, no calculation change: **every total is identical**. Workpaper (`GET /v1/engagements/{id}/export`) output only.
@@ -617,6 +747,7 @@ No route is new, no migration, and **no number changes**: with no decision every
 - **Decide it** through the existing `POST .../calculation-lines/{line_key}/choices/unit_conversion` (add-only, audited as before, `revert` as ever) and try it with BE-11n's preview. `409 {detail, code: "no_factor_in_source"}` when the result unit has no emission factor in the line's source (never computed); `422` for a conversion that is not valid for the line's unit; `409 category_locked` for a locked category. A decision goes stale (`stale`) if the line's unit later changes.
 - **Same id, two kinds (for the frontend).** Step 2 now has a choice `unit_conversion` (`choices[]`, decided through `.../choices/unit_conversion`) and the existing input `unit_conversion` (`inputs{}`, the constant factor shown as the operand; still not decidable). They are different targets that share an id: key them by kind. `choices[].chosen` is `null` (and no option is available) for a line the source cannot calculate in its unit.
 - **Step 2 block** (`id: "conversion"`) gains `display_name: "Activity data (unit converted)"` and `choice_id: "unit_conversion"`; its result carries the resulting unit. Step 2 and an Eq. 2 heat content never act on the same quantity: energy has no Eq. 2, and where a source has no per-unit factor the heat content is Step 2's conversion, so no unit conversion is offered there.
+
 ## Bills with several meters, each followed by its own Total row (2 Dec 2026)
 
 No route is new or renamed, no migration. **Totals rise for such documents; that is the fix.**
@@ -680,6 +811,7 @@ No route is new or renamed, and no migration. Additive on the Evidence tree docu
 - **`facility_candidates`** on an unplaced row whose account or meter number is listed on two or more facilities, or on different facilities: `[{facility_id, facility_name}]`, with `facility_note` as before ("Account 7700-1234 is listed on two facilities. Choose the facility."). `[]` otherwise. A number that matches no facility leaves the row as it was.
 - **Normalisation (unchanged).** Spaces, dashes and dots separate groups; case, width and invisible characters are ignored; a whole number only; at least 4 digits. Leading zeros are not dropped ("0044" is not "44"), so the Setup duplicate warning and the frontend twin (`facilityNumbers.ts`, checked against `backend/tests/fixtures/facility_placement_cases.json`) stay in step.
 - **Per record.** On a bill of several records each record is matched on its own numbers (the row shows the first record's basis).
+
 ## Data quality: two meters on one bill, and wording for records the totals do not count
 
 No route is new or renamed, and no migration. Totals never change (the checks are signals only); what changes is which findings appear and what they say.
@@ -694,6 +826,7 @@ No route is new or renamed, and no migration. Totals never change (the checks ar
   - `needs_evidence`: (needs more evidence) "It needs more evidence, so it is not counted."
   The Q-004 overlap messages say "would be counted twice once both are counted" unless both records are `in_full`. Totals are not touched: "counted" is read from the records the categories actually used.
 - **Workpaper export, Warnings sheet:** the message is the API's. The Check column for `outside_period_counted` / `cross_year_counted_in_full` reads "(counted)" or "(counted in full)" for `in_full` and "(not accepted, not counted)", "(accepted, not counted)" or "(rejected, not counted)" otherwise.
+
 ## A workbook's every visible sheet is read; a sheet that may repeat another is flagged, never dropped
 
 No route is new or renamed, and no migration. **Totals change for multi-sheet workbooks on re-read, but only once a person accepts**: a workbook used to be read from its first usage table only (stacked on #452, which changes no totals). Real fixture `XLSX-MULTI-002.xlsx` (a gas sheet of ten months and a biomass sheet of two): 10 records before, **12** after, the two added being 460 and 490 short tons of solid biomass residue. A single-usage-sheet workbook is read exactly as before.
@@ -712,11 +845,13 @@ No route is new or renamed, no migration, and **no totals change**: the same rec
 - **`carried_from`.** On a record of a file with several records whose facility, service address, supplier, account number, meter number or fuel (named once for the whole log) was read once in the header and not on the record's own row: `{scope: "document" | "sheet", label, page_number, sheet_name, cell_or_range}`. Labels: "From the document header", "From the sheet header", or "From the header of sheet <name>" when it was read on another sheet than the record's. The item's `source_reference` is the header's own page, cell and box. A carried value is a suggestion like any other: a person accepts, edits or rejects it, and bulk accept treats it like any value (it is not a warning flag). A single-record file has none.
 - **A record's own value is never overwritten.** A row that prints its own site, address, account or meter keeps it (an account printed on the row used to lose to the header's). An "Account" column value counts only when it looks like an account number (at least four digits, mostly digits): a ledger code such as "6100 Fuel Expense" does not replace the header's account. When a record's value says something else than the header, the item gets the flag `differs_from_header` (not informational: bulk accept skips it) and `header_alternative: {value, unit, source_reference}`. Account and meter numbers are compared as whole numbers (spaces, dashes and case ignored), never by a part; names and addresses are the same when one contains the other.
 - **`empty_reason`.** An empty facility, address, account or meter item says `"not_printed"` (no label or column for it anywhere in the file) or `"not_read"` (a label is printed and no value was read, or a title above the table might name the place). `field_not_found` stays as it was.
+
 ## A document whose read halted says so everywhere (halted, halt_code, halt_reason)
 
 No route is new or renamed, and no migration. Additive: `GET .../documents`, `GET /documents/{id}`, `GET .../processing-runs`, `GET /processing-runs/{id}` (and the inline `POST .../processing-runs` answer) and every row of `GET .../evidence-tree` (including superseded rows) gain `halted` (boolean), `halt_code` (string or `null`) and `halt_reason` (the plain sentence, or `null`). They are set when the document's latest read stopped with nothing to review: a scan needing OCR (`ocr_required`), an unrecognised type (`unsupported_document`), a type with no field list yet (`no_extraction_targets`, "No values could be read from this document type yet."), a password (`password_protected`), an unreadable file (`unreadable_document`), a scan past its page limit (`scan_limit_reached`, `scan_limit_unchecked`) or a document too long (`document_too_long`). They are the words `GET .../document-batches/{id}` items already used. Contract: [supporting-documents.md](supporting-documents.md).
 
 - **No status value changes.** A photo that needs OCR is still a `failed` run / document (`error_code: "ocr_required"`) and a scanned PDF still `completed`; only the three fields are added. Frontend: treat `halted: true` as blocked / needs attention (the Dashboard counts by `processing_status`, so count by `halted` too). The status unification comes later, with the frontend change. Evidence tree rows also gain `values_from_earlier_read` (bool): `true` when the latest read halted but the row still shows values from an earlier read; `halt_reason` then says so.
+
 ## Vehicle fuel cards: biofuel blend, transaction id, fuelling location
 
 No route is new or renamed, no response shape changes, and no migration. Stacked on the field-list PRs (merge after #453). `CT-S1-MOBFUEL` values for `biofuel_blend_pct`, `transaction_id` and `fueling_location` are now read from more card layouts (Trans ID, Txn, Reference No, Auth Code and Sale No columns or labels; Site City and Merchant City columns; a Blend column or a document-wide blend; "20% biodiesel", BD20, B-20, E-10, "10% ethanol"; the address line of a single pump receipt).
@@ -755,6 +890,7 @@ No route is new or renamed, no response shape changes, and no migration. Five do
 - **Multi-type matches.** When a multi-type match is narrowed to the types with their own layout reader, the run's `canonical_type_id` (and the AI's extra fields, and the placement) follow the type actually read, with a warning naming the classifier's first match.
 - **Requirement.** `required_status` of each row follows Claire's Requirement_Level and Condition (Core with no Condition is `core`, Core with a Condition `conditional`, Recommended `optional`); a field only Sustentra's AI reads is stored `optional`. Differences are stated in the row's `notes`.
 - **Rule reader, all types.** A numeric or date field whose label is on a line with no digit after it (a title such as "Supplier Emission Rate Disclosure") is no longer read as the title's text; the reader goes on to the next line. The extraction config row has a new optional boolean `pattern_required` (`contracts/extraction_config.schema.json`): the reader takes a value after the label only if it has the expected shape (a number, a date, an id), so a header row or a title is never read as a value. A multi-type match that includes one of the seven types that always had a list is planned as those types only, as before (the new lists do not add fields to a bill's plan).
+
 ## Activity wording: a resolved request reads "closed"
 
 No route or event type changes. The `request_resolved` event keeps its type; its label is now "Request closed" and its summary "<name> closed the request for …" (Claire uses Closed everywhere).
@@ -775,6 +911,7 @@ No route is new or renamed, and no migration. `PUT /api/v1/engagements/{engageme
 ## A Methodology row with a client follow-up is no longer replaced by a re-read
 
 No route is new or renamed, and no migration. A re-read of the documents (`POST .../methodology-review/prefill`) replaces earlier suggested rows the new read supersedes, except rows a reviewer touched. A row with a client follow-up request counts as touched, but the check looked for the request under the wrong store kind (`methodology`; requests are kind `ask`), so it never found one and such a row could be marked `removed`. It now reads the requests (kind `ask`, `source.origin: "methodology_row"`, `source.fieldKey` = the row's field id, in any state) and leaves those rows alone. Response shapes are unchanged. No numbers change.
+
 ## A flagged statement of account whose period was rejected is held like one with no period
 
 No route is new or renamed, and no migration. A statement of account flagged for double counting (`statement_total_differs`) that has no period counts nothing until a reviewer decides (the open item stays). That "no period" was read from the rule-read dates, so a statement whose period the reviewer rejected still counted in full, while the same statement with no dates counted nothing. It now reads `ReviewedRecord.date_missing` (no accepted period): a rejected period is held too. The AI-period case depends on #433 (merge after it). **Totals change** only for that case: such a statement's quantity (for example 299.95 MMBtu, 15.915 t CO2 for natural gas) is no longer in its line. Everything else is unchanged.
@@ -789,9 +926,11 @@ No route is new or renamed, and no migration. Additive in shape; one meaning is 
 - **Changed: data-quality check N-003** (`date_missing`) reads the same rule. Before: a rejected period raised no N-003 (the bill's rule-read date was used) and an undecided AI period raised one saying "the bill gives no service period". After: both raise N-003, worded "the bill has no accepted service period"; the workpaper label is "No accepted service period on the bill".  The duplicate and overlap checks still pair records by the dates the document shows.
 - **Rows of a period nobody accepted.** For a period that is rejected or an undecided AI suggestion, Step 1 and trace rows now show null dates (and sort last in the main Step 1 table); they were the rejected dates, and an undecided AI period was already null.
 - **Unchanged.** Records with no date, and records with an accepted (or rule-read, not rejected) period, were already consistent. No quantity, total or result changes; `date_missing` never changed what counts.
+
 ## DA-2: files on request create
 
 `POST /api/v1/engagements/{id}/requests` also takes `multipart/form-data`: `payload` (the JSON body as a string) plus 0-10 `files`, with an optional `Idempotency-Key` header; same limits, type checks and storage as reply files. JSON create is unchanged. The files are the request's opening message: `GET .../thread` `replies[]` gains `opening` (bool; `true` for it, first in the list, not counted in `replyCount`/`fileCount`, `409 opening_files_locked` on delete), served by the existing reply-file routes. A client sees it only once the request is sent. The create response with files gains `openingReply`. New codes: `payload_required`, `unknown_form_field`, `invalid_files`, `request_already_open`, `opening_files_locked`; the reply codes (`too_many_files`, `empty_file`, `invalid_file_name`, `file_too_large`, `unsupported_type`, `invalid_idempotency_key`, `idempotency_key_reused`) apply. Migration `0053_request_opening_files` (`request_replies.opening`; its downgrade refuses while any opening message exists and never deletes). See [requests.md](requests.md#post-apiv1engagementsengagement_idrequests--live-on-staging). Opening files: `409 opening_file_not_placeable` on placement-suggestions, save and replace; never in arrivals. Idempotency keys are per route (`409 idempotency_key_reused` across create and reply). Bodies above about 26 MB are `413 file_too_large`. Unblocks `EvidenceRequests.tsx:420`.
+
 ## DA-1: team-only note on a request
 
 No route is new. Additive: comment `target_type` `request` (`target_key` = the request's ask id), checked on create against this engagement's requests (`404 request_not_found`, any state; `422 invalid_target_key`). `GET …/comments/summary` includes request targets. Clients never see these notes and get `404` on every comment route (tested with a client user). Activity feed: "added a comment on a request". Migration `0052_comment_request` (the target-type CHECK; down_revision `0043_comment_calc_box`; its downgrade refuses while any `request` note exists and never deletes notes). Unblocks `EvidenceRequests.tsx:416`. See [comments-and-signoff.md](comments-and-signoff.md#comments).
@@ -799,30 +938,39 @@ No route is new. Additive: comment `target_type` `request` (`target_key` = the r
 ## BE-15a: no totals without a reporting period
 
 No route is new or renamed. Setup: `POST /engagements` still works with no reporting period (the engagement is a draft with no period, so the create-then-fill-Setup flow keeps working). `PATCH /engagements/{id}` answers `422 {"detail": {"code": "reporting_period_required", "message"}}` when it clears a period date that is set; an engagement that already has no period still saves other fields (an unchanged `null` passes). End before start is `422`. Every engagement response (`GET`, list, `POST`, `PATCH`) gains `setup_open_items`: `[{"code": "reporting_period_missing", "message"}]` while either date is missing, else `[]`, so Setup can show the period as required. Recalculation: `GET …/recalculation` gains `period_blocked` (string or null) beside `gwp_blocked`; with no period the response has top-level `status: "reporting_period_missing"`, null `categories`, `scope_totals`, roll-up and comparison figures, incomplete statuses, and a `needs_input` item `{kind: "reporting_period"}`. The schedule's `calculation_blocked` carries the same sentence, and `GET …/export` answers `409 reporting_period_required`. The flag `no_reporting_period` no longer occurs. Existing numbers for engagements with a period are unchanged. Debo: the create form should still require both dates, but the backend no longer forces it at create. See [engagement-setup.md](engagement-setup.md) and [verification.md](verification.md).
+
 ## DA-5: the documents list says which documents are withdrawn (2026-12-02)
 
 No route is new or renamed, and no migration. `GET /api/v1/engagements/{id}/documents`: each item gains `withdrawn` (boolean) and `set_aside` (`null`, `"withdrawn"`, `"duplicate"` or `"superseded"`), read from the reviewers' document decisions (a withdrawal is a `document` workpaper item with `disposition: "withdrawn"`). Frontend: leave items with a non-null `set_aside` out of Dashboard intake. Nothing existing changes. See [supporting-documents.md](supporting-documents.md#get-apiv1engagementsengagement_iddocuments--live-on-staging).
+
 ## DA-7: `replaced_document` on arrivals is documented (2026-12-02)
 
 No route is new or renamed, no field is added or changed, no migration. `GET .../evidence/arrivals` entries: `replaced_document` is `null` for a save and `{document_id, file_name}` for a replace (`file_name` null only when the old document is gone). Tests now pin the shape, a unicode name and the gone-document case. See [requests.md](requests.md).
+
 ## DA-8: a document superseded by hand is kept on record too (2026-12-02)
 
 No route is new or renamed, no field is added, no migration. Before, only the newer document's `supersedes` relationship (what replace-from-request writes) set the old document aside; an old document a reviewer marked with `{kind: "superseded_by", otherDocumentId}` on its own decision stayed counted and was not in `supersededDocuments`. Now both are read (one rule for the Evidence tree, the recalculation, the schedule, Methodology and the request actions). A self-reference, two documents naming each other and a longer loop are ignored (nothing is set aside), and a non-list `relationships` no longer fails a read. Totals change for an engagement that already has a hand-written `superseded_by`, and for one whose `supersedes` points at itself, loops, or names a replacement that is withdrawn or a duplicate: those old documents now count again. New: `PUT .../workpaper-items/document/{key}` answers `422 unknown_document` when a hand-written `supersedes` / `superseded_by` names a document that is not one of this engagement's (or not visible to the caller); a replacement that is itself withdrawn or marked duplicate replaces nothing. See [requests.md](requests.md).
+
 ## DA-4: sign-off, reply, request-file and member events are in the activity feed
 
 No route is new or renamed, and no migration. These events are already written by their routes (sign-off sign/cancel, request reply add/delete, request file download, engagement member add/remove) with the engagement as target or in their metadata, and have labels and sentences; the contract note that said they were "not in this feed yet" was out of date and is corrected in [activity-log.md](activity-log.md). Tests now drive the real routes and read the feed. `SHOW_ACTIVITY_SIGNOFF_TAB` can be turned on. A member role change has no route (the members API only adds and removes), so there is no event for it; if a route is added it needs its own event.
+
 ## DA-3: the activity feed names the actor's user id
 
 No route is new or renamed, and no migration. Additive: each item of `GET /api/v1/engagements/{id}/activity` has `actor.user_id` (string, the id of the user who did it; `null` for an automatic event shown as "Sustentra" or "Sustentra's AI"). It stays set when the user's name is gone ("Deleted user"). The existing `?user_id=` filter takes this value, so "Everyone" can list every actor of the log, not only the engagement's members. `GET .../members` is unchanged. The CSV has the same columns as before.
+
 ## DA-6: document decisions are their own activity event
 
 No route is new or renamed, and no migration. `PUT /api/v1/engagements/{id}/workpaper-items/document/{key}` now writes the audit event `document_decision_saved` (metadata `{kind: "document", item_key, document_id, decision}`, `decision` one of `withdraw`, `restore`, `duplicate`, `supersede` (the document replaces another: a `supersedes` relationship), `superseded` (another replaces it: a `superseded_by` relationship), `unmark` (a duplicate or replaces mark removed), `note`, `relationship`, `update`) instead of `workpaper_item_saved`; other kinds (finding, examination, ask) keep `workpaper_item_saved`. In `GET .../activity` the item has `event_type: "document_decision_saved"`, `label: "Document decision"`, target `{type: "document", id, name}` and a sentence such as "Claire Q. withdrew bill.pdf", so the Activity log can leave it out of Findings. Events already written stay `workpaper_item_saved` and still read as before. The frontend filter chips need the new type added to the document group (Debo).
+
 ## DA-11: `excludes_locked_names`
 
 No route is new or renamed, and no migration. Additive. On the recalculation response, every object that carries `excludes_locked` (rollup nodes, rollup final outputs, comparisons, node terms, `scope_totals.<scope>`) also carries `excludes_locked_names`: the display labels of those categories, same order and length (`Mobile combustion`, `Purchased energy`, `Contractual instruments`, ...). `excludes_locked` is unchanged. Absent when `excludes_locked` is. See [locked-categories.md](locked-categories.md).
+
 ## DA-9: 422 codes name the entry
 
 No route is new or renamed, and no migration. Additive. `PATCH /v1/engagements/{id}` and `POST /v1/engagements`: a `422` for a Setup contact or team row keeps `{"detail": "<code>"}` and adds `"entry": {"list": "clientContacts" | "engagementTeam", "index": <0-based position in the list sent>, "id": <the id sent for that row, or null>}`, so the message lands on the right row. Covers `contact_name_invalid`, `contact_name_required`, `contact_email_invalid`, `contact_id_invalid`, `contact_field_invalid`, `contact_email_duplicate`, `team_name_invalid`, `team_name_required`, `team_initials_invalid`, `team_initials_required`, `team_id_invalid`, `team_title_invalid`, `team_email_invalid`, `team_login_invalid`, `team_user_not_in_org`. Whole-list codes (`contacts_invalid`, `too_many_contacts`, `team_invalid`, `too_many_team_members`) and every other setting's code carry no `entry`. See [engagement-setup.md](engagement-setup.md).
+
 ## Reopen a resolved request
 
 New route `POST /v1/engagements/{id}/requests/{ask_id}/reopen` (no body). Migration 0050 adds the notification kind `request_reopened`. Allowed from `resolved` only: it goes back to `requested`, `resolution` is cleared, history gains `reopened`, and the listed status follows the usual rule (`awaiting_review` if the client wrote last, else `awaiting_client`). `withdrawn` stays closed. New audit and activity event `request_reopened`. See [requests.md](requests.md).
@@ -869,6 +1017,7 @@ No route is new or renamed, and no migration. Additive. With no structured choic
 - `Choice.company` of `ef_source` is left empty: the company's database belongs to the company column (BE-11c).
 - **GWP** stays engagement-wide (Methodology): not per line, not per source.
 - Trace `Choice` ids now end with `ef_source` on stationary lines; code that reads `choices[1:]` as equations should filter on the `equation:` prefix. `contracts/calculation_trace.schema.json`: `ChoiceOption.code`.
+
 ## BE-15c: possible duplicates and overlaps flagged on the records
 
 New route `POST /engagements/{id}/quality-findings/{finding_id}/resolve` `{resolution: not_duplicate | separate_meters | reopen, reason}`, tagged `[merging: PR #426]`. Migration `0049_quality_resolution_kind` (a `workpaper_items` kind; no table). Additive: `recalculation.quality_checks[]` findings gain `id` and `record_refs[]`, and duplicate and overlap findings also `record_pairs`, `signature`, `open`, `resolved` (and `stale_resolution`, `settled`); undated duplicate pairs are now found (`duplicate_counting_risk`, `detail.undated`); `needs_input` gains `possible_double_count` per unresolved pair, so its category is never shown as complete; schedule `rows[]` and `values[]` and calculation line records (`step1.rows[]`, trace activity rows) carry `quality[]` (`possible_duplicate_of` / `overlaps_with`, the other record and the reason); a flagged schedule value also carries `record_key`. No total changes: nothing is set aside, totals still follow acceptance. See [verification.md](verification.md#possible-duplicates-and-overlaps).
@@ -882,6 +1031,7 @@ General feeds no calculation, so no total, line or `calculation_lines` entry cha
 ## BE-15d: date missing red dot, accept-all holds undated records
 
 No route is new or renamed. Additive. `GET …/calculation-lines/{line_key}/schedule`: `rows[].date_missing` and `values[].date_missing` (bool): the record has no accepted or present service period (a rejected period counts as none; a period Sustentra's AI read and nobody has decided is awaiting, not missing). It is a red dot, not a warning: it is not in `waiting_on` or `rejected_fields`, and what counts is unchanged. `GET …/accept-all/preview` and `POST …/accept-all`: new `skipped[].reason` `date_missing` for the values of such a record (unless `include_flagged`), and a new `held` object (count by reason); `would_accept` excludes them. The user can still accept them one at a time. Nothing in the system accepts a value without a user action (regression test). See [supporting-documents.md](supporting-documents.md#get-apiv1engagementsengagement_iddocumentsdocument_idaccept-allpreview--live-on-staging). Calculation-line records get the same `date_missing` in BE-11k.
+
 ## BE-11k: Step 1 records are what the user accepted
 
 No route is new or renamed. This **changes numbers on purpose**, only for bills that cross or lie outside the reporting period (bills inside it give identical output). "The system flags, the user decides; only what the user accepts counts."
@@ -902,6 +1052,7 @@ No route is new. Additive: comment `target_type` `calc_box` (`target_key` = the 
 ## BE-11a: stationary combustion panel shape
 
 No route is new or renamed. Additive, stationary lines only (nothing existing changes, nothing is rounded). `GET …/recalculation` and `GET …/recalculation/lines/{line_key}/trace`: `results.share_adjusted` (`mass_t`, `co2e_t` per gas in the order CH4, N2O, CO2, and `biogenic_co2_t`); trace results blocks `results.gas.<gas>.mass`, `results.gas.<gas>.co2e` and `results.gas_total`; `TraceBlock.display_name` (the total is named "Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>"); `Column.display_unit` and `trace.result.display_unit` (`mt`, `mtCO₂e`); `TraceInput.depends_on` and `Choice.depends_on` (`method`, `ef_source`, `gwp_set`, `share`) for the Methodology purple. Category, scope and roll-up totals are unchanged (BE-11b). See [verification.md](verification.md#get-apiv1engagementsengagement_idrecalculationlinesline_keytrace). Tagged `[merging]`.
+
 ## BE-11f: emission factor sources
 
 No route is new. Additive: `GET /api/v1/reference/recalculation` gains `ef_sources`, the emission factor sources loaded by id (`epa_ghg_hub_2025` is the default, `epa_ghg_hub_2024`, `epa_40cfr98_subpart_c`) with edition, file digest and fuel count. Nothing selects a source yet; `dataset`, `stationary_fuels` and every calculation stay on Hub 2025. See [engagement-setup.md](engagement-setup.md#get-apiv1referencerecalculation--live-on-staging).

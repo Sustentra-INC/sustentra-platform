@@ -39,7 +39,7 @@ from openpyxl.utils import get_column_letter
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
 from backend.app.services import methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
-from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY
+from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
 from backend.app.services.reviewed_evidence import inherit_for_parts, set_aside_reason, superseded_ids
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
@@ -437,6 +437,11 @@ def _method_answer(field: Mapping[str, Any], value: Any) -> str:
     """A methodology answer in words. Raises when the value is not the shape its field takes (the row is skipped)."""
 
     kind = field["kind"]
+    value = methodology_review.upgrade_value(str(field["field_id"]), value)  # saved before the options or shape changed
+    if kind == "year":
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(kind)
+        return str(value)
     if kind in ("text", "enum"):
         if not isinstance(value, str):
             raise TypeError(kind)
@@ -705,6 +710,27 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
     ]
 
 
+FUEL_FROM_LINE_NOTE = (" Records whose fuel type was taken from the line a person placed them on are counted with that "
+                       "fuel and are listed on the Summary; nobody accepted their fuel type itself.")
+
+
+def _fuel_from_line_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
+    """B-11: one Summary row for each record whose fuel type came from its line (not from an accepted value), saying
+    who placed it and when, so the workpaper never reads as if that fuel type were reviewed."""
+
+    rows: list[list[Any]] = []
+    for note in recalculation.get("fuel_type_notes") or []:
+        if not isinstance(note, Mapping) or note.get("source") != "line":
+            continue
+        who = ", ".join(str(x) for x in (note.get("placed_by"), _day(note.get("placed_at")) if note.get("placed_at")
+                                         else None) if x) or "a reviewer"
+        rows.append(["Fuel type from the line (not accepted as a value)",
+                     f"{note.get('record')}: {note.get('line_fuel')}, from the line (placed by {who})"
+                     + ("; Sustentra's AI read another fuel (" + str(note.get("own_value")) + ")"
+                        if note.get("differs") else "")])
+    return rows
+
+
 _NO_FIGURE_WHY = {"negative_activity_total": "the accepted records add up to 0 or less",
                   "no_factor_in_source": "the emission factor source chosen for Scope 2 has no factor for it"}
 
@@ -969,7 +995,7 @@ def _notes_rows(comments: Sequence[Mapping[str, Any]], recalculation: Mapping[st
         if kind in ("methodology_field", "methodology_section"):
             try:
                 found = (methodology_review.catalog_field(key) or methodology_review.row_field(key)
-                         if kind == "methodology_field" else dict(methodology_review.GROUPS).get(key.split(":")[0]))
+                         if kind == "methodology_field" else methodology_review.BOX_LABELS.get(key) or dict(methodology_review.GROUPS).get(key.split(":")[0]))
             except Exception:  # a key that names nothing known is shown in plain letters
                 found = None
             label = found.get("label") if isinstance(found, Mapping) else found
@@ -1129,6 +1155,19 @@ def build_workbook_with_fingerprint(
         return value.get("co2e_t") if value.get("status") == "complete" else (
             f"{value.get('co2e_t'):.4f} (partial)" if value.get("co2e_t") is not None else "Not available")
 
+    zero_labels = {key: str(c.get("label") or key) for key, c in (rollup.get("categories") or {}).items()}
+    by_total = recalculation.get("totals_counted_as_zero") or (
+        counted_as_zero_by_total(rollup.get("nodes") or {}, rollup.get("categories")) if rollup else {})
+
+    def zero_note(name: str, label: str) -> list[list[Any]]:
+        """R-6 (M11): under a total that includes categories counted as 0, say which, in words. No figure changes."""
+
+        listed = (by_total.get(name) or {}).get("counted_as_zero") or []
+        if not listed:
+            return []
+        return [[f"  Note on {label}", "Includes categories counted as 0, not calculated: "
+                                       + _missing(listed, zero_labels)]]
+
     summary: list[list[Any]] = [
         ["Engagement", engagement.get("name")],
         ["Company", engagement.get("client_name")],
@@ -1142,12 +1181,18 @@ def build_workbook_with_fingerprint(
         ["GWP basis", recalculation.get("gwp_label") or recalculation.get("gwp_set")],
         *_ef_source_rows(recalculation),
         ["Scope 1 recalculated (t CO2e)", total("scope1")],
+        *zero_note("scope1", "Scope 1"),
         ["Scope 2 location-based recalculated (t CO2e)", total("scope2_location")],
+        *zero_note("scope2_location", "Scope 2 location-based"),
         ["Scope 2 market-based recalculated (t CO2e)", total("scope2_market")],
+        *zero_note("scope2_market", "Scope 2 market-based"),
         *([["Inventory total, location-based (t CO2e)", node("inventory_location_total")],
-           ["Inventory total, market-based (t CO2e)", node("inventory_market_total")]] if rollup else []),
+           *zero_note("inventory_location", "Inventory total, location-based"),
+           ["Inventory total, market-based (t CO2e)", node("inventory_market_total")],
+           *zero_note("inventory_market", "Inventory total, market-based")] if rollup else []),
         *_document_counts(recalculation, register, items),
         *_partly_read_rows(recalculation, register, items),
+        *_fuel_from_line_rows(recalculation),
         *([["WARNING", "Where each document sits could not be read: no value from the evidence is counted and "
                        "every total and difference is incomplete."]]
           if any(i.get("kind") == "record_placement" for i in recalculation.get("needs_input") or []) else []),
@@ -1221,7 +1266,9 @@ def build_workbook_with_fingerprint(
         links={"Document": to_evidence},
         note="From each calculation line to the documents behind it. Each record is counted exactly as accepted, "
              "so the share is always 100%; a bill across or outside the reporting period is flagged under Findings. Where a category has no calculation lines, or a document is not "
-             "on a line, only the amount counted is known.",
+             "on a line, only the amount counted is known."
+             + (FUEL_FROM_LINE_NOTE if any(isinstance(n, Mapping) and n.get("source") == "line"
+                                           for n in recalculation.get("fuel_type_notes") or []) else ""),
         formats={"Share counted in the period": _fraction},
     )
     if monthly is None and monthly_unavailable:  # the schedules could not be read: say so, never leave it out silently

@@ -33,6 +33,7 @@ from typing import Any, Callable, Sequence
 
 from backend.app.domain import fuel_units
 from backend.app.services.facility_identifiers import clean_account, same_number
+from backend.app.services import bill_alternate as alternate_bill
 from backend.app.services import bill_notes
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 
@@ -1134,6 +1135,7 @@ class StationaryCombustionExtractor:
             if outcome.candidates:
                 self._note_estimated_reads(rows, outcome)
                 self._note_two_units(rows, outcome)
+                self._note_alternate_quantity(rows, outcome, parser_output, evidence_id, document_id)
                 self._note_bill_ids(rows, outcome)
                 self._note_unplaced_period_rows(rows, outcome)
                 self._note_revised_bill(rows, outcome, parser_output, evidence_id, document_id)
@@ -1189,6 +1191,46 @@ class StationaryCombustionExtractor:
                 flags = candidate.setdefault("validation_flags", [])
                 if bill_notes.UNIT_AMBIGUOUS_FLAG not in flags:
                     flags.append(bill_notes.UNIT_AMBIGUOUS_FLAG)
+
+    def _note_alternate_quantity(self, rows: Sequence[Row], outcome: ExtractionOutcome, parser_output: dict,
+                                 evidence_id: str, document_id: str) -> None:
+        """E7 (R40): a gas bill that prints the same usage in a volume and in energy ("1,000 CCF", "Billed therms:
+        1,037") keeps the second quantity beside the first, as ``alternate_quantity``, and says which counts by
+        default in ``quantity_basis`` (the unit the bill bills in, else the one read). Never changes the first one's
+        value. Natural gas bills with one quantity only."""
+
+        if self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID:
+            return
+        quantities = [c for c in outcome.candidates if c.get("field_name") == "activity_quantity"]
+        if len(quantities) != 1 or quantities[0].get("normalized_value") is None or not quantities[0].get("unit"):
+            return
+        primary = quantities[0]
+        fuel = next((c.get("normalized_value") for c in outcome.candidates if c.get("field_name") == "fuel_type"), None)
+        found = alternate_bill.find_alternate(
+            rows, float(primary["normalized_value"]), str(primary["unit"]), str(fuel) if fuel else None)
+        number = parse_number(found.number) if found is not None else None
+        if found is None or number is None:
+            return
+        try:
+            normalized = fuel_units.normalize_quantity(number[0], found.unit)
+        except fuel_units.UnitError:
+            return
+        located = Located(found.number, found.cells, found.row, CONF_NEXT_CELL - 0.1,
+                          context=" ".join(c.text for c in found.cells))
+        record_key, record_index = primary.get("record_key"), primary.get("record_index")
+        flags = ["unit_converted"] if normalized.converted else []
+        outcome.candidates.append(self._candidate(
+            {"field_id": alternate_bill.ALTERNATE_FIELD, "field_label": alternate_bill.ALTERNATE_LABEL},
+            located, number[1], self._clean_number(normalized.value), normalized.unit, document_id, evidence_id,
+            record_key, record_index, parser_output, flags))
+        printed = str((primary.get("source_reference") or {}).get("text_snippet") or "")
+        billed = re.search(r"\bbilled\b", located.context or "", re.IGNORECASE) is not None \
+            and re.search(r"\bbilled\b", printed, re.IGNORECASE) is None
+        default = alternate_bill.ALTERNATE if billed else alternate_bill.PRIMARY
+        outcome.candidates.append(self._candidate(
+            {"field_id": alternate_bill.BASIS_FIELD, "field_label": alternate_bill.BASIS_LABEL},
+            located, default, default, None, document_id, evidence_id, record_key, record_index, parser_output,
+            [alternate_bill.TWO_QUANTITIES_FLAG]))
 
     def _bill_ids(self, rows: Sequence[Row]) -> list[str]:
         """The bill's own statement date (ISO) and invoice or statement number, as the data quality check

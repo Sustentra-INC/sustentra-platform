@@ -68,9 +68,9 @@ def status_of(record: Mapping[str, Any]) -> str:
 
 
 def transition(record: Mapping[str, Any], action: str, decision: dict[str, Any], actor: Actor, now: datetime,
-               to: Any = None) -> dict[str, Any]:
+               to: Any = None, event_extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
     out = copy.deepcopy(dict(record))
-    event: dict[str, Any] = {"at": stamp(now), "by": by(actor), "action": action}
+    event: dict[str, Any] = {"at": stamp(now), "by": by(actor), "action": action, **(event_extra or {})}
     if to is not None:
         event["to"] = to
     previous = record.get("decision")
@@ -132,7 +132,8 @@ def clean_reason(reason: Any, *, missing: str | None = None) -> str | None:
 
 
 def accept(record: Mapping[str, Any], label: str, validate: Validate, actor: Actor, now: datetime, *,
-           carry: Sequence[str] = (), instead: str = "Edit it to enter the value.") -> dict[str, Any]:
+           carry: Sequence[str] = (), instead: str = "Edit it to enter the value.",
+           event_extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Take the suggestion's value, or the value already set on the field."""
 
     status = status_of(record)
@@ -148,7 +149,7 @@ def accept(record: Mapping[str, Any], label: str, validate: Validate, actor: Act
     decision: dict[str, Any] = {"status": ACCEPTED, "value": value}
     if suggestion:
         decision.update({key: suggestion[key] for key in carry if suggestion.get(key) is not None})
-    return transition(record, "accept", decision, actor, now, to=value)
+    return transition(record, "accept", decision, actor, now, to=value, event_extra=event_extra)
 
 
 def edit(record: Mapping[str, Any], validate: Validate, value: Any, actor: Actor, now: datetime, *,

@@ -1,0 +1,13 @@
+{
+  "description": "IPCC Fourth Assessment Report (AR4) 100-year global warming potentials of the three combustion gases. The EPA Hub JSON and the AR6 library hold no AR4 values, so the recalculation reads them here. Like AR6, AR4 has no HFC, PFC, SF6 or NF3 values here: a reviewer enters those (refrigerant_gwps).",
+  "gwp_set": "AR4",
+  "horizon": "100-year",
+  "source": "IPCC AR4 WG1 Table 2.14 (100-year)",
+  "citation": "Forster, P., V. Ramaswamy, et al. (2007): Changes in Atmospheric Constituents and in Radiative Forcing. In: Climate Change 2007: The Physical Science Basis. Contribution of Working Group I to the Fourth Assessment Report of the Intergovernmental Panel on Climate Change. Cambridge University Press. Chapter 2, Table 2.14 (also Chapter 2, Section 2.10.2).",
+  "unit": "kg CO2e per kg",
+  "values": [
+    {"formula": "CO2", "name": "Carbon dioxide", "gwp": 1},
+    {"formula": "CH4", "name": "Methane", "gwp": 25},
+    {"formula": "N2O", "name": "Nitrous oxide", "gwp": 298}
+  ]
+}
