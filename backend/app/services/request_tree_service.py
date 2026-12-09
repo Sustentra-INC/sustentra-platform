@@ -318,6 +318,9 @@ def methodology_group_of(field_id: Any) -> str | None:
 
     if not isinstance(field_id, str):
         return None
+    box = methodology_review.box_of_request_key(field_id)
+    if box is not None:  # a request on a whole box goes to the node of the box's group
+        return methodology_review.BOX_GROUP.get(box, box)
     field = methodology_review.catalog_field(field_id) or methodology_review.row_field(field_id)
     return str(field["group"]) if field else None
 

@@ -206,6 +206,10 @@ BOX_FIELDS: dict[str, tuple[str, ...]] = {
     "base_year": ("base_year:year", "base_year:policy", "base_year:restatement"),  # rows 25 to 27
 }
 _BOX_OF = {field_id: box for box, ids in BOX_FIELDS.items() for field_id in ids}
+# The group (so the Requests tree node ``methodology:<group>``) a box files its client requests under. A box that is a
+# group is filed there; the two new Scope 2 boxes go to the old combined ``scope2`` group's node.
+BOX_GROUP = {"scope2_location": "scope2", "scope2_market": "scope2"}
+BOX_REQUEST_PREFIX = "box:"  # a client request on a whole box names it ``source.fieldKey = "box:<box id>"``
 # The scope boxes that follow Scopes covered (rows 11 to 13, column F), and the option each needs.
 SCOPE_BOX_OPTION = {"scope1": "Scope 1", "scope2_location": "Scope 2 location-based",
                     "scope2_market": "Scope 2 market-based"}
@@ -757,9 +761,19 @@ def _validator(field: Mapping[str, Any], max_year: int | None = None, restoring:
     return lambda value: validate_value(field, value, restoring=restoring, max_year=max_year)
 
 
+def _note_trim(before: Mapping[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """Mark a record whose oldest history events were dropped to make room (the 50-event cap or the 32 KB limit), so
+    the box history does not guess where its first kept event started. Additive, never shown in ``public``."""
+
+    if len(after.get("history") or []) < len(before.get("history") or []) + 1:
+        after["history_trimmed"] = True
+    return after
+
+
 def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime,
-           max_year: int | None = None) -> dict[str, Any]:
-    """Take the suggestion's value, or the value already set on the field."""
+           max_year: int | None = None, box: str | None = None) -> dict[str, Any]:
+    """Take the suggestion's value, or the value already set on the field. ``box``: the whole-box Accept that made it,
+    written on the history event."""
 
     original = record
     if field["field_id"] == SCOPES_ID and isinstance(record.get("suggestion"), Mapping):
@@ -770,7 +784,8 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
         if isinstance(value, list):
             kept = [e for e in value if not (isinstance(e, dict) and e.get("option") in LEGACY_SCOPE_OPTIONS)]
             record = {**record, "suggestion": {**suggestion, "value": kept} if kept else None}
-    accepted = review_field.accept(record, field["label"], _validator(field, max_year), actor, now)
+    accepted = _note_trim(record, review_field.accept(record, field["label"], _validator(field, max_year), actor, now,
+                                                      event_extra={"box": box} if box else None))
     if record is not original:  # only the decision was trimmed: the suggestion stays as the AI wrote it, with its evidence
         accepted["suggestion"] = copy.deepcopy(original["suggestion"])
     return accepted
@@ -778,12 +793,12 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
 
 def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor: Actor,
          now: datetime, max_year: int | None = None) -> dict[str, Any]:
-    return review_field.edit(record, _validator(field, max_year), value, actor, now)
+    return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now))
 
 
 def reject(record: Mapping[str, Any], field: Mapping[str, Any], reason: Any, actor: Actor,
            now: datetime) -> dict[str, Any]:
-    return review_field.reject(record, field["label"], reason, actor, now)
+    return _note_trim(record, review_field.reject(record, field["label"], reason, actor, now))
 
 
 def revert(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime,
@@ -793,8 +808,8 @@ def revert(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
     it never quietly falls back to the detected value or to empty. An earlier value that a new save no longer allows
     (a stored Scope 3, a list of instrument types, which reads as text) is restored all the same."""
 
-    return review_field.revert(record, field["label"], _validator(field, max_year, restoring=True),
-                               lambda: blank_value(field["field_id"]), actor, now)
+    return _note_trim(record, review_field.revert(record, field["label"], _validator(field, max_year, restoring=True),
+                                                  lambda: blank_value(field["field_id"]), actor, now))
 
 
 def remove(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime) -> dict[str, Any]:
@@ -1066,8 +1081,30 @@ def page_boxes(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]
 
     return [{"box": box, "label": label, "field_ids": list(BOX_FIELDS[box]),
              "row_groups": [name for name, spec in ROW_GROUPS.items() if spec[2] == box],
-             "shown": box_shown(box, records), "notes_key": box}
+             "shown": box_shown(box, records), "notes_key": box, "request_key": f"{BOX_REQUEST_PREFIX}{box}"}
             for box, label in BOXES]
+
+
+def box_of_request_key(key: Any) -> str | None:
+    """The box a request's ``fieldKey`` names (``box:gwp`` is ``gwp``), None when it is not a box key or names no box."""
+
+    if not isinstance(key, str) or not key.startswith(BOX_REQUEST_PREFIX):
+        return None
+    box = key[len(BOX_REQUEST_PREFIX):]
+    return box if box in BOX_LABELS else None
+
+
+def box_of_row(field_id: str) -> str | None:
+    """The box a reviewer-added or read row sits in (a factor source row is in ``factors``), None for a fixed field."""
+
+    group = group_of_row(field_id)
+    return ROW_GROUPS[group][2] if group else None
+
+
+def box_of_field(field_id: str) -> str | None:
+    """The box of any field id, fixed or row."""
+
+    return _BOX_OF.get(field_id) or box_of_row(field_id)
 
 
 def is_shown(field: Mapping[str, Any], record: Mapping[str, Any], meta: Mapping[str, Any],
