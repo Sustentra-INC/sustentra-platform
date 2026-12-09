@@ -1486,23 +1486,43 @@ def exact_copies(documents: Iterable[Mapping[str, Any]]) -> dict[str, str]:
 
 
 def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, str]) -> dict[str, dict[str, Any]]:
-    """``decisions`` with each exact copy of a file set aside as a duplicate of its original (B6). ``copies``: copy
-    document id -> original document id (``exact_copies``). Derived, never stored: a reviewer's own decision for the
-    copy stays as it is and adds to this (a saved decision is never changed by this). The relationship is marked
-    ``exact`` so a page can say "Exact copy of <file>" rather than "marked a duplicate". A copy is set aside whatever
-    becomes of the original (a withdrawn file's exact copy is just as unwanted)."""
+    """``decisions`` with every file but one of each group of byte-identical files set aside as a duplicate of the one
+    that counts (B6). ``copies``: copy document id -> the first document stored with those bytes (``exact_copies``),
+    in upload order. The document that counts is the first of the group (the original, then its copies in upload
+    order) that a reviewer has not set aside (withdrawn, marked a duplicate, superseded): so a copy is never put aside
+    for the sake of an original nobody counts, and if the original is withdrawn later, the first live copy counts
+    instead. Exactly one live document of the group counts; when the whole group is set aside, nothing is added.
+    Derived at read time, never stored: a reviewer's own decisions stay as they are. The relationship is marked
+    ``exact`` so a page can say "Exact copy of <file>". A file a reviewer restored (``not_duplicate`` on its own
+    decision) is left alone and counts."""
 
     if not copies:
         return decisions
-    out = dict(decisions)
+    groups: dict[str, list[str]] = {}
     for copy_id, original in copies.items():
-        own = dict(decisions.get(copy_id) or {})
-        rels = own.get("relationships")
-        if any(isinstance(r, dict) and r.get("kind") == NOT_DUPLICATE for r in (rels if isinstance(rels, list) else [])):
-            continue  # a reviewer restored it: it counts, whatever its bytes
-        own["relationships"] = [*(rels if isinstance(rels, list) else []),
-                                {"kind": "duplicate", "otherDocumentId": original, "exact": True}]
-        out[copy_id] = own
+        groups.setdefault(original, [original]).append(copy_id)
+    superseded = superseded_ids(decisions)
+
+    def live(document_id: str) -> bool:
+        return set_aside_reason(decisions, document_id, superseded) is None
+
+    def restored(document_id: str) -> bool:
+        rels = (decisions.get(document_id) or {}).get("relationships")
+        return any(isinstance(r, dict) and r.get("kind") == NOT_DUPLICATE for r in (rels if isinstance(rels, list) else []))
+
+    out = dict(decisions)
+    for members in groups.values():
+        counting = next((m for m in members if live(m)), None)
+        if counting is None:
+            continue  # every file of the group is already set aside by a reviewer
+        for member in members:
+            if member == counting or restored(member) or not live(member):
+                continue
+            own = dict(decisions.get(member) or {})
+            rels = own.get("relationships")
+            own["relationships"] = [*(rels if isinstance(rels, list) else []),
+                                    {"kind": "duplicate", "otherDocumentId": counting, "exact": True}]
+            out[member] = own
     return out
 
 

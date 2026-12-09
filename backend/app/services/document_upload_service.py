@@ -131,6 +131,9 @@ class DocumentUploadService:
                 return self._document_repository.save(record)
             except OriginalTaken:
                 continue  # another upload of the same bytes was stored first: look again, now it is the original
+        delete = getattr(self._storage_service, "delete_upload", None)
+        if delete is not None:  # nothing keeps this file: do not leave its bytes behind
+            delete(record["storage_uri"])
         raise RuntimeError("Could not decide whether this file repeats one already uploaded.")
 
     def mark_split(self, document_id: str, parts: int) -> dict | None:

@@ -235,7 +235,7 @@ def _store_document(engagement: dict[str, Any], user: CurrentUser, content: byte
             engagement_id=engagement_id, file_name=checked.file_name, content=content, mime_type=checked.content_type,
             document_role="source_evidence", uploaded_by=user.email, org_id=org_id,
             client_upload_id=client_upload_id, uploaded_by_client=True)
-        document_audit.record_exact_copy(user, org_id, document)
+        document_audit.record_exact_copy(org_id, document, service.exact_copies(engagement_id))
         return document, True  # queued for reading only after its placement and audit row are written
 
     if guard is None:

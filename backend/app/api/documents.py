@@ -338,7 +338,7 @@ def store_upload(*, engagement_id: str, file_name: str, content: bytes, mime_typ
             client_upload_id=client_upload_id,
         )
     document_audit.record(document_audit.DOCUMENT_UPLOADED, request, user, document, via="upload")
-    document_audit.record_exact_copy(user, org_id, document)
+    document_audit.record_exact_copy(org_id, document, _upload_service.exact_copies(engagement_id))
     return document
 
 

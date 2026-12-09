@@ -279,3 +279,42 @@ def test_a_reviewer_can_restore_an_exact_copy(stores: Any) -> None:
     # taking the mark off puts it aside again
     call("PUT", path, "a_member", json={"payload": {"documentId": copy["document_id"], "relationships": []}})
     assert [e["document_id"] for e in tree(eng)["set_aside"]] == [copy["document_id"]]
+
+
+def withdraw(eng: str, document_id: str) -> None:
+    saved = call("PUT", f"/api/v1/engagements/{eng}/workpaper-items/document/{document_id}", "a_member",
+                 json={"payload": {"documentId": document_id, "disposition": "withdrawn"}})
+    assert saved.status_code == 200, saved.text
+
+
+def counting(eng: str) -> list[str]:
+    return sorted(d["file_name"] for d in listed(eng).values() if d["set_aside"] is None)
+
+
+def test_a_file_uploaded_again_after_the_original_was_withdrawn_counts(stores: Any) -> None:
+    eng = engagement("a_member", "Withdrawn first")
+    first = upload("a_member", eng, "x.txt")
+    withdraw(eng, first["document_id"])
+    second = upload("a_member", eng, "y.txt")  # the same bytes
+    assert counting(eng) == ["y.txt"]
+    assert {e["document_id"] for e in tree(eng)["set_aside"]} == {first["document_id"]}
+    assert second["exact_duplicate_of"] == first["document_id"]  # stored as a copy; derived as the one that counts
+    items = call("GET", f"/api/v1/engagements/{eng}/activity?limit=200", "a_member").json()["items"]
+    assert not [i for i in items if "exact copy" in i["summary"]]  # nothing was set aside as a copy
+    # a third upload is the copy of the one that counts
+    third = upload("a_member", eng, "z.txt")
+    assert counting(eng) == ["y.txt"]
+    assert [e["duplicate_of"]["document_id"] for e in tree(eng)["set_aside"] if e["document_id"] == third["document_id"]] \
+        == [second["document_id"]]
+
+
+def test_withdrawing_the_original_after_the_copy_exists_leaves_one_that_counts(stores: Any) -> None:
+    eng = engagement("a_member", "Withdrawn after")
+    first = upload("a_member", eng, "x.txt")
+    upload("a_member", eng, "y.txt")
+    assert counting(eng) == ["x.txt"]
+    withdraw(eng, first["document_id"])
+    assert counting(eng) == ["y.txt"]
+    call("PUT", f"/api/v1/engagements/{eng}/workpaper-items/document/{first['document_id']}", "a_member",
+         json={"payload": {"documentId": first["document_id"], "disposition": "active"}})
+    assert counting(eng) == ["x.txt"]  # restored: the original counts again, the copy goes back aside

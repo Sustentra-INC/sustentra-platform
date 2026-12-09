@@ -54,13 +54,11 @@ def test_a_part_split_off_a_file_is_never_marked_a_copy(tmp_path: Path) -> None:
     assert part["exact_duplicate_of"] is None and part["content_sha256"] is None
 
 
-def test_a_copy_is_set_aside_as_a_duplicate_whatever_becomes_of_the_original() -> None:
+def test_a_copy_is_set_aside_as_a_duplicate_of_a_live_original() -> None:
     decisions = add_exact_copies({}, {"copy": "orig"})
     assert set_aside_reason(decisions, "copy", superseded_ids(decisions)) == "duplicate"
     assert set_aside_reason(decisions, "orig", superseded_ids(decisions)) is None
     assert decisions["copy"]["relationships"] == [{"kind": "duplicate", "otherDocumentId": "orig", "exact": True}]
-    withdrawn = add_exact_copies({"orig": {"disposition": "withdrawn"}}, {"copy": "orig"})
-    assert set_aside_reason(withdrawn, "copy", superseded_ids(withdrawn)) == "duplicate"
 
 
 def test_a_reviewers_own_decision_for_the_copy_is_kept_and_nothing_is_changed_in_place() -> None:
@@ -79,3 +77,47 @@ def test_a_not_duplicate_relationship_on_the_copy_restores_it() -> None:
                                  {"copy": "orig", "other": "orig"})
     assert set_aside_reason(decisions, "copy", superseded_ids(decisions)) is None  # restored
     assert set_aside_reason(decisions, "other", superseded_ids(decisions)) == "duplicate"  # another copy: still aside
+
+
+def reason(decisions: dict, document_id: str) -> str | None:
+    return set_aside_reason(decisions, document_id, superseded_ids(decisions))
+
+
+def test_a_withdrawn_original_does_not_take_its_copy_with_it() -> None:
+    # X uploaded, X withdrawn, then the same bytes uploaded as Y; or Y exists and X is withdrawn afterwards: one counts
+    decisions = add_exact_copies({"X": {"disposition": "withdrawn"}}, {"Y": "X"})
+    assert reason(decisions, "X") == "withdrawn" and reason(decisions, "Y") is None
+
+
+def test_exactly_one_live_document_of_a_group_counts() -> None:
+    copies = {"Y": "X", "Z": "X"}
+    live = lambda d: [i for i in ("X", "Y", "Z") if reason(d, i) is None]  # noqa: E731
+    assert live(add_exact_copies({}, copies)) == ["X"]
+    assert live(add_exact_copies({"X": {"disposition": "withdrawn"}}, copies)) == ["Y"]
+    both = add_exact_copies({"X": {"disposition": "withdrawn"}, "Y": {"disposition": "withdrawn"}}, copies)
+    assert live(both) == ["Z"]
+    everything = {i: {"disposition": "withdrawn"} for i in ("X", "Y", "Z")}
+    assert add_exact_copies(everything, copies) is not None and live(add_exact_copies(everything, copies)) == []
+    # the original comes back: it counts again and the copies go back aside
+    assert live(add_exact_copies({"X": {"disposition": "active"}}, copies)) == ["X"]
+    # a copy set aside as the duplicate of the counting one names that one
+    rels = add_exact_copies({"X": {"disposition": "withdrawn"}}, copies)["Z"]["relationships"]
+    assert rels == [{"kind": "duplicate", "otherDocumentId": "Y", "exact": True}]
+
+
+def test_a_failed_check_leaves_no_bytes_behind(tmp_path: Path) -> None:
+    from backend.app.repositories.document_repository import OriginalTaken
+
+    class Racing(InMemoryDocumentRepository):
+        def save(self, document):  # type: ignore[no-untyped-def]
+            raise OriginalTaken
+
+    storage = LocalStorageService(tmp_path)
+    svc = DocumentUploadService(storage_service=storage, document_repository=Racing())
+    try:
+        upload(svc, "ENG-1", "a.pdf")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("expected the upload to fail")
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []

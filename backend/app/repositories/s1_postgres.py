@@ -313,7 +313,7 @@ class S1Table:
         if self._name != "s1_documents":
             raise ValueError(f"{self._name} has no exact copies")
         statement = text("SELECT document_id, exact_duplicate_of FROM s1_documents "
-                         "WHERE engagement_id = :engagement_id AND exact_duplicate_of IS NOT NULL")
+                         "WHERE engagement_id = :engagement_id AND exact_duplicate_of IS NOT NULL ORDER BY seq")
         with self._transaction() as connection:
             return {row.document_id: row.exact_duplicate_of
                     for row in connection.execute(statement, {"engagement_id": engagement_id})}
