@@ -1,5 +1,15 @@
 # Changelog
 
+## Sustentra's AI fills a log's header fields only (9 Dec 2026)
+
+No route is new, no migration, no field changes. **Behaviour only: where Sustentra's AI may suggest a value the rules left empty.** A per-type table (`reference-data/extraction-config/ai_fill_policy.json`, source "AI-T1 run 8 Dec 2026, 72 fictional documents") now decides it. **No calculated number moves**: a suggestion is pending until a person accepts it and counts in no total, so a suggestion that is no longer offered never changed one. Hand-worked (fictional, natural gas, 53.06 kg CO2 per MMBtu): a two-record log with record 1 reviewed at 1,000 MMBtu and a pending AI suggestion of 2,000 MMBtu on record 2 is 1,000 x 53.06 / 1000 = 53.06 t CO2 today; with the suggestion no longer offered it is 53.06 t. A test recalculates fixtures both ways and the results are identical.
+
+- Single bills (`CT-S2-ELEC`, `CT-S2-THERMAL`, one-record `CT-S1-FUELQTY`) and utility bundles (several records of `CT-S2-ELEC` or `CT-S2-THERMAL`): any targeted field may be suggested, as before.
+- Logs (several records of `CT-S1-FUELQTY`, and `CT-S1-MOBFUEL` and `CT-S1-REFRSVC` at any size): only the header fields (supplier, account number, facility, service address, statement date). Row values (quantity, unit, fuel, vehicle, refrigerant amounts) are no longer suggested.
+- A document type that is not in the table is suggested as today, and logged once per run so it can be added.
+- A re-read still offers a suggestion a person already accepted, so an accepted value is never voided by the new rule.
+- Debo: probably nothing to wire. On a log, an empty row value now stays empty (`field_not_found`) instead of showing a suggestion; the Review page already handles both.
+
 ## Methodology review: PR 2 of 4, actions on a whole Methodology box (8 Dec 2026)
 
 PR 2 of 4: actions on a whole Methodology box. Two routes are new, no migration, no AI call. **No number changes except exactly as accepting each field one by one would**: a whole-box Accept runs the same accept on each field, so the stored decisions and the calculation are identical to accepting them one at a time. Hand-worked (Kansas City Plant natural gas, 65,000 MMBtu; CO2 3,448.9 t, CH4 0.065 t, N2O 0.0065 t): a pending GWP suggestion of AR4 calculates on the default AR5, 3,448.9 + 0.065 x 28 + 0.0065 x 265 = 3,452.4425 t CO2e; after Accept on the GWP box (or the GWP field) it calculates on AR4, 3,448.9 + 0.065 x 25 + 0.0065 x 298 = 3,452.462 t CO2e. Nothing moves until a person accepts.
