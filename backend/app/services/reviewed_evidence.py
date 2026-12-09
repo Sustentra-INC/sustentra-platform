@@ -142,6 +142,23 @@ def _facility_names(name: Any, company: Any) -> set[str]:
     return names
 
 
+def _setup_names(facility: dict[str, Any], company: Any) -> set[str]:
+    """What a Setup facility may be called on a bill: its name, and its name without the words it shares with the
+    engagement's company at the front ("Brannock Dairy Fresno Distribution Center" of "Brannock Dairy Foods Inc." is
+    also "Fresno Distribution Center", the way the bill's own site line writes it)."""
+
+    full = _norm_text(facility.get("name"))
+    names = {full} - {""}
+    company_words = _company_key(company).split()
+    words = full.split()
+    shared = 0
+    while shared < min(len(words), len(company_words)) and words[shared] == company_words[shared]:
+        shared += 1
+    if shared and shared < len(words):
+        names.add(" ".join(words[shared:]))
+    return names
+
+
 def _segments(address: Any, drop_po_box: bool) -> list[list[str]]:
     """The address as comma-separated segments of lower-case words in the USPS spelling. "#" is a unit word.
     A PO box is dropped when asked: its number is never a house number."""
@@ -387,13 +404,13 @@ def match_facility_state(name: Any, address: Any, facilities: list[dict[str, Any
     bill_names = _facility_names(name, company)
     company_key = _company_key(company)
     if bill_names and company_key and _company_key(name) == company_key \
-            and not any(_norm_text(f.get("name")) in bill_names for f in facilities):
+            and not any(_setup_names(f, company) & bill_names for f in facilities):
         # the bill's "facility" is the engagement's own company (a bill-to read as the site), and no Setup facility
         # carries that name: it says nothing about which site, so the address and meter decide
         bill_names = set()
     narrowed = False
     if bill_names:
-        named = [f for f in facilities if _norm_text(f.get("name")) in bill_names]
+        named = [f for f in facilities if _setup_names(f, company) & bill_names]
         if len(named) == 1:
             return named[0], False
         if named:  # one name on several facilities ("Plant #1", "Plant 1"): the address chooses among them
