@@ -61,9 +61,12 @@ export const ACCEPT_ALL = {
   reasons: {
     flagged: "with a warning",
     ai_reading: "suggested by Sustentra's AI",
+    ai_disagrees: "where Sustentra's AI read a different value",
     empty: "not found on the document",
     invalid: "that can't be read as a value",
   } as Record<string, string>,
+  /** A held value Sustentra's AI read differently: what it read, or null when the server sent none. */
+  aiDisagrees: (read: string | null) => `Sustentra's AI read ${read ?? "a different value"} here: check it`,
   left: (parts: string[]) => `Left for you: ${parts.join(", ")}.`,
   processing: "Still being read. Accept all is available when the read finishes.",
   document_set_aside: "This document was set aside, so its values can't be accepted.",

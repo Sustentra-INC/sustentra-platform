@@ -1,5 +1,6 @@
 "use client";
 
+import { CountedAsZeroNote } from "./CountedAsZeroNote";
 import { ExcludesLockedNote } from "./ExcludesLockedNote";
 import { ProvenanceLabel } from "./ProvenanceLabel";
 import { useState } from "react";
@@ -180,12 +181,14 @@ export function OutputScreen({
               unit="tCO2e"
               tone="accent"
               sub={reportedSub(location)}
+              countedAsZero={location.countedAsZero}
             />
             <BigTile
               label="Total (market-based)"
               value={market.recomputed === null ? "Not available" : formatTonnes(market.recomputed)}
               unit="tCO2e"
               sub={reportedSub(market)}
+              countedAsZero={market.countedAsZero}
             />
             <BigTile
               label="Uncorrected misstatement"
@@ -234,6 +237,7 @@ export function OutputScreen({
                   <td>
                     {location.partial ? <span className="s1-state s1-state--open">Partial</span> : null}
                     <ExcludesLockedNote names={location.excludesLocked} />
+                    <CountedAsZeroNote labels={location.countedAsZero} />
                   </td>
                 </tr>
               </tfoot>
@@ -362,6 +366,7 @@ function LiveScopeRow({ row }: { row: LiveStatementRow }) {
       <td className="s1-out-num">{row.verified === null ? <span className="s1-muted">Not available</span> : formatTonnes(row.verified)}</td>
       <td>
         <LiveOutcome outcome={row.outcome} state={row.state} />
+        <CountedAsZeroNote labels={row.countedAsZero} />
       </td>
     </tr>
   );
@@ -376,7 +381,7 @@ function MetaItem({ label, value }: { label: string; value: string }) {
   );
 }
 
-function BigTile({ label, value, unit, sub, tone }: { label: string; value: string; unit: string; sub?: string; tone?: "accent" }) {
+function BigTile({ label, value, unit, sub, tone, countedAsZero }: { label: string; value: string; unit: string; sub?: string; tone?: "accent"; countedAsZero?: string[] }) {
   return (
     <div className={`s1-out-tile${tone === "accent" ? " s1-out-tile--accent" : ""}`}>
       <div className="s1-out-tile__label">{label}</div>
@@ -384,6 +389,11 @@ function BigTile({ label, value, unit, sub, tone }: { label: string; value: stri
         {value} <span className="s1-out-tile__unit">{unit}</span>
       </div>
       {sub ? <div className="s1-out-tile__sub">{sub}</div> : null}
+      {countedAsZero ? (
+        <div className="s1-out-tile__sub">
+          <CountedAsZeroNote labels={countedAsZero} />
+        </div>
+      ) : null}
     </div>
   );
 }

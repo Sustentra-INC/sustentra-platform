@@ -116,8 +116,8 @@ _ENCODED_WORD = re.compile(r"=\?([^?]{1,100})\?([bBqQ])\?([^?]{0,700})\?=")  # R
 # How str.splitlines() breaks lines (so our line count matches TextParser and the pane).
 _LINE_BREAK = re.compile("\r\n|[\n\r\v\f\x1c\x1d\x1e\x85  ]")
 
-NOT_AN_EML = ("This file is an Outlook message (.msg), which can't be read here yet. "
-              "Upload its attachments on their own instead.")
+NOT_AN_EML = ("This file is an Outlook message (.msg) with the wrong file name. "
+              "Rename it to end in .msg and upload it again.")
 ENCRYPTED_EMAIL = ("This email is encrypted. Ask the client to send it without encryption, or upload its "
                    "attachments on their own.")
 DAMAGED_EMAIL = ("The email could not be read; it may be damaged. Ask the client to forward it again, or upload "

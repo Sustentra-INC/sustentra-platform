@@ -6,6 +6,7 @@ import type { QualityCheck, QualityResolution, RecordQualityFlag } from "../api/
 import { userFacingApiError } from "../api/s1Backend";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import { Dialog } from "./Dialog";
+import { StateIndicator } from "./StateIndicator";
 
 /**
  * Data quality checks on the evidence (missing months, duplicates, overlapping and
@@ -179,9 +180,14 @@ export function qualityIssueLines(
           : `Records overlap (${String(c.detail.overlap_days)} days)`
       );
     else if (c.check === "Q-005") lines.push(`Crosses the reporting period (${String(c.detail.share_percent)}% counted)`);
-    else if (c.check === "N-003") lines.push("No service period: counted in full");
   }
   return Array.from(new Set(lines));
+}
+
+/** The red dot for a record with no accepted service period (the server's `date_missing`). */
+export function DateMissingDot({ missing }: { missing: boolean | undefined }) {
+  if (!missing) return null;
+  return <StateIndicator dimension="readiness" value="blocking" label="No service period: check the bill's dates" />;
 }
 
 /** A record's own duplicate and overlap flags: the server's sentence for each open one, and the other record's document. */

@@ -16,8 +16,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.app.services import image_pages
 from backend.app.services.parser_service import (
     CSV_EXTENSIONS,
+    DOC_EXTENSIONS,
     DOCX_EXTENSIONS,
     EMAIL_EXTENSIONS,
     EXCEL_EXTENSIONS,
@@ -32,6 +34,7 @@ _TEXT_PROBE = 8192
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_OUTLOOK = "application/vnd.ms-outlook"
 _BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|]')
 _BIDI = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A), 0x200E, 0x200F, 0x061C))
 # Programs: Windows (MZ), ELF, Mach-O (fat and thin, both byte orders), scripts (#!).
@@ -42,8 +45,8 @@ _TEXT_TYPES = {"csv": "text/csv", "text": "text/plain", "email": "message/rfc822
 # The extensions a stored file may carry, by reader. A file with none of them (a name ending .exe, or no extension, that a
 # client called application/pdf) is refused: what a download is called says what it is.
 _EXTENSIONS = {
-    "pdf": PDF_EXTENSIONS, "image": {".png", ".jpg", ".jpeg", ".tif", ".tiff"}, "excel": EXCEL_EXTENSIONS,
-    "xls": LEGACY_EXCEL_EXTENSIONS, "docx": DOCX_EXTENSIONS, "csv": CSV_EXTENSIONS, "text": TEXT_EXTENSIONS,
+    "pdf": PDF_EXTENSIONS, "image": {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif"}, "excel": EXCEL_EXTENSIONS,
+    "xls": LEGACY_EXCEL_EXTENSIONS, "docx": DOCX_EXTENSIONS, "doc": DOC_EXTENSIONS, "csv": CSV_EXTENSIONS, "text": TEXT_EXTENSIONS,
     "email": EMAIL_EXTENSIONS,
 }
 
@@ -127,11 +130,17 @@ def sniff_content_type(kind: str, content: bytes) -> str | None:
             return "image/jpeg"
         if content.startswith((b"II*\x00", b"MM\x00*")):
             return "image/tiff"
+        if image_pages.sniff(content[:16]) == "heic":
+            return "image/heic"
         return None
     if kind in ("excel", "docx"):
         return (_XLSX if kind == "excel" else _DOCX) if content.startswith(b"PK\x03\x04") else None
     if kind == "xls":
         return "application/vnd.ms-excel" if content.startswith(_OLE) else None
+    if kind == "doc":  # Word 97-2003, or a .docx saved under the old name (the reader routes it by its bytes)
+        if content.startswith(_OLE):
+            return "application/msword"
+        return _DOCX if content.startswith(b"PK\x03\x04") else None
     if kind in _TEXT_TYPES:
         return _TEXT_TYPES[kind] if _is_text(content) else None
     return None
@@ -158,7 +167,10 @@ def check_file(file_name: str | None, client_type: str | None, content: bytes, m
     kind = ParserService.parser_kind(Path(name), client_type)
     if kind is None or Path(name).suffix.lower() not in _EXTENSIONS[kind]:
         raise UploadRejected(415, "unsupported_type")
-    content_type = sniff_content_type(kind, content)
+    if kind == "email" and Path(name).suffix.lower() == ".msg":  # an Outlook message is a compound file, not text
+        content_type = _OUTLOOK if content.startswith(_OLE) else None
+    else:
+        content_type = sniff_content_type(kind, content)
     if content_type is None:
         raise UploadRejected(415, "unsupported_type")
     return CheckedFile(file_name=name, content_type=content_type, size_bytes=len(content))

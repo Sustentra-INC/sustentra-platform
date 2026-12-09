@@ -203,7 +203,8 @@ def test_a_mixed_document_accepts_only_the_values_with_no_decision_and_no_warnin
     assert by_field["statement_date"] == {"field": "candidate::EV-1::D::statement_date::r1", "reason": "ai_reading",
                                           "warning_codes": ["ai_suggested"]}
     assert by_field["supplier_name"]["warning_codes"] == ["some_flag_added_later"]
-    assert by_field["service_address"]["warning_codes"] == ["ai_disagrees"]
+    assert by_field["service_address"] == {"field": "candidate::EV-1::D::service_address::r1", "reason": "ai_disagrees",
+                                           "warning_codes": ["ai_disagrees"]}  # its own reason, never lifted
     assert len(body["skipped"]) == 8
     # the decisions exist, as the review screen reads them
     stored = env["client"].get("/v1/documents/D/reviews").json()
@@ -482,7 +483,8 @@ def test_one_event_per_value_and_one_summary_with_ids_and_the_count_only(env: di
     per_value = [e for e in events if e["event_type"] == "review_value_accepted"]
     summary = [e for e in events if e["event_type"] == "review_values_bulk_accepted"]
     assert len(per_value) == 6 and len(summary) == 1 and len(events) == 7
-    assert summary[0]["metadata"] == {"document_id": "D", "engagement_id": ENG, "count": 6, "include_flagged": False}
+    assert summary[0]["metadata"] == {"document_id": "D", "engagement_id": ENG, "count": 6, "include_flagged": False,
+                                   "held_ai_disagrees": 0}
     assert summary[0]["target_type"] == "engagement" and summary[0]["target_id"] == ENG
     assert summary[0]["actor_user_id"] == make_user().id and summary[0]["org_id"] == str(ORG_A)
     assert per_value[0]["metadata"]["engagement_id"] == ENG and per_value[0]["metadata"]["pipeline_run_id"] == "RUN-1"

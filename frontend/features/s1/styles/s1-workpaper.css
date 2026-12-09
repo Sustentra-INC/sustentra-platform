@@ -2552,7 +2552,6 @@ html, body { margin: 0; padding: 0; }
 .s1-queue__tile--waiting { background: var(--sf-inset);        color: var(--ink-2); }
 .s1-queue__mid { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .s1-queue__text  { font-weight: var(--weight-medium); font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.s1-queue__where { font-size: var(--text-sm); color: var(--ink-3); }
 .s1-queue__chevron { flex: none; display: inline-flex; color: var(--ink-3); }
 .s1-queue__empty {
   display: flex; align-items: center; gap: var(--sp-2);

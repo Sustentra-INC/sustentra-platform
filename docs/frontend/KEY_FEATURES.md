@@ -27,11 +27,13 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Highlight in a Word file — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a Word value's words in its line and picks every value read there"
 - Accept a single value — no test yet
 - Correct a value — `frontend/features/s1/tests/reviewReject.test.tsx` › "can be corrected after it was rejected"
+- Correct asks for a reason when the value has a reading, and shows the server's 422 under the box — `frontend/features/s1/tests/feBackupA.test.tsx` › "shows the server's 422 under the box and keeps what was typed"
 - Reject a value with a reason — `frontend/features/s1/tests/reviewReject.test.tsx` › "asks why, saves the reason, and shows the value as rejected and not used"
 - A card for a key value that was not found (enter the value) — `frontend/features/s1/tests/reviewValueAdapter.test.ts` › "gives the reviewer a card for a key value that was not found, and none for others"
 - Add to requests from a value — `frontend/features/s1/tests/requestScreensFixtureParity.test.tsx` › "draws the Add to requests window for a workspace document as it always has"
 - Flags and Sustentra's AI notes on values, never pre-accepted — `frontend/features/s1/tests/aiValueNote.test.tsx` › "maps the three flags and never pre-accepts a suggested value"
 - Who did it: Read by AI, Checked by system, a person — `frontend/features/s1/tests/provenanceLabels.test.tsx` › "reads Read by AI, Checked by system, and a person's action with their name"
+- Accept all names a value Sustentra's AI read differently and counts it as needing a look — `frontend/features/s1/tests/feBackupA.test.tsx` › "counts ai_disagrees among the values that need a look, and names what the AI read"
 - Accept all on a document — `frontend/features/s1/tests/acceptAll.test.tsx` › "counts from the preview, lists its fields, sends one POST with that count, and records each accept"
 - Fold the document list and the review panel to their edge, and bring them back; the choice is remembered per person — `frontend/features/s1/tests/reviewPanes.test.tsx` › "remembers the choice for the signed-in person, and opens with it next time"
 - Keyboard ↑/↓ through the values — `frontend/features/s1/tests/keyboardNavigation.test.ts` › "moves down without passing the final row"
@@ -62,6 +64,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 ## Data point review (line schedule)
 
 - An accepted value whose record still waits on a field is listed, "Not counted yet — waiting on <field>" — `frontend/features/s1/tests/evidenceTree.test.tsx` › "lists an accepted value whose record still waits on a field, as Not counted yet"
+- A record with no accepted service period shows the red dot "No service period: check the bill's dates", on Data point review and Step 1 — `frontend/features/s1/tests/feBackupA.test.tsx` › "shows the words for a record with no accepted service period, and nothing otherwise"
 - Opening a line's schedule from a link — `frontend/features/s1/tests/scheduleDeepLink.test.tsx` › "waits for the workspace, then shows the schedule, never Evidence"
 
 ## Methodology review
@@ -84,6 +87,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - The GWP set chosen in Methodology review is named — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review and offers no picker of its own"
 - Examine a line, recorded as the signed-in person — `frontend/features/s1/tests/liveResults.test.tsx` › "opens the calculation panel on a row and records the signed-in person as examiner"
 - Register a finding on a line — `frontend/features/s1/tests/liveResults.test.tsx` › "registers a finding on a line from its calculation card, as Output and the Excel export list them"
+- Totals that count a category as 0 say so, from the server's flag — `frontend/features/s1/tests/feBackupA.test.tsx` › "carries the server's labels on the box and inventory totals, and only where the flag is true"
 - Recalculation inputs list the values not reviewed yet — no test yet
 
 ## Sign-off and notes (Methodology review, Verification and other pages)

@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from backend.app.services import page_cache
+
 _SAFE_COMPONENT_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -94,7 +96,9 @@ class LocalStorageService:
     def delete_upload(self, storage_uri: str) -> None:
         """Remove a stored file (cleanup of bytes whose record was never written); a missing file is fine."""
 
-        self.resolve_storage_uri(storage_uri).unlink(missing_ok=True)
+        path = self.resolve_storage_uri(storage_uri)
+        page_cache.forget_file(path)  # the pages drawn from it for the source pane go with it
+        path.unlink(missing_ok=True)
 
     def resolve_storage_uri(self, storage_uri: str) -> Path:
         if not isinstance(storage_uri, str) or not storage_uri.strip():
