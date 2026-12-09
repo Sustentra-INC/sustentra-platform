@@ -2,6 +2,7 @@ import {
   describeLeftOut,
   FLAG_NOTE,
   type CategoryKey,
+  type CountedAsZeroKey,
   type MissingReason,
   type NodeStatus,
   type OutputStatus,
@@ -630,6 +631,12 @@ function countedAsZero(items: RollupMissing[]): string[] {
   return [...byReason].map(([reason, sources]) => `Counted as 0 (${reason}): ${listed(sources, 4)}.`);
 }
 
+/** R-6: the labels of the categories a total counts as 0, when the server's flag says it does; otherwise none. */
+function zeroLabels(result: Recalculation, key: CountedAsZeroKey): string[] | undefined {
+  const total = result.totals_counted_as_zero?.[key];
+  return total?.includes_counted_as_zero ? total.counted_as_zero.map((c) => c.label) : undefined;
+}
+
 function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): ResultBoxTotal {
   const out = outputOf(result, spec.output);
   const node = nodeOf(result, spec.output, spec.categories);
@@ -674,6 +681,7 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
     material: out?.status === "exceeds_tolerance",
     ...(state ? { state } : {}),
     ...(!locked && notes.length ? { notes } : {}),
+    ...(!locked && zeroLabels(result, spec.box as CountedAsZeroKey) ? { countedAsZero: zeroLabels(result, spec.box as CountedAsZeroKey) } : {}),
     ...(!locked && excludes.length ? { excludesLocked: excludes } : {}),
     ...(locked ? { locked: true } : {}),
   };
@@ -798,6 +806,7 @@ function inventoryTotal(result: Recalculation, basis: "location" | "market"): In
       recomputed: locked ? null : node.co2e_t,
       // Open work makes it a lower bound; a category not in scope only leaves it out (the note says so).
       partial: node.status === "partial" && !(excludes.length && !node.missing?.length),
+      ...(!locked && zeroLabels(result, `inventory_${basis}`) ? { countedAsZero: zeroLabels(result, `inventory_${basis}`) } : {}),
       ...(excludes.length ? { excludesLocked: excludes } : {}),
     };
   }
@@ -806,6 +815,7 @@ function inventoryTotal(result: Recalculation, basis: "location" | "market"): In
     reported,
     recomputed: values.every((v) => v !== null) ? values.reduce((sum: number, v) => sum + (v ?? 0), 0) : null,
     partial: parts.some((p) => p?.status === "incomplete"),
+    ...(zeroLabels(result, `inventory_${basis}`) ? { countedAsZero: zeroLabels(result, `inventory_${basis}`) } : {}),
   };
 }
 

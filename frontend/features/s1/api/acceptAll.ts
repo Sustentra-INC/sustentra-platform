@@ -7,13 +7,22 @@ import type { ReviewValue } from "../types/review";
  * takes exactly that number or nothing. Live and demo answer the same paths and shapes.
  */
 
-/** Why the preview leaves a value. `ai_reading`: Sustentra's AI reads are never accepted in bulk. */
-export type AcceptAllSkipReason = "already_decided" | "awaiting_evidence" | "flagged" | "ai_reading" | "empty" | "not_selected" | "invalid" | "category_locked";
+/** Why the preview leaves a value. `ai_reading`: Sustentra's AI reads are never accepted in bulk. `ai_disagrees`: the rules and Sustentra's AI read different values; a person decides it. */
+export type AcceptAllSkipReason = "already_decided" | "awaiting_evidence" | "flagged" | "ai_reading" | "ai_disagrees" | "empty" | "not_selected" | "invalid" | "category_locked";
 
 export interface AcceptAllSkip {
   /** The candidate id. */
   field: string;
   reason: AcceptAllSkipReason;
+  /** With `ai_disagrees`: what Sustentra's AI read, when the read kept it. */
+  ai_alternative?: { value: string | number | boolean | null; unit: string | null } | null;
+}
+
+/** What Sustentra's AI read on a held value, as text ("6939.6 therm", as sent); null when the skip carries none. */
+export function aiAlternativeText(skip: Pick<AcceptAllSkip, "ai_alternative">): string | null {
+  const alt = skip.ai_alternative;
+  if (!alt || alt.value === null || alt.value === undefined || alt.value === "") return null;
+  return `${String(alt.value)}${alt.unit ? ` ${alt.unit}` : ""}`;
 }
 
 export interface AcceptAllPreview {
@@ -49,7 +58,7 @@ export function candidateIdOf(value: ReviewValue): string {
 }
 
 /** Skipped values that need a person's look: not those already decided, waiting on the client, or not asked for. */
-export const NEEDS_A_LOOK: ReadonlySet<AcceptAllSkipReason> = new Set(["flagged", "ai_reading", "empty", "invalid"]);
+export const NEEDS_A_LOOK: ReadonlySet<AcceptAllSkipReason> = new Set(["flagged", "ai_reading", "ai_disagrees", "empty", "invalid"]);
 
 /** The code of an accept-all refusal (`{"detail": "count_changed", "current_count": 9}`), or null. */
 export function acceptAllCode(error: unknown): string | null {

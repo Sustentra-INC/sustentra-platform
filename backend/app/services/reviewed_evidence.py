@@ -521,6 +521,11 @@ class ReviewedField:
     # The read missed a required field (``field_not_found``): nobody can see a value there, but the reviewer must
     # enter one, so it counts as a value to review (see ``counts_as_value``).
     not_found_required: bool = False
+    # The agreement check's state for a value the rules read (``ai_value_check``: agree, disagree, ai_silent, not_checked;
+    # None: no check was made) and, on a disagreement, what Sustentra's AI read instead ({value, unit, source_reference}).
+    # Display only: no calculation reads either.
+    ai_check: str | None = None
+    ai_alternative: dict[str, Any] | None = None
 
     @property
     def counts_as_value(self) -> bool:
@@ -1270,7 +1275,9 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             reread_changed=resolved.reread_changed,
             flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
             ai_pending=ai_pending, ai_value=ai_value,
-            not_found_required="field_not_found" in (item.get("validation_flags") or [])))
+            not_found_required="field_not_found" in (item.get("validation_flags") or []),
+            ai_check=_ai_check_state(item),
+            ai_alternative=dict(item["ai_alternative"]) if isinstance(item.get("ai_alternative"), dict) else None))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
     records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
@@ -1279,6 +1286,14 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         if record.has_alternate:
             _apply_basis(record)
     return records
+
+
+def _ai_check_state(item: dict[str, Any]) -> str | None:
+    """The agreement check's state written on an item (``ai_value_check``), None when it has none."""
+
+    found = item.get("ai_check")
+    state = found.get("state") if isinstance(found, dict) else None
+    return str(state) if state else None
 
 
 def _apply_basis(record: ReviewedRecord) -> None:
