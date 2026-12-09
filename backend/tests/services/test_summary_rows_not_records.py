@@ -147,3 +147,63 @@ def test_recovered_plus_net_with_the_invoice_line_counts_the_added_amount_once()
 def test_one_invoice_line_holding_two_events_added_is_not_counted_on_top() -> None:
     lines = ["Refrigerant added (unit 1)\tR-404A\t12.5", "Refrigerant added (unit 2)\tR-404A\t8.0"]
     assert _order(lines, "20.5") == (2, [8.0, 12.5])
+
+
+# --- second review of #571: a total or summary line is skipped, never a stop, while dated lines follow -------
+REVIEW = FIXTURES / "review"
+
+
+def _fuel_read(name: str):
+    parser_output = ParserService().parse_document(REVIEW / name, "DOC-1", "RUN-1")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-MOBFUEL")
+    outcome = MobileCombustionExtractor().extract(parser_output, targets, "EV-1")
+    return outcome.records, round(sum(c["normalized_value"] for c in outcome.candidates
+                                      if c["field_name"] == "activity_quantity"), 2)
+
+
+@pytest.mark.parametrize(("name", "count", "gallons"), [
+    ("I2_card_total_col1.csv", 4, 221.0),            # "Card total" in column 1, then the next card's rows
+    ("I3_subtotal_col1.csv", 4, 221.0),
+    ("I_card_subtotal_col1.csv", 4, 221.0),          # "Subtotal - Card 0193" followed by more cards
+    ("K3_summary_col1_then_rows.csv", 3, 160.8),     # "Summary" in column 1, then more cards
+    ("K4_statement_total_mid.csv", 3, 180.6),        # "Card 0193 total" mid-table
+    ("K_product_total_then_rows.csv", 4, 155.6),     # a product block's Total, then gasoline rows
+    ("H_driver_Total_dated.csv", 4, 221.0),          # a driver called Total on a dated row
+    ("I4_driver_Total_undated_first.csv", 4, 241.8),
+    ("P1_card_total_col1.pdf", 4, 221.0),
+    ("P2_subtotal_card_col1.pdf", 4, 221.0),
+    ("P3_driver_Total.pdf", 4, 221.0),
+    ("P4_summary_by_product_then_rows.pdf", 3, 160.8),
+])
+def test_total_lines_are_skipped_and_dated_lines_after_them_still_count(name: str, count: int,
+                                                                       gallons: float) -> None:
+    assert _fuel_read(name) == (count, gallons)
+
+
+def _refrigerant_read(name: str):
+    parser_output = ParserService().parse_document(REVIEW / name, "DOC-1", "RUN-1")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-REFRSVC")
+    extractor = RefrigerantServiceExtractor()
+    return extractor.extract(parser_output, targets, "EV-1"), extractor.confirms(parser_output)
+
+
+def test_a_disposal_with_only_a_recovered_line_makes_no_emission_record() -> None:
+    outcome, confirmed = _refrigerant_read("R3_recovered_only.pdf")
+    assert outcome.records == 0 and outcome.candidates == [] and outcome.halt_reason is None
+    assert any("recovered" in note for note in outcome.notes)
+    assert confirmed  # still a refrigerant document
+
+
+def test_recovered_lines_ride_on_their_events_and_are_not_records() -> None:
+    outcome, _ = _refrigerant_read("R2b_two_units_full.pdf")
+    assert outcome.records == 2
+    added = sorted(c["normalized_value"] for c in outcome.candidates if c["field_name"] == "refrigerant_added")
+    recovered = sorted(c["normalized_value"] for c in outcome.candidates if c["field_name"] == "refrigerant_recovered")
+    assert added == [8, 12.5] and recovered == [1, 2]
+
+
+def test_retrofit_recovered_old_gas_is_not_a_record() -> None:
+    outcome, _ = _refrigerant_read("R7_retrofit_two_gases.pdf")
+    assert outcome.records == 1
+    types = {c["normalized_value"] for c in outcome.candidates if c["field_name"] == "refrigerant_type"}
+    assert types == {"R-407C"}

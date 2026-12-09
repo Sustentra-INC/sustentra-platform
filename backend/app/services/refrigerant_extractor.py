@@ -62,6 +62,8 @@ PURCHASE_LABEL = "Refrigerant purchased"
 POSSIBLE_SUMMARY_FLAG = "possible_summary_or_continuation"
 POSSIBLE_SUMMARY_NOTE = ("This line has no date or equipment. It may be a total or a continuation. Accept it only if it is "
                          "a separate service.")
+RECOVERED_ONLY_NOTE = ("This document records refrigerant recovered from equipment and none added. Recovery alone is "
+                       "not an emission record, so nothing was read as one.")
 TOTALS_NOTE = ("Rows under a totals heading (Total, Summary, Subtotal) were not read as service lines.")
 PURCHASE_NOTE = ("This document is a supplier invoice: the refrigerant was bought, not recorded as added to equipment. "
                  "A purchase is not an emission until it is charged into equipment, so accept these amounts only if "
@@ -275,8 +277,9 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         """Content check: the document names a refrigerant and an amount in lb, oz, kg or g."""
 
         rows = self._rows(parser_output)
-        records = self._records(rows)
-        return any(r.refrigerant is not None and (r.added or r.recovered) for r in records)
+        records, notes = self._records_and_notes(rows)
+        return RECOVERED_ONLY_NOTE in notes or any(
+            r.refrigerant is not None and (r.added or r.recovered) for r in records)
 
     # ---------------------------------------------------------------------------------
     def _extract(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
@@ -289,6 +292,8 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
             })
         found, notes = self._records_and_notes(rows)
         records = [r for r in found if r.refrigerant is not None or r.added or r.recovered]
+        if not records and RECOVERED_ONLY_NOTE in notes:
+            return ExtractionOutcome(candidates=[], records=0, notes=notes)  # a disposal: recovery only
         if not any(r.refrigerant is not None for r in records):
             return ExtractionOutcome(candidates=[], halt_reason={
                 "code": HALT_UNSUPPORTED,
@@ -355,6 +360,10 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         table = self._merge_event_lines(groups)
         if skipped:
             notes.append(TOTALS_NOTE)
+        if self.recovered_only_seen:
+            notes.append(RECOVERED_ONLY_NOTE)
+            if not table:
+                return [], notes
         if table:
             self._fill_from_document(table, rows)
             # No date and no equipment even from the document: it may be a total or a continuation, so it is flagged
@@ -634,6 +643,8 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         return (a.refrigerant is not None and b.refrigerant is not None
                 and a.refrigerant[1].name == b.refrigerant[1].name)
 
+    recovered_only_seen = False
+
     def _merge_event_lines(self, groups: list[list[ServiceRecord]]) -> list[ServiceRecord]:
         """One service event, one record. In a work order's quantity table the recovered, added and net lines of
         a gas are fields of the same event: they are folded into one record (the added line, carrying the
@@ -641,6 +652,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         and the same quantity as the merged event restates it and is dropped. Only when each role appears once
         per gas: several of a role could be several events, and are then left as they are."""
 
+        self.recovered_only_seen = False
         flat = [r for g in groups for r in g]
         keyed = [r for r in flat if r.role is not None]
         if not keyed:
@@ -680,6 +692,23 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         for r in flat:
             if id(r) not in dropped:
                 merged.append(r)
+        # A recovered-only line is gas taken out, not an emission record: it is carried on the event it belongs to
+        # (the nth recovered line of a gas on the nth added line, when the counts agree) and never kept as a record
+        # with nothing added.
+        self.recovered_only_seen = False
+        only = [r for r in merged if r.role == "recovered" and r.added is None and r.recovered is not None]
+        if only:
+            self.recovered_only_seen = True
+            for gas in {r.refrigerant[1].name for r in only if r.refrigerant is not None}:
+                mine = [r for r in only if r.refrigerant is not None and r.refrigerant[1].name == gas]
+                added_lines = [r for r in merged if r.role in ("added", "net") and r.added is not None
+                               and r.recovered is None and r.refrigerant is not None
+                               and r.refrigerant[1].name == gas]
+                if len(mine) == len(added_lines):
+                    for rec, event in zip(mine, added_lines):
+                        event.recovered = rec.recovered
+            gone = {id(r) for r in only}
+            merged = [r for r in merged if id(r) not in gone]
         # a billing line repeating a quantity already captured from the service table
         events = [r for r in merged if r.role is not None and r.added is not None]
         result: list[ServiceRecord] = []

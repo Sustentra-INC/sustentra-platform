@@ -422,6 +422,7 @@ _TOTAL_LABEL_CELL_RE = re.compile(
     r"(?:(?:statement|grand|sub-?|account|invoice|fleet|period|quarter(?:ly)?|monthly|annual|overall|card)\s*)?"
     r"totals?(?:\s+(?:gallons?|litres?|liters?|usage|quantity|volume|fuel))?\s*:?"
     r"|summary(?:\s+by\s+\w+)?\s*:?")
+_TOTAL_WORD_IN_LABEL_RE = re.compile(r"\b(?:sub-?)?totals?\s*(?:\([^)]*\))?\s*:?$")  # ends in total: "Total kWh" is a usage row
 # In a run log, a carried-forward line (no date) repeats figures already counted: it is skipped and the table
 # goes on. Whole phrases only: a meter "BAL 7" or a run called "Balance test" is a real line.
 _CARRIED_ROW_PHRASES = ("b/f", "c/f", "brought forward", "carried forward", "opening balance", "closing balance",
@@ -3089,6 +3090,24 @@ class StationaryCombustionExtractor:
                 result.append(alternatives[target].get(record.quantity.row.index, record))
         return result
 
+    def _dated_rows_follow(self, rows: Sequence[Row], position: int, header_cells: Sequence[Cell],
+                           columns: dict[str, int]) -> bool:
+        """Whether a later line of this table has a date and a quantity of its own: a real transaction. Only a
+        table with a date column of its own is judged this way (a transaction list); other tables keep the
+        rule that a total ends reading unless a new meter starts."""
+
+        if not {"date", "start", "end", "range"} & columns.keys():
+            return False
+        if "id" in columns and _norm(header_cells[columns["id"]].text).strip(" :#") in _METER_ID_HEADERS:
+            return False  # a table of meters: after a Total, only a new meter goes on (see _starts_new_meter)
+        for later in rows[position:]:
+            assigned = self._assign_columns(later, header_cells)
+            qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
+            if (qty is not None and parse_number(qty.text) is not None
+                    and any(parse_date(c.text) for c in later.cells)):
+                return True
+        return False
+
     @staticmethod
     def _total_label_at(row: Row, date_cells: Sequence[Cell] = ()) -> int | None:
         """The column of a total label ("Total", "Statement total", "Summary") when the row is a total line, else
@@ -3099,6 +3118,11 @@ class StationaryCombustionExtractor:
         if any(parse_date(c.text) for c in row.cells):
             return None
         at = next((i for i, c in enumerate(row.cells) if _TOTAL_LABEL_CELL_RE.fullmatch(_norm(c.text).strip())), None)
+        if at is None:
+            # "Card 0193 total", "Diesel subtotal": a label that says total, with only numbers beside it
+            at = next((i for i, c in enumerate(row.cells) if _TOTAL_WORD_IN_LABEL_RE.search(_norm(c.text))
+                       and all(not o.text.strip() or parse_number(o.text) is not None
+                               for j, o in enumerate(row.cells) if j != i)), None)
         if at is None:
             return None
         if at == 0 or any(row.cells[at] is d for d in date_cells) or all(not c.text.strip() or parse_number(c.text) is not None
@@ -3122,6 +3146,7 @@ class StationaryCombustionExtractor:
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
         after_total = False
+        skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
         labels: dict[int, str] = {}  # a two-column table's period label, by record
         document_year = self._document_year(rows) if "label_period" in columns else None
@@ -3152,18 +3177,27 @@ class StationaryCombustionExtractor:
             date_cells = [assigned[columns[k]] for k in ("date", "start", "end", "range", "label_period")
                           if k in columns and columns[k] in assigned]
             total_at = self._total_label_at(row, date_cells)
-            if total_at == 0:
-                widened = False
-                after_total = True  # a statement total or summary line labelled in the first column
+            dated = any(parse_date(c.text) for c in row.cells)
+            words_first = None if dated else next(
+                (w for w in _TOTAL_ROW_WORDS if first == w or first.startswith(w + " ")), None)
+            first_is_total = total_at == 0 or (words_first is not None and words_first in ("total", "totals", "subtotal"))
+            if first_is_total or total_at is not None:
+                # A total or summary line is skipped, never a stop, when a dated line with a quantity follows it in
+                # this table (a subtotal per card, a total per product). With none after it, it ends the table (the
+                # statement total and the summary blocks below it). Undated lines under it are not transactions.
+                if not self._dated_rows_follow(rows, position, header_cells, columns):
+                    if first_is_total:
+                        widened = False
+                        after_total = True
+                else:
+                    skip_undated = True
                 continue
-            if total_at is not None:
-                continue  # a total labelled in a later column: this row only is skipped, the table goes on
-            if any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS):
-                if first.split(" ")[0] in ("total", "totals", "subtotal"):
-                    widened = False  # a flagged block ends at its Total
-                    after_total = True  # a meter's own total (or the grand total): never a record here
-                    continue
+            if words_first is not None:
                 break
+            if skip_undated:
+                if not dated:
+                    continue
+                skip_undated = False
             if after_total:
                 # Past a Total row, reading goes on only when this row starts a new meter. A balance, payment, rate,
                 # fee, history or summary line under a total is not usage.
