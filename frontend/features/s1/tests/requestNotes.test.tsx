@@ -80,7 +80,11 @@ function setup(asks: Ask[] = seedAsks) {
   return { ...notes, summaries };
 }
 
-const row = (file: string) => [...document.querySelectorAll("tr.s1-req-row")].find((r) => r.textContent?.includes(file)) as HTMLElement;
+// The request's own title carries the full text on hover; its second line says the document.
+const row = (file: string) =>
+  [...document.querySelectorAll("tr.s1-req-row")].find(
+    (r) => r.textContent?.includes(file) || r.querySelector("[data-thread-for]")?.getAttribute("title")?.includes(file)
+  ) as HTMLElement;
 const thread = (file: string) => screen.getByRole("region", { name: `Thread: ${file}` });
 const openThread = (file: string) => fireEvent.click(row(file).querySelector("[data-thread-for]")!);
 const seedNote = (key: string, body: string, id = "cmt-req-1") => {

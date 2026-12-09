@@ -359,9 +359,6 @@
   --req-col-actions:   56px;  /* requests: row menu */
   --reqtree-indent:    24px;  /* requests: one level of the tree */
   --req-rename-w:     280px;  /* requests: inline rename field */
-  --req-meta-src-w:   360px;  /* requests list: "Raised on <source>" column */
-  --req-meta-by-w:    160px;  /* requests list: who raised it */
-  --req-meta-when-w:  120px;  /* requests list: when */
   --reqthread-file-min: 180px; /* request thread: file name before its buttons wrap */
   --filepop-w:         500px;  /* Save to / Replace popover */
   --filepop-max-h:     560px;  /* Save to / Replace popover, before it scrolls */
