@@ -147,15 +147,17 @@ export function RecalculationInputs({
 
   return (
     <section className="s1-rc" aria-label="Recalculation inputs">
-      <button className="s1-rc__head" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="s1-rc__title">Recalculation inputs</span>
-        <span className={`s1-state s1-state--${asks.length ? "open" : "resolved"}`}>
-          {asks.length ? `${asks.length} needed` : "Inputs entered"}
+      <button className="s1-rc__head s1-rc__head--stack" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="s1-rc__headline">
+          <span className="s1-rc__title">Recalculation inputs</span>
+          <span className={`s1-state s1-state--${asks.length ? "open" : "resolved"}`}>
+            {asks.length ? `${asks.length} needed` : "Inputs entered"}
+          </span>
+          {result.awaiting_review.length ? (
+            <span className="s1-state s1-state--unverifiable">{result.awaiting_review.length} awaiting review</span>
+          ) : null}
         </span>
-        {result.awaiting_review.length ? (
-          <span className="s1-state s1-state--unverifiable">{result.awaiting_review.length} awaiting review</span>
-        ) : null}
-        <span className="s1-muted s1-rc__meta">
+        <span className="s1-muted s1-rc__meta s1-rc__meta--under">
           {reference.dataset} · ±{result.tolerance_pct}% tolerance
         </span>
       </button>

@@ -1680,6 +1680,9 @@ html { font-size: 82%; }
 .s1-rc__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); width: 100%; padding: var(--sp-3) var(--sp-4); font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer; text-align: left; }
 .s1-rc__title { font-weight: var(--weight-strong); }
 .s1-rc__meta { margin-left: auto; font-size: var(--text-sm); }
+.s1-rc__head--stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.s1-rc__headline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); min-width: 0; }
+.s1-rc__meta--under { margin-left: 0; min-width: 0; overflow-wrap: anywhere; }
 .s1-rc__body { display: flex; flex-direction: column; gap: var(--sp-4); padding: 0 var(--sp-4) var(--sp-4); }
 .s1-rc__asks { margin: 0; padding-left: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); color: var(--state-open-fg); }
 .s1-rc__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); }

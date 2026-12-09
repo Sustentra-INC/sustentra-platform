@@ -6,6 +6,7 @@ vi.mock("../../../lib/api", async (original) => ({ ...(await original<typeof imp
 
 import { api } from "../../../lib/api";
 import { resolveQualityFinding, type QualityCheck } from "../api/recalculation";
+import { RecalculationInputs } from "../components/RecalculationInputs";
 import { QualityChecksPanel, qualityIssueLines, RecordQualityFlags } from "../components/QualityChecksPanel";
 
 const check = (over: Partial<QualityCheck>): QualityCheck => ({
@@ -142,5 +143,44 @@ describe("compact finding lines", () => {
     expect(screen.queryByText(/Long sentence here/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText(/Long sentence here/)).toBeTruthy();
+  });
+});
+
+const RESULT_FOR_HEADER = {
+  needs_input: [{ kind: "grid_region", key: "F", message: "m" }], awaiting_review: [{ document_id: "A", record: "a.pdf", canonical_type_id: "t", fields: ["quantity"] }], excluded: [], tolerance_pct: 5, categories: {},
+};
+
+describe("finding labels by kind, and the facility cause", () => {
+  it("labels the second resolution by the kind of source", () => {
+    const base = check({ check: "Q-003", trigger: "duplicate_counting_risk", id: "F-1", open: true, resolved: null });
+    const onResolve = vi.fn().mockResolvedValue(undefined);
+    const { unmount } = render(<QualityChecksPanel checks={[{ ...base, category: "mobile_combustion" }]} initiallyOpen onResolve={onResolve} />);
+    fireEvent.click(screen.getByRole("button", { name: "Separate fill-ups" }));
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "two" } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Separate fill-ups" }));
+    expect(onResolve).toHaveBeenCalledWith("F-1", "separate_meters", "two");
+    unmount();
+    render(<QualityChecksPanel checks={[{ ...base, category: "fugitive_refrigerants" }]} initiallyOpen onResolve={onResolve} />);
+    expect(screen.getByRole("button", { name: "Separate service entries" })).toBeTruthy();
+  });
+
+  it("names the facility cause by finding titles, with a count when several share one", async () => {
+    const { causeOf } = await import("../adapters/recalculationResultsAdapter");
+    const q = (title: string, message: string) => check({ title, message, documents: ["D"], category: "purchased_electricity" });
+    const result = { quality_checks: [q("Same document twice", "long one"), q("Bill crosses period edge", "long two"), q("Bill crosses period edge", "long three")] };
+    const out = causeOf(result as never, "purchased_electricity" as never, { flags: [] } as never, { documents: [{ document_id: "D", record: "r" }] } as never, "Facility B");
+    expect(out.cause).toBe("Same document twice · Bill crosses period edge (2)");
+  });
+
+  it("lays the Recalculation inputs header out as a headline row with the factor set under it", () => {
+    render(<RecalculationInputs result={RESULT_FOR_HEADER as never} reference={{ dataset: "EPA GHG Emission Factors Hub 2025", egrid_subregions: [], reported_data_points: [], refrigerant_gwps: [], vehicle_types: [] } as never} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
+    const head = screen.getByRole("button", { name: /Recalculation inputs/ });
+    expect(head.className).toContain("s1-rc__head--stack");
+    const [headline, meta] = Array.from(head.children);
+    expect(headline.className).toBe("s1-rc__headline");
+    expect(headline.textContent).toContain("Recalculation inputs");
+    expect(headline.textContent).toContain("1 needed");
+    expect(meta.className).toContain("s1-rc__meta--under");
+    expect(meta.textContent).toContain("EPA GHG Emission Factors Hub 2025");
   });
 });

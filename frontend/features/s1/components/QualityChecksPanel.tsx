@@ -26,6 +26,14 @@ const RESOLUTION_NAME: Record<Exclude<QualityResolution, "reopen">, string> = {
   separate_meters: "Separate meters",
 };
 
+/** The label of a resolution by kind of source; the value sent stays `separate_meters`. */
+function resolutionName(resolution: Exclude<QualityResolution, "reopen">, category: string | undefined): string {
+  if (resolution !== "separate_meters") return RESOLUTION_NAME[resolution];
+  if (category === "mobile_combustion") return "Separate fill-ups";
+  if (category === "fugitive_refrigerants") return "Separate service entries";
+  return RESOLUTION_NAME[resolution];
+}
+
 export function QualityChecksPanel({
   checks,
   initiallyOpen,
@@ -104,7 +112,7 @@ export function QualityChecksPanel({
       ) : null}
       {asking ? (
         <ResolveDialog
-          title={RESOLUTION_NAME[asking.resolution]}
+          title={resolutionName(asking.resolution, checks.find((c) => c.id === asking.id)?.category)}
           pending={busy === asking.id}
           onCancel={() => setAsking(null)}
           onSave={(reason) => send(asking.id, asking.resolution, reason)}
@@ -130,7 +138,7 @@ function ResolveActions({
     return (
       <>
         <span className="s1-muted s1-fl__resolved" title={c.resolved.reason}>
-          {RESOLUTION_NAME[c.resolved.resolution] ?? c.resolved.resolution} · {c.resolved.by} · {formatSavedAt(c.resolved.at)} · {c.resolved.reason}
+          {resolutionName(c.resolved.resolution, c.category)} · {c.resolved.by} · {formatSavedAt(c.resolved.at)} · {c.resolved.reason}
         </span>
         <button className="s1-button s1-button--compact" type="button" disabled={busy === c.id} onClick={() => send(c.id!, "reopen")}>
           Reopen
@@ -142,7 +150,7 @@ function ResolveActions({
     <>
       {(Object.keys(RESOLUTION_NAME) as (keyof typeof RESOLUTION_NAME)[]).map((resolution) => (
         <button key={resolution} className="s1-button s1-button--compact" type="button" disabled={busy === c.id} onClick={() => setAsking({ id: c.id!, resolution })}>
-          {RESOLUTION_NAME[resolution]}
+          {resolutionName(resolution, c.category)}
         </button>
       ))}
     </>
