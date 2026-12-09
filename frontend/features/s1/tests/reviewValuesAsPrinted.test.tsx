@@ -174,6 +174,7 @@ describe("a backend card as printed", () => {
     expect(screen.getByLabelText("Value")).toHaveValue("182.4");
     expect(screen.getByLabelText("Unit")).toHaveValue("MWh");
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "182.5" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Typo in the read" } });
     fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
     const corrected = container.querySelector<HTMLElement>(".s1-xr-card--corrected")!;
     expect(corrected.querySelector(".s1-xr-card__value")?.textContent).toBe("182.5MWhwas 182.4");

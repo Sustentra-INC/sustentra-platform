@@ -42,6 +42,8 @@ export interface ResultBoxTotal {
   state?: ResultState;
   /** Short lines under the table in place of Coverage, e.g. what the total counts as 0. */
   notes?: string[];
+  /** R-6: the labels of the categories this total counts as 0, from the server's flag; absent when it counts none. */
+  countedAsZero?: string[];
   /** The total leaves out categories not in scope for this engagement: their names, for the note's tooltip. */
   excludesLocked?: string[];
   /** Everything in the box is not in scope for this engagement: no figures, nothing to examine. */

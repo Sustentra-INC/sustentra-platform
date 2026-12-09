@@ -293,6 +293,11 @@ export function setupSaveError(error: unknown): SetupSaveError | null {
     if (/reporting_period_end/.test(detail)) return { place: "period", message: "The reporting period ends before it starts." };
     return { place: "page", message: detail };
   }
+  // R-6: a data scope the server refuses ({code, message}); its sentence shows as sent.
+  const refusal = detail as { code?: unknown; message?: unknown } | null | undefined;
+  if (refusal && (refusal.code === "scope3_not_available" || refusal.code === "data_scope_invalid") && typeof refusal.message === "string") {
+    return { place: "page", message: refusal.message };
+  }
   return { place: "page", message: error.detail };
 }
 

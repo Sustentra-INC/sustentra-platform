@@ -13,7 +13,7 @@ import { AiTypeNote } from "./AiTypeNote";
 import { AiValueNote, EstimatedReadNote } from "./AiValueNote";
 import { RereadNote } from "./RereadNote";
 import { ACCEPT_ALL, AI_VALUE, REJECT } from "../constants/copy";
-import { acceptAllCode, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
+import { acceptAllCode, aiAlternativeText, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
 import { warningWords } from "../utils/valueWarnings";
 import type { PageMark, ReviewSpan, ReviewValue, ScopePlacement, ValueRecordEntry, ValueReviewState } from "../types/review";
 import type { Ask } from "../types/requests";
@@ -102,7 +102,7 @@ interface ExtractionReviewProps {
   /** Records a rejection and its reason on the backend; on failure the card goes back to how it was. */
   onPersistReject?: (value: ReviewValue, reason: string) => Promise<void>;
   /** Records a correction on the backend; on failure the card goes back to how it was. */
-  onPersistCorrect?: (value: ReviewValue, next: { value: string; unit: string }) => Promise<void>;
+  onPersistCorrect?: (value: ReviewValue, next: { value: string; unit: string }, reason?: string) => Promise<void>;
   /** Lets the reviewer key a value the reading missed (kept in the session; not yet saved to the backend). */
   allowAddValue?: boolean;
   /** A value was added or filled in by the reviewer: the rest of the workspace follows. */
@@ -140,6 +140,13 @@ const SCOPE_LABEL: Record<ScopePlacement, string> = {
 
 /** The longest reason the API takes (backend api/reviews.py MAX_NOTE). */
 export const MAX_REJECT_REASON = 500;
+/** The longest reason the server takes with a correction (E8). */
+export const MAX_CORRECTION_REASON = 1000;
+
+/** The server's 422 on a correction's reason: `reason_required` in the words the contract gives, any other detail as sent. */
+export function correctionReasonError(detail: string): string {
+  return detail === "reason_required" ? "Say why the value is corrected" : detail;
+}
 const REVIEW_CAP = 60; // stressor render cap; the count still shows the true total
 const NO_ASKS: Ask[] = [];
 
@@ -429,8 +436,9 @@ export function ExtractionReview({
   }
 
   /** Correct one reading: every data point it feeds. */
-  function correct(vs: ReviewValue[], next: { value: string; unit: string }) {
-    if (isSaving(vs)) return;
+  function correct(vs: ReviewValue[], next: { value: string; unit: string }, reason?: string): Promise<string | null> {
+    if (isSaving(vs)) return Promise.resolve(null);
+    const note = reason?.trim().slice(0, MAX_CORRECTION_REASON) || undefined;
     const v = vs[0];
     const now = new Date().toISOString();
     const was = `${v.value}${v.unit ? ` ${v.unit}` : ""}`;
@@ -454,6 +462,7 @@ export function ExtractionReview({
                   actor: reviewerName,
                   at: now,
                   action: v.value ? `corrected from ${was}` : "entered a value the extractor did not find",
+                  ...(note ? { reason: note } : {}),
                 },
               ],
             }
@@ -464,20 +473,28 @@ export function ExtractionReview({
     if (v.reviewState === "to_review") advanceFrom(ids);
     if (!onPersistCorrect) {
       void loadPreview(v.documentId);
-      return;
+      return Promise.resolve(null);
     }
-    holdWhileSaving(
-      vs.map((x) => x.id),
-      Promise.all(
-        vs.map((one) =>
-          onPersistCorrect(one, next).catch((error: unknown) => {
-            onValuesChange((cur) => cur.map((x) => (x.id === one.id ? one : x)));
-            flash(`Correction not saved, back as it was. ${error instanceof Error ? error.message : ""}`.trim());
-          })
-        )
+    // The server's refusal of the reason (422 reason_required / note_invalid) is handed back to the card, which shows it under the box.
+    let refusal: string | null = null;
+    const saves = Promise.all(
+      vs.map((one) =>
+        onPersistCorrect(one, next, note).catch((error: unknown) => {
+          onValuesChange((cur) => cur.map((x) => (x.id === one.id ? one : x)));
+          const detail = error instanceof Error ? error.message : "";
+          // Only the reason's own 422s go under the Reason box; any other failure is a toast, never a raw code.
+          if (detail === "reason_required" || detail === "note_invalid") refusal ??= detail;
+          const sentence = /^[a-z][a-z0-9_]*$/.test(detail) ? "" : detail;
+          flash(`Correction not saved, back as it was. ${sentence}`.trim());
+        })
       )
     );
+    holdWhileSaving(
+      vs.map((x) => x.id),
+      saves
+    );
     void loadPreview(v.documentId);
+    return saves.then(() => refusal);
   }
 
   /** Asks the server what Accept all would take on a document, once every decision still saving has been saved. */
@@ -525,6 +542,7 @@ export function ExtractionReview({
     const lookSkips = preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason));
     const look = valueCards(valuesNamed(documentId, lookSkips.map((x) => x.field)));
     const reasonOf = new Map(lookSkips.map((x) => [x.field, x.reason]));
+    const aiReadOf = new Map(lookSkips.map((x) => [x.field, aiAlternativeText(x)]));
     return {
       take,
       count: preview.would_accept ? take.length || preview.would_accept : 0,
@@ -532,6 +550,8 @@ export function ExtractionReview({
       lookCount: look.length || lookSkips.length,
       /** Each look card's reason (its first value's), for the reasons line. */
       lookReasons: look.length ? look.map((c) => reasonOf.get(candidateIdOf(c[0])) ?? "flagged") : lookSkips.map((x) => x.reason),
+      /** What Sustentra's AI read, per look card (null where it read nothing different or the server sent none). */
+      lookAiReads: look.length ? look.map((c) => aiReadOf.get(candidateIdOf(c[0])) ?? null) : lookSkips.map((x) => aiAlternativeText(x)),
     };
   }
 
@@ -1019,7 +1039,7 @@ export function ExtractionReview({
                         );
                       }
                       const { preview } = state;
-                      const { count, look, lookCount, lookReasons } = previewCards(docId, preview);
+                      const { count, look, lookCount, lookReasons, lookAiReads } = previewCards(docId, preview);
                       if (!count && !lookCount) return null;
                       return (
                         <span className="s1-xr-acceptall">
@@ -1046,7 +1066,7 @@ export function ExtractionReview({
                               {lookCount} {lookCount === 1 ? "value needs" : "values need"} a look first
                             </button>
                           ) : null}
-                          {lookCount ? <span className="s1-muted s1-xr-skipnote">{leftFor(lookReasons, look.flat())}</span> : null}
+                          {lookCount ? <span className="s1-muted s1-xr-skipnote">{leftFor(lookReasons, look.flat(), lookAiReads)}</span> : null}
                           {state.busy ? (
                             <span className="s1-muted s1-xr-skipnote">
                               {ACCEPT_ALL.busy}{" "}
@@ -1102,7 +1122,7 @@ export function ExtractionReview({
                         if (!vs.some((x) => x.id === selectedId)) selectValue(vs[0]);
                       }}
                       onAccept={() => accept(vs)}
-                      onCorrect={(next) => correct(vs, next)}
+                      onCorrect={(next, reason) => correct(vs, next, reason)}
                       onReject={(reason) => reject(vs, reason)}
                       busy={vs.some((x) => saving.has(x.id))}
                       onAddToRequests={() => openAddToRequests(vs)}
@@ -1303,7 +1323,8 @@ function ValueCard({
   selected: boolean;
   onSelect: () => void;
   onAccept: () => void;
-  onCorrect: (next: { value: string; unit: string }) => void;
+  /** Resolves to the server's refusal of the reason, or null when saved (or not saved to a server). */
+  onCorrect: (next: { value: string; unit: string }, reason: string) => Promise<string | null>;
   /** Rejects the reading with the reason the reviewer gave. */
   onReject: (reason: string) => void;
   /** A decision on this reading is still being saved: no other decision until it is. */
@@ -1330,6 +1351,10 @@ function ValueCard({
   };
   const [draftValue, setDraftValue] = useState(v.value);
   const [draftUnit, setDraftUnit] = useState(v.unit);
+  const [draftReason, setDraftReason] = useState("");
+  const [reasonError, setReasonError] = useState<string | null>(null);
+  // A value the reading missed keeps the reason optional; replacing one that is there needs it.
+  const hasValue = !v.missing && v.value !== "" && v.value !== "not found";
   const startRejecting = () => {
     setEditing(false);
     setReason("");
@@ -1339,6 +1364,8 @@ function ValueCard({
     setRejecting(false);
     setDraftValue(v.value);
     setDraftUnit(v.unit);
+    setDraftReason("");
+    setReasonError(null);
     setEditing(true);
   };
   const changed = draftValue.trim() !== v.value || draftUnit.trim() !== v.unit;
@@ -1422,8 +1449,13 @@ function ValueCard({
               className="s1-xr-edit"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!draftValue.trim() || !changed) return;
-                onCorrect({ value: draftValue.trim(), unit: draftUnit.trim() });
+                if (!draftValue.trim() || !changed || (hasValue && !draftReason.trim())) return;
+                setReasonError(null);
+                void onCorrect({ value: draftValue.trim(), unit: draftUnit.trim() }, draftReason).then((refusal) => {
+                  if (!refusal) return;
+                  setReasonError(correctionReasonError(refusal));
+                  setEditing(true);
+                });
                 setEditing(false);
               }}
             >
@@ -1435,8 +1467,27 @@ function ValueCard({
                 <span>Unit</span>
                 <input className="s1-input" value={draftUnit} onChange={(e) => setDraftUnit(e.target.value)} />
               </label>
+              <label className="s1-xr-edit__field s1-xr-edit__field--reason">
+                <span>Reason</span>
+                <input
+                  className="s1-input"
+                  value={draftReason}
+                  maxLength={MAX_CORRECTION_REASON}
+                  required={hasValue}
+                  aria-invalid={reasonError ? true : undefined}
+                  onChange={(e) => {
+                    setDraftReason(e.target.value.slice(0, MAX_CORRECTION_REASON));
+                    setReasonError(null);
+                  }}
+                />
+                {reasonError ? (
+                  <span className="s1-field-error" role="alert">
+                    {reasonError}
+                  </span>
+                ) : null}
+              </label>
               <div className="s1-xr-edit__actions">
-                <button className="s1-button s1-button--pri" type="submit" disabled={!draftValue.trim() || !changed}>
+                <button className="s1-button s1-button--pri" type="submit" disabled={!draftValue.trim() || !changed || (hasValue && !draftReason.trim())}>
                   Save correction
                 </button>
                 <button className="s1-button" type="button" onClick={() => setEditing(false)}>
@@ -1563,15 +1614,20 @@ const valuesWord = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
 
 /** "Left for you: 2 with a warning (unit unclear), 1 suggested by Sustentra's AI.": the preview's reasons, with the
  *  reading's own warning words beside "with a warning". */
-function leftFor(reasons: string[], values: ReviewValue[]): string {
+function leftFor(reasons: string[], values: ReviewValue[], aiReads: (string | null)[] = []): string {
   const counts = new Map<string, number>();
-  for (const reason of reasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  const aiParts: string[] = [];
+  reasons.forEach((reason, i) => {
+    // A value Sustentra's AI read differently is named one by one, with what the AI read.
+    if (reason === "ai_disagrees") aiParts.push(ACCEPT_ALL.aiDisagrees(aiReads[i] ?? null));
+    else counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  });
   const words = warningWords(values.flatMap((v) => v.warnings ?? []));
   const parts = [...counts].map(([reason, n]) => {
     const said = `${n} ${ACCEPT_ALL.reasons[reason] ?? reason}`;
     return reason === "flagged" && words.length ? `${said} (${words.join(", ")})` : said;
   });
-  return ACCEPT_ALL.left(parts);
+  return ACCEPT_ALL.left([...parts, ...aiParts]);
 }
 
 /** "Accept N values?": what Accept all takes and what it leaves, from the server's preview. */

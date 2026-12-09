@@ -44,7 +44,7 @@ from backend.app.services import calculation_lines as cl
 from backend.app.services import ai_value_check, category_lock, engagement_service, line_fuel, partly_read
 from backend.app.services.engagement_recalculation_service import parse_inputs
 from backend.app.services.reviewed_evidence import MOBILE, STATIONARY
-from backend.app.services.review_bulk_service import Plan, plan_accept_all
+from backend.app.services.review_bulk_service import AI_DISAGREES_REASON, Plan, plan_accept_all
 from backend.app.services.review_decision_service import AuditContext, CountChanged
 
 register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
@@ -62,7 +62,8 @@ class AcceptAllRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Also accept the values a warning flagged (unit unclear, estimated read, ...): the preparer chose to.
-    # Sustentra's AI readings and values flagged possible_double_count are never accepted in bulk, whatever this says.
+    # Sustentra's AI readings, values its AI read differently (ai_disagrees) and values flagged possible_double_count are
+    # never accepted in bulk, whatever this says.
     include_flagged: bool = False
     # Only these values (candidate ids, as listed by GET /documents/{id}/extraction-result/latest; the review
     # screen's ``candidate:<id>`` key works too). Null: every value of the document.
@@ -262,6 +263,8 @@ async def accept_all(
         user_agent=request.headers.get("user-agent"),
     )
 
+    held_ai_disagrees = 0  # set by plan() below, under the lock: how many values were left for Sustentra's AI disagreeing
+
     def summary_for(count: int) -> dict[str, Any]:
         return {
             "event_type": BULK_ACCEPTED,
@@ -275,12 +278,16 @@ async def accept_all(
             "user_agent": context.user_agent,
             # ids and counts only: never a value, a unit or a file name
             "metadata": {"document_id": document_id, "engagement_id": str(engagement["id"]), "count": count,
-                         "include_flagged": body.include_flagged},
+                         "include_flagged": body.include_flagged,
+                         "held_ai_disagrees": held_ai_disagrees},
         }
 
     def plan(decisions: list[dict[str, Any]]) -> Plan:
         # called with the decisions as read under the document's lock
-        return _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement, partly, fuel_differs)
+        nonlocal held_ai_disagrees
+        planned = _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement, partly, fuel_differs)
+        held_ai_disagrees = _held(planned.skipped).get(AI_DISAGREES_REASON, 0)
+        return planned
 
     try:
         records, skipped = reviews_api.current_service().accept_document(

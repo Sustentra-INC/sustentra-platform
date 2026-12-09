@@ -26,6 +26,8 @@ export interface InventoryTotal {
   recomputed: number | null;
   /** Open work remains, so the recalculated total is a lower bound. */
   partial: boolean;
+  /** R-6: the labels of the categories counted as 0, from the server's flag; absent when none. */
+  countedAsZero?: string[];
   /** Leaves out categories not in scope for this engagement: their names, for the note's tooltip. */
   excludesLocked?: string[];
 }
@@ -42,6 +44,8 @@ export interface LiveStatementRow {
   state: ResultState | null;
   /** A scope total. */
   total: boolean;
+  /** R-6: the categories a scope total counts as 0 (the server's flag), by label. */
+  countedAsZero?: string[];
 }
 
 export interface LiveDifference {
@@ -177,6 +181,7 @@ export function liveStatementFigures(
         outcome: compare(totalLabel, total.reported, total.recomputed, !total.state, total.reported, null, total.state ?? null),
         state: total.state ?? null,
         total: true,
+        ...(total.countedAsZero ? { countedAsZero: total.countedAsZero } : {}),
       });
     }
   }
