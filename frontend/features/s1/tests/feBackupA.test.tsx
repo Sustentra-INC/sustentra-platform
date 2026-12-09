@@ -78,6 +78,19 @@ describe("totals that count a category as 0", () => {
     expect(statement.rows.find((r) => r.total && r.label.startsWith("Total Scope 1"))?.countedAsZero ?? statement.rows.filter((r) => r.total)[0].countedAsZero).toEqual(["Process sources", "Agricultural sources"]);
   });
 
+  it("drops the browser-built 'Counted as 0' line for a total the server sent, and keeps it where the server sent nothing", () => {
+    const { boxTotals } = liveResultsFromRecalculation(flagged);
+    // Scope 1 and Scope 2 location carry the server's data: only its line shows.
+    expect(boxTotals.scope1?.notes ?? []).not.toContainEqual(expect.stringContaining("Counted as 0"));
+    expect(boxTotals.scope2_location?.notes ?? []).not.toContainEqual(expect.stringContaining("Counted as 0"));
+    // With no server data at all (older backend, demo), the old line stays as the fallback.
+    const { boxTotals: older } = liveResultsFromRecalculation(base);
+    expect(older.scope1?.notes).toEqual([
+      "Counted as 0 (not calculated yet): process sources, purchased industrial gases, agricultural sources.",
+    ]);
+    expect(older.scope1?.countedAsZero).toBeUndefined();
+  });
+
   it("is worded as the ticket says", () => {
     render(<CountedAsZeroNote labels={["Process sources", "Agricultural sources"]} />);
     expect(screen.getByText("Includes categories counted as 0: Process sources, Agricultural sources")).toBeInTheDocument();
