@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from backend.app.services.ai_extraction import AI_DISAGREES
+from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
 from backend.app.services.reviewed_evidence import (
     DATED_TYPES,
     PERIOD_FIELDS,
@@ -184,6 +184,8 @@ def plan_accept_all(
             continue
         seen.add(key)
         flags = flag_codes(item.get("validation_flags"))
+        if AI_DISAGREES in flags and alternative_agrees(item, items):  # equal once units and format are normalised
+            flags = [f for f in flags if f != AI_DISAGREES]
         if wanted is not None and key not in wanted:
             plan.skipped.append({"field": key, "reason": NOT_SELECTED})
         elif resolved.decision is not None:
