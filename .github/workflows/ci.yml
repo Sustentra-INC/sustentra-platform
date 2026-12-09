@@ -6,6 +6,8 @@ name: ci
 
 on:
   pull_request:
+    # Drafts don't run CI (the build queue is shared); marking a PR ready runs it in full.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   push:
     branches: [main, staging]
@@ -18,8 +20,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    # Which halves a pull request touches, so a frontend-only change skips the backend shards and a
+    # backend-only change skips the frontend build. Pushes to main/staging and manual runs run everything.
+    # Shared fixtures count for both sides: frontend tests read backend/tests/fixtures, and backend tests
+    # read frontend/features/s1/tests/fixtures.
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"; echo "frontend=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(git diff --name-only "$(git merge-base "$BASE" "$HEAD")" "$HEAD")
+          echo "$files"
+          # Backend runs unless every file is frontend-only (frontend code or frontend docs, not shared fixtures).
+          if echo "$files" | grep -v -E '^(frontend/|docs/frontend/)' | grep -q . \
+             || echo "$files" | grep -q -E '^frontend/features/s1/tests/fixtures/'; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"; else echo "backend=false" >> "$GITHUB_OUTPUT"; fi
+          # Frontend runs unless every file is backend-only (not shared fixtures).
+          if echo "$files" | grep -v -E '^backend/' | grep -q . \
+             || echo "$files" | grep -q -E '^backend/tests/fixtures/'; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"; else echo "frontend=false" >> "$GITHUB_OUTPUT"; fi
+
   backend-lint:
     # Install, pinned-requirements check, ruff and mypy run once, in parallel with the shards.
+    needs: scope
+    if: needs.scope.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +100,8 @@ jobs:
     # `test-durations-*` artifacts of a green run into one folder and run
     #   python scripts/merge_test_durations.py <folder> > .test_durations
     name: backend-tests (${{ matrix.shard }}/6)
+    needs: scope
+    if: needs.scope.outputs.backend == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -161,13 +200,18 @@ jobs:
   backend:
     # The required status check. Always runs; fails if lint or any shard failed.
     runs-on: ubuntu-latest
-    needs: [backend-lint, backend-tests]
-    if: always()
+    needs: [scope, backend-lint, backend-tests]
+    # Skipped for a draft (it can't be merged; marking it ready runs everything).
+    if: always() && needs.scope.result == 'success'
     steps:
       - name: Lint and all shards must have passed
         run: |
+          echo "scope: backend=${{ needs.scope.outputs.backend }}"
           echo "backend-lint: ${{ needs.backend-lint.result }}"
           echo "backend-tests: ${{ needs.backend-tests.result }}"
+          if [ "${{ needs.scope.outputs.backend }}" != "true" ]; then
+            echo "No backend files changed: lint and shards were skipped."; exit 0
+          fi
           if [ "${{ needs.backend-lint.result }}" != "success" ] || [ "${{ needs.backend-tests.result }}" != "success" ]; then
             echo "::error::backend lint or a test shard did not succeed"
             exit 1
@@ -249,6 +293,8 @@ jobs:
           if-no-files-found: warn
 
   frontend:
+    needs: scope
+    if: needs.scope.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -278,6 +324,9 @@ jobs:
     # TEST-002: one Playwright smoke test of the whole account lifecycle against the
     # real stack - db, mailpit and api from docker-compose.yml, the web app as a
     # production build on the runner (faster and closer to prod than `next dev`).
+    needs: scope
+    # The whole stack: runs when either half changed.
+    if: needs.scope.outputs.backend == 'true' || needs.scope.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

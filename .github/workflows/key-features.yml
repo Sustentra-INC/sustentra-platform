@@ -6,6 +6,7 @@ name: key-features
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["frontend/**"]
 
 permissions:
@@ -13,6 +14,8 @@ permissions:
 
 jobs:
   key-features:
+    # Drafts don't run it; marking the PR ready does.
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     defaults:
       run:
