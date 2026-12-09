@@ -140,6 +140,9 @@ Claude yet, and the feature is off everywhere.
 | `AI_WINDOW_PAGES` | `5` | Claude reading (values): at most this many pages in one part. |
 | `AI_INLINE_BUDGET_SECONDS` | `60` | Inline mode (inside the upload request): no part starts after this many seconds; the pages left are marked `ai_read_in_part`. |
 | `AI_MONTHLY_CAP_USD` | `25` | Per-organization monthly cap (UTC calendar month; enforced before each call against the `ai_usage` ledger, which records every call; used by Methodology review prefill). |
+| `AI_AGREEMENT_CHECK_ENABLED` | `false` | The agreement check (see "The agreement check" below): a second, independent AI read labels each rule value `agree`, `disagree`, `ai_silent` or `not_checked`. Needs `AI_SUGGESTIONS_ENABLED`. Not in the deploy files; off, nothing changes. |
+| `AI_AGREEMENT_CHECK_MAX_CALLS` | `10` | The check's calls per document (a log is sampled evenly). |
+| `AI_AGREEMENT_CHECK_CAP_FRACTION` | `0.8` | The check stops at this fraction of `AI_MONTHLY_CAP_USD`; the unread values are `not_checked`, never partly read. |
 
 ### Claude routing (document type)
 
@@ -293,6 +296,21 @@ only suggests.
   only: `ai_extraction: ai_suggested n, ai_disagrees n, ai_conflict n, dropped n (reason n, ...),
   cost $x, windows k of m`. Logs carry ids, counts, cost and duration, never text. AI off: the
   pipeline output is byte-identical.
+
+### The agreement check (a second, independent reading)
+
+`services/ai_value_check.py`, off by default (`AI_AGREEMENT_CHECK_ENABLED`, needs `AI_SUGGESTIONS_ENABLED`; not in the
+deploy files). After the rules and the usual read, `AiExtraction.assist(..., check=CheckPlan)` reads the document once
+more, independently (the independent path of the accuracy test, asking the rules' fields only, no saved progress, no
+cache) and `ai_value_check` compares its candidates with the rules' own, by candidate id, with production's
+normalisation (`ai_extraction.same_value`, `fuel_units` and refrigerant mass conversions, ISO days, whole-token name
+prefixes; a masked number or a date with no year is silent). Each value the rules read gets `ai_check` on its item
+(`agree | disagree | ai_silent | not_checked`, in its own key, never in `validation_flags`) and the result gets
+`ai_check_summary`. `disagree` raises the existing `ai_disagrees` flag and `ai_alternative`; nothing else is flagged and no
+value, record or id is changed. Limits: `AI_AGREEMENT_CHECK_MAX_CALLS` calls per document (default 10; a log is sampled
+evenly), and a stop at `AI_AGREEMENT_CHECK_CAP_FRACTION` (0.8) of `AI_MONTHLY_CAP_USD`: the unread values are `not_checked`.
+**A stopped or failed check adds no warning, so it never makes a document partly read.** A re-read starts from a fresh
+result and re-runs the check. Surfaces and the contract: `docs/api-contracts/ai-agreement.md`.
 
 ### Where Sustentra's AI may fill a field the rules left empty (per type)
 
