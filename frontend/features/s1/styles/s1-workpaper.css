@@ -5000,3 +5000,4 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-mb-boxhead { padding-block: var(--sp-3); }
 .s1-mb-table th.s1-mb-item { width: 22%; }
 .s1-mb-subhead--end { justify-content: flex-end; border-bottom: 0; }
+.s1-mb-section { margin: var(--sp-3) 0 0; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); }

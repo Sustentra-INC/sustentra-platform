@@ -2,7 +2,7 @@
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
 import { ProvenanceLabel, type ProvenanceAction } from "./ProvenanceLabel";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDown, ChevronRight } from "lucide-react";
 
@@ -93,6 +93,12 @@ const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: M
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
 const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:scope1": "Add source", "factor:scope2": "Add source", gwp: "Add GWP set" };
 const ADD_ROW_HOME = ["entities", "factor:scope1", "factor:scope2", "gwp"];
+/** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box of each section. */
+const SECTION_OF: Record<string, string> = {
+  boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
+  scope2_market: "Inventory Boundary", biogenic: "Inventory Boundary", exclusions: "Inventory Boundary",
+  factors: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
+};
 /** In the boundary box the entity rows come before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
 const BOUNDARY_TAIL_START = "exclusion:boundary";
 /** The smallest year the Base year box takes (the server's 422 says the same). */
@@ -1518,14 +1524,18 @@ export function BackendMethodologyReview({
 
       {show === "review" && boxViews.length === 0 ? <p className="s1-mr-muted">Nothing is waiting for review.</p> : null}
 
-      {boxViews.map(({ box, defs }) => {
+      {boxViews.map(({ box, defs }, index) => {
+        const section = SECTION_OF[box.box];
+        const newSection = section && section !== SECTION_OF[boxViews[index - 1]?.box.box ?? ""];
         const result = boxResults[box.box];
         const skipped = new Map((result?.skipped ?? []).map((x) => [x.fieldId, x.reason]));
         const asked = followUp ? openFollowUp(followUp.asks, box.requestKey) : undefined;
         const historyOpen = historyOf === box.box;
         const open = show === "review" || !folded.has(box.box);
         return (
-          <section key={box.box} className={`s1-mr-card s1-mb-box${open ? " is-open" : ""}`} data-box={box.box} aria-labelledby={`s1-mb-box-${box.box}`}>
+          <Fragment key={box.box}>
+          {newSection ? <h2 className="s1-mb-section">{section}</h2> : null}
+          <section className={`s1-mr-card s1-mb-box${open ? " is-open" : ""}`} data-box={box.box} aria-labelledby={`s1-mb-box-${box.box}`}>
             <div className="s1-mr-card__head s1-mb-boxhead">
               <h2 id={`s1-mb-box-${box.box}`} className="s1-mr-card__title">
                 <button
@@ -1579,6 +1589,7 @@ export function BackendMethodologyReview({
             {historyOpen ? <BoxHistory engagementId={engagementId} box={box} refreshKey={data} /> : null}
             {open ? <div className="s1-mr-card__body">{renderBody(box.box, defs, skipped)}</div> : null}
           </section>
+          </Fragment>
         );
       })}
 

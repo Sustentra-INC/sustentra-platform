@@ -168,7 +168,7 @@ describe("Methodology review on real data", () => {
 
   it("renders the boxes, then each field with its value, the suggestion chip and the rejection's reason", async () => {
     const { onActivity } = await open();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Methodology review", "Organizational boundary", "GWP factors source", "Emission factors source"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Methodology review", "Inventory Boundary", "Organizational boundary", "Methods", "GWP factors source", "Emission factors source"]);
     const approach = row("Consolidation approach");
     expect(within(approach).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
     expect(within(approach).queryByText("Pending")).toBeNull();
@@ -1099,8 +1099,8 @@ describe("filter: the lines that need review", () => {
 describe("the boxes", () => {
   it("sets each group in a box of its own and folds a box from its title", async () => {
     await open();
-    expect(screen.queryByRole("heading", { name: "Inventory Boundary" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Methods" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Inventory Boundary" }).closest(".s1-mr-card")).toBeNull(); // plain heading, no card
+    expect(screen.getByRole("heading", { name: "Methods" }).closest(".s1-mr-card")).toBeNull();
     const toggle = screen.getByRole("button", { name: "Organizational boundary" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(toggle);

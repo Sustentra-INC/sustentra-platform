@@ -138,10 +138,13 @@ describe("the page, box by box", () => {
     await open();
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(titles.filter((t) => t !== "Methodology review")).toEqual([
+      "Inventory Boundary",
       "Organizational boundary",
       "Gases covered",
       "Scope 2 location-based",
+      "Methods",
       "Calculation methodology",
+      "Base year and recalculation",
       "Base year and recalculation",
     ]);
     expect(screen.queryByText("Scope 1 emission categories")).toBeNull();
