@@ -5077,3 +5077,8 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 
 /* Engagement picker: the right column stacks the picker row and the new-engagement form. */
 .s1-setup-card__stack { display: flex; flex-direction: column; gap: var(--sp-3); }
+
+/* Methodology: a value suggested from Setup or the documents (its origin label and documents), and the one quiet
+   line in a box with nothing in it yet. */
+.s1-mb-known { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); }
+.s1-mb-nothing { margin: 0 0 var(--sp-2); }
