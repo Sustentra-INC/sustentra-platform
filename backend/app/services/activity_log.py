@@ -650,7 +650,7 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} asked for {doc()} to be read"
         case "document_exact_copy_set_aside":
             original = _document(ctx, {"document_id": meta.get("original_document_id")})
-            return f"Set aside: exact copy of {original} ({doc()})"
+            return f"{a} set aside {doc()} as an exact copy of {original}"
         case "document_type_confirmed":
             return f"{a} confirmed the type of {doc()}"
         case "document_partial_accepted":

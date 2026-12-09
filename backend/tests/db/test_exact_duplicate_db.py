@@ -260,7 +260,7 @@ def test_the_system_logs_the_automatic_set_aside_and_only_for_a_copy(stores: Any
     items = call("GET", f"/api/v1/engagements/{eng}/activity?limit=200", "a_member").json()["items"]
     found = [i for i in items if "exact copy" in i["summary"]]
     assert len(found) == 1, items
-    assert found[0]["summary"] == "Set aside: exact copy of FresnoDC_Gas_2025-07.txt (EDGE_copy.txt)"
+    assert found[0]["summary"] == "Sustentra set aside EDGE_copy.txt as an exact copy of FresnoDC_Gas_2025-07.txt"
     assert copy["document_id"] in str(found[0])
 
 
