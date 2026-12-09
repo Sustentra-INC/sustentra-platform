@@ -151,6 +151,24 @@ describe("recalculation → verification rows", () => {
 });
 
 describe("recalculation inputs panel", () => {
+  it("shows a possible duplicate as a label and file names, the sentence behind Details", () => {
+    const onOpenDocument = vi.fn();
+    const result: Recalculation = {
+      ...RESULT,
+      needs_input: [
+        { kind: "possible_double_count", key: "f1", finding_id: "f1", title: "Same document twice", message: "a.pdf and b.pdf hold the same 1 record.",
+          document_refs: [{ document_id: "A", file_name: "a.pdf" }, { document_id: "B", file_name: "b.pdf" }] },
+      ],
+    };
+    render(<RecalculationInputs result={result} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} onOpenDocument={onOpenDocument} />);
+    expect(screen.getByText("Same document twice")).toBeTruthy();
+    expect(screen.queryByText(/hold the same 1 record/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "b.pdf" }));
+    expect(onOpenDocument).toHaveBeenCalledWith("B");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByText(/hold the same 1 record/)).toBeTruthy();
+  });
+
   it("asks for a missing grid region and saves the choices", () => {
     const onSave = vi.fn();
     const result: Recalculation = {

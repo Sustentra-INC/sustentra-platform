@@ -117,8 +117,38 @@ def _source_name(record: EvidenceRecord) -> str:
     return f"{record.facility} {what}{item}"
 
 
+# The short label of each trigger (2 to 5 words), so a screen can show one line per finding and keep ``message`` as
+# the detail. Triggers about a kind of record say it in that kind's words (a bill, a fill-up, a service entry).
+_UNIT_WORD = {"mobile_combustion": "fill-up", "fugitive_refrigerants": "service entry"}
+_UNIT_WORDS = {"mobile_combustion": "fill-ups", "fugitive_refrigerants": "service entries"}
+_TITLES = {
+    "missing_month": "Missing months",
+    "incomplete_year": "Period gap",
+    "duplicate_statement_in_same_file": "Statement printed twice",
+    "same_document_reuploaded_with_different_file_name": "Same document twice",
+    "revised_bill_replaces_earlier": "Bill revised",
+    "overlapping_period": "Overlapping days",
+    "overlap_same_source_different_document_id": "Overlapping bills",
+    "cross_year_counted_in_full": "Bill crosses period edge",
+    "outside_period": "Outside reporting period",
+    "date_missing": "No service period",
+}
+
+
+def _title(trigger: str, category: str) -> str:
+    """The short label for a finding. ``trigger`` and the source decide it; the wording of ``message`` never does."""
+
+    word = _UNIT_WORD.get(category, "bill")
+    if trigger == "duplicate_period_amount_with_different_invoice_id":
+        return f"Same {word} on two documents"
+    if trigger == "duplicate_counting_risk":
+        return "Possible duplicate" if word == "bill" else f"Same {word} twice"
+    return _TITLES.get(trigger, "Check this")
+
+
 def _finding(check: str, trigger: str, severity: str, records: list[EvidenceRecord], message: str,
-             pairs: list[tuple[EvidenceRecord, EvidenceRecord]] | None = None, **detail: Any) -> dict[str, Any]:
+             pairs: list[tuple[EvidenceRecord, EvidenceRecord]] | None = None, title: str | None = None,
+             **detail: Any) -> dict[str, Any]:
     """``pairs``: for a duplicate or overlap, the two records each pair of it is about (BE-15c); they flag the
     records, and ``id`` (a stable hash of the check, trigger and the sorted record keys) names the finding."""
 
@@ -132,6 +162,9 @@ def _finding(check: str, trigger: str, severity: str, records: list[EvidenceReco
         "records": list(dict.fromkeys(r.label for r in records)),
         "record_refs": [{"document_id": r.document_id, "record_key": _key(r), "label": r.label}
                         for r in {_key(r): r for r in records}.values()],
+        "title": title or _title(trigger, first.category),
+        "document_refs": [{"document_id": d, "file_name": n}
+                          for d, n in {r.document_id: r.file_name for r in records}.items()],
         "message": message, "detail": detail,
     }
     if pairs is not None:
@@ -276,7 +309,9 @@ def _duplicates(records: list[EvidenceRecord]) -> tuple[list[dict[str, Any]], se
         elif len(accounts) > 1:
             trigger = "duplicate_period_amount_with_different_invoice_id"
             message = (f"{a.label} and {b.label} have the same dates and amounts but different accounts "
-                       f"({', '.join(sorted(accounts))}). Confirm they are separate meters, not one bill counted twice.")
+                       f"({', '.join(sorted(accounts))}). Confirm they are separate "
+                       f"{_UNIT_WORDS.get(a.category, 'meters')}, not one {_UNIT_WORD.get(a.category, 'bill')} "
+                       "counted twice.")
         else:
             trigger = "duplicate_counting_risk"
             message = (f"{a.label} and {b.label} have the same {_source_name(a)} dates and amounts: "
@@ -412,7 +447,8 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                     trigger, severity = "overlapping_period", "review"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
                                f"{_source_name(a)} on different accounts ({a.account}, {b.account}). Confirm they "
-                               "are separate meters; if one bill repeats the other, mark it as a duplicate.")
+                               f"are separate {_UNIT_WORDS.get(a.category, 'meters')}; if one repeats the other, mark it "
+                               "as a duplicate.")
                 else:
                     trigger, severity = "overlap_same_source_different_document_id", "warning"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
@@ -657,7 +693,7 @@ def flags_by_record(findings: list[dict[str, Any]]) -> dict[str, list[dict[str, 
                 out[mine].append({
                     "finding_id": f["id"], "flag": name, "trigger": f["trigger"], "severity": f["severity"],
                     "other_record_key": other, "other_document_id": refs[other]["document_id"],
-                    "other_label": refs[other]["label"], "reason": f["message"],
+                    "other_label": refs[other]["label"], "reason": f["message"], "title": f.get("title"),
                     "resolved": f["resolved"], "open": f["open"]})
     return dict(out)
 
@@ -666,7 +702,8 @@ def open_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One ``needs_input`` entry per unresolved possible duplicate: its category is never shown as complete."""
 
     return [{"kind": "possible_double_count", "key": f["id"], "finding_id": f["id"], "category": f["category"],
-             "message": f["message"]} for f in findings if f.get("open")]
+             "message": f["message"], "title": f.get("title"), "trigger": f["trigger"],
+             "document_refs": f.get("document_refs", [])} for f in findings if f.get("open")]
 
 
 # =========================================================================================

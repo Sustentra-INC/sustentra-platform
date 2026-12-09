@@ -105,3 +105,42 @@ describe("resolving a possible duplicate or overlap on screen", () => {
     expect(onOpenDocument).toHaveBeenCalledWith("DOC-2");
   });
 });
+
+describe("compact finding lines", () => {
+  const dup = check({
+    check: "Q-003", trigger: "same_document_reuploaded_with_different_file_name", severity: "warning", id: "F-9",
+    title: "Same document twice", documents: ["A", "B"],
+    document_refs: [{ document_id: "A", file_name: "FresnoDC_Gas_2025-07.pdf" }, { document_id: "B", file_name: "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf" }],
+    message: "FresnoDC_Gas_2025-07.pdf and EDGE_duplicate_Fresno_gas_bill_July_copy.pdf hold the same 1 record (same dates and amounts): the same document seems to be uploaded twice. Mark one as a duplicate in Supporting documents.",
+  });
+
+  it("shows the label and the document names on one line, and the sentence only behind Details", () => {
+    const onOpenDocument = vi.fn();
+    render(<QualityChecksPanel checks={[dup]} initiallyOpen onOpenDocument={onOpenDocument} />);
+    expect(screen.getByText("Same document twice")).toBeTruthy();
+    expect(screen.queryByText(/seems to be uploaded twice/)).toBeNull();
+    const link = screen.getByRole("button", { name: "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf" });
+    expect(link.getAttribute("title")).toBe("EDGE_duplicate_Fresno_gas_bill_July_copy.pdf");
+    fireEvent.click(link);
+    expect(onOpenDocument).toHaveBeenCalledWith("B");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByText(/seems to be uploaded twice/)).toBeTruthy();
+  });
+
+  it("folds more than five findings behind Show all N", () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ ...dup, id: `F-${i}`, title: `Label ${i}` }));
+    render(<QualityChecksPanel checks={many} initiallyOpen />);
+    expect(screen.getAllByRole("button", { name: "Details" })).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(screen.getAllByRole("button", { name: "Details" })).toHaveLength(7);
+  });
+
+  it("shows a record flag as its label, the other document and Details", () => {
+    const flag = { finding_id: "F-1", flag: "possible_duplicate_of" as const, other_document_id: "DOC-2", other_label: "bill-2.pdf", reason: "Long sentence here.", title: "Possible duplicate", open: true };
+    render(<RecordQualityFlags flags={[flag]} onOpenDocument={vi.fn()} />);
+    expect(screen.getByText(/Possible duplicate/)).toBeTruthy();
+    expect(screen.queryByText(/Long sentence here/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByText(/Long sentence here/)).toBeTruthy();
+  });
+});
