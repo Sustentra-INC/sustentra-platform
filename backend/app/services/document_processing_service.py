@@ -44,9 +44,11 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from backend.app.core.config import get_settings
+from backend.app.repositories.document_repository import AttachmentAlreadyAdded
 from backend.app.repositories.processing_run_repository import ProcessingRun
 from backend.app.services import ai_read_progress, auto_read, document_audit
 from backend.app.services import document_split as split
+from backend.app.services import email_attachments
 from backend.app.services.document_parts import READING
 
 logger = logging.getLogger("sustentra.processing")
@@ -195,7 +197,10 @@ class DocumentProcessingService:
         if started is None:
             return self._runs.get(run.run_id) or run, None
         outcome = self.execute(started, resume=False)  # nothing reads on after a request: no saved progress
-        return self.finish(started, outcome, retry=False), outcome
+        finished = self.finish(started, outcome, retry=False)
+        if outcome.status == "completed":
+            self._read_attachments_inline(started)
+        return finished, outcome
 
     # --- reading ------------------------------------------------------------------------------
 
@@ -220,7 +225,7 @@ class DocumentProcessingService:
         params = RunParams.of(run)
         try:
             chunked: dict[str, Any] = {}
-            halt = self._split_halt(run, document, path, params)
+            halt = self._attachments_halt(run, document, path) or self._split_halt(run, document, path, params)
             if halt is not None:  # one file, several documents: the parts are read on their own, this one counts nothing
                 chunked = {"halt_override": halt}
             elif self._chunking is not None:
@@ -307,6 +312,64 @@ class DocumentProcessingService:
         # make nothing new, keep the parent out of the totals
         self._ensure_reads(run, existing)
         return {"code": split.HALT_SPLIT, "message": split.children_message(existing)}
+
+    def _attachments_halt(self, run: ProcessingRun, document: dict[str, Any], path: Any) -> dict[str, str] | None:
+        """B7: an email whose attachments are readable documents. Each becomes a document of its own, once: the child
+        carries the attachment's key (its place in the email and the hash of its bytes) and the store refuses a second
+        child with the same key, so a re-read, or two reads at once, make none twice. The email counts nothing.
+        Queued mode asks for each child's read here (the reader takes them as runs of their own); inline mode reads
+        them after this run has ended (``run_inline``), so the email's lease never covers the children's reads.
+        ``None`` for any other file, an attachment, or an email with nothing to read: it is read as before."""
+
+        if document.get("parent_document_id") or not email_attachments.is_email(
+                document.get("file_name"), document.get("mime_type")):
+            return None
+        found = email_attachments.find(path)
+        if not found.attachments:
+            return None
+        parent_id = str(document["document_id"])
+        lister = getattr(self._uploads, "list_children", None)
+        existing = list(lister(parent_id)) if lister is not None else []
+        made = {c.get("parent_attachment_key") for c in existing}
+        for attachment in found.attachments:
+            if attachment.key in made:
+                continue
+            try:
+                child = self._uploads.upload_document(
+                    engagement_id=str(document["engagement_id"]), file_name=attachment.file_name,
+                    content=attachment.content, mime_type=attachment.mime_type,
+                    document_role=str(document.get("document_role") or "source_evidence"),
+                    uploaded_by=str(document.get("uploaded_by") or run.requested_by),
+                    org_id=run.org_id, batch_id=document.get("batch_id"),
+                    uploaded_by_client=bool(document.get("uploaded_by_client")), parent_document_id=parent_id,
+                    parent_attachment_key=attachment.key)
+            except AttachmentAlreadyAdded:  # a read running at the same time made it first
+                continue
+            made.add(attachment.key)
+            document_audit.record_automatic(document_audit.DOCUMENT_UPLOADED, run.org_id, child, via="email_attachment",
+                                            parent_document_id=parent_id)
+            if get_settings().s1_processing == "queued":
+                self._ask_read(child, run)
+        if get_settings().s1_processing == "queued":
+            self._ensure_reads(run, list(lister(parent_id)) if lister is not None else [])
+        self._mark_split(document, len(found.attachments))
+        return {"code": split.HALT_SPLIT, "message": email_attachments.message(found)}
+
+    def _read_attachments_inline(self, run: ProcessingRun) -> None:
+        """Inline mode, after the email's own run has ended: read each attachment that has no read yet, one run each.
+        A failure of one never stops the others (it has its own run and status)."""
+
+        document = self._uploads.get_document(run.document_id) or {}
+        lister = getattr(self._uploads, "list_children", None)
+        if (lister is None or document.get("parent_document_id") or not document.get("split_parts")
+                or not email_attachments.is_email(document.get("file_name"), document.get("mime_type"))):
+            return
+        for child in lister(run.document_id):
+            if child.get("parent_attachment_key"):
+                try:
+                    self._ensure_reads(run, [child])
+                except Exception as exc:  # the email's run is over; the child is asked for again by a re-read
+                    logger.error("attachment_read_not_made", extra={"error_type": type(exc).__name__})
 
     def _mark_split(self, document: dict[str, Any], parts: int) -> None:
         """Say on the file's own record that it was split (``split_parts``), so a read with the switch off knows to look
