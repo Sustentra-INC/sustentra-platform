@@ -315,10 +315,10 @@ const SUGGESTIONS = ["Explain materiality", "What emission factor is used?", ...
 const CONNECTED_SUGGESTIONS: Partial<Record<NavKey, string[]>> = {
   dashboard: ["What needs my attention first?", "Where does this engagement stand?"],
   setup: ["What does limited assurance mean here?", "Which facilities are in scope?"],
-  evidence: ["Which documents are blocked, and why?", "What is missing for Kent Cannery?"],
-  requests: [...(SHOW_COVERAGE ? ["What is still missing?"] : []), "Draft a request for the missing September gas bill"],
+  evidence: ["Which documents are blocked, and why?", "Which documents still need a facility?"],
+  requests: [...(SHOW_COVERAGE ? ["What is still missing?"] : []), "What should I ask the client for next?"],
   coverage: ["What is still missing?", "Which checks are ready?"],
-  results: ["Why does Scope 2 market-based differ?", "Which results are not examined yet?"],
+  results: ["Which totals are still counted as 0?", "Which results are not examined yet?"],
   output: ["What is left before the statement can be issued?"],
 };
 

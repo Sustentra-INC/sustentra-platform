@@ -87,6 +87,17 @@ describe("the answer", () => {
   });
 });
 
+describe("punctuation after a chip", () => {
+  it("drops a sentence mark left alone on its own line, and keeps one that ends a sentence", () => {
+    const citation = { ref: "doc:D0", kind: "document", label: "bill.pdf" } as never;
+    const { container } = render(<ServerAnswer text={"The bill is missing [doc:D0]\n.\nIt ends here."} citations={[citation]} onOpen={vi.fn()} />);
+    expect(container.textContent).toBe("The bill is missing bill.pdf\n\nIt ends here.");
+    cleanup();
+    const again = render(<ServerAnswer text="See [doc:D0]. Then act." citations={[citation]} onOpen={vi.fn()} />);
+    expect(again.container.textContent).toBe("See bill.pdf. Then act.");
+  });
+});
+
 describe("the panel on the real engagement", () => {
   const open = (extra: Partial<React.ComponentProps<typeof AssistantWidget>> = {}) => {
     const server = { engagementId: "ENG-1", onOpenCitation: vi.fn(), onDraft: vi.fn() };

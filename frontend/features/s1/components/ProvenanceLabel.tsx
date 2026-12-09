@@ -41,10 +41,11 @@ function when(at?: string | null): string {
 }
 
 /** The words of a label. An AI reading never reads "Accepted". */
-export function provenanceText(p: { source: ProvenanceSource; action?: ProvenanceAction; by?: string | null; at?: string | null; detail?: string; read?: boolean }): string {
+export function provenanceText(p: { source: ProvenanceSource; action?: ProvenanceAction; by?: string | null; at?: string | null; detail?: string; read?: boolean; from?: string }): string {
   const tail = [when(p.at), p.detail].filter(Boolean).join(" · ");
   let head: string;
-  if (p.source === "ai") head = "Read by AI";
+  if (p.from) head = p.from;
+  else if (p.source === "ai") head = "Read by AI";
   else if (p.source === "system") head = p.read ? "Read by system rules" : "Checked by system";
   else if (p.action === "stated") head = "Stated by client";
   else head = `${ACTION_WORD[p.action ?? "accepted"]} by ${reviewerName(p.by)}`;
@@ -58,6 +59,7 @@ export function ProvenanceLabel({
   at,
   detail,
   read,
+  from,
   compact,
   className,
 }: {
@@ -69,14 +71,16 @@ export function ProvenanceLabel({
   detail?: string;
   /** With source "system": the rules read it, nothing was checked ("Read by system rules"). */
   read?: boolean;
+  /** With source "system": where a value was taken from, in the label's own words ("From Engagement setup"). */
+  from?: string;
   /** For a table cell: the icon and the action's one word on one line, the full label in the tooltip and for screen readers. */
   compact?: boolean;
   className?: string;
 }) {
   const Icon = source === "human" && action === "stated" ? FileText : ICON[source];
-  const full = provenanceText({ source, action, by, at, detail, read });
+  const full = provenanceText({ source, action, by, at, detail, read, from });
   if (compact) {
-    const word = source === "human" ? ACTION_WORD[action ?? "accepted"] : source === "ai" ? "AI" : "System";
+    const word = from ?? (source === "human" ? ACTION_WORD[action ?? "accepted"] : source === "ai" ? "AI" : "System");
     return (
       <span className={`s1-prov s1-prov--compact s1-prov--${source}${className ? ` ${className}` : ""}`} data-provenance={source} title={full} aria-label={full} role="img">
         <Icon className="s1-prov__icon" aria-hidden />

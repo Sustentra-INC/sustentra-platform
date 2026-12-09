@@ -28,12 +28,17 @@ export function ServerAnswer({ text, citations, onOpen }: { text: string; citati
   const shown = new Set<string>();
   let last = 0;
   let key = 0;
+  let afterChip = false;
+  // Sentence punctuation left alone on its own line after a chip ("[doc:1]" then "." at the end of the line) is dropped.
+  const plain = (segment: string) => (afterChip ? segment.replace(/^([ \t]*\n)[ \t]*[.,;:]+[ \t]*(?=\n|$)/, "$1") : segment);
   for (const match of text.matchAll(REF)) {
-    out.push(<Fragment key={key++}>{text.slice(last, match.index)}</Fragment>);
+    out.push(<Fragment key={key++}>{plain(text.slice(last, match.index))}</Fragment>);
+    afterChip = false;
     last = (match.index ?? 0) + match[0].length;
     const citation = byRef.get(match[1]);
     if (!citation || shown.has(citation.ref)) continue;
     shown.add(citation.ref);
+    afterChip = true;
     out.push(
       <button key={key++} type="button" className={`s1-ai__ref s1-ai__ref--${citation.kind}`} title={citation.label} onClick={() => onOpen(citation)}>
         {ICON[citation.kind]}
@@ -41,6 +46,6 @@ export function ServerAnswer({ text, citations, onOpen }: { text: string; citati
       </button>
     );
   }
-  out.push(<Fragment key={key++}>{text.slice(last)}</Fragment>);
+  out.push(<Fragment key={key++}>{plain(text.slice(last))}</Fragment>);
   return <div className="s1-ai__answer s1-ai__plain">{out}</div>;
 }
