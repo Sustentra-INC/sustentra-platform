@@ -10,6 +10,14 @@ No route is new, no migration, no field changes. **Behaviour only: where Sustent
 - A re-read still offers a suggestion a person already accepted, so an accepted value is never voided by the new rule.
 - Debo: probably nothing to wire. On a log, an empty row value now stays empty (`field_not_found`) instead of showing a suggestion; the Review page already handles both.
 
+## AI-T1: Bedrock Converse provider for comparing models (8 Dec 2026)
+
+**No number changes; internal test tool and an opt-in provider; production unchanged.** No route is new, no migration, no change to staging or production config. `AI_PROVIDER` stays `anthropic` by default and the deploy files are untouched.
+
+- New provider `bedrock_converse` (Amazon Bedrock Converse API, non-Anthropic models), reachable only by setting it explicitly. `backend/scripts/ai_t1_run.py` gains `--provider {anthropic,bedrock}`, `--model`, `--region`, `--price-input` and `--price-output`; the default (`anthropic`, the app's configured model) behaves as before. The summary now names the provider and model of the run (internal tool output only).
+- Prices for the compared models live in `adapters/llm/pricing.py` with their source and date; a model with no price refuses to start unless a price is given. The `--max-usd` cap works the same way as for Anthropic. See docs/ai_t1.md, "Comparing Bedrock models".
+- Debo: nothing to do.
+
 ## Methodology review: PR 2 of 4, actions on a whole Methodology box (8 Dec 2026)
 
 PR 2 of 4: actions on a whole Methodology box. Two routes are new, no migration, no AI call. **No number changes except exactly as accepting each field one by one would**: a whole-box Accept runs the same accept on each field, so the stored decisions and the calculation are identical to accepting them one at a time. Hand-worked (Kansas City Plant natural gas, 65,000 MMBtu; CO2 3,448.9 t, CH4 0.065 t, N2O 0.0065 t): a pending GWP suggestion of AR4 calculates on the default AR5, 3,448.9 + 0.065 x 28 + 0.0065 x 265 = 3,452.4425 t CO2e; after Accept on the GWP box (or the GWP field) it calculates on AR4, 3,448.9 + 0.065 x 25 + 0.0065 x 298 = 3,452.462 t CO2e. Nothing moves until a person accepts.
