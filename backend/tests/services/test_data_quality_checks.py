@@ -114,12 +114,18 @@ def test_different_fuels_at_one_site_do_not_overlap() -> None:
 
 
 def test_a_bill_across_the_year_end_says_how_it_was_split() -> None:
+    """9 Dec 2026: the days inside the period count, and the finding says so ("14 of 31 days")."""
+
     findings = run_checks([bill("DEC", "2024-12-15", "2025-01-14"), *monthly("REST", list(range(2, 13)))], YEAR)
     cutoff = [f for f in findings if f["check"] == "Q-005"]
     assert len(cutoff) == 1 and cutoff[0]["severity"] == "info"
-    assert cutoff[0]["detail"] == {"days_inside": 14, "days_total": 31, "share_percent": 45.2, "counted": "in_full"}
-    assert cutoff[0]["trigger"] == "cross_year_counted_in_full"
-    assert "14 days (45.2%)" in cutoff[0]["message"]
+    assert cutoff[0]["detail"] == {"days_inside": 14, "days_total": 31, "share_percent": 45.2, "counted": "in_full",
+                                   "counted_fraction": 14 / 31, "allocation": "pro_rata"}
+    assert cutoff[0]["trigger"] == "cross_year_counted_in_part"
+    assert "14 of 31 days (45.2%)" in cutoff[0]["message"] and "Only the 14 of 31 days" in cutoff[0]["message"]
+    full = [f for f in run_checks([bill("DEC", "2024-12-15", "2025-01-14"), *monthly("REST", list(range(2, 13)))],
+                                  YEAR, None, "full_in_end_year") if f["check"] == "Q-005"]
+    assert full[0]["detail"]["counted_fraction"] == 1.0 and "ends in the reporting period" in full[0]["message"]
 
 
 def test_a_bill_without_a_service_period_is_flagged_and_deliveries_are_events() -> None:
@@ -186,13 +192,14 @@ def _only(findings: list[dict], trigger: str) -> dict:
 def test_outside_period_wording_follows_what_the_totals_do() -> None:
     old = bill("OLD", "2024-01-03", "2024-02-01")
     counted = _only(run_checks([old], YEAR), "outside_period")
-    assert "counted in full because it was accepted" in counted["message"]
-    assert counted["detail"]["counted"] == "in_full"
+    assert "so it is not counted, although it was accepted" in counted["message"]
+    assert counted["detail"] == {"days_inside": 0, "days_total": 30, "counted": "not_counted",
+                                 "not_counted_reason": "outside_period", "records_outside": 1,
+                                 "first_date": "2024-01-03", "last_date": "2024-02-01"}
     cases = {
-        ("not_accepted", None): "It is not accepted, so it is not counted; once accepted and on a line it would be counted in full.",
+        ("not_accepted", None): "It is not accepted, and it is outside the reporting period, so it is not counted.",
         ("not_counted", "off_line"): "It is accepted but not counted: it is not on a calculation line.",
         ("not_counted", "held"): "It is accepted but not counted: it is held until a reviewer decides.",
-        ("not_counted", "no_figure"): "It is accepted but not counted: its calculation line has no figure.",
         ("rejected", None): "It is rejected, so it is not counted.",
     }
     for (state, reason), text in cases.items():
@@ -202,11 +209,18 @@ def test_outside_period_wording_follows_what_the_totals_do() -> None:
         assert found["detail"].get("not_counted_reason") == reason
 
 
+def test_a_record_outside_the_period_on_a_line_with_no_figure_is_said_to_be_outside_the_period() -> None:
+    old = bill("OLD", "2024-01-03", "2024-02-01")
+    found = _only(run_checks([_state(old, "not_counted", "no_figure")], YEAR), "outside_period")
+    assert "so it is not counted, although it was accepted" in found["message"]
+    assert found["detail"]["not_counted_reason"] == "outside_period"
+
+
 def test_cross_year_and_missing_period_wording_follow_what_the_totals_do() -> None:
     across = bill("X", "2024-12-20", "2025-01-20")
-    assert "accepted amount is counted in full" in _only(run_checks([across], YEAR), "cross_year_counted_in_full")["message"]
-    found = _only(run_checks([_state(across, "not_counted", "off_line")], YEAR), "cross_year_counted_in_full")
-    assert "accepted amount is counted in full" not in found["message"] and "not on a calculation line" in found["message"]
+    assert "of the accepted amount" in _only(run_checks([across], YEAR), "cross_year_counted_in_part")["message"]
+    found = _only(run_checks([_state(across, "not_counted", "off_line")], YEAR), "cross_year_counted_in_part")
+    assert "of the accepted amount" not in found["message"] and "not on a calculation line" in found["message"]
     undated = bill("U", None, None)
     said = _only(run_checks([undated], YEAR), "date_missing")
     assert said["message"].endswith("so it is counted in full. Check the dates it covers.")
@@ -235,16 +249,17 @@ def _dated(day: str | None, **kwargs) -> EvidenceRecord:
     return bill("DEL", day, day, 100.0, periodic=False, **kwargs)
 
 
-def test_a_counted_delivery_dated_outside_the_period_is_flagged_with_the_counted_wording() -> None:
+def test_a_delivery_dated_outside_the_period_is_flagged_as_not_counted() -> None:
     from dataclasses import replace
 
     record = replace(_dated("2024-12-14"), count_state="in_full")
     [finding] = [f for f in run_checks([record], YEAR) if f["check"] == "Q-005"]
     assert finding["trigger"] == "outside_period" and finding["severity"] == "warning"
     assert "is dated 2024-12-14, outside the reporting period (2025-01-01 to 2025-12-31)" in finding["message"]
-    assert "It is counted in full because it was accepted." in finding["message"]
+    assert "It is outside the reporting period, so it is not counted, although it was accepted." in finding["message"]
     assert finding["detail"] == {"days_inside": 0, "dated": True, "records_outside": 1, "first_date": "2024-12-14",
-                                 "last_date": "2024-12-14", "counted": "in_full"}
+                                 "last_date": "2024-12-14", "counted": "not_counted",
+                                 "not_counted_reason": "outside_period"}
 
 
 def test_a_dated_record_not_counted_says_so_and_one_inside_the_period_or_undated_raises_nothing() -> None:
@@ -252,7 +267,7 @@ def test_a_dated_record_not_counted_says_so_and_one_inside_the_period_or_undated
 
     [finding] = [f for f in run_checks([replace(_dated("2024-12-14"), count_state="not_accepted")], YEAR)
                  if f["check"] == "Q-005"]
-    assert "not accepted, so it is not counted" in finding["message"]
+    assert "not accepted, and it is outside the reporting period, so it is not counted" in finding["message"]
     assert finding["detail"]["counted"] == "not_accepted"
     assert [f for f in run_checks([_dated("2025-06-01"), _dated("2025-01-01"), _dated("2025-12-31")], YEAR)
             if f["check"] == "Q-005"] == []
@@ -301,7 +316,7 @@ def test_grouping_is_per_counted_state_and_a_lone_bill_keeps_its_wording_and_day
     b = _state(bill("DOC", "2024-02-01", "2024-02-29", record=2, account="M-2"), "rejected")
     found = sorted((f for f in run_checks([a, b], YEAR) if f["trigger"] == "outside_period"),
                    key=lambda f: f["detail"]["counted"])
-    assert [f["detail"]["counted"] for f in found] == ["in_full", "rejected"]
+    assert [f["detail"]["counted"] for f in found] == ["not_counted", "rejected"]
     assert all(f["detail"]["records_outside"] == 1 for f in found)
     assert "runs 2024-01-01 to 2024-01-31, outside the reporting period (2025-01-01 to 2025-12-31)" in found[0]["message"]
     assert "Check that this bill belongs to this engagement." in found[0]["message"]
@@ -311,3 +326,76 @@ def test_grouping_is_per_counted_state_and_a_lone_bill_keeps_its_wording_and_day
 def test_the_old_trigger_id_is_gone_from_findings() -> None:
     old = bill("OLD", "2024-01-03", "2024-02-01")
     assert all(f["trigger"] != "outside_period_counted" for f in run_checks([old], YEAR))
+
+
+# ---- short titles: one label per trigger, the message stays the detail ----
+def test_every_finding_has_a_short_title_and_the_document_names() -> None:
+    findings = run_checks([bill("A", "2025-01-01", "2025-01-31", file_name="FresnoDC_Gas_2025-07.pdf"),
+                           bill("B", "2025-01-01", "2025-01-31", file_name="copy.pdf")], YEAR)
+    dup = next(f for f in findings if f["trigger"] == "same_document_reuploaded_with_different_file_name")
+    assert dup["title"] == "Same document twice"
+    assert dup["document_refs"] == [{"document_id": "A", "file_name": "FresnoDC_Gas_2025-07.pdf"},
+                                    {"document_id": "B", "file_name": "copy.pdf"}]
+    assert dup["message"].startswith("FresnoDC_Gas_2025-07.pdf and copy.pdf hold the same 1 record")
+    assert all(1 <= len(f["title"].split()) <= 5 for f in findings)
+
+
+def test_titles_by_trigger() -> None:
+    from backend.app.services.data_quality_checks import _title
+
+    cases = {
+        ("missing_month", "purchased_electricity"): "Missing months",
+        ("incomplete_year", "purchased_electricity"): "Period gap",
+        ("duplicate_statement_in_same_file", "purchased_electricity"): "Statement printed twice",
+        ("same_document_reuploaded_with_different_file_name", "mobile_combustion"): "Same document twice",
+        ("duplicate_period_amount_with_different_invoice_id", "purchased_electricity"): "Same bill on two documents",
+        ("duplicate_period_amount_with_different_invoice_id", "mobile_combustion"): "Same fill-up on two documents",
+        ("duplicate_counting_risk", "stationary_combustion"): "Possible duplicate",
+        ("duplicate_counting_risk", "mobile_combustion"): "Same fill-up twice",
+        ("revised_bill_replaces_earlier", "purchased_electricity"): "Bill revised",
+        ("overlapping_period", "purchased_electricity"): "Overlapping days",
+        ("overlap_same_source_different_document_id", "purchased_electricity"): "Overlapping bills",
+        ("cross_year_counted_in_full", "purchased_electricity"): "Bill crosses period edge",
+        ("outside_period", "purchased_electricity"): "Outside reporting period",
+        ("date_missing", "purchased_electricity"): "No service period",
+    }
+    for (trigger, category), title in cases.items():
+        assert _title(trigger, category) == title
+
+
+def test_the_fuel_variant_says_fill_ups_not_meters() -> None:
+    a = bill("FLEET", "2025-01-01", "2025-03-31", account="****0193", category="mobile_combustion",
+             item="diesel", record=1, periodic=False)
+    b = bill("CARD", "2025-01-01", "2025-03-31", account="RL-0093", category="mobile_combustion",
+             item="diesel", record=1, periodic=False)
+    # One more record in the first document, so the two are not a whole document uploaded twice.
+    extra = bill("FLEET", "2025-04-01", "2025-04-30", 55.0, account="****0193", category="mobile_combustion",
+                 item="diesel", record=2, periodic=False)
+    finding = next(f for f in run_checks([a, extra, b], YEAR)
+                   if f["trigger"] == "duplicate_period_amount_with_different_invoice_id")
+    assert finding["title"] == "Same fill-up on two documents"
+    assert "separate fill-ups" in finding["message"] and "meters" not in finding["message"]
+
+
+def test_missing_months_and_gaps_name_no_document_and_carry_a_summary() -> None:
+    findings = run_checks(monthly("A", [1, 2, 5, 6, 7, 8, 9, 10, 11, 12]), YEAR)
+    missing = next(f for f in findings if f["trigger"] == "missing_month")
+    assert missing["title"] == "Missing months" and missing["summary"] == "Mar, Apr"
+    assert missing["document_refs"] == []
+    gap = run_checks([bill("A", "2025-01-15", "2025-12-31")], YEAR)
+    found = next(f for f in gap if f["trigger"] == "incomplete_year" or f["trigger"] == "missing_month")
+    assert found["document_refs"] == [] and found["summary"]
+
+
+def test_cross_year_and_outside_period_carry_a_summary() -> None:
+    findings = run_checks([bill("DEC", "2024-12-15", "2025-01-14"), bill("OLD", "2024-03-01", "2024-03-31")], YEAR)
+    cross = next(f for f in findings if f["trigger"] == "cross_year_counted_in_part")
+    assert cross["summary"] == "14 of 31 days counted"
+    full = next(f for f in run_checks([bill("DEC", "2024-12-15", "2025-01-14")], YEAR, None, "full_in_end_year")
+                if f["trigger"] == "cross_year_counted_in_part")
+    assert full["summary"] == "Counted in full"
+    next_year = next(f for f in run_checks([bill("DEC", "2025-12-15", "2026-01-14")], YEAR, None, "full_in_end_year")
+                     if f["trigger"] == "cross_year_counted_in_part")
+    assert next_year["summary"] == "Not counted (ends next period)"
+    outside = next(f for f in findings if f["trigger"] == "outside_period")
+    assert outside["summary"] == "1 Mar – 31 Mar"

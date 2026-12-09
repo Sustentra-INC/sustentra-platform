@@ -58,7 +58,7 @@ class SignoffState(BaseModel):
     at: datetime  # when the latest event happened
     stale: bool
     stale_reason: str | None  # e.g. "methodology" or "values, documents"; null when not stale
-    stale_parts: list[str]  # codes: methodology, values, lines, settings, documents
+    stale_parts: list[str]  # codes: methodology, values, lines, settings, documents, rules
 
 
 class SignoffListResponse(BaseModel):

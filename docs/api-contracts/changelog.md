@@ -10,6 +10,53 @@ One migration (`0059_document_exact_duplicate`: two columns and a unique index o
 - **Activity log.** Each automatic set-aside writes one event `document_exact_copy_set_aside` (no actor, `automatic`), summary "Set aside: exact copy of <original file> (<copy file>)", label "Document set aside as an exact copy".
 - Debo: in the supporting-documents list and the Evidence tree's set-aside section, show an exact copy as a set-aside row "Exact copy of <file_name>" linking to `duplicate_of.document_id`, and read `set_aside`/`duplicate_of` from the documents list for the intake count (it already leaves out every item whose `set_aside` is not `null`). See [supporting-documents.md](supporting-documents.md).
 
+## A record counts only for its days inside the reporting period (9 Dec 2026)
+
+Methodology decision of the product owner, 9 Dec 2026; Claire (methodology lead) will confirm later, so the crossing rule is one setting. No route is new, no migration, no AI call. **Numbers change** wherever a record's service period is not wholly inside the reporting period. This replaces the BE-11k rule "counted as accepted, never prorated, never left out".
+
+- **Wholly outside: counts zero, automatically, even when accepted.** A record whose service period has no day in the reporting period counts nothing (a single-date record, a fuel receipt or a refrigerant service, is one day: inside counts in full, outside counts zero). Always on, not a setting. Its Q-005 warning (`outside_period`) stays; `detail.counted` is now `not_counted` with `detail.not_counted_reason: "outside_period"` (it was `in_full`), and the message says "It is outside the reporting period, so it is not counted, although it was accepted." Show "Outside the reporting period: not counted". Step 1 row: `outside_period: true`, `share_in_period: 0`, `counted_quantity: 0`; line flag `not_counted_outside_reporting_period` (was `counted_outside_reporting_period`); `outside_period_items[].counted` is now `false` and the message says "not counted". A line whose only records are outside the period has no figure (`status`/`reason` `negative_activity_total`, an open item that says every record is outside the reporting period).
+- **Across a boundary: counts the share of its days inside.** `counted_quantity = quantity x days_inside / days_total` (days inclusive, exact, nothing rounded before the end). Example: electric bill 2024-12-15 to 2025-01-14 is 31 days, 14 in FY2025: 286,560 kWh x 14/31 = 129,414.19 kWh counted (before: 286,560). Step 1 row: `crosses_period: true`, `share_in_period: 0.4516...`, `period_boundary.counted_fraction` and `period_boundary.allocation`; the line total, the category and Scope 1 and 2 totals, the trace, the workpaper's Sources sheet and the monthly coverage all use the counted quantity. Line flag `crosses_reporting_period` is unchanged.
+- **Q-005 trigger renamed: `cross_year_counted_in_full` is now `cross_year_counted_in_part`** (severity `info`). Detail: `days_inside`, `days_total`, `share_percent`, `counted_fraction`, `allocation`, `counted`. Message: "... 14 of 31 days (45.2%) fall in the reporting period. Only the 14 of 31 days inside the period are counted: 45.2% of the accepted amount. Confirm that is right for this bill." The workpaper's Check column reads "Bill runs across the reporting period (counted in part)"; findings saved under the old id still read as before.
+- **One setting, `settings.period_allocation`** (`PATCH` of the engagement settings; `"pro_rata"` default, or `"full_in_end_year"`). Under `full_in_end_year` a crossing record counts in full in the reporting period its service period ENDS in, and zero in the other; the zero-day rule is unchanged. An unknown value is a `422`. The code default is `DEFAULT_ALLOCATION` in `services/period_allocation.py` (Claire's question 11).
+- **Schedule** (`GET .../calculation-lines/{line_key}/schedule`): `values[]` and `rows[]` gain `counted_share` (`{days_in, days_total, fraction}` or `null` when the record has no usable dates) and `counted_quantity` (`null` until the value is accepted); the response gains `period_allocation`. `coverage[].quantity` is now each month's part of the counted quantity, so the months add up to the line total. `coverage_totals` (workpaper only): `line_total` is the counted quantity; the months plus `undated` are `line_total`; `outside_period` is the part NOT counted (information). The workpaper's Monthly sheet row is now "Outside the reporting period (not counted)".
+- **Records with no service period are unchanged** (held out until a period is accepted, or counted whole once accepted and `date_missing`); an engagement with no reporting period still has no totals.
+- **Rejected dates:** a rejected service period is no service period (as today): the record counts in full like any accepted quantity with no period (`date_missing`, flag `no_service_period`); the schedule, coverage and workpaper read the same accepted dates as the recalculation.
+- **Sign-offs:** the basis gains part `rules` (`stale_parts` may hold `"rules"`, reason "calculation rules"); a sign-off made before this change shows changed since signing.
+- Debo: show "14 of 31 days counted" next to a crossing record from `counted_share` and `counted_quantity`; "Outside the reporting period: not counted" when `counted_share.days_in` is 0 (and `counted_quantity` 0). Retire the wording "counted in full because you accepted it" for both cases, and the flag texts for `crosses_reporting_period` and `counted_outside_reporting_period` (now `not_counted_outside_reporting_period`). The Q-005 trigger to match is `cross_year_counted_in_part`.
+
+## New: `GET /engagements/{engagement_id}/documents/review-state` (9 Dec 2026)
+
+One read for what Supporting documents needs for every document, in place of three reads per document. No migration, no AI call, no change to any existing route's answer. Debo: use it in place of `GET /pipeline/evidence/{id}/latest-run`, `GET /documents/{id}/extraction-result/latest` and `GET /documents/{id}/reviews` when you load the list (keep those for one opened document). Details in [supporting-documents.md](supporting-documents.md#get-apiv1engagementsengagement_iddocumentsreview-state).
+
+## Activity log: empty initials instead of "?" (9 Dec 2026)
+
+No route is new, no migration. `GET /engagements/{id}/activity`: `actor.initials` is `""` (it was `"?"`) when the actor name has no letters. The frontend already falls back to its own initials and shows an empty avatar. See [activity-log.md](activity-log.md).
+
+## Data quality findings carry a short title, a summary and the documents they name (9 Dec 2026)
+
+No route is new, no migration, no number moves. Every finding in `recalculation.quality_checks[]` gains fields so a screen can show one readable line per finding instead of the whole sentence: **`title`** (2 to 5 words; `message` is unchanged and stays the detail to fold behind a "Details" control), **`document_refs[] {document_id, file_name}`** (the documents the finding is about, in order, with their file names, so no screen has to parse the sentence) and, for some findings, **`summary`** (the key fact in a few words, shown after the title). The same `title`, `trigger` and `document_refs` are on each unresolved possible duplicate in `needs_input[]` (`kind: "possible_double_count"`), and `title` is on each record flag (`rows[].quality[]`, `calculation_lines[].records[].quality[]`). Old clients ignore them; a client that gets no `title` (an older backend) shows `message`.
+
+| Trigger | Title | Summary |
+|---|---|---|
+| `missing_month` | Missing months | the months: `Mar, Apr` (year only when they span years; at most 4, then `+N`) |
+| `incomplete_year` | Period gap | the days not covered: `15 Jan – 2 Feb` (at most 2, then `+N`) |
+| `duplicate_statement_in_same_file` | Statement printed twice | |
+| `same_document_reuploaded_with_different_file_name` | Same document twice | |
+| `duplicate_period_amount_with_different_invoice_id` | Same bill on two documents (vehicle fuel: Same fill-up on two documents; refrigerants: Same service entry on two documents) | |
+| `duplicate_counting_risk` | Possible duplicate (vehicle fuel: Same fill-up twice; refrigerants: Same service entry twice) | |
+| `revised_bill_replaces_earlier` | Bill revised | |
+| `overlapping_period` | Overlapping days | |
+| `overlap_same_source_different_document_id` | Overlapping bills | |
+| `cross_year_counted_in_part` | Bill crosses period edge | `14 of 31 days counted` (`pro_rata`); `Counted in full` or `Not counted (ends next period)` (`full_in_end_year`) |
+| `cross_year_counted_in_full` (before 9 Dec 2026) | Bill crosses period edge | `14 of 31 days in the period` |
+| `outside_period` | Outside reporting period | the records' dates: `1 Mar – 31 Mar` |
+| `date_missing` | No service period | |
+
+- **Who is named.** `missing_month` and `incomplete_year` are about bills that are missing or short, so `document_refs` is `[]` for them (the bills that exist are not the problem); a screen offers no document link.
+- **One sentence corrected.** The different-accounts duplicate and overlap messages said "Confirm they are separate meters" for every source. For vehicle fuel it now says "separate fill-ups" (and "not one fill-up counted twice"), for refrigerants "separate service entries"; bills and every other source still say "meters" and "bill".
+- The Excel workpaper's Warnings sheet is unchanged (it already has a short name column and the full message).
+- Debo: show `title` (never cut) and `summary` after it, then the `document_refs` file names as compact links (ellipsis, full name on hover; more than two behind a "+N" button), then one action; put `message` behind "Details". Fall back to `message` when `title` is absent.
+
 ## Fix B2: `ai_disagrees` no longer fires on values that are equal once units and format are normalised (9 Dec 2026)
 
 No route is new, no migration, no AI call, no field change. **Behaviour only: which values get the `ai_disagrees` flag.** Sustentra's AI and the rules count as agreeing when they differ only by unit or printed form. A false agreement is worse than a false flag (Accept all would take a wrong value), so every rule fails toward "disagree":

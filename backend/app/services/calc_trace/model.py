@@ -97,7 +97,7 @@ class InputRow:
     operator: str | None = None
     date_missing: bool | None = None
     crosses_period: bool | None = None
-    outside_period: bool | None = None  # the bill lies wholly outside the reporting period; still counted
+    outside_period: bool | None = None  # the bill lies wholly outside the reporting period; it counts zero
     period_boundary: dict[str, Any] | None = None
 
 

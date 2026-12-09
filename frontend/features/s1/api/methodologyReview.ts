@@ -291,7 +291,7 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
 
 /** The small status the Evidence page polls: is Sustentra's AI reading summary documents by itself? */
 export async function getAutoRead(engagementId: string): Promise<AutoRead | null> {
-  const wire = await api<{ auto_read?: AutoRead | null }>(`${base(engagementId)}/auto-read`);
+  const wire = await api<{ auto_read?: AutoRead | null }>(`${base(engagementId)}/auto-read`, { share: true });
   return wire.auto_read ?? null;
 }
 

@@ -132,7 +132,7 @@ def test_actor_kinds_and_initials() -> None:
                                "actor_email": None}], ctx, "e")[0]
     assert erased["actor"]["name"] == "Deleted user" and erased["actor"]["kind"] == "team"
     assert erased["actor"]["user_id"] == "u"  # the id outlives the name, so "Everyone" can still list the actor
-    assert log.initials("Madonna") == "MA" and log.initials("") == "?" and log.initials("a.b@c") == "AC"
+    assert log.initials("Madonna") == "MA" and log.initials("") == "" and log.initials("@._-") == "" and log.initials("a.b@c") == "AC"
     assert log.short_name("Claire Quinn") == "Claire Q." and log.short_name("Madonna") == "Madonna"
 
 

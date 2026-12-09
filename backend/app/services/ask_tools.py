@@ -273,7 +273,7 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
                         page=v.get("page") if isinstance(v.get("page"), int) else None, line_key=key))
         values.append({"ref": ref, **_pick(v, ("service_period_start", "service_period_end", "days", "quantity", "unit",
                                                "file_name", "decided_by", "decided_at", "decision", "waiting_on",
-                                               "rejected_fields", "ai_check")),
+                                               "rejected_fields", "ai_check", "counted_share", "counted_quantity")),
                        **({"ai_read": clip((v.get("ai_read") or {}).get("value"), 200)}
                           if v.get("ai_check") == "disagree" and v.get("ai_read") else {}),
                        **({"date_missing": True} if v.get("date_missing") else {}),
@@ -285,7 +285,8 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
             disagreed[month] = disagreed.get(month, 0) + 1
     return {"ref": line_ref, "line_key": key, "label": clip(line.get("label"), 120), "calculated": schedule.get("calculated"),
             "calculation_blocked": clip(schedule.get("calculation_blocked"), 300),
-            "reporting_period": schedule.get("reporting_period"), "coverage": coverage, "values": values,
+            "reporting_period": schedule.get("reporting_period"),
+            "period_allocation": schedule.get("period_allocation"), "coverage": coverage, "values": values,
             "history_total": schedule.get("history_total"),
             **({"ai_disagrees_by_month": disagreed} if disagreed else {})}
 

@@ -184,16 +184,17 @@ def test_reviewer_typed_energy_types_are_normalized_and_an_unknown_one_is_asked(
     assert all(i["category"] == "purchased_steam" for i in result["needs_input"] if i["kind"] == "thermal_type")
 
 
-def test_a_thermal_bill_outside_the_reporting_period_still_counts_as_accepted() -> None:
-    """BE-11k. Before: listed under ``excluded`` and no steam line. After: the accepted 900 MMBtu counts."""
+def test_a_thermal_bill_outside_the_reporting_period_counts_zero() -> None:
+    """9 Dec 2026: an accepted 900 MMBtu bill with no day in the reporting period counts zero: no steam figure."""
 
     store = FakeStore()
     store.add_document("STEAM-2024", "CT-S2-THERMAL", [_thermal("steam", 900, "MMBtu", start="2024-11-01",
                                                                 end="2024-11-30")])
     result = _service(store).recalculate(_engagement(), _own)
     assert result["excluded"] == []
-    (line,) = result["categories"]["purchased_steam_location_based"]["lines"]
-    assert result["categories"]["purchased_steam_location_based"]["total_co2e"] == pytest.approx(59.7583125, rel=1e-12)  # 900 MMBtu, Hub Table 7
+    assert not result["categories"].get("purchased_steam_location_based")
+    assert any(i["kind"] == "negative_activity_total" and "outside the reporting period" in i["message"]
+               for i in result["needs_input"])
 
 
 COMBINED_BILL = """Metro District Energy

@@ -117,7 +117,9 @@ def test_2024_lines_keep_their_2024_dates_and_fall_outside_a_2025_year() -> None
     year = (date(2025, 1, 1), date(2025, 12, 31))
     shares = [_proration(r["service_period_start"]["normalized_value"], r["service_period_end"]["normalized_value"],
                          year) for r in records.values()]
-    assert [reason for _, reason in shares] == ["counted_outside_reporting_period", "counted_outside_reporting_period", None, None]
+    assert [reason for _, reason, _ in shares] == ["not_counted_outside_reporting_period",
+                                                   "not_counted_outside_reporting_period", None, None]
+    assert [share for share, _, _ in shares] == [0.0, 0.0, 1.0, 1.0]
 
 
 def _evidence(document: str, file_name: str, parsed: dict[str, Any], fuel: str) -> list[EvidenceRecord]:
