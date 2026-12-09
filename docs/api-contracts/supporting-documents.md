@@ -62,7 +62,7 @@ Upload one file and register it as a document.
 | 404 | `Batch not found.` | bad `batch_id` |
 | 409 | `Engagement is archived.` | |
 | 413 | `File is too large. The maximum upload size is 25 MB.` | file or whole body over the limit |
-| 415 | `<file name> can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml), or a scan or photo (PNG, JPG or TIFF).` | type no reader opens (also `.msg`) |
+| 415 | `<file name> can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml or .msg), or a scan or photo (PNG, JPG, TIFF or HEIC).` | type no reader opens |
 | 422 | `client_upload_id must be a UUID.` | |
 | 400 | sentence | the upload service refused the input |
 
@@ -124,19 +124,19 @@ The original file as an attachment (locked-down headers, `Cache-Control: private
 
 ### GET /api/v1/documents/{document_id}/preview  `[live on staging]`
 
-The file inline, for an `<iframe>`/`<img>`: PDF and PNG/JPEG images only (a TIFF is download-only). Errors: `404`, `415 Preview is not available for this file type.`
+The file inline, for an `<iframe>`/`<img>`: PDF and PNG/JPEG images only (a TIFF or HEIC is download-only: show it page by page, below). Errors: `404`, `415 Preview is not available for this file type.`
 
 ### GET /api/v1/documents/{document_id}/pages  `[live on staging]`
 
-How many pages the source pane can show: `{ "pages": 12, "kind": "pdf" }` (`kind` is `pdf` or `image`; at most 500 pages). Errors: `404`, `415 Pages are not available for this file type.`, `422 This PDF could not be opened.`
+How many pages the source pane can show: `{ "pages": 12, "kind": "pdf" }` (`kind` is `pdf` or `image`; at most 500 pages). A multi-page TIFF reports one page per frame; a HEIC photo is one page. Errors: `404`, `415 Pages are not available for this file type.`, `422 This PDF could not be opened.`, `422 This image could not be opened.` (a damaged TIFF or HEIC)
 
 ### GET /api/v1/documents/{document_id}/pages/{page}/image  `[live on staging]`
 
-One page as a PNG (about 144 dpi), or the image itself for page 1. `page` is 1-based. Errors: `404 Page not found.`, `404 Document not found.`, `422 This PDF page could not be rendered.`
+One page as a PNG (about 144 dpi), or the image itself for page 1 (a PNG or JPEG). A TIFF frame or a HEIC photo is returned as a JPEG (at most 2,500 px on its long side), turned upright. `page` is 1-based. Errors: `404 Page not found.`, `404 Document not found.`, `422 This PDF page could not be rendered.` (also a TIFF frame that cannot be decoded), `422 This image could not be opened.`
 
 ### GET /api/v1/documents/{document_id}/content  `[live on staging]`
 
-Content of a spreadsheet, CSV, Word, text or email file, for files that have no page to outline a value on. Response `200`:
+Content of a spreadsheet, CSV, Word (`.doc` or `.docx`), text or email file, for files that have no page to outline a value on. Response `200`:
 
 ```json
 { "kind": "sheets", "sheets": [ { "name": "Sheet1", "columns": 4, "rows": [ { "number": 2, "cells": ["Jan", "1200", "gal", ""] } ] } ], "truncated": false }
@@ -495,7 +495,7 @@ What accept-all would do now; writes nothing. Its `would_accept` is the number i
 { "would_accept": 12, "fields": ["candidate::…"], "skipped": [ { "field": "candidate::…", "reason": "flagged" } ], "held": { "flagged": 1 }, "document_id": "document::…" }
 ```
 
-`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `date_missing` (the value's record has no accepted service period, which includes one only suggested by Sustentra's AI and not yet decided: left for the user, who can accept it one at a time; `include_flagged` lifts it), `empty`, `not_selected`, `invalid`, `category_locked`, `partly_read` (C-1: the document's latest read stopped in it and nobody resolved that, see `partial-acceptance` below; never lifted by `include_flagged`). `held`: the number of values left, by reason (`would_accept` excludes them). The POST returns `held` too.
+`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `ai_disagrees` (the rules read a value and Sustentra's AI read a different one: left for a person, **never lifted by `include_flagged`**; the entry also carries `warning_codes: ["ai_disagrees"]` and, when the read kept it, `ai_alternative: { value, unit, source_reference }`, the AI's value to show beside the rules' value), `date_missing` (the value's record has no accepted service period, which includes one only suggested by Sustentra's AI and not yet decided: left for the user, who can accept it one at a time; `include_flagged` lifts it), `empty`, `not_selected`, `invalid`, `category_locked`, `partly_read` (C-1: the document's latest read stopped in it and nobody resolved that, see `partial-acceptance` below; never lifted by `include_flagged`). `held`: the number of values left, by reason (`would_accept` excludes them). The POST returns `held` too.
 
 - Errors (codes): `404 engagement_not_found`, `404` (sentence `Document not found.`), `409 engagement_archived`, `409 document_set_aside`, `409 reference_document` (a Block 1 document), `409 document_processing` (still being read).
 
@@ -512,7 +512,7 @@ Accept every value on the document that has no decision yet. Same as clicking Ac
 
 `include_flagged`: also accept values with a warning. `field_keys`: only these candidate ids (max 20,000), `null` = all. `expected_count`: the preview's `would_accept`; if the document changed and the number is different, nothing is accepted.
 
-- Response `200`: `{ "accepted": 12, "accepted_fields": ["candidate::…"], "skipped": [ { "field": "…", "reason": "…" } ], "document_id": "document::…" }`
+- Response `200`: `{ "accepted": 12, "accepted_fields": ["candidate::…"], "skipped": [ { "field": "…", "reason": "…" } ], "held": { "ai_disagrees": 1 }, "document_id": "document::…" }`. A value held as `ai_disagrees` is decided one by one: a single Accept (the rules' value) or an Edit (the AI's value, or another) still works exactly as before. The audit summary gains the count `held_ai_disagrees` (a number, never a value).
 - Errors (codes): the preview's, plus `503 runs_unavailable` (C-1: the document's latest read could not be looked up, so nothing is accepted; retry), `409 {"detail": "count_changed", "current_count": 9}` (re-preview and ask the user again), `409 busy_try_again`. Another org's document: `404 Document not found.`
 - Side effects: one decision and audit event per value (as a single Accept) plus `review_values_bulk_accepted` (counts only). All in one transaction.
 - Idempotency: a second submit accepts 0 (`accepted: 0`). Safe to repeat.

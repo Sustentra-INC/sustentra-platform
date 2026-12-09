@@ -57,6 +57,8 @@ _REASON_CODES = {  # the renderer's reasons, as this module's codes
     renderer.PAGE_NOT_FOUND: "page_not_found",
     renderer.PDF_UNREADABLE: "pdf_unreadable",
     renderer.PAGE_UNRENDERABLE: "page_unrenderable",
+    renderer.IMAGE_UNREADABLE: "image_unreadable",
+    renderer.PAGE_IMAGE_UNRENDERABLE: "page_unrenderable",
 }
 
 

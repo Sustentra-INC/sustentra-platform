@@ -1450,18 +1450,31 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       kent_gas_sep_2025.pdf · Kent Cannery · Sep 2025: the service period end date was not found · please confirm it.
                     </button>
                     <span
-                      class="s1-req-meta"
+                      class="s1-req-meta s1-req-meta--grid"
                     >
-                      Raised on
-                       
-                      <button
-                        class="s1-doc-link s1-req-item"
-                        title="kent_gas_sep_2025.pdf"
-                        type="button"
+                      <span
+                        class="s1-req-meta__src"
                       >
-                        kent_gas_sep_2025.pdf
-                      </button>
-                       · M. Osei · Sep 15, 2025
+                        Raised on
+                         
+                        <button
+                          class="s1-doc-link s1-req-item"
+                          title="kent_gas_sep_2025.pdf"
+                          type="button"
+                        >
+                          kent_gas_sep_2025.pdf
+                        </button>
+                      </span>
+                      <span
+                        class="s1-req-meta__by"
+                      >
+                         · M. Osei
+                      </span>
+                      <span
+                        class="s1-req-meta__when"
+                      >
+                         · Sep 15, 2025
+                      </span>
                       <span
                         class="s1-reqtree-inline"
                       >
@@ -2180,18 +2193,31 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       scan_0417.pdf · Modesto Bottling · Aug 2025: the scan is unreadable · please re-send a legible copy.
                     </button>
                     <span
-                      class="s1-req-meta"
+                      class="s1-req-meta s1-req-meta--grid"
                     >
-                      Raised on
-                       
-                      <button
-                        class="s1-doc-link s1-req-item"
-                        title="scan_0417.pdf"
-                        type="button"
+                      <span
+                        class="s1-req-meta__src"
                       >
-                        scan_0417.pdf
-                      </button>
-                       · M. Osei · Sep 14, 2025
+                        Raised on
+                         
+                        <button
+                          class="s1-doc-link s1-req-item"
+                          title="scan_0417.pdf"
+                          type="button"
+                        >
+                          scan_0417.pdf
+                        </button>
+                      </span>
+                      <span
+                        class="s1-req-meta__by"
+                      >
+                         · M. Osei
+                      </span>
+                      <span
+                        class="s1-req-meta__when"
+                      >
+                         · Sep 14, 2025
+                      </span>
                        · 
                       <span
                         class="s1-reqtree-new"

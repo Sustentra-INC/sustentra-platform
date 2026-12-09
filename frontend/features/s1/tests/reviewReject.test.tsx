@@ -167,8 +167,10 @@ describe("Reject on a value card", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Correct" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Correct" }));
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "Meridian Energy" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Bill says Meridian Energy" } });
     fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
     expect(onPersistCorrect).toHaveBeenCalledTimes(1);
+    expect(onPersistCorrect).toHaveBeenCalledWith(expect.anything(), expect.anything(), "Bill says Meridian Energy");
     expect(screen.getByRole("button", { name: /^1\s*Corrected/ })).toBeInTheDocument();
   });
 

@@ -1256,7 +1256,7 @@ function FirstDayEmpty({ onUploadFiles, isUploading }: { onUploadFiles?: (pick: 
     >
       <div>
         <h3>No documents yet</h3>
-        <div className="s1-muted">Drop the client&rsquo;s package here to start. Each file appears as a row as it uploads.</div>
+        <div className="s1-muted">Drop the client&rsquo;s package here to start.</div>
       </div>
       <label className="s1-button">
         {isUploading ? "Uploading" : "Choose files"}

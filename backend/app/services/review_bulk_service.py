@@ -8,7 +8,7 @@ definition of "a value to review" here.
 
 The warning rule is the review screen's own (frontend ``utils/valueWarnings.ts`` and the card's
 ``needsOwnAccept``): a value is flagged when its ``validation_flags`` hold a flag that is not merely informational.
-Sustentra's AI readings are never accepted in bulk. A value a click on Accept would refuse is left, never coerced.
+Sustentra's AI readings are never accepted in bulk, nor is a value its AI read differently. A value a click on Accept would refuse is left, never coerced.
 
 Pure: no store is read or written here.
 """
@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from backend.app.services.ai_extraction import AI_DISAGREES
 from backend.app.services.reviewed_evidence import (
     DATED_TYPES,
     PERIOD_FIELDS,
@@ -42,6 +43,9 @@ NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed", "two_
 # not an item flag: the line decides, so ``plan_accept_all`` is given ``fuel_differs``); never lifted by include_flagged
 FUEL_DIFFERS = "fuel_type_differs_from_line"
 AI_READING = "ai_reading"  # never lifted by include_flagged
+# Sustentra's AI read a different value than the rules did (``ai_disagrees``): a person decides each one, one by one
+# (accept the rules' value, or edit to the AI's). Never lifted by include_flagged; a single accept or edit still works.
+AI_DISAGREES_REASON = "ai_disagrees"
 DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted date; left for the user (include_flagged lifts it)
 EMPTY = "empty"
 NOT_SELECTED = "not_selected"
@@ -149,7 +153,8 @@ def plan_accept_all(
 
     A value is left, with one reason, in this order: not in ``field_keys`` (when given), already decided
     (``awaiting_evidence`` when the decision asks the client for more), invalid (a click would refuse it), empty,
-    an AI reading (never accepted in bulk), flagged (unless ``include_flagged``), date missing (its record has no
+    an AI reading (never accepted in bulk), a value Sustentra's AI read differently (``ai_disagrees``, never accepted
+    in bulk, with the AI's alternative carried; ``include_flagged`` never lifts it), flagged (unless ``include_flagged``), date missing (its record has no
     accepted date, BE-15d; unless ``include_flagged``). ``locked`` (the document is placed
     in a locked emission category): every value with no decision yet is left, ``category_locked``, whatever else
     would have been said of it. ``partly_read`` (C-1: the document's latest read stopped in it and nobody has
@@ -195,6 +200,11 @@ def plan_accept_all(
         elif any(f in AI_FLAGS for f in flags):
             plan.skipped.append({"field": key, "reason": AI_READING,
                                  "warning_codes": [f for f in flags if f in AI_FLAGS]})
+        elif AI_DISAGREES in flags:
+            held: dict[str, Any] = {"field": key, "reason": AI_DISAGREES_REASON, "warning_codes": [AI_DISAGREES]}
+            if isinstance(item.get("ai_alternative"), dict):
+                held["ai_alternative"] = dict(item["ai_alternative"])
+            plan.skipped.append(held)
         elif fuel_differs is not None and fuel_differs(item):
             plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": [FUEL_DIFFERS]})
         elif any(f in NEVER_BULK_FLAGS for f in flags):

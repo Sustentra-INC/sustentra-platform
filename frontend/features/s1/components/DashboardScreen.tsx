@@ -586,18 +586,6 @@ function FocusCard({
 
 /* =============================== queue =============================== */
 
-const NAV_LABEL: Record<NavKey, string> = {
-  dashboard:   "Dashboard",
-  setup:       "Engagement setup",
-  upload:      "Upload",
-  evidence:    "Supporting documents",
-  requests:    "Requests",
-  coverage:    "Requests",
-  methodology: "Methodology",
-  results:     "Verification",
-  output:      "Findings and conclusions",
-};
-
 function QueueSection({
   items,
   openItem,
@@ -640,7 +628,6 @@ function QueueSection({
                   </span>
                   <span className="s1-queue__mid">
                     <span className="s1-queue__text">{item.text}</span>
-                    <span className="s1-queue__where">{NAV_LABEL[item.nav]}</span>
                   </span>
                   <span className={`s1-state ${isWaiting ? "s1-state--unverifiable" : "s1-state--active"}`}>
                     {isWaiting ? "Waiting" : "To do"}
