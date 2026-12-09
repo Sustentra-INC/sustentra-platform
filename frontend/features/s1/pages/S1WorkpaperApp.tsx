@@ -118,6 +118,7 @@ import type {
   ExtractedField,
   ReviewValue,
 } from "../types";
+import type { Citation, DraftRequest } from "../api/assistantAsk";
 import { addedValueMessage, deleteAddedValue, postAddedValue } from "../api/addedValues";
 import { setAuditActor, type SessionAuditEntry } from "../utils/auditIntent";
 import { useOpenEngagement } from "../utils/useOpenEngagement";
@@ -234,6 +235,17 @@ const EMPTY_ENGAGEMENT: EngagementConfig = {
 };
 
 /** The demo's signed-in verifier, who writes the notes saved in fixture mode. */
+/** Where a citation that is not a document leads. */
+const CITATION_PAGE: Record<Citation["kind"], NavKey> = {
+  document: "evidence",
+  line: "evidence",
+  request: "requests",
+  category: "requests",
+  calculation: "results",
+  methodology: "methodology",
+  engagement: "setup",
+};
+
 const DEMO_ACTOR = engagementConfig.engagementTeam?.find((m) => m.login === engagementConfig.signedInLogin)?.name;
 
 export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
@@ -433,6 +445,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // again after any note change.
   const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
   const [notesChanged, setNotesChanged] = useState(0);
+  // A draft request Ask Sustentra made, waiting to open as a prefilled new-request form on Requests.
+  const [requestDraft, setRequestDraft] = useState<DraftRequest | null>(null);
   // Reviewer sign-offs (W-10) are the server's (comments-and-signoff.md): every target's state from GET …/signoffs,
   // read when Methodology review or Verification opens and again after anything that can make one stale.
   const [signoffStates, setSignoffStates] = useState<ReadonlyMap<string, SignoffState>>(new Map());
@@ -2180,6 +2194,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }}
         navCounts={{ requests: awaitingReview }}
         assistant={assistantData ? { data: assistantData, onOpenDocument: openExtraction, onNavigate } : undefined}
+        serverAssistant={
+          dataMode === "backend" && engagement.engagementId
+            ? {
+                engagementId: engagement.engagementId,
+                onOpenCitation: (citation) => {
+                  if (citation.kind === "document" && citation.document_id) openExtraction(citation.document_id);
+                  else onNavigate(CITATION_PAGE[citation.kind]);
+                },
+                onDraft: (draft) => {
+                  setRequestDraft(draft);
+                  onNavigate("requests");
+                },
+              }
+            : undefined
+        }
         onOpenGlossary={() =>
           setActiveView((current) =>
             current.name === "glossary" ? current : { name: "glossary", previous: current }
@@ -2307,6 +2336,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             onReplyFileFiled={replyFileFiled}
             onSaveAsk={saveNewRequest}
+            requestDraft={requestDraft}
+            onRequestDraftOpened={() => setRequestDraft(null)}
             onSend={(ids, lineNumbers, message) => requests.sendAsks(ids, lineNumbers, message)}
             onResolve={resolveRequest}
             onWithdraw={requests.withdrawAsk}

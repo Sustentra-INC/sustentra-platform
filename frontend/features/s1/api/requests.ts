@@ -39,6 +39,8 @@ export interface CreateRequestBody {
   linkedFromAskId: string | null;
   /** A tree node key; left out for the request's default node. */
   category?: string;
+  /** Setup client contact ids, at most 50; they are told when it is sent. */
+  client_contacts?: string[];
 }
 
 /** One request's email in the send answer (requests.md, R-5): `queued` is true only when an email was handed to the sender. */
@@ -123,6 +125,7 @@ export function requestBodyFromDraft(id: string, draft: AskDraft): CreateRequest
     },
     linkedFromAskId: draft.linkedFromAskId ?? null,
     ...(draft.category ? { category: draft.category } : {}),
+    ...(draft.clientContacts?.length ? { client_contacts: draft.clientContacts } : {}),
   };
 }
 

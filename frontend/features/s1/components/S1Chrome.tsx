@@ -12,7 +12,7 @@ import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { NotificationBell } from "../../tasks/NotificationBell";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AnchoredPopover } from "./AnchoredPopover";
-import { AssistantWidget, type AssistantConnection } from "./AssistantWidget";
+import { AssistantWidget, type AssistantConnection, type ServerAssistant } from "./AssistantWidget";
 import { KeyHint } from "./KeyHint";
 import { SearchPanel, type SearchData, type SearchPage } from "./SearchPanel";
 
@@ -62,6 +62,8 @@ interface S1ChromeProps {
   onReset?: () => void;
   /** The live assistant's data and links; without it the assistant gives built-in help. */
   assistant?: AssistantConnection;
+  /** Ask Sustentra on the real engagement (B-8); takes the place of `assistant`. */
+  serverAssistant?: ServerAssistant;
   /** Destinations this data mode does not have yet. */
   hiddenNav?: NavKey[];
   /** Live counts shown as badges on nav items. */
@@ -114,6 +116,7 @@ export function S1Chrome({
   onOpenActivity,
   onReset,
   assistant,
+  serverAssistant,
   hiddenNav,
   navCounts,
   search,
@@ -226,6 +229,7 @@ export function S1Chrome({
         page={current}
         live={Boolean(user)}
         assistant={assistant}
+        server={serverAssistant}
         open={assistantOpen}
         onOpenChange={changeAssistant}
         panelId={assistantPanelId}

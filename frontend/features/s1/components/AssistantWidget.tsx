@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { askErrorMessage, askSustentra, type AskTurn, type Citation, type DraftRequest } from "../api/assistantAsk";
 import { AnswerText, type ResolvedRef } from "../assistant/AnswerText";
+import { ServerAnswer } from "../assistant/ServerAnswer";
 import { AssistantUnavailable, askAssistant } from "../assistant/client";
 import type { Message } from "../assistant/sanitize";
 import { TOOL_ACTIVITY } from "../assistant/spec";
@@ -327,9 +329,27 @@ export interface AssistantConnection {
   onNavigate: (key: NavKey) => void;
 }
 
+/** Ask Sustentra on the real engagement (B-8): the server answers; the panel opens what it cites and a draft it makes. */
+export interface ServerAssistant {
+  engagementId: string;
+  onOpenCitation: (citation: Citation) => void;
+  /** A draft request, to open as a prefilled new-request form. */
+  onDraft: (draft: DraftRequest) => void;
+}
+
 type ChatItem =
   | { role: "user"; text: string }
-  | { role: "assistant"; text: string; status?: string; streaming?: boolean; error?: string; canned?: boolean };
+  | {
+      role: "assistant";
+      text: string;
+      status?: string;
+      streaming?: boolean;
+      error?: string;
+      canned?: boolean;
+      /** Set for a server answer: its citations (the text is plain, with `[ref]` tokens). */
+      citations?: Citation[];
+      draft?: DraftRequest | null;
+    };
 
 /** ``live``: the app is on the engagement's real data, so canned answers explain methods, not demo figures.
  *  ``assistant``: connect to the live assistant (it looks things up in ``data``); without it,
@@ -338,6 +358,7 @@ export function AssistantWidget({
   page,
   live = false,
   assistant,
+  server,
   open: openProp,
   onOpenChange,
   panelId,
@@ -345,6 +366,8 @@ export function AssistantWidget({
   page?: NavKey;
   live?: boolean;
   assistant?: AssistantConnection;
+  /** The real engagement's Ask Sustentra; takes the place of `assistant` when given. */
+  server?: ServerAssistant;
   /** Controlled open state; without it the widget keeps its own. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -366,7 +389,9 @@ export function AssistantWidget({
   const history = useRef<Message[]>([]);
   const abort = useRef<AbortController | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const connected = Boolean(assistant) && !offline;
+  const chatMode = Boolean(assistant) || Boolean(server);
+  const connected = chatMode && !offline;
+  const turns = useRef<AskTurn[]>([]);
 
   // Brief the current page whenever the panel opens (or the page changes while
   // open). Adjusting state during render on a key change, instead of in an
@@ -375,7 +400,7 @@ export function AssistantWidget({
   const [shownBriefKey, setShownBriefKey] = useState(briefKey);
   if (briefKey !== shownBriefKey) {
     setShownBriefKey(briefKey);
-    if (open && !assistant) {
+    if (open && !chatMode) {
       const brief = page ? (live ? LIVE_BRIEF : PAGE_BRIEF)[page] : undefined;
       const intro: Msg = {
         role: "assistant",
@@ -430,7 +455,7 @@ export function AssistantWidget({
 
   function sendCanned(t: string) {
     // Built-in help next to live data explains methods only: its fixed figures would be stale.
-    if (assistant) setChat((c) => [...c, { role: "user", text: t }, { role: "assistant", text: respond(t, page, true), canned: true }]);
+    if (chatMode) setChat((c) => [...c, { role: "user", text: t }, { role: "assistant", text: respond(t, page, true), canned: true }]);
     else setMessages((m) => [...m, { role: "user", text: t }, { role: "assistant", text: respond(t, page, live) }]);
   }
 
@@ -481,15 +506,42 @@ export function AssistantWidget({
     }
   }
 
+  /** One question to the server: plain text with chips for its citations, and a draft request when it made one. */
+  async function sendServer(t: string) {
+    if (!server) return;
+    const controller = new AbortController();
+    abort.current = controller;
+    setBusy(true);
+    setChat((c) => [...c, { role: "user", text: t }, { role: "assistant", text: "", status: "Thinking", streaming: true }]);
+    const patch = (next: Partial<Extract<ChatItem, { role: "assistant" }>>) =>
+      setChat((c) => {
+        const copy = [...c];
+        const last = copy[copy.length - 1];
+        if (last?.role === "assistant") copy[copy.length - 1] = { ...last, ...next };
+        return copy;
+      });
+    try {
+      const answer = await askSustentra(server.engagementId, t, turns.current, controller.signal);
+      turns.current = [...turns.current, { role: "user", text: t }, { role: "assistant", text: answer.answer }];
+      patch({ text: answer.answer, citations: answer.citations, draft: answer.draft_request, streaming: false, status: undefined });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      patch({ text: "", error: askErrorMessage(error), streaming: false, status: undefined });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function send(text: string) {
     const t = text.trim();
     if (!t || busy) return;
     setInput("");
-    if (connected) void sendConnected(t);
+    if (connected && server) void sendServer(t);
+    else if (connected) void sendConnected(t);
     else sendCanned(t);
   }
 
-  const suggestions = assistant ? (page && CONNECTED_SUGGESTIONS[page]) || ["What needs my attention first?"] : SUGGESTIONS;
+  const suggestions = chatMode ? (page && CONNECTED_SUGGESTIONS[page]) || ["What needs my attention first?"] : SUGGESTIONS;
 
   return (
     <>
@@ -501,10 +553,10 @@ export function AssistantWidget({
             </span>
             <span className="s1-ai__brand-info">
               <span className="s1-ai__brand-name">Ask Sustentra</span>
-              {assistant ? <span className={`s1-ai__badge${connected ? "" : " is-off"}`}>{connected ? "AI" : "Built-in help"}</span> : null}
+              {chatMode ? <span className={`s1-ai__badge${connected ? "" : " is-off"}`}>{connected ? "AI" : "Built-in help"}</span> : null}
             </span>
             <span className="s1-ai__headactions">
-              {assistant && chat.length ? (
+              {chatMode && chat.length ? (
                 <button
                   className="s1-button s1-button--icon s1-ai__new"
                   type="button"
@@ -512,6 +564,7 @@ export function AssistantWidget({
                   onClick={() => {
                     abort.current?.abort();
                     history.current = [];
+                    turns.current = [];
                     setChat([]);
                     setBusy(false);
                   }}
@@ -525,7 +578,7 @@ export function AssistantWidget({
             </span>
           </header>
           <div className="s1-ai__body" ref={bodyRef}>
-            {assistant ? (
+            {chatMode ? (
               <>
                 {chat.length === 0 ? (
                   <div className="s1-ai__start">
@@ -558,7 +611,18 @@ export function AssistantWidget({
                               Sustentra
                             </span>
                           ) : null}
-                          {m.canned ? m.text : <AnswerText text={m.text} resolve={resolve} />}
+                          {m.canned ? (
+                            m.text
+                          ) : m.citations && server ? (
+                            <ServerAnswer text={m.text} citations={m.citations} onOpen={server.onOpenCitation} />
+                          ) : (
+                            <AnswerText text={m.text} resolve={resolve} />
+                          )}
+                          {m.draft && server ? (
+                            <button className="s1-button s1-button--compact" type="button" onClick={() => server.onDraft(m.draft!)}>
+                              New request
+                            </button>
+                          ) : null}
                         </>
                       ) : null}
                       {!m.streaming && !m.error && !m.canned && m.text ? <span className="s1-ai__disclaimer">AI answer · check the linked sources</span> : null}
@@ -593,7 +657,7 @@ export function AssistantWidget({
               className="s1-input s1-input--bare"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={assistant ? "Ask about this engagement…" : "Ask about this page…"}
+              placeholder={chatMode ? "Ask about this engagement…" : "Ask about this page…"}
               aria-label="Ask the assistant"
               maxLength={2000}
             />

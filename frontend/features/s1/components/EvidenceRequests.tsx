@@ -1,5 +1,6 @@
 "use client";
 
+import type { DraftRequest } from "../api/assistantAsk";
 import { DocumentContentView, type DocumentContent } from "./DocumentContentView";
 import { IconActivity, IconArrowRight, IconChecklist, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
 import {
@@ -383,6 +384,8 @@ function RequestsView({
   onReplyFileFiled,
   fileApi,
   onSaveAsk,
+  requestDraft,
+  onRequestDraftOpened,
   onSend,
   onResolve,
   onWithdraw,
@@ -445,6 +448,9 @@ function RequestsView({
   /** Raise a request. The changes below may answer at once (the demo) or after the server
    *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft, attached?: AttachedFiles) => MaybePromise<unknown>;
+  /** A draft request Ask Sustentra made (B-8): it opens as a prefilled New request, to edit and add. */
+  requestDraft?: DraftRequest | null;
+  onRequestDraftOpened?: () => void;
   onSend: (askIds: string[], lineNumbers: Record<string, number>, message?: SendMessage) => MaybePromise<number | SendOutcome>;
   onResolve: (askId: string, resolution: { link?: string | null; note?: string | null }) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
@@ -541,7 +547,7 @@ function RequestsView({
   const [newCategory, setNewCategory] = useState<{ tab: RequestTab; parent: string | null } | null>(null);
   const [moveFor, setMoveFor] = useState<Ask | null>(null);
   const [deleteFor, setDeleteFor] = useState<GroupNode | null>(null);
-  const [newRequest, setNewRequest] = useState<{ tab: RequestTab } | null>(null);
+  const [newRequest, setNewRequest] = useState<{ tab: RequestTab; draft?: DraftRequest } | null>(null);
   const [requestRule, setRequestRule] = useState<CoverageRule | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -637,6 +643,18 @@ function RequestsView({
 
   // Every node, key and placement is the server's (requests.md): nothing here builds one.
   const { roots, index, placement } = requestTree;
+
+  // Ask Sustentra's draft opens the New request form, filled in; the person edits it and adds it.
+  const draftOpened = useRef<DraftRequest | null>(null);
+  useEffect(() => {
+    if (!requestDraft || draftOpened.current === requestDraft) return;
+    draftOpened.current = requestDraft;
+    const node = requestDraft.category ? index.get(requestDraft.category) : undefined;
+    setNewRequest({ tab: node?.tab ?? tab, draft: requestDraft });
+    onRequestDraftOpened?.();
+    // Opens once per draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestDraft]);
   const serverRow = (a: Ask) => requestTree.requests.get(a.id);
   /** A request's pill, from the server's status. */
   const statusOf = (a: Ask): AskStatus => {
@@ -1402,6 +1420,7 @@ function RequestsView({
 
       {newRequest ? (
         <NewRequestDialog
+          draft={newRequest.draft}
           initialTab={newRequest.tab}
           categoryFor={(t) => {
             const last = lastFolder ? index.get(lastFolder) : undefined;
@@ -1731,6 +1750,7 @@ function AreaPicker({ value, onChange, labelId }: { value: RequestTab; onChange:
 
 /** "+ New request" (W-06): today's request fields, plus where the request goes. */
 function NewRequestDialog({
+  draft: made,
   initialTab,
   categoryFor,
   roots,
@@ -1741,6 +1761,8 @@ function NewRequestDialog({
   onCancel,
   onAdd,
 }: {
+  /** Ask Sustentra's draft: the form opens filled with it. */
+  draft?: DraftRequest;
   initialTab: RequestTab;
   /** The default category in an area. */
   categoryFor: (tab: RequestTab) => string;
@@ -1755,11 +1777,11 @@ function NewRequestDialog({
   onAdd: (draft: AskDraft, category: string, attached: AttachedFiles | null) => MaybePromise<unknown>;
 }) {
   const [tab, setTab] = useState<RequestTab>(initialTab);
-  const [picked, setCategory] = useState(() => categoryFor(initialTab));
+  const [picked, setCategory] = useState(() => (made?.category && index.has(made.category) ? made.category : categoryFor(initialTab)));
   // Nothing picked yet because the sub-tab's tree was still on its way: its Uncategorised, once it is here.
   const category = picked || rootKey(roots, tab);
-  const [whatIsNeeded, setWhatIsNeeded] = useState("");
-  const [type, setType] = useState<RequestType>("clarify");
+  const [whatIsNeeded, setWhatIsNeeded] = useState(made?.body ?? "");
+  const [type, setType] = useState<RequestType>(made?.type ?? "clarify");
   // Raised by: as on Add to requests, the signed-in person by default; the Setup team adds choices.
   const team = engagement.engagementTeam ?? [];
   const me = engagement.signedInLogin ? { name: engagement.signedInName ?? engagement.signedInLogin, login: engagement.signedInLogin } : null;
@@ -1781,13 +1803,14 @@ function NewRequestDialog({
       origin: "requests_tab",
       documentId: null,
       fieldKey: null,
-      itemLabel: text,
+      itemLabel: made?.title || text,
       facilityName: null,
       period: null,
       type,
       whatIsNeeded: text,
       raisedByName: chosen.name,
       raisedByLogin: chosen.login,
+      ...(made?.client_contacts.length ? { clientContacts: made.client_contacts } : {}),
     };
     let attached: AttachedFiles | null = null;
     if (attach.files.length) {

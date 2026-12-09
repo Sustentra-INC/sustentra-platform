@@ -28,6 +28,8 @@ export interface AskDraft {
   linkedFromAskId?: string | null;
   /** The Requests-tree node to file it under (a key from the tree). */
   category?: string | null;
+  /** Setup client contact ids the request is for (from Ask Sustentra's draft); they are told when it is sent. */
+  clientContacts?: string[];
   /** The demo only: the id its create route answered with (a New request with files). Never sent: the create body
    *  takes the id it is given. */
   id?: string;

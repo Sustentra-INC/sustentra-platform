@@ -164,3 +164,4 @@ These are listed so they are not forgotten. Each gets a test when it is brought 
 
 - Raise follow-up next to Reopen, if Claire wants both (section 2, row 6) — no test yet
 - Type the reporting period (section 2, row 7) — no test yet
+- Ask Sustentra on a real engagement: plain-text answer, a chip for each cited source — `frontend/features/s1/tests/askSustentra.test.tsx` › "is plain text with a chip for each cited ref, and no raw token, markup or Markdown"
