@@ -1,5 +1,5 @@
 import { CATEGORY_LOCK_ERRORS } from "../utils/lockedCategories";
-import { api, ApiError, apiMaybe, apiPath } from "../../../lib/api";
+import { api, ApiError, apiPath, resetSharedReads } from "../../../lib/api";
 import { lastRealm, signInPath } from "../../auth/lastRealm";
 import { mapBackendDocumentToEvidenceItem, type BackendDocumentLike } from "../adapters/evidenceAdapter";
 import {
@@ -206,10 +206,10 @@ export async function listWorkspaceEvidence(engagementId: string): Promise<{
 
   // One request for what the three per-document reads answer (latest run, latest read, decisions), so the screen
   // loads in two requests whatever the number of documents. A document with no entry has none of the three.
-  const state = await apiMaybe<{ items: BackendReviewStateItem[] }>(
+  const state = await api<{ items: BackendReviewStateItem[] }>(
     `/engagements/${encodeURIComponent(engagementId)}/documents/review-state`
   );
-  const stateByDocument = new Map((state?.items ?? []).map((item) => [item.document_id, item]));
+  const stateByDocument = new Map(state.items.map((item) => [item.document_id, item]));
 
   const enriched = documents.items.map((document) => {
     const entry = stateByDocument.get(document.document_id);
@@ -307,6 +307,8 @@ export function uploadDocumentWithProgress(
   if (batchId) body.append("batch_id", batchId);
   if (clientUploadId) body.append("client_upload_id", clientUploadId);
 
+  // An upload changes what the reads answer: none already on its way is joined after it starts or ends.
+  resetSharedReads();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", apiPath(`/engagements/${encodeURIComponent(engagementId)}/documents/upload`));
@@ -315,8 +317,12 @@ export function uploadDocumentWithProgress(
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
     };
-    xhr.onerror = () => reject(new UploadInterruptedError());
+    xhr.onerror = () => {
+      resetSharedReads();
+      reject(new UploadInterruptedError());
+    };
     xhr.onload = () => {
+      resetSharedReads();
       let parsed: unknown = null;
       try {
         parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null;

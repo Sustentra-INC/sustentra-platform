@@ -115,6 +115,7 @@ Item `status`: `queued`, `reading`, `done`, `partial` (read, but some pages fail
 - Who: readers; the same engagement access as `GET .../documents` (a user outside the engagement gets `404`, a client user gets `404 {"detail": "not_found"}`).
 - Response `200`: `{ "engagement_id": "…", "items": [ { "document_id", "evidence_id", "latest_run", "extraction_result", "reviews" } ] }`, one item for each document `GET .../documents` lists for the caller.
 - Each item holds exactly what the three per-document reads answer, built by the same code: `latest_run` is the body of `GET /pipeline/evidence/{evidence_id}/latest-run`, `extraction_result` the body of `GET /documents/{id}/extraction-result/latest`, `reviews` the body of `GET /documents/{id}/reviews`. Where those answer `404` (no run, no read yet), `latest_run` and `extraction_result` are `null` (status `200`; nothing to ask again). `reviews` is `[]` when there are none.
+- **Cap:** an engagement with more than 2,000 documents (that the caller can see) gets `413 {"detail": "This engagement has more than 2,000 documents: the review state is not served for it."}`. Responses are gzip/zstd compressed by Caddy (`encode zstd gzip` in `deploy/Caddyfile`), not by the API.
 - Reads each store once for the engagement, so its cost does not grow with a request per document (300 documents: one request).
 - Debo: use it for the list; open a document with the three per-document reads as today.
 

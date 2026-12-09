@@ -207,6 +207,32 @@ describe("S1 data seam on cookie auth (FE-007)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
+  it("never joins a shared read that started more than a second ago, and starts clean after a reset", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, resetSharedReads } = await import("../../../lib/api");
+      fetchMock.mockImplementation(() => new Promise<Response>(() => {})); // never answers
+      void api("/stuck", { share: true });
+      void api("/stuck", { share: true });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1100);
+      void api("/stuck", { share: true });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      resetSharedReads();
+      void api("/stuck", { share: true });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not hide a failing review-state as nothing read", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      String(input).endsWith("/documents/review-state") ? Promise.resolve(json(404, { detail: "Not Found" })) : routeFetch(input)
+    );
+    await expect(listWorkspaceEvidence("ENG-1")).rejects.toBeInstanceOf(ApiError);
+  });
+
   it("surfaces a 401 as an ended session", async () => {
     fetchMock.mockImplementation(() => Promise.resolve(json(401, { detail: "Not authenticated" })));
     const error = await listWorkspaceEvidence("ENG-1").catch((e: unknown) => e);

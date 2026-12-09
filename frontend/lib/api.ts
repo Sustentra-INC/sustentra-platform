@@ -39,10 +39,16 @@ export function apiPath(path: string): string {
 
 // A read marked `share` that is already on its way is joined by the callers that ask for the same path meanwhile
 // (several parts of a screen read the same thing on mount): one request, each caller gets its own copy of the
-// answer. Nothing is kept after the answer arrives, a read older than JOIN_WINDOW_MS is not joined (a stuck one
-// never holds up the next), and any write drops the list, so a read made after a write never joins an older read.
-const JOIN_WINDOW_MS = 5000;
+// answer. Nothing is kept after the answer arrives, a read that started more than JOIN_WINDOW_MS ago is never
+// joined (a stuck one never holds up the next), and any write drops the list, so a read made after a write never
+// joins an older read.
+const JOIN_WINDOW_MS = 1000;
 const inFlightReads = new Map<string, { at: number; promise: Promise<unknown> }>();
+
+/** Forget every read in flight: after an upload, and between tests. */
+export function resetSharedReads(): void {
+  inFlightReads.clear();
+}
 
 export function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const method = (options.method ?? "GET").toUpperCase();

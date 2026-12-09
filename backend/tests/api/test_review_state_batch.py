@@ -118,6 +118,21 @@ def test_every_document_gets_what_the_three_per_document_reads_give(world: dict[
     assert any(i["reviews"] and all(r["live"] for r in i["reviews"]) for i in items.values())
 
 
+def test_a_run_of_another_engagement_for_the_same_evidence_is_not_counted(world: dict[str, Any]) -> None:
+    world["runs"].save({"pipeline_run_id": "RUN-other", "engagement_id": "ENG-2", "evidence_id": "EV-1",
+                        "document_id": "DOC-elsewhere", "processing_run_id": "PR-x", "status": "failed",
+                        "stage_statuses": {}, "org_id": str(ORG_A), "created_at": "2026-02-01T00:00:00+00:00"})
+    item = next(i for i in world["client"].get("/v1/engagements/ENG-1/documents/review-state").json()["items"]
+                if i["document_id"] == "DOC-1")
+    assert item["latest_run"]["pipeline_run_id"] == "RUN-1" and item["latest_run"]["engagement_id"] == "ENG-1"
+
+
+def test_an_engagement_over_the_cap_is_refused_with_a_clear_413(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(documents_api, "REVIEW_STATE_MAX_DOCUMENTS", N - 1)
+    response = world["client"].get("/v1/engagements/ENG-1/documents/review-state")
+    assert response.status_code == 413 and "more than 2,000 documents" in response.json()["detail"]
+
+
 def test_it_reads_each_store_once_whatever_the_document_count(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     calls = {"results_by_document": 0, "decisions_by_document": 0, "runs": 0}
     pipeline = documents_api._pipeline_service

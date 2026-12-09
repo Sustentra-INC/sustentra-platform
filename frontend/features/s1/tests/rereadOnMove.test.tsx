@@ -93,6 +93,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   }
   if (path === "/engagements/ENG-1/documents/WB/reread-state" && method === "POST") return json(200, { document_id: "WB", payload: {} });
   if (path === "/documents/WB/processing-runs" && method === "POST") return server.readRequest();
+  if (path === "/engagements/ENG-1/documents/review-state") return json(200, { engagement_id: "ENG-1", items: [] });
   return json(404, { detail: "Not found." });
 });
 

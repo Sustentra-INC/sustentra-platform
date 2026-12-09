@@ -86,6 +86,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
   if (path === `/engagements/ENG-1/calculation-lines/${encodeURIComponent(LINE_KEY)}/schedule`) {
     return scheduleStatus === 200 ? json(200, schedule()) : json(scheduleStatus, { detail: "That line was not found." });
   }
+  if (path === "/engagements/ENG-1/documents/review-state") return json(200, { engagement_id: "ENG-1", items: [] });
   return json(404, { detail: "Not found." });
 });
 

@@ -587,6 +587,12 @@ def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_re
     return extraction_result_view(results, visible(review_service().list_by_document(document_id), user))
 
 
+# One answer carries every document's read and decisions: past this many documents the request is refused rather than
+# built (it would be tens of MB). Responses are compressed by Caddy (deploy/Caddyfile: ``encode zstd gzip``).
+REVIEW_STATE_MAX_DOCUMENTS = 2000
+REVIEW_STATE_TOO_MANY = "This engagement has more than 2,000 documents: the review state is not served for it."
+
+
 @router.get("/engagements/{engagement_id}/documents/review-state")
 async def documents_review_state(engagement_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
     """What the Supporting documents screen reads for every document of the engagement, in one request: for each
@@ -599,6 +605,8 @@ async def documents_review_state(engagement_id: str, user: CurrentUser = Depends
         from backend.app.api.reviews import document_reviews_view
 
         documents = visible(_upload_service.list_documents(engagement_id), user)
+        if len(documents) > REVIEW_STATE_MAX_DOCUMENTS:
+            raise HTTPException(status_code=413, detail=REVIEW_STATE_TOO_MANY)
         ids = [str(d["document_id"]) for d in documents if d.get("document_id")]
         results = _pipeline_service.list_extraction_results_by_documents(ids)
         decisions = review_service().list_by_documents(ids)

@@ -910,7 +910,9 @@ class PipelineOrchestrationService:
 
     def latest_runs_by_evidence(self, engagement_id: str) -> dict[str, dict]:
         """Each evidence id's latest pipeline run of an engagement, by evidence id (one read): the run
-        ``get_latest_run_by_evidence`` finds for it."""
+        ``get_latest_run_by_evidence`` finds for it. Runs are always stamped with the engagement of their document
+        (``PipelineRun.engagement_id`` is required), and evidence ids are made by the server per upload, so a run of
+        another engagement is never counted here."""
 
         latest: dict[str, dict] = {}
         for record in self._pipeline_repository.list_by_engagement(engagement_id):
