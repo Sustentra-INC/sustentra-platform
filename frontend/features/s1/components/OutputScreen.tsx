@@ -29,6 +29,8 @@ export interface LiveOutput {
   gwpBasis: string;
   /** The emission factor sources the figures were calculated on, as the server names them; empty when it names none. */
   efSources: string[];
+  /** One line per scope (`ef_sources_used`); without it the sources are listed together. */
+  efSourceRows?: { label: string; value: string }[];
   /** Set when Methodology review chose a GWP set that cannot be calculated: the notice replaces the download. */
   blocked?: string | null;
   /** The findings the verifier registered. */
@@ -138,7 +140,11 @@ export function OutputScreen({
           <MetaItem label="Assurance level" value={engagement?.assuranceLevel || NOT_SET} />
           <MetaItem label="Boundary approach" value={engagement?.boundaryApproach || NOT_SET} />
           <MetaItem label="Methodology" value={engagement?.methodology || "GHG Protocol Corporate Standard"} />
-          <MetaItem label="Emission factors" value={live.efSources.join(", ") || NOT_SET} />
+          {live.efSourceRows?.length ? (
+            live.efSourceRows.map((row) => <MetaItem key={row.label} label={row.label} value={row.value} />)
+          ) : (
+            <MetaItem label="Emission factors" value={live.efSources.join(", ") || NOT_SET} />
+          )}
           <MetaItem label="GWP basis" value={live.gwpBasis} />
           {team ? <MetaItem label="Engagement team" value={team} /> : null}
         </dl>

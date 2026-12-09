@@ -22,6 +22,10 @@ export interface ActivityItem {
   /** `name` is left out when unknown and is "(deleted)" when the thing is gone. */
   target: { type: string; id: string; name?: string } | null;
   summary: string;
+  /** B-7: a run of Setup saves by one person comes back as one item; `count` is how many saves. Absent on a single event. */
+  count?: number;
+  first_at?: string;
+  event_ids?: string[];
 }
 
 export interface ActivityPage {

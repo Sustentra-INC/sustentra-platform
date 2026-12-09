@@ -792,6 +792,18 @@ export function efSourceLabels(result: Pick<Recalculation, "ef_sources_used">): 
   return [...new Set([...(scopes.scope1 ?? []), ...(scopes.scope2_location ?? []), ...(scopes.scope2_market ?? [])].map((s) => s.label))];
 }
 
+/** R-3: the factor source each scope was calculated on, as the workpaper's Summary lists it: "Emission factors, Scope 1".
+ *  A scope with nothing counted says "Not calculated". Empty when the server sends no `ef_sources_used`. */
+export function efSourceRows(result: Pick<Recalculation, "ef_sources_used">): { label: string; value: string }[] {
+  const scopes = result.ef_sources_used?.scopes;
+  if (!scopes) return [];
+  const names = { scope1: "Scope 1", scope2_location: "Scope 2 location-based", scope2_market: "Scope 2 market-based" } as const;
+  return (Object.keys(names) as (keyof typeof names)[]).map((key) => ({
+    label: `Emission factors, ${names[key]}`,
+    value: (scopes[key] ?? []).map((s) => `${s.label} (${s.edition})`).join("; ") || "Not calculated",
+  }));
+}
+
 export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): string {
   return result.gwp_label ?? result.gwp_set ?? "not set";
 }

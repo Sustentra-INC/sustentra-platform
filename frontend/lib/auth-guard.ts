@@ -18,6 +18,8 @@ export interface Me {
   role: Role;
   org_id?: string | null;
   org_slug?: string | null;
+  /** The organisation's name; null for a provider admin. */
+  org_name?: string | null;
   first_name?: string;
   last_name?: string;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { METHODOLOGY_HOVER } from "./methodologyDependency";
 import { ChevronRight } from "lucide-react";
 
 import type {
@@ -95,7 +96,12 @@ function OperandValue({
           ? differenceText(operand.difference, operand.value, column?.display)
           : null
       : null;
-  const value = input ? <TraceSourceNote label={text} source={input[side]?.source} side={side} onOpenDocument={onOpenDocument} /> : text;
+  const noted = input ? <TraceSourceNote label={text} source={input[side]?.source} side={side} onOpenDocument={onOpenDocument} /> : text;
+  // A recomputed value that follows a Methodology decision (`depends_on`) is drawn in the Methodology purple.
+  // A company number converted to the recomputed unit says how the company wrote it, on hover ("33,599.33 therm").
+  const wrote = side === "company" ? input?.company?.comparison?.converted_from : undefined;
+  const written = wrote ? <span title={`${wrote.value.toLocaleString("en-US", { maximumFractionDigits: 10 })} ${wrote.unit}`}>{noted}</span> : noted;
+  const value = side === "recomputed" && input?.depends_on?.length ? <span className="s1-meth-dep" title={METHODOLOGY_HOVER}>{noted}</span> : written;
   // A company-side suggestion is shown as the AI's, never as reviewed. A recomputed side's is not drawn here.
   const chip = side === "company" && input?.company?.suggestion ? <SuggestionChip suggestion={input.company.suggestion} onOpenDocument={onOpenDocument} /> : null;
   return (

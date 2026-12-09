@@ -8,6 +8,8 @@ export interface BackendDocumentLike {
   file_name: string;
   mime_type?: string | null;
   uploaded_by: string;
+  /** The uploader's name (R-6): shown in place of the email; null when the account has none. */
+  uploaded_by_name?: string | null;
   uploaded_at: string;
   processing_status: string;
   evidence_id?: string | null;
@@ -80,7 +82,7 @@ export function mapBackendDocumentToEvidenceItem(
     filename: document.file_name,
     downloadUrl: apiPath(`/documents/${encodeURIComponent(document.document_id)}/download`),
     format: resolveFormat(document.file_name, document.mime_type),
-    uploadedBy: { id: document.uploaded_by, name: document.uploaded_by, actorType: "preparer" },
+    uploadedBy: { id: document.uploaded_by, name: document.uploaded_by_name || document.uploaded_by, actorType: "preparer" },
     uploadedAt: document.uploaded_at,
     evidenceClass: "main",
     disposition: "active",

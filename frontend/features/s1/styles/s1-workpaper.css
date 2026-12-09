@@ -3452,6 +3452,7 @@ html, body { margin: 0; padding: 0; }
   transition: background-color 0.15s ease, transform 0.12s var(--ease-out);
 }
 span.s1-ai__ref { cursor: default; color: var(--ink-2); background: var(--sf-sunken); border-color: var(--line); }
+.s1-meth-dep, .s1-meth-dep.s1-cp-pill { color: var(--methodology-purple); }
 .s1-xr-qty { display: flex; flex-direction: column; gap: var(--sp-1); }
 .s1-ai__plain { white-space: pre-wrap; }
 button.s1-ai__ref:hover { background: var(--accent-line); }
@@ -3553,7 +3554,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
    Methodology review: the stated boundary and methods, accepted or corrected.
    Folding groups, one "Adjusted by verifier" line under each change.
    ========================================================================== */
-.s1-mr { --mr-purple: color-mix(in srgb, var(--brand-ink) 82%, var(--sf-card)); --mr-row-line: color-mix(in srgb, var(--line) 65%, var(--sf-card)); --mr-tint: color-mix(in srgb, var(--sf-sunken) 70%, var(--sf-card)); gap: var(--sp-5); }
+.s1-mr { --mr-purple: var(--methodology-purple); --mr-row-line: color-mix(in srgb, var(--line) 65%, var(--sf-card)); --mr-tint: color-mix(in srgb, var(--sf-sunken) 70%, var(--sf-card)); gap: var(--sp-5); }
 .s1-mr-card { display: flex; flex-direction: column; background: var(--sf-card); border-radius: var(--r-lg); box-shadow: var(--shadow-card-soft); overflow: hidden; }
 .s1-mr-card__head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: var(--border-hairline); }
 .s1-mr-card__icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 2rem; height: 2rem; border-radius: 0.5rem; border: var(--border-hairline); }

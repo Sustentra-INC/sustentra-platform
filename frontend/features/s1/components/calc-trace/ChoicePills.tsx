@@ -1,5 +1,6 @@
 "use client";
 
+import { METHODOLOGY_HOVER } from "./methodologyDependency";
 import { ProvenanceLabel } from "../ProvenanceLabel";
 import { useState } from "react";
 
@@ -57,11 +58,14 @@ export function ChoicePills({
       {choice.options.map((o) => {
         const chosen = o.id === shown;
         const why = o.why_unavailable ?? "not available for this line";
-        const className = `s1-cp-pill${chosen ? " is-chosen" : ""}${o.available ? "" : " is-unavailable"}`;
+        // A choice that follows Methodology says so on its chosen option.
+        const fromMethodology = chosen && Boolean(choice.depends_on?.length);
+        const className = `s1-cp-pill${chosen ? " is-chosen" : ""}${o.available ? "" : " is-unavailable"}${fromMethodology ? " s1-meth-dep" : ""}`;
+        const hover = o.available ? (fromMethodology ? METHODOLOGY_HOVER : undefined) : why;
         const tag = o.detection && TAG_TEXT[o.detection] ? <span className="s1-cp-pill__tag"> · {TAG_TEXT[o.detection]}</span> : null;
         if (!editable) {
           return (
-            <span key={o.id} className={className} aria-current={chosen ? "true" : undefined} title={o.available ? undefined : why}>
+            <span key={o.id} className={className} aria-current={chosen ? "true" : undefined} title={hover}>
               {o.label}
               {o.available ? null : <span className="s1-cp-sr"> (not available: {why})</span>}
               {tag}
@@ -76,7 +80,7 @@ export function ChoicePills({
             aria-pressed={chosen}
             aria-disabled={!o.available || undefined}
             disabled={actions?.busy && o.available && !chosen}
-            title={o.available ? undefined : why}
+            title={hover}
             onClick={() => pick(o)}
           >
             {o.label}

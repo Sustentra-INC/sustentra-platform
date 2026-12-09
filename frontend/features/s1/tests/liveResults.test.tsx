@@ -966,6 +966,13 @@ describe("Verification results in backend mode", () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+  it("names the factor sources the server lists in the page's ⓘ, never a fixed one", () => {
+    const hub = { id: "epa_ghg_hub_2024", label: "EPA GHG Emission Factors Hub 2024", edition: "Hub 2024" };
+    const withSources = { ...LIVE, ef_sources_used: { scopes: { scope1: [hub], scope2_location: [hub], scope2_market: [] }, categories: {} } };
+    expect(resultsBasis(withSources)).toContain("on the EPA GHG Emission Factors Hub 2024. GWP set");
+    expect(resultsBasis({ ...LIVE, ef_sources_used: undefined })).not.toMatch(/Hub 2025|Emission Factors Hub/);
+  });
+
   it("says in the page's ⓘ that a difference is material above the tolerance, as the backend judges it", () => {
     expect(resultsBasis(LIVE)).toContain("A difference is material above ±5% of the reported total.");
   });

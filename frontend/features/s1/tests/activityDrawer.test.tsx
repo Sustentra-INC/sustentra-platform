@@ -129,6 +129,27 @@ describe("the Activity log drawer", () => {
     expect(document.querySelector(".s1-actlog__daycount")).toBeInTheDocument();
   }, 20000);
 
+  it("shows a run of Setup saves as one line with ×N (count)", async () => {
+    const item = (id: string, over: Record<string, unknown> = {}) => ({
+      id,
+      at: "2026-12-08T10:00:00.000Z",
+      actor: { id: "u1", name: "M. Osei", kind: "member" },
+      event_type: "engagement_updated",
+      label: "Setup changed",
+      target: null,
+      summary: "M. Osei changed Setup (3 saves): client name",
+      ...over,
+    });
+    const { api } = demoActivityApi({
+      load: () => Promise.resolve({ items: [item("e1", { count: 3, first_at: "2026-12-08T09:50:00.000Z", event_ids: ["a", "b", "c"] }), item("e2", { summary: "M. Osei changed Setup: name" })], next_cursor: null } as never),
+    });
+    render(<ActivityDrawer api={api} onClose={vi.fn()} />);
+    await waitFor(() => expect(rows()).toBe(2), SOON);
+    const lines = Array.from(document.querySelectorAll(".s1-actlog__row"));
+    expect(lines[0]).toHaveTextContent("×3");
+    expect(lines[1]).not.toHaveTextContent("×");
+  }, 20000);
+
   it("loads older activity with the same filters and the cursor, until there is no more", async () => {
     const { api, loads } = demoActivityApi();
     render(<ActivityDrawer api={api} onClose={vi.fn()} />);

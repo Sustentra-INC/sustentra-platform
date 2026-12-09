@@ -170,13 +170,16 @@ describe("the live statement", () => {
     const hub = { id: "epa_ghg_hub_2024", label: "EPA GHG Emission Factors Hub 2024", edition: "Hub 2024" };
     const cfr = { id: "epa_40cfr98_subpart_c", label: "EPA 40 CFR 98 Subpart C", edition: "Table C-1" };
     const { unmount } = renderOutput({ ...RESULT, ef_sources_used: { scopes: { scope1: [hub, cfr], scope2_location: [hub], scope2_market: [] }, categories: {} } });
-    const term = await screen.findByText("Emission factors");
-    expect(term.parentElement?.textContent).toContain("EPA GHG Emission Factors Hub 2024, EPA 40 CFR 98 Subpart C");
+    // One line per scope, as the workpaper's Summary lists them.
+    const scope1 = await screen.findByText("Emission factors, Scope 1");
+    expect(scope1.parentElement?.textContent).toContain("EPA GHG Emission Factors Hub 2024 (Hub 2024); EPA 40 CFR 98 Subpart C (Table C-1)");
+    expect((await screen.findByText("Emission factors, Scope 2 location-based")).parentElement?.textContent).toContain("EPA GHG Emission Factors Hub 2024 (Hub 2024)");
+    expect((await screen.findByText("Emission factors, Scope 2 market-based")).parentElement?.textContent).toContain("Not calculated");
     expect(screen.getByText(/recalculated from reviewed evidence on the EPA GHG Emission Factors Hub 2024, EPA 40 CFR 98 Subpart C\./)).toBeTruthy();
     expect(screen.queryByText(/Hub 2025/)).toBeNull();
     unmount();
     renderOutput({ ...RESULT, ef_sources_used: { scopes: { scope1: [], scope2_location: [], scope2_market: [] }, categories: {} } });
-    expect((await screen.findByText("Emission factors")).parentElement?.textContent).toContain("Not set");
+    expect((await screen.findByText("Emission factors, Scope 1")).parentElement?.textContent).toContain("Not calculated");
     expect(screen.queryByText(/Emission Factors Hub/)).toBeNull();
   });
 

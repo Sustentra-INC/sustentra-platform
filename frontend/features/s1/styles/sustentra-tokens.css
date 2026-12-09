@@ -36,6 +36,7 @@
      buttons, links and selected states all draw from it. Active and selected
      states are always indigo, never black. */
   --brand-ink:      #282870;   /* primary indigo */
+  --methodology-purple: color-mix(in srgb, var(--brand-ink) 82%, var(--sf-card));   /* a value that follows a Methodology review decision */
   --brand-dark:     #282870;   /* text on indigo tint, avatar initials */
   --on-brand:       #FFFFFF;              /* text directly on the indigo brand panel */
   --on-brand-muted: rgba(255, 255, 255, 0.78); /* muted text on the brand panel */

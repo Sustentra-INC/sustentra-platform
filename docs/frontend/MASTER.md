@@ -247,6 +247,8 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | 14 | 9 Dec 2026 | Word and email files show in their original layout from `GET /documents/{id}/rendered`: the `html` is only the `srcDoc` of an iframe with no `allow-scripts` and a CSP of `script-src 'none'`, never `innerHTML`. A value is outlined at the characters of the server's `line_map`; a value whose line has `block: null` shows in the lines view. Layout and Lines are a toggle. Click a mark to pick its value. | for-debo-8dec-next.md, section 3 (B-9) |
 | 15 | 9 Dec 2026 | A Data point review row shows "Fuel type taken from the line (placed by <name>, <date>)" for `fuel_type_source.source` "line", and "Fuel type differs from the line: check which is right" for `fuel_type_differs_from_line`. Nothing for a record whose fuel is its own. The recalculation's `fuel_type_notes[]` is not shown. | changelog B-11 |
 | 16 | 9 Dec 2026 | A bill that prints two quantities (E7): the `quantity_basis` card shows both quantities (`activity_quantity`, `alternate_quantity` of the same record) as a switch; choosing one saves an `edited` decision on `quantity_basis` (`primary` or `alternate`). The flag `two_quantities` reads "This bill prints two quantities: choose the one to count" and, like any flag not listed as informational, holds the value back from Accept all. | changelog E7 |
+| 17 | 9 Dec 2026 | Smaller live items on `fe-backup/b-live-wiring`: Output prints one line per scope from `ef_sources_used`, as the workpaper Summary does ("Emission factors, Scope 1": `label (edition)`, "Not calculated" when empty), and Verification's ⓘ names the listed sources instead of "Hub 2025"; a value that follows Methodology (`depends_on`) is drawn in `--methodology-purple` (a shared token, also used by Methodology review as `--mr-purple`) with "From Methodology" on hover, on a recomputed trace value and on a choice's chosen option; a company number converted to the recomputed unit says how the company wrote it on hover (`comparison.converted_from`, "33,599.33 therm"); the `hhv_source` choice that arrives on `bill` shows as the chosen option like any choice, its `assumption` drawn as before; the account menu names the organisation (`org_name`, nothing for a provider admin); a document shows `uploaded_by_name` in place of the email; an Activity item with `count` above 1 shows "×N". | for-debo-8dec-next.md, section 3 |
+| 18 | 9 Dec 2026 | NOT DONE: counts from the server on Output (B-6). `utils/outputStatement.ts` sums emission totals, not value counts; the value counts on Output come from `dashboardFigures` over the browser's own values. Reading the tree and the requests counts there needs the Dashboard's six reads on the Output screen: not a simple swap. | this branch |
 
 ## 5. Dependencies
 
@@ -261,8 +263,8 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | B-3 | Nothing: refusal sentences shown as sent (2.6) | yes |
 | B-4 | Nothing: server sentences shown as sent (4.2d); tests and mocks (10.5) | yes |
 | B-5 | Reply file preview (5.2) | yes; wired on `fe-backup/b-live-wiring` |
-| B-6 | Findings count from the tree (4.9b) | no |
-| B-7 | Activity Setup rows (4.9e) | no |
+| B-6 | Findings count from the tree (4.9b) | yes; not wired: see decision 18 |
+| B-7 | Activity Setup rows (4.9e) | yes; "×N" wired on `fe-backup/b-live-wiring` |
 | B-8 | Ask Sustentra on real data (4.8, 9.M1) | yes; wired on `fe-backup/b-live-wiring` |
 | B-9 | Word and email original layout | yes; wired on `fe-backup/b-live-wiring` |
 | B-11 | Line sets fuel type: `fuel_type_source`, `fuel_type_flags` | yes; wired on `fe-backup/b-live-wiring` (Data point review rows, `fuelTypeNotes`) |

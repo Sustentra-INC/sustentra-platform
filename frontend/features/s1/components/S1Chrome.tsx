@@ -37,6 +37,8 @@ export interface WorkpaperUser {
   orgSlug: string | null;
   /** The user's organisation: the Setup team picker, tasks and notifications. */
   orgId?: string | null;
+  /** The organisation's name (`GET /auth/me` `org_name`); null for a provider admin. */
+  orgName?: string | null;
 }
 
 const ROLE_LABEL: Record<WorkpaperUser["role"], string> = {
@@ -527,6 +529,7 @@ function Sidebar({
       {user && onSignOut && accountAnchor ? (
         <AnchoredPopover anchor={accountAnchor} label="Account menu" onClose={() => setAccountAnchor(null)} className="s1-filepop">
           <div className="s1-filepop__body">
+            {user.orgName ? <p className="s1-muted">{user.orgName}</p> : null}
             <div className="s1-filepop__list">
               <button
                 type="button"

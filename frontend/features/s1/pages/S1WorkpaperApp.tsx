@@ -1633,7 +1633,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             filename: uploaded.file_name,
             downloadUrl: undefined,
             format: file.name.toLowerCase().endsWith(".pdf") ? "pdf" : "other",
-            uploadedBy: { id: uploaded.uploaded_by, name: uploaded.uploaded_by, actorType: "preparer" },
+            uploadedBy: { id: uploaded.uploaded_by, name: uploaded.uploaded_by_name || uploaded.uploaded_by, actorType: "preparer" },
             uploadedAt: uploaded.uploaded_at,
             evidenceClass: "main",
             disposition: "active",
