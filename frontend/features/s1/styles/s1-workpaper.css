@@ -1702,7 +1702,7 @@ html { font-size: 82%; }
 /* Data quality findings, one line each: label, documents, Details and the action. The full sentence folds. */
 .s1-fl { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-base); }
 .s1-fl__line { display: grid; grid-template-columns: minmax(30ch, max-content) minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); min-width: 0; }
-@media (max-width: 40rem) { .s1-fl__line { grid-template-columns: minmax(0, 1fr) auto; } .s1-fl__docs { grid-column: 1 / -1; grid-row: 2; } }
+@media (max-width: 40rem) { .s1-fl__line { grid-template-columns: minmax(0, 1fr) auto; } .s1-fl__docs { grid-column: 1 / -1; grid-row: 2; } .s1-fl__title { white-space: normal; overflow-wrap: anywhere; } }
 .s1-fl--plain { flex-direction: row; align-items: flex-start; gap: var(--sp-3); }
 .s1-fl__title { font-weight: var(--weight-strong); white-space: nowrap; }
 .s1-fl__docs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; }
