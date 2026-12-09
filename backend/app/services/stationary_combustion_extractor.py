@@ -101,7 +101,8 @@ HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be th
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
 FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
-MAX_SHEETS_READ = 50  # sheets of one workbook read as parts of their own (the parser's cell caps already span all)
+_LEADING_FLAT_LINES = 3  # flat charge lines (label and amount only) a charges table may list before its first usage line
+MAX_SHEETS_READ = 50 # sheets of one workbook read as parts of their own (the parser's cell caps already span all)
 
 # Confidence by how a value was located (then capped by the parser's own confidence).
 CONF_SAME_CELL = 0.92
@@ -154,6 +155,10 @@ SERVICE_BLOCK_HEADINGS = ("service for", "service to", "service site", "service 
 # under it are the site's name and address, and the bill-to column beside it is never read as the site.
 SERVICE_ADDRESS_HEADINGS = ("service address", "service location", "service at", "premises", "premises address",
                             "service premises address")
+SERVICE_POINT_LABELS: tuple[tuple[str, ...], ...] = (
+    ("service point", "point of service", "meter location", "service point address"),
+)
+_BRACKETED_STREET = re.compile(r"\((\d+[\w/-]*\s+[^()]{3,})\)")  # "(875 LYELL AVE, ROCHESTER NY)"
 _STREET_LINE_RE = re.compile(r"^\d+[\w/-]*\s+\S")
 _POSTAL_LINE_RE = re.compile(r"(?:^\d{4,6}\s+\S|\d{4,6}(?:-\d{4})?\s*$)")  # "Tacoma, WA 98421" or "8001 Zürich"
 _BLOCK_LINES = 6
@@ -2499,9 +2504,24 @@ class StationaryCombustionExtractor:
         under_heading = self._service_address_block(rows)
         if under_heading is not None and under_heading[1] is not None:
             return under_heading[1]
-        return self._find_labeled(rows, ADDRESS_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
-                                  accept_bare=lambda v: bool(re.match(r"\d+\s+\S", v)), inline=True,
-                                  inline_gap=True) or self._service_block(rows)[1]
+        return (self._find_labeled(rows, ADDRESS_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
+                                   accept_bare=lambda v: bool(re.match(r"\d+\s+\S", v)), inline=True,
+                                   inline_gap=True) or self._service_block(rows)[1]
+                or self._point_address(rows))
+
+    def _point_address(self, rows: Sequence[Row]) -> Located | None:
+        """The street address a service point line carries in brackets: "SERVICE POINT: STEAM METER ST-12-A
+        (875 LYELL AVE, ROCHESTER NY)". The last read tried, so a labelled address always wins."""
+
+        found = self._find_labeled(rows, SERVICE_POINT_LABELS, accept=lambda v: _BRACKETED_STREET.search(v) is not None,
+                                   inline=True, inline_gap=False)
+        if found is None:
+            return None
+        match = _BRACKETED_STREET.search(found.raw)
+        if match is None:
+            return None
+        return Located(match.group(1).strip(), found.cells, found.row, found.confidence - 0.05,
+                       label_cell=found.label_cell, context=found.context)
 
     def _account(self, rows: Sequence[Row]) -> Located | None:
         # An account is read from a labelled field, never from an email's subject line or its prose.
@@ -3253,6 +3273,16 @@ class StationaryCombustionExtractor:
             return at
         return None
 
+    @staticmethod
+    def _flat_charge_line(row: Row) -> bool:
+        """A charge line with a label and a money amount only (no quantity, no rate): "Customer Charge  $55.00"."""
+
+        if len(row.cells) != 2:
+            return False
+        label, amount = row.cells
+        return (re.search(r"[A-Za-z]", label.text) is not None
+                and re.fullmatch(r"[-(]?[$€£]\s?[\d,]+(?:\.\d+)?\)?", amount.text.strip()) is not None)
+
     def _table_records_core(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         header_cells = header_row.cells
         header_text = header_cells[columns["quantity"]].text
@@ -3268,6 +3298,7 @@ class StationaryCombustionExtractor:
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
+        leading_skips = 0
         after_total = False
         skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
@@ -3363,6 +3394,9 @@ class StationaryCombustionExtractor:
                 qty_cells = [c for c in parts if c is not None and c.text.strip() not in _BLANK_PART]
                 qty_cell = qty_cells[0]
             if qty_cell is None or number is None:
+                if not records and leading_skips < _LEADING_FLAT_LINES and self._flat_charge_line(row):
+                    leading_skips += 1  # "Demand Charge ... $3,950.00": a flat charge listed before the first usage line
+                    continue
                 break  # a usage table's data starts right under its header
             last_top = row.top
             unit_cell = assigned.get(columns["unit"]) if "unit" in columns else None
