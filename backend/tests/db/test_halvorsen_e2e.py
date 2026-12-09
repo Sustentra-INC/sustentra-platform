@@ -17,9 +17,10 @@ Two worlds are read from the one build:
 Known defects are marked ``xfail(strict=True)``, each with the id of its fix: when the fix lands the test flips to
 XPASS and fails, and whoever lands it removes the mark. ``B6`` (an exact duplicate counted twice, PR #584) is the one fix from the first list still open: when #584 merges, remove
 its marks (search ``B6``). ``B1``, ``B3`` to ``B5``, ``B7`` and ``N1`` landed and their marks are gone. ``N2``, ``N3`` and
-``B7b`` are gaps this test found that no fix covers yet. Where the product has not decided its policy
-(an overlap between two documents, pro-rating a bill that crosses the year end) the mark is non-strict, so either
-answer keeps CI green and a change shows as XPASS in the report.
+``B7b`` are gaps this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
+twice: fleet log and fuel card, refrigerant log and work order) is a gap too: the key counts them once, the product
+flags the pair for a reviewer (Q-003) but does not net it out, so it is strict like the others. A bill crossing the
+year end is pro-rated (14 of 31 days, #582) and asserted.
 
 Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user).
 """
@@ -81,8 +82,8 @@ B7 = ("B7b: the e-mail is split and its CSV attachment becomes a document of its
 N3 = ("N3: no fix in flight: the 3rd bill of the bundled PDF (June) is read with no facility although its page prints the "
       "SERVICE ADDRESS, so its 218 MMBtu are counted on no facility")
 N2 = "N2: no fix in flight: the Boise CSV names no facility in its content (only its file name says Boise), so it is unplaced"
-OVERLAP = ("policy undecided: the same events appear in two documents (fleet log and fuel card, refrigerant log and work "
-           "order) and the totals do not net them out")
+OVERLAP = ("OVERLAP, no fix yet: the same events appear in two documents (fleet log and fuel card, refrigerant log and "
+           "work order); the key counts them once, the product flags the pair for a reviewer but does not net it out")
 
 
 def xfail(reason: str, *, strict: bool = True) -> Any:
@@ -504,7 +505,7 @@ def _pipeline_marks(case_id: str) -> list[Any]:
     if why:
         return [xfail(why)]
     if case_id == "r-404a-F-FRESNO":
-        return [xfail(OVERLAP, strict=False)]
+        return [xfail(OVERLAP)]
     return []
 
 
@@ -513,7 +514,7 @@ def _placed_marks(case_id: str) -> list[Any]:
     if why:
         return [xfail(why)]
     if case_id == "r-404a-F-FRESNO":
-        return [xfail(OVERLAP, strict=False)]
+        return [xfail(OVERLAP)]
     return []
 
 
@@ -617,8 +618,8 @@ def test_the_unit_conversions_of_the_reno_ccf_bills_are_asked_about_then_counted
 
 # --- the mobile fuel: by fuel and vehicle group, not by facility ---------------------------------------------------
 @pytest.mark.parametrize(("fuel", "key_fuel"), [
-    pytest.param("diesel-fuel", "diesel", marks=xfail(OVERLAP, strict=False)),
-    pytest.param("motor-gasoline", "gasoline", marks=xfail(OVERLAP, strict=False)),
+    pytest.param("diesel-fuel", "diesel", marks=xfail(OVERLAP)),
+    pytest.param("motor-gasoline", "gasoline", marks=xfail(OVERLAP)),
 ])
 def test_mobile_fuel_total_counts_the_fleet_log_once(world: dict[str, Any], fuel: str, key_fuel: str) -> None:
     """The fuel card's Q1 fills are in the fleet log too: the key's total is the fleet log alone."""
@@ -636,7 +637,7 @@ def test_the_fleet_log_and_the_fuel_card_overlap_is_reported(world: dict[str, An
     assert {FLEET, FUEL_CARD} <= {r.split(" (")[0] for r in findings[0]["records"]}
 
 
-@pytest.mark.xfail(strict=False, reason=OVERLAP)
+@pytest.mark.xfail(strict=True, reason=OVERLAP)
 def test_the_refrigerant_log_and_the_work_order_overlap_is_reported(world: dict[str, Any]) -> None:
     findings = [q for q in world["hand_placed"]["recalculation"]["quality_checks"]
                 if {WORK_ORDER, REFRIGERANT_LOG} <= {r.split(" (")[0] for r in q["records"]}]

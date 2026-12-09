@@ -16,7 +16,7 @@ attachment, and a photo that needs OCR.
 no Textract), presses "Accept all" on each document, and checks the END RESULT against `answer_key.json`: per file the
 type, the record count, each record's quantity, unit (the system's own: therms to MMBtu, kWh to MWh) and service
 period, and the facility it is placed on; then the totals per facility line for FY2025 (duplicate once, Nov 2024 out,
-no-period bill held out, year-end bill as the system documents it). It runs with the normal backend tests
+no-period bill held out, year-end bill pro-rated to its 14 of 31 days in FY2025). It runs with the normal backend tests
 (`backend/tests/db/`, one shard of the CI `backend-tests` job) and needs the test database like the other DB tests.
 
 Run it alone:
