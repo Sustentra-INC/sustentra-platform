@@ -132,7 +132,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
     );
   }, []);
 
-  const sendAsks = useCallback((askIds: string[], lineNumbers?: Record<string, number>, _message?: unknown): ClientRequest => {
+  const sendAsks = useCallback((askIds: string[], lineNumbers?: Record<string, number>): ClientRequest => {
     const now = new Date().toISOString();
     let requestNumber = 0;
     setRequests((cur) => {
