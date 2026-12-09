@@ -8,11 +8,20 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 from backend.app.domain.document import Document
 from backend.app.repositories.s1_postgres import S1Table, upload_lock
 
 DEFAULT_JSONL_PATH = "local-data/documents/documents.jsonl"
+
+
+class AttachmentAlreadyAdded(Exception):
+    """The email already has a document for this attachment (B7): the same ``parent_document_id`` and
+    ``parent_attachment_key``. In Postgres the unique index says so; the file stores check before they append."""
+
+
+ATTACHMENT_INDEX = "ux_s1_documents_parent_attachment"
 
 
 def _latest_versions(records: Iterable[dict]) -> list[dict]:
@@ -55,6 +64,14 @@ class _BaseDocumentRepository:
 
     def list_by_batch(self, batch_id: str) -> list[dict]:
         return _latest_versions(r for r in self._records() if r.get("batch_id") == batch_id)
+
+    def _refuse_second_attachment(self, record: dict) -> None:
+        key = record.get("parent_attachment_key")
+        if not key:
+            return
+        for other in self.list_by_parent(str(record.get("parent_document_id"))):
+            if other.get("parent_attachment_key") == key and other.get("document_id") != record.get("document_id"):
+                raise AttachmentAlreadyAdded(key)
 
     def list_by_parent(self, parent_document_id: str) -> list[dict]:
         """The documents split off one file (``parent_document_id``), oldest first."""
@@ -105,6 +122,7 @@ class InMemoryDocumentRepository(_BaseDocumentRepository):
 
     def save(self, document: Document | dict) -> dict:
         record = _to_dict(document)
+        self._refuse_second_attachment(record)
         self._store.append(copy.deepcopy(record))
         return record
 
@@ -130,6 +148,7 @@ class JsonlDocumentRepository(_BaseDocumentRepository):
 
     def save(self, document: Document | dict) -> dict:
         record = _to_dict(document)
+        self._refuse_second_attachment(record)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -148,7 +167,12 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
 
     def save(self, document: Document | dict) -> dict:
         record = _to_dict(document)
-        self._table.insert(record)
+        try:
+            self._table.insert(record)
+        except IntegrityError as exc:
+            if ATTACHMENT_INDEX in str(exc):
+                raise AttachmentAlreadyAdded(record.get("parent_attachment_key")) from exc
+            raise
         return record
 
     def list_by_engagement(self, engagement_id: str) -> list[dict]:

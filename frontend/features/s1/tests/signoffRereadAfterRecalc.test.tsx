@@ -52,6 +52,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (path === "/engagements/ENG-1/documents") return json(200, { items: [] });
   if (path.startsWith("/engagements/ENG-1/evidence-tree")) return json(200, { blocks: { summary: [], unassigned: [], supporting: { scopes: [], unassigned: [] } }, facilities: [], lines: [], set_aside: [] });
   if (path === "/engagements/ENG-1/workpaper-items") return json(200, { items: [] });
+  if (path === "/engagements/ENG-1/documents/review-state") return json(200, { engagement_id: "ENG-1", items: [] });
   return json(404, { detail: "Not found." });
 });
 

@@ -21,6 +21,7 @@ from backend.app.core.config import Settings
 from backend.app.services import methodology_prefill as mp
 from backend.tests.db.test_engagements import APP_URL, ORIGIN, _admin, call, create, pytestmark, seeded  # noqa: F401
 from backend.tests.db.test_methodology_review import BASE, act, record, review
+from backend.tests.db.test_methodology_review import no_known_values  # noqa: F401 - autouse fixture
 from backend.tests.services.test_methodology_prefill import REPORT, doc
 
 ON = Settings(environment="test", git_sha="t", ALLOWED_ORIGINS=ORIGIN, ai_suggestions_enabled=True,  # type: ignore[call-arg]

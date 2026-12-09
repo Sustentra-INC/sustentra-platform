@@ -31,9 +31,9 @@ class Contribution:
     record: ReviewedRecord
     sub: tuple[str, ...]  # (fuel, base unit) for fuels; (facility,) for electricity and steam; (refrigerant,) for fugitive
     quantity: float  # the accepted quantity, signed (a credit or correction is negative)
-    counted: float  # what the category counted of it, in ``unit``: the accepted quantity (BE-11k: no proration)
+    counted: float  # what the category counted of it, in ``unit``: the accepted quantity x ``share`` (``period_allocation``)
     unit: str
-    share: float  # always 1.0 now; kept so the row shape does not change
+    share: float  # the share of the quantity that counts in the reporting period: 1 inside, days in / days across, 0 outside
     start: Any
     end: Any
     flags: list[str]

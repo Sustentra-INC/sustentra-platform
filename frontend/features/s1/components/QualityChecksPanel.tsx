@@ -6,6 +6,7 @@ import type { QualityCheck, QualityResolution, RecordQualityFlag } from "../api/
 import { userFacingApiError } from "../api/s1Backend";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import { Dialog } from "./Dialog";
+import { FindingLine, FoldedList } from "./FindingLine";
 import { StateIndicator } from "./StateIndicator";
 
 /**
@@ -19,30 +20,33 @@ const SEVERITY: Record<QualityCheck["severity"], { label: string; className: str
   info: { label: "Note", className: "s1-qc__sev--info" },
 };
 
-const CHECK_NAME: Record<QualityCheck["check"], string> = {
-  "Q-001": "Months covered",
-  "Q-003": "Duplicate evidence",
-  "Q-004": "Overlapping periods",
-  "Q-005": "Across the reporting year",
-  "N-003": "Service period",
-};
-
 /** The two ways a reviewer closes a possible duplicate or overlap, as the contract names them (verification.md). */
 const RESOLUTION_NAME: Record<Exclude<QualityResolution, "reopen">, string> = {
   not_duplicate: "Not a duplicate",
   separate_meters: "Separate meters",
 };
 
+/** The label of a resolution by kind of source; the value sent stays `separate_meters`. */
+function resolutionName(resolution: Exclude<QualityResolution, "reopen">, category: string | undefined): string {
+  if (resolution !== "separate_meters") return RESOLUTION_NAME[resolution];
+  if (category === "mobile_combustion") return "Separate fill-ups";
+  if (category === "fugitive_refrigerants") return "Separate service entries";
+  return RESOLUTION_NAME[resolution];
+}
+
 export function QualityChecksPanel({
   checks,
   initiallyOpen,
   onResolve,
+  onOpenDocument,
 }: {
   checks: QualityCheck[];
   /** Open at first; by default, when there is something to look at. The header always counts them. */
   initiallyOpen?: boolean;
   /** Resolve a possible duplicate or overlap, or reopen it. Without it the findings are listed only. */
   onResolve?: (findingId: string, resolution: QualityResolution, reason?: string) => Promise<unknown>;
+  /** Opens a document a finding names. */
+  onOpenDocument?: (documentId: string) => void;
 }) {
   const toLookAt = checks.filter((c) => c.severity !== "info").length;
   const [open, setOpen] = useState(initiallyOpen ?? toLookAt > 0);
@@ -76,60 +80,81 @@ export function QualityChecksPanel({
         <span className="s1-rc__meta s1-muted">{open ? "Hide" : "Show"}</span>
       </button>
       {open && checks.length > 0 ? (
-        <ul className="s1-qc__list">
-          {checks.map((c, i) => (
-            <li key={`${c.check}:${c.trigger}:${i}`} className="s1-qc__item">
-              <span className={`s1-qc__sev ${SEVERITY[c.severity].className}`}>{SEVERITY[c.severity].label}</span>
-              <div>
-                <div className="s1-qc__what">
-                  {CHECK_NAME[c.check] ?? c.check} <span className="s1-num s1-muted">{c.check}</span>
+        <div className="s1-qc__list">
+          <FoldedList
+            items={checks}
+            className="s1-fl-list"
+            render={(c, i) => (
+              <li key={`${c.check}:${c.trigger}:${i}`} className="s1-qc__item">
+                <span className={`s1-qc__sev ${SEVERITY[c.severity].className}`}>{SEVERITY[c.severity].label}</span>
+                <div>
+                  <FindingLine
+                    title={c.title}
+                    summary={c.summary}
+                    message={c.message}
+                    documents={c.document_refs}
+                    onOpenDocument={onOpenDocument}
+                    action={
+                      onResolve && c.id && (c.check === "Q-003" || c.check === "Q-004") ? (
+                        <ResolveActions c={c} busy={busy} setAsking={setAsking} send={send} />
+                      ) : undefined
+                    }
+                  />
+                  {problem && problem.id === c.id ? (
+                    <span className="s1-vw-red" role="alert">
+                      {problem.text}
+                    </span>
+                  ) : null}
                 </div>
-                <p className="s1-qc__msg">{c.message}</p>
-                {onResolve && c.id && (c.check === "Q-003" || c.check === "Q-004") ? (
-                  <div className="s1-qc__resolve">
-                    {c.resolved ? (
-                      <>
-                        <span className="s1-muted">
-                          {RESOLUTION_NAME[c.resolved.resolution] ?? c.resolved.resolution} · {c.resolved.by} · {formatSavedAt(c.resolved.at)} · {c.resolved.reason}
-                        </span>
-                        <button className="s1-button s1-button--compact" type="button" disabled={busy === c.id} onClick={() => send(c.id!, "reopen")}>
-                          Reopen
-                        </button>
-                      </>
-                    ) : (
-                      (Object.keys(RESOLUTION_NAME) as (keyof typeof RESOLUTION_NAME)[]).map((resolution) => (
-                        <button
-                          key={resolution}
-                          className="s1-button s1-button--compact"
-                          type="button"
-                          disabled={busy === c.id}
-                          onClick={() => setAsking({ id: c.id!, resolution })}
-                        >
-                          {RESOLUTION_NAME[resolution]}
-                        </button>
-                      ))
-                    )}
-                    {problem?.id === c.id ? (
-                      <span className="s1-vw-red" role="alert">
-                        {problem.text}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
+              </li>
+            )}
+          />
+        </div>
       ) : null}
       {asking ? (
         <ResolveDialog
-          title={RESOLUTION_NAME[asking.resolution]}
+          title={resolutionName(asking.resolution, checks.find((c) => c.id === asking.id)?.category)}
           pending={busy === asking.id}
           onCancel={() => setAsking(null)}
           onSave={(reason) => send(asking.id, asking.resolution, reason)}
         />
       ) : null}
     </section>
+  );
+}
+
+/** The buttons that close a possible duplicate or overlap, or the line that says how it was closed. */
+function ResolveActions({
+  c,
+  busy,
+  setAsking,
+  send,
+}: {
+  c: QualityCheck;
+  busy: string | null;
+  setAsking: (v: { id: string; resolution: Exclude<QualityResolution, "reopen"> }) => void;
+  send: (id: string, resolution: QualityResolution, reason?: string) => void;
+}) {
+  if (c.resolved) {
+    return (
+      <>
+        <span className="s1-muted s1-fl__resolved" title={c.resolved.reason}>
+          {resolutionName(c.resolved.resolution, c.category)} · {c.resolved.by} · {formatSavedAt(c.resolved.at)} · {c.resolved.reason}
+        </span>
+        <button className="s1-button s1-button--compact" type="button" disabled={busy === c.id} onClick={() => send(c.id!, "reopen")}>
+          Reopen
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      {(Object.keys(RESOLUTION_NAME) as (keyof typeof RESOLUTION_NAME)[]).map((resolution) => (
+        <button key={resolution} className="s1-button s1-button--compact" type="button" disabled={busy === c.id} onClick={() => setAsking({ id: c.id!, resolution })}>
+          {resolutionName(resolution, c.category)}
+        </button>
+      ))}
+    </>
   );
 }
 
@@ -190,25 +215,40 @@ export function DateMissingDot({ missing }: { missing: boolean | undefined }) {
   return <StateIndicator dimension="readiness" value="blocking" label="No service period: check the bill's dates" />;
 }
 
-/** A record's own duplicate and overlap flags: the server's sentence for each open one, and the other record's document. */
+/** A record's own duplicate and overlap flags: the short label and the other record's document; the server's sentence behind Details. */
 export function RecordQualityFlags({ flags, onOpenDocument }: { flags: RecordQualityFlag[] | undefined; onOpenDocument?: (documentId: string) => void }) {
   const open = (flags ?? []).filter((f) => f.open !== false);
   if (!open.length) return null;
   return (
     <>
       {open.map((f) => (
-        <span key={`${f.finding_id}:${f.other_record_key ?? ""}`} className="s1-sch-row__flag s1-qc__recordflag">
-          {f.reason}
-          {onOpenDocument && f.other_document_id && f.other_label ? (
-            <>
-              {" "}
-              <button className="s1-linklike" type="button" onClick={() => onOpenDocument(f.other_document_id!)}>
-                {f.other_label}
-              </button>
-            </>
-          ) : null}
-        </span>
+        <RecordFlag key={`${f.finding_id}:${f.other_record_key ?? ""}`} flag={f} onOpenDocument={onOpenDocument} />
       ))}
     </>
+  );
+}
+
+function RecordFlag({ flag: f, onOpenDocument }: { flag: RecordQualityFlag; onOpenDocument?: (documentId: string) => void }) {
+  const [shown, setShown] = useState(false);
+  const link =
+    onOpenDocument && f.other_document_id && f.other_label ? (
+      <button className="s1-linklike" type="button" title={f.other_label} onClick={() => onOpenDocument(f.other_document_id!)}>
+        {f.other_label}
+      </button>
+    ) : null;
+  return (
+    <span className="s1-sch-row__flag s1-qc__recordflag">
+      {f.title ? f.title : f.reason}
+      {link ? <> {link}</> : null}
+      {f.title ? (
+        <>
+          {" "}
+          <button className="s1-linklike s1-linklike--quiet" type="button" aria-label={`Details: ${f.title}`} aria-expanded={shown} onClick={() => setShown((v) => !v)}>
+            Details
+          </button>
+          {shown ? <span className="s1-fl__message"> {f.reason}</span> : null}
+        </>
+      ) : null}
+    </span>
   );
 }

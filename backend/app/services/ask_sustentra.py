@@ -22,7 +22,9 @@ This module is pure (no database, no I/O): the loop's one outside call is the ``
 from __future__ import annotations
 
 import json
+import math
 import re
+import secrets
 import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -45,6 +47,7 @@ MAX_EVIDENCE_CHARS = 70_000  # all lookups of one question; past it the model mu
 MAX_ANSWER = 3000
 MAX_CHECK_FAILURES = 2  # an answer that fails the check (or a reply that is cut off or not valid) is sent back this many times
 MAX_NO_DATA = 400  # a "the data does not answer" reply is one or two sentences
+MAX_EXPONENT = 40  # a figure's power of ten, either way; beyond it, scientific-notation look-alikes are id pieces
 MAX_SECONDS = 150  # per question, all calls and lookups together
 CALL_SECONDS = 30  # a model call starts only with at least this much of MAX_SECONDS left; its timeout is the time left
 
@@ -279,10 +282,18 @@ def _decimal(token: str) -> Decimal | None:
         return None
 
 
-def numbers_in(text: str) -> set[Decimal]:
-    """Every figure written in ``text`` (commas dropped), for what a lookup returned."""
+def _figure_sized(value: Decimal) -> bool:
+    """A finite number whose power of ten is at most ``MAX_EXPONENT`` either way. Anything else that looks like
+    scientific notation is a piece of an id (``…::62e343587891`` is 62 x 10^343587891), never a figure."""
 
-    return {d for d in (_decimal(m) for m in _NUMBER.findall(normal(text))) if d is not None}
+    return value.is_finite() and abs(value.adjusted()) <= MAX_EXPONENT
+
+
+def numbers_in(text: str) -> set[Decimal]:
+    """Every figure written in ``text`` (commas dropped), for what a lookup returned. Pieces of ids that only look
+    like scientific notation are left out (see ``_figure_sized``)."""
+
+    return {d for d in (_decimal(m) for m in _NUMBER.findall(normal(text))) if d is not None and _figure_sized(d)}
 
 
 def _stated_numbers(text: str) -> list[str]:
@@ -305,10 +316,15 @@ def grounded(token: str, known: set[Decimal]) -> bool:
     value = _decimal(token)
     if value is None or value in known:
         return True
+    if not _figure_sized(value):  # 1e999999999 is not a figure any lookup returned
+        return False
     places = _places(token)
     quantum = Decimal(1).scaleb(-places)
-    return any(c != value and value == c.quantize(quantum, rounding=ROUND_HALF_UP)
-               for c in known if _decimals(c) > places)
+    try:
+        return any(c != value and value == c.quantize(quantum, rounding=ROUND_HALF_UP)
+                   for c in known if _decimals(c) > places)
+    except InvalidOperation:  # more places than the decimal context holds: not a rounding of anything returned
+        return False
 
 
 def _decimals(value: Decimal) -> int:
@@ -342,15 +358,40 @@ def _longest_list(node: Any, path: tuple[Any, ...] = ()) -> tuple[int, tuple[Any
     return best
 
 
-_SCIENTIFIC = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?[eE][-+]?\d+(?![\w.])")
+def _plain_numbers(node: Any, plain: list[str], nonce: str) -> Any:
+    """``node`` with every float that JSON would write in scientific notation swapped for a placeholder (``plain``
+    holds the number's plain decimal text), and every Decimal written as a plain decimal string. Strings are never
+    touched: text such as an id (``document::…::62e343587891``) is not a number, and expanding it once built a 344
+    million character string and took the API down (the process was killed for memory)."""
+
+    if isinstance(node, bool) or node is None or isinstance(node, (int, str)):
+        return node
+    if isinstance(node, float):
+        written = repr(node)
+        if not math.isfinite(node) or ("e" not in written and "E" not in written):
+            return node
+        plain.append(format(Decimal(written), "f"))  # a float is at most about 1e308: its plain text is bounded
+        return f"\u0001{nonce}:{len(plain) - 1}"
+    if isinstance(node, Decimal):
+        return format(node, "f") if _figure_sized(node) else str(node)
+    if isinstance(node, dict):
+        return {k: _plain_numbers(v, plain, nonce) for k, v in node.items()}
+    if isinstance(node, (list, tuple)):
+        return [_plain_numbers(v, plain, nonce) for v in node]
+    return node
 
 
 def dump(result: Any) -> str:
     """JSON with small and large floats written in plain decimals (5.3e-05 as 0.000053), so a figure the model
-    states is compared with the number it was shown."""
+    states is compared with the number it was shown. Only real numbers are rewritten, never text inside strings."""
 
-    text = json.dumps(result, ensure_ascii=False, default=str, separators=(",", ":"))
-    return _SCIENTIFIC.sub(lambda m: format(Decimal(m.group(0)), "f"), text)
+    plain: list[str] = []
+    nonce = secrets.token_hex(8)
+    text = json.dumps(_plain_numbers(result, plain, nonce), ensure_ascii=False, default=str, separators=(",", ":"))
+    if not plain:
+        return text
+    # JSON writes the placeholder's control character as \u0001; each placeholder, quotes included, becomes the number
+    return re.sub(r'"\\u0001' + nonce + r':(\d+)"', lambda m: plain[int(m.group(1))], text)
 
 
 def fit(result: Any, limit: int = MAX_TOOL_CHARS) -> tuple[str, bool]:

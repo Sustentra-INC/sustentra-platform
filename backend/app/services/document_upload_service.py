@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from backend.app.domain.document import Document
 from backend.app.repositories import s1_stores
+from backend.app.repositories.document_repository import AttachmentAlreadyAdded
 
 _ALLOWED_PROCESSING_STATUSES = {
     "not_started",
@@ -53,6 +54,7 @@ class DocumentUploadService:
         parent_document_id: str | None = None,
         parent_pages: dict[str, int] | None = None,
         pages_not_added: str | None = None,
+        parent_attachment_key: str | None = None,
     ) -> dict:
         """``parent_document_id`` and ``parent_pages`` (``{"from", "to"}``): the document is a part split off another
         file (DB-10). They are on the stored record only for such a document, so every other record is as it was."""
@@ -96,9 +98,17 @@ class DocumentUploadService:
         if parent_document_id:
             record["parent_document_id"] = parent_document_id
             record["parent_pages"] = dict(parent_pages) if parent_pages else None
+            if parent_attachment_key:  # B7: which attachment of the email this is; the store refuses a second
+                record["parent_attachment_key"] = parent_attachment_key
             if pages_not_added:  # C-1: written with the record, before any read of the part is asked for
                 record["split_pages_not_added"] = pages_not_added
-        return self._document_repository.save(record)
+        try:
+            return self._document_repository.save(record)
+        except AttachmentAlreadyAdded:  # another read made it first: its file is the one kept
+            delete = getattr(self._storage_service, "delete_upload", None)
+            if delete is not None:
+                delete(upload_result["storage_uri"])
+            raise
 
     def mark_split(self, document_id: str, parts: int) -> dict | None:
         """Record on a file that it was split into ``parts`` documents (``split_parts``). The file is then never read as one

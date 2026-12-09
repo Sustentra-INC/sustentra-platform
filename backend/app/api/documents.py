@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.engagements import require_open_engagement
 from backend.app.api.s1_access import (
+    can_see,
     evidence_owned_by_caller,
     org_of,
     require_visible,
@@ -59,6 +60,7 @@ from backend.app.services.halt_text import (
     plain_halt,
     plain_note,
     plain_pipeline_result,
+    plain_pipeline_run,
     with_read_outcome,
 )
 from backend.app.services.local_storage_service import LocalStorageService
@@ -546,22 +548,13 @@ def document_view(visible_document: dict, *, confirmed_now: bool = False) -> dic
         document.get("ai_read")), **partly_read.read_fields(run, document)}
 
 
-@router.get("/documents/{document_id}/extraction-result/latest")
-def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    """The candidates from the document's latest persisted pipeline run (S1-BE-001),
-    in the shape the workpaper's field adapter reads."""
+def extraction_result_view(results: list[dict], reviews: list[dict]) -> dict:
+    """The body of ``GET /documents/{id}/extraction-result/latest`` from a document's visible results (oldest first,
+    not empty) and its visible decisions. Shared with the engagement's review-state batch, so the two never differ."""
 
-    require_visible(_upload_service.get_document(document_id), user, "Document not found.")
-    results = visible(_pipeline_service.list_extraction_results_by_document(document_id), user)
-    if not results:
-        raise HTTPException(status_code=404, detail="Extraction result not found.")
     latest = results[-1]
-    from backend.app.api.reviews import current_service as review_service
-
     # A re-read can leave an earlier decision on a value it no longer fits: those items say so.
-    items = mark_reread_items(
-        latest.get("items") or [],
-        reviews_for_latest_type(results, visible(review_service().list_by_document(document_id), user)))
+    items = mark_reread_items(latest.get("items") or [], reviews_for_latest_type(results, reviews))
     return {
         "evidence_id": latest.get("evidence_id"),
         "document_id": latest.get("document_id"),
@@ -578,6 +571,65 @@ def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_re
         # the agreement check's counts (counts and codes only); absent unless the check ran for this read
         **({"ai_check_summary": latest["ai_check_summary"]} if isinstance(latest.get("ai_check_summary"), dict) else {}),
     }
+
+
+@router.get("/documents/{document_id}/extraction-result/latest")
+def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
+    """The candidates from the document's latest persisted pipeline run (S1-BE-001),
+    in the shape the workpaper's field adapter reads."""
+
+    require_visible(_upload_service.get_document(document_id), user, "Document not found.")
+    results = visible(_pipeline_service.list_extraction_results_by_document(document_id), user)
+    if not results:
+        raise HTTPException(status_code=404, detail="Extraction result not found.")
+    from backend.app.api.reviews import current_service as review_service
+
+    return extraction_result_view(results, visible(review_service().list_by_document(document_id), user))
+
+
+# One answer carries every document's read and decisions: past this many documents the request is refused rather than
+# built (it would be tens of MB). Responses are compressed by Caddy (deploy/Caddyfile: ``encode zstd gzip``).
+REVIEW_STATE_MAX_DOCUMENTS = 2000
+REVIEW_STATE_TOO_MANY = "This engagement has more than 2,000 documents: the review state is not served for it."
+
+
+@router.get("/engagements/{engagement_id}/documents/review-state")
+async def documents_review_state(engagement_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
+    """What the Supporting documents screen reads for every document of the engagement, in one request: for each
+    document, exactly what the three per-document reads answer (``GET /pipeline/evidence/{id}/latest-run``,
+    ``GET /documents/{id}/extraction-result/latest``, ``GET /documents/{id}/reviews``), null where those answer 404.
+    Same visibility as the per-document reads; the engagement guard has already run on the path."""
+
+    def build() -> dict:
+        from backend.app.api.reviews import current_service as review_service
+        from backend.app.api.reviews import document_reviews_view
+
+        documents = visible(_upload_service.list_documents(engagement_id), user)
+        if len(documents) > REVIEW_STATE_MAX_DOCUMENTS:
+            raise HTTPException(status_code=413, detail=REVIEW_STATE_TOO_MANY)
+        ids = [str(d["document_id"]) for d in documents if d.get("document_id")]
+        results = _pipeline_service.list_extraction_results_by_documents(ids)
+        decisions = review_service().list_by_documents(ids)
+        runs = _pipeline_service.latest_runs_by_evidence(engagement_id)
+        items = []
+        for document in documents:
+            document_id = str(document.get("document_id") or "")
+            evidence_id = document.get("evidence_id")
+            run = runs.get(str(evidence_id)) if evidence_id else None
+            run = run if can_see(run, user) else None
+            visible_results = visible(results.get(document_id, []), user)
+            visible_decisions = visible(decisions.get(document_id, []), user)
+            items.append({
+                "document_id": document_id,
+                "evidence_id": evidence_id,
+                "latest_run": (plain_pipeline_run(run) or run) if run else None,
+                "extraction_result": extraction_result_view(visible_results, visible_decisions)
+                if visible_results else None,
+                "reviews": document_reviews_view(visible_results, visible_decisions),
+            })
+        return {"engagement_id": engagement_id, "items": items}
+
+    return await run_in_threadpool(build)
 
 
 _NO_STORE = renderer.NO_STORE

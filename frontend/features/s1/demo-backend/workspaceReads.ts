@@ -43,6 +43,13 @@ export const workspaceReadRoutes: DemoRoute[] = [
     }),
   },
   {
+    // The batch of the per-document reads: the demo has no run, read or decision per document (each of those routes
+    // answers 404 here), so no document has an entry.
+    method: "GET",
+    path: /^\/engagements\/(?<id>[^/]+)\/documents\/review-state$/,
+    handle: ({ params }): { engagement_id: string; items: [] } => ({ engagement_id: params.id, items: [] }),
+  },
+  {
     // The demo reads a document at once: no run is ever in flight, and a blocked document's last run failed.
     method: "GET",
     path: /^\/engagements\/(?<id>[^/]+)\/processing-runs$/,

@@ -44,13 +44,13 @@ def _tonnes(result: dict) -> float:
     return result["categories"]["purchased_electricity_location_based"]["total_co2e"]
 
 
-def test_a_year_end_bill_with_its_address_is_filed_on_its_line_and_counts_in_full() -> None:
-    """BE-11k. Before: x 16/31 (its days in 2025). After: the accepted 31 MWh."""
+def test_a_year_end_bill_with_its_address_is_filed_on_its_line_and_counts_its_days_in_the_year() -> None:
+    """9 Dec 2026: x 16/31 (its days in 2025). BE-11k had counted the accepted 31 MWh in full."""
 
     filed, result = _filed([_bill("2025-12-16", "2026-01-15")])  # 31 days, 16 of them in 2025
     assert filed == {LINE: ["DEC"]}
     _, full = _filed([_bill("2025-12-01", "2025-12-31")])  # the same 31 MWh, all in the year
-    assert _tonnes(result) == pytest.approx(_tonnes(full), rel=1e-12)
+    assert _tonnes(result) == pytest.approx(_tonnes(full) * 16 / 31, rel=1e-12)
 
 
 def test_the_same_bill_with_no_facility_read_is_unplaced_and_not_counted() -> None:
@@ -67,31 +67,30 @@ def test_the_same_bill_with_no_facility_read_is_unplaced_and_not_counted() -> No
     assert [d["document_id"] for d in result["uncounted_values"]["documents"]] == ["DEC"]
 
 
-def test_a_bill_entirely_in_the_next_year_counts_as_accepted_and_is_flagged() -> None:
-    """BE-11k. Before: left out (no category, excluded: outside_reporting_period). After: counted in full."""
+def test_a_bill_entirely_in_the_next_year_counts_zero_and_is_flagged() -> None:
+    """9 Dec 2026: no day of it is in 2025, so it counts zero (BE-11k had counted it in full)."""
 
     filed, result = _filed([_bill("2026-01-02", "2026-01-31")])
-    _, full = _filed([_bill("2025-12-01", "2025-12-31")])
     assert filed == {LINE: ["DEC"]}  # still filed on its line
-    assert _tonnes(result) == pytest.approx(_tonnes(full), rel=1e-12)
+    assert not result["categories"]["purchased_electricity_location_based"]
     assert result["excluded"] == []
 
 
-def test_a_bill_that_starts_before_the_year_counts_in_full() -> None:
-    """BE-11k. Before: x 15/31 (its 2025 days). After: the accepted amount, the same as a bill inside the year."""
+def test_a_bill_that_starts_before_the_year_counts_its_days_in_the_year() -> None:
+    """9 Dec 2026: x 15/31 (its 2025 days)."""
 
     _, result = _filed([_bill("2024-12-16", "2025-01-15")])  # 31 days, 15 of them in 2025
     _, full = _filed([_bill("2025-12-01", "2025-12-31")])
-    assert _tonnes(result) == pytest.approx(_tonnes(full), rel=1e-12)
+    assert _tonnes(result) == pytest.approx(_tonnes(full) * 15 / 31, rel=1e-12)
 
 
-def test_a_two_meter_year_end_bill_counts_each_meter_in_full() -> None:
-    """BE-11k. Before: x 16/31 (the days in 2025). After: both meters, 31 MWh, as accepted."""
+def test_a_two_meter_year_end_bill_counts_each_meter_for_its_days_in_the_year() -> None:
+    """9 Dec 2026: both meters, 31 MWh, x 16/31 (the days in 2025)."""
 
     filed, result = _filed([_bill("2025-12-16", "2026-01-15", 20.0), _bill("2025-12-16", "2026-01-15", 11.0)])
     _, full = _filed([_bill("2025-12-01", "2025-12-31", 31.0)])
     assert filed == {LINE: ["DEC"]}
-    assert _tonnes(result) == pytest.approx(_tonnes(full), rel=1e-12)
+    assert _tonnes(result) == pytest.approx(_tonnes(full) * 16 / 31, rel=1e-12)
 
 
 def test_a_non_ascii_facility_matched_by_name_is_filed_the_same_way() -> None:

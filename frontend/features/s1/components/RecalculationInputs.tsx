@@ -5,6 +5,7 @@ import { useState } from "react";
 import { gwpLabel, leftOutMessage, reportedSourceWords, type Recalculation, type RecalculationReference, type ReportedSource } from "../api/recalculation";
 import type { RecalculationCertificate, RecalculationSettings } from "../types";
 import { Dropdown } from "./Dropdown";
+import { FindingLine, FoldedList } from "./FindingLine";
 import { draftProblem, draftsFrom, settingsFrom, VehicleGroupsFieldset, withSavedIds, type VehicleGroupDraft } from "./VehicleGroupsFieldset";
 
 /** Btu per lb as typed: suppliers write "1,194". */
@@ -82,8 +83,9 @@ export function RecalculationInputs({
   const gwpAsks = asks.filter((a) => a.kind === "refrigerant_gwp");
   const steamAsks = asks.filter((a) => a.kind === "steam_heat_content");
   const vehicleAsks = asks.filter((a) => a.kind === "vehicle_group");
+  const findingAsks = asks.filter((a) => a.kind === "possible_double_count");
   const otherAsks = asks.filter(
-    (a) => !["grid_region", "fuel_choice", "refrigerant_gwp", "vehicle_group", "steam_heat_content"].includes(a.kind)
+    (a) => !["grid_region", "fuel_choice", "refrigerant_gwp", "vehicle_group", "steam_heat_content", "possible_double_count"].includes(a.kind)
   );
   const vehicleTypes = reference.vehicle_types ?? [];
   const mobileFuels = result.categories.mobile_combustion?.lines.map((l) => l.key) ?? [];
@@ -145,21 +147,39 @@ export function RecalculationInputs({
 
   return (
     <section className="s1-rc" aria-label="Recalculation inputs">
-      <button className="s1-rc__head" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="s1-rc__title">Recalculation inputs</span>
-        <span className={`s1-state s1-state--${asks.length ? "open" : "resolved"}`}>
-          {asks.length ? `${asks.length} needed` : "Inputs entered"}
+      <button className="s1-rc__head s1-rc__head--stack" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="s1-rc__headline">
+          <span className="s1-rc__title">Recalculation inputs</span>
+          <span className={`s1-state s1-state--${asks.length ? "open" : "resolved"}`}>
+            {asks.length ? `${asks.length} needed` : "Inputs entered"}
+          </span>
+          {result.awaiting_review.length ? (
+            <span className="s1-state s1-state--unverifiable">{result.awaiting_review.length} awaiting review</span>
+          ) : null}
         </span>
-        {result.awaiting_review.length ? (
-          <span className="s1-state s1-state--unverifiable">{result.awaiting_review.length} awaiting review</span>
-        ) : null}
-        <span className="s1-muted s1-rc__meta">
+        <span className="s1-muted s1-rc__meta s1-rc__meta--under">
           {reference.dataset} · ±{result.tolerance_pct}% tolerance
         </span>
       </button>
 
       {open ? (
         <div className="s1-rc__body">
+          {findingAsks.length ? (
+            <FoldedList
+              items={findingAsks}
+              className="s1-fl-list s1-fl-list--inputs"
+              render={(a) => (
+                <li key={`${a.kind}|${a.key}`}>
+                  <FindingLine
+                    title={a.title}
+                    message={a.message ?? ""}
+                    documents={a.document_refs}
+                    onOpenDocument={onOpenDocument}
+                  />
+                </li>
+              )}
+            />
+          ) : null}
           {otherAsks.length || (result.excluded ?? []).length ? (
             <ul className="s1-rc__asks">
               {otherAsks.map((a) => (
