@@ -150,12 +150,22 @@ class Settings(BaseSettings):
     # Inline mode (S1_PROCESSING=inline) reads inside the upload request: no part starts after this many seconds.
     ai_inline_budget_seconds: int = Field(default=60, ge=10, le=600)
 
+    # Agreement check (services/ai_value_check.py): after the rules and Sustentra's AI have read a document, Sustentra's AI
+    # reads it a second time, independently (one read per document), and every value the rules read is labelled agree,
+    # disagree, ai_silent or not_checked. A disagreement raises the existing ai_disagrees flag; nothing else changes a
+    # value. Off by default (and not in deploy.sh): off, no call is made and nothing is stored or shown. Needs
+    # AI_SUGGESTIONS_ENABLED. The check makes at most AI_AGREEMENT_CHECK_MAX_CALLS calls per document and stops at
+    # AI_AGREEMENT_CHECK_CAP_FRACTION of AI_MONTHLY_CAP_USD, so the rest of the month's budget stays for the reads.
+    ai_agreement_check_enabled: bool = False
+    ai_agreement_check_max_calls: int = Field(default=10, ge=1, le=50)
+    ai_agreement_check_cap_fraction: float = Field(default=0.8, gt=0, le=1)
+
     @field_validator("allowed_origins_csv", "ai_model")
     @classmethod
     def _strip(cls, value: str) -> str:
         return value.strip()
 
-    @field_validator("s1_ai_routing_shadow", "s1_split_mixed_pdfs", mode="before")
+    @field_validator("s1_ai_routing_shadow", "s1_split_mixed_pdfs", "ai_agreement_check_enabled", mode="before")
     @classmethod
     def _unreadable_shadow_switch_is_off(cls, value: object) -> object:
         """A blank or unreadable S1_AI_ROUTING_SHADOW or S1_SPLIT_MIXED_PDFS leaves it off; it must not stop the app."""

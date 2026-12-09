@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -120,10 +120,10 @@ describe("a methodology source link opens the document at its page with the quot
     render(<BackendMethodologyReview engagementId="e1" onOpenDocument={onOpenDocument} />);
     await screen.findByText("CO₂");
     const co2 = screen.getByText("CO₂").closest("tbody") as HTMLElement;
-    fireEvent.click(co2.querySelector("button.s1-mb-source") as HTMLElement);
+    fireEvent.click(within(co2).getByRole("button", { name: /^Source:/ }));
     expect(onOpenDocument).toHaveBeenCalledWith("d1", { fieldId: "gas:co2", entry: null, page: 5 });
     const ch4 = screen.getByText("CH₄").closest("tbody") as HTMLElement;
-    fireEvent.click(ch4.querySelector("button.s1-mb-source") as HTMLElement);
+    fireEvent.click(within(ch4).getByRole("button", { name: /^Source:/ }));
     expect(onOpenDocument).toHaveBeenLastCalledWith("d1", { fieldId: "gas:ch4", entry: null, page: 5 });
   });
 

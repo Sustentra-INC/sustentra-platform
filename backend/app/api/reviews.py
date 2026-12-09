@@ -76,6 +76,11 @@ class ReviewDecisionRequest(BaseModel):
     approved_unit: str | None = None
 
 
+# Fields whose "edit" picks between values the bill prints instead of correcting a misread one (E7: which of the two
+# printed quantities counts, ``primary`` or ``alternate``): no reason is required. Values and notes are checked as ever.
+REASON_EXEMPT_FIELDS = frozenset({"quantity_basis"})
+
+
 def _edit_replaces_a_value(document_id: str, candidate_id: str, user: CurrentUser) -> bool:
     """Whether an edit of this candidate replaces a value the field already has: the reading's own value, or a standing
     accepted or edited decision (``added_values.edit_replaces_a_value``, the highlighter's rule)."""
@@ -213,7 +218,8 @@ def review_field(
         raise HTTPException(status_code=422, detail="note_invalid") from None
     if payload.decision == "rejected" and not note:
         raise HTTPException(status_code=400, detail="Say why the value is rejected: a reason is required.")
-    if payload.decision == "edited" and not note and _edit_replaces_a_value(document_id, candidate_id, user):
+    if (payload.decision == "edited" and not note and field_name not in REASON_EXEMPT_FIELDS
+            and _edit_replaces_a_value(document_id, candidate_id, user)):
         # E8 (R34): a correction of a value the field already has says why (the same rule as the highlighter); the
         # extracted value stays on record. Filling a field the read left empty keeps the note optional.
         raise HTTPException(status_code=422, detail="reason_required")

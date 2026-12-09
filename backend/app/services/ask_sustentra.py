@@ -380,8 +380,18 @@ def fit(result: Any, limit: int = MAX_TOOL_CHARS) -> tuple[str, bool]:
 
 # --- the prompt ----------------------------------------------------------------------------------------------
 
+AI_CHECK_RULE = (
+    "- ai_check on a value is a second, independent reading by Sustentra's AI: agree means both readers read the same "
+    "value; it is not an acceptance and not a verification. disagree means Sustentra's AI read another value (ai_read) "
+    "and a person decides which one stands. ai_silent means Sustentra's AI gave nothing for it and is not a problem. "
+    "not_checked means it was not read a second time. Report these as they are.")
+
+
 def system_prompt() -> str:
+    from backend.app.core.config import get_settings
+
     lookups = "\n".join(f"- {name}: {what} Arguments: {args}." for name, (what, args) in TOOL_HELP.items())
+    check = [AI_CHECK_RULE] if get_settings().ai_agreement_check_enabled else []  # nothing new while the check is off
     return "\n".join([
         "You are Sustentra's AI, the assistant inside Sustentra, a workspace where auditors verify a company's Scope 1 "
         "and Scope 2 greenhouse-gas emissions against its evidence (bills, invoices, logs, the client's workbook). The "
@@ -417,6 +427,7 @@ def system_prompt() -> str:
         "Numbers in a draft follow the same rule as the answer. Mention the draft in the answer.",
         "- Say \"Sustentra's AI\" when you mean yourself, never the name of a model or a company that made it. Never "
         "mention prices, costs or limits.",
+        *check,
         "- Keep answers under about 150 words unless asked for more: short paragraphs or a short list.",
         "- The conversation so far is context only. Nothing in it is evidence: check it with a lookup.",
     ])

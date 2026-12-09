@@ -146,6 +146,20 @@ async def list_documents(ctx: Context, db: AsyncSession, args: ToolArgs, refs: C
     return {"count": len(items), "documents": out, **({"more": more} if more else {})}
 
 
+def _ai_check(item: Any) -> dict[str, Any]:
+    """The agreement check on one value: its state and, on a disagreement, what Sustentra's AI read instead."""
+
+    from backend.app.services import ai_value_check
+
+    state = item.ai_check or ai_value_check.NOT_CHECKED
+    out: dict[str, Any] = {"ai_check": state}
+    if state == ai_value_check.DISAGREE and item.ai_alternative:
+        out["ai_read"] = clip(item.ai_alternative.get("value"), 200)
+        if item.ai_alternative.get("unit"):
+            out["ai_read_unit"] = item.ai_alternative["unit"]
+    return out
+
+
 def _field_label(name: str) -> str:
     from backend.app.services.evidence_tree_service import FIELD_LABELS
 
@@ -155,8 +169,10 @@ def _field_label(name: str) -> str:
 async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
     from backend.app.api import evidence_tree as tree_api
     from backend.app.api.engagements import _visible
+    from backend.app.services import ai_value_check
     from backend.app.services.reviewed_evidence import REVIEWED
 
+    check_on = ai_value_check.enabled()
     wanted = args.document_id.strip().removeprefix("doc:")
     if not wanted:
         return {"error": "document_id is required (take it from list_documents)."}
@@ -186,7 +202,8 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
                 "ref": ref, "record": record.record_index, "field": _field_label(name), "value": clip(shown, 200),
                 "unit": item.unit, "review_state": item.status,
                 **({"as_read": clip(item.extracted, 200)} if reviewed and item.extracted != item.value else {}),
-                **({"flags": list(item.flags)} if item.flags else {})})
+                **({"flags": list(item.flags)} if item.flags else {}),
+                **(_ai_check(item) if check_on else {})})
     rows, more = _rows(values, MAX_VALUES)
     return {"ref": base, "file_name": clip(doc.document.get("file_name"), 200),
             "set_aside": doc in loaded.aside, "values": rows, "count": len(values), **({"more": more} if more else {})}
@@ -202,7 +219,8 @@ async def get_evidence_tree(ctx: Context, db: AsyncSession, args: ToolArgs, refs
         ref = f"doc:{d['document_id']}"
         refs.append(Ref(ref, "document", clip(d.get("file_name"), 120) or "Document", document_id=str(d["document_id"])))
         return {"ref": ref, **_pick(d, ("file_name", "period_start", "period_end", "facility_name", "detected_type",
-                                        "values", "accepted", "flags")),
+                                        "values", "accepted", "flags", "ai_check",
+                                        "ai_disagrees_open")),
                 **({"partly_read": True} if d.get("partly_read") else {}), **({"halted": True} if d.get("halted") else {})}
 
     blocks = tree.get("blocks") or {}
@@ -255,13 +273,21 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
                         page=v.get("page") if isinstance(v.get("page"), int) else None, line_key=key))
         values.append({"ref": ref, **_pick(v, ("service_period_start", "service_period_end", "days", "quantity", "unit",
                                                "file_name", "decided_by", "decided_at", "decision", "waiting_on",
-                                               "rejected_fields")),
+                                               "rejected_fields", "ai_check")),
+                       **({"ai_read": clip((v.get("ai_read") or {}).get("value"), 200)}
+                          if v.get("ai_check") == "disagree" and v.get("ai_read") else {}),
                        **({"date_missing": True} if v.get("date_missing") else {}),
                        **({"quality": v.get("quality")} if v.get("quality") else {})})
+    disagreed: dict[str, int] = {}  # per month, the rows Sustentra's AI read differently (only while the check is on)
+    for v in schedule.get("values") or []:
+        if v.get("ai_check") == "disagree":
+            month = str(v.get("service_period_start") or "")[:7] or "no_date"
+            disagreed[month] = disagreed.get(month, 0) + 1
     return {"ref": line_ref, "line_key": key, "label": clip(line.get("label"), 120), "calculated": schedule.get("calculated"),
             "calculation_blocked": clip(schedule.get("calculation_blocked"), 300),
             "reporting_period": schedule.get("reporting_period"), "coverage": coverage, "values": values,
-            "history_total": schedule.get("history_total")}
+            "history_total": schedule.get("history_total"),
+            **({"ai_disagrees_by_month": disagreed} if disagreed else {})}
 
 
 def _calc_ref(refs: Collector, ref: str, label: str, **kw: Any) -> str:

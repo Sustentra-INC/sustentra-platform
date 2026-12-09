@@ -142,7 +142,9 @@ function defaultNode(ask: Ask, built: Built, tree: EvidenceTree, homes: Map<stri
   if (own && setAside.has(own) && answer && homes.has(answer)) return homes.get(answer)!.key;
   if (own) return homes.get(own)?.key ?? "root:documents";
   if (ask.source.origin === "methodology_row" && ask.source.fieldKey) {
-    const key = `methodology:${groupOf.get(ask.source.fieldKey) ?? ""}`;
+    // A request on a whole box is filed on the box's group; the two Scope 2 boxes share one node.
+    const boxId = ask.source.fieldKey.startsWith("box:") ? ask.source.fieldKey.slice(4).replace(/^scope2_.*/, "scope2") : null;
+    const key = `methodology:${boxId ?? groupOf.get(ask.source.fieldKey) ?? ""}`;
     return built.index.has(key) ? key : "root:methodology";
   }
   if (ask.source.origin === "data_point") {
