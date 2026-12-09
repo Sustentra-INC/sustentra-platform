@@ -65,10 +65,10 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 ## Methodology review
 
-- Accept on a suggestion; Edit, Reject and the rest in the ⋯ menu; Revert on a decided row — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "shows Accept as the only visible action on a suggestion; Edit, Reject and the rest sit in the ⋯ menu, Revert only on a decided one"
-- Accept all suggestions in a section, after a confirm — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "accepts every suggestion in a section only after a confirm that says how many"
-- Raise a methodology request from a row — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "offers the action on a row, opens the same Add to requests window and raises a methodology request"
-- Sections grouped and folded from their header — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "sets the groups under Inventory Boundary and Methods, and folds a section from its header"
+- Accept on a suggestion; Edit and Reject as buttons on the line; Revert on a decided line — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "offers Accept, Edit and Reject on a suggestion and Edit and Revert on a decided line, as buttons on the line"
+- Accept a whole box (the server's box route), with the skipped rows' reasons — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "accepts a box and shows why each skipped row was left"
+- Add a Methodology box to the requests — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "opens the Add to requests window for the box and raises a methodology request on its request key"
+- Boxes folded from their title — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "sets each group in a box of its own and folds a box from its title"
 
 ## Verification
 

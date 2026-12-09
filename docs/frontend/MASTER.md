@@ -223,7 +223,7 @@ The backend part is in the changelog on `fc5f4915`. Whether the frontend already
 |---|---|---|
 | O.1 | `notes/debo-upload-types.patch` (adds `.doc` and others to the upload types, with tests). Not applied. | waiting on Thanishque |
 | O.2 | KEY_FEATURES.md is a draft | waiting on Thanishque to confirm with the team |
-| O.3 | Methodology review in boxes (report 8.2): an idea. Mock first, then a before-and-after list of every control, then build. | waiting on Thanishque |
+| O.3 | Methodology review in boxes (report 8.2): built as backup branch `fe-backup/c-methodology` (draft PR, 9 Dec 2026), from Claire's sheet and the PR 1 and PR 2 contracts. See 12 below. Debo's version wins if he ships one. | draft PR, waiting on Thanishque |
 
 ## 4. Decisions
 
@@ -279,3 +279,19 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | Claire (through Thanishque) | Coverage (2.10, decision 1); Raise follow-up next to Reopen (2.6); where vehicle groups come from (11.1) |
 | Vivian | Version-control asks (decision 5). Nothing waiting on her now. |
 | Sky | Nothing waiting on Sky. Sky's 6 Dec report of the switcher is item 3.1. |
+
+## 12. Methodology review, box by box (backup branch `fe-backup/c-methodology`, 9 Dec 2026)
+
+Source: Claire's Methodology sheet (8 Dec), `docs/api-contracts/methodology-review.md` and the changelog entries "Methodology review: PR 1 of 4" and "PR 2 of 4". Files: `components/BackendMethodologyReview.tsx`, `api/methodologyReview.ts`, `api/activity.ts`.
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| 12.1 | The page is drawn from `boxes[]` (11 boxes, server order); a box with `shown: false` is not drawn; each catalog field has a `box`. A server that sends no `boxes` gets one box per group. | done | `BackendMethodologyReview.tsx` (`boxViews`). Test: `tests/methodologyBoxes.test.tsx` |
+| 12.2 | Box header: Add to request, Note, History, Accept. Source is a button on each line (FE01), shown only where the suggestion names a page or cell. | done | `boxRequestTarget`, `BoxHistory`, `acceptWholeBox`, `sourceTarget`. Test: `tests/methodologyBoxes.test.tsx` |
+| 12.3 | Accept on a box: `POST .../boxes/{box}/accept`; each `skipped[].reason` shows by its row; a 409 shows its message (also `busy_try_again`). | done | `acceptWholeBox`. Test: `tests/methodologyBoxes.test.tsx` |
+| 12.4 | History on a box: `GET .../boxes/{box}/history`, newest first: item, from → to, by, when. | done | `BoxHistory`. Test: `tests/methodologyBoxes.test.tsx` |
+| 12.5 | Add to request on a box: `POST /requests`, `source.origin: "methodology_row"`, `fieldKey = request_key`, `itemLabel` = the box label. Note on a box: `methodology_section`, `target_key = notes_key`. | done | `boxRequestTarget`. Test: `tests/methodologyBoxes.test.tsx` |
+| 12.6 | Fields: Scopes covered (three options, from the catalog), instrument types as text, Base year (`year` kind: a number input from 1990 to the year the reporting period ends), source records "Other" with the server's 422 sentence shown under the editor, gas rows hidden together (the server's `shown`), `unplaced_notes[]` as "Notes on sections no longer shown". | done | `ValueEditor`, `periodEnd`. Test: `tests/methodologyBoxes.test.tsx` |
+| 12.7 | Removed (Claire's sheet, 8 Dec, approved by Thanishque): the line menu with "Mark for client follow-up" and "Assign to" (FE02); the "Edited" badge and "Corrected by" text (FE04, now a corner marker); "Add value" (FE10); source and status columns (FE11). In REMOVED.md. | done | `FieldRow` |
+| 12.8 | Activity filter: `methodology_box_accepted` ("Methodology box accepted") in the Methodology filter. | done | `api/activity.ts`. Test: `tests/activityDrawer.test.tsx` |
+| 12.9 | Not built (waits on Claire): the EF source list (Database / Year / Issue, "+ Add source"), Issue and Resolve, edit-clears-acceptance, the facility shares table. Those rows work as before. | waiting on Claire | none |

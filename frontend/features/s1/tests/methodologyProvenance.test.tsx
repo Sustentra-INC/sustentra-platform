@@ -56,16 +56,19 @@ async function show(data: Rec) {
 }
 
 describe("Methodology review rows", () => {
-  it("a pending AI suggestion reads Read by AI", async () => {
+  it("a pending AI suggestion carries one small marker, with the words in its tooltip", async () => {
     await show(review());
-    expect(screen.getByText("Read by AI")).toBeInTheDocument();
+    const marker = screen.getByRole("button", { name: "Suggested by Sustentra's AI" });
+    expect(marker.textContent).toBe("AI");
+    expect(marker.querySelector("[title]")?.getAttribute("title")).toBe("Suggested by Sustentra's AI");
+    expect(screen.queryByText("Read by AI")).toBeNull();
     expect(screen.queryByText(/Accepted by/)).toBeNull();
   });
 
-  it("a pending rules suggestion reads Read by system rules, not Read by AI", async () => {
+  it("a pending rules suggestion is marked as the rules', not the AI's", async () => {
     await show(review({ suggestion: { origin: "rules" } }));
-    expect(screen.getByText("Read by system rules")).toBeInTheDocument();
-    expect(screen.queryByText("Read by AI")).toBeNull();
+    expect(screen.getByRole("button", { name: "Suggested by Sustentra's rules" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suggested by Sustentra's AI" })).toBeNull();
   });
 
   it("a suggestion of an unknown origin carries no label", async () => {
@@ -73,26 +76,21 @@ describe("Methodology review rows", () => {
     expect(document.querySelectorAll("[data-provenance]")).toHaveLength(0);
   });
 
-  it("a value the client stated reads Stated by client with its report page, never Accepted by the client", async () => {
+  it("a decision shows no who-and-when line: that is in the box's History", async () => {
     await show(review({ decision: decision("accepted", "company", "Cascade Provisions Co. (stated in report)") }));
-    expect(screen.getByText(/^Stated by client · report p\. 4$/)).toBeInTheDocument();
-    expect(screen.queryByText(/Cascade Provisions/)).toBeNull();
-    expect(screen.queryByText(/Accepted by/)).toBeNull();
-  });
-
-  it("a person's decision reads their name, and a missing or Reviewer name reads a reviewer", async () => {
+    expect(screen.queryByText(/Stated by client|Accepted by/)).toBeNull();
+    cleanup();
     await show(review({ decision: decision("accepted", "mosei", "M. Osei") }));
-    expect(screen.getByText(/^Accepted by M\. Osei/)).toBeInTheDocument();
+    expect(screen.queryByText(/Accepted by/)).toBeNull();
     cleanup();
     await show(review({ decision: decision("edited", "x", "Reviewer") }));
-    expect(screen.getByText(/^Corrected by a reviewer/)).toBeInTheDocument();
+    expect(screen.queryByText(/Corrected by/)).toBeNull();
   });
 
-  it("keeps MVP-237's Read in part and conflict texts beside the label", async () => {
+  it("keeps MVP-237's Read in part and conflict texts", async () => {
     await show(review({ autoRead: done, suggestion: { conflicting: true, conflict_note: "Part 2 says Yes (p. 4); part 7 says No (p. 31)" } }));
     expect(await screen.findByTestId("mr-read-in-part")).toHaveTextContent(NOTE);
     expect(screen.getByTestId("mr-conflict").textContent).toBe("The documents disagree: Part 2 says Yes (p. 4); part 7 says No (p. 31). Check both before you accept.");
-    expect(screen.getByText("Read by AI")).toBeInTheDocument();
   });
 });
 

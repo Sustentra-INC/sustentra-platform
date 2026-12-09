@@ -31,7 +31,7 @@ async function open(onOpenDocument = vi.fn()) {
 async function prefillViaUi() {
   fireEvent.click(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" }));
   fireEvent.click(screen.getByRole("button", { name: "Read the reports" }));
-  await waitFor(() => expect(within(row("Consolidation approach")).getByText("Suggested by Sustentra's AI")).toBeTruthy(), { timeout: 3000 });
+  await waitFor(() => expect(within(row("Consolidation approach")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy(), { timeout: 3000 });
 }
 
 beforeEach(() => resetDemoMethodology());
@@ -40,7 +40,7 @@ afterEach(cleanup);
 describe("the demo backend's methodology review", () => {
   it("loads with Sustentra's AI available and company statements already in", async () => {
     await open();
-    expect(within(row("Reporting period")).getByText("Accepted")).toBeTruthy();
+    expect(within(row("Reporting period")).queryByRole("button", { name: /^Accept:/ })).toBeNull(); // already accepted
     expect(within(row("Consolidation approach")).queryByText("Pending")).toBeNull();
     expect((await get()).ai.enabled).toBe(true);
     expect((await get()).fields.every((f) => !f.suggestion)).toBe(true);
@@ -66,7 +66,7 @@ describe("the demo backend's methodology review", () => {
     // Disagrees with the company's stated eGRID2023.
     expect(suggested.some((f) => JSON.stringify(f.suggestion!.value).includes("eGRID2021"))).toBe(true);
 
-    fireEvent.click(within(row("Consolidation approach")).getByRole("button", { name: /^Cascade_|cascade_org_boundary_statement/ }));
+    fireEvent.click(within(row("Consolidation approach")).getByRole("button", { name: "Source: Consolidation approach" }));
     expect(onOpenDocument).toHaveBeenCalled();
 
     const before = (await get()).fields.length;
@@ -78,7 +78,7 @@ describe("the demo backend's methodology review", () => {
     await open();
     await prefillViaUi();
     fireEvent.click(within(row("Consolidation approach")).getByRole("button", { name: "Accept: Consolidation approach" }));
-    await waitFor(() => expect(within(row("Consolidation approach")).getByText("Accepted")).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(within(row("Consolidation approach")).queryByRole("button", { name: /^Accept:/ })).toBeNull(), { timeout: 3000 });
 
     const record = (await get()).fields.find((f) => f.field_id === "consolidation_approach")!;
     expect(record.decision).toMatchObject({ status: "accepted", value: "Operational Control", by: { name: "M. Osei" } });
@@ -98,7 +98,7 @@ describe("the demo backend's methodology review", () => {
     expect((await get()).fields.filter((f) => !(f as unknown as { shown: boolean }).shown).map((f) => (f as unknown as { field_id: string }).field_id).sort()).toEqual(["boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records", "scope2:instruments"]);
     await prefillViaUi();
     expect(shownIn(biogenic())).toBe("Not detected"); // still undecided
-    expect(within(row("Consolidation approach")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
+    expect(within(row("Consolidation approach")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
   });
 
   it("a prefill after a reviewer's decision leaves the decision, and the row never reads Not detected", async () => {
@@ -160,7 +160,7 @@ describe("the demo backend's methodology review", () => {
     it("a prefill that found a quote shows the leased-space row with Claude's suggestion; the silent one stays hidden", async () => {
       await open();
       await prefillViaUi();
-      expect(within(row("Treatment of leased space")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
+      expect(within(row("Treatment of leased space")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
       expect(screen.queryByText("Acquisitions and divestitures", { selector: "span" })).toBeNull();
       expect(optionsOf(screen.getByRole("button", { name: "Add an item" })).map((o) => o.label)).not.toContain("Treatment of leased space");
     });
@@ -183,8 +183,8 @@ describe("the demo backend's methodology review", () => {
       await open();
       await prefillViaUi();
       const fixed = screen.getAllByText("GWP factors source").map((e) => e.closest("li, tbody")).find(Boolean) as HTMLElement; // the heading has the same words
-      expect(within(fixed).getByText("Accepted")).toBeTruthy();
-      expect(within(row("GWP set")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
+      expect(within(fixed).queryByRole("button", { name: /^Accept:/ })).toBeNull();
+      expect(within(row("GWP set")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
       expect((await gwpRows()).map((r) => r.suggestion?.value)).toEqual([{ set: "AR6", horizon: "500-year" }]);
       fireEvent.click(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" }));
       fireEvent.click(screen.getByRole("button", { name: "Read the reports" }));
@@ -217,14 +217,12 @@ describe("the demo backend's methodology review", () => {
       expect(optionsOf(screen.getByRole("button", { name: "Add an item" })).map((o) => o.label)).toContain(LABEL);
     });
 
-    it("a prefill shows the entries with a quote and a link each", async () => {
+    it("a prefill shows the entries with a Source button", async () => {
       const onOpenDocument = await open();
       await prefillViaUi();
       const entries = row(LABEL);
       expect(within(entries).getByText("Utility invoices: Average of the adjacent months; Fuel cards: Prior-year consumption")).toBeTruthy();
-      expect(within(entries).getByText(/Where fuel card data has gaps/)).toBeTruthy();
-      expect(within(entries).getAllByRole("button", { name: /cascade_org_boundary_statement/ })).toHaveLength(2);
-      fireEvent.click(within(entries).getAllByRole("button", { name: /cascade_org_boundary_statement/ })[1]);
+      fireEvent.click(within(entries).getByRole("button", { name: `Source: ${LABEL}` }));
       expect(onOpenDocument).toHaveBeenCalled();
     });
 
@@ -286,9 +284,8 @@ describe("the demo backend's methodology review", () => {
       await open();
       await prefillViaUi();
       expect(within(row(INSTR)).getByText("PPA or VPPA (the Tualatin Plant PPA); Residual mix")).toBeTruthy();
-      expect(within(row(INSTR)).getByText(/Remaining market-based electricity uses the residual mix factor/)).toBeTruthy();
       expect(within(row(RECORDS)).getByText("Utility invoices; Fuel cards (fuel card statements)")).toBeTruthy();
-      expect(within(row(RECORDS)).getAllByRole("button", { name: /cascade_org_boundary_statement/ })).toHaveLength(2);
+      expect(within(row(RECORDS)).getByRole("button", { name: `Source: ${RECORDS}` })).toBeTruthy();
     });
 
     it("selects and deselects options with the company's wording, None stands alone, and free additions work", async () => {
@@ -351,22 +348,6 @@ describe("the demo backend's methodology review", () => {
       await waitFor(() => expect(within(row(RECORDS)).getByText("Meter readings")).toBeTruthy());
     });
 
-    it("says why the instrument row is shown when only Claude's suggestion put it there", async () => {
-      await open();
-      await prefillViaUi(); // the canned run says market categories are Yes, so the row shows without a note
-      expect(within(row(INSTR)).queryByText(/Shown because Sustentra's AI found it/)).toBeNull();
-      for (const id of ["electricity", "heating", "steam", "cooling"]) {
-        await demoApi(`${BASE}/category:market:${id}/reject`, { method: "POST", body: { reason: "Not stated" } });
-      }
-      cleanup();
-      await open();
-      expect(within(row(INSTR)).getByText("Shown because Sustentra's AI found it, although no market-based category is Yes.")).toBeTruthy();
-      await edit("scope2:instruments", [{ option: "PPA or VPPA", wording: "" }]); // a decision: the note goes
-      cleanup();
-      await open();
-      expect(within(row(INSTR)).queryByText(/Shown because Sustentra's AI found it/)).toBeNull();
-    });
-
     it("refuses an option outside the list, a repeat, None with others, and an eleventh free option", async () => {
       await open();
       await expect(edit("scope2:instruments", [{ option: "Carbon offsets", wording: "" }])).rejects.toMatchObject({ status: 422 });
@@ -401,9 +382,9 @@ describe("the demo backend's methodology review", () => {
     it("a prefill suggests only the gases it found (all seven stay), and the category values are refused for a gas", async () => {
       await open();
       await prefillViaUi();
-      expect(within(row("CO₂")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
-      expect(within(row("NF₃")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
-      expect(within(row("CH₄")).queryByText("Suggested by Sustentra's AI")).toBeNull();
+      expect(within(row("CO₂")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
+      expect(within(row("NF₃")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
+      expect(within(row("CH₄")).queryByRole("button", { name: "Suggested by Sustentra's AI" })).toBeNull();
       expect(within(row("CH₄")).getByText("Not mentioned")).toBeTruthy();
       const edit = (id: string, value: unknown) => demoApi(`${BASE}/${id}/edit`, { method: "POST", body: { value } });
       await expect(edit("gas:co2", "Yes")).rejects.toMatchObject({ status: 422 });
