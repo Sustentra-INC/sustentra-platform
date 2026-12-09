@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { Dropdown } from "./Dropdown";
 import type { AddedEntry } from "./ExtractionReview";
 
 import { api, apiPath } from "../../../lib/api";
@@ -308,23 +309,22 @@ function PageAddForm({
           .finally(() => setBusy(false));
       }}
     >
-      <label>
-        <span>What it is</span>
-        <select className="s1-input" value={fieldName} onChange={(e) => setFieldName(e.target.value)}>
-          {fields.map((f) => (
-            <option key={f.fieldName} value={f.fieldName}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <span>Record</span>
-        <select className="s1-input" value={newRecord ? "new" : "this"} onChange={(e) => setNewRecord(e.target.value === "new")}>
-          <option value="this">This record</option>
-          <option value="new">A new record</option>
-        </select>
-      </label>
+      <div>
+        <span id="pageadd-what">What it is</span>
+        <Dropdown value={fieldName} onChange={setFieldName} options={fields.map((f) => ({ value: f.fieldName, label: f.label }))} labelId="pageadd-what" />
+      </div>
+      <div>
+        <span id="pageadd-record">Record</span>
+        <Dropdown
+          value={newRecord ? "new" : "this"}
+          onChange={(v) => setNewRecord(v === "new")}
+          options={[
+            { value: "this", label: "This record" },
+            { value: "new", label: "A new record" },
+          ]}
+          labelId="pageadd-record"
+        />
+      </div>
       <label>
         <span>Value</span>
         <input className="s1-input" value={value} onChange={(e) => setValue(e.target.value)} />

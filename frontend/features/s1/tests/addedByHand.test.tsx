@@ -148,7 +148,8 @@ describe("Add a value", () => {
       />
     );
     fireEvent.click(screen.getByRole("button", { name: "Add a value" }));
-    fireEvent.change(screen.getByLabelText("Record"), { target: { value: "new" } });
+    fireEvent.click(screen.getByRole("button", { name: "Record" }));
+    fireEvent.click(screen.getByRole("option", { name: "A new record" }));
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "80" } });
     fireEvent.click(screen.getByRole("button", { name: "Add value" }));
     await waitFor(() => expect(onPersistAdd).toHaveBeenCalledTimes(1));

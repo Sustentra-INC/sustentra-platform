@@ -23,6 +23,7 @@ import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsMod
 import { readablePeriod } from "../utils/formatPeriod";
 import { valueCards } from "../utils/valueCards";
 import { Dialog } from "./Dialog";
+import { Dropdown } from "./Dropdown";
 import type { AddedValueLocation } from "../api/addedValues";
 import type { MethodologyFacts } from "./SummaryDocumentReview";
 import { useToast } from "./Toast";
@@ -1268,23 +1269,22 @@ function AddValueForm({
       </div>
       {fields ? (
         <>
-          <label className="s1-xr-addform__what">
-            <span>What it is</span>
-            <select className="s1-input" value={fieldName} onChange={(e) => setFieldName(e.target.value)}>
-              {fields.map((f) => (
-                <option key={f.fieldName} value={f.fieldName}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>Record</span>
-            <select className="s1-input" value={newRecord ? "new" : "this"} onChange={(e) => setNewRecord(e.target.value === "new")}>
-              <option value="this">This record</option>
-              <option value="new">A new record</option>
-            </select>
-          </label>
+          <div className="s1-xr-addform__what">
+            <span id="addvalue-what">What it is</span>
+            <Dropdown value={fieldName} onChange={setFieldName} options={fields.map((f) => ({ value: f.fieldName, label: f.label }))} labelId="addvalue-what" />
+          </div>
+          <div>
+            <span id="addvalue-record">Record</span>
+            <Dropdown
+              value={newRecord ? "new" : "this"}
+              onChange={(v) => setNewRecord(v === "new")}
+              options={[
+                { value: "this", label: "This record" },
+                { value: "new", label: "A new record" },
+              ]}
+              labelId="addvalue-record"
+            />
+          </div>
         </>
       ) : (
         <label className="s1-xr-addform__what">
