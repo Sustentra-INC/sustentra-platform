@@ -68,6 +68,8 @@ class ExtractedDoc:
     # An independent AI read: the extractor's own candidates, used only to find which record a key cell is about
     # (its dates and ids); the values scored are ``items``, the AI's. Empty: ``items`` locate the records.
     locators: list[Item] = field(default_factory=list)
+    # With OCR on (AI-T1 --ocr): why some scanned page was not read (a failed or refused OCR call); None otherwise.
+    ocr_gap: str | None = None
 
     @property
     def read(self) -> bool:

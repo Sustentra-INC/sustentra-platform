@@ -10,6 +10,10 @@ No route is new, no migration, no field changes. **Behaviour only: where Sustent
 - A re-read still offers a suggestion a person already accepted, so an accepted value is never voided by the new rule.
 - Debo: probably nothing to wire. On a log, an empty row value now stays empty (`field_not_found`) instead of showing a suggestion; the Review page already handles both.
 
+## AI-T1: optional OCR (`--ocr`) (9 Dec 2026)
+
+**No number changes; internal test tool; production unchanged.** `backend/scripts/ai_t1_run.py` gains `--ocr`, `--max-ocr-usd` (default 2) and `--ocr-cache`. Default off: a run without `--ocr` behaves as before. With it, scans and photos go through the app's own Textract path, the output is cached per file hash, a page that could pass the cap is not read (Read in part), and the summary reports Textract pages and cost apart from the AI cost. No route, migration or app setting changes. Debo: nothing to do.
+
 ## AI-T1: Bedrock Converse provider for comparing models (8 Dec 2026)
 
 **No number changes; internal test tool and an opt-in provider; production unchanged.** No route is new, no migration, no change to staging or production config. `AI_PROVIDER` stays `anthropic` by default and the deploy files are untouched.
