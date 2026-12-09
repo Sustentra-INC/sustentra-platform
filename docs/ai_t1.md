@@ -37,7 +37,10 @@ Options:
 | `--replay DIR` | answer from saved replies: no key, no network, no cost |
 | `--provider {anthropic,bedrock}` | who serves the AI. `anthropic` (default) is the app's configured model; `bedrock` is the Amazon Bedrock Converse API for other models |
 | `--model ID` | the model id. Required with `--provider bedrock`. With `anthropic` it replaces `AI_MODEL` (the model must have a price) |
-| `--region REGION` | `--provider bedrock` only. Default: `AI_BEDROCK_REGION`, else `AWS_REGION` / `AWS_DEFAULT_REGION` |
+| `--region REGION` | `--provider bedrock`, and the Textract region with `--ocr`. Default: `AI_BEDROCK_REGION`, else `AWS_REGION` / `AWS_DEFAULT_REGION` |
+| `--ocr` | read scans and photos through Textract, as the app does with `TEXTRACT_ENABLED` on. Default off (they halt `ocr_required` and count as misses for both readers) |
+| `--max-ocr-usd N` | Textract budget, default 2. A page that could pass it is not sent; that document is listed under Read in part |
+| `--ocr-cache DIR` | OCR output per file hash, default `~/.cache/sustentra-ai-t1-ocr`. A rerun pays nothing for a page already read. Private (0700/0600) and never inside the repo: the files quote document text |
 | `--price-input USD` / `--price-output USD` | `--provider bedrock` only: dollars per million tokens, for a model that has no price in `pricing.py`. Without one the run refuses to start |
 
 By default the model is the app's configured one (`AI_MODEL`) on the Anthropic API. `--provider bedrock` compares other
@@ -129,3 +132,24 @@ prod environments.
 
 **Data:** test only on the fictional sets (STG, NPL, LHF). A model must be added to the DPA sub-processor list, and
 approved, before any customer document reaches it. This option is not wired into the app's upload or read path.
+
+## Reading scans with OCR
+
+    .venv/bin/python backend/scripts/ai_t1_run.py --ocr --region us-east-1 --max-ocr-usd 2 --max-usd 15 \
+      --set STG ... --set NPL ... --set LHF ...
+
+`--ocr` runs the production path: the same `ParserService` with OCR on and the same `AwsTextractParser` (one
+synchronous `AnalyzeDocument` call per page, feature types `FORMS,TABLES`, $0.065 a page by `textract_usage.py`, from
+https://aws.amazon.com/textract/pricing/ checked 2026-11-26). The pipeline is parsed once per document, so the rules and
+Sustentra's AI read the same OCR text. The tool uses the standard AWS credential chain (no key is asked for); a fully cached
+rerun needs no credentials.
+
+In AWS, the identity needs `textract:AnalyzeDocument` in the region (the adapter calls AnalyzeDocument; it does not use
+`DetectDocumentText`). Textract is a regional service with no model access page to enable.
+
+The spend cap is separate from `--max-usd`: at $0.065 a page the default $2 reads 30 pages. A page that could pass it is
+refused before the call and its document appears under Read in part, as does a document whose OCR call failed (no
+credentials, access denied, a throttle). The summary opens its mode line with `OCR: on` or `OCR: off`, with the pages read by
+Textract and their cost, the pages served from the cache, failed pages and pages refused by the cap; the console prints the
+same at the end, apart from the AI cost. With OCR on, documents that were scans no longer halt, so scores for the same sets
+change: compare an OCR run only with another OCR run.
