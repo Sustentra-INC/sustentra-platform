@@ -213,3 +213,81 @@ def test_a_stored_flag_on_equal_values_no_longer_holds_accept_all_and_a_real_one
                            evidence_id="EV-1")
     held = [s["field"] for s in plan.skipped if s.get("reason") == AI_DISAGREES_REASON]
     assert held == [items[3]["candidate_id"]]
+
+
+# --- review round: false agreements are worse than false disagreements -------------------------------------------
+
+@pytest.mark.parametrize(("rule", "ai"), [
+    ("diesel", "renewable diesel"), ("diesel", "Diesel Exhaust Fluid"), ("propane", "renewable propane"),
+    ("fuel_oil", "residual oil"),
+])
+def test_a_longer_fuel_phrase_is_another_fuel(rule: str, ai: str) -> None:
+    assert not _agree("fuel_type", "string", rule, None, ai)
+
+
+@pytest.mark.parametrize(("field", "rule", "ai"), [
+    ("facility_name", "Acme", "Acme Fresno Plant"),
+    ("facility_name", "Halvorsen Cold Storage", "Halvorsen Cold Storage Fresno DC"),
+    ("service_address", "123 Main St", "123 Main St Unit 4"),
+    ("supplier_name", "PG&E", "PG"),
+    ("supplier_name", "Acme", "Acme Fresno Plant"),
+    ("facility_name", "Acme", "Acme Inc"),
+])
+def test_a_longer_or_shorter_name_or_address_is_another_one(field: str, rule: str, ai: str) -> None:
+    assert not _agree(field, "string", rule, None, ai)
+    assert not _agree(field, "string", ai, None, rule)
+
+
+def test_a_supplier_may_add_only_a_legal_suffix_and_pg_and_e_is_one_name() -> None:
+    assert _agree("supplier_name", "string", "Acme", None, "ACME, Inc.")
+    assert _agree("supplier_name", "string", "PG&E", None, "pg & e")
+    assert _agree("service_address", "string", "123 Main St.", None, "123 MAIN ST")
+
+
+@pytest.mark.parametrize(("rule", "rule_unit", "ai", "ai_unit"), [
+    (1362, "MMBtu", 13685, "therm"),
+    (100, "kg", 220.4, "lb"),
+    (100, "gal", 378.5, "L"),
+])
+def test_a_rounded_conversion_must_stay_inside_the_printed_precision(rule: Any, rule_unit: str, ai: Any,
+                                                                     ai_unit: str) -> None:
+    assert not _agree("activity_quantity", "quantity", rule, rule_unit, ai, ai_unit)
+
+
+def test_the_conversion_that_is_exact_to_the_printed_digits_agrees() -> None:
+    assert _agree("activity_quantity", "quantity", 100, "kg", 220.46, "lb")
+    assert _agree("activity_quantity", "quantity", 1362, "MMBtu", 13620, "therm")
+    assert _agree("activity_quantity", "quantity", 318.4, "MWh", 318400, "kWh")
+
+
+def test_a_unit_field_must_match_the_unit_of_the_ais_own_quantity() -> None:
+    units = ("MWh", "kWh")
+    qty, unit = _ask("activity_quantity", "quantity", units), _ask("activity_unit", "string", units)
+    items = _merged([(qty, 318.4, "MWh", 318.4, "MWh"), (unit, "MWh", None, "kWh", None)])
+    assert _flagged(items) == {"activity_unit"}
+    stored = _stored_bill()[:2]
+    stored[0]["normalized_value"], stored[0]["unit"] = 318.4, "MWh"
+    stored[0]["ai_alternative"] = {"value": 318.4, "unit": "MWh"}
+    stored[1]["normalized_value"] = "MWh"
+    stored[1]["ai_alternative"] = {"value": "kWh", "unit": None}
+    assert not alternative_agrees(stored[1], stored)
+    rule = {"items": [_rule("activity_quantity", 318.4, "MWh"), _rule("activity_unit", "MWh")]}
+    ai = {"items": [_ai("activity_quantity", 318.4, "MWh"), _ai("activity_unit", "kWh")]}
+    labels = avc.labels_for(rule, ai, CheckCoverage(), _UNIT_TARGETS)
+    assert labels["c::activity_unit::0"]["state"] == avc.DISAGREE
+
+
+@pytest.mark.parametrize("field", ["account_number", "meter_number", "invoice_number", "site_id"])
+def test_identifiers_compare_as_text_never_as_numbers(field: str) -> None:
+    assert not _agree(field, "string", "0012345", None, "12345")
+    assert not _agree(field, None, "0012345", None, "12345")
+    assert _agree(field, "string", "12-345", None, "12 345")
+    item = _item("D", field, "0012345", flags=["ai_disagrees"])
+    item["ai_alternative"] = {"value": "12345", "unit": None}
+    assert not alternative_agrees(item, [item])
+
+
+def test_a_date_range_or_a_string_around_a_date_is_not_that_date() -> None:
+    assert not _agree("statement_date", "date", "2025-02-04", None, "2025-02-04 / 2025-03-05")
+    assert parse_day("2025-02-04 / 2025-03-05") is None
+    assert parse_day("2025-02-04") is not None

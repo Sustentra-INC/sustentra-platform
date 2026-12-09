@@ -501,14 +501,21 @@ def same_value(a: Any, b: Any, unit_a: str | None = None, unit_b: str | None = N
 # another name ("Halvorsen Cold Storage Inc." and "Halvorsen Fresno DC") stays a disagreement, as do units with no
 # fixed factor (ccf and therm).
 
-CONVERTED_REL_TOL = 0.005  # after a unit conversion only: a printed value is rounded ("13,619 therm" for 1,362 MMBtu)
+# After a unit conversion only: the two may differ by half a unit of the last printed digit of the less precise value
+# ("13,619 therm" for 1,362 MMBtu), and never by more than this share of the rules' value.
+CONVERTED_REL_CAP = 1e-4
 
-# Fields that hold a name or free text: one side a whole-token prefix of the other agrees. Every other string (account,
-# meter, invoice, equipment and vehicle ids, fuel type) must match exactly after spaces, dashes, underscores and case
-# are ignored.
-NAME_FIELDS = frozenset({"supplier_name", "merchant_or_supplier", "facility_name", "service_address", "technician_name",
-                         "customer_name"})
+# Company and supplier names: the longer may add only legal suffixes ("Acme" and "Acme Inc."). A facility, an address and
+# a person's name must match exactly after case, punctuation and spacing. Every other string (account, meter, invoice,
+# equipment and vehicle ids, fuel type) must match exactly after spaces, dashes, underscores and case are ignored.
+COMPANY_FIELDS = frozenset({"supplier_name", "merchant_or_supplier", "customer_name"})
+EXACT_NAME_FIELDS = frozenset({"facility_name", "service_address", "technician_name"})
+NAME_FIELDS = COMPANY_FIELDS | EXACT_NAME_FIELDS
 FUEL_FIELDS = frozenset({"fuel_type"})
+LEGAL_SUFFIXES = frozenset({"inc", "llc", "ltd", "co", "corp", "corporation", "company", "lp", "plc"})
+_FUEL_SYNONYMS = {"nat gas": "natural gas", "ng": "natural gas"}
+_IDENTIFIER_SUFFIXES = ("_number", "_no", "_id", "_num")
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?")
 _DAY_FORMATS = ("%b %d %Y", "%B %d %Y", "%d %b %Y", "%d %B %Y", "%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y", "%Y/%m/%d")
 
 
@@ -556,7 +563,36 @@ def quantities_agree(rule_value: Any, rule_unit: Any, ai_value: Any, ai_unit: An
     rule = _read_number(rule_value)
     if moved is None or rule is None:
         return False
-    return math.isclose(float(rule[0]), moved, rel_tol=CONVERTED_REL_TOL, abs_tol=1e-9)
+    ai_number = _read_number(ai_value)
+    ratio = moved / float(ai_number[0]) if ai_number is not None and ai_number[0] != 0 else 0.0
+    half = max(_half_unit(rule_value), _half_unit(ai_value) * abs(ratio))  # the less precise reading's rounding
+    tolerance = min(half, CONVERTED_REL_CAP * abs(float(rule[0])))
+    return abs(float(rule[0]) - moved) <= max(tolerance, 1e-9)
+
+
+def _half_unit(value: Any) -> float:
+    """Half a unit of the last printed digit ("1,362" is 0.5, "318.4" is 0.05)."""
+
+    read = _read_number(value)
+    if read is None:
+        return 0.0
+    exponent = read[0].as_tuple().exponent
+    decimals = read[1] if read[1] is not None else max(0, -exponent if isinstance(exponent, int) else 0)
+    return 0.5 * 10.0 ** -decimals
+
+
+def is_identifier(field_name: str | None) -> bool:
+    """An account, meter, invoice or other id: text, never a number ("0012345" is not "12345")."""
+
+    return bool(field_name) and str(field_name).endswith(_IDENTIFIER_SUFFIXES)
+
+
+def same_unit(a: Any, b: Any) -> bool:
+    if not a or not b:
+        return False
+    key_a = fuel_units.canonical_unit(str(a), True) or norm(str(a))
+    key_b = fuel_units.canonical_unit(str(b), True) or norm(str(b))
+    return key_a == key_b
 
 
 def parse_day(value: Any) -> date | None:
@@ -566,12 +602,11 @@ def parse_day(value: Any) -> date | None:
     text = " ".join(str(value).replace(",", " ").split())
     if not text:
         return None
-    iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?!\d)", text)
-    try:
-        if iso:
-            return date(int(iso[1]), int(iso[2]), int(iso[3]))
-    except ValueError:
-        return None
+    if _ISO_DAY.fullmatch(text):
+        try:
+            return date(int(text[:4]), int(text[5:7]), int(text[8:10]))
+        except ValueError:
+            return None
     text = re.sub(r"(?<=\d)(st|nd|rd|th)\b", "", text, flags=re.I)
     text = re.sub(r"\bsept\b", "Sep", text, flags=re.I)
     for fmt in _DAY_FORMATS:
@@ -587,44 +622,47 @@ def _code_key(text: str) -> str:
 
 
 def _name_tokens(text: str) -> list[str]:
-    return re.sub(r"[^\w\s-]", " ", norm(text)).split()
+    """Words of a name: case-folded, "&" read as "and" ("PG&E" is "pg and e", never "pg"), other punctuation dropped."""
+
+    spaced = norm(text).replace("&", " and ")
+    return re.sub(r"[^\w\s]", " ", re.sub(r"[.'\u2019]", "", spaced)).split()
 
 
-def name_agrees(a: str, b: str) -> bool:
-    """Case, spacing and punctuation ignored; one side a whole-token prefix of the other counts ("POLAR RIDGE" and
-    "POLAR RIDGE Refrigeration"). A different name does not."""
+def name_agrees(a: str, b: str, *, company: bool = True) -> bool:
+    """The same name after case, punctuation and spacing. A company or supplier may also differ by legal suffixes
+    ("Acme" and "Acme Inc."); nothing else may be added or dropped ("PG&E" is not "PG", "Acme" is not "Acme Fresno
+    Plant"). A facility, an address or a person's name matches exactly (``company=False``)."""
 
     ta, tb = _name_tokens(a), _name_tokens(b)
     if not ta or not tb:
         return False
-    short, long_ = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
-    return long_[: len(short)] == short
+    if company:
+        for tokens in (ta, tb):
+            while len(tokens) > 1 and tokens[-1] in LEGAL_SUFFIXES:
+                tokens.pop()
+    return ta == tb
 
 
-def _fuel_code(text: str) -> str | None:
-    from backend.app.services.stationary_combustion_extractor import detect_fuel  # the rules' own fuel words
-
-    found = detect_fuel(" ".join(re.split(r"[\s_\-]+", norm(text))))
-    return found[0] if found else None
+def _fuel_words(text: str) -> str:
+    spaced = " ".join(re.split(r"[\s_\-]+", norm(text))).strip()
+    return _FUEL_SYNONYMS.get(spaced, spaced)
 
 
 def text_agrees(field_name: str | None, a: Any, b: Any) -> bool:
-    """Two readings of a text value. Names: ``name_agrees``. A fuel: the same text with case, spaces, ``_`` and ``-``
-    alike, or the same fuel code by the rules' own fuel words. Any other text: the same with case, spaces, ``_`` and
-    ``-`` ignored."""
+    """Two readings of a text value. Names: ``name_agrees``. A fuel: the same words with case, spaces, ``_`` and ``-``
+    alike ("NATURAL GAS", "natural_gas", "nat gas"); a longer phrase is another fuel ("renewable diesel" is not
+    "diesel"). An identifier: the same characters, never the same number. Any other text: the same with case, spaces,
+    ``_`` and ``-`` ignored."""
 
     if not isinstance(a, str) or not isinstance(b, str):
         return same_value(a, b)
-    if same_value(a, b):
-        return True
     if field_name in NAME_FIELDS:
-        return name_agrees(a, b)
-    if _code_key(a) == _code_key(b):
-        return True
+        return name_agrees(a, b, company=field_name in COMPANY_FIELDS)
     if field_name in FUEL_FIELDS:
-        fuel = _fuel_code(a)
-        return fuel is not None and fuel == _fuel_code(b)
-    return False
+        return _fuel_words(a) == _fuel_words(b)
+    if is_identifier(field_name):
+        return _code_key(a) == _code_key(b)
+    return same_value(a, b) or _code_key(a) == _code_key(b)
 
 
 def paired_quantity(unit_field: str) -> str | None:
@@ -638,6 +676,8 @@ def values_agree(field_name: str | None, value_type: str | None, rule_value: Any
     """One value, two readings, equal once normalised. ``value_type`` None: told from the values (a number, a date,
     else text)."""
 
+    if is_identifier(field_name):
+        return text_agrees(field_name, str(rule_value), str(ai_value))
     if value_type in NUMERIC_TYPES or (
             value_type is None and _read_number(rule_value) is not None and _read_number(ai_value) is not None):
         return quantities_agree(rule_value, rule_unit, ai_value, ai_unit)
@@ -673,8 +713,9 @@ def alternative_agrees(item: Mapping[str, Any], items: Sequence[Mapping[str, Any
         other = sibling.get("ai_alternative")
         if sibling.get("field_name") == pair and sibling.get("record_index") == item.get("record_index") \
                 and isinstance(other, Mapping):
-            return unit_agrees_with_quantity(item.get("normalized_value"), alternative.get("value"), quantities_agree(
-                sibling.get("normalized_value"), sibling.get("unit"), other.get("value"), other.get("unit")))
+            return same_unit(alternative.get("value"), other.get("unit")) and unit_agrees_with_quantity(
+                item.get("normalized_value"), alternative.get("value"), quantities_agree(
+                    sibling.get("normalized_value"), sibling.get("unit"), other.get("value"), other.get("unit")))
     return False
 
 
@@ -699,7 +740,8 @@ def _agrees_with(existing: Mapping[str, Any], field_: AskField, read: Verified, 
     if rule_quantity is None:
         return False
     return unit_agrees_with_quantity(rule_value, read.normalized, any(
-        quantities_agree(rule_quantity.get("normalized_value"), rule_quantity.get("unit"), q.normalized, q.unit)
+        same_unit(read.normalized, q.unit)  # the unit the AI gave is the unit of its own quantity
+        and quantities_agree(rule_quantity.get("normalized_value"), rule_quantity.get("unit"), q.normalized, q.unit)
         for q in found.get(pair, [])))
 
 

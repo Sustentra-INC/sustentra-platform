@@ -47,6 +47,7 @@ from backend.app.services.ai_extraction import (
     quantities_agree,
     quantity_converts,
     paired_quantity,
+    same_unit,
     same_value,
     text_agrees,
     unit_agrees_with_quantity,
@@ -122,7 +123,7 @@ def compare(rule: Mapping[str, Any], ai_values: Sequence[Mapping[str, Any]], val
     usable: list[Mapping[str, Any]] = []
     for value in ai_values:
         text = str(value.get("normalized_value"))
-        if dated and parse_day(text) is None:
+        if dated and parse_day(text) is None and value_type != "date_range":
             continue  # "October 1": no year, not a date
         if not numeric and not dated and _MASKED.search(text) and not _MASKED.search(str(rule.get("normalized_value"))):
             continue  # a masked number (****4410) against a printed one is never a disagreement
@@ -135,7 +136,9 @@ def compare(rule: Mapping[str, Any], ai_values: Sequence[Mapping[str, Any]], val
             kind = _quantity_kind(rule, value)
         elif dated:
             day_r, day_a = parse_day(rule.get("normalized_value")), parse_day(value.get("normalized_value"))
-            kind = None if day_r is not None and day_r == day_a else KIND_VALUE
+            same_day = day_r == day_a if day_r is not None and day_a is not None else (
+                norm(str(rule.get("normalized_value"))) == norm(str(value.get("normalized_value"))))
+            kind = None if same_day else KIND_VALUE
         else:
             same = text_agrees(str(rule.get("field_name")), rule.get("normalized_value"), value.get("normalized_value"))
             kind = None if same else (KIND_UNIT if rule.get("field_name") == "activity_unit" else KIND_VALUE)
@@ -196,7 +199,10 @@ def _agree_units_of_agreeing_quantities(rule_result: Mapping[str, Any], found: M
         sibling = next((i for i in items if i.get("field_name") == pair and i.get("record_index") == item.get(
             "record_index") and out.get(str(i["candidate_id"]), {}).get("state") == AGREE), None)
         ai_unit = next((v.get("normalized_value") for v in found.get(str(item["candidate_id"]), [])), None)
-        if sibling is not None and unit_agrees_with_quantity(item.get("normalized_value"), ai_unit, True):
+        ai_quantity_unit = next((v.get("unit") for v in found.get(str(sibling["candidate_id"]), [])), None) \
+            if sibling is not None else None
+        if sibling is not None and same_unit(ai_unit, ai_quantity_unit) \
+                and unit_agrees_with_quantity(item.get("normalized_value"), ai_unit, True):
             out[str(item["candidate_id"])] = _label(AGREE)
 
 
