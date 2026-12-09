@@ -25,7 +25,7 @@ from backend.app.services import document_split as ds
 from backend.app.services.ai_extraction import AiExtraction
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
-from backend.app.services import ai_read_progress
+from backend.app.services import ai_fill_policy, ai_read_progress
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_routing import AiRouting, RoutingResult
 from backend.app.services.document_parts import READ_IN_PART
@@ -203,6 +203,19 @@ class PipelineOrchestrationService:
                 str(org_id), [str(document_id)])
         except Exception:
             return False
+
+    def _grandfathered(self, document_id: str | None) -> ai_fill_policy.Grandfather:
+        """The fields a person already accepted from Sustentra's AI on this document, so a re-read may offer them again
+        under the per-type fill rule. A lookup that fails narrows nothing (today's behaviour): an accepted value is
+        never voided by the rule."""
+
+        if not document_id:
+            return ai_fill_policy.NONE
+        try:
+            return ai_fill_policy.grandfathered(self._review_service.list_by_document(str(document_id)))
+        except Exception:
+            logger.warning("ai fill policy: the document's decisions could not be read; no field is narrowed")
+            return ai_fill_policy.UNREADABLE
 
     @property
     def type_confirmation_store(self) -> Any:
@@ -768,6 +781,7 @@ class PipelineOrchestrationService:
                             if not planned_types or canonical_type_id in planned_types else []
                         ),  # a primary that is not among the planned types has no extra fields on this document
                         progress=read_scope,
+                        grandfather=lambda: self._grandfathered(resolved_document_id),
                     )
                     extraction_result = assist.result
                     warnings.extend(assist.warnings)

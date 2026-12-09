@@ -343,7 +343,7 @@ def test_a_sixty_record_log_is_read_across_passes_on_the_real_store(engine: Engi
         return service.assist(
             parser_output=parser_output, extraction_result={"evidence_id": "EV-1", "document_id": "DOC-1",
                                                             "candidate_count": len(items), "items": items},
-            extraction_targets=trf.TARGETS, canonical_type_id="CT-S1-MOBFUEL", file_name="fuel-log.xlsx", org_id=org,
+            extraction_targets=trf.TARGETS, canonical_type_id="CT-S1-UNLISTED-LOG", file_name="fuel-log.xlsx", org_id=org,
             engagement_id="ENG-1", started=0.0,
             progress=arp.ReadScope(store, org, "ENG-1", "RUN-1", "DOC-1") if store is not None else None)
 

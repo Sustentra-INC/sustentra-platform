@@ -247,12 +247,15 @@ def blank_values(extraction_result: Mapping[str, Any]) -> dict[str, Any]:
 
 def record_asks(lines: Sequence[DocumentLine], items: Sequence[Mapping[str, Any]], target_names: set[str],
                 rows: RecordRows, *, ignore_values: bool = False,
-                ai_only: Sequence[str] = ()) -> tuple[list[RecordAsk], Counter[str]]:
+                ai_only: Sequence[str] = (),
+                allow: Callable[[int, str], bool] | None = None) -> tuple[list[RecordAsk], Counter[str]]:
     """The asks, in record order (one per window of a long record), and a count of the records not asked (by reason).
 
     ``ignore_values`` (an independent read): every field is asked, whatever the extractor read, and a record is
     not skipped because the extractor used all its cells. ``ai_only``: fields only the AI reads (never a placement
-    field); one is asked for each record that has no candidate for it, and a kept value becomes a new candidate."""
+    field); one is asked for each record that has no candidate for it, and a kept value becomes a new candidate.
+    ``allow(record, field)``: the per-type fill rule; a field it refuses is not asked of that record (an
+    independent read passes none)."""
 
     empty: dict[int, list[str]] = defaultdict(list)
     present: dict[int, set[str]] = defaultdict(set)
@@ -266,13 +269,14 @@ def record_asks(lines: Sequence[DocumentLine], items: Sequence[Mapping[str, Any]
         present[int(record)].add(name)
         if _has_value(item) and not ignore_values:
             continue
-        if name in target_names and name not in PLACEMENT_FIELDS and name not in empty[int(record)]:
+        if name in target_names and name not in PLACEMENT_FIELDS and name not in empty[int(record)] \
+                and (allow is None or allow(int(record), name)):
             empty[int(record)].append(name)
     extra = [name for name in dict.fromkeys(ai_only) if name in target_names and name not in PLACEMENT_FIELDS]
     asks: list[RecordAsk] = []
     skipped: Counter[str] = Counter()
     for record in sorted(records):
-        new = tuple(name for name in extra if name not in present[record])
+        new = tuple(name for name in extra if name not in present[record] and (allow is None or allow(record, name)))
         fields = (*empty.get(record, ()), *new)
         if not fields:
             continue
@@ -434,7 +438,8 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         deadline: dp.Deadline, worst_case_s: float, max_chars: int,
         clock: Callable[[], float], independent: bool = False, ai_only: Sequence[str] = (),
         progress: ai_read_progress.ReadScope | None = None,
-        digest_of: Callable[[Any], str] | None = None) -> RecordFillResult | None:
+        digest_of: Callable[[Any], str] | None = None,
+        allow: Callable[[int, str], bool] | None = None) -> RecordFillResult | None:
     """Fill the records' empty fields; None when no record has anything to ask (no call, no cost).
 
     ``targets``: field name -> ``ai_extraction.AskField``. ``verify(reading, by_name, record_lines)``: the
@@ -454,7 +459,8 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
 
     items: list[dict[str, Any]] = list(extraction_result.get("items") or [])
     rows = record_rows(lines, items)
-    asks, skipped = record_asks(lines, items, set(targets), rows, ignore_values=independent, ai_only=ai_only)
+    asks, skipped = record_asks(lines, items, set(targets), rows, ignore_values=independent, ai_only=ai_only,
+                              allow=allow)
     if not asks:
         if skipped:
             logger.info("ai record fill: nothing to ask, skipped=%s", dict(skipped))

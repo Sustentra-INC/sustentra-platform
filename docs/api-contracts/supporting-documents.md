@@ -366,7 +366,7 @@ Accept, edit, reject, or ask for more evidence on one value.
 | `decision` | `accepted`, `rejected`, `edited` or `needs_more_evidence` |
 | `reviewed_value` | `edited`: required (string, number or bool). `accepted`: omit, or equal to `normalized_value`. `rejected` / `needs_more_evidence`: must be omitted |
 | `reviewed_unit` | same rules as `reviewed_value` |
-| `reviewer_note` | max 500. **Required for `rejected`** ("Say why") |
+| `reviewer_note` | max 1000 (was 500). **Required for `rejected`** ("Say why", `400`) and for `edited` when it replaces a value the field already has (the reading has a non-blank value, or an accepted or edited decision stands on it; the highlighter's rule; `422 {"detail": "reason_required"}`, E8): a correction says why; filling a field the read left empty keeps it optional; the extracted value stays on record in `candidate_snapshot`. Trimmed; a note with no visible character (only spaces, zero-width, BOM or direction marks, separators or the Hangul/Mongolian fillers) counts as missing. A control character other than newline and tab (NUL included) in any note is `422 {"detail": "note_invalid"}`, never stored. `accepted` and `needs_more_evidence` take none |
 | `reviewer_id`, `reviewed_by`, `approved_value`, `approved_unit` | ignored / legacy aliases. Do not send |
 
 - Response `200` (the saved decision; schema `contracts/review_decision.schema.json`):

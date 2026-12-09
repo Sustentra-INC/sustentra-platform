@@ -155,12 +155,34 @@ def test_default_path_is_unchanged(tmp_path: Path) -> None:
     out = rules.process_local_document(str(docs / "synthetic_log.csv"), engagement_id="e", persist_run=False, org_id=None)
     ai, *_ = independent.build_ai(client)
     default = ai.assist(parser_output=out["parser_output"], extraction_result=out["extraction_result"],
-                        extraction_targets=out["extraction_targets"], canonical_type_id="CT-S1-MOBFUEL",
+                        extraction_targets=out["extraction_targets"], canonical_type_id="CT-S1-UNLISTED-LOG",
                         file_name="synthetic_log.csv", org_id=independent.HARNESS_ORG_ID, engagement_id="e")
+    # (an unlisted type: the default read is as before the per-type fill rule, which narrows CT-S1-MOBFUEL, see below)
     asked = client.prompts[0].split("Fields to read:")[1]
     assert asked.startswith(" fueling_location") and "activity_quantity" not in asked
     # the extractor's values are untouched by a default read
     assert [i["normalized_value"] for i in default.result["items"] if i["field_name"] == "activity_quantity"] == [10, 3.5]
+
+
+def test_the_per_type_fill_rule_narrows_a_default_read_but_never_the_independent_read(tmp_path: Path) -> None:
+    """Production's gap-fill of a log asks header fields only (ai_fill_policy); the AI-T1 independent read is a
+    measurement of the AI's whole reading, so it still asks every field."""
+
+    docs, _ = folder(tmp_path)
+    rules, _o = build_service(None)
+    out = rules.process_local_document(str(docs / "synthetic_log.csv"), engagement_id="e", persist_run=False, org_id=None)
+
+    def first_ask(**over: Any) -> str:
+        client = Scripted([])
+        ai, *_ = independent.build_ai(client)
+        ai.assist(parser_output=out["parser_output"], extraction_result=out["extraction_result"],
+                  extraction_targets=out["extraction_targets"], canonical_type_id="CT-S1-MOBFUEL",
+                  file_name="synthetic_log.csv", org_id=independent.HARNESS_ORG_ID, engagement_id="e", **over)
+        return client.prompts[0].split("Fields to read:")[1].split("\n")[0] if client.prompts else ""
+
+    default = first_ask()
+    assert "activity_quantity" not in default and "fueling_location" not in default  # header fields (or none) only
+    assert "activity_quantity" in first_ask(independent=True)
 
 
 def test_blank_values_keeps_the_record_structure_only() -> None:
