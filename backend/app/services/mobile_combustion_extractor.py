@@ -21,6 +21,7 @@ CT-S1-TRANSACT (S1-MOB-050/120).
 from __future__ import annotations
 
 import re
+from datetime import date, timedelta
 from collections.abc import Sequence
 from typing import Any
 
@@ -35,13 +36,16 @@ from backend.app.services.stationary_combustion_extractor import (
     ELECTRIC_UNITS,
     HALT_UNREADABLE,
     HALT_UNSUPPORTED,
+    _LEGAL_SUFFIXES,
     ExtractionOutcome,
     Located,
     Row,
     StationaryCombustionExtractor,
     UsageRecord,
+    _is_customer,
     _norm,
     parse_date,
+    parse_dates,
 )
 
 CANONICAL_TYPE_ID = "CT-S1-MOBFUEL"
@@ -183,7 +187,7 @@ EXTRA_COLUMNS: dict[str, tuple[str, ...]] = {
     # location and transaction are matched before merchant: "site city" / "merchant city" / "site address" are
     # a place, not the merchant's name, and a header is claimed by the first group that names it
     "location": ("site city", "site location", "site address", "site state", "merchant city", "merchant location",
-                 "merchant address", "station city", "station location", "station address", "city", "city/state",
+                 "merchant address", "site / city", "site/city", "merchant / location", "merchant/location", "station city", "station location", "station address", "city", "city/state",
                  "city, st", "location", "address", "state"),
     "transaction": ("transaction #", "trans #", "transaction id", "trans id", "transaction no", "transaction number",
                     "trans no", "trans ref", "txn #", "txn id", "txn no", "receipt #", "receipt no",
@@ -405,6 +409,125 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         for label in group
     )
 
+    _SHORT_DATE = re.compile(r"^(\d{1,2})/(\d{1,2})(?![\d/.\-])")
+
+    def _rows(self, parser_output: dict) -> list[Row]:
+        return self._with_statement_years(super()._rows(parser_output))
+
+    @staticmethod
+    def _statement_span(rows: Sequence[Row]) -> tuple[date, date] | None:
+        """The period a statement covers, from its header: the first line holding two full dates ("Billing period
+        04/01/2025 - 06/30/2025", "Cycle 01/20/25 to 02/19/25"), else one year back from a lone statement date."""
+
+        for row in rows[:40]:
+            if any(MobileCombustionExtractor._SHORT_DATE.match(c.text) for c in row.cells):
+                break  # the transactions start: the header is above
+            found = parse_dates(row.text)
+            if len(found) >= 2:
+                first, last = sorted(date.fromisoformat(d) for d in found[:2])
+                return first, last
+        for row in rows[:40]:
+            if re.search(r"statement date|closing date|date of statement|as of", row.text, re.IGNORECASE):
+                found = parse_dates(row.text)
+                if found:
+                    end = date.fromisoformat(found[0])
+                    return end - timedelta(days=366), end
+        return None
+
+    def _with_statement_years(self, rows: list[Row]) -> list[Row]:
+        """A transaction list that prints dates without a year ("01/24") gets the year the statement's own period
+        gives it, so the line is a dated purchase like any other. Nothing changes without such a period."""
+
+        short = [c for row in rows for c in row.cells if self._SHORT_DATE.match(c.text)]
+        if not short:
+            return rows
+        span = self._statement_span(rows)
+        if span is None:
+            return rows
+        first, last = span
+        for cell in short:
+            match = self._SHORT_DATE.match(cell.text)
+            if match is None:
+                continue
+            month, day = int(match.group(1)), int(match.group(2))
+            options: list[date] = []
+            for year in range(first.year, last.year + 1):
+                try:
+                    options.append(date(year, month, day))
+                except ValueError:
+                    continue
+            if not options:
+                continue
+            chosen = min(options, key=lambda d: 0 if first <= d <= last else min(abs((d - first).days), abs((d - last).days)))
+            if not first - timedelta(days=45) <= chosen <= last + timedelta(days=45):
+                continue  # a month the statement cannot hold: not a date of this statement
+            cell.text = f"{month:02d}/{day:02d}/{chosen.year}" + cell.text[match.end():]
+        return rows
+
+    # A card section's banner on a statement grouped by card: "CARD ****4470 ACME FOODS LLC UNIT V-204 DRIVER H. Lee"
+    _CARD_BANNER = re.compile(
+        r"^(?:card|cardholder)\s*(?:no\.?|number|#)?\s*(?P<card>[*xX\u2022#]*\s*\d[\d*xX\u2022 -]{2,})"
+        r"(?:\s+(?P<holder>.+?))?\s*$", re.IGNORECASE)
+    _BANNER_VEHICLE = re.compile(r"\b(?:unit|vehicle|veh|asset|truck)\s*(?:no\.?|#)?\s*[:#]?\s*([A-Za-z0-9][\w-]*\d[\w-]*)",
+                                 re.IGNORECASE)
+    _BANNER_HOLDER_END = re.compile(r"\s+(?:unit|vehicle|veh|asset|truck|driver|plate)\b", re.IGNORECASE)
+
+    def _statement_customers(self, rows: Sequence[Row]) -> list[str]:
+        """The company the statement is addressed to: a company name in the header block (not the issuer on the
+        first line), before any transaction or card section."""
+
+        names: list[str] = []
+        for row in rows[1:14]:
+            if self._CARD_BANNER.match(row.cells[0].text) or any(self._SHORT_DATE.match(c.text) for c in row.cells):
+                break
+            for cell in row.cells:
+                text = cell.text.strip()
+                words = set(re.sub(r"[\W_]+", " ", text.casefold()).split())
+                if (words & _LEGAL_SUFFIXES and len(text) < 80 and not re.search(r"\d{3,}|@|www\.|\$|:", text)
+                        and self._looks_like_org_name(text)):
+                    names.append(text)
+        return names
+
+    def _read_card_sections(self, rows: Sequence[Row], records: list[UsageRecord]) -> tuple[list[UsageRecord], list[tuple[str, str]]]:
+        """Lines of a statement grouped by card take the vehicle their section banner names, and the lines of a card
+        held by another company (a mis-linked account) are left out with a note. Without section banners, or when
+        no customer can be told, nothing changes."""
+
+        if not records:
+            return records, []
+        banner_of: dict[int, Row] = {}
+        current: Row | None = None
+        for row in rows:
+            if len(row.cells) == 1 and self._CARD_BANNER.match(row.cells[0].text.strip()):
+                current = row
+            banner_of[row.index] = current  # type: ignore[assignment]
+        if current is None:
+            return records, []
+        customers = self._statement_customers(rows)
+        kept: list[UsageRecord] = []
+        skipped: dict[str, str] = {}
+        for record in records:
+            row = record.quantity.row
+            banner = banner_of.get(row.index) if row is not None else None
+            match = self._CARD_BANNER.match(banner.cells[0].text.strip()) if banner is not None else None
+            if match is None or banner is None:
+                kept.append(record)
+                continue
+            holder = (match.group("holder") or "").strip()
+            holder = self._BANNER_HOLDER_END.split(holder)[0].strip()
+            words = set(re.sub(r"[\W_]+", " ", holder.casefold()).split())
+            if customers and words & _LEGAL_SUFFIXES and not _is_customer(holder, customers):
+                skipped.setdefault(masked_card(match.group("card")) or "", holder)
+                continue
+            vehicle = self._BANNER_VEHICLE.search(banner.cells[0].text)
+            if vehicle is not None and "vehicle" not in record.extra:
+                record.extra["vehicle"] = Located(vehicle.group(1), [banner.cells[0]], banner, CONF_TABLE,
+                                                  context=banner.cells[0].text)
+            kept.append(record)
+        if not kept:
+            return records, []  # every card looked foreign: the customer was misjudged, read them all
+        return kept, sorted(skipped.items())
+
     def _fuel(self, text: str) -> tuple[str, str] | None:
         hit = normalize_mobile_fuel(text)
         return (hit[0], hit[2]) if hit else None
@@ -445,6 +568,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             })
         doc_fuel = self._document_fuel(rows)
         records = self._quantity_records(rows)
+        records, skipped_cards = self._read_card_sections(rows, records)
         unit_hint = self._document_unit(rows)
         units = {fuel_units.find_unit(r.unit_raw or (unit_hint.raw if unit_hint else "")) for r in records}
         if records and units <= ELECTRIC_UNITS:
@@ -524,7 +648,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             for key in ("text_snippet", "context"):
                 if key in ref:
                     ref[key] = mask_card_numbers(ref.get(key))
-        return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0)
+        notes = [f"Left out the lines of card {card}: it is held by {holder}, not by this account's customer."
+                 for card, holder in skipped_cards]
+        return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
     # ---------------------------------------------------------------------------------
     def _mobile_candidate(self, target: dict, field_id: str, record: UsageRecord | None, values: dict[str, Any],

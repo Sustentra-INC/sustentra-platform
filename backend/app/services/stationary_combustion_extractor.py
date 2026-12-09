@@ -1894,6 +1894,7 @@ class StationaryCombustionExtractor:
                 current.cells.append(cell)
             else:
                 rows.append(Row(cells=[cell], page=cell.page))
+        rows = self._split_stacked_lines(rows)
         for row in rows:
             row.cells.sort(key=lambda c: c.left)
         # Lines without geometry: split columns on runs of 2+ spaces, tabs or pipes. A CSV row
@@ -1924,6 +1925,31 @@ class StationaryCombustionExtractor:
         for index, row in enumerate(rows):
             row.index = index
         return rows
+
+    @staticmethod
+    def _split_stacked_lines(rows: list[Row]) -> list[Row]:
+        """Two lines printed a hair apart (a banner over a table header) can fall in one visual row. Cells of one
+        line never overlap sideways, so a cell that overlaps another and sits higher is a line of its own."""
+
+        result: list[Row] = []
+        for row in rows:
+            boxed = [c for c in row.cells if c.box and c.box["width"] > 0]
+            upper: list[Cell] = []
+            if len(boxed) > 1:
+                for cell in boxed:
+                    for other in boxed:
+                        if other is cell or other.box is None or cell.box is None:
+                            continue
+                        overlap = min(cell.right, other.right) - max(cell.left, other.left)
+                        if (overlap > 0.5 * min(cell.box["width"], other.box["width"])
+                                and cell.box["top"] < other.box["top"]):
+                            upper.append(cell)
+                            break
+            if upper and len(upper) < len(row.cells):
+                result.append(Row(cells=upper, page=row.page))
+                row.cells = [c for c in row.cells if not any(c is u for u in upper)]
+            result.append(row)
+        return result
 
     @staticmethod
     def _hidden_row_ranges(parser_output: dict) -> dict[str, list[tuple[int, int]]]:
@@ -3276,6 +3302,8 @@ class StationaryCombustionExtractor:
             if row.page != current_page or (
                 row.cells[0].box and header_cells[0].box
                 and row.top - last_top > 4 * max(header_cells[0].height, 1e-6)
+                # the line just above is this table's own header repeated (a section's header): not a page break
+                and not [_norm(c.text) for c in rows[row.index - 1].cells] == header_texts
             ):
                 # The table may continue under a repeated header (next page, or after a page footer).
                 repeat = next(
