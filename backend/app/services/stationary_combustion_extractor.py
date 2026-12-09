@@ -654,6 +654,7 @@ class UsageRecord:
     planned: bool = False  # a 3+ column table whose quantity header says budget/ordered/planned/forecast: read, flagged
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
+    layout_wide: bool = False  # read by table_layout from a table with several quantity columns, or a pivot or long format
 
 
 @dataclass
@@ -3668,9 +3669,9 @@ class StationaryCombustionExtractor:
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
         laid_out = self._layout_records(rows)
-        if laid_out and (len(laid_out) > len(records) or (
-                len(laid_out) == len(records) and any("layout_site" in r.extra for r in laid_out)
-                and not any("site" in r.extra for r in records))):
+        if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
+                         or (len(laid_out) == len(records) and any(r.extra["layout_site"].confidence >= 0.5 for r in laid_out if "layout_site" in r.extra)
+                             and not any("site" in r.extra for r in records))):
             return laid_out
         return records
 
@@ -3678,7 +3679,8 @@ class StationaryCombustionExtractor:
     def _layout_records(rows: Sequence[Row]) -> list[UsageRecord]:
         """The records of the data tables of a spreadsheet, CSV or Word document read by their layout (table_layout.py):
         a header over several rows, units on a row of their own, months down and sites across, a pivot, a long format.
-        Used when it finds more than the label and column reads above (or as many, and names the place), never for a laid-out page."""
+        Used when the reads above find nothing, or fewer than a table with several quantity columns (or a pivot, or a long format)
+        holds, which they read one column of; never for a laid-out page."""
 
         from backend.app.services import table_layout  # it imports this module
 

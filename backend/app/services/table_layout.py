@@ -34,6 +34,12 @@ from backend.app.services.stationary_combustion_extractor import (
     Located,
     Row,
     UsageRecord,
+    _BARE_PEAK,
+    _NOT_USAGE_STRONG,
+    _PLANNED_OR_ESTIMATED_HEADER,
+    _QTY_EXCLUDE,
+    _not_usage_header,
+    _TIME_OF_USE,
     detect_fuel,
     parse_number,
 )
@@ -203,6 +209,17 @@ def _is_period_text(text: str, year_hint: int | None, day_first: bool) -> bool:
 # ------------------------------------------------------------------------------------------------------------------
 # Table structure
 # ------------------------------------------------------------------------------------------------------------------
+_EXCLUDED_WORDS = re.compile(r"(?<![a-z])(?:" + "|".join(re.escape(w.strip()) for w in _QTY_EXCLUDE if w.strip()) + r")(?![a-z])")
+
+
+def _not_quantity(header: str) -> bool:
+    """A header the page reader never takes for a quantity (a factor, a rate, days, a budget, an estimate, a share...)."""
+
+    low = header.lower()
+    return bool(_NOT_USAGE.search(low) or _not_usage_header(low) or _PLANNED_OR_ESTIMATED_HEADER.search(low)
+                or _EXCLUDED_WORDS.search(low))
+
+
 def _key(cell: Cell, ordinal: int) -> int:
     return cell.column or cell.part or ordinal
 
@@ -236,6 +253,8 @@ class _Column:
     unit_cell: Cell | None = None
     role: str = "other"  # period | start | end | facility | unit | stream | value | measure | skip | other
     total: bool = False
+    unit_upper: bool = False  # its unit is in a header row above its own name (a super header over several columns)
+    unit_stated: bool = False  # its unit is a line of the sheet, not part of the column's own header
 
 
 @dataclass
@@ -354,7 +373,10 @@ def _build_columns(table: _Table) -> None:
                 columns[k].group = last_group
                 columns[k].header = _norm(f"{columns[k].header} {last_group}")
     for column in columns.values():
-        column.unit = _unit_of(column.label) or _unit_of(column.header)
+        column.unit = _unit_of(column.label)
+        if column.unit is None:  # the unit is in a header row above the column's own name, or in its group: a "super header"
+            column.unit = _unit_of(column.header)
+            column.unit_upper = column.unit is not None
         if column.unit is not None and column.header_cells:
             column.unit_cell = next((c for c in reversed(column.header_cells) if _unit_of(c.text)), column.header_cells[-1])
     table.columns = columns
@@ -379,7 +401,7 @@ def _classify_columns(table: _Table) -> None:
             column.role = "start" if _START_HEADER.search(header) and not _END_HEADER.search(label) else (
                 "end" if _END_HEADER.search(label) and not _START_HEADER.search(label) else "period")
         elif share_numeric >= 0.6:
-            column.role = "skip" if _NOT_USAGE.search(header) else "measure"
+            column.role = "skip" if _not_quantity(header) else "measure"
         elif _STREAM_HEADER.search(header) and sum(1 for c in values if _ENERGY_WORD.search(c.text) or fuel_units.canonical_unit(c.text)
                                                   ) >= 0.5 * len(values):
             column.role = "stream"
@@ -399,14 +421,14 @@ def _classify_columns(table: _Table) -> None:
     # the unit stated once for the table, in a header cell that is not a usage column of its own
     measures = [c for c in columns.values() if c.role == "measure"]
     if measures and any(c.unit is None for c in measures):
-        stated = {_unit_of(cell.text) for row in table.header_rows + table.above for cell in row.cells
+        stated = {_unit_of(cell.text) for row in table.header_rows if not _UNIT_HEADER.match(row.cells[0].text) for cell in row.cells
                   if _unit_of(cell.text) and not (len(row.cells) > 4)}
         stated.discard(None)
         if len(stated) == 1:
             unit = next(iter(stated))
             for column in measures:
                 if column.unit is None:
-                    column.unit = unit
+                    column.unit, column.unit_stated = unit, True
     for column in list(columns.values()):
         if column.role == "measure" and _NOT_USAGE.search(_without_unit(column.header).lower()) and not _ENERGY_WORD.search(column.header):
             column.role = "skip"
@@ -475,7 +497,7 @@ def _title_facility(table: _Table, sheet_name: str | None) -> str | None:
         words = re.sub(r"\b(?:fy|cy|h[12]|q[1-4]|(?:19|20)\d{2})\b", " ", head, flags=re.I)
         words = _norm(re.sub(r"\b(?:utility|usage|consumption|log|summary|report|fuel|statement|electricity|gas|energy)\b", " ",
                              words, flags=re.I))
-        if len(words) < 3 or _ENERGY_WORD.search(words) and len(words.split()) <= 1:
+        if len(words) < 3 or _ENERGY_WORD.search(head):  # "Natural gas usage" names what, not where
             continue
         return head
     return None
@@ -531,6 +553,14 @@ def _read_table(table: _Table) -> None:
     unit_col = next((c for c in columns.values() if c.role == "unit"), None)
     stream_col = next((c for c in columns.values() if c.role == "stream"), None)
     facility_col = next((c for c in columns.values() if c.role == "facility"), None)
+    if not measures or any(_TIME_OF_USE.search(c.header.lower()) or (_BARE_PEAK.search(c.header.lower())
+                                                                     and not _not_quantity(c.header))
+                           for c in measures):
+        return  # time-of-use parts are summed by the page layout engine, not read one by one here
+    for column in measures:
+        if _NOT_USAGE_STRONG.search(column.header.lower()):
+            column.role = "skip"
+    measures = [c for c in measures if c.role == "measure"]
     if not measures:
         return
     value_col = None
@@ -557,10 +587,14 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
     total_rows = _mark_totals(table)
     use = [value_col] if value_col is not None else [c for c in measures if not c.total]
     use = [c for c in use if c is not None and not c.total]
+    if len(use) >= 2 and table.kind == "wide":  # several quantity columns: each one says its own unit, or it is no quantity
+        use = [c for c in use if not c.unit_stated and not c.unit_upper]
     if not use:
         return
     # in a table of facility columns, a column's name is the place unless it names what is measured
     named_by_header = len(use) >= 1 and table.kind == "wide"
+    several = len(use) >= 2 or table.kind == "pivot" or (
+        stream_col is not None and len({_norm(r[stream_col.key].text).lower() for r in table.cells if stream_col.key in r}) >= 2)
     title_place = _title_facility(table, table.sheet) if facility_col is None else None
     grain = {c.key: _month_grain(table, c.key) for c in period_cols}
     start_col = next((c for c in period_cols if c.role == "start"), None)
@@ -618,7 +652,9 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
             unit_located = _located(unit_cell, row if unit_cell is not None and unit_col is not None else None,
                                     unit_cell.text if unit_cell is not None else unit, CONF_TABLE, context)
             record = UsageRecord(quantity=quantity, unit_raw=unit, unit_located=unit_located, hint=None,
-                                 quantity_header=column.header or None)
+                                 quantity_header=column.header or None,
+                                 doc_unit="applied" if column.unit_stated and unit_col is None else None,
+                                 layout_wide=several)
             if row_period is not None and period_col is not None and table.kind != "pivot":
                 source = row_cells.get(period_col.key)
                 record.start = _located(source, row, row_period[0].isoformat(), CONF_TABLE, context)
