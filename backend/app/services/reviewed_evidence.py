@@ -350,6 +350,12 @@ def match_facility_state(name: Any, address: Any, facilities: list[dict[str, Any
     sites share) nothing is matched. None when nothing matches clearly."""
 
     bill_names = _facility_names(name, company)
+    company_key = _company_key(company)
+    if bill_names and company_key and _company_key(name) == company_key \
+            and not any(_norm_text(f.get("name")) in bill_names for f in facilities):
+        # the bill's "facility" is the engagement's own company (a bill-to read as the site), and no Setup facility
+        # carries that name: it says nothing about which site, so the address and meter decide
+        bill_names = set()
     narrowed = False
     if bill_names:
         named = [f for f in facilities if _norm_text(f.get("name")) in bill_names]

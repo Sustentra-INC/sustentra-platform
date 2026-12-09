@@ -1,0 +1,103 @@
+"""B1: a bill with "BILL TO" on the left and "SERVICE ADDRESS" on the right is placed by the right-hand block.
+
+The rules reader used to take the bill-to company ("Halvorsen Cold Storage Inc.") as the facility and read no
+service address, so no bill reached its Setup facility."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from backend.app.services import stationary_combustion_extractor as stationary
+from backend.app.services.electricity_extractor import CANONICAL_TYPE_ID as ELECTRIC_TYPE, ElectricityExtractor
+from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.reviewed_evidence import match_facility, match_facility_state
+
+COMPANY = "Halvorsen Cold Storage Inc."
+FACILITIES = [
+    {"facilityId": "F1", "name": "Halvorsen Fresno DC", "address": "4410 E Harlan Ave, Fresno, CA 93725"},
+    {"facilityId": "F2", "name": "Halvorsen Reno Plant", "address": "900 Sierra Gate Rd, Reno, NV 89502"},
+]
+
+
+def _bill(kind: str, heading: str = "SERVICE ADDRESS", right: list[str] | None = None,
+          left: list[str] | None = None) -> dict[str, Any]:
+    left = left or [COMPANY, "Attn: Accounts Payable", "4410 E Harlan Ave", "Fresno, CA"]
+    right = right if right is not None else ["Halvorsen Fresno DC", "4410 E Harlan Ave", "Fresno, CA"]
+    blocks: list[tuple[str, float, float]] = [
+        ("Pacific Valley Utilities", 0.1, 0.04), ("BILL TO", 0.065, 0.2), (heading, 0.523, 0.2),
+        ("Account number", 0.75, 0.21), ("7702-418830-6", 0.9, 0.21),
+        ("Bill date", 0.75, 0.27), ("Feb 04, 2025", 0.9, 0.27),
+        ("Service period", 0.75, 0.31), ("Jan 01, 2025 to Jan 31, 2025", 0.9, 0.31)]
+    blocks += [(text, 0.065, 0.218 + i * 0.015) for i, text in enumerate(left)]
+    blocks += [(text, 0.523, 0.218 + i * 0.015) for i, text in enumerate(right)]
+    if kind == "electric":
+        blocks += [("ELECTRIC USAGE", 0.065, 0.45), ("Meter No.", 0.075, 0.5), ("Read Dates", 0.193, 0.5),
+                   ("kWh Used", 0.729, 0.5), ("Peak kW", 0.857, 0.5), ("SEC-4412907", 0.075, 0.52),
+                   ("12/16/2025 - 01/15/2026", 0.193, 0.52), ("52,840", 0.759, 0.52), ("163", 0.898, 0.52)]
+    else:
+        blocks += [("Meter No.", 0.075, 0.5), ("Natural gas used", 0.4, 0.5), ("Therms", 0.729, 0.5),
+                   ("PVG-G44718", 0.075, 0.52), ("Natural gas", 0.4, 0.52), ("1,240", 0.759, 0.52)]
+    return {"document_id": "DOC-1", "pages": [], "tables": [], "key_value_pairs": [], "source_references": [],
+            "text_blocks": [{"block_id": f"b{i}", "page_number": 1, "text": text, "confidence": None,
+                             "bounding_box": {"left": x, "top": top, "width": 0.2, "height": 0.014},
+                             "source_reference_id": None} for i, (text, x, top) in enumerate(blocks)]}
+
+
+def _read(kind: str, parser_output: dict[str, Any]) -> dict[str, Any]:
+    extractor, canonical = ((ElectricityExtractor, ELECTRIC_TYPE) if kind == "electric"
+                            else (stationary.StationaryCombustionExtractor, stationary.CANONICAL_TYPE_ID))
+    targets = ExtractionTargetService().get_targets_for_canonical_type(canonical)
+    outcome = extractor().extract(parser_output, targets, "EV-1")
+    assert outcome.halt_reason is None, outcome.halt_reason
+    return {c["field_name"]: c["normalized_value"] for c in outcome.candidates if c["record_index"] is None}
+
+
+@pytest.mark.parametrize("kind", ["gas", "electric"])
+def test_the_service_address_column_gives_the_facility_and_address_never_the_bill_to(kind: str) -> None:
+    read = _read(kind, _bill(kind))
+    assert read["facility_name"] == "Halvorsen Fresno DC"
+    assert read["service_address"] == "4410 E Harlan Ave, Fresno, CA"
+
+
+@pytest.mark.parametrize("heading", ["Service location", "Premises", "Service at", "SERVICE ADDRESS:"])
+def test_the_other_service_headings_read_the_same_column(heading: str) -> None:
+    read = _read("gas", _bill("gas", heading=heading))
+    assert read["facility_name"] == "Halvorsen Fresno DC"
+    assert read["service_address"] == "4410 E Harlan Ave, Fresno, CA"
+
+
+def test_a_service_address_block_with_no_name_line_gives_the_address_and_no_facility() -> None:
+    read = _read("gas", _bill("gas", right=["4410 E Harlan Ave", "Fresno, CA"]))
+    assert read["facility_name"] is None  # the bill-to company is not the site
+    assert read["service_address"] == "4410 E Harlan Ave, Fresno, CA"
+
+
+def test_a_bill_without_a_service_address_block_keeps_the_bill_to_last_resort() -> None:
+    read = _read("gas", _bill("gas", heading="REMIT TO", right=["Pacific Valley Utilities", "PO Box 9"]))
+    assert read["facility_name"] == COMPANY
+
+
+def test_the_extracted_pair_places_the_bill_on_its_facility() -> None:
+    read = _read("gas", _bill("gas"))
+    found = match_facility(read["facility_name"], read["service_address"], FACILITIES, COMPANY)
+    assert found is not None
+    assert found["facilityId"] == "F1"
+
+
+def test_the_company_name_as_facility_name_falls_through_to_the_address() -> None:
+    found, ambiguous = match_facility_state(COMPANY, "4410 E Harlan Ave", FACILITIES, COMPANY)
+    assert (found or {}).get("facilityId") == "F1"
+    assert not ambiguous
+
+
+def test_the_company_name_alone_places_nothing() -> None:
+    assert match_facility_state(COMPANY, None, FACILITIES, COMPANY) == (None, False)
+    assert match_facility_state("Halvorsen Cold Storage", None, FACILITIES, COMPANY) == (None, False)
+
+
+def test_a_facility_really_named_like_the_company_still_matches_by_name() -> None:
+    single = [{"facilityId": "F9", "name": "Halvorsen Cold Storage Inc.", "address": "1 Main St, Fresno, CA"}]
+    found, _ = match_facility_state(COMPANY, None, single, COMPANY)
+    assert (found or {}).get("facilityId") == "F9"

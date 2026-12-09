@@ -150,6 +150,10 @@ ADDRESS_LABELS: tuple[tuple[str, ...], ...] = (
 # the customer, then the site name (optional), the street, and the city / postal code. A "MAILING ADDRESS"
 # block beside it is never read.
 SERVICE_BLOCK_HEADINGS = ("service for", "service to", "service site", "service premise", "service premises")
+# A bare heading with the block in the column beneath it ("BILL TO" left, "SERVICE ADDRESS" right): the lines
+# under it are the site's name and address, and the bill-to column beside it is never read as the site.
+SERVICE_ADDRESS_HEADINGS = ("service address", "service location", "service at", "premises", "premises address",
+                            "service premises address")
 _STREET_LINE_RE = re.compile(r"^\d+[\w/-]*\s+\S")
 _POSTAL_LINE_RE = re.compile(r"(?:^\d{4,6}\s+\S|\d{4,6}(?:-\d{4})?\s*$)")  # "Tacoma, WA 98421" or "8001 Zürich"
 _BLOCK_LINES = 6
@@ -845,7 +849,7 @@ def _is_attention_line(text: str) -> bool:
     return bool(re.match(r"^(attn|attention|c/o|care of)\b", text.strip(), re.I))
 
 
-_CITY_STATE_ZIP = re.compile(r"^[^\d,]+,\s*[A-Z]{2}\s+\d{5}(-\d{4})?\s*$")
+_CITY_STATE_ZIP = re.compile(r"^[^\d,]+,\s*[A-Z]{2}(\s+\d{5}(-\d{4})?)?\s*$")
 
 
 def _norm(text: str) -> str:
@@ -2208,6 +2212,34 @@ class StationaryCombustionExtractor:
                 return name, address
         return None, None
 
+    def _service_address_block(self, rows: Sequence[Row]) -> tuple[Located | None, Located | None] | None:
+        """(site name, address) from a bare "SERVICE ADDRESS" heading and the lines in the column under it, or
+        None when the document has no such block. The bill-to column beside it is never read: the first line here
+        is the site's own name, and a line that repeats the bill-to is skipped."""
+
+        bill_to = self._party_key(rows, BILL_TO_LABELS, beside=True)
+        for row in rows:
+            for head in row.cells:
+                if not head.box or _norm(head.text).rstrip(" :") not in SERVICE_ADDRESS_HEADINGS:
+                    continue
+                if self._beside_value(row, head) is not None:
+                    continue  # "Service Address | 12 Mill Rd" is a key / value row, read by the labelled path
+                lines = self._lines_below(rows, row, head)
+                if not lines:
+                    continue
+                name, address = self._site_in_block(lines, bill_to)
+                name_located = address_located = None
+                if name is not None:
+                    cell, text = name
+                    site = Located(text, [cell], row, CONF_NEXT_CELL, label_cell=head, context=f"{head.text} {text}")
+                    name_located, split_address = self._split_name_address(site)
+                    address_located = split_address
+                if address_located is None and address is not None:
+                    address_located = Located(address, [c for c, _ in lines], row, CONF_NEXT_CELL - 0.05,
+                                              label_cell=head, context=f"{head.text} {address}")
+                return name_located, address_located
+        return None
+
     def _facility(self, rows: Sequence[Row]) -> tuple[Located | None, Located | None]:
         """The place the fuel or gas was used, and its street address when the same block gives one.
 
@@ -2217,6 +2249,9 @@ class StationaryCombustionExtractor:
         bill-to, as a ship-to block's company line does, is never taken for the site.
         """
 
+        under_heading = self._service_address_block(rows)
+        if under_heading is not None:
+            return under_heading
         bill_to = self._party_key(rows, BILL_TO_LABELS, beside=True)
         located = self._find_labeled(rows, FACILITY_LABELS, accept=_is_a_site_name, inline=True, inline_gap=True)
         if located is not None and _name_key(located.raw.split(",")[0]) != bill_to:
@@ -2368,6 +2403,9 @@ class StationaryCombustionExtractor:
         return name, address
 
     def _address(self, rows: Sequence[Row]) -> Located | None:
+        under_heading = self._service_address_block(rows)
+        if under_heading is not None and under_heading[1] is not None:
+            return under_heading[1]
         return self._find_labeled(rows, ADDRESS_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
                                   accept_bare=lambda v: bool(re.match(r"\d+\s+\S", v)), inline=True,
                                   inline_gap=True) or self._service_block(rows)[1]
