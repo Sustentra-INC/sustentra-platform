@@ -409,6 +409,14 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         for label in group
     )
 
+    def _date_order_texts(self, rows: Sequence[Row]) -> list[str]:
+        """On a card statement the transaction dates decide the order, not the dates in the header prose (a due date
+        can be printed month-first on a statement whose lines are day-first)."""
+
+        lines = [c.text for r in rows if len(r.cells) >= 4 for c in r.cells[:1]
+                 if re.fullmatch(r"\d{1,2}/\d{1,2}(?:/\d{2,4})?", c.text.strip())]
+        return lines or super()._date_order_texts(rows)
+
     _SHORT_DATE = re.compile(r"^(\d{1,2})/(\d{1,2})(?![\d/.\-])")
 
     def _rows(self, parser_output: dict) -> list[Row]:
@@ -445,11 +453,13 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         if span is None:
             return rows
         first, last = span
+        day_first = any(int(m.group(1)) > 12 >= int(m.group(2)) for c in short if (m := self._SHORT_DATE.match(c.text))) \
+            and not any(int(m.group(2)) > 12 >= int(m.group(1)) for c in short if (m := self._SHORT_DATE.match(c.text)))
         for cell in short:
             match = self._SHORT_DATE.match(cell.text)
             if match is None:
                 continue
-            month, day = int(match.group(1)), int(match.group(2))
+            month, day = (int(match.group(2)), int(match.group(1))) if day_first else (int(match.group(1)), int(match.group(2)))
             options: list[date] = []
             for year in range(first.year, last.year + 1):
                 try:

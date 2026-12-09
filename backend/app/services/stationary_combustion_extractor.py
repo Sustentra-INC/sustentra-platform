@@ -1089,6 +1089,11 @@ class StationaryCombustionExtractor:
     # combusted fuels of this extractor have that rule; electricity, thermal energy, mobile fuel and refrigerant do not.
     CHECKS_UNIT_FIT: bool = True
 
+    def _date_order_texts(self, rows: Sequence[Row]) -> list[str]:
+        """The cells whose slash dates settle day-first or month-first for the document (all of them here)."""
+
+        return [c.text for r in rows for c in r.cells]
+
     def handles(self, targets: Sequence[dict]) -> bool:
         return bool(targets) and all(t.get("canonical_type_id") == self.CANONICAL_TYPE_ID for t in targets)
 
@@ -1103,7 +1108,7 @@ class StationaryCombustionExtractor:
         electricity is Scope 2)."""
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first([c.text for r in rows for c in r.cells]))
+        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
         try:
             if self._document_fuel(rows) is None and not self._is_fuelless_run_log(rows):
                 return False
@@ -1167,7 +1172,7 @@ class StationaryCombustionExtractor:
             raise ValueError("parser_output must include a non-empty 'document_id'.")
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first([c.text for r in rows for c in r.cells]))
+        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
         try:
             outcome = self._extract(rows, parser_output, targets, evidence_id, document_id)
             hidden = [str(n) for n in parser_output.get("hidden_sheets") or []]
