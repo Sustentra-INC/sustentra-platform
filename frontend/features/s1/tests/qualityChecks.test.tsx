@@ -124,16 +124,16 @@ describe("compact finding lines", () => {
     expect(link.getAttribute("title")).toBe("EDGE_duplicate_Fresno_gas_bill_July_copy.pdf");
     fireEvent.click(link);
     expect(onOpenDocument).toHaveBeenCalledWith("B");
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
     expect(screen.getByText(/seems to be uploaded twice/)).toBeTruthy();
   });
 
   it("folds more than five findings behind Show all N", () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ ...dup, id: `F-${i}`, title: `Label ${i}` }));
     render(<QualityChecksPanel checks={many} initiallyOpen />);
-    expect(screen.getAllByRole("button", { name: "Details" })).toHaveLength(5);
+    expect(screen.getAllByRole("button", { name: /^Details/ })).toHaveLength(5);
     fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
-    expect(screen.getAllByRole("button", { name: "Details" })).toHaveLength(7);
+    expect(screen.getAllByRole("button", { name: /^Details/ })).toHaveLength(7);
   });
 
   it("shows a record flag as its label, the other document and Details", () => {
@@ -141,7 +141,7 @@ describe("compact finding lines", () => {
     render(<RecordQualityFlags flags={[flag]} onOpenDocument={vi.fn()} />);
     expect(screen.getByText(/Possible duplicate/)).toBeTruthy();
     expect(screen.queryByText(/Long sentence here/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
     expect(screen.getByText(/Long sentence here/)).toBeTruthy();
   });
 });
@@ -182,5 +182,39 @@ describe("finding labels by kind, and the facility cause", () => {
     expect(headline.textContent).toContain("1 needed");
     expect(meta.className).toContain("s1-rc__meta--under");
     expect(meta.textContent).toContain("EPA GHG Emission Factors Hub 2025");
+  });
+});
+
+describe("finding line: summary, fallback and many documents", () => {
+  it("shows the summary after the title on a Missing months row, with no Review link", () => {
+    const missing = check({ check: "Q-001", trigger: "missing_month", title: "Missing months", summary: "Mar, Apr", document_refs: [], message: "Facility A: no bill covers Mar 2025, Apr 2025." });
+    render(<QualityChecksPanel checks={[missing]} initiallyOpen onOpenDocument={vi.fn()} />);
+    expect(screen.getByText("Missing months").textContent).toContain("Mar, Apr");
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+    const details = screen.getByRole("button", { name: "Details: Missing months" });
+    expect(details.getAttribute("aria-controls")).toBeTruthy();
+  });
+
+  it("falls back to the full sentence when the finding has no title", () => {
+    render(<QualityChecksPanel checks={[check({ message: "Plain old sentence from an older backend." })]} initiallyOpen />);
+    expect(screen.getByText("Plain old sentence from an older backend.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Details/ })).toBeNull();
+  });
+
+  it("lists every document from a +N button, each name a link", () => {
+    const onOpenDocument = vi.fn();
+    const refs = ["a", "b", "c", "d"].map((id) => ({ document_id: id, file_name: `${id}.pdf` }));
+    render(<QualityChecksPanel checks={[check({ title: "Overlapping bills", document_refs: refs })]} initiallyOpen onOpenDocument={onOpenDocument} />);
+    expect(screen.queryByRole("button", { name: "d.pdf" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "+2" }));
+    fireEvent.click(screen.getByRole("button", { name: "d.pdf" }));
+    expect(onOpenDocument).toHaveBeenCalledWith("d");
+  });
+
+  it("names the facility cause by title and summary", async () => {
+    const { causeOf } = await import("../adapters/recalculationResultsAdapter");
+    const result = { quality_checks: [check({ title: "Missing months", summary: "Mar, Apr", category: "purchased_electricity", documents: ["D"] })] };
+    const out = causeOf(result as never, "purchased_electricity" as never, { flags: [] } as never, { documents: [{ document_id: "D", record: "r" }] } as never, "Facility B");
+    expect(out.cause).toBe("Missing months: Mar, Apr");
   });
 });

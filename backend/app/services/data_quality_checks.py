@@ -146,10 +146,26 @@ def _title(trigger: str, category: str) -> str:
     return _TITLES.get(trigger, "Check this")
 
 
+def _short_day(day: date) -> str:
+    return f"{day.day} {MONTHS[day.month - 1]}"
+
+
+def _short_range(first: date, last: date) -> str:
+    """"15 Jan - 2 Feb" (the year only when the range does not sit in one year)."""
+
+    year = "" if first.year == last.year else f" {first.year}"
+    tail = f" {last.year}" if first.year != last.year else ""
+    if first == last:
+        return f"{_short_day(first)}{tail}"
+    return f"{_short_day(first)}{year} – {_short_day(last)}{tail}"
+
+
 def _finding(check: str, trigger: str, severity: str, records: list[EvidenceRecord], message: str,
              pairs: list[tuple[EvidenceRecord, EvidenceRecord]] | None = None, title: str | None = None,
-             **detail: Any) -> dict[str, Any]:
-    """``pairs``: for a duplicate or overlap, the two records each pair of it is about (BE-15c); they flag the
+             summary: str | None = None, name_documents: bool = True, **detail: Any) -> dict[str, Any]:
+    """``summary``: the key fact in a few words, shown after the title ("Mar, Apr"). ``name_documents=False``: the
+    finding is about bills that are missing or short, so no document is the problem and ``document_refs`` is empty.
+    ``pairs``: for a duplicate or overlap, the two records each pair of it is about (BE-15c); they flag the
     records, and ``id`` (a stable hash of the check, trigger and the sorted record keys) names the finding."""
 
     first = records[0]
@@ -164,9 +180,11 @@ def _finding(check: str, trigger: str, severity: str, records: list[EvidenceReco
                         for r in {_key(r): r for r in records}.values()],
         "title": title or _title(trigger, first.category),
         "document_refs": [{"document_id": d, "file_name": n}
-                          for d, n in {r.document_id: r.file_name for r in records}.items()],
+                          for d, n in {r.document_id: r.file_name for r in records}.items()] if name_documents else [],
         "message": message, "detail": detail,
     }
+    if summary:
+        out["summary"] = summary
     if pairs is not None:
         out["record_pairs"] = [[_key(a), _key(b)] for a, b in pairs]
     return out
@@ -213,7 +231,10 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
             message = (f"{name}: no bill covers {', '.join(missing_months)} "
                        f"({coverage}% of the reporting period is covered). Request the missing bills, "
                        "or record why there was no use.")
-            out.append(_finding("Q-001", "missing_month", "warning", records, message,
+            years = {m[-4:] for m in missing_months}
+            shown = [m[:-5] for m in missing_months] if len(years) == 1 else missing_months
+            out.append(_finding("Q-001", "missing_month", "warning", records, message, name_documents=False,
+                                summary=", ".join(shown[:4]) + (f" +{len(shown) - 4}" if len(shown) > 4 else ""),
                                 missing_months=missing_months, coverage_percent=coverage))
         else:
             uncovered = [(period[0], merged[0][0] - timedelta(days=1))] if merged[0][0] > period[0] else []
@@ -225,7 +246,9 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
             message = (f"{name}: the bills cover {coverage}% of the reporting period"
                        + (f"; days not covered: {', '.join(gaps)}." if gaps else ".")
                        + " Check for a missing or short bill.")
-            out.append(_finding("Q-001", "incomplete_year", "review", records, message,
+            shown_gaps = [_short_range(a, b) for a, b in uncovered[:2]]
+            out.append(_finding("Q-001", "incomplete_year", "review", records, message, name_documents=False,
+                                summary=", ".join(shown_gaps) + (f" +{len(uncovered) - 2}" if len(uncovered) > 2 else ""),
                                 coverage_percent=coverage, gaps=gaps))
     return out
 
@@ -783,6 +806,7 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
                    f"{inside} days ({share}%) fall in the reporting period. {how} "
                    "Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
+                            summary=f"{inside} of {days} days in the period",
                             days_inside=inside, days_total=days, share_percent=share, **detail))
     if period is None:
         return out  # nothing is outside a period that is not set
@@ -805,6 +829,7 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         if len(group) == 1 and not all_dated:
             extra["days_total"] = (group[0][1][1] - group[0][1][0]).days + 1
         out.append(_finding("Q-005", OUTSIDE_PERIOD, "warning", [r for r, _ in group], message,
+                            summary=_short_range(dates[0], dates[-1]),
                             days_inside=0, records_outside=len(group),
                             first_date=dates[0].isoformat(), last_date=dates[-1].isoformat(),
                             **extra, **_counted_detail(first)))

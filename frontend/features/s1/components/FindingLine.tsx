@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 /** The documents a data quality finding names (the server's `document_refs`). */
 export interface FindingDocument {
@@ -10,17 +10,18 @@ export interface FindingDocument {
 
 /** How many findings show before the rest fold behind "Show all N". */
 export const FINDINGS_SHOWN = 5;
-/** How many document links a line shows; the rest are a "+N" with their names on hover. */
+/** How many document links a line shows; the rest are a "+N" button that lists them all. */
 const DOCS_SHOWN = 2;
 
 /**
- * One data quality finding on one line: its short label, the documents it names as compact
- * links (cut with an ellipsis, the whole name on hover), then the action. The server's full
- * sentence is kept behind "Details", never dropped. Without a `title` (an older backend) the
- * sentence is shown as it always was.
+ * One data quality finding on one line: its short label (never cut), the key fact, the
+ * documents it names as compact links (cut with an ellipsis, the whole name on hover), then
+ * the action. The server's full sentence is kept behind "Details", never dropped. Without a
+ * `title` (an older backend) the sentence is shown as it always was.
  */
 export function FindingLine({
   title,
+  summary,
   message,
   documents,
   onOpenDocument,
@@ -28,6 +29,8 @@ export function FindingLine({
   lead,
 }: {
   title: string | undefined;
+  /** The key fact, in a few words ("Mar, Apr"), shown after the title. */
+  summary?: string;
   message: string;
   documents: FindingDocument[] | undefined;
   onOpenDocument?: (documentId: string) => void;
@@ -37,6 +40,8 @@ export function FindingLine({
   lead?: ReactNode;
 }) {
   const [shown, setShown] = useState(false);
+  const [allDocs, setAllDocs] = useState(false);
+  const detailId = useId();
   if (!title) {
     return (
       <div className="s1-fl s1-fl--plain">
@@ -46,13 +51,18 @@ export function FindingLine({
       </div>
     );
   }
+  const docs = documents ?? [];
+  const visible = allDocs ? docs : docs.slice(0, DOCS_SHOWN);
   return (
     <div className="s1-fl">
       <div className="s1-fl__line">
         {lead}
-        <span className="s1-fl__title">{title}</span>
+        <span className="s1-fl__title">
+          {title}
+          {summary ? <span className="s1-muted"> · {summary}</span> : null}
+        </span>
         <span className="s1-fl__docs">
-          {(documents ?? []).slice(0, DOCS_SHOWN).map((d) =>
+          {visible.map((d) =>
             onOpenDocument ? (
               <button key={d.document_id} className="s1-linklike s1-fl__doc" type="button" title={d.file_name} onClick={() => onOpenDocument(d.document_id)}>
                 {d.file_name}
@@ -63,25 +73,36 @@ export function FindingLine({
               </span>
             )
           )}
-          {(documents?.length ?? 0) > DOCS_SHOWN ? (
-            <span className="s1-muted" title={documents!.slice(DOCS_SHOWN).map((d) => d.file_name).join(", ")}>
-              +{documents!.length - DOCS_SHOWN}
-            </span>
+          {docs.length > DOCS_SHOWN ? (
+            <button className="s1-linklike s1-linklike--quiet" type="button" aria-expanded={allDocs} onClick={() => setAllDocs((v) => !v)}>
+              {allDocs ? "Fewer" : `+${docs.length - DOCS_SHOWN}`}
+            </button>
           ) : null}
         </span>
         <span className="s1-fl__actions">
-          <button className="s1-linklike s1-linklike--quiet" type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)}>
+          <button
+            className="s1-linklike s1-linklike--quiet"
+            type="button"
+            aria-label={`Details: ${title}`}
+            aria-expanded={shown}
+            aria-controls={detailId}
+            onClick={() => setShown((v) => !v)}
+          >
             Details
           </button>
           {action ??
-            (onOpenDocument && documents?.length ? (
-              <button className="s1-linklike" type="button" onClick={() => onOpenDocument(documents[0].document_id)}>
+            (onOpenDocument && docs.length ? (
+              <button className="s1-linklike" type="button" onClick={() => onOpenDocument(docs[0].document_id)}>
                 Review
               </button>
             ) : null)}
         </span>
       </div>
-      {shown ? <p className="s1-fl__message">{message}</p> : null}
+      {shown ? (
+        <p id={detailId} className="s1-fl__message">
+          {message}
+        </p>
+      ) : null}
     </div>
   );
 }

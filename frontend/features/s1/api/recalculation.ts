@@ -611,7 +611,9 @@ export interface QualityCheck {
   message: string;
   /** A short label of 2 to 5 words (absent from an older backend: the message is shown instead). */
   title?: string;
-  /** The documents the finding names, with their file names (absent from an older backend). */
+  /** The key fact in a few words ("Mar, Apr", "14 of 31 days in the period"), shown after the title. */
+  summary?: string;
+  /** The documents the finding names, with their file names (empty for missing months and gaps: no document is the problem). */
   document_refs?: { document_id: string; file_name: string }[];
   detail: Record<string, unknown>;
   /** The finding's id, for the resolve route. Duplicate and overlap findings only (verification.md). */

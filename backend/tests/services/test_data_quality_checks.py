@@ -360,3 +360,21 @@ def test_the_fuel_variant_says_fill_ups_not_meters() -> None:
                    if f["trigger"] == "duplicate_period_amount_with_different_invoice_id")
     assert finding["title"] == "Same fill-up on two documents"
     assert "separate fill-ups" in finding["message"] and "meters" not in finding["message"]
+
+
+def test_missing_months_and_gaps_name_no_document_and_carry_a_summary() -> None:
+    findings = run_checks(monthly("A", [1, 2, 5, 6, 7, 8, 9, 10, 11, 12]), YEAR)
+    missing = next(f for f in findings if f["trigger"] == "missing_month")
+    assert missing["title"] == "Missing months" and missing["summary"] == "Mar, Apr"
+    assert missing["document_refs"] == []
+    gap = run_checks([bill("A", "2025-01-15", "2025-12-31")], YEAR)
+    found = next(f for f in gap if f["trigger"] == "incomplete_year" or f["trigger"] == "missing_month")
+    assert found["document_refs"] == [] and found["summary"]
+
+
+def test_cross_year_and_outside_period_carry_a_summary() -> None:
+    findings = run_checks([bill("DEC", "2024-12-15", "2025-01-14"), bill("OLD", "2024-03-01", "2024-03-31")], YEAR)
+    cross = next(f for f in findings if f["trigger"] == "cross_year_counted_in_full")
+    assert cross["summary"] == "14 of 31 days in the period"
+    outside = next(f for f in findings if f["trigger"] == "outside_period")
+    assert outside["summary"] == "1 Mar – 31 Mar"

@@ -165,7 +165,7 @@ describe("recalculation inputs panel", () => {
     expect(screen.queryByText(/hold the same 1 record/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "b.pdf" }));
     expect(onOpenDocument).toHaveBeenCalledWith("B");
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
     expect(screen.getByText(/hold the same 1 record/)).toBeTruthy();
   });
 

@@ -90,6 +90,7 @@ export function QualityChecksPanel({
                 <div>
                   <FindingLine
                     title={c.title}
+                    summary={c.summary}
                     message={c.message}
                     documents={c.document_refs}
                     onOpenDocument={onOpenDocument}
@@ -242,7 +243,7 @@ function RecordFlag({ flag: f, onOpenDocument }: { flag: RecordQualityFlag; onOp
       {f.title ? (
         <>
           {" "}
-          <button className="s1-linklike s1-linklike--quiet" type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)}>
+          <button className="s1-linklike s1-linklike--quiet" type="button" aria-label={`Details: ${f.title}`} aria-expanded={shown} onClick={() => setShown((v) => !v)}>
             Details
           </button>
           {shown ? <span className="s1-fl__message"> {f.reason}</span> : null}
