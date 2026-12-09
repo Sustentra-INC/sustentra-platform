@@ -1555,8 +1555,8 @@ class StationaryCombustionExtractor:
             if row is None:
                 continue
             found = self._document_period([row])
-            if found[0] is not None or found[1] is not None:
-                return found
+            if found[0] is not None and found[1] is not None:
+                return found  # one end of a period (a "Service from" line on its own) is not the period of the page
         return document_period
 
     def _total_check_candidate(self, record: UsageRecord, document_id: str, evidence_id: str,
