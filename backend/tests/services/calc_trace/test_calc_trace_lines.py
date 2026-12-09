@@ -45,6 +45,8 @@ def _settled(value: Any) -> Any:
         # the Step 1 row keys of BE-11k, at their usual value
         # "ef_source" / "ef_sources": the emission factor source of a stationary line and of the engagement (BE-11e)
         # "id", "record_refs": every data quality finding names itself and its records (BE-15c, added since)
+        # "title", "summary", "document_refs": every finding and flag carries a short label, its key fact and its
+        # documents (readable findings, 9 Dec, added since; no number moves)
         # BE-11b, added since: where each line's share comes from, whether it is outside the boundary, and which
         # basis the totals add up (``share_basis``, ``consolidation_approach``)
         # "partly_read_documents": [] on every engagement with no document read in part (C-1, added since)
@@ -59,6 +61,7 @@ def _settled(value: Any) -> Any:
                 and not (k == "ef_source" and isinstance(v, dict) and "scope_default" in v)
                 and not (k == "ef_sources" and isinstance(v, dict) and "scopes" in v)
                 and not (finding and k in ("id", "record_refs"))
+                and not (k in ("title", "summary", "document_refs") and ("trigger" in value or "check" in value or "code" in value))
                 and not (k == "consolidated_share_source" and isinstance(v, dict))
                 and not (k == "excluded_from_boundary" and v is False)
                 and not (k == "share_unmapped" and v is False)

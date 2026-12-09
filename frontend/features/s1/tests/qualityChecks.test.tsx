@@ -6,6 +6,7 @@ vi.mock("../../../lib/api", async (original) => ({ ...(await original<typeof imp
 
 import { api } from "../../../lib/api";
 import { resolveQualityFinding, type QualityCheck } from "../api/recalculation";
+import { RecalculationInputs } from "../components/RecalculationInputs";
 import { QualityChecksPanel, qualityIssueLines, RecordQualityFlags } from "../components/QualityChecksPanel";
 
 const check = (over: Partial<QualityCheck>): QualityCheck => ({
@@ -103,5 +104,117 @@ describe("resolving a possible duplicate or overlap on screen", () => {
     expect(screen.queryByText(/Resolved one\./)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "bill-2.pdf" }));
     expect(onOpenDocument).toHaveBeenCalledWith("DOC-2");
+  });
+});
+
+describe("compact finding lines", () => {
+  const dup = check({
+    check: "Q-003", trigger: "same_document_reuploaded_with_different_file_name", severity: "warning", id: "F-9",
+    title: "Same document twice", documents: ["A", "B"],
+    document_refs: [{ document_id: "A", file_name: "FresnoDC_Gas_2025-07.pdf" }, { document_id: "B", file_name: "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf" }],
+    message: "FresnoDC_Gas_2025-07.pdf and EDGE_duplicate_Fresno_gas_bill_July_copy.pdf hold the same 1 record (same dates and amounts): the same document seems to be uploaded twice. Mark one as a duplicate in Supporting documents.",
+  });
+
+  it("shows the label and the document names on one line, and the sentence only behind Details", () => {
+    const onOpenDocument = vi.fn();
+    render(<QualityChecksPanel checks={[dup]} initiallyOpen onOpenDocument={onOpenDocument} />);
+    expect(screen.getByText("Same document twice")).toBeTruthy();
+    expect(screen.queryByText(/seems to be uploaded twice/)).toBeNull();
+    const link = screen.getByRole("button", { name: "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf" });
+    expect(link.getAttribute("title")).toBe("EDGE_duplicate_Fresno_gas_bill_July_copy.pdf");
+    fireEvent.click(link);
+    expect(onOpenDocument).toHaveBeenCalledWith("B");
+    fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
+    expect(screen.getByText(/seems to be uploaded twice/)).toBeTruthy();
+  });
+
+  it("folds more than five findings behind Show all N", () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ ...dup, id: `F-${i}`, title: `Label ${i}` }));
+    render(<QualityChecksPanel checks={many} initiallyOpen />);
+    expect(screen.getAllByRole("button", { name: /^Details/ })).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(screen.getAllByRole("button", { name: /^Details/ })).toHaveLength(7);
+  });
+
+  it("shows a record flag as its label, the other document and Details", () => {
+    const flag = { finding_id: "F-1", flag: "possible_duplicate_of" as const, other_document_id: "DOC-2", other_label: "bill-2.pdf", reason: "Long sentence here.", title: "Possible duplicate", open: true };
+    render(<RecordQualityFlags flags={[flag]} onOpenDocument={vi.fn()} />);
+    expect(screen.getByText(/Possible duplicate/)).toBeTruthy();
+    expect(screen.queryByText(/Long sentence here/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
+    expect(screen.getByText(/Long sentence here/)).toBeTruthy();
+  });
+});
+
+const RESULT_FOR_HEADER = {
+  needs_input: [{ kind: "grid_region", key: "F", message: "m" }], awaiting_review: [{ document_id: "A", record: "a.pdf", canonical_type_id: "t", fields: ["quantity"] }], excluded: [], tolerance_pct: 5, categories: {},
+};
+
+describe("finding labels by kind, and the facility cause", () => {
+  it("labels the second resolution by the kind of source", () => {
+    const base = check({ check: "Q-003", trigger: "duplicate_counting_risk", id: "F-1", open: true, resolved: null });
+    const onResolve = vi.fn().mockResolvedValue(undefined);
+    const { unmount } = render(<QualityChecksPanel checks={[{ ...base, category: "mobile_combustion" }]} initiallyOpen onResolve={onResolve} />);
+    fireEvent.click(screen.getByRole("button", { name: "Separate fill-ups" }));
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "two" } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Separate fill-ups" }));
+    expect(onResolve).toHaveBeenCalledWith("F-1", "separate_meters", "two");
+    unmount();
+    render(<QualityChecksPanel checks={[{ ...base, category: "fugitive_refrigerants" }]} initiallyOpen onResolve={onResolve} />);
+    expect(screen.getByRole("button", { name: "Separate service entries" })).toBeTruthy();
+  });
+
+  it("names the facility cause by finding titles, with a count when several share one", async () => {
+    const { causeOf } = await import("../adapters/recalculationResultsAdapter");
+    const q = (title: string, message: string) => check({ title, message, documents: ["D"], category: "purchased_electricity" });
+    const result = { quality_checks: [q("Same document twice", "long one"), q("Bill crosses period edge", "long two"), q("Bill crosses period edge", "long three")] };
+    const out = causeOf(result as never, "purchased_electricity" as never, { flags: [] } as never, { documents: [{ document_id: "D", record: "r" }] } as never, "Facility B");
+    expect(out.cause).toBe("Same document twice · Bill crosses period edge (2)");
+  });
+
+  it("lays the Recalculation inputs header out as a headline row with the factor set under it", () => {
+    render(<RecalculationInputs result={RESULT_FOR_HEADER as never} reference={{ dataset: "EPA GHG Emission Factors Hub 2025", egrid_subregions: [], reported_data_points: [], refrigerant_gwps: [], vehicle_types: [] } as never} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
+    const head = screen.getByRole("button", { name: /Recalculation inputs/ });
+    expect(head.className).toContain("s1-rc__head--stack");
+    const [headline, meta] = Array.from(head.children);
+    expect(headline.className).toBe("s1-rc__headline");
+    expect(headline.textContent).toContain("Recalculation inputs");
+    expect(headline.textContent).toContain("1 needed");
+    expect(meta.className).toContain("s1-rc__meta--under");
+    expect(meta.textContent).toContain("EPA GHG Emission Factors Hub 2025");
+  });
+});
+
+describe("finding line: summary, fallback and many documents", () => {
+  it("shows the summary after the title on a Missing months row, with no Review link", () => {
+    const missing = check({ check: "Q-001", trigger: "missing_month", title: "Missing months", summary: "Mar, Apr", document_refs: [], message: "Facility A: no bill covers Mar 2025, Apr 2025." });
+    render(<QualityChecksPanel checks={[missing]} initiallyOpen onOpenDocument={vi.fn()} />);
+    expect(screen.getByText("Missing months").textContent).toContain("Mar, Apr");
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+    const details = screen.getByRole("button", { name: "Details: Missing months" });
+    expect(details.getAttribute("aria-controls")).toBeTruthy();
+  });
+
+  it("falls back to the full sentence when the finding has no title", () => {
+    render(<QualityChecksPanel checks={[check({ message: "Plain old sentence from an older backend." })]} initiallyOpen />);
+    expect(screen.getByText("Plain old sentence from an older backend.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Details/ })).toBeNull();
+  });
+
+  it("lists every document from a +N button, each name a link", () => {
+    const onOpenDocument = vi.fn();
+    const refs = ["a", "b", "c", "d"].map((id) => ({ document_id: id, file_name: `${id}.pdf` }));
+    render(<QualityChecksPanel checks={[check({ title: "Overlapping bills", document_refs: refs })]} initiallyOpen onOpenDocument={onOpenDocument} />);
+    expect(screen.queryByRole("button", { name: "d.pdf" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "+2" }));
+    fireEvent.click(screen.getByRole("button", { name: "d.pdf" }));
+    expect(onOpenDocument).toHaveBeenCalledWith("d");
+  });
+
+  it("names the facility cause by title and summary", async () => {
+    const { causeOf } = await import("../adapters/recalculationResultsAdapter");
+    const result = { quality_checks: [check({ title: "Missing months", summary: "Mar, Apr", category: "purchased_electricity", documents: ["D"] })] };
+    const out = causeOf(result as never, "purchased_electricity" as never, { flags: [] } as never, { documents: [{ document_id: "D", record: "r" }] } as never, "Facility B");
+    expect(out.cause).toBe("Missing months: Mar, Apr");
   });
 });

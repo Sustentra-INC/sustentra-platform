@@ -13,7 +13,7 @@ import { coverageRules } from "../fixtures/verification/coverageRules";
 import { useRequestsStore } from "../requests/requestsStore";
 import type { EvidenceItem, ExtractedField } from "../types";
 import type { ReviewValue } from "../types/review";
-import { formatDocumentPeriod, formatPrintedDate, readablePeriod } from "../utils/formatPeriod";
+import { formatDocumentPeriod, formatPrintedDate, periodAsData, readablePeriod } from "../utils/formatPeriod";
 import { demoTreeApi } from "./demoRequestTree";
 
 /**
@@ -38,6 +38,14 @@ describe("a document's dates as a person reads them", () => {
     expect(readablePeriod("2025-03-14")).toBe("14 Mar 2025");
     expect(readablePeriod("2025-02-01 to ?")).toBe("01 Feb 2025 – end not read");
     expect(readablePeriod("? to 2025-02-28")).toBe("start not read – 28 Feb 2025");
+    // A missing end is worded, never a "?".
+    expect(readablePeriod("2025-02-01 to end not read")).toBe("01 Feb 2025 – end not read");
+    expect(readablePeriod("start not read to 2025-02-28")).toBe("start not read – 28 Feb 2025");
+    expect(periodAsData("2025-02-01", undefined)).toBe("2025-02-01 to end not read");
+    expect(periodAsData(null, "2025-02-28")).toBe("start not read to 2025-02-28");
+    expect(periodAsData(null, null)).toBe("");
+    expect(readablePeriod(periodAsData(null, undefined))).toBe("");
+    expect(periodAsData("2025-02-01", undefined)).not.toContain("?");
     // The demo's periods, and anything not a date, are left as they are.
     for (const as of ["Aug 2025", "FY2025", "unknown", "Several service periods", "Period not extracted"]) expect(readablePeriod(as)).toBe(as);
   });
@@ -132,7 +140,7 @@ describe("backend values as printed", () => {
 
   it("says which end of a period was not read", () => {
     const [only] = reviewValuesFromFields([field(candidate("service_period_start", "02/01/2025", "2025-02-01"))], [DOC]);
-    expect(only.period).toBe("2025-02-01 to ?");
+    expect(only.period).toBe("2025-02-01 to end not read");
     expect(readablePeriod(only.period)).toBe("01 Feb 2025 – end not read");
   });
 });

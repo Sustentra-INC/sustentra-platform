@@ -88,23 +88,37 @@ export function formatDocumentPeriod(start: string, end: string): string {
   return a.y === b.y ? `${day(a)} – ${day(b)} ${b.y}` : `${day(a)} ${a.y} – ${day(b)} ${b.y}`;
 }
 
+const START_NOT_READ = "start not read";
+const END_NOT_READ = "end not read";
+
+/**
+ * A period kept as data from two ends that may be missing: "2025-02-01 to 2025-02-28",
+ * "2025-02-01 to end not read", "start not read to 2025-02-28". Nothing at all when both are missing.
+ */
+export function periodAsData(start: string | null | undefined, end: string | null | undefined): string {
+  if (!start && !end) return "";
+  return `${start || START_NOT_READ} to ${end || END_NOT_READ}`;
+}
+
 /**
  * A period kept as data, "2025-02-01 to 2025-02-28" or one ISO date (a review card's period, and
  * the period saved on a request raised from it), as a person reads it: "Feb 2025",
- * "15 Jan – 14 Feb 2025", "05 Mar 2024", or "01 Feb 2025 – end not read" when one end is "?".
+ * "15 Jan – 14 Feb 2025", "05 Mar 2024", or "01 Feb 2025 – end not read" when one end is missing.
  * Anything else ("Aug 2025", "Several service periods") comes back as it is.
  */
 export function readablePeriod(period: string): string {
   const text = period.trim();
-  const range = /^(\d{4}-\d{2}-\d{2}|\?) to (\d{4}-\d{2}-\d{2}|\?)$/.exec(text);
+  const range = /^(\d{4}-\d{2}-\d{2}|\?|start not read) to (\d{4}-\d{2}-\d{2}|\?|end not read)$/.exec(text);
   if (range) {
     const [, start, end] = range;
-    // Each end is a real calendar date or "?"; a range with any other end ("2025-13-01") is
+    // Each end is a real calendar date or a missing end (older saved periods wrote "?"); a range with any other end ("2025-13-01") is
     // shown as it was stored.
-    const real = (day: string) => day === "?" || formatPrintedDate(day) !== day;
-    if ((start === "?" && end === "?") || !real(start) || !real(end)) return period;
-    if (start === "?") return `start not read – ${formatPrintedDate(end)}`;
-    if (end === "?") return `${formatPrintedDate(start)} – end not read`;
+    const missing = (day: string) => day === "?" || day === START_NOT_READ || day === END_NOT_READ;
+    const real = (day: string) => missing(day) || formatPrintedDate(day) !== day;
+    if (missing(start) && missing(end)) return "";
+    if (!real(start) || !real(end)) return period;
+    if (missing(start)) return `${START_NOT_READ} – ${formatPrintedDate(end)}`;
+    if (missing(end)) return `${formatPrintedDate(start)} – ${END_NOT_READ}`;
     return formatDocumentPeriod(start, end);
   }
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? formatPrintedDate(text) : period;
