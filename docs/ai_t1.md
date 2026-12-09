@@ -119,5 +119,13 @@ Keeping runs per model apart:
   mixing, and `--replay DIR --provider bedrock --model ID` reads only that model's replies (a model with no saved reply
   for a request is a miss and the run says "re-record"). One folder per model is still tidier.
 
+`summary.md` names the provider and model of the run (and `fields.csv` and the console say the same). It is an internal
+file: never paste it, or a table from it, into client material. The summary also counts how each call got its structured
+reply (`tool`, or `json_text` after the model refused forced tool use, plus repairs), so a model that ran in JSON mode is
+visible. Explicit `--price-input/--price-output` are refused for a model that already has a price in `pricing.py`, and must
+be finite numbers above 0. Limitation: a listed price is the one for the regions named in `pricing.py` (DeepSeek: US East,
+US West); another region bills differently and is not checked. `AI_PROVIDER=bedrock_converse` is refused in the staging and
+prod environments.
+
 **Data:** test only on the fictional sets (STG, NPL, LHF). A model must be added to the DPA sub-processor list, and
 approved, before any customer document reaches it. This option is not wired into the app's upload or read path.

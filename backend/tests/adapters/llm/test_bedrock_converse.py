@@ -377,3 +377,121 @@ def test_the_replay_key_differs_by_model() -> None:
     assert a != request_key("claude-sonnet-5-5", "system", "content", Answer)
     assert a == request_key(GROK, "system", "content", Answer)
     assert json.dumps(a)  # a plain hex digest
+
+
+# --- review fixes ------------------------------------------------------------------------------------------------
+
+def test_a_repair_that_fails_after_a_billed_first_call_still_counts_the_first(spy: Spy) -> None:
+    _no_tools(spy)
+    spy.stub.add_response("converse", _text_reply("not json", usage=_usage(40_000, 6_000)))
+    spy.stub.add_client_error("converse", "AccessDeniedException", "not authorized", 403)
+    settings, worst = t1.ai_settings(5.0, provider="bedrock", model=DEEPSEEK, region="us-east-1")
+    guard = t1.BudgetGuard(BedrockConverseClient(spy, model=DEEPSEEK), max_usd=5.0, worst_case_usd=worst)
+    reply = _ask(guard)
+    assert reply.outcome == "invalid" and reply.usage == TokenUsage(input_tokens=40_000, output_tokens=6_000)
+    assert guard.spent_micro == reply.cost_microusd == 35_900 and guard.spent_micro > 0
+
+
+def test_explicit_prices_never_replace_a_listed_price_and_must_be_finite_and_positive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pricing, "_EXPLICIT_PRICES", {})
+    with pytest.raises(UnknownModelError, match="already has a price"):
+        t1.ai_settings(5.0, provider="bedrock", model=GROK, region="us-east-1", price_input="0.01", price_output="0.01")
+    for bad in ("0", "-1", "inf", "Infinity", "nan", "abc"):
+        with pytest.raises(UnknownModelError, match="finite|number"):
+            t1.ai_settings(5.0, provider="bedrock", model="us.xai.grok-4.7", region="us-east-1", price_input=bad,
+                           price_output="9")
+    assert pricing._EXPLICIT_PRICES == {}
+
+
+@pytest.mark.parametrize("environment", ["staging", "prod"])
+def test_bedrock_converse_is_refused_in_staging_and_prod(environment: str) -> None:
+    with pytest.raises(ValueError, match="accuracy test only"):
+        Settings(environment=environment, ai_provider="bedrock_converse")
+    assert Settings(environment="local", ai_provider="bedrock_converse").ai_provider == "bedrock_converse"
+    assert Settings(environment="test", ai_provider="bedrock_converse").ai_provider == "bedrock_converse"
+    assert Settings(environment=environment, ai_provider="bedrock").ai_provider == "bedrock"  # Mantle: unchanged
+
+
+def test_tokens_the_total_counts_beyond_the_parts_are_priced_as_output(spy: Spy) -> None:
+    spy.stub.add_response("converse", _tool_reply({"value": "1"}, usage={"inputTokens": 1000, "outputTokens": 100,
+                                                                         "totalTokens": 5000}))
+    reply = _ask(BedrockConverseClient(spy, model=GROK))
+    assert reply.usage == TokenUsage(input_tokens=1000, output_tokens=4000)
+
+
+class Inner(BaseModel):
+    n: int
+
+
+class Nested(BaseModel):
+    items: list[Inner]
+    first: Inner
+
+
+def test_refs_are_inlined_for_the_tool_schema(spy: Spy) -> None:
+    from backend.app.adapters.llm.bedrock_converse import inline_refs
+
+    assert "$ref" in json.dumps(Nested.model_json_schema())
+    flat = inline_refs(Nested.model_json_schema())
+    assert "$ref" not in json.dumps(flat) and "$defs" not in flat
+    assert flat["properties"]["first"]["properties"]["n"]["type"] == "integer"
+    assert flat["properties"]["items"]["items"]["properties"]["n"]["type"] == "integer"
+    spy.stub.add_response("converse", _tool_reply({"items": [{"n": 1}], "first": {"n": 2}}))
+    client = BedrockConverseClient(spy, model=GROK)
+    assert client.structured(system="s", content="c", output_type=Nested, max_tokens=50).output is not None
+    assert "$ref" not in json.dumps(spy.requests[0]["toolConfig"])
+
+
+def test_modes_are_recorded_per_call(spy: Spy) -> None:
+    client = BedrockConverseClient(spy, model=DEEPSEEK)
+    spy.stub.add_response("converse", _tool_reply({"value": "1"}))
+    _ask(client)
+    _no_tools(spy)
+    spy.stub.add_response("converse", _text_reply("bad"))
+    spy.stub.add_response("converse", _text_reply('{"value": "2"}'))
+    _ask(client)
+    assert dict(client.modes) == {"tool": 1, "json_text": 1, "json_text_repair": 1}
+
+
+def test_credential_errors_map_to_the_stop_path_and_param_errors_to_a_400() -> None:
+    from botocore.exceptions import NoCredentialsError, ParamValidationError
+
+    for exc in (NoCredentialsError(), ParamValidationError(report="bad")):
+        mapped = translate(exc)
+        assert isinstance(mapped, LlmRequestRejected)
+    assert translate(NoCredentialsError()).status_code == 401 and translate(ParamValidationError(report="x")).status_code == 400
+    from botocore.exceptions import ClientError
+
+    expired = ClientError({"Error": {"Code": "ExpiredTokenException", "Message": "x"},
+                           "ResponseMetadata": {"HTTPStatusCode": 403}}, "Converse")
+    assert translate(expired).status_code == 401
+    guard = t1.BudgetGuard(_Raising(translate(NoCredentialsError())), 5.0, 1.0)  # type: ignore[arg-type]
+    with pytest.raises(t1.KeyRejected):
+        _ask(guard)  # type: ignore[arg-type]
+
+
+class _Raising:
+    provider = "bedrock_converse"
+    model = GROK
+
+    def __init__(self, exc: Exception) -> None:
+        self.exc = exc
+
+    def structured(self, **_k: Any) -> Any:
+        raise self.exc
+
+
+def test_a_replay_needs_no_region_and_no_price(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    settings, worst = t1.ai_settings(5.0, provider="bedrock", model="xai.unlisted", replay=True)
+    assert settings.ai_bedrock_region is None and worst == 0.0
+    with pytest.raises(ValueError, match="region"):
+        t1.ai_settings(5.0, provider="bedrock", model=GROK)
+
+
+def test_converse_summaries_show_no_effort() -> None:
+    import re as _re
+
+    src = open(t1.__file__, encoding="utf-8").read()
+    assert _re.search(r'if settings.ai_provider != "bedrock_converse":.*meta\["effort"\]', src, _re.S)

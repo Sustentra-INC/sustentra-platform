@@ -182,6 +182,14 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
+    def _converse_is_for_the_test_tool_only(self) -> Settings:
+        # AI_PROVIDER=bedrock_converse sends documents to non-Anthropic models: for the AI accuracy test on fictional
+        # sets only. A customer-facing environment never runs it, whatever its parameters say.
+        if self.ai_provider == "bedrock_converse" and self.environment in ("staging", "prod"):
+            raise ValueError("AI_PROVIDER=bedrock_converse is for the AI accuracy test only: not allowed in staging or prod.")
+        return self
+
+    @model_validator(mode="after")
     def _queued_reads_need_postgres_stores(self) -> Settings:
         # With jsonl the files on one server's disk are the only copy of the S1 records, and a
         # second process (the reader) would append to them as well.

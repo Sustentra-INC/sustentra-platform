@@ -214,7 +214,8 @@ def worst_case_call_usd(settings: Settings, out_tokens: int | None = None) -> fl
     """The most one call can cost, retries included. The refusal fallback can bill a declined attempt on the model and
     a reply from a fallback model, so a call is priced as a full part in and the largest reply out at the model's
     rate (the declined attempt) plus the same at the dearest rate among the model and every priced fallback target
-    (the reply), times one attempt plus the client's retries, times a safety factor."""
+    (the reply), times one attempt plus the client's retries, times a safety factor. For Bedrock Converse the second
+    term also covers the JSON-in-text repair's second call: keep it."""
 
     from backend.app.adapters.llm.base import MAX_RETRIES
     from backend.app.adapters.llm.pricing import price_for, prices_for_provider
@@ -478,7 +479,7 @@ def ai_reader(client: LlmClient, settings: Settings) -> Callable[[Path], dict[st
 
 def ai_settings(max_usd: float, key: str = "", *, provider: str = "anthropic", model: str | None = None,
                 region: str | None = None, price_input: str | None = None,
-                price_output: str | None = None) -> tuple[Settings, float]:
+                price_output: str | None = None, replay: bool = False) -> tuple[Settings, float]:
     """The run's settings: the chosen provider (Anthropic by default), AI on, whole documents (no short inline
     deadline), and the spend guard at the budget less one worst-case call. Returns (settings, worst case of one call in
     USD). ``provider="bedrock"`` is the Converse API (``ai_provider="bedrock_converse"``): it needs ``model`` and a
@@ -497,13 +498,14 @@ def ai_settings(max_usd: float, key: str = "", *, provider: str = "anthropic", m
             raise ValueError("--provider bedrock needs --model (for example us.xai.grok-4.6 or deepseek.v3.2)")
         chosen_region = (region or base.ai_bedrock_region or os.environ.get("AWS_REGION")
                          or os.environ.get("AWS_DEFAULT_REGION") or "").strip()
-        if not chosen_region:
+        if not chosen_region and not replay:  # a replay makes no call, so it needs no region
             raise ValueError("--provider bedrock needs a region: give --region or set AWS_REGION")
         if (price_input is None) != (price_output is None):
             raise ValueError("give both --price-input and --price-output, or neither")
         if price_input is not None and price_output is not None:
             set_explicit_price("bedrock_converse", model, input_per_m=price_input, output_per_m=price_output)
-        updates.update({"ai_provider": "bedrock_converse", "ai_model": model.strip(), "ai_bedrock_region": chosen_region})
+        updates.update({"ai_provider": "bedrock_converse", "ai_model": model.strip(),
+                        "ai_bedrock_region": chosen_region or None})
     else:
         if region is not None or price_input is not None or price_output is not None:
             raise ValueError("--region, --price-input and --price-output apply to --provider bedrock only")
@@ -514,7 +516,12 @@ def ai_settings(max_usd: float, key: str = "", *, provider: str = "anthropic", m
         if model:
             updates["ai_model"] = model.strip()
     settings = base.model_copy(update=updates)
-    worst = worst_case_call_usd(settings)
+    try:
+        worst = worst_case_call_usd(settings)
+    except Exception:
+        if not replay:
+            raise
+        worst = 0.0  # a replay makes no call: an unpriced model is not a problem
     return settings.model_copy(update={"ai_monthly_cap_usd": max(0.0, max_usd - worst)}), worst
 
 
@@ -534,7 +541,7 @@ def plan_text(settings: Settings, worst_call_usd: float, max_usd: float, documen
     basis = f"{settings.ai_model} on Amazon Bedrock" if settings.ai_provider == "bedrock_converse" else "the configured model"
     return (f"{first}\n"
             f"  Price basis: ${price.input}/M input, ${price.output}/M output tokens ({basis}); a worst-case "
-            f"call is priced as a declined attempt plus a full reply at the dearest fallback rate (${top_in}/M in, "
+            f"call is priced as {'a first attempt plus a JSON repair call' if settings.ai_provider == 'bedrock_converse' else 'a declined attempt plus a full reply at the dearest fallback rate'} (${top_in}/M in, "
             f"${top_out}/M out), retries included.\n"
             f"  Hard cap: ${max_usd:.2f}. One call can cost at most ${worst_call_usd:.4f}, so a call that could pass the "
             f"cap is refused before it is made (at least {int(max_usd / worst_call_usd) if worst_call_usd else 0} calls fit).\n"
@@ -726,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
         refuse_inside_repo(docs, f"the {name} documents folder")
         refuse_inside_repo(key, f"the {name} answer key")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    slug = re.sub(r"[^A-Za-z0-9.\-]+", "-", f"{args.provider}-{args.model}") if args.provider != "anthropic" else ""
+    slug = re.sub(r"[^A-Za-z0-9.\-]+", "-", f"{args.provider}-{args.model or ''}").strip("-") if args.provider != "anthropic" else ""
     out: Path = (args.out or Path.home() / ".cache" / "sustentra-ai-t1" / (f"{stamp}-{slug}" if slug else stamp)).expanduser()
     refuse_inside_repo(out, "the output folder")
     for directory in (args.save_replies, args.replay):
@@ -742,13 +749,15 @@ def main(argv: list[str] | None = None) -> int:
     meta: dict[str, str] = {"run": stamp}
     guard: BudgetGuard | None = None
     replay: ReplayClaude | None = None
+    real_client: LlmClient | None = None
     if args.dry_run:
         mode = "dry-run"
         read = rules_reader()
     else:
         try:
             ai_args: dict[str, Any] = {"provider": args.provider, "model": args.model, "region": args.region,
-                                       "price_input": args.price_input, "price_output": args.price_output}
+                                       "price_input": args.price_input, "price_output": args.price_output,
+                                       "replay": args.replay is not None}
             settings, worst = ai_settings(args.max_usd, **ai_args)
         except Exception as exc:  # e.g. UnknownModelError: a model with no price is refused
             print(user_wording(str(exc)), file=sys.stderr)
@@ -781,14 +790,16 @@ def main(argv: list[str] | None = None) -> int:
             if real is None:
                 print("no client for Sustentra's AI could be built (no key in this process)", file=sys.stderr)
                 return 2
+            real_client = real
             guard = BudgetGuard(real, args.max_usd, worst)
             client = RecordingClaude(guard, args.save_replies) if args.save_replies is not None else guard
             mode = "ai"
         meta.update({"provider": PROVIDER_LABELS[settings.ai_provider], "model": settings.ai_model})
         if settings.ai_provider == "bedrock_converse":
             meta["region"] = str(settings.ai_bedrock_region)
-        meta.update({"effort": settings.ai_effort,
-                     "part tokens": str(settings.ai_part_tokens), "budget": f"${args.max_usd:.2f}",
+        if settings.ai_provider != "bedrock_converse":  # Converse ignores the effort setting
+            meta["effort"] = settings.ai_effort
+        meta.update({"part tokens": str(settings.ai_part_tokens), "budget": f"${args.max_usd:.2f}",
                      "worst case per call": f"${worst:.4f}"})
         read = ai_reader(client, settings)
 
@@ -810,6 +821,9 @@ def main(argv: list[str] | None = None) -> int:
     if rejected:
         not_read = sum(1 for r in runs for d in r.docs if d.get("not_read") == NOT_READ_REJECTED)
         meta["stopped"] = f"the key was rejected (401); {not_read} documents were not read"
+    modes = getattr(real_client, "modes", None) if real_client is not None else None
+    if modes:
+        meta["structured output mode (calls)"] = ", ".join(f"{k} {v}" for k, v in sorted(modes.items()))
     if guard is not None:
         meta["counted against the cap"] = f"${guard.spent_micro / MICRO:.4f}"
         meta["priced cost of replies received"] = f"${guard.priced_micro / MICRO:.4f}"
@@ -838,6 +852,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  counted against the cap: ${guard.spent_micro / MICRO:.4f} of ${args.max_usd:.2f}")
         print(f"  priced cost of replies received: ${guard.priced_micro / MICRO:.4f}")
         print(f"  calls refused by the budget {guard.refused}, calls failed {guard.failed}")
+    if modes:
+        print(f"  structured output mode (calls): {meta['structured output mode (calls)']}")
     print(f"Results: {out}")
     if rejected:
         print(f"\n{KEY_REJECTED}", file=sys.stderr)

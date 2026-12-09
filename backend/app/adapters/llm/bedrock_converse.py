@@ -23,7 +23,17 @@ from typing import Any, Protocol
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    CredentialRetrievalError,
+    NoCredentialsError,
+    ParamValidationError,
+    PartialCredentialsError,
+    TokenRetrievalError,
+)
+from collections import Counter
+
 from pydantic import ValidationError
 
 from backend.app.adapters.llm.base import (
@@ -31,6 +41,7 @@ from backend.app.adapters.llm.base import (
     REQUEST_TIMEOUT_S,
     LlmClient,
     LlmNotConfigured,
+    LlmProviderError,
     LlmRequestRejected,
     LlmUnavailable,
     LlmUnsupportedContent,
@@ -58,6 +69,10 @@ _NOT_ENABLED = re.compile(r"not enabled|model access|access to (this|the) model|
                           r"|agreement|could not resolve the foundation model|not (found|available)", re.I)
 
 
+TOOLS_REFUSED = "validation_tool_use"  # error_type of a ValidationException that says the model takes no (forced) tool use
+_TOOLS_REFUSED = re.compile(r"tool[\s_-]?(use|choice|config)|does(n't| not) support (the )?tools?", re.I)
+
+
 class ConverseRuntime(Protocol):
     """The slice of the boto3 ``bedrock-runtime`` client used here (a fake in the tests)."""
 
@@ -72,6 +87,13 @@ def translate(exc: BaseException) -> LlmRequestRejected | LlmUnavailable:
     """A botocore error as the neutral one. Code, status and request id are kept; the message never holds the prompt."""
 
     cause = type(exc).__name__
+    if isinstance(exc, (NoCredentialsError, PartialCredentialsError, CredentialRetrievalError, TokenRetrievalError)):
+        # The AWS session is gone (expired SSO login...): every later call would fail too, so the run stops (as for a 401).
+        return LlmRequestRejected(f"{cause}: no usable AWS credentials", cause_name=cause, status_code=401,
+                                  error_type="credentials")
+    if isinstance(exc, ParamValidationError):
+        return LlmRequestRejected(f"{cause}: the request was malformed", cause_name=cause, status_code=400,
+                                  error_type="validation")
     if not isinstance(exc, ClientError):
         return LlmUnavailable(cause, cause_name=cause)  # no connection, timeout, endpoint
     code = str(exc.response.get("Error", {}).get("Code", ""))
@@ -88,9 +110,16 @@ def translate(exc: BaseException) -> LlmRequestRejected | LlmUnavailable:
     if code == "ResourceNotFoundException" or (code == "AccessDeniedException" and _NOT_ENABLED.search(text)):
         return LlmRequestRejected(f"{code}: the model is not enabled for this account and region (or the id is wrong)",
                                   error_type="model_not_enabled", **{**fields, "status_code": status or 403})
-    if code in ("AccessDeniedException", "UnrecognizedClientException", "ExpiredTokenException"):
+    if code in ("UnrecognizedClientException", "ExpiredTokenException", "ExpiredToken", "InvalidSignatureException",
+                "InvalidClientTokenId"):
+        return LlmRequestRejected(f"{code}: the AWS credentials were rejected", error_type="credentials",
+                                  **{**fields, "status_code": 401})
+    if code == "AccessDeniedException":
         return LlmRequestRejected(f"{code}: access denied", error_type="access_denied",
                                   **{**fields, "status_code": status or 403})
+    if code == "ValidationException" and _TOOLS_REFUSED.search(text):
+        return LlmRequestRejected("ValidationException: the model does not take forced tool use", error_type=TOOLS_REFUSED,
+                                  **{**fields, "status_code": 400})
     if code == "ValidationException":
         return LlmRequestRejected("ValidationException: Bedrock refused the request shape", error_type="validation",
                                   **{**fields, "status_code": 400})
@@ -127,12 +156,14 @@ def _unsupported(what: str, model: str) -> LlmUnsupportedContent:
 
 
 def _usage(raw: dict[str, Any]) -> TokenUsage:
-    return TokenUsage(
-        input_tokens=int(raw.get("inputTokens") or 0),
-        output_tokens=int(raw.get("outputTokens") or 0),
-        cache_read_tokens=int(raw.get("cacheReadInputTokens") or 0),
-        cache_write_5m_tokens=int(raw.get("cacheWriteInputTokens") or 0),
-    )
+    """Converse's usage. Tokens the total counts beyond the parts (reasoning, if reported separately) are priced as
+    output, so the cost is never under-counted."""
+
+    given, out = int(raw.get("inputTokens") or 0), int(raw.get("outputTokens") or 0)
+    read, write = int(raw.get("cacheReadInputTokens") or 0), int(raw.get("cacheWriteInputTokens") or 0)
+    extra = int(raw.get("totalTokens") or 0) - (given + out + read + write)
+    return TokenUsage(input_tokens=given, output_tokens=out + max(extra, 0), cache_read_tokens=read,
+                      cache_write_5m_tokens=write)
 
 
 def _text(response: dict[str, Any]) -> str:
@@ -145,6 +176,35 @@ def _tool_input(response: dict[str, Any]) -> Any:
         if isinstance(block, dict) and "toolUse" in block:
             return block["toolUse"].get("input")
     return None
+
+
+def inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
+    """The schema with every ``$ref`` replaced by its ``$defs`` entry and ``$defs`` removed, so a model that ignores
+    references still sees the whole shape. A recursive schema is returned unchanged (nothing here recurses)."""
+
+    defs = schema.get("$defs")
+    if not isinstance(defs, dict):
+        return schema
+
+    def walk(node: Any, seen: tuple[str, ...]) -> Any:
+        if isinstance(node, list):
+            return [walk(item, seen) for item in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            name = ref[len("#/$defs/"):]
+            if name in seen or name not in defs:
+                raise ValueError("recursive or missing $ref")
+            rest = {k: v for k, v in node.items() if k != "$ref"}
+            return {**walk(defs[name], (*seen, name)), **walk(rest, seen)}
+        return {k: walk(v, seen) for k, v in node.items() if k != "$defs"}
+
+    try:
+        out: dict[str, Any] = walk(schema, ())
+    except ValueError:
+        return schema
+    return out
 
 
 def _json_from_text(text: str) -> str:
@@ -168,6 +228,8 @@ class BedrockConverseClient(LlmClient):
         price_for("bedrock_converse", self._model)  # refuse a model we cannot price
         self._runtime = runtime
         self._json_mode = False  # set when the model refused forced tool use
+        # How each call got its structured reply: "tool" (forced tool use) or "json_text"; and how many repairs ran.
+        self.modes: Counter[str] = Counter()
 
     @property
     def provider(self) -> AiProvider:
@@ -185,14 +247,14 @@ class BedrockConverseClient(LlmClient):
 
     def structured(self, *, system: str, content: Any, output_type: type[ModelT], max_tokens: int) -> StructuredReply[ModelT]:
         user = _blocks(content, model=self._model)
-        schema = output_type.model_json_schema()
+        schema = inline_refs(output_type.model_json_schema())
         if not self._json_mode:
             try:
                 return self._tool_call(system, user, output_type, schema, max_tokens)
             except LlmRequestRejected as exc:
-                if exc.error_type != "validation" or "tool" not in exc.message.lower():
+                if exc.error_type != TOOLS_REFUSED:
                     raise
-                logger.info("ai converse: %s does not take forced tool use; using JSON in text", self._model)
+                logger.warning("ai converse: %s does not take forced tool use; using JSON in text from here", self._model)
                 self._json_mode = True
         return self._json_call(system, user, output_type, schema, max_tokens)
 
@@ -218,6 +280,7 @@ class BedrockConverseClient(LlmClient):
                 output, outcome = _validate(output_type, payload_text)
             else:
                 output, outcome = _validate(output_type, json.dumps(payload))
+        self.modes["tool"] += 1
         return self._reply(outcome, output, response, extra=None)
 
     # --- JSON in text, one repair retry ------------------------------------------------------------------------
@@ -228,6 +291,7 @@ class BedrockConverseClient(LlmClient):
                        f"{json.dumps(schema, separators=(',', ':'))}")
         messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
         first = self._call(system=[{"text": instruction}], messages=messages, inferenceConfig={"maxTokens": max_tokens})
+        self.modes["json_text"] += 1
         outcome = _stop_outcome(first.get("stopReason"))
         if outcome is not None:
             return self._reply(outcome, None, first, extra=None)
@@ -243,7 +307,14 @@ class BedrockConverseClient(LlmClient):
         repair = [*messages, {"role": "assistant", "content": [{"text": reply_text or "{}"}]},
                   {"role": "user", "content": [{"text": f"That reply did not match the schema ({why}). Reply again with "
                                                         "one valid JSON object only."}]}]
-        second = self._call(system=[{"text": instruction}], messages=repair, inferenceConfig={"maxTokens": max_tokens})
+        self.modes["json_text_repair"] += 1
+        try:
+            second = self._call(system=[{"text": instruction}], messages=repair, inferenceConfig={"maxTokens": max_tokens})
+        except LlmProviderError:
+            # The first call was billed: report it (invalid, with its usage) so the cost is counted. A failure that
+            # persists (expired login...) stops the run on the next call.
+            logger.warning("ai converse: the repair call failed after a billed first call")
+            return self._reply("invalid", None, first, extra=None)
         outcome = _stop_outcome(second.get("stopReason"))
         output = None
         if outcome is None:

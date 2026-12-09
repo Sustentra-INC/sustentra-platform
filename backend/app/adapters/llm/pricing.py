@@ -92,10 +92,17 @@ _EXPLICIT_PRICES: dict[tuple[AiProvider, str], ModelPrice] = {}
 def set_explicit_price(provider: AiProvider, model: str, *, input_per_m: str, output_per_m: str) -> None:
     """Price a model that is not in the table. Cache reads and writes are priced as input (an upper bound)."""
 
-    price = _usd(input_per_m, output_per_m, input_per_m, input_per_m, input_per_m)
-    if price.input <= 0 or price.output <= 0:
-        raise UnknownModelError("An explicit price must be above 0 per million tokens.")
-    _EXPLICIT_PRICES[(provider, model.strip())] = price
+    model = canonical_model(model)
+    if model in PRICES[provider]:
+        raise UnknownModelError(f"{model} already has a price in pricing.py: an explicit price cannot replace it. "
+                                "Edit the table (with its source) if the price changed.")
+    try:
+        price = _usd(input_per_m, output_per_m, input_per_m, input_per_m, input_per_m)
+    except ArithmeticError as exc:
+        raise UnknownModelError("An explicit price must be a number.") from exc
+    if not (price.input.is_finite() and price.output.is_finite()) or price.input <= 0 or price.output <= 0:
+        raise UnknownModelError("An explicit price must be a finite number above 0 per million tokens.")
+    _EXPLICIT_PRICES[(provider, model)] = price
 
 
 def prices_for_provider(provider: AiProvider) -> list[ModelPrice]:
