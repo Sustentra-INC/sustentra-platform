@@ -208,10 +208,11 @@ async function expandZip(
   };
 }
 
-function summaryLine(name: string, found: number, unreadable: number, junk: number): string {
+// System files (.DS_Store, __MACOSX/…) are dropped silently: they are never evidence, and counting them is
+// noise to a reviewer. `junk` stays on the result for diagnostics.
+function summaryLine(name: string, found: number, unreadable: number): string {
   let line = `${plural(found, "file")} found in ${name}`;
   if (unreadable) line += `, ${unreadable.toLocaleString("en-US")} can't be read`;
-  if (junk) line += `, ${plural(junk, "system file")} skipped`;
   return line;
 }
 
@@ -275,7 +276,7 @@ export async function expandUploads(pick: UploadPick, options: ExpandOptions = {
         }
         total += result.refused ? 0 : result.items.length;
         items.push(...result.items);
-        if (!result.refused) summaries.push(summaryLine(path, result.found, result.unreadable, result.junk));
+        if (!result.refused) summaries.push(summaryLine(path, result.found, result.unreadable));
       } else {
         const over = room(1, path, path);
         if (over) items.push(over);
@@ -289,22 +290,17 @@ export async function expandUploads(pick: UploadPick, options: ExpandOptions = {
 
     // A folder.
     options.onProgress?.(`Looking through ${unit.root}…`);
-    let junk = 0;
     const folderItems: UploadItem[] = [];
     let found = 0;
     for (const source of unit.sources) {
       if (options.signal?.aborted) break;
       const safe = safePath(source.path);
       if (safe === null) continue;
-      if (isJunkPath(safe)) {
-        junk += 1;
-        continue;
-      }
+      if (isJunkPath(safe)) continue;
       if (isZip(source.file)) {
         const result = await expandZip(source.file, safe, `${safe}/`, budget, options, limits);
         found += result.items.length;
         folderItems.push(...result.items);
-        junk += result.junk;
       } else {
         found += 1;
         folderItems.push(fileItem(source.file, safe, limits));
@@ -322,7 +318,7 @@ export async function expandUploads(pick: UploadPick, options: ExpandOptions = {
     }
     total += found;
     items.push(...folderItems);
-    summaries.push(summaryLine(cleanText(unit.root), found, folderItems.filter((i) => i.reason).length, junk));
+    summaries.push(summaryLine(cleanText(unit.root), found, folderItems.filter((i) => i.reason).length));
   }
   tellSameNamesApart(items);
   return { items, summaries };
