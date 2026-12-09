@@ -631,6 +631,11 @@ function countedAsZero(items: RollupMissing[]): string[] {
   return [...byReason].map(([reason, sources]) => `Counted as 0 (${reason}): ${listed(sources, 4)}.`);
 }
 
+/** The server sent the counted-as-0 data for this total (flag true or false): its line is the one shown. */
+function serverZero(result: Recalculation, key: CountedAsZeroKey): boolean {
+  return result.totals_counted_as_zero?.[key] !== undefined;
+}
+
 /** R-6: the labels of the categories a total counts as 0, when the server's flag says it does; otherwise none. */
 function zeroLabels(result: Recalculation, key: CountedAsZeroKey): string[] | undefined {
   const total = result.totals_counted_as_zero?.[key];
@@ -640,7 +645,8 @@ function zeroLabels(result: Recalculation, key: CountedAsZeroKey): string[] | un
 function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): ResultBoxTotal {
   const out = outputOf(result, spec.output);
   const node = nodeOf(result, spec.output, spec.categories);
-  const notes = countedAsZero(node.countedAsZero);
+  // The server's line says it once; the browser-built line stays only where the server sends nothing (older backend, demo).
+  const notes = serverZero(result, spec.box as CountedAsZeroKey) ? [] : countedAsZero(node.countedAsZero);
   const reported = out?.reported ?? null;
   const open = node.missing.map((m) => m.source).filter((s): s is RollupSourceKey => s !== "biogenic_combustion");
   const locked = Boolean(out?.locked || node.locked);
