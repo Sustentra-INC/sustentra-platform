@@ -15,8 +15,7 @@ Two worlds are read from the one build:
   (duplicates, periods, units) are then checked on their own, whatever placement does.
 
 Known defects are marked ``xfail(strict=True)``, each with the id of its fix: when the fix lands the test flips to
-XPASS and fails, and whoever lands it removes the mark. ``B6`` (an exact duplicate counted twice, PR #584) is the one fix from the first list still open: when #584 merges, remove
-its marks (search ``B6``). ``B1``, ``B3`` to ``B5``, ``B7`` and ``N1`` landed and their marks are gone. ``N2``, ``N3`` and
+XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``N2``, ``N3`` and
 ``B7b`` are gaps this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
 twice: fleet log and fuel card, refrigerant log and work order) is a gap too: the key counts them once, the product
 flags the pair for a reviewer (Q-003) but does not net it out, so it is strict like the others. A bill crossing the
@@ -76,12 +75,12 @@ MISMATCH = "EDGE_usage_total_mismatch_BoiseDepot_Gas_2025-01.pdf"
 BOISE_CSV = "BoiseDepot_Electricity_kWh_2025.csv"
 
 # --- the known defects, one reason each ------------------------------------------------------------------------
-B6 = "B6 (PR #584, not merged yet; flip when it lands): an exact duplicate of a bill is counted a second time"
 B7 = ("B7b: the e-mail is split and its CSV attachment becomes a document of its own, but the rules do not type it "
       "(it halts unsupported_document, no records), so its 12 propane months are not read")
 N3 = ("N3: no fix in flight: the 3rd bill of the bundled PDF (June) is read with no facility although its page prints the "
       "SERVICE ADDRESS, so its 218 MMBtu are counted on no facility")
 N2 = "N2: no fix in flight: the Boise CSV names no facility in its content (only its file name says Boise), so it is unplaced"
+JULY_PAIR = ("FresnoDC_Gas_2025-07.pdf", "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf")  # byte-identical (B6): the one uploaded second is set aside
 OVERLAP = ("OVERLAP, no fix yet: the same events appear in two documents (fleet log and fuel card, refrigerant log and "
            "work order); the key counts them once, the product flags the pair for a reviewer but does not net it out")
 
@@ -426,6 +425,12 @@ def _placement_marks(name: str) -> list[Any]:
 
 @pytest.mark.parametrize("name", [pytest.param(n, marks=_placement_marks(n)) for n in PLACED])
 def test_document_is_placed_on_its_facility(world: dict[str, Any], name: str) -> None:
+    if name in JULY_PAIR and not _placed_on(world, name):
+        # The second of the two identical July bills is set aside as an exact copy (B6): it is on no line, by design;
+        # the other one must be placed.
+        other = JULY_PAIR[1] if name == JULY_PAIR[0] else JULY_PAIR[0]
+        assert _placed_on(world, other) == PLACED[other]
+        return
     assert _placed_on(world, name) == PLACED[name]
 
 
@@ -500,7 +505,7 @@ def _pipeline_marks(case_id: str) -> list[Any]:
     """Why a line total cannot match in the pipeline as it ships."""
 
     why = {
-        "gas-F-FRESNO": B6, "gas-F-BOISE": N3, "electricity-F-BOISE": N2,
+        "gas-F-BOISE": N3, "electricity-F-BOISE": N2,
     }.get(case_id)
     if why:
         return [xfail(why)]
@@ -510,9 +515,6 @@ def _pipeline_marks(case_id: str) -> list[Any]:
 
 
 def _placed_marks(case_id: str) -> list[Any]:
-    why = {"gas-F-FRESNO": B6}.get(case_id)
-    if why:
-        return [xfail(why)]
     if case_id == "r-404a-F-FRESNO":
         return [xfail(OVERLAP)]
     return []
@@ -535,7 +537,9 @@ def test_total_per_facility_line_once_each_bill_is_placed_by_hand(world: dict[st
                                                                     quantity: float, unit: str) -> None:
     """Placement taken out of the way: the same lines, the same key."""
 
-    assert all(code == 200 for code in world["hand_placed"]["http"].values()), world["hand_placed"]["http"]
+    # The exact copy of the July bill is set aside at upload (B6), so placing it by hand is refused (409): fine.
+    assert all(code == 200 or (code in (404, 409) and name in JULY_PAIR) for name, code in world["hand_placed"]["http"].items()), \
+        world["hand_placed"]["http"]
     found = line_total(world["hand_placed"]["recalculation"], key)
     assert found is not None, f"no calculation line {key}"
     assert found[1] == unit and found[0] == pytest.approx(quantity, rel=1e-9, abs=1e-6)
@@ -547,15 +551,17 @@ def _fresno_gas_rows(world: dict[str, Any]) -> list[dict[str, Any]]:
     return line["step1"]["rows"]
 
 
-@pytest.mark.xfail(strict=True, reason=B6)
 def test_the_duplicate_july_bill_is_counted_once(world: dict[str, Any]) -> None:
     july = [r for r in _fresno_gas_rows(world) if r["period_start"] == "2025-07-01"]
     assert len(july) == 1
 
 
-def test_the_duplicate_is_at_least_reported_as_a_possible_double_count(world: dict[str, Any]) -> None:
-    findings = [n for n in world["hand_placed"]["recalculation"]["needs_input"] if n["kind"] == "possible_double_count"]
-    assert any(DUPLICATE in n["message"] and "FresnoDC_Gas_2025-07.pdf" in n["message"] for n in findings)
+def test_one_of_the_two_identical_july_bills_is_set_aside_as_an_exact_copy(world: dict[str, Any]) -> None:
+    """B6 (#584): byte-identical files in one engagement; the first counts, the other is set aside, nothing deleted."""
+    text = str(world["tree"])
+    assert "Exact copy of" in text
+    refused = [n for n, code in world["hand_placed"]["http"].items() if code != 200]
+    assert len(refused) == 1 and refused[0] in JULY_PAIR, refused
 
 
 def test_the_november_2024_bill_is_left_out_of_the_fy2025_total(world: dict[str, Any]) -> None:
@@ -655,7 +661,9 @@ def test_every_accepted_record_reaches_a_total(world: dict[str, Any]) -> None:
 
 def test_every_accepted_record_reaches_a_total_once_the_bills_are_placed(world: dict[str, Any]) -> None:
     placed = world["hand_placed"]["recalculation"]
-    assert placed["uncounted_values"]["accepted_records"] == 0 and placed["excluded"] == []
+    # Only the July exact copy may be left out (set aside at upload, B6): it is the bill counted once, not lost.
+    others = [e for e in placed["excluded"] if not str(e.get("record", "")).startswith(("FresnoDC_Gas_2025-07", "EDGE_duplicate"))]
+    assert placed["uncounted_values"]["accepted_records"] == 0 and others == [], placed["excluded"]
     assert placed["period_blocked"] is None
 
 

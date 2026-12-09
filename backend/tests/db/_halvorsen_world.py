@@ -120,7 +120,12 @@ async def _accept_all(api: Api, eng: str, document_id: str) -> dict[str, Any]:
     warning on a CCF quantity ("unit_ambiguous") is confirmed. Nothing else flagged is accepted: a bill with no service
     period stays held (``date_missing``), as the button holds it."""
 
-    done = await api.ok("POST", f"{BASE}/{eng}/documents/{document_id}/accept-all", json={})
+    response = await api.call("POST", f"{BASE}/{eng}/documents/{document_id}/accept-all", json={})
+    if response.status_code == 409 and "document_set_aside" in response.text:
+        # An exact copy is set aside at upload (B6, #584): there is nothing to accept, as for a reviewer.
+        return {"accepted": 0, "skipped": [], "set_aside": True}
+    assert response.status_code in (200, 201), ("accept-all", document_id, response.status_code, response.text[:500])
+    done = response.json()
     unit_confirmed = [s["field"] for s in done["skipped"]
                       if s.get("reason") == "flagged" and set(s.get("warning_codes", [])) == {"unit_ambiguous"}]
     if unit_confirmed:
