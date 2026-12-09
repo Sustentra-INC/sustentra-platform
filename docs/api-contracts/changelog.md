@@ -9,6 +9,32 @@ No route is new, no migration, no AI call. **The only change: Accept all (the do
 - **Numbers.** Hand-worked, fictional gas bill, Hub 2025 natural gas 53.06 kg CO2/MMBtu, 1.026 MMBtu/Mscf: the rules read 6,692 ccf, Sustentra's AI read 6,939.6 therm. Before, Accept all with `include_flagged` counted 6,692 ccf = 669,200 scf x 0.001026 = 686.5992 MMBtu x 53.06 = 36,430.95 kg CO2. After, it counts 0 until a person accepts 6,692 ccf (the same 36,430.95 kg) or edits to 6,939.6 therm (693.96 MMBtu x 53.06 = 36,821.5 kg). No stored number changes; only future bulk accepts count fewer values.
 - Debo: no new route. Show the skip reason `ai_disagrees` ("Sustentra's AI read a different value") for the held value and, from `skipped[].ai_alternative`, the AI's value and unit next to the rules' value; add `ai_disagrees` to the reasons in `frontend/features/s1/api/acceptAll.ts` and the "N held back" line. The value keeps its own Accept and Edit buttons.
 
+## E8 (R34): a correction that replaces a value needs a reason (7 Dec 2026, rule narrowed 9 Dec)
+
+`PUT /evidence/{evidence_id}/fields/{field_name}/review` with `decision: "edited"` and no reason (`reviewer_note` missing, empty, blank or with no visible character: spaces, U+200B, U+FEFF, U+2060, U+200E, U+180E and the like) answers `422 {"detail": "reason_required"}` and stores nothing, **when the edit replaces a value the field already has**: the reading has a non-blank value for it, or an accepted or edited decision stands on it. This is the same rule as `POST /documents/{id}/added-values` (one shared check, judged on the server's own reading and decisions, never the client's candidate). When the reading has no value and no decision stands, the note stays optional (a fill, not a correction). The extracted value stays on record in `candidate_snapshot`. `reviewer_note` max is 1000 (was 500). A control character other than newline and tab in any note (NUL would be a 500 in Postgres JSONB) answers `422 {"detail": "note_invalid"}`. Accept, reject (still `400`, a reason required), and needs_more_evidence are otherwise unchanged. No numbers move. Debo: the Correct form needs a reason field (1-1000 characters), required when the field already shows a value (send `reviewer_note`); show the 422 as "Say why the value is corrected".
+
+## Sustentra's AI fills a log's header fields only (9 Dec 2026)
+
+No route is new, no migration, no field changes. **Behaviour only: where Sustentra's AI may suggest a value the rules left empty.** A per-type table (`reference-data/extraction-config/ai_fill_policy.json`, source "AI-T1 run 8 Dec 2026, 72 fictional documents") now decides it. **No calculated number moves**: a suggestion is pending until a person accepts it and counts in no total, so a suggestion that is no longer offered never changed one. Hand-worked (fictional, natural gas, 53.06 kg CO2 per MMBtu): a two-record log with record 1 reviewed at 1,000 MMBtu and a pending AI suggestion of 2,000 MMBtu on record 2 is 1,000 x 53.06 / 1000 = 53.06 t CO2 today; with the suggestion no longer offered it is 53.06 t. A test recalculates fixtures both ways and the results are identical.
+
+- Single bills (`CT-S2-ELEC`, `CT-S2-THERMAL`, one-record `CT-S1-FUELQTY`) and utility bundles (several records of `CT-S2-ELEC` or `CT-S2-THERMAL`): any targeted field may be suggested, as before.
+- Logs (several records of `CT-S1-FUELQTY`, and `CT-S1-MOBFUEL` and `CT-S1-REFRSVC` at any size): only the header fields (supplier, account number, facility, service address, statement date). Row values (quantity, unit, fuel, vehicle, refrigerant amounts) are no longer suggested.
+- A document type that is not in the table is suggested as today, and logged once per run so it can be added.
+- A re-read still offers a suggestion a person already accepted, so an accepted value is never voided by the new rule.
+- Debo: probably nothing to wire. On a log, an empty row value now stays empty (`field_not_found`) instead of showing a suggestion; the Review page already handles both.
+
+## AI-T1: optional OCR (`--ocr`) (9 Dec 2026)
+
+**No number changes; internal test tool; production unchanged.** `backend/scripts/ai_t1_run.py` gains `--ocr`, `--max-ocr-usd` (default 2) and `--ocr-cache`. Default off: a run without `--ocr` behaves as before. With it, scans and photos go through the app's own Textract path, the output is cached per file hash, a page that could pass the cap is not read (Read in part), and the summary reports Textract pages and cost apart from the AI cost. No route, migration or app setting changes. Debo: nothing to do.
+
+## AI-T1: Bedrock Converse provider for comparing models (8 Dec 2026)
+
+**No number changes; internal test tool and an opt-in provider; production unchanged.** No route is new, no migration, no change to staging or production config. `AI_PROVIDER` stays `anthropic` by default and the deploy files are untouched.
+
+- New provider `bedrock_converse` (Amazon Bedrock Converse API, non-Anthropic models), reachable only by setting it explicitly. `backend/scripts/ai_t1_run.py` gains `--provider {anthropic,bedrock}`, `--model`, `--region`, `--price-input` and `--price-output`; the default (`anthropic`, the app's configured model) behaves as before. The summary now names the provider and model of the run (internal tool output only).
+- Prices for the compared models live in `adapters/llm/pricing.py` with their source and date; a model with no price refuses to start unless a price is given. The `--max-usd` cap works the same way as for Anthropic. See docs/ai_t1.md, "Comparing Bedrock models".
+- Debo: nothing to do.
+
 ## Methodology review: PR 2 of 4, actions on a whole Methodology box (8 Dec 2026)
 
 PR 2 of 4: actions on a whole Methodology box. Two routes are new, no migration, no AI call. **No number changes except exactly as accepting each field one by one would**: a whole-box Accept runs the same accept on each field, so the stored decisions and the calculation are identical to accepting them one at a time. Hand-worked (Kansas City Plant natural gas, 65,000 MMBtu; CO2 3,448.9 t, CH4 0.065 t, N2O 0.0065 t): a pending GWP suggestion of AR4 calculates on the default AR5, 3,448.9 + 0.065 x 28 + 0.0065 x 265 = 3,452.4425 t CO2e; after Accept on the GWP box (or the GWP field) it calculates on AR4, 3,448.9 + 0.065 x 25 + 0.0065 x 298 = 3,452.462 t CO2e. Nothing moves until a person accepts.

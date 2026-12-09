@@ -25,6 +25,7 @@ from backend.app.services.ai_routing import AiRouting
 from backend.app.services.parser_service import ParserService
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
 from backend.tools.accuracy.ai_replay import HARNESS_ORG_ID, NullLedger
+from backend.tools.accuracy.ocr import ocr_gap
 from backend.tools.accuracy.model import ExtractedDoc, Item
 
 
@@ -42,7 +43,8 @@ def _env(**values: str) -> Iterator[None]:
                 os.environ[key] = old
 
 
-def build_service(ai_client: LlmClient | None = None) -> tuple[PipelineOrchestrationService, str | None]:
+def build_service(ai_client: LlmClient | None = None,
+                  parser_service: ParserService | None = None) -> tuple[PipelineOrchestrationService, str | None]:
     """The pipeline, with AI off (``ai_client`` None) or answering from ``ai_client``. Returns (service, org_id)."""
 
     base = get_settings()
@@ -58,7 +60,7 @@ def build_service(ai_client: LlmClient | None = None) -> tuple[PipelineOrchestra
         extraction = AiExtraction(settings=on, client_factory=factory, ledger=NullLedger())
         org_id = HARNESS_ORG_ID
     service = PipelineOrchestrationService(
-        parser_service=ParserService(),
+        parser_service=parser_service or ParserService(),
         pipeline_repository=InMemoryPipelineRunRepository(),
         extraction_result_repository=InMemoryExtractionResultRepository(),
         ai_routing=routing,
@@ -85,7 +87,8 @@ def _items(result: dict[str, Any]) -> list[Item]:
     return items
 
 
-def extract_document(service: PipelineOrchestrationService, org_id: str | None, path: Path) -> ExtractedDoc:
+def extract_document(service: PipelineOrchestrationService, org_id: str | None, path: Path,
+                     ocr: bool = False) -> ExtractedDoc:
     """One document through the pipeline. A crash is a result (``error``), not an abort."""
 
     try:
@@ -107,6 +110,7 @@ def extract_document(service: PipelineOrchestrationService, org_id: str | None, 
         items=_items(out),
         line_texts=line_texts,
         record_texts=record_texts,
+        ocr_gap=ocr_gap(out.get("parser_output")) if ocr else None,
     )
 
 
