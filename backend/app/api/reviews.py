@@ -287,16 +287,10 @@ def list_evidence_reviews(evidence_id: str, user: CurrentUser = Depends(s1_reade
     return with_location_keys(visible(_service.list_by_evidence(evidence_id), user))
 
 
-@router.get("/documents/{document_id}/reviews")
-def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reader)) -> list[dict]:
-    """Every decision on the document, none removed. After a re-read, a decision that applies to a value
-    under another candidate id says which (``applies_to_candidate_id``), and one that no longer applies to
-    any value says None: the review screen leaves those values unreviewed."""
+def document_reviews_view(results: list[dict], reviews: list[dict]) -> list[dict]:
+    """The body of ``GET /documents/{id}/reviews`` from the document's visible extraction results (oldest first) and
+    visible decisions. Shared with the engagement's review-state batch, so the two never differ."""
 
-    reviews = visible(_service.list_by_document(document_id), user)
-    from backend.app.api.documents import current_pipeline_service as pipeline_service
-
-    results = visible(pipeline_service().list_extraction_results_by_document(document_id), user)
     if not results:
         return with_location_keys(reviews, set())  # nothing was read: no decision applies to anything
     # A decision made before a read as another document type was stored applies to none of its values: still listed.
@@ -314,6 +308,19 @@ def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reade
         if d.get("added_record") and str(d["added_record"]) in numbers:
             d["record_index_now"] = numbers[str(d["added_record"])]
     return shown
+
+
+@router.get("/documents/{document_id}/reviews")
+def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reader)) -> list[dict]:
+    """Every decision on the document, none removed. After a re-read, a decision that applies to a value
+    under another candidate id says which (``applies_to_candidate_id``), and one that no longer applies to
+    any value says None: the review screen leaves those values unreviewed."""
+
+    reviews = visible(_service.list_by_document(document_id), user)
+    from backend.app.api.documents import current_pipeline_service as pipeline_service
+
+    return document_reviews_view(visible(pipeline_service().list_extraction_results_by_document(document_id), user),
+                                 reviews)
 
 
 @router.get("/candidates/{candidate_id}/reviews/latest")

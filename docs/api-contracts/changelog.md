@@ -1,5 +1,9 @@
 # Changelog
 
+## New: `GET /engagements/{engagement_id}/documents/review-state` (9 Dec 2026)
+
+One read for what Supporting documents needs for every document, in place of three reads per document. No migration, no AI call, no change to any existing route's answer. Debo: use it in place of `GET /pipeline/evidence/{id}/latest-run`, `GET /documents/{id}/extraction-result/latest` and `GET /documents/{id}/reviews` when you load the list (keep those for one opened document). Details in [supporting-documents.md](supporting-documents.md#get-apiv1engagementsengagement_iddocumentsreview-state).
+
 ## Fix B2: `ai_disagrees` no longer fires on values that are equal once units and format are normalised (9 Dec 2026)
 
 No route is new, no migration, no AI call, no field change. **Behaviour only: which values get the `ai_disagrees` flag.** Sustentra's AI and the rules count as agreeing when they differ only by unit or printed form. A false agreement is worse than a false flag (Accept all would take a wrong value), so every rule fails toward "disagree":

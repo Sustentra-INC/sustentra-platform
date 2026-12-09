@@ -434,7 +434,7 @@ export const isGeneralKey = (key: string) => key.startsWith("general:") || key.e
 /** The tree; with a facility, only what belongs to it, recounted by the server. */
 export function getEvidenceTree(engagementId: string, facilityId?: string | null): Promise<EvidenceTree> {
   const query = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : "";
-  return api<EvidenceTree>(`/engagements/${encodeURIComponent(engagementId)}/evidence-tree${query}`);
+  return api<EvidenceTree>(`/engagements/${encodeURIComponent(engagementId)}/evidence-tree${query}`, { share: true });
 }
 
 export function getLineSchedule(engagementId: string, lineKey: string): Promise<LineSchedule> {
