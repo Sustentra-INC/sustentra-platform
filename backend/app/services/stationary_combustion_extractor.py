@@ -3669,9 +3669,7 @@ class StationaryCombustionExtractor:
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
         laid_out = self._layout_records(rows)
-        if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
-                         or (len(laid_out) == len(records) and any(r.extra["layout_site"].confidence >= 0.5 for r in laid_out if "layout_site" in r.extra)
-                             and not any("site" in r.extra for r in records))):
+        if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))):
             return laid_out
         return records
 

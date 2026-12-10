@@ -54,7 +54,7 @@ _ENERGY_WORD = re.compile(
 _NOT_USAGE = re.compile(
     r"\b(?:demand|kva|kvar|power factor|load factor|degree|hdd|cdd|temperature|temp|cost|costs|price|rate|rates|charge|charges|"
     r"bill|billed amount|amount due|dollars|usd|eur|sq\.? ?ft|square|floor|area|employees|headcount|hours|odometer|miles|"
-    r"mileage|ticket|invoice|account|meter|supplier|vendor|notes?|comments?|remarks?|id|number|no\.?|pct|percent|share|%)\b|[$€£%]",
+    r"mileage|per|ticket|invoice|account|meter|supplier|vendor|notes?|comments?|remarks?|id|number|no\.?|pct|percent|share|%)\b|[$€£%/]",
     re.I)
 _TOTAL_LABEL = re.compile(
     r"^\W*(?:(?:grand|sub|sheet|column|row|report|overall|annual|year|ytd)[- ]*)?totals?\b|^\W*all\s+(?:sites|facilities|locations|"
@@ -272,8 +272,16 @@ class _Table:
     kind: str = ""
 
 
+_GRID_SOURCES = ("csv_parser-", "docx_parser-", "doc_parser-")
+
+
 def _is_gridlike(rows: Sequence[Row]) -> bool:
-    return bool(rows) and not any(cell.box for row in rows for cell in row.cells)
+    """Rows of a spreadsheet, a CSV/TSV file or a Word document, which have columns of their own. A PDF page (boxes) and
+    running text or an email body (lines split on spaces) are read by the page layout engine."""
+
+    return bool(rows) and all(
+        row.sheet is not None or all(str(c.block_id or "").startswith(_GRID_SOURCES) for c in row.cells)
+        for row in rows) and not any(cell.box for row in rows for cell in row.cells)
 
 
 def _is_numeric_cell(cell: Cell, european: bool) -> bool:
@@ -553,6 +561,9 @@ def _read_table(table: _Table) -> None:
     unit_col = next((c for c in columns.values() if c.role == "unit"), None)
     stream_col = next((c for c in columns.values() if c.role == "stream"), None)
     facility_col = next((c for c in columns.values() if c.role == "facility"), None)
+    above = " ".join(c.text for row in table.above[-2:] for c in row.cells).lower()
+    if re.search(r"\b(?:history|historical|prior|previous|last year)\b", above):
+        return  # a usage history on a bill is not the bill's usage
     if not measures or any(_TIME_OF_USE.search(c.header.lower()) or (_BARE_PEAK.search(c.header.lower())
                                                                      and not _not_quantity(c.header))
                            for c in measures):
@@ -596,6 +607,10 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
     several = len(use) >= 2 or table.kind == "pivot" or (
         stream_col is not None and len({_norm(r[stream_col.key].text).lower() for r in table.cells if stream_col.key in r}) >= 2)
     title_place = _title_facility(table, table.sheet) if facility_col is None else None
+    if len(use) == 1 and table.kind == "wide" and facility_col is None and not title_place and not (
+            named_by_header and use[0].label and not _GENERIC_MEASURE.match(_without_unit(use[0].label))
+            and not _ENERGY_WORD.search(use[0].label)):
+        return  # one quantity column naming no place: the label and column reads (and their rules) are the judge
     grain = {c.key: _month_grain(table, c.key) for c in period_cols}
     start_col = next((c for c in period_cols if c.role == "start"), None)
     end_col = next((c for c in period_cols if c.role == "end"), None)
@@ -755,8 +770,7 @@ def rollup_sheets(tables: Sequence[_Table]) -> set[str]:
         by_sheet.setdefault(table.sheet, []).extend(_signature(r) for r in table.records)
         titles = " ".join(c.text for row in table.above + table.header_rows for c in row.cells)
         cue[table.sheet] = cue.get(table.sheet, False) or bool(
-            _ROLLUP_WORD.search(table.sheet) or _ROLLUP_WORD.search(titles)
-            or any(c.total for c in table.columns.values()))
+            _ROLLUP_WORD.search(titles) or any(c.total for c in table.columns.values()))
     skipped: set[str] = set()
     for name, signatures in by_sheet.items():
         if not cue.get(name) or not signatures:

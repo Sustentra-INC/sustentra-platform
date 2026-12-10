@@ -8,7 +8,7 @@ from backend.app.services.stationary_combustion_extractor import Cell, Row
 def _rows(grid: list[list[str | None]], sheet: str | None = None) -> list[Row]:
     rows = []
     for n, values in enumerate(grid, start=1):
-        cells = [Cell(text=str(v), page=None, box=None, block_id=None, source_reference_id=None, confidence=None,
+        cells = [Cell(text=str(v), page=None, box=None, block_id="csv_parser-r1-b1", source_reference_id=None, confidence=None,
                       order=n * 100 + c, column=c) for c, v in enumerate(values, start=1) if v not in (None, "")]
         rows.append(Row(cells=cells, page=None, index=n - 1, sheet=sheet, sheet_row=n))
     return rows
@@ -35,7 +35,7 @@ def test_units_on_their_own_row_and_merged_group_headers():
 
 
 def test_demand_and_degree_days_are_not_usage():
-    rows = _rows([["Month", "Usage (kWh)", "Peak demand (kW)", "Heating degree days"], ["2025-01", "10", "5", "300"],
+    rows = _rows([["North Plant - electricity"], ["Month", "Usage (kWh)", "Peak demand (kW)", "Heating degree days"], ["2025-01", "10", "5", "300"],
                   ["2025-02", "12", "6", "280"]])
     assert [r.quantity.raw for r in tl.layout_records(rows)] == ["10", "12"]
 
@@ -59,8 +59,8 @@ def test_long_format_with_decimal_comma_and_footer():
 
 
 def test_consolidated_sheet_that_repeats_the_others_is_skipped():
-    one = _rows([["Month", "Usage (kWh)"], ["2025-01", "10"], ["2025-02", "20"]], "A")
-    two = _rows([["Month", "Usage (kWh)"], ["2025-01", "5"], ["2025-02", "6"]], "B")
+    one = _rows([["Plant Alpha - electricity"], ["Month", "Usage (kWh)"], ["2025-01", "10"], ["2025-02", "20"]], "A")
+    two = _rows([["Plant Beta - electricity"], ["Month", "Usage (kWh)"], ["2025-01", "5"], ["2025-02", "6"]], "B")
     both = _rows([["Month", "A (kWh)", "B (kWh)", "All sites (kWh)"], ["2025-01", "10", "5", "15"], ["2025-02", "20", "6", "26"]], "Consolidated")
     tables = tl.layout_tables([*one, *two, *both])
     assert tl.rollup_sheets(tables) == {"Consolidated"}
