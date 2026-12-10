@@ -5,7 +5,7 @@ Three sources are loaded (``emission_factor_loader``): ``epa_ghg_hub_2025`` (the
 
 * **Per scope.** Each Scope 1 / Scope 2 factor row of the Methodology review (``factor:scope1:*``, ``factor:scope2:*``)
   holds the company's free text (``database``, ``edition``), kept as it is, and may hold a structured ``source_id``.
-  A confirmed (accepted or edited) row names the scope's source: its ``source_id`` when set, else the id the free text
+  A confirmed (accepted) row names the scope's source: its ``source_id`` when set, else the id the free text
   maps to (``normalise``). With no confirmed row, or text that maps to none of the three, the scope keeps
   ``epa_ghg_hub_2025`` and says why (``flag``), so an engagement with no structured choice calculates exactly as
   before. When a scope's rows name more than one source, the first names the scope and the others are listed
@@ -106,7 +106,7 @@ def _confirmed(record: Mapping[str, Any] | None) -> dict[str, Any] | None:
         return None
     decision = record.get("decision") or {}
     value = decision.get("value")
-    if decision.get("status") in ("accepted", "edited") and isinstance(value, Mapping):
+    if decision.get("status") == "accepted" and isinstance(value, Mapping):
         return dict(value)
     return None
 

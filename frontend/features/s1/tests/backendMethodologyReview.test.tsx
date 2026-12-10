@@ -19,7 +19,9 @@ import type { EngagementConfig } from "../types";
 import type { Ask } from "../types/requests";
 import type { AskDraft } from "../requests/requestsStore";
 import { menuItems, rowAction } from "./methodologyMenu";
-import { BackendMethodologyReview, aiStatusWords, dropReasonWords, spendWords, statusWord } from "../components/BackendMethodologyReview";
+import { BackendMethodologyReview, aiStatusWords, dropReasonWords, followUpTarget, spendWords, statusWord } from "../components/BackendMethodologyReview";
+import { currentValue, waitingForReview } from "../components/MethodologySummary";
+import type { MethodologyRecord, MethodologyReviewData } from "../api/methodologyReview";
 import { choose, optionsOf, shownIn, valueOf } from "./dropdown";
 
 const BASE = "/engagements/e1/methodology-review";
@@ -81,7 +83,7 @@ function fixture(ai: Record<string, unknown> = {}): Record<string, unknown> {
         field_id: "reporting_period",
         user_added: false,
         suggestion: null,
-        decision: { status: "edited", value: { start: "2025-01-01", end: "2025-12-31" }, by, at: "2026-11-02T10:00:00Z" },
+        decision: { status: "edited", edited: true, value: { start: "2025-01-01", end: "2025-12-31" }, by, at: "2026-11-02T10:00:00Z" },
         history: [{ at: "2026-11-02T10:00:00Z", by, action: "edit" }],
       },
       { field_id: "exclusion:boundary", user_added: false, suggestion: null, decision: null, history: [] },
@@ -187,7 +189,7 @@ describe("Methodology review on real data", () => {
     const pending = row("Consolidation approach");
     expect(menuItems(pending, "Consolidation approach")).toEqual(["Accept", "Edit", "Reject"]);
     const period = row("Reporting period");
-    expect(menuItems(period, "Reporting period")).toEqual(["Edit", "Revert"]);
+    expect(menuItems(period, "Reporting period")).toEqual(["Accept", "Edit", "Revert"]); // an edit waits for Accept
     expect(within(period).getByRole("button", { name: "Revert: Reporting period" }).querySelector("svg")).toBeTruthy(); // Revert is an icon
     // A rejected line has no value: it offers Edit, and Revert.
     expect(menuItems(row("GWP"), "GWP")).toEqual(["Edit", "Revert"]);
@@ -1088,9 +1090,10 @@ describe("filter: the lines that need review", () => {
 
   it("filters to the rows that need review", async () => {
     await open(vi.fn(), twoSuggestions());
-    expect(screen.getByText("Reporting period")).toBeTruthy();
+    expect(screen.getByText("Brand new field")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Needs review" }));
-    expect(screen.queryByText("Reporting period")).toBeNull();
+    expect(screen.queryByText("Brand new field")).toBeNull(); // nothing waiting
+    expect(screen.getByText("Reporting period")).toBeTruthy(); // an edit waiting for Accept still needs review
     expect(screen.getByText("Consolidation approach")).toBeTruthy();
     expect(screen.getByText("Excluded from boundary")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "All" }));
@@ -1160,9 +1163,19 @@ describe("the summary of the read and the tables", () => {
     expect(document.body.textContent).not.toMatch(/Claude|claude/);
   });
 
+  it("says Waiting for Accept, as a chip, where an edit is waiting, never \"not found\"", async () => {
+    const data = summaryFixture() as { fields: { field_id: string; decision: unknown }[] };
+    data.fields.find((f) => f.field_id === "reporting_period")!.decision = { status: "edited", edited: true, value: { start: "2025-01-01", end: "2025-12-31" }, by, at: "2026-11-02T10:00:00Z" };
+    await open(vi.fn(), data);
+    const s = screen.getByRole("region", { name: "Summary of the read" });
+    expect(s.textContent).toContain("Reporting period: Waiting for Accept.");
+    expect(s.textContent).not.toContain("Reporting period: not found");
+    expect(within(s).getByText("Waiting for Accept").className).toContain("s1-mr-chip");
+  });
+
   it("shows the waiting count once, in the header, not in the summary", async () => {
     await open(vi.fn(), summaryFixture());
-    expect(screen.getByText("4 suggested, waiting for review")).toBeTruthy();
+    expect(screen.getByText("4 waiting for review")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Summary of the read" }).textContent).not.toContain("waiting for review");
   });
 
@@ -1428,5 +1441,84 @@ describe("inline selects: the answer is chosen in the row, no free text", () => 
   it("shows Review · N of M in the entities header", async () => {
     await open(vi.fn(), data());
     expect(screen.getByRole("columnheader", { name: "Review · 0 of 1" })).toBeTruthy();
+  });
+});
+
+describe("an edit waits for Accept", () => {
+  type Dec = Record<string, unknown> | null;
+  const withDecision = (fieldId: string, decision: Dec) => {
+    const d = fixture() as { fields: { field_id: string; decision: Dec }[] };
+    d.fields.find((f) => f.field_id === fieldId)!.decision = decision;
+    return d;
+  };
+  const edited = { status: "edited", edited: true, value: "Equity Share", by, at: "2026-11-02T10:00:00Z" };
+  const reaccepted = { ...edited, status: "accepted" };
+
+  it("shows an edited value as waiting for Accept, with an Accept button and the edited marker", async () => {
+    await open(vi.fn(), withDecision("consolidation_approach", edited));
+    const r = row("Consolidation approach");
+    expect(within(r).getByText("Waiting for Accept")).toBeInTheDocument();
+    expect(within(r).queryByText("Accepted")).toBeNull();
+    expect(within(r).getByRole("img", { name: "Edited" })).toBeInTheDocument();
+    expect(menuItems(r, "Consolidation approach")).toEqual(["Accept", "Edit", "Revert"]);
+  });
+
+  it("Accept on an edited value calls the accept endpoint, and the reloaded value shows Accepted with the edited marker kept", async () => {
+    await open(vi.fn(), withDecision("consolidation_approach", edited));
+    mock.data = withDecision("consolidation_approach", reaccepted);
+    fireEvent.click(within(row("Consolidation approach")).getByRole("button", { name: "Accept: Consolidation approach" }));
+    await waitFor(() => expect(calls()).toContainEqual([`${BASE}/consolidation_approach/accept`, expect.objectContaining({ method: "POST", body: {} })]));
+    await waitFor(() => expect(within(row("Consolidation approach")).getByText("Accepted")).toBeInTheDocument());
+    const r = row("Consolidation approach");
+    expect(within(r).queryByText("Waiting for Accept")).toBeNull();
+    expect(within(r).queryByRole("button", { name: "Accept: Consolidation approach" })).toBeNull();
+    expect(within(r).getByRole("img", { name: "Edited" })).toBeInTheDocument();
+  });
+
+  it("a waiting edit shows no AI mark next to the value the reviewer typed", async () => {
+    await open(vi.fn(), fixture());
+    expect(within(row("Consolidation approach")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeInTheDocument();
+    cleanup();
+    await open(vi.fn(), withDecision("consolidation_approach", edited));
+    expect(within(row("Consolidation approach")).queryByRole("button", { name: "Suggested by Sustentra's AI" })).toBeNull();
+  });
+
+  it("an accepted value that was never edited has no marker", async () => {
+    await open(vi.fn(), withDecision("consolidation_approach", { status: "accepted", value: "Equity Share", by, at: "2026-11-02T10:00:00Z" }));
+    expect(within(row("Consolidation approach")).queryByRole("img", { name: "Edited" })).toBeNull();
+  });
+
+  it("counts an edited field as waiting in the header, next to the pending suggestions", async () => {
+    await open(vi.fn(), fixture()); // a pending suggestion, and the fixture's edited period
+    expect(screen.getByText("2 waiting for review")).toBeInTheDocument();
+    cleanup();
+    await open(vi.fn(), withDecision("reporting_period", reaccepted));
+    expect(screen.getByText("1 waiting for review")).toBeInTheDocument();
+  });
+
+  it("does not count an edited entity as reviewed until it is accepted", async () => {
+    const entity = { name: "Plant A", facilities: [], equity_share_pct: 100, included: "Yes" };
+    await open(vi.fn(), withDecision("entity:abc123", { status: "edited", edited: true, value: entity, by, at: "2026-11-02T10:00:00Z" }));
+    expect(screen.getByText("Review \u00b7 0 of 1")).toBeInTheDocument();
+    cleanup();
+    await open(vi.fn(), withDecision("entity:abc123", { status: "accepted", edited: true, value: entity, by, at: "2026-11-02T10:00:00Z" }));
+    expect(screen.getByText("Review \u00b7 1 of 1")).toBeInTheDocument();
+  });
+
+  const record = (decision: Dec): MethodologyRecord =>
+    ({ fieldId: "consolidation_approach", userAdded: false, suggestion: { value: "Operational Control", quote: "q", document_id: "d1", file_name: "f.pdf", source_reference: null, origin: "ai" }, decision, history: [] }) as unknown as MethodologyRecord;
+
+  it("the summary and Add to requests hold nothing for an edit that is waiting, not the suggestion", () => {
+    expect(currentValue(record(edited))).toBeUndefined();
+    expect(currentValue(record(reaccepted))).toBe("Equity Share");
+    const def = { fieldId: "consolidation_approach", label: "Consolidation approach" } as Parameters<typeof followUpTarget>[0];
+    const eng = { reportingPeriod: { start: "2025-01-01" } } as unknown as EngagementConfig;
+    expect(followUpTarget(def, record(edited), eng).prefill).toBe("Consolidation approach: please tell us what applies.");
+    expect(followUpTarget(def, record(reaccepted), eng).prefill).toContain('"Equity Share"');
+  });
+
+  it("waitingForReview counts an edit with no suggestion, and not an accepted edit", () => {
+    const data = { fields: [record(null), { ...record(edited), suggestion: null }, record(reaccepted)] } as unknown as MethodologyReviewData;
+    expect(waitingForReview(data)).toBe(2);
   });
 });

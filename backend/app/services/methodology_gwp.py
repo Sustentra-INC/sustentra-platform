@@ -2,7 +2,7 @@
 
 Product rulings (Claire, C-M6 and after): the GWP set chosen on Methodology review drives the calculation.
 
-- A GWP row (the fixed field or a ``gwp:N`` row) counts only once a reviewer accepted or edited it.
+- A GWP row (the fixed field or a ``gwp:N`` row) counts only once a reviewer accepted it (an edited one waits for Accept).
 - The driving set is the confirmed set whose use note (``applies_to``) is empty or general ("default",
   "primary", "unless otherwise stated"). A confirmed set whose note limits it to refrigerants or HFCs drives
   only the refrigerant GWPs. A set whose note says it is embedded in third-party factors drives nothing: it is
@@ -79,13 +79,13 @@ def default_choice() -> GwpChoice:
 
 
 def _confirmed(record: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """The value of a record's decision when the reviewer accepted or edited it, else None."""
+    """The value of a record's decision when the reviewer accepted it, else None. An edited value waits for Accept and counts as nothing."""
 
     if not record or record.get("removed"):
         return None
     decision = record.get("decision") or {}
     value = decision.get("value")
-    if decision.get("status") in ("accepted", "edited") and isinstance(value, Mapping):
+    if decision.get("status") == "accepted" and isinstance(value, Mapping):
         return dict(value)
     return None
 

@@ -56,7 +56,7 @@ describe("Methodology review while Sustentra's AI reads by itself", () => {
     expect(await screen.findByText("Sustentra's AI is reading ghg.pdf…")).toBeInTheDocument();
     const button = screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" });
     expect(button).toBeDisabled(); // the busy lock: a manual read would be refused now
-    expect(screen.queryByText(/0 suggested, waiting for review/)).toBeNull(); // a zero count is hidden (9 Dec clean-up)
+    expect(screen.queryByText(/0 waiting for review/)).toBeNull(); // a zero count is hidden (9 Dec clean-up)
 
     // the page polls the review endpoint (every 3 s) and the finished read's suggestions appear
     await waitFor(() => expect(screen.queryByText("Sustentra's AI is reading ghg.pdf…")).toBeNull(), { timeout: 6000 });

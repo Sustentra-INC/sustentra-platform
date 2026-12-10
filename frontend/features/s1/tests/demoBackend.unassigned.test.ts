@@ -64,6 +64,12 @@ describe("demo backend: values off a calculation line are not counted", () => {
     expect(uncountedHint("not_on_a_line", 2)).toBe("Place them in Supporting documents.");
     expect(uncountedHint("fuel_shared_by_vehicle_groups", 2)).toBe("Choose the vehicle group in Supporting documents.");
     expect(uncountedHint("facility_suggested_not_confirmed", 1)).toBe("Confirm the suggested facility in Supporting documents.");
+    expect(uncountedHint("row_names_other_facility", 1)).toBe(
+      "Remove the document's facility choice, or move it to the facility its row names, in Supporting documents.",
+    );
+    expect(uncountedHint("row_names_other_facility", 3)).toBe(
+      "Remove the document's facility choice, or move them to the facility their rows name, in Supporting documents.",
+    );
     expect(uncountedHint("no_calculation_line", 1)).toBe("Answer the fuel or energy type question in Supporting documents.");
     expect(uncountedHint("identifier_on_several_facilities", 1)).toBe(
       "Choose the facility in Supporting documents (its account or meter number is on more than one facility in Engagement setup).",

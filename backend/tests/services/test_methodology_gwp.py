@@ -52,7 +52,7 @@ def test_ar5_versus_ar6_changes_the_ch4_and_n2o_contribution_on_a_natural_gas_li
 
 
 def test_ar4_is_supported_too() -> None:
-    result = _run(choice_from_record(_record("edited", "AR4")))
+    result = _run(choice_from_record(_record("accepted", "AR4")))
     assert _kc_gas_co2e(result)["CH4"] == pytest.approx(0.065 * 25)  # 1.625
     assert _kc_gas_co2e(result)["N2O"] == pytest.approx(0.0065 * 298)  # 1.937
 
@@ -103,7 +103,7 @@ def test_a_rejected_ar6_and_an_accepted_ar5_row_say_ar5_confirmed_not_default() 
 
 
 def test_two_different_confirmed_sets_block_the_calculation() -> None:
-    choice = choice_from_records({"gwp": _record("accepted", "AR5"), "gwp:ab12cd": _record("edited", "AR6")})
+    choice = choice_from_records({"gwp": _record("accepted", "AR5"), "gwp:ab12cd": _record("accepted", "AR6")})
     assert choice["supported"] is False
     assert choice["message"] == "Two GWP sets confirmed in Methodology review — keep one"
     result = _run(choice)

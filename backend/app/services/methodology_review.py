@@ -291,13 +291,10 @@ def _static_fields() -> list[dict[str, Any]]:
     instruments = _field(INSTRUMENTS_ID, "scope2", "Scope 2 instrument types (market-based)", "text", required=False)
     instruments["shown_with_box"] = "scope2_market"
     fields.append(instruments)
-    # Sheet row 9 is one row, "Only if the company has a value": hidden when the documents are silent. When it is on
-    # the page every gas is a line of it (one line per gas, "Not mentioned" among the statuses; Claire, 20 Nov: never hide
-    # a gas), so a gas row follows the others: it shows once any gas has a value or the reviewer adds one.
+    # Sheet row 9 (column F, "Must appear"; Claire, 9 Dec and 20 Nov): all seven gases always show, one line per gas,
+    # "Not mentioned" among the statuses, whatever the documents say.
     for key, name in GASES:
-        gas = _field(f"gas:{key}", "gases", f"Gas: {name}", "enum", list(GAS_STATUSES), required=False)
-        gas["shown_with_any"] = list(GAS_IDS)
-        fields.append(gas)
+        fields.append(_field(f"gas:{key}", "gases", f"Gas: {name}", "enum", list(GAS_STATUSES)))
     scope1 = {"stationary": "Stationary Combustion", "mobile": "Mobile Combustion",
               "process": "Process Emissions", "fugitive": "Fugitive Emissions"}
     for key, name in scope1.items():
@@ -772,8 +769,9 @@ def _note_trim(before: Mapping[str, Any], after: dict[str, Any]) -> dict[str, An
 
 def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime,
            max_year: int | None = None, box: str | None = None) -> dict[str, Any]:
-    """Take the suggestion's value, or the value already set on the field. ``box``: the whole-box Accept that made it,
-    written on the history event."""
+    """Take the suggestion's value, or the value already set on the field. An ``edited`` field is accepted again here
+    (MVP-436, Claire 9 Dec): its edited value stays and the decision is ``accepted`` with ``edited: true``, the marker.
+    ``box``: the whole-box Accept that made it, written on the history event."""
 
     original = record
     if field["field_id"] == SCOPES_ID and isinstance(record.get("suggestion"), Mapping):
@@ -785,7 +783,7 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
             kept = [e for e in value if not (isinstance(e, dict) and e.get("option") in LEGACY_SCOPE_OPTIONS)]
             record = {**record, "suggestion": {**suggestion, "value": kept} if kept else None}
     accepted = _note_trim(record, review_field.accept(record, field["label"], _validator(field, max_year), actor, now,
-                                                      event_extra={"box": box} if box else None))
+                                                      event_extra={"box": box} if box else None, reaccept_edited=True))
     if record is not original:  # only the decision was trimmed: the suggestion stays as the AI wrote it, with its evidence
         accepted["suggestion"] = copy.deepcopy(original["suggestion"])
     return accepted
@@ -793,7 +791,11 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
 
 def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor: Actor,
          now: datetime, max_year: int | None = None) -> dict[str, Any]:
-    return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now))
+    """Save the reviewer's value. It is ``edited``, which waits for Accept: it reaches no calculation and no
+    Verification page until accepted again (``edited: true`` stays on the decision after that)."""
+
+    return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now,
+                                                extra={"edited": True}))
 
 
 def reject(record: Mapping[str, Any], field: Mapping[str, Any], reason: Any, actor: Actor,
@@ -1048,8 +1050,9 @@ def display_state(record: Mapping[str, Any], meta: Mapping[str, Any]) -> str:
 
 
 def covered_scopes(records: Mapping[str, Mapping[str, Any]]) -> list[str] | None:
-    """The scope options Scopes covered holds now, or None when it holds nothing (ruling Q6): the reviewer's accepted or
-    edited value, else (while undecided) the AI's suggestion. A rejected field, or one with no suggestion, has no value.
+    """The scope options Scopes covered holds now, or None when it holds nothing (ruling Q6): the reviewer's accepted
+    value, else (while undecided) the AI's suggestion. An edited value waits for Accept and counts as nothing (Claire,
+    9 Dec); a rejected field, or one with no suggestion, has no value.
     A stored "Scope 2" counts as both Scope 2 options."""
 
     record = records.get(SCOPES_ID)
@@ -1057,7 +1060,7 @@ def covered_scopes(records: Mapping[str, Mapping[str, Any]]) -> list[str] | None
         return None
     decision = record.get("decision")
     status = decision.get("status") if decision else None
-    if status in (ACCEPTED, EDITED):
+    if status == ACCEPTED:
         value = decision.get("value") if decision else None
     elif status in (None, PENDING):
         value = (decision or {}).get("value") or (record.get("suggestion") or {}).get("value")
@@ -1117,16 +1120,13 @@ def box_of_field(field_id: str) -> str | None:
 def is_shown(field: Mapping[str, Any], record: Mapping[str, Any], meta: Mapping[str, Any],
              records: Mapping[str, Mapping[str, Any]] | None = None) -> bool:
     """Must-appear rows always show. An optional one shows once it has a value or the reviewer revealed it with
-    "Add an item"; one that follows a box (``shown_with_box``) also shows while that box is shown, and one that is a
-    line of a row (``shown_with_any``, the gases) shows once any line of the row has a value or was added. Whether the
-    box itself is on the page is ``box_shown``: a row inside a hidden box goes with the box."""
+    "Add an item"; one that follows a box (``shown_with_box``) also shows while that box is shown. The seven gases
+    are must-appear rows. Whether the box itself is on the page is ``box_shown``: a row inside a hidden box goes
+    with the box."""
 
     if bool(field.get("required", True)) or has_value(record) or field["field_id"] in meta.get("revealed", []):
         return True
     others = records or {}
-    revealed = meta.get("revealed", [])
-    if any(i in revealed or (i in others and has_value(others[i])) for i in field.get("shown_with_any") or []):
-        return True  # the lines of one row (the gases) show together
     follows = field.get("shown_with_box")
     return bool(follows) and box_shown(str(follows), others)
 

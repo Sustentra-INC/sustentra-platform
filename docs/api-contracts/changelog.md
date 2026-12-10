@@ -9,6 +9,9 @@ No migration, no new route, no AI call. Found on staging: a workbook with rows f
 - **New reason `row_names_other_facility`** for such a record: in `uncounted_values.documents[].reason`, the open item `not_on_a_line:<category>:row_names_other_facility` (its message names the facility the rows point at) and, for a record filed on a line of another family, `calculation_unplaced[].reason`.
 - **Request reply files.** The suggested folder is a facility's line only when every row that names a place (a total row is no place) is on that facility.
 - Debo: see notes/debo-handoff-multisite-placement.md.
+## Methodology: all seven gases always show; an edit waits for Accept (MVP-436, 9 Dec 2026)
+
+One data migration (`0060_methodology_edit_reaccept`), no new route, no AI call. Gas rows `gas:*` are `required: true` and the catalog key `shown_with_any` is removed. `decision.status: "edited"` on a Methodology field now means *waiting for Accept* and contributes nothing to the calculation or the Verification page; Accept (field or box) is allowed from `edited`, keeps the value and sets `decision.edited: true`, the marker that stays. Existing `edited` decisions were migrated to `accepted` + `edited: true`, so no engagement's numbers change. Details in methodology-review.md.
 
 ## A sheet, CSV or Word table with two kinds of evidence is split into one document per kind (MVP-440, 10 Dec 2026)
 

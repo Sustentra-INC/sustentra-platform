@@ -13,8 +13,11 @@ over untouched.
 
     from \\ action        accept     edit     reject     revert
     none / pending        accepted   edited   rejected   409
-    accepted / edited     409        edited   409        the decision before this one
+    accepted / edited     409 (1)    edited   409        the decision before this one
     rejected              409        edited   409        the decision before this one
+
+(1) Methodology alone (``reaccept_edited``): ``edited`` -> ``accepted`` keeping the edited value, with ``edited: true``
+on the decision. An edited value waits for that Accept; everywhere else an edit is final.
 
 What differs between owners is passed in, so nothing here knows about a particular page: ``label`` (how a
 refusal names the field), ``validate`` (checks a value and returns it in its stored form; raises
@@ -133,10 +136,18 @@ def clean_reason(reason: Any, *, missing: str | None = None) -> str | None:
 
 def accept(record: Mapping[str, Any], label: str, validate: Validate, actor: Actor, now: datetime, *,
            carry: Sequence[str] = (), instead: str = "Edit it to enter the value.",
-           event_extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Take the suggestion's value, or the value already set on the field."""
+           event_extra: Mapping[str, Any] | None = None, reaccept_edited: bool = False) -> dict[str, Any]:
+    """Take the suggestion's value, or the value already set on the field.
+
+    ``reaccept_edited`` (Methodology only): an ``edited`` field waits for Accept, and Accept keeps the edited value:
+    the decision becomes ``accepted`` with ``edited: true`` (the marker that the value is the reviewer's, not the
+    detected one). Every other owner leaves it False, where an edit is final and Accept refuses anything not pending."""
 
     status = status_of(record)
+    if reaccept_edited and status == EDITED:
+        value = validate((record.get("decision") or {}).get("value"))
+        return transition(record, "accept", {"status": ACCEPTED, "value": value, "edited": True}, actor, now, to=value,
+                          event_extra=event_extra)
     if status != PENDING:
         raise already(label, status)
     suggestion = record.get("suggestion")
@@ -192,6 +203,8 @@ def restorable(validate: Validate, entry: Any, extras: Sequence[str] = ()) -> di
     except ReviewInvalid as exc:
         detail = str(exc).split(": ", 1)[-1].rstrip(".")
         raise cannot_restore(f"it no longer fits the field: {detail}") from None
+    if entry.get("edited") is True:  # the "edited" marker of an accepted-again edit (Methodology) survives a Revert
+        restored["edited"] = True
     for key in extras:
         item = entry.get(key)
         if isinstance(item, str) and item and len(item) <= MAX_EXTRA.get(key, MAX_REASON) and "\x00" not in item:

@@ -225,7 +225,7 @@ def test_a_structured_source_id_wins_over_the_free_text_and_which_scope_a_row_is
     records = {
         "factor:scope1:aaa111": row({"database": "EPA GHG Emission Factors Hub", "edition": "2025", "source_id": CFR}),
         "factor:scope2:bbb222": row({"database": "eGRID", "edition": "2023"}),
-        "factor:scope1:ccc333": row({"database": "EPA GHG Emission Factors Hub", "edition": "2024"}, "edited"),
+        "factor:scope1:ccc333": row({"database": "EPA GHG Emission Factors Hub", "edition": "2024"}, "accepted"),
     }
     chosen = ef_source.choice_from_records(records)
     assert chosen["s1"]["source_id"] == CFR and chosen["s1"]["origin"] == "methodology"
