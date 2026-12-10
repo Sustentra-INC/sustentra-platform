@@ -25,6 +25,7 @@ import pytest
 from backend.app.services import ef_source, scope2_source
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
+from backend.tests.services.share_basis import move_typed_shares
 from backend.tests.services.test_calculation_lines import KC, STL
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own, _workbook_example_store
 from backend.tests.services.test_thermal import _thermal
@@ -59,6 +60,7 @@ def run(store: FakeStore, s2: str | None, s1: str | None = None, facilities: lis
             return {"source_id": source or HUB25, "origin": "methodology" if source else "default",
                     "flag": None if source else ef_source.NO_DECISION}
         engagement["methodology_ef_sources"] = {"s1": scope(s1), "s2": scope(s2)}
+    engagement = move_typed_shares(engagement)
     return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None, with_traces=traces)
 
 

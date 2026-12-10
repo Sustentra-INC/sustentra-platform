@@ -1182,7 +1182,7 @@ def build_workbook_with_fingerprint(
         ["Regulation", settings.get("regulation")],
         ["Assurance level", settings.get("assuranceLevel")],
         ["Assurance standard", settings.get("assuranceStandard")],
-        ["Boundary approach", settings.get("boundaryApproach")],
+        ["Boundary approach", recalculation.get("consolidation_approach") or "Not accepted yet"],
         ["Materiality tolerance (%)", recalculation.get("tolerance_pct")],
         ["GWP basis", recalculation.get("gwp_label") or recalculation.get("gwp_set")],
         *_ef_source_rows(recalculation),
