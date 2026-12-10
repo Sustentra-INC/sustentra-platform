@@ -606,6 +606,7 @@ class Row:
     sheet: str | None = None  # the worksheet a spreadsheet row is on (None for every other source)
     sheet_row: int | None = None  # its row number on that sheet (a blank row is a gap between two numbers)
     hidden: bool = False  # a spreadsheet row the sheet hides (or a filter hides): the client did not see it
+    delimiter: str | None = None  # a CSV/TSV row: the file's field separator when it is not a comma
 
     @property
     def text(self) -> str:
@@ -1931,6 +1932,7 @@ class StationaryCombustionExtractor:
                             column=i if is_csv else None, part=i) for i, p in parts] or [cell],
                 page=cell.page,
                 sheet_row=int(csv_row.group(1)) if csv_row else None,
+                delimiter=parser_output.get("delimiter") if is_csv else None,
             ))
         hidden_rows = self._hidden_row_ranges(parser_output)
         for (sheet_name, row_number), sheet_cells in sheet_rows.items():

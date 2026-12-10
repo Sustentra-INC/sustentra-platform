@@ -151,7 +151,7 @@ class CsvParser:
             }
         ]
 
-        return build_parser_output(
+        output = build_parser_output(
             document_id=document_id,
             processing_run_id=processing_run_id,
             parser_name=self.parser_name,
@@ -162,3 +162,6 @@ class CsvParser:
             source_references=source_references,
             warnings=warnings,
         )
+        if delimiter != ",":
+            output["delimiter"] = delimiter  # the layout reader reads "1.234" as a thousand in a semicolon file
+        return output

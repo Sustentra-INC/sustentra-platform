@@ -61,6 +61,7 @@ _TOTAL_LABEL = re.compile(
     r"buildings|plants)\b|^\W*(?:sum|average|avg|mean|overall|combined|consolidated|subtotal|year to date|ytd|annual)\b",
     re.I)
 _TOTAL_ROW = re.compile(r"\b(?:totals?|subtotals?|sum|grand)\b", re.I)
+_SUMS_ALL = re.compile(r"\b(?:company|total|all|combined|overall|consolidated|portfolio|group|sum)\b", re.I)
 _ROLLUP_WORD = re.compile(
     r"\b(?:consolidated|summary|totals?|all sites|all facilities|combined|company|portfolio|overall|rollup|roll-up|sums? of)\b", re.I)
 _PERIOD_HEADER = re.compile(r"\b(?:month|period|date|quarter|week|year|day|billing|delivered|delivery|service|reading)\b", re.I)
@@ -83,6 +84,20 @@ _MONTH_NAME = re.compile(r"^([A-Za-z]{3,9})\.?(?:[ ,/-]+((?:19|20)?\d{2}))?$")
 _YEAR_ONLY = re.compile(r"^(?:(?:fy|cy|year)\s*)?((?:19|20)\d{2})$", re.I)
 _RANGE_SPLIT = re.compile(r"\s+(?:-|–|—|to|through|thru)\s+", re.I)
 _YEAR_IN_TEXT = re.compile(r"\b((?:19|20)\d{2})\b")
+_YEAR_HEADER = re.compile(r"^(?:(?:fy|cy|year)\s*)?(?:19|20)\d{2}(?:\s*[(\[].*[)\]])?$", re.I)
+# a line about when it was made, not about the period the figures cover
+_RUN_LINE = re.compile(
+    r"\b(?:report run|run (?:date|on|at)|printed|print date|generated|prepared by|prepared on|exported|export date|created|"
+    r"as of|as at|page \d+|downloaded|last (?:updated|modified)|date run)\b", re.I)
+_LEGAL_SUFFIX = re.compile(r"\b(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|llp|lp)\.?$", re.I)
+# a column that names a piece of equipment, a meter or a line, not a place
+_EQUIPMENT = re.compile(
+    r"\b(?:boilers?|furnaces?|heaters?|generators?|gens?|kilns?|ovens?|dryers?|burners?|chillers?|rtus?|tanks?|forklifts?|"
+    r"trucks?|vans?|vehicles?|pumps?|lines?|meters?|units?|loops?|stoves?|fryers?|retorts?|equipment|compressors?)\b", re.I)
+_SCALE = re.compile(
+    r"(?P<mil>\bmillions?\b|[x×]\s?1[, .]?000[, .]?000\b|\(\s*000[, ]?000s?\s*\))"
+    r"|(?P<th>['’`]\s?000s?\b|\bthousands?\b|[x×]\s?1[, .]?000\b|\(\s*000s?\s*\)|\b000s\b)",
+    re.I)
 _UNIT_PAREN = re.compile(r"\s*[(\[][^()\[\]]{1,24}[)\]]\s*")
 _NUMBER_CELL = re.compile(r"^\(?[-+]?\s*[$€£]?\s*\d[\d.,'  ]*\)?$")
 _NUMBER_WITH_UNIT = re.compile(r"^(\(?[-+]?\s*\d[\d.,'  ]*\)?)\s*([A-Za-z][A-Za-z0-9 /.³]{0,14})$")
@@ -107,7 +122,9 @@ def _is_european(texts: Sequence[str], delimiter_hint: bool = False) -> bool:
             european += 1
         elif _US_NUMBER.match(token) and ("," in token or not re.fullmatch(r"\d{1,3}\.\d{3}", token)):
             us += 1  # "1.234" alone could be either, so it votes for neither
-    return european > 0 and us == 0 or (delimiter_hint and european >= us and european > 0)
+    if delimiter_hint:  # a semicolon-delimited file: a decimal comma unless a number is plainly written the other way
+        return us == 0
+    return european > 0 and us == 0
 
 
 def _number(text: str, european: bool) -> tuple[float, str] | None:
@@ -238,6 +255,15 @@ def _unit_of(text: str) -> str | None:
     return fuel_units.canonical_unit(text) or fuel_units.find_unit(text)
 
 
+def _scale_of(text: str) -> float:
+    """The multiplier a header states for its figures: thousands ("'000 kWh", "(000s)", "x1000") or millions. 1 when none."""
+
+    match = _SCALE.search(text)
+    if match is None:
+        return 1.0
+    return 1_000_000.0 if match.group("mil") else 1_000.0
+
+
 def _without_unit(text: str) -> str:
     return _norm(_UNIT_PAREN.sub(" ", text))
 
@@ -254,6 +280,7 @@ class _Column:
     role: str = "other"  # period | start | end | facility | unit | stream | value | measure | skip | other
     total: bool = False
     unit_upper: bool = False  # its unit is in a header row above its own name (a super header over several columns)
+    scale: float = 1.0  # the multiplier its header states, 1000 for thousands
     unit_stated: bool = False  # its unit is a line of the sheet, not part of the column's own header
 
 
@@ -307,9 +334,14 @@ def _header_like(row: Row, european: bool, year: int | None, day_first: bool) ->
 
 
 def _year_hint(rows: Sequence[Row]) -> int | None:
+    """The year a table's title or heading names ("Electricity FY2025"), never a run, print or export date and never a
+    column header that is itself a year ("2024 (kWh)")."""
+
     for row in rows:
         if len(row.cells) <= 3 or any(not _is_numeric_cell(c, False) for c in row.cells):
             for cell in row.cells:
+                if _RUN_LINE.search(cell.text) or _YEAR_HEADER.match(_norm(cell.text)):
+                    continue
                 match = _YEAR_IN_TEXT.search(cell.text)
                 if match is not None and not _is_numeric_cell(cell, False):
                     return int(match.group(1))
@@ -381,6 +413,7 @@ def _build_columns(table: _Table) -> None:
                 columns[k].group = last_group
                 columns[k].header = _norm(f"{columns[k].header} {last_group}")
     for column in columns.values():
+        column.scale = _scale_of(column.header)
         column.unit = _unit_of(column.label)
         if column.unit is None:  # the unit is in a header row above the column's own name, or in its group: a "super header"
             column.unit = _unit_of(column.header)
@@ -470,6 +503,9 @@ def _mark_totals(table: _Table) -> set[int]:
         others = [series[o.key] for o in measures if o.key != column.key and o.unit == column.unit and not o.total]
         if len(others) >= 2 and not column.total and _sum_check(series[column.key], others):
             column.total = True
+        elif (len(others) == 1 and not column.total and _SUMS_ALL.search(_without_unit(column.label))
+              and _sum_check(series[column.key], others)):
+            column.total = True  # "Company (kWh)" equal to the one site beside it, in every row
     total_rows: set[int] = set()
     label_keys = [c.key for c in columns.values() if c.role in ("facility", "period", "start", "end", "other", "stream")]
     for index, row in enumerate(table.cells):
@@ -500,8 +536,10 @@ def _title_facility(table: _Table, sheet_name: str | None) -> str | None:
         text = _norm(row.cells[0].text)
         head = _norm(re.split(r"\s+[-–—:|]\s+", text)[0])
         if not head or len(head) > 60 or _ROLLUP_WORD.search(head) or _ENERGY_WORD.fullmatch(head) \
-                or re.fullmatch(r"(?:memo(?:randum)?|re|to|from|date|subject)\b.*", head, re.I):
-            continue
+                or re.fullmatch(r"(?:memo(?:randum)?|re|to|from|date|subject)\b.*", head, re.I) \
+                or _RUN_LINE.search(text) or _LEGAL_SUFFIX.search(head) or _EQUIPMENT.search(head) \
+                or re.search(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\b(?:19|20)\d{2}-\d{2}-\d{2}\b", head):
+            continue  # a run line, the company itself, a piece of equipment or a date names no place
         words = re.sub(r"\b(?:fy|cy|h[12]|q[1-4]|(?:19|20)\d{2})\b", " ", head, flags=re.I)
         words = _norm(re.sub(r"\b(?:utility|usage|consumption|log|summary|report|fuel|statement|electricity|gas|energy)\b", " ",
                              words, flags=re.I))
@@ -609,25 +647,49 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
     title_place = _title_facility(table, table.sheet) if facility_col is None else None
     if len(use) == 1 and table.kind == "wide" and facility_col is None and not title_place and not (
             named_by_header and use[0].label and not _GENERIC_MEASURE.match(_without_unit(use[0].label))
-            and not _ENERGY_WORD.search(use[0].label)):
+            and not _ENERGY_WORD.search(_without_unit(use[0].label)) and not _YEAR_ONLY.match(_without_unit(use[0].label))
+            and not _EQUIPMENT.search(use[0].label)):
         return  # one quantity column naming no place: the label and column reads (and their rules) are the judge
     grain = {c.key: _month_grain(table, c.key) for c in period_cols}
     start_col = next((c for c in period_cols if c.role == "start"), None)
     end_col = next((c for c in period_cols if c.role == "end"), None)
     period_col = next((c for c in period_cols if c.role == "period"), None) or start_col
-    parsed_rows = 0
-    rows_period: list[tuple[date, date] | None] = []
-    for by_key in table.cells:
-        found = None
-        if start_col is not None and end_col is not None and start_col.key in by_key and end_col.key in by_key:
-            first = parse_period(by_key[start_col.key].text, table.year, table.day_first, False)
-            last = parse_period(by_key[end_col.key].text, table.year, table.day_first, False)
-            found = (first[0], last[1]) if first and last else None
-        elif period_col is not None and period_col.key in by_key:
-            found = parse_period(by_key[period_col.key].text, table.year, table.day_first,
-                                 grain.get(period_col.key, False))
-        rows_period.append(found)
-        parsed_rows += found is not None
+    # a column headed by a year ("2024 (kWh)", "2025 (kWh)") carries its own year: the rows are months of that year
+    column_year = {c.key: int(m.group(1)) for c in use
+                   if (m := _YEAR_ONLY.match(_without_unit(c.label))) is not None} if table.kind == "wide" else {}
+    if column_year and len(column_year) != len(use):
+        return  # some columns are years and some are not: the year of a figure is not told
+    periods_by_year: dict[int | None, list[tuple[date, date] | None]] = {}
+
+    def periods_for(year: int | None) -> list[tuple[date, date] | None]:
+        if year in periods_by_year:
+            return periods_by_year[year]
+        found_rows: list[tuple[date, date] | None] = []
+        for by_key in table.cells:
+            found = None
+            if start_col is not None and end_col is not None and start_col.key in by_key and end_col.key in by_key:
+                first = parse_period(by_key[start_col.key].text, year, table.day_first, False)
+                last = parse_period(by_key[end_col.key].text, year, table.day_first, False)
+                found = (first[0], last[1]) if first and last else None
+            elif period_col is not None and period_col.key in by_key:
+                found = parse_period(by_key[period_col.key].text, year, table.day_first, grain.get(period_col.key, False))
+            found_rows.append(found)
+        periods_by_year[year] = found_rows
+        return found_rows
+
+    rows_period = periods_for(table.year if not column_year else next(iter(column_year.values())))
+    if column_year:
+        # a row that names its own year must agree with the column's, else the table is not read
+        for year in set(column_year.values()):
+            for found in periods_for(year):
+                if found is not None and found[0].year != year:
+                    return
+    parsed_rows = sum(1 for f in rows_period if f is not None)
+    # a row whose period covers other rows' periods ("FY2025", "Jan - Dec 2025") is their total, never a reading
+    for index, found in enumerate(rows_period):
+        if found is not None and sum(1 for other, g in enumerate(rows_period) if other != index and g is not None
+                                     and found[0] <= g[0] and g[1] <= found[1] and g != found) >= 2:
+            total_rows.add(index)
     has_period_column = bool(period_cols)
     for index, (row_cells, row) in enumerate(zip(table.cells, table.rows)):
         if index in total_rows:
@@ -659,11 +721,14 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
                 unit_cell = row_cells[unit_col.key]
             if unit is None:
                 continue
-            row_period = period
+            row_period = periods_for(column_year[column.key])[index] if column.key in column_year else period
             if table.kind == "pivot":
                 row_period = parse_period(column.label, table.year, table.day_first)
             context = f"{column.header or column.label} | {row.text}"
-            quantity = _located(cell, row, numeric[1], CONF_TABLE, context)
+            raw_quantity = numeric[1]
+            if column.scale != 1.0 and unit_col is None:  # "'000 kWh": the figure is in thousands
+                raw_quantity = f"{numeric[0] * column.scale:.10g}"
+            quantity = _located(cell, row, raw_quantity, CONF_TABLE, context)
             unit_located = _located(unit_cell, row if unit_cell is not None and unit_col is not None else None,
                                     unit_cell.text if unit_cell is not None else unit, CONF_TABLE, context)
             record = UsageRecord(quantity=quantity, unit_raw=unit, unit_located=unit_located, hint=None,
@@ -691,7 +756,9 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
                 place = _located(facility_cell, row, _norm(facility_cell.text), CONF_TABLE - 0.03, context)
             elif named_by_header and column.label:
                 name = _without_unit(column.label)
-                if name and not _GENERIC_MEASURE.match(name) and not _ENERGY_WORD.search(name) and not detect_fuel(name):
+                if (name and not _GENERIC_MEASURE.match(name) and not _ENERGY_WORD.search(name) and not detect_fuel(name)
+                        and not _YEAR_ONLY.match(name) and parse_period(name, table.year or 2000, table.day_first) is None
+                        and not _EQUIPMENT.search(name) and not _LEGAL_SUFFIX.search(name)):
                     place = _located(column.header_cells[-1] if column.header_cells else None, row, name, CONF_TABLE - 0.1,
                                      context)
             if place is None and title_place:
@@ -699,8 +766,9 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
             if place is None and facility_col is None and table.sheet and (sheet_place := _sheet_place(table.sheet)):
                 place = _located(None, row, sheet_place, 0.4, f"Sheet name: {table.sheet}")
             if place is not None:
-                record.extra["site"] = place
                 record.extra["layout_site"] = place
+                if place.confidence >= 0.7:  # a column or a header names it; a title or a tab name is a weaker claim
+                    record.extra["site"] = place
             table.records.append(record)
 
 
@@ -719,7 +787,7 @@ def layout_tables(rows: Sequence[Row]) -> list[_Table]:
     if not _is_gridlike(rows):
         return []
     texts = [cell.text for row in rows for cell in row.cells]
-    european = _is_european(texts)
+    european = _is_european(texts, any(r.delimiter == ";" for r in rows))
     day_first = any(re.fullmatch(r"\d{1,2}\.\d{1,2}\.\d{2,4}", _norm(t)) for t in texts)
     global_year = _year_hint(rows)
     tables: list[_Table] = []
@@ -762,23 +830,39 @@ def rollup_sheets(tables: Sequence[_Table]) -> set[str]:
     quantity and unit) are nearly all read on another sheet. Both cues must hold: the sheet or its title says it is a roll-up
     and its numbers are found elsewhere, so a sheet that merely carries the word "summary" and has numbers of its own is read."""
 
-    by_sheet: dict[str, list[tuple[str, str, str]]] = {}
+    by_sheet: dict[str, list[tuple[tuple[str, str, str], frozenset[str]]]] = {}
+    names: dict[str, frozenset[str]] = {}
     cue: dict[str, bool] = {}
     for table in tables:
         if table.sheet is None:
             continue
-        by_sheet.setdefault(table.sheet, []).extend(_signature(r) for r in table.records)
+        names[table.sheet] = _words(table.sheet)
+        by_sheet.setdefault(table.sheet, []).extend(
+            (_signature(r), _words(r.extra["layout_site"].raw) if "layout_site" in r.extra else frozenset())
+            for r in table.records)
         titles = " ".join(c.text for row in table.above + table.header_rows for c in row.cells)
         cue[table.sheet] = cue.get(table.sheet, False) or bool(
             _ROLLUP_WORD.search(titles) or any(c.total for c in table.columns.values()))
     skipped: set[str] = set()
-    for name, signatures in by_sheet.items():
-        if not cue.get(name) or not signatures:
+    for name, entries in by_sheet.items():
+        if not cue.get(name) or not entries:
             continue
-        elsewhere = {s for other, sigs in by_sheet.items() if other != name and other not in skipped for s in sigs}
-        if sum(1 for s in signatures if s in elsewhere) >= 0.8 * len(signatures):
+        repeated = 0
+        for signature, site in entries:
+            # the same period, quantity and unit on another sheet, and (when the line names its place) a place that sheet is about
+            repeated += any(
+                other_signature == signature and (not site or site & (other_site | names[other]))
+                for other, others in by_sheet.items() if other != name and other not in skipped
+                for other_signature, other_site in others)
+        if repeated >= 0.8 * len(entries):
             skipped.add(name)
     return skipped
+
+
+def _words(text: str) -> frozenset[str]:
+    """The words of a name that can tell one place from another (3 letters or more, no fuel or period words)."""
+
+    return frozenset(w for w in re.findall(r"[^\W\d_]{3,}", _SHEET_NOISE.sub(" ", text).lower()))
 
 
 def layout_records(rows: Sequence[Row]) -> list[UsageRecord]:

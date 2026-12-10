@@ -4,6 +4,7 @@ import copy
 import logging
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, cast
@@ -115,8 +116,16 @@ AI_ROUTING_STATUSES = {"unclassified", "low_confidence"}
 FUEL_CONTENT_CHECK_FLOOR = 0.4
 FUEL_TYPE_IDS = {FUELQTY_TYPE_ID, MOBFUEL_TYPE_ID}
 # A company's own GHG summary says tonnes of CO2e or scopes; a workbook that does is not read for its layout.
-_VEHICLE_WORDS = re.compile(r"\b(?:vehicles?|odometer|drivers?|vin|license plate|fuel ?cards?|fleet)\b", re.IGNORECASE)
-_GHG_SUMMARY_WORDS = re.compile(r"\bscope\s*[123]\b|\bt?co2\s?-?e\b|\btonnes?\b.{0,12}\bco2|\bmtco2", re.IGNORECASE)
+_VEHICLE_WORDS = re.compile(
+    r"\b(?:vehicles?|trucks?|trks?-?\d*|vans?|forklifts?|fork lifts?|fleet|tractors?|trailers?|buses|bus|cars?|odometer|"
+    r"drivers?|vin|license plate|fuel ?cards?|unit\s*#?\s*\d+|veh-?\d+)\b", re.IGNORECASE)
+_EQUIPMENT_WORDS = re.compile(
+    r"\b(?:boilers?|furnaces?|generators?|heaters?|kilns?|ovens?|dryers?|burners?|rtus?|space heat\w*|process heat\w*)\b",
+    re.IGNORECASE)
+# A company's own GHG summary says CO2e (with a subscript 2 too: the text is folded first), scopes, an inventory, emissions.
+_GHG_SUMMARY_WORDS = re.compile(
+    r"\bscope\s*[123]\b|\bt?co2\s?-?e?\b|\bghg\b|\bgreenhouse\b|\bemissions?\b|\binventory\b|\bmtco2|\btonnes?\b.{0,12}\bco2",
+    re.IGNORECASE)
 # Types read by a layout-aware extractor. Those extractors take one type's targets, so a
 # multi-type candidate gets its primary type's targets only: mixing in a runner-up type's
 # targets (e.g. a gas bill that also mentions electricity) would send it to the generic
@@ -1030,7 +1039,8 @@ class PipelineOrchestrationService:
                for m in matches):
             return None
         texts = [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
-        if _GHG_SUMMARY_WORDS.search("\n".join(texts)):
+        folded = unicodedata.normalize("NFKC", "\n".join(texts))  # "CO₂e" with a subscript 2 reads as "CO2e"
+        if _GHG_SUMMARY_WORDS.search(folded):
             return None
         reader = StationaryCombustionExtractor()
         records = reader._layout_records(reader._rows(parser_output))
@@ -1042,11 +1052,19 @@ class PipelineOrchestrationService:
             chosen = ELEC_TYPE_ID
             extractor: Any = ElectricityExtractor()
         else:
-            # A table of monthly or dated quantities is a stationary fuel record (it has a service period) unless it
-            # names vehicles, odometers, drivers or fuel cards: equipment named in passing ("forklift cylinders") is not enough.
-            mobile, stationary = fuel_use_cues(parser_output)
-            vehicle = bool(_VEHICLE_WORDS.search("\n".join(texts)))
-            chosen = MOBFUEL_TYPE_ID if mobile and not stationary and vehicle else FUELQTY_TYPE_ID
+            # The kind of use decides, never a default: vehicles (a truck, a van, a forklift, a fleet, TRK- or unit numbers)
+            # make it mobile fuel; equipment (a boiler, a generator, a furnace) or a gas-only unit makes it stationary;
+            # both together, or neither with a liquid or solid fuel, is left to a person (no type).
+            vehicle = bool(_VEHICLE_WORDS.search(folded))
+            equipment = bool(_EQUIPMENT_WORDS.search(folded))
+            gas_only = all(fuel_units.dimension_of(r.unit_raw or "") in (fuel_units.GAS_VOLUME, fuel_units.ENERGY)
+                           for r in records if fuel_units.canonical_unit(r.unit_raw) not in ELECTRIC_UNITS)
+            if vehicle and not equipment:
+                chosen = MOBFUEL_TYPE_ID
+            elif (equipment or gas_only) and not vehicle:
+                chosen = FUELQTY_TYPE_ID
+            else:
+                return None
             extractor = MobileCombustionExtractor() if chosen == MOBFUEL_TYPE_ID else StationaryCombustionExtractor()
         return chosen if extractor.confirms(parser_output) else None
 
