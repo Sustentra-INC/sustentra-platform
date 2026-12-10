@@ -23,6 +23,7 @@ e.g. a water bill that has meters, CCF and a billing period).
 from __future__ import annotations
 
 import copy
+import logging
 import math
 import re
 from collections import Counter
@@ -36,6 +37,8 @@ from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_alternate as alternate_bill
 from backend.app.services import bill_notes
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
+
+_LOG = logging.getLogger("sustentra.stationary_extractor")
 
 CANONICAL_TYPE_ID = "CT-S1-FUELQTY"
 
@@ -617,6 +620,7 @@ class Row:
     sheet: str | None = None  # the worksheet a spreadsheet row is on (None for every other source)
     sheet_row: int | None = None  # its row number on that sheet (a blank row is a gap between two numbers)
     hidden: bool = False  # a spreadsheet row the sheet hides (or a filter hides): the client did not see it
+    delimiter: str | None = None  # a CSV/TSV row: the file's field separator when it is not a comma
 
     @property
     def text(self) -> str:
@@ -665,6 +669,7 @@ class UsageRecord:
     planned: bool = False  # a 3+ column table whose quantity header says budget/ordered/planned/forecast: read, flagged
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
+    layout_wide: bool = False  # read by table_layout from a table with several quantity columns, or a pivot or long format
 
 
 @dataclass
@@ -1705,7 +1710,10 @@ class StationaryCombustionExtractor:
             return None, None
         found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] = []
         unread = 0
+        repeats = self._repeating_sheets(rows)
         for name in names:
+            if name in repeats:  # a consolidated sheet restates the others: counted once, on their own sheets
+                continue
             part = [replace(row, index=n) for n, row in enumerate(r for r in rows if r.sheet == name)]
             part_hint = self._document_unit(part) or unit_hint
             records, more = self._part_records(part, part_hint)
@@ -1723,6 +1731,17 @@ class StationaryCombustionExtractor:
         if note:
             found[0][3].append(note)
         return found, None
+
+    @staticmethod
+    def _repeating_sheets(rows: Sequence[Row]) -> set[str]:
+        """Sheets that only repeat other sheets of the workbook (see table_layout.rollup_sheets)."""
+
+        from backend.app.services import table_layout  # it imports this module
+
+        try:
+            return table_layout.rollup_sheets(table_layout.layout_tables(rows))
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, AttributeError):
+            return set()
 
     _SUMMARY_TAB = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|yearly|grand|all|combined|consolidated|company|portfolio)\b", re.IGNORECASE)
 
@@ -2078,6 +2097,7 @@ class StationaryCombustionExtractor:
                             column=i if is_csv else None, part=i) for i, p in parts] or [cell],
                 page=cell.page,
                 sheet_row=int(csv_row.group(1)) if csv_row else None,
+                delimiter=parser_output.get("delimiter") if is_csv else None,
             ))
         hidden_rows = self._hidden_row_ranges(parser_output)
         for (sheet_name, row_number), sheet_cells in sheet_rows.items():
@@ -3900,7 +3920,27 @@ class StationaryCombustionExtractor:
         if (not records and self.TWO_COLUMN_CSV and self.TWO_COLUMN_USAGE
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
+        laid_out = self._layout_records(rows)
+        if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
+                         or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
+                             and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them
+            return laid_out
         return records
+
+    @staticmethod
+    def _layout_records(rows: Sequence[Row]) -> list[UsageRecord]:
+        """The records of the data tables of a spreadsheet, CSV or Word document read by their layout (table_layout.py):
+        a header over several rows, units on a row of their own, months down and sites across, a pivot, a long format.
+        Used when the reads above find nothing, or fewer than a table with several quantity columns (or a pivot, or a long format)
+        holds, which they read one column of; never for a laid-out page."""
+
+        from backend.app.services import table_layout  # it imports this module
+
+        try:
+            return table_layout.layout_records(rows)
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, AttributeError):
+            _LOG.warning("table_layout_failed", exc_info=True)  # a table that cannot be read is read as before, never a halt
+            return []
 
     # --- quarters and months listed one per row: "Q1  25,200", or inline "Q1 25,200; Q2 26,400" ---------------
     PERIOD_ROWS_FLAG = "period_rows_not_read"
