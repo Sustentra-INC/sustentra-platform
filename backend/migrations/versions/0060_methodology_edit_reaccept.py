@@ -63,6 +63,9 @@ def _rewrite(match: str, rewrite_sql: str) -> None:
     """Run ``rewrite_sql`` (an UPDATE of the ``methodology`` rows that satisfy ``match``) and keep every sign-off
     that was current for an affected engagement current."""
 
+    # No write to workpaper_items (an old app server saving a decision) can land between the fingerprint before and
+    # the one after, which would hide a real change behind a rebased sign-off. Reads still run; held to commit.
+    op.execute("LOCK TABLE workpaper_items IN EXCLUSIVE MODE")
     op.execute("SELECT set_config('app.is_provider', 'true', true)")
     op.execute(
         f"""
