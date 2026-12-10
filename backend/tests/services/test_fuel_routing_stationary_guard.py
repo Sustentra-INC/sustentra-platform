@@ -86,7 +86,7 @@ def test_a_card_products_name_or_a_plain_fleet_statement_is_not_a_stationary_sig
     assert not has_stationary_signal(_text_output(text))
 
 
-@pytest.mark.parametrize("text", ["Propane for space heating", "Deliver to: Plant 3", "AST-2", "above ground storage tank",
+@pytest.mark.parametrize("text", ["Propane for space heating", "Deliver to: Plant 3", "Plant 3", "Springfield Plant 3 oven burner line", "AST-2", "above ground storage tank",
                                   "Location: Main office building", "Storage tank 4",
                                   "Fuel delivered to the main facility, 9 Depot Rd", "Ship to: Plant 3, tank 2"])
 def test_the_wider_stationary_signals(text: str) -> None:
@@ -99,7 +99,6 @@ def test_the_wider_stationary_signals(text: str) -> None:
     "Northside Facility Services LLC",  # a company's name
     "Radiant Fuels Reno NV",  # a merchant's name
     "Cards for the standby trucks",
-    "Plant 3",  # a site named outside the delivery or use context
     "Remit to: Springfield Plant boiler supply, PO Box 4",  # a party's address
 ])
 def test_a_party_name_or_address_is_never_a_stationary_signal(text: str) -> None:
@@ -107,7 +106,9 @@ def test_a_party_name_or_address_is_never_a_stationary_signal(text: str) -> None
 
 
 @pytest.mark.parametrize("text", [
-    "Unit #\nFacility\nDriver\nTRK-103\nHalvorsen Reno Plant\nGarrett Lindqvist\nDiesel\n129.089",  # a fleet log
+    "Date        Unit #   Facility               Driver             Fuel     Gallons\n"  # a fleet log
+    "01/05/2025  TRK-103  Halvorsen Reno Plant   Garrett Lindqvist  Diesel   129.089\n"
+    "01/06/2025  TRK-104  Halvorsen Reno Plant   Ana Ruiz           Diesel   88.200",
     "Truck / trailer SB-2\nTerminal\nWhite City plant\nDriver C. Everhart",  # a supplier's loading point
     "Fuel drawn from the on-site tank for yard equipment.",  # a tank that fuels the fleet's equipment
 ])
@@ -156,6 +157,38 @@ HELD = {
     "N10_terminal_then_plant_oven": ["ACE PETROLEUM",
                                      "DELIVERY TICKET  DATE 04/14/2025  TERMINAL Boise   Deliver to Plant 4 oven burner",
                                      CARD, LINE, DUE],
+    # route7: a tank exemption that names another tank, use words outside a delivery line, equipment in a customer's
+    # or account's line, and a "Unit" column holding tanks
+    "X1_tank_exemption_names_another_tank": [*HEAD, "Deliver to: Tank 3",
+                                             "Tank 3 feeds the shop, vehicle fueling is from Tank 1", LINE, DUE],
+    "X1b_tank_exemption_same_tank_plant_process": [*HEAD, "Deliver to: Tank 2 (plant 3 process line)",
+                                                   "Remarks: Tank 2 (vehicle fueling) last inspected 2024", LINE, DUE],
+    "X2a_remarks_process_dryer": [*HEAD, "Truck 7   Driver P. Lane", "Remarks: product is for the plant process dryer",
+                                  LINE, DUE],
+    "X2b_unlabelled_plant_oven_burner": [*HEAD, "Truck 7   Driver P. Lane", "Springfield Plant 3 oven burner line", LINE,
+                                         DUE],
+    "X2c_notes_keeps_warehouse_warm": [*HEAD, "Truck 7   Driver P. Lane", "Notes: keeps the warehouse warm overnight", LINE,
+                                       DUE],
+    "X3b_account_plant_boiler_house": [*HEAD, "Truck 7   Driver P. Lane", "Account: 4471 Springfield Plant boiler house",
+                                       LINE, DUE],
+    "X3c_customer_school_boiler_room": [*HEAD, "Truck 7   Driver P. Lane", "Customer: Elm St School boiler room", LINE, DUE],
+    "X4_unit_numbers_into_plant_storage_tanks": [
+        "ACE PETROLEUM BULK DELIVERY", "Deliver to: Plant 3 storage tanks", "DATE        UNIT   PRODUCT    GALLONS",
+        "04/14/2025  1      DIESEL     400.0", "04/14/2025  2      DIESEL     500.0", "TOTAL                         900.0"],
+    "X4b_unit_column_of_asts": [
+        "ACE PETROLEUM BULK DELIVERY", "Ship to: AST-1 and AST-2, Reno Plant",
+        "DATE        UNIT    PRODUCT    GALLONS   PPG     AMOUNT",
+        "04/14/2025  AST-1   DYED ULSD  400.0     3.60    1440.00", "04/14/2025  AST-2   DYED ULSD  500.0     3.60    1800.00"],
+    "X5_heating_route_schools_and_offices": [
+        "NORTHERN FUEL ROUTE TICKET", "Route 12   Driver K. Ito",
+        "DATE        LOCATION                  PRODUCT    GALLONS   PPG    AMOUNT",
+        "01/09/2025  Elm St School             DYED ULSD  300.0     3.20   960.00",
+        "01/09/2025  Oak Ave Office            DYED ULSD  250.0     3.20   800.00",
+        "01/10/2025  Pine Clinic               DYED ULSD  200.0     3.20   640.00"],
+    "X5b_heating_route_merchant_column": [
+        "NORTHERN FUEL ROUTE TICKET", "DATE        MERCHANT                  PRODUCT    GALLONS   PPG    AMOUNT",
+        "01/09/2025  Elm St School tank        DIESEL     300.0     3.20   960.00",
+        "01/10/2025  Oak Ave Office tank       DIESEL     250.0     3.20   800.00"],
 }
 _FLEET_ROWS = [
     "DATE        CARD   VEHICLE  ODOMETER  MERCHANT              PRODUCT   GALLONS  PPG    AMOUNT",
@@ -229,6 +262,62 @@ def test_a_negated_fleet_use_is_never_the_fleet_tank_exception(text: str) -> Non
 @pytest.mark.parametrize("text", ["Fuel card accepted at all our stations.", "Fleet card on file", "Not for vehicle fueling"])
 def test_a_payment_sentence_or_a_negation_is_not_vehicle_context(text: str) -> None:
     assert not has_decisive_mobile_cue(_text_output(text))
+
+
+def test_a_suppliers_business_name_is_not_equipment_and_the_fleets_own_tank_still_reads() -> None:
+    parsed = _text_output("\n".join(["Vendor: Boiler Supply Co", "DELIVERY TICKET  DATE 04/14/2025",
+                                     "Deliver to: Yard Tank 1 (vehicle fueling)", LINE, DUE]))
+    assert not has_stationary_signal(parsed), stationary_signal_words(parsed)
+    assert may_switch_to_mobile(parsed)
+
+
+# route8: the same attacks as spreadsheets (top lines, a header, rows)
+SHEETS = {
+    "Y1_unit_numbers_into_plant_storage_tanks": (
+        ["Ace Petroleum bulk delivery", "Deliver to: Plant 3 storage tanks"], ["Date", "Unit", "Product", "Gallons"],
+        [["2025-04-14", "1", "Diesel", 400], ["2025-04-14", "2", "Diesel", 500]]),
+    "Y2_unit_column_of_asts": (
+        ["Ace Petroleum bulk delivery", "Ship to: Reno Plant AST-1 and AST-2"], ["Date", "Unit", "Product", "Gallons"],
+        [["2025-04-14", "AST-1", "Diesel", 400], ["2025-05-14", "AST-2", "Diesel", 500]]),
+    "Y3_heating_route_locations": (
+        ["Northern Fuel route deliveries"], ["Date", "Location", "Product", "Gallons"],
+        [["2025-01-09", "Elm St School", "Diesel", 300], ["2025-01-09", "Oak Ave Office", "Diesel", 250],
+         ["2025-01-10", "Pine Clinic", "Diesel", 200]]),
+    "Y4_generator_day_tanks_by_unit": (
+        ["Ace Petroleum deliveries", "Deliver to: generator day tanks"], ["Date", "Unit", "Product", "Gallons"],
+        [["2025-04-14", "G-1", "Diesel", 40], ["2025-05-14", "G-2", "Diesel", 50]]),
+    "Y5_account_boiler_house_with_trucks": (
+        ["Ace Petroleum deliveries", "Account: Springfield Plant boiler house", "Driver: P. Lane"],
+        ["Date", "Truck", "Product", "Gallons"], [["2025-04-14", "T-7", "Diesel", 400], ["2025-05-14", "T-7", "Diesel", 500]]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SHEETS))
+def test_a_spreadsheet_with_stationary_evidence_is_held(name: str, service: Any, tmp_path: Path) -> None:
+    import openpyxl
+
+    from backend.app.services.parser_service import ParserService
+
+    top, head, rows = SHEETS[name]
+    book = openpyxl.Workbook()
+    sheet = book.active
+    assert sheet is not None
+    for line in top:
+        sheet.append([line])
+    sheet.append(head)
+    for row in rows:
+        sheet.append(row)
+    path = tmp_path / f"{name}.xlsx"
+    book.save(path)
+    mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    parsed = ParserService().parse_document(path, "d", "r", mime_type=mime)
+    assert has_stationary_signal(parsed), stationary_signal_words(parsed)
+    assert not may_switch_to_mobile(parsed)
+    svc, org = service
+    out = svc.process_local_document(local_file_path=str(path), engagement_id="E", evidence_id="ev", document_id="d",
+                                     file_name=path.name, mime_type=mime, persist_run=False, org_id=org)
+    # held: neither mobile nor (with per-line trucks beside a boiler) stationary
+    assert out["pipeline_run"].get("canonical_type_id") is None, out["pipeline_run"].get("warnings")
 
 
 def test_equipment_on_a_fleet_log_still_holds_it() -> None:

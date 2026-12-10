@@ -76,6 +76,7 @@ from backend.app.services.mobile_combustion_extractor import (
 from backend.app.services.mobile_combustion_extractor import (
     MobileCombustionExtractor,
     fuel_use_cues,
+    has_mobile_structure,
     has_stationary_signal,
     stationary_signal_words,
     may_switch_to_mobile,
@@ -464,8 +465,11 @@ class PipelineOrchestrationService:
                         other_type = MOBFUEL_TYPE_ID if canonical_type_id == FUELQTY_TYPE_ID else FUELQTY_TYPE_ID
                         other_extractor = (MobileCombustionExtractor() if other_type == MOBFUEL_TYPE_ID
                                            else StationaryCombustionExtractor())
-                        if (other_type != MOBFUEL_TYPE_ID or may_switch_to_mobile(parser_output)) and (
-                                other_extractor.confirms(parser_output)):
+                        # A switch either way needs the other side's evidence alone: per-line vehicles next to a
+                        # boiler are held, not read as stationary.
+                        switch_ok = (may_switch_to_mobile(parser_output) if other_type == MOBFUEL_TYPE_ID
+                                     else not has_mobile_structure(parser_output))
+                        if switch_ok and other_extractor.confirms(parser_output):
                             # The cues are one-sided and the other fuel type's content check
                             # passes: read it as that type (e.g. a diesel log for a standby
                             # generator that the classifier took for fleet fuel).
