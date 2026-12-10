@@ -95,7 +95,7 @@ def test_0055_goes_down_and_up_and_a_single_head(seeded: None) -> None:
     # at or past 0055: a later migration (0056, the document parent link) sits on top of it
     assert run("SELECT version_num FROM alembic_version")[0]["version_num"] in (
         NEW, "0056_document_parent_link", "0057_exam_notes_rerun", "0058_email_attachment_key",
-        "0059_document_exact_duplicate")
+        "0059_document_exact_duplicate", "0060_methodology_edit_reaccept")
     heads = alembic("heads")
     assert heads.returncode == 0 and heads.stdout.count("(head)") == 1
     down = alembic("downgrade", OLD)  # down through 0056 and 0055 when this is not the head

@@ -72,6 +72,9 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 ## Methodology review
 
 - Accept on a suggestion; Edit and Reject as buttons on the line; Revert on a decided line — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "offers Accept, Edit and Reject on a suggestion and Edit and Revert on a decided line, as buttons on the line"
+- An edited Methodology value shows as waiting for Accept, with an Accept button, and counts as waiting in the header — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "shows an edited value as waiting for Accept, with an Accept button and the edited marker"
+- Accept on an edited Methodology value calls the accept endpoint and the "edited" marker stays — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "Accept on an edited value calls the accept endpoint, and the reloaded value shows Accepted with the edited marker kept"
+- All seven gas rows show — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "shows all seven gas rows, even when the documents say nothing about gases"
 - Accept a whole box (the server's box route), with the skipped rows' reasons — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "accepts a box and shows why each skipped row was left"
 - Add a Methodology box to the requests — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "opens the Add to requests window for the box and raises a methodology request on its request key"
 - Boxes folded from their title — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "sets each group in a box of its own and folds a box from its title"

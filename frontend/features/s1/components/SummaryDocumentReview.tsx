@@ -46,9 +46,9 @@ const NOT_LOCATED_ON_PAGE = "Quote not located on this page";
 const markId = (fieldId: string, entry: number | null, index: number) => `${fieldId}#${entry ?? ""}#${index}`;
 const locKey = (fieldId: string, entry: number | null) => `${fieldId}|${entry ?? ""}`;
 
-function reviewState(status: string | undefined): ValueReviewState {
-  if (status === "accepted") return "accepted";
-  if (status === "edited") return "corrected";
+/** A waiting edit still needs Accept; an accepted edit is marked as corrected. */
+export function reviewState(decision: { status?: string; edited?: boolean } | null | undefined): ValueReviewState {
+  if (decision?.status === "accepted") return decision.edited === true ? "corrected" : "accepted";
   return "to_review";
 }
 
@@ -171,7 +171,7 @@ export function useMethodologyFacts({
             id: markId(l.fieldId, l.entry, i),
             span: { page: l.page as number, ...r },
             label: label.get(l.fieldId) ?? l.fieldId,
-            reviewState: reviewState(records.get(l.fieldId)?.decision?.status),
+            reviewState: reviewState(records.get(l.fieldId)?.decision),
           }))
         : []
     );

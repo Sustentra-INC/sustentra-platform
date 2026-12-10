@@ -12,46 +12,60 @@ import { dropReasonWords, itemLabel, valueText } from "../utils/methodologyText"
 
 const isObject = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** What the row holds now: the reviewer's accepted or edited value, else the suggestion's. */
+/** What the row holds now: the reviewer's accepted value, else the suggestion's. An edit counts only once it is accepted: until then the row holds nothing. */
 export function currentValue(record: MethodologyRecord | undefined): MethodologyValue | undefined {
   if (!record) return undefined;
   const d = record.decision;
-  if (d && (d.status === "accepted" || d.status === "edited")) return d.value;
+  if (d && d.status === "accepted") return d.value;
+  if (d && d.status === "edited") return undefined; // waiting for Accept: it holds nothing yet
   return record.suggestion?.value;
 }
 
 const hasValue = (v: MethodologyValue | undefined) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0);
 
-/** Suggestions still waiting for a reviewer. The page header shows it. */
+/** A row that needs Accept: a suggestion nobody has decided, or an edit that has not been accepted yet. */
+export function needsAccept(r: MethodologyRecord): boolean {
+  const status = r.decision?.status ?? "pending";
+  return status === "edited" || (Boolean(r.suggestion) && status === "pending");
+}
+
+/** Rows waiting for a reviewer. The page header shows it. */
 export function waitingForReview(data: MethodologyReviewData): number {
-  return data.fields.filter((r) => r.suggestion && (!r.decision || r.decision.status === "pending")).length;
+  return data.fields.filter(needsAccept).length;
 }
 
 const list = (items: string[], and = "and") => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${and} ${items[items.length - 1]}`);
+
+/** What a field reads when its edit has not been accepted: not "not found", the documents are not what lacks it. */
+export const WAITING_WORDS = "Waiting for Accept";
 
 /** 2 to 4 short lines of what was found. */
 export function summaryLines(data: MethodologyReviewData): string[] {
   const rec = new Map(data.fields.map((r) => [r.fieldId, r]));
   const shown = (id: string) => rec.get(id) && rec.get(id)!.shown !== false;
   const val = (id: string) => (shown(id) ? currentValue(rec.get(id)) : undefined);
+  const waiting = (id: string) => shown(id) && rec.get(id)?.decision?.status === "edited";
   const lines: string[] = [];
 
   const boundary: string[] = [];
   const approach = val("consolidation_approach");
-  if (shown("consolidation_approach")) boundary.push(`Boundary: ${hasValue(approach) ? valueText(approach) : "not found"}.`);
+  if (shown("consolidation_approach")) boundary.push(`Boundary: ${hasValue(approach) ? valueText(approach) : waiting("consolidation_approach") ? WAITING_WORDS : "not found"}.`);
   const scopes = val("scopes:covered");
   if (hasValue(scopes)) boundary.push(`Scopes: ${Array.isArray(scopes) ? list(scopes.map((o) => (isObject(o) ? valueText(o.option) : valueText(o)))) : valueText(scopes)}.`);
-  if (shown("reporting_period")) boundary.push(`Reporting period: ${hasValue(val("reporting_period")) ? valueText(val("reporting_period")) : "not found"}.`);
+  if (shown("reporting_period")) boundary.push(`Reporting period: ${hasValue(val("reporting_period")) ? valueText(val("reporting_period")) : waiting("reporting_period") ? WAITING_WORDS : "not found"}.`);
   if (boundary.length) lines.push(boundary.join(" "));
 
   const gases = data.catalog.filter((d) => d.group === "gases" && shown(d.fieldId));
   if (gases.length) {
     const status = (d: CatalogField) => String(val(d.fieldId) ?? "");
     const named = (want: string) => gases.filter((d) => status(d) === want).map((d) => itemLabel(d));
-    const none = gases.filter((d) => !["Included", "Declared absent"].includes(status(d))).map((d) => itemLabel(d));
+    const unsettled = gases.filter((d) => !["Included", "Declared absent"].includes(status(d)));
+    const waitingGases = unsettled.filter((d) => waiting(d.fieldId)).map((d) => itemLabel(d));
+    const none = unsettled.filter((d) => !waiting(d.fieldId)).map((d) => itemLabel(d));
     const parts = [
       named("Included").length ? `${list(named("Included"), "and")} included` : "",
       named("Declared absent").length ? `${list(named("Declared absent"), "and")} declared absent` : "",
+      waitingGases.length ? `${list(waitingGases, "and")}: ${WAITING_WORDS}` : "",
       none.length ? `${list(none, "and")} not found` : "",
     ].filter(Boolean);
     lines.push(`Gases: ${parts.join("; ")}.`);
@@ -186,7 +200,15 @@ export function MethodologySummary({
               <span className="s1-mr-label">What it found</span>
               {lines.map((line) => (
                 <p key={line} className="s1-mb-summary__line">
-                  {line}
+                  {line.split(new RegExp(`(${WAITING_WORDS})`)).map((part, i) =>
+                    part === WAITING_WORDS ? (
+                      <span key={i} className="s1-mr-chip s1-mr-chip--corrected">
+                        {part}
+                      </span>
+                    ) : (
+                      part
+                    )
+                  )}
                 </p>
               ))}
             </div>

@@ -138,7 +138,7 @@ def plan_accept(box: str, stored: Mapping[str, Mapping[str, Any]], actor: Actor,
             skipped.append(_skip(field, NOT_SHOWN, f"'{label}' is not shown on the page, so it was left alone."))
             continue
         status = rules.status_of(record)
-        if status != rules.PENDING:
+        if status not in (rules.PENDING, rules.EDITED):  # an edited field waits for Accept, which the box gives it
             skipped.append(_skip(field, ALREADY_DECIDED, f"'{label}' is already {status}."))
             continue
         if has_open_issue(field, record, stored):

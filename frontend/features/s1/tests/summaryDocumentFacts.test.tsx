@@ -230,3 +230,13 @@ describe("the facts beside a document that also has reported figures", () => {
     expect(seen[0]?.count).toBe(3);
   });
 });
+
+describe("the summary document highlight state of an edit", () => {
+  it("a waiting edit is to review; a re-accepted edit is corrected; a plain acceptance is accepted", async () => {
+    const { reviewState } = await import("../components/SummaryDocumentReview");
+    expect(reviewState({ status: "edited", edited: true })).toBe("to_review");
+    expect(reviewState({ status: "accepted", edited: true })).toBe("corrected");
+    expect(reviewState({ status: "accepted" })).toBe("accepted");
+    expect(reviewState(null)).toBe("to_review");
+  });
+});

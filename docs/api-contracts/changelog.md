@@ -1,5 +1,9 @@
 # Changelog
 
+## Methodology: all seven gases always show; an edit waits for Accept (MVP-436, 9 Dec 2026)
+
+One data migration (`0060_methodology_edit_reaccept`), no new route, no AI call. Gas rows `gas:*` are `required: true` and the catalog key `shown_with_any` is removed. `decision.status: "edited"` on a Methodology field now means *waiting for Accept* and contributes nothing to the calculation or the Verification page; Accept (field or box) is allowed from `edited`, keeps the value and sets `decision.edited: true`, the marker that stays. Existing `edited` decisions were migrated to `accepted` + `edited: true`, so no engagement's numbers change. Details in methodology-review.md.
+
 ## A sheet, CSV or Word table with two kinds of evidence is split into one document per kind (MVP-440, 10 Dec 2026)
 
 No migration, no new route, no AI call. **A spreadsheet, CSV/TSV file or Word table that holds electricity and gas (or fuel) side by side or one under the other is now cut into one document per kind; each part is typed and read on its own.** Before, the file was typed as one kind and about half its readings were missed. Always on for tables (the PDF split switch `S1_SPLIT_MIXED_PDFS` does not apply to it).

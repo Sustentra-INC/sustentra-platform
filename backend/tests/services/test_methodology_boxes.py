@@ -91,8 +91,9 @@ MUST_APPEAR = ["reporting_period", "consolidation_approach", "boundary:entities"
                *(f"category:scope1:{k}" for k in ("stationary", "mobile", "process", "fugitive")),
                *(f"category:{b}:{k}" for b in ("location", "market") for k in ("electricity", "heating", "steam", "cooling")),
                "category:biogenic:direct", "category:biogenic:indirect", "exclusion:inventory", "exclusion:materiality",
-               "gwp", "calculation:approach", "calculation:process", "base_year:year", "base_year:policy"]
-ONLY_WITH_A_VALUE = ["boundary:acquisitions", "boundary:leased_space", *(f"gas:{g}" for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3")),
+               "gwp", "calculation:approach", "calculation:process", "base_year:year", "base_year:policy",
+               *(f"gas:{g}" for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3"))]  # Claire, 9 Dec: all seven gases always show
+ONLY_WITH_A_VALUE = ["boundary:acquisitions", "boundary:leased_space",
                      "scope2:instruments", "calculation:estimation", "calculation:source_records", "base_year:restatement"]
 
 
@@ -112,32 +113,25 @@ def test_a_row_the_sheet_says_must_appear_always_shows_and_the_others_only_with_
     assert sorted([*MUST_APPEAR, *ONLY_WITH_A_VALUE]) == sorted(f["field_id"] for f in m.CATALOG)  # every row is in a list
 
 
-def test_the_gas_lines_show_together_once_any_gas_has_a_value_or_one_is_added() -> None:
-    """Sheet row 9 is one row ("one line per gas"): hidden while the documents are silent, and then every gas is a line
-    of it, "Not mentioned" among the statuses (Claire, 20 Nov: never hide a gas once the row is there)."""
+def test_all_seven_gases_always_show_even_with_no_value_and_carry_no_shown_with_any() -> None:
+    """Sheet row 9, column F: "Must appear" (Claire, 9 Dec). Every gas is a line of the page whatever the documents say,
+    "Not mentioned" among the statuses."""
 
     ids = [f"gas:{g}" for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3")]
     blank = {i: m.new_record(i) for i in ids}
     meta = m.new_meta()
-    assert not any(m.is_shown(field(i), blank[i], meta, blank) for i in ids)  # silent: the row is hidden
-    one = {**blank, "gas:sf6": record("gas:sf6", "Declared absent", "accepted")}
-    assert all(m.is_shown(field(i), one[i], meta, one) for i in ids)  # one value: all seven lines
-    suggested = {**blank, "gas:co2": {**blank["gas:co2"], "suggestion": {"value": "Included"}}}
-    assert all(m.is_shown(field(i), suggested[i], meta, suggested) for i in ids)
-    added = {**meta, "revealed": ["gas:nf3"]}
-    assert all(m.is_shown(field(i), blank[i], added, {}) for i in ids)  # "Add an item" on one line (no other record at all)
-    rejected = {**blank, "gas:co2": record("gas:co2", None, "rejected")}
-    assert all(m.is_shown(field(i), rejected[i], meta, rejected) for i in ids)  # a decision of any kind is a value
-    other_field = {**blank, "scopes:covered": record("scopes:covered", [pick("Scope 1")], "accepted")}
-    assert not any(m.is_shown(field(i), blank[i], meta, other_field) for i in ids)  # nothing else shows them
+    for i in ids:
+        assert field(i)["required"] is True and "shown_with_any" not in field(i), i
+        assert m.is_shown(field(i), blank[i], meta, blank), i  # silent documents: still shown
+    assert all(m.is_shown(field(i), blank[i], meta, {}) for i in ids)  # and with no other record at all
 
 
 def test_the_instrument_row_shows_while_its_market_box_is_shown() -> None:
     f = field("scope2:instruments")
     blank = m.new_record(f["field_id"])
     assert m.is_shown(f, blank, m.new_meta(), {})  # Scopes covered holds nothing: all three scope boxes show (Q6)
-    assert m.is_shown(f, blank, m.new_meta(), {m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 2 market-based")], "edited")})
-    assert not m.is_shown(f, blank, m.new_meta(), {m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 2 location-based")], "edited")})
+    assert m.is_shown(f, blank, m.new_meta(), {m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 2 market-based")], "accepted")})
+    assert not m.is_shown(f, blank, m.new_meta(), {m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 2 location-based")], "accepted")})
 
 
 # --- Scopes covered decides the three scope boxes ---------------------------------------------------------------------
@@ -171,7 +165,7 @@ def test_with_no_value_in_scopes_covered_every_scope_box_shows() -> None:
 ])
 def test_a_scope_box_is_shown_when_scopes_covered_includes_its_scope(options: list[str], expected: dict[str, bool]) -> None:
     assert shown({m.SCOPES_ID: record(m.SCOPES_ID, [pick(o) for o in options], "accepted")}) == expected
-    assert shown({m.SCOPES_ID: record(m.SCOPES_ID, [pick(o) for o in options], "edited")}) == expected
+    assert shown({m.SCOPES_ID: record(m.SCOPES_ID, [pick(o) for o in options], "accepted")}) == expected
 
 
 def test_the_decision_beats_the_suggestion_and_an_undecided_suggestion_counts() -> None:
@@ -267,7 +261,7 @@ def test_legacy_scope_options_alone_are_no_value_and_beside_a_current_scope_are_
         assert shown({m.SCOPES_ID: record(m.SCOPES_ID, suggestion=[pick(o) for o in old])}) == ALL, old
     mixed = {m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 3"), pick("Scope 2 market-based")], "accepted")}
     assert shown(mixed) == {"scope1": False, "scope2_location": False, "scope2_market": True}
-    assert shown({m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 3"), pick("Scope 1")], "edited")}) == {
+    assert shown({m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 3"), pick("Scope 1")], "accepted")}) == {
         "scope1": True, "scope2_location": False, "scope2_market": False}
 
 

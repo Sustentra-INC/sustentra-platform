@@ -29,8 +29,6 @@ export interface CatalogField {
   kind: "text" | "enum" | "entity" | "factor" | "gwp" | "year" | string;
   /** The id of the box the field is drawn in (`boxes[].box`); a reviewer-added row carries its group's box. */
   box?: string;
-  /** The seven gas rows: they show together once any one has a value (the server decides; see `shown` on the record). */
-  shown_with_any?: string[];
   /** An enum's values; for gwp `{set, horizon}`; for an entity `{operational_control}`. */
   allowed?: string[] | Record<string, string[]>;
   /** Display names of allowed values, e.g. `{set: {AR5: "..."}}` for gwp. */
@@ -139,6 +137,8 @@ export interface MethodologyDecision {
   /** null when rejected. */
   value: MethodologyValue;
   reason?: string | null;
+  /** True on an edit: while the status is "edited" it waits for Accept and counts for nothing; after Accept the status is "accepted" and this stays true. */
+  edited?: true;
   by: { name: string; login: string };
   at: string;
 }
