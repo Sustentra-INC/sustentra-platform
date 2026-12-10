@@ -42,6 +42,7 @@ from backend.app.services.stationary_combustion_extractor import (
     _TIME_OF_USE,
     detect_fuel,
     parse_number,
+    record_number,
     use_of_header,
 )
 
@@ -160,7 +161,7 @@ def _number(text: str, european: bool) -> tuple[float, str] | None:
     except ValueError:
         return None
     value = -value if negative else value
-    read_back = parse_number(cleaned)
+    read_back = parse_number(cleaned, quantity=True)
     if read_back is not None and math.isclose(read_back[0], value, rel_tol=1e-9, abs_tol=1e-9):
         return value, cleaned
     return value, f"{value:.10g}"
@@ -812,7 +813,7 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
 # ------------------------------------------------------------------------------------------------------------------
 def _signature(record: UsageRecord) -> tuple[str, str, str]:
     start = record.start.raw if record.start else ""
-    number = parse_number(record.quantity.raw)
+    number = record_number(record)
     return start, f"{number[0]:.6g}" if number else record.quantity.raw, str(record.unit_raw or "")
 
 
@@ -848,7 +849,7 @@ def _read_tables(rows: Sequence[Row]) -> list[_Table]:
 
 
 def _amount(record: UsageRecord) -> float | None:
-    number = parse_number(record.quantity.raw)
+    number = record_number(record)
     return number[0] if number else None
 
 
@@ -945,7 +946,7 @@ def record_signature(record: UsageRecord) -> tuple:
     """What a reading says, for comparing two reads of the same table: period, quantity, unit, the place a column or header named
     (strong), the place only a title or tab gave (weak) and the repeated-rows flag."""
 
-    number = parse_number(record.quantity.raw)
+    number = record_number(record)
     strong = record.extra.get("site")
     weak = record.extra.get("layout_site") if strong is None else None
     return (record.start.raw if record.start else "", record.end.raw if record.end else "",

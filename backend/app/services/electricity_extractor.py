@@ -53,6 +53,7 @@ from backend.app.services.stationary_combustion_extractor import (
     UsageRecord,
     _norm,
     parse_number,
+    record_number,
 )
 
 CANONICAL_TYPE_ID = "CT-S2-ELEC"
@@ -403,7 +404,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         return self._document_fuel(rows)
 
     def _mwh(self, record: UsageRecord, unit_hint: Located | None) -> float | None:
-        number = parse_number(record.quantity.raw)
+        number = record_number(record)
         normalized = self._to_mwh(number, self._record_unit(record, unit_hint))
         return normalized.value if normalized is not None else None
 

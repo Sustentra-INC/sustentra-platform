@@ -27,8 +27,12 @@ from backend.app.services.stationary_combustion_extractor import parse_number
     ("3 450 gal", 3450.0),
 ])
 def test_space_grouped_whole_cell(text, value):
-    assert parse_number(text) is not None
-    assert parse_number(text)[0] == value
+    # a cell known to hold a quantity (it sits under a usage/quantity/unit header): ``quantity=True``. A bare cell elsewhere
+    # ("30 450": days and usage; "2 024": a year) is not merged, see test_a_bare_cell_is_merged_only_in_a_quantity_column.
+    assert parse_number(text, quantity=True) is not None
+    assert parse_number(text, quantity=True)[0] == value
+    if any(unit in text for unit in ("gal", "kWh")):
+        assert parse_number(text)[0] == value  # a unit word in the text itself is enough
 
 
 @pytest.mark.parametrize("text, value", [
@@ -68,3 +72,8 @@ def test_plain_numbers_unchanged():
 def test_ai_extraction_parse_number_already_whole_value_only(text, value):
     # ai_extraction reads the whole value through printed_numbers, which already takes space groups; no change needed.
     assert ai_extraction.parse_number(text) == value
+
+
+@pytest.mark.parametrize("text, first", [("30 450", 30.0), ("2 024", 2.0), ("186 420", 186.0), ("(186 420)", 186.0), ("186 420 CR", 186.0)])
+def test_a_bare_cell_is_merged_only_in_a_quantity_column(text, first):
+    assert parse_number(text)[0] == first

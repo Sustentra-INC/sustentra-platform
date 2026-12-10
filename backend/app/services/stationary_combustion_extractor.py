@@ -64,20 +64,75 @@ DOCUMENT_UNIT_NOT_FIT = "document_unit_not_fit"  # that line's unit cannot be th
 # A header that is never a usage column. Strong words always drop it (a difference, a running total, a past period, a
 # stock level, a share); weak words (a part of the use: time-of-use, solar, generated, exported) drop it only when the
 # header says no usage word ("Billed kWh (on-peak + off-peak)", "Usage net of solar (kWh)" are read).
-_NOT_USAGE_STRONG = re.compile(
-    r"\b(?:variance|difference|diff|ytd|year to date|to date|prior|previous|last year|remaining|target\w*|"
-    r"inventory|balance|percent|on hand|"
-    # a number somebody expects or allows for, never what was used: budget, plan, forecast, projection. ("Estimated"
-    # is not here: a utility's estimated read is billed usage, read and flagged; beside an actual column it is not read
-    # either, see ``_PLANNED_OR_ESTIMATED_HEADER``.)
-    r"budget\w*|plan|plans|planned|forecast\w*|projected|projections?)\b|%|\bover\s*/\s*\(?under\)?|"
-    r"\bover\s*\(under\)|\(over\)\s*under")
+_NOT_USAGE_STRONG_RE = re.compile(
+    r"\b(?:variance|difference|diff|ytd|year to date|to date|prior|previous|last year|remaining|"
+    r"inventory|balance|percent|on hand)\b|%|\bover\s*/\s*\(?under\)?|\bover\s*\(under\)|\(over\)\s*under")
+# A number somebody expects or allows for, never what was used: target, budget, plan, forecast, projection. ("Estimated" is
+# not here: a utility's estimated read is billed usage, read and flagged; beside an actual column it is not read either, see
+# ``_PLANNED_OR_ESTIMATED_HEADER``.) It drops a column only when it is the column's subject ("Budget kWh", "Plan kWh",
+# "Target therms", "Projected usage"): a tariff or plan NAME after the usage word, in brackets or behind a dash ("kWh (Plan
+# E-1)", "Usage (kWh) - Rate plan TOU-D", "Usage (budget plan)"), only names the rate the usage was billed under.
+_PLANNING_WORD = re.compile(r"\b(?:target\w*|budget\w*|plan|plans|planned|forecast\w*|projected|projections?)\b")
+# A tariff or billing plan NAME: "Rate plan ...", "budget plan", "budget billing", or "Plan" followed by a code ("Plan E-1", "Plan
+# TOU-D"). A bare "plan" ("Gallons - plan", "kWh (plan)") is a planned number.
+_TARIFF_PLAN_WORD = re.compile(
+    r"\b(?:(?:rate|billing|service|pricing|tariff|budget)\s+(?:billing\s+)?plans?|budget\s+billing|"
+    r"plans?\s+(?:[a-z]{1,4}-?\d\w*|[a-z]{1,5}-[a-z0-9]+))\b")
+_USAGE_OR_UNIT = re.compile(
+    r"\b(?:usage|use|used|consumption|consumed|quantity|qty|volume|kwh|mwh|gwh|kw|therms?|dth|dekatherms?|mmbtu|btu|ccf|mcf|"
+    r"cf|gal|gallons?|litres?|liters?|units?)\b")
+
+
+def _planning_is_subject(text: str) -> bool:
+    low = " ".join(text.lower().split())
+    unit = _USAGE_OR_UNIT.search(low)
+    tariff_spans = [t.span() for t in _TARIFF_PLAN_WORD.finditer(low)]
+    for m in _PLANNING_WORD.finditer(low):
+        if unit is None or m.start() < unit.start():
+            return True  # "Budget kWh", "Plan kWh", "Target therms", "Projected usage"; no usage word at all: "Budget amount"
+        between = low[unit.end():m.start()]
+        named_in_brackets = between.count("(") > between.count(")") or re.search(r"(?:^|\s)[-\u2013\u2014](?:\s|$)", between) is not None
+        if not (named_in_brackets and any(a <= m.start() < z for a, z in tariff_spans)):
+            return True  # "kWh (forecast)", "Usage plan": the planning word still says what the number is
+    return False
+
+
+class _NotUsageStrong:
+    """``_NOT_USAGE_STRONG.search(header)``: a header that is never a usage column (see ``_planning_is_subject``)."""
+
+    @staticmethod
+    def search(text: str) -> bool:
+        return bool(_NOT_USAGE_STRONG_RE.search(text.lower()) or _planning_is_subject(text))
+
+
+_NOT_USAGE_STRONG = _NotUsageStrong()
 _TIME_OF_USE = re.compile(r"\b(?:on[- ]peak|off[- ]peak|mid[- ]peak|shoulder)\b")
 _TOTAL_WORD = re.compile(r"\bboth\b|\+")  # a header that adds the parts up; "Total on-peak kWh" is still one part
 _BARE_PEAK = re.compile(r"\bpeak\b")  # "Peak kWh" beside "Off-peak kWh": the first of the time-of-use parts
 _NOT_USAGE_WEAK = re.compile(r"\b(?:solar|generated|exported)\b")
 _USAGE_WORD = re.compile(r"\b(?:actual|used|usage|consumption|consumed|delivered|billed|purchased|net)\b")
 _BLANK_PART = ("", "-", "\u2014", "\u2013")  # a time-of-use part printed as blank or a dash: zero use
+
+
+# Does the document talk of net, exported, credited or generated energy? Then a hyphen glued to a number ("Net kWh-850") is a
+# real minus sign, never a separator. Set for the length of one ``extract`` call.
+_NET_WORDING_RE = re.compile(r"\b(?:net|nem|export\w*|credit\w*|generat\w*|solar|sell-?back|returned|delivered to grid|to grid)\b|\bpv\b",
+                             re.IGNORECASE)
+_DOC_NET_WORDING: ContextVar[bool] = ContextVar("stationary_doc_net_wording", default=True)
+
+
+def _net_wording(parser_output: Any) -> bool:
+    stack = [parser_output]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if _NET_WORDING_RE.search(item):
+                return True
+        elif isinstance(item, dict):
+            stack.extend(v for k, v in item.items() if k not in ("document_id", "processing_run_id", "parser_name"))
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
 
 
 def _not_usage_header(text: str) -> bool:
@@ -555,7 +610,7 @@ _SPACE_GROUPED_RE = re.compile(
     r"\s*(?P<open>\()?\s*(?P<sign>-)?\s*[$\u20ac\u00a3]?\s*"
     r"(?P<num>[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?)"
     r"(?![\d.,])\s*(?P<close>\))?(?P<trail>-|\s?CR\b)?"
-    r"(?:\s*[A-Za-z\u00b5][A-Za-z\u00b3\u00b2/.\u00b5]{0,11})?\s*",
+    r"(?:\s*(?P<unit>[A-Za-z\u00b5][A-Za-z\u00b3\u00b2/.\u00b5]{0,11}))?\s*",
 )
 _EXPORTED_FROM_RE = re.compile(
     r"\bexported (?:from|by)\s+(.+?)(?:\s+(?:business |customer |online |web )?(?:portal|account|website)\b|\s+on\s|\s+\d{1,2}/\d{1,2}/\d{2,4}|$)",
@@ -1074,17 +1129,20 @@ def slash_dates_are_day_first(texts: Sequence[str]) -> bool:
     return day_first and not month_first
 
 
-def parse_number(text: str) -> tuple[float, str] | None:
+def parse_number(text: str, *, quantity: bool = False) -> tuple[float, str] | None:
     """First number in ``text`` as (value, token as written).
 
     Handles both thousands conventions ("1,234.5" and "1.234,5"), a decimal comma
     ("12,5"), and credits written "(1,234)", "-1,234", "1,234-" or "1,234 CR"
     (returned negative). A space as the thousands mark ("186 420") counts only when the whole text is that
-    number (``_SPACE_GROUPED_RE``): inside a line with other words or numbers it stays the first group only.
+    number (``_SPACE_GROUPED_RE``): inside a line with other words or numbers it stays the first group only. And only
+    for a cell known to hold a quantity: ``quantity=True`` (the cell sits under a usage/quantity/unit header, or the record
+    has a unit), or the text carries a unit word ("186 420 gal"). A bare "30 450" (days and usage in one cell) or "2 024"
+    is not merged: it reads as before, the first group.
     """
 
     spaced = _SPACE_GROUPED_RE.fullmatch(text.replace("−", "-"))
-    if spaced is not None and bool(spaced.group("open")) == bool(spaced.group("close")):
+    if spaced is not None and bool(spaced.group("open")) == bool(spaced.group("close")) and (quantity or spaced.group("unit")):
         digits = re.sub(r"[ \u00a0\u202f]", "", spaced.group("num")).replace(",", ".")
         value = float(digits)
         negative = bool(spaced.group("open") or spaced.group("sign") or spaced.group("trail"))
@@ -1112,6 +1170,13 @@ def parse_number(text: str) -> tuple[float, str] | None:
         match.group("trail")
     )
     return (-value if negative else value), match.group(0).strip()
+
+
+def record_number(record: "UsageRecord") -> tuple[float, str] | None:
+    """The number a record's quantity cell holds. A record read from a table column (it has the column's header) or one with a
+    unit is a known quantity cell, so a space-grouped "186 420" is one number."""
+
+    return parse_number(record.quantity.raw, quantity=bool(record.quantity_header or record.unit_raw))
 
 
 def detect_fuel(text: str, steam_aware: bool = False) -> tuple[str, str] | None:
@@ -1150,6 +1215,32 @@ def names_purchased_thermal(text: str) -> bool:
     return PURCHASED_THERMAL_RE.search(_norm(text)) is not None
 
 
+# Not a product: a street address ("5 Steam Plant Rd"), a company ("Downtown District Energy Inc"), or a party line ("Supplier:
+# ...", "Service address: ...", "Remit to ..."). Only product, service or line-item text says what was bought.
+_STREET_WORD = re.compile(
+    r"(?<![a-z0-9])(?:rd|road|st|street|ave|avenue|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pkwy|parkway|hwy|highway|"
+    r"plaza|pl|place|terrace|trail|circle|cir|suite|ste|po\s+box)\.?(?![a-z0-9])")
+_COMPANY_WORD = re.compile(
+    r"(?<![a-z0-9])(?:inc|llc|ltd|corp|corporation|co|company|lp|llp|plc|gmbh|authority|cooperative|coop|association|"
+    r"utilities|utility|partners|holdings)\.?(?![a-z0-9])")
+_PARTY_LABEL = re.compile(
+    r"^\W*(?:supplier|vendor|utility|provider|bill(?:ed)?\s+(?:to|from)|remit(?:\s+to|tance)?|pay(?:ee|\s+to)|customer|company|"
+    r"name|address|service\s+address|billing\s+address|mail(?:ing)?\s+address|site|facility|location|account\s+name|"
+    r"sold\s+to|ship\s+to|from|attn|contact)\b[^a-z0-9]*(?:[:#-]|$)")
+
+
+def names_purchased_thermal_product(text: str) -> bool:
+    """``names_purchased_thermal`` for product, service or line-item text only. An address ("Steam Plant Rd"), a company
+    ("... District Energy Inc", "Supplier: ... District Energy") or a labelled party line is not what was bought."""
+
+    low = _norm(text)
+    if PURCHASED_THERMAL_RE.search(low) is None:
+        return False
+    if _PARTY_LABEL.match(low) or _STREET_WORD.search(low) or _COMPANY_WORD.search(low):
+        return False
+    return True
+
+
 # What a column of a bulk-fuel sheet says the fuel is FOR ("Forklift fuel", "Fleet", "Boiler", "Standby generators"). The
 # category comes from this use, never from the fuel (propane and diesel serve both).
 MOBILE_USE_RE = re.compile(
@@ -1162,11 +1253,23 @@ STATIONARY_USE_RE = re.compile(
     r"(?![a-z0-9])")
 
 
+# A place or a shop, not a vehicle: "Car park boiler therms", "Fleet garage space heating", "Truck wash heater". The use is what
+# the subject phrase says ("boiler", "space heating", "heater"), not the vehicle word of the place that names it.
+_PLACE_OF_USE_RE = re.compile(
+    r"(?<![a-z0-9])(?:car\s+park(?:ing)?|parking(?:\s+(?:lot|garage|deck|structure))?|"
+    r"(?:fleet|vehicles?|trucks?|cars?|buses|bus|vans?|tractors?|trailers?|forklifts?)\s+"
+    r"(?:maintenance\s+|repair\s+|service\s+)?(?:garages?|depots?|yards?|shops?|workshops?|wash|washes|bays?|terminals?|"
+    r"sheds?|stops?|dealership|lots?|buildings?|facility|barns?|storage|parking)|"
+    r"(?:garage|wash(?:\s+bay)?|depot|bus\s+stop|truck\s+stop)(?=\s+(?:heat\w*|boilers?|furnaces?|heaters?|space)))"
+    r"(?![a-z0-9])")
+
+
 def use_of_header(text: str) -> str | None:
     """What a column header says the fuel is used for: ``"mobile"`` (a vehicle, forklift or fleet), ``"stationary"`` (a boiler,
     heater, generator, oven), ``"mixed"`` when it says both, None when it names no use. "Heating oil" is a fuel, not a use."""
 
     low = re.sub(r"heating\s+oil|heating\s+fuel\s+oil", " ", _norm(text).replace("_", " "))
+    low = _PLACE_OF_USE_RE.sub(" ", low)
     mobile, stationary = MOBILE_USE_RE.search(low) is not None, STATIONARY_USE_RE.search(low) is not None
     return "mixed" if mobile and stationary else "mobile" if mobile else "stationary" if stationary else None
 
@@ -1182,30 +1285,57 @@ FUEL_OIL_GRADES: dict[str, str] = {
     "residual_fuel_oil_no_6": "Residual Fuel Oil No. 6",
 }
 _OIL_WORD = r"(?:fuel\s+oil|heating\s+oil|oil|distillate(?:\s+fuel(?:\s+oil)?)?|residual(?:\s+fuel)?(?:\s+oil)?|bunker(?:\s+[a-c])?)"
-_OIL_GRADE_AFTER = re.compile(rf"(?<![a-z0-9]){_OIL_WORD}\s*(?:grade\s*)?(?:no\.?|number|#)\s*-?\s*([1-6])(?![0-9a-z.])")
-_OIL_GRADE_BEFORE = re.compile(rf"(?<![a-z0-9])(?:no\.?|number|#)\s*-?\s*([1-6])\s*(?:-\s*)?{_OIL_WORD}(?![a-z0-9])")
-_OIL_GRADE_BARE = re.compile(r"(?<![a-z0-9])(?:fuel\s+oil|oil|distillate)\s+([1-6])(?![0-9a-z.])")
+# A grade counts only behind a marker ("No.", "#", "number", "grade"): a bare digit beside an oil word ("fuel oil 1,186 gal",
+# "residual oil 2 deliveries", "Fuel oil 2") is a quantity or a count, never a grade.
+_GRADE_MARK = r"(?:grade\s*(?:no\.?|number|#)?|gr\.?\s*(?:no\.?|#)?|no\.?|number|#)"
+_OIL_GRADE_AFTER = re.compile(rf"(?<![a-z0-9]){_OIL_WORD}\s*{_GRADE_MARK}\s*-?\s*([1-6])(?![0-9a-z]|\.\d)")
+_OIL_GRADE_BEFORE = re.compile(rf"(?<![a-z0-9]){_GRADE_MARK}\s*-?\s*([1-6])\s*(?:-\s*)?{_OIL_WORD}(?![a-z0-9])")
+# any marked grade number anywhere in the text: two different ones are a conflict ("No. 2 and No. 6 fuel oil", "heating oil (No. 4)")
+_ANY_GRADE_MARK = re.compile(rf"(?<![a-z0-9]){_GRADE_MARK}\s*-?\s*([1-6])(?![0-9a-z]|\.\d|,\d)")
+_OIL_BLEND_WORD = re.compile(r"(?<![a-z0-9])(?:blends?|blended|cuts?|mix|mixes|mixed|mixture|co-?mingled|and/or)(?![a-z0-9])")
+_OIL_RESIDUAL_WORD = re.compile(r"(?<![a-z0-9])(?:residual|resid|bunker)(?![a-z0-9])")
 # "Tank No. 2 fuel oil", "Unit #4 oil": the number names a tank, a unit or an order, not a grade of oil
 _NOT_A_GRADE_PRECEDER = re.compile(
     r"(?:tank|unit|bldg|building|boiler|pump|meter|line|bay|dock|truck|account|acct|invoice|inv|ticket|order|po|route|stop|lot|"
     r"bin|drum|site|plant|room|floor|gate|door|cell|rack|location|loc)\s*(?:#|no\.?|number)?\s*$")
-_OIL_NAMED_NO2 = re.compile(r"(?<![a-z0-9])(?:heating\s+oil|distillate|dfo)(?![a-z0-9])")
+_OIL_NAMED_HEATING = re.compile(r"(?<![a-z0-9])heating\s+oil(?![a-z0-9])")
+_OIL_NAMED_DISTILLATE = re.compile(r"(?<![a-z0-9])(?:distillate|dfo)(?![a-z0-9])")
 _OIL_NAMED_NO6 = re.compile(r"(?<![a-z0-9])bunker(?:\s+c)?(?![a-z0-9])")
 _OIL_GRADE_OF_NUMBER = {"1": "distillate_fuel_oil_no_1", "2": "distillate_fuel_oil_no_2", "4": "distillate_fuel_oil_no_4",
                         "5": "residual_fuel_oil_no_5", "6": "residual_fuel_oil_no_6"}
 
 
 def precise_fuel_oil(low: str) -> str | None:
-    """The one fuel-oil grade a normalised text names, or None: no grade named (plain "fuel oil", "residual oil"), a
-    grade the factor table has no row for (No. 3), or two different grades in the text (a person decides). A bare
-    number counts only beside an oil word ("Tank No. 2" is not a grade)."""
+    """The one fuel-oil grade a product name states, or None: no grade named (plain "fuel oil", "residual oil", "Fuel oil 2"),
+    a grade the factor table has no row for (No. 3), two different grades anywhere in the text, blend/cut/mix wording, or a
+    grade that does not belong to the name ("heating oil (No. 4)", "residual oil No. 2"). A number counts only behind
+    "No.", "#", "number" or "grade" ("Tank No. 2" is not a grade). Only a product name is typed: a line that carries any other
+    number (a quantity, a date, a capacity) stays plain ``fuel_oil`` and a person chooses."""
 
-    grades = {m.group(1) for pattern in (_OIL_GRADE_AFTER, _OIL_GRADE_BEFORE, _OIL_GRADE_BARE) for m in pattern.finditer(low)
-              if not _NOT_A_GRADE_PRECEDER.search(low[max(0, m.start() - 16): m.start()])}
+    def usable(m: re.Match[str]) -> bool:
+        return not _NOT_A_GRADE_PRECEDER.search(low[max(0, m.start() - 16): m.start()])
+
+    marked = [m for m in _ANY_GRADE_MARK.finditer(low) if usable(m)]
+    if _OIL_BLEND_WORD.search(low) or len({m.group(1) for m in marked}) > 1:
+        return None
+    if re.search(r"\d", _ANY_GRADE_MARK.sub(" ", low)):
+        return None  # a quantity, a date or a capacity is on the line: not a product name
+    grades = {m.group(1) for pattern in (_OIL_GRADE_AFTER, _OIL_GRADE_BEFORE) for m in pattern.finditer(low) if usable(m)}
+    grades |= {m.group(1) for m in marked}
+    heating, distillate = _OIL_NAMED_HEATING.search(low), _OIL_NAMED_DISTILLATE.search(low)
+    residual = _OIL_RESIDUAL_WORD.search(low)
     codes = {_OIL_GRADE_OF_NUMBER.get(g) for g in grades}
-    if _OIL_NAMED_NO2.search(low) and not (grades - {"2"}):
+    if heating and (grades - {"2"} or residual):
+        return None
+    if (heating or distillate) and not grades:
         codes.add("distillate_fuel_oil_no_2")
+    if residual and not _OIL_NAMED_NO6.search(low) and (grades - {"4", "5", "6"} or (heating or distillate)):
+        return None  # "residual oil No. 2": the name and the grade disagree
+    if distillate and grades & {"5", "6"}:
+        return None
     if _OIL_NAMED_NO6.search(low):
+        if grades - {"6"}:
+            return None
         codes.add("residual_fuel_oil_no_6")
     if len(codes) == 1:
         code = next(iter(codes))
@@ -1356,6 +1486,13 @@ class StationaryCombustionExtractor:
 
     # ---------------------------------------------------------------------------------
     def extract(self, parser_output: dict, targets: Sequence[dict], evidence_id: str) -> ExtractionOutcome:
+        token = _DOC_NET_WORDING.set(_net_wording(parser_output))
+        try:
+            return self._extract_document(parser_output, targets, evidence_id)
+        finally:
+            _DOC_NET_WORDING.reset(token)
+
+    def _extract_document(self, parser_output: dict, targets: Sequence[dict], evidence_id: str) -> ExtractionOutcome:
         document_id = str(parser_output.get("document_id") or "")
         if not document_id:
             raise ValueError("parser_output must include a non-empty 'document_id'.")
@@ -1555,7 +1692,7 @@ class StationaryCombustionExtractor:
             notes.append("This run log names no fuel. Choose the fuel for each line when you review it.")
 
         if self.CANONICAL_TYPE_ID == CANONICAL_TYPE_ID and doc_fuel.raw and (named := detect_fuel(doc_fuel.raw)) is not None \
-                and named[1] in UNIT_ONLY_GAS_CUES and any(names_purchased_thermal(c.text) for r in rows for c in r.cells):
+                and named[1] in UNIT_ONLY_GAS_CUES and any(names_purchased_thermal_product(c.text) for r in rows for c in r.cells):
             # the only sign of a fuel is a heat unit ("therms") and the document names steam, district heat or cooling:
             # purchased energy, not natural gas. Held, never typed as a combusted fuel.
             return ExtractionOutcome(
@@ -1706,8 +1843,8 @@ class StationaryCombustionExtractor:
         cell = last.quantity.cells[0] if last.quantity.cells else None
         if cell is None or re.match(r"\s*total\b", cell.text, re.IGNORECASE) is None:
             return table
-        numbers = [parse_number(r.quantity.raw) for r in lines]
-        total = parse_number(last.quantity.raw)
+        numbers = [record_number(r) for r in lines]
+        total = record_number(last)
         units = {self._find_unit(r.unit_raw) for r in lines if r.unit_raw}
         if (not all(numbers) or total is None or len(units) != 1 or None in units
                 or not all(r.hint and r.hint_kind == "meter" for r in lines)):
@@ -1721,7 +1858,7 @@ class StationaryCombustionExtractor:
 
     def _printed_meter_total(self, table: list[UsageRecord], rows: Sequence[Row]) -> UsageRecord | None:
         units = {self._find_unit(r.unit_raw) if r.unit_raw else None for r in table}
-        numbers = [parse_number(r.quantity.raw) for r in table]
+        numbers = [record_number(r) for r in table]
         last_row = max((r.quantity.row.index for r in table if r.quantity.row is not None), default=None)
         if len(units) != 1 or None in units or not all(numbers) or last_row is None:
             return None
@@ -2027,7 +2164,7 @@ class StationaryCombustionExtractor:
                 more.append(note)
 
     def _amount(self, record: UsageRecord, hint: Located | None) -> tuple[float, str | None] | None:
-        number = parse_number(record.quantity.raw)
+        number = record_number(record)
         if number is None:
             return None
         return number[0], self._find_unit(record.unit_raw or (hint.raw if hint else ""))
@@ -2375,7 +2512,8 @@ class StationaryCombustionExtractor:
             if best is not None and len(label) <= len(best[0]):
                 continue
             raw_rest = " ".join(text.split())[len(label):]
-            if raw_rest[:1] == "-" and raw_rest[1:2].isdigit() and label[-1:].isalpha():
+            if raw_rest[:1] == "-" and raw_rest[1:2].isdigit() and label[-1:].isalpha() and not _DOC_NET_WORDING.get() \
+                    and not _NET_WORDING_RE.search(label):
                 raw_rest = raw_rest[1:]  # "Total usage-1,200": a hyphen glued between the label and the number is no minus sign
             stripped = raw_rest.lstrip()
             # "Total Usage (Therms): 1,234" - a parenthetical belongs to the label
@@ -3481,10 +3619,12 @@ class StationaryCombustionExtractor:
                 columns["date"] = index
             if "meter" not in columns and _METER_HEADER.fullmatch(bare):
                 columns["meter"] = index  # the row's own meter number, for a bill of several meters
-        if len(texts) == 2 and "date" not in columns:
-            other = texts[1 - columns["quantity"]].strip(" :#")
-            if other in _PERIOD_LABEL_HEADERS:
-                columns["label_period"] = 1 - columns["quantity"]  # the label column names the period
+        # "Month | Therms" or "Month | Therms | Targeted reduction therms": the one column left besides the quantity (a column that
+        # is never usage - a target, a budget, a plan, a variance - does not count) names the period of each line
+        left = [i for i, t in enumerate(texts) if i != columns["quantity"] and t.strip(" :#") and not self._not_usage(t)]
+        if "date" not in columns and len(left) == 1 and (len(texts) == 2 or any(self._not_usage(t) for t in texts)):
+            if texts[left[0]].strip(" :#") in _PERIOD_LABEL_HEADERS:
+                columns["label_period"] = left[0]  # the label column names the period
         if columns.get("product") is not None and texts[columns["product"]].strip(" :#") in _GENERIC_PRODUCT_HEADERS:
             taken = set(columns.values())
             better = next((i for i, t in enumerate(texts) if i not in taken
@@ -3666,7 +3806,7 @@ class StationaryCombustionExtractor:
         for later in rows[position:]:
             assigned = self._assign_columns(later, header_cells)
             qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
-            if (qty is not None and parse_number(qty.text) is not None
+            if (qty is not None and parse_number(qty.text, quantity=True) is not None
                     and any(parse_date(c.text) for c in later.cells)):
                 return True
         return False
@@ -3790,7 +3930,7 @@ class StationaryCombustionExtractor:
                 leading_skips += 1  # "Demand Charge ... $3,950.00": a flat charge listed before the first usage line
                 continue
             qty_cell = assigned.get(columns["quantity"])
-            number = parse_number(qty_cell.text) if qty_cell is not None else None
+            number = parse_number(qty_cell.text, quantity=True) if qty_cell is not None else None
             qty_cells = [qty_cell] if qty_cell is not None else []
             if "tou_sum" in columns:
                 # only time-of-use columns: the sum of this row's parts. A blank or dash part is 0 when another part is a
@@ -3804,7 +3944,7 @@ class StationaryCombustionExtractor:
                 for index, cell in zip(tou, parts):
                     if cell is None or cell.text.strip() in _BLANK_PART:
                         continue
-                    n = parse_number(cell.text)
+                    n = parse_number(cell.text, quantity=True)
                     unit = self._canonical_unit(header_texts[index]) or self._find_unit(header_texts[index])
                     if n is None:
                         continue  # "N/A", "*", text: no figure printed, counts as 0 while another part is a number
@@ -3900,7 +4040,7 @@ class StationaryCombustionExtractor:
             seen_quantities: dict[tuple[float, str], list[frozenset[str]]] = {}
             kept = []
             for record in records:
-                parsed_quantity = parse_number(record.quantity.raw)
+                parsed_quantity = record_number(record)
                 repeat_key = (parsed_quantity[0] if parsed_quantity else math.nan, _norm(record.unit_raw or ""))
                 blocks = _block_names(record)
                 if parsed_quantity is not None and repeat_key in seen_quantities:
@@ -3915,7 +4055,7 @@ class StationaryCombustionExtractor:
             # quantity is the sum of them. It restates them, so it is not a record. (A table whose lines carry no
             # dates at all is not judged this way: a third line may equal the first two by chance.)
             last = records[-1]
-            parsed = [parse_number(r.quantity.raw) for r in records]
+            parsed = [record_number(r) for r in records]
             if (last.start is None and last.end is None and not last.hint and all(parsed)
                     and all(r.start is not None or r.hint for r in records[:-1])
                     and last.quantity.row is not None
@@ -4135,7 +4275,7 @@ class StationaryCombustionExtractor:
     def _quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
         """Usage table rows, else a labeled quantity (subclasses add more layouts)."""
 
-        if self.USES_LAYOUT and self._mixed_use_table(rows):
+        if self.USES_LAYOUT and (self._mixed_use_table(rows) or self._mobile_column_beside_read_column(rows)):
             return []  # fuel columns for a forklift beside columns for a boiler: no reader takes a column of it
         records = self._usage_table_records(rows) or self._labeled_quantity_records(rows)
         if not records and self._reads_period_rows(rows):
@@ -4200,8 +4340,25 @@ class StationaryCombustionExtractor:
         if len(uses) > 1 or "mixed" in uses:
             return []
         if uses == {"mobile"}:
-            return [r for r in kept if use_of_header(r.quantity_header or "") is None]
+            return []  # a forklift column beside a column that names no use ("Forklift propane | Propane (gal)"): never assume it is stationary
         return kept
+
+    def _mobile_column_beside_read_column(self, rows: Sequence[Row]) -> bool:
+        """A usage table whose other column is a fuel for a forklift or a fleet ("Forklift propane | Propane (gal)") while the
+        column it would read says no such use: which column is whose is not clear, so nothing is read (never assumed stationary)."""
+
+        for row in rows:
+            header = self._usage_header(row)
+            if header is None:
+                continue
+            texts = [_norm(c.text) for c in row.cells]
+            own = use_of_header(texts[header["quantity"]])
+            if own in ("mobile", "mixed"):
+                continue  # judged per record (``_without_purchased_thermal``)
+            if any(i != header["quantity"] and use_of_header(t) in ("mobile", "mixed") and detect_fuel(t) is not None
+                   for i, t in enumerate(texts)):
+                return True
+        return False
 
     @staticmethod
     def _mixed_use_table(rows: Sequence[Row]) -> bool:
@@ -4370,7 +4527,7 @@ class StationaryCombustionExtractor:
                     unit_text, unit_cell = cell.text.strip(), cell
         records: list[UsageRecord] = []
         for row, label_cell, label, value_cell, value in listed:
-            number = parse_number(value or "")
+            number = parse_number(value or "", quantity=True)
             if number is None or value_cell is None or (value or "").strip().startswith("$"):
                 continue
             quantity = Located(number[1], [value_cell], row, CONF_TABLE, label_cell, context=row.text)
@@ -4391,7 +4548,7 @@ class StationaryCombustionExtractor:
             return []
         stated_numbers = [n[0] for n in (parse_number(t) for t in totals) if n is not None]
         stated = stated_numbers[0] if stated_numbers else None
-        added = sum(n[0] for n in (parse_number(r.quantity.raw) for r in records) if n is not None)
+        added = sum(n[0] for n in (record_number(r) for r in records) if n is not None)
         if stated is not None and abs(stated - added) > max(0.5, abs(stated) * 1e-6) and len(records) == len(listed):
             records[0].total_check = (f"The {len(records)} periods add up to {added:,.0f}, but the document's own "
                                       f"total is {stated:,.0f}. Check the rows against the document.")
@@ -4410,12 +4567,12 @@ class StationaryCombustionExtractor:
         placed: list[float] = []
         for candidate in outcome.candidates:
             if candidate.get("field_name") == "activity_quantity" and candidate.get("raw_value") is not None:
-                number = parse_number(str(candidate["raw_value"]))
+                number = parse_number(str(candidate["raw_value"]), quantity=True)
                 if number is not None:
                     placed.append(number[0])
         missing: list[str] = []
         for _row, _label_cell, label, _value_cell, value in listed:
-            number = parse_number(value or "")
+            number = parse_number(value or "", quantity=True)
             if number is not None and number[0] in placed and not (value or "").strip().startswith("$"):
                 placed.remove(number[0])
                 continue
@@ -4894,7 +5051,7 @@ class StationaryCombustionExtractor:
         values["activity_unit"] = None
         if record is None:
             return values
-        number = parse_number(record.quantity.raw)
+        number = record_number(record)
         fuel = detected[0] if detected else None
         if record.unit_conflict:
             unit_hint = None
