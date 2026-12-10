@@ -141,9 +141,9 @@ def test_the_service_reads_only_the_latest_event_of_each_facility() -> None:
 
 
 # --- an engagement with no Methodology at all (the e2e core path) -------------------------------------------------------
-def test_an_engagement_with_no_methodology_reads_its_engagement_tree_and_recalculation_at_setups_share() -> None:
+def test_an_engagement_with_no_methodology_reads_its_engagement_tree_and_recalculation_in_full() -> None:
     """Facility added in Setup, a natural gas bill filed on its line, no Methodology answers: every read is 200 and the
-    line is there, counted at Setup's share (100 when none was typed), labelled as Setup's."""
+    line is there, counted in full (no consolidation approach accepted yet), labelled as the default."""
 
     from backend.app.services import evidence_cache
     from backend.tests.db import _evidence_scale as scale
@@ -161,6 +161,6 @@ def test_an_engagement_with_no_methodology_reads_its_engagement_tree_and_recalcu
         assert recalculation.status_code == 200, recalculation.text[:300]
     body = recalculation.json()
     line = next(ln for ln in body["calculation_lines"] if ln["key"] == scale.GAS_LINE)
-    assert line["consolidated_share_pct"] == 100.0 and line["consolidated_share_source"]["kind"] == "setup"
+    assert line["consolidated_share_pct"] == 100.0 and line["consolidated_share_source"]["kind"] == "default"
     assert line["share_unmapped"] is False and body["consolidation_approach"] is None
     assert not [i for i in body["needs_input"] if str(i["kind"]).startswith(("consolidated_share", "moved_"))]
