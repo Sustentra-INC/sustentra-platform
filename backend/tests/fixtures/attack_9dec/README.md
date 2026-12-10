@@ -28,7 +28,7 @@ is the scorer gate's business (`notes/test-corpus/scorer/gate.py`), not this tes
 
 Where staging is still wrong, the manifest holds the CORRECT expectation plus `known_gap: {id, reason}` and the test is
 `xfail(strict=True)`. When a fix lands the test XPASSes and fails: the fix deletes the `known_gap` entry. Open gaps:
-`R587-FP-WORDS`, `GAP-ELEC-RATE-AS-QTY`, `GAP-GLUED-HYPHEN`, `GAP-DUP-LINE-WORDS`, `GAP-PLACE-CONTRADICT`.
+`GAP-ELEC-RATE-AS-QTY`, `GAP-GLUED-HYPHEN`, `GAP-PLACE-CONTRADICT` (`R587-FP-WORDS` was fixed in #593 and `GAP-DUP-LINE-WORDS` in #592).
 
 ## Adding a case
 

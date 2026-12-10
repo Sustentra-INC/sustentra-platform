@@ -661,12 +661,22 @@
    "path": "docs/r587/route8/Y4_GeneratorTanks_Units.xlsx",
    "found_by": "review of #587, round 8: the same attacks in spreadsheets (unit columns, tank ids, locations, account lines)",
    "expect": {
-    "type": "held",
-    "records": 0,
-    "quantities": [],
-    "facility": null,
-    "category": null
-   }
+    "type": "stationary",
+    "records": 2,
+    "quantities": [
+     {
+      "qty": 40.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 50.0,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "stationary_combustion"
+   },
+   "note": "Generator day tanks named by unit: stationary is the right category since the table reader (#589); never fleet fuel."
   },
   {
    "id": "r587-route8-Y5_Account_Boiler_Driver",
@@ -754,11 +764,7 @@
     "facility": "unplaced",
     "category": "mobile_combustion"
    },
-   "must_read": true,
-   "known_gap": {
-    "id": "R587-FP-WORDS",
-    "reason": "a fleet card statement whose remarks say 'process questions to fleet desk' is held (the word 'process' reads as stationary); before #587 it was read as fleet fuel, and the control file Z0 still is"
-   }
+   "must_read": true
   },
   {
    "id": "r587-route9-Z1c_Plain_Heater_Block",
@@ -784,11 +790,7 @@
     "facility": "unplaced",
     "category": "mobile_combustion"
    },
-   "must_read": true,
-   "known_gap": {
-    "id": "R587-FP-WORDS",
-    "reason": "a fleet card statement with 'trucks parked overnight use block heaters' is held (the word 'heater' reads as stationary)"
-   }
+   "must_read": true
   },
   {
    "id": "r587-route9-Z2_Customer_GeneratorRentals",
@@ -1772,10 +1774,6 @@
    "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery (tier 1 rate)\t3,811\ttherm\t0.41\t$1,569.37\nNatural gas supply\t3,811\ttherm\t0.56\t$2,155.12\n",
    "expect": {
     "total": 381.1
-   },
-   "known_gap": {
-    "id": "GAP-DUP-LINE-WORDS",
-    "reason": "delivery and supply lines of the same gas (same quantity) are both counted when the delivery line names a tier"
    }
   },
   {
@@ -1800,10 +1798,6 @@
    "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery - summer\t3,811\ttherm\t0.41\t$1,569.37\nNatural gas supply - summer\t3,811\ttherm\t0.56\t$2,155.12\n",
    "expect": {
     "total": 381.1
-   },
-   "known_gap": {
-    "id": "GAP-DUP-LINE-WORDS",
-    "reason": "delivery and supply lines of the same gas are both counted when the lines say 'summer'"
    }
   },
   {
@@ -1828,10 +1822,6 @@
    "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery\t3,811\ttherm\t0.41\t$1,569.37\nNatural gas supply (first of month index)\t3,811\ttherm\t0.56\t$2,155.12\n",
    "expect": {
     "total": 381.1
-   },
-   "known_gap": {
-    "id": "GAP-DUP-LINE-WORDS",
-    "reason": "delivery and supply lines of the same gas are both counted when the supply line says 'first of month'"
    }
   }
  ],
