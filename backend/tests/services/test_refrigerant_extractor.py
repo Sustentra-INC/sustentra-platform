@@ -1060,3 +1060,98 @@ def test_supplier_invoice_without_a_service_table_keeps_its_lines(targets: list[
             "R-404A refrigerant 25 lb cylinder\t2\t$300.00\t$600.00\n")
     outcome = RefrigerantServiceExtractor().extract(_text_output(text), targets, "EV-1")
     assert outcome.records == 1
+
+
+# --- a recovery-only work order: the invoice line repeating the recovered gas is not gas added (MVP-440) --------------
+RECOVERY_ONLY_TABLE = """ArcticPeak Mechanical Services
+SERVICE WORK ORDER
+Date of service\tJul 22, 2025
+Technician\tLuis Arredondo
+Equipment\tRTU-3, rooftop unit serving Dock Freezer Zone B
+Refrigerant\tR-404A
+REFRIGERANT ACCOUNTING
+Item\tRefrigerant\tQuantity (lb)
+Refrigerant recovered\tR-404A\t30.0
+WORK PERFORMED
+Recovered 30.0 lb R-404A from the unit and reclaimed it to cylinder AP-CYL-4471. Nothing was charged or added.
+CHARGES
+Description\tQty\tRate\tAmount
+Labor, refrigeration technician\t3.4 hr\t$145.00\t$493.00
+R-404A refrigerant\t30.0 lb\t$38.50\t$1,155.00
+Subtotal\t\t\t$1,648.00
+"""
+
+RECOVERY_ONLY_TICKET = """Thermo Reefer Service
+SERVICE TICKET TMR-1\tDATE 2025-10-02
+LOCATION\tTacoma Cold Hub
+UNIT\tR-401 trailer unit
+REFRIGERANT\tR-404A
+WORK\tRecovered refrigerant from the unit and reclaimed it. No refrigerant was charged.
+Description\tQty\tUnit\tUnit price\tAmount
+R-404A refrigerant\t30.0\tlb\t13.90\t417.00
+Technician labor\t1.5\thr\t135.00\t202.50
+"""
+
+
+def _recovery(text: str, targets: list[dict]) -> Any:
+    return RefrigerantServiceExtractor().extract(_text_output(text), targets, "EV-1")
+
+
+@pytest.mark.parametrize("text", [RECOVERY_ONLY_TABLE, RECOVERY_ONLY_TICKET], ids=["quantity_table", "service_line_only"])
+def test_an_invoice_line_repeating_the_recovered_gas_is_not_a_record_of_gas_added(targets: list[dict], text: str) -> None:
+    outcome = _recovery(text, targets)
+    assert outcome.halt_reason is None and outcome.records == 0 and outcome.candidates == []
+    assert any("recovered from equipment and none added" in n for n in outcome.notes)
+
+
+@pytest.mark.parametrize("negation", ["No refrigerant was charged or added.", "Nothing was added.", "None charged.",
+                                      "Gas was not recharged or topped off."])
+def test_the_same_for_every_way_of_saying_nothing_went_in(targets: list[dict], negation: str) -> None:
+    text = RECOVERY_ONLY_TICKET.replace("No refrigerant was charged.", negation)
+    assert _recovery(text, targets).records == 0
+
+
+@pytest.mark.parametrize("worded", ["Recharged the unit.", "Added 30 lb to the system.", "Topped off to nameplate.",
+                                    "Recovered the old charge and charged new R-404A."])
+def test_a_charge_in_the_work_keeps_the_invoice_line_as_gas_added(targets: list[dict], worded: str) -> None:
+    text = RECOVERY_ONLY_TICKET.replace("Recovered refrigerant from the unit and reclaimed it. No refrigerant was charged.", worded)
+    outcome = _recovery(text, targets)
+    assert outcome.records == 1
+    assert _by_field(outcome.candidates)["refrigerant_added"]["normalized_value"] == 30
+
+
+def test_a_recovered_zero_is_not_a_recovery(targets: list[dict]) -> None:
+    text = RECOVERY_ONLY_TICKET.replace("Recovered refrigerant from the unit and reclaimed it. No refrigerant was charged.",
+                                        "Recovered 0.0 lb. Replaced the O-ring.")
+    assert _recovery(text, targets).records == 1
+
+
+def test_an_invoice_quantity_that_is_not_the_recovered_one_is_left_for_the_reviewer(targets: list[dict]) -> None:
+    text = RECOVERY_ONLY_TICKET.replace("Recovered refrigerant from the unit", "Recovered 12.0 lb from the unit")
+    assert _recovery(text, targets).records == 1  # signals disagree: kept, flagged as before, never dropped on a guess
+
+
+def test_the_added_wins_merge_is_unchanged_by_the_recovery_rule(targets: list[dict]) -> None:
+    outcome = RefrigerantServiceExtractor().extract(_text_output(EVENT_WORK_ORDER), targets, "EV-1")
+    assert outcome.records == 1
+    fields = _by_field(outcome.candidates)
+    assert fields["refrigerant_added"]["normalized_value"] == 12.5 and fields["refrigerant_recovered"]["normalized_value"] == 0
+    # "reclaimed" beside a charging verb is still gas added (the gas came from a reclaim cylinder)
+    text = EVENT_WORK_ORDER.replace("Evacuated and charged 12.5 lb R-404A.", "Charged 12.5 lb reclaimed R-404A into the system.")
+    assert RefrigerantServiceExtractor().extract(_text_output(text), targets, "EV-1").records == 1
+
+
+def test_an_invoice_line_with_its_own_date_is_a_log_line_not_a_bill_and_stays(targets: list[dict]) -> None:
+    text = RECOVERY_ONLY_TICKET.replace("R-404A refrigerant\t30.0\tlb\t13.90\t417.00", "07/22/2025\tR-404A refrigerant\t30.0\tlb\t13.90\t417.00")
+    assert _recovery(text, targets).records == 1
+
+
+def test_recovery_billing_is_dropped_only_where_nothing_else_was_added_in_the_document(targets: list[dict]) -> None:
+    """A second gas that was charged keeps both its event and the other gas's invoice line for the reviewer."""
+
+    text = RECOVERY_ONLY_TABLE.replace(
+        "Refrigerant recovered\tR-404A\t30.0\n",
+        "Refrigerant recovered\tR-404A\t30.0\nRefrigerant added (top-up)\tR-22\t4.0\n")
+    outcome = _recovery(text, targets)
+    assert outcome.records >= 1
+    assert 4 in [c["normalized_value"] for c in outcome.candidates if c["field_name"] == "refrigerant_added"]

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import re
-
 import copy
 import logging
 import re
@@ -98,6 +96,7 @@ from backend.app.services.stationary_combustion_extractor import (
 from backend.app.services.stationary_combustion_extractor import (
     ELECTRIC_UNITS,
     StationaryCombustionExtractor,
+    detect_fuel,
 )
 
 CLASSIFIER_TARGET_STATUSES = {"classified", "multi_type_candidate"}
@@ -130,6 +129,18 @@ _EQUIPMENT_WORDS = re.compile(
     re.IGNORECASE)
 # A company's own GHG summary says CO2e (with a subscript 2 too: the text is folded first), scopes, an inventory, emissions.
 _GHG_STRONG_WORDS = re.compile(r"\bscope\s*[123]\b|\bt?co2\s?-?e\b|\bmtco2|\btonnes?\b.{0,12}\bco2", re.IGNORECASE)
+
+
+# What a quantity column or a stream cell names, to tell electricity from a fuel and both from what neither type reads.
+_ELECTRIC_NAME = re.compile(r"\b(?:electric\w*|power|kwh|mwh|gwh)\b", re.IGNORECASE)
+_FUEL_NAME = re.compile(
+    r"\b(?:natural gas|gas|propane|lpg|diesel|gasoline|petrol|fuel oil|heating oil|kerosene|coal|biomass|fuel|therms?|ccf|mcf)\b",
+    re.IGNORECASE)
+_OTHER_NAME = re.compile(
+    r"\b(?:steam|chilled|cooling|district\s+(?:heat\w*|cool\w*)|water|sewer|waste|refrigerant\w*|solar|generat\w*|export\w*|"
+    r"feed[- ]?in|net[- ]metering|renewable|green)\b", re.IGNORECASE)
+_TABLE_PARSER_KINDS = frozenset({"excel", "xls", "csv", "docx", "doc", "text"})
+KIND_ELECTRICITY, KIND_FUEL = "electricity", "fuel"
 
 
 def _digit_cell(text: str) -> bool:
@@ -1115,18 +1126,29 @@ class PipelineOrchestrationService:
             # The kind of use decides, never a default: vehicles (a truck, a van, a forklift, a fleet, TRK- or unit numbers)
             # make it mobile fuel; equipment (a boiler, a generator, a furnace) or a gas-only unit makes it stationary;
             # both together, or neither with a liquid or solid fuel, is left to a person (no type).
-            vehicle = bool(_VEHICLE_WORDS.search(folded))
-            equipment = bool(_EQUIPMENT_WORDS.search(folded))
-            gas_only = all(fuel_units.dimension_of(r.unit_raw or "") in (fuel_units.GAS_VOLUME, fuel_units.ENERGY)
-                           for r in records if fuel_units.canonical_unit(r.unit_raw) not in ELECTRIC_UNITS)
-            if vehicle and not equipment:
-                chosen = MOBFUEL_TYPE_ID
-            elif (equipment or gas_only) and not vehicle:
-                chosen = FUELQTY_TYPE_ID
-            else:
+            fuel_type = PipelineOrchestrationService._layout_fuel_type(
+                folded, [r.unit_raw or "" for r in records if fuel_units.canonical_unit(r.unit_raw) not in ELECTRIC_UNITS])
+            if fuel_type is None:
                 return None
+            chosen = fuel_type
             extractor = MobileCombustionExtractor() if chosen == MOBFUEL_TYPE_ID else StationaryCombustionExtractor()
         return chosen if extractor.confirms(parser_output) else None
+
+    @staticmethod
+    def _layout_fuel_type(folded: str, units: list[str]) -> str | None:
+        """Mobile or stationary fuel for the fuel units a table's data lines state: the kind of use decides, never a default.
+        Vehicles (a truck, a van, a forklift, a fleet, TRK- or unit numbers) make it mobile fuel; equipment (a boiler, a
+        generator, a furnace) or a gas-only unit makes it stationary; both together, or neither with a liquid or solid fuel,
+        is left to a person (``None``)."""
+
+        vehicle = bool(_VEHICLE_WORDS.search(folded))
+        equipment = bool(_EQUIPMENT_WORDS.search(folded))
+        gas_only = all(fuel_units.dimension_of(u) in (fuel_units.GAS_VOLUME, fuel_units.ENERGY) for u in units)
+        if vehicle and not equipment:
+            return MOBFUEL_TYPE_ID
+        if (equipment or gas_only) and not vehicle:
+            return FUELQTY_TYPE_ID
+        return None
 
     @staticmethod
     def _electricity_reroute(canonical_type_id: str | None, parser_output: dict) -> bool:
@@ -1510,6 +1532,174 @@ class PipelineOrchestrationService:
         except Exception as exc:  # a split that cannot be worked out is a normal read, never a failed one
             logger.warning("split_plan_failed", extra={"error_type": type(exc).__name__})
             return None
+
+    @staticmethod
+    def _layout_reading_kind(record: Any) -> str | None:
+        """What a reading of a table is evidence of: ``electricity`` (a kWh or MWh quantity whose header or stream names no
+        fuel), ``fuel`` (a fuel unit whose header or stream does not name electricity), or ``None``: a quantity whose unit and
+        words disagree ("Natural gas (kWh)"), that is not a fuel unit, or that names something neither type reads (steam,
+        water, solar generation). Only the reading's own unit, header and stream decide, never the rest of the table."""
+
+        unit = fuel_units.canonical_unit(record.unit_raw)
+        if not unit:
+            return None
+        text = " ".join(t for t in (record.quantity_header, record.fuel.raw if record.fuel is not None else None) if t)
+        if _OTHER_NAME.search(text):
+            return None
+        if unit in ELECTRIC_UNITS:
+            return None if (_FUEL_NAME.search(text) or detect_fuel(text)) else KIND_ELECTRICITY
+        if fuel_units.dimension_of(unit) not in (fuel_units.ENERGY, fuel_units.GAS_VOLUME, fuel_units.LIQUID_VOLUME,
+                                                 fuel_units.MASS, fuel_units.FUEL_EQUIVALENT) or _ELECTRIC_NAME.search(text):
+            return None
+        return KIND_FUEL
+
+    def plan_table_split(self, *, local_file_path: str, document_id: str, engagement_id: str, org_id: str | None,
+                         mime_type: str | None = None, file_name: str | None = None) -> list[ds.TablePart] | None:
+        """How a spreadsheet, CSV file or Word table that holds two kinds of evidence (electricity and gas, say, side by side
+        or one under the other) is split into one file per kind, each read on its own; ``None`` to read it as one document.
+
+        A part is made only when everything below holds, so a doubtful file is read as it is today, never guessed at:
+        the table's own layout reads it (a laid-out page, running text and a GHG summary never come here); each reading's own
+        unit and words say which kind it is (a column that cannot be assigned goes into no part); the fuel kind is mobile or
+        stationary by the same rule a single table gets; there are at least two kinds, each a part of its own; each part,
+        written out and read as an upload is, is typed as its kind by the rules (never untyped, never by a guess) and its
+        type's reader gives exactly the readings it was cut for (period, quantity, facility), no more and no fewer. A
+        quantity is in one part only, so nothing is counted twice. Never raises; reads nothing paid."""
+
+        try:
+            path = Path(local_file_path)
+            if not org_id or ParserService.parser_kind(path, mime_type) not in _TABLE_PARSER_KINDS:
+                return None
+            parser_output = self._parser_service.parse_document(
+                file_path=str(path), document_id=document_id, processing_run_id=self._id_factory("split", document_id),
+                mime_type=mime_type, org_id=org_id)
+            if parser_output.get("status") not in ("parsed", "partial"):
+                return None
+            reader = StationaryCombustionExtractor()
+            rows = reader._rows(parser_output)
+            if not rows or self._reads_as_ghg_summary(rows, parser_output):
+                return None
+
+            def classify(piece: dict, name: str | None) -> dict:
+                return cast(dict, self._classification_service.classify(
+                    {"document_id": document_id, "engagement_id": engagement_id, "file_name": name, "parser_output": piece}))
+
+            whole = classify(parser_output, file_name)
+            primary = whole.get("primary_canonical_type_id")
+            if whole.get("status") in CLASSIFIER_TARGET_STATUSES and primary not in (ELEC_TYPE_ID, FUELQTY_TYPE_ID, MOBFUEL_TYPE_ID):
+                return None  # the rules took it for something else: a summary, an asset list, a water bill
+            if any(m.get("canonical_type_id") in SUMMARY_TYPES and float(m.get("confidence") or 0) >= FUEL_CONTENT_CHECK_FLOOR
+                   for m in whole.get("candidate_matches") or [] if isinstance(m, dict)):
+                return None
+            from backend.app.services import table_layout
+
+            fuel_units_seen: list[str] = []
+
+            def kind_of(record: Any) -> str | None:
+                kind = self._layout_reading_kind(record)
+                if kind == KIND_FUEL:
+                    fuel_units_seen.append(record.unit_raw or "")
+                return kind
+
+            found = table_layout.split_by_kind(rows, kind_of)
+            if len(found) < 2:
+                return None
+            folded = unicodedata.normalize("NFKC", "\n".join(
+                str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)))
+            types: dict[str, str | None] = {KIND_ELECTRICITY: ELEC_TYPE_ID,
+                                            KIND_FUEL: self._layout_fuel_type(folded, sorted(set(fuel_units_seen)))}
+            parts: list[ds.TablePart] = []
+            # A part's file name says no kind ("fuel" in a name reads as a fuel card to the classifier): the kind of each part is
+            # in the parent's message, and the part is typed by its content.
+            for number, (kind, part) in enumerate(sorted(found.items(), key=lambda kv: str(types.get(kv[0]))), start=1):
+                type_id = types.get(kind)
+                if type_id is None:
+                    continue  # the fuel's use is not told: no part, as a single table of it is not typed either
+                content = ds.table_part_bytes(part.sheets)
+                name = ds.table_part_file_name(file_name or "", f"part {number}")
+                if not self._table_part_reads_as(content, name, type_id, part.expected, document_id, engagement_id, classify):
+                    return None  # one part that does not read back as cut: the file is read whole, not half split
+                parts.append(ds.TablePart(type_id, name, content, len(part.expected)))
+            if len(parts) < 2 or len(parts) > ds.MAX_TABLE_PARTS:
+                return None
+            return sorted(parts, key=lambda p: p.type_id)
+        except Exception as exc:  # a split that cannot be worked out is a normal read, never a failed one
+            logger.warning("table_split_plan_failed", extra={"error_type": type(exc).__name__})
+            return None
+
+    @staticmethod
+    def _reads_as_ghg_summary(rows: list, parser_output: dict) -> bool:
+        """A company's GHG summary (tonnes of CO2e, scopes, an inventory) is never read as evidence, split or not."""
+
+        texts = [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
+        folded = unicodedata.normalize("NFKC", "\n".join(texts))
+        headings = unicodedata.normalize("NFKC", "\n".join(
+            row.text for row in rows if not any(_digit_cell(c.text) for c in row.cells) and _is_heading(row.text)))
+        return bool(_GHG_SUMMARY_WORDS.search(headings) or _GHG_STRONG_WORDS.search(folded))
+
+    def _table_part_reads_as(self, content: bytes, name: str, type_id: str, expected: list, document_id: str,
+                             engagement_id: str, classify: Callable[[dict, str | None], dict]) -> bool:
+        """Whether a part, written out and read again as an upload is, is typed as ``type_id`` by the rules (the type the
+        classifier is confident of, or the one a content check confirms: never a guess, never untyped) and its type's reader
+        reads exactly ``expected`` from it."""
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / name
+            path.write_bytes(content)
+            output = self._parser_service.parse_document(
+                file_path=str(path), document_id=document_id, processing_run_id=self._id_factory("split", document_id),
+                mime_type=ds.XLSX_MIME, org_id=None)
+        if output.get("status") not in ("parsed", "partial"):
+            return False
+        result = classify(output, name)
+        if result.get("status") in CLASSIFIER_TARGET_STATUSES:
+            typed = result.get("primary_canonical_type_id")
+        else:  # the confirmations a low-confidence upload gets, in the order it gets them
+            typed = (self._fuel_content_confirmed(result, output) or self._electricity_content_confirmed(result, output)
+                     or self._refrigerant_content_confirmed(result, output) or self._thermal_content_confirmed(result, output)
+                     or self._layout_content_confirmed(result, output))
+        return typed == type_id and self._extracts_as_cut(type_id, output, expected)
+
+    def _extracts_as_cut(self, type_id: str, output: dict, expected: list) -> bool:
+        """Whether the type's own reader (rules only, nothing paid) reads exactly ``expected`` from a part: one record for each,
+        with its period, its quantity (in the unit the reader gives) and the facility the layout read for it, no more and no
+        fewer. This is the read the part will get, whichever of the readers of the file gets to it."""
+
+        targets = self._get_target_service().get_targets_for_canonical_type(type_id, include_optional=True)
+        result = self._extraction_service.extract(
+            {"parser_output": output, "extraction_targets": targets, "evidence_id": "table-split-check"})
+        if result.get("halt_reason"):
+            return False
+        groups: dict[Any, dict[str, Any]] = {}
+        for item in result.get("items") or []:
+            groups.setdefault(item.get("record_index"), {})[str(item.get("field_name"))] = item
+
+        def value(fields: dict[str, Any], name: str) -> Any:
+            item = fields.get(name)
+            return item.get("normalized_value") if item else None
+
+        got = [(str(value(f, "service_period_start") or ""), str(value(f, "service_period_end") or ""),
+                value(f, "activity_quantity"), value(f, "activity_unit"), " ".join(str(value(f, "facility_name") or "").split()).lower())
+               for f in groups.values()]
+        if len(got) != len(expected):
+            return False
+        unused = list(got)
+        for start, end, quantity, unit, site, _flag in expected:
+            for candidate in unused:
+                if candidate[0] != start or candidate[1] != end or candidate[4] != site or not isinstance(candidate[2], (int, float)):
+                    continue
+                try:
+                    wanted = fuel_units.convert(quantity, unit, str(candidate[3]))
+                except (ValueError, KeyError, TypeError):
+                    return False
+                if abs(wanted - candidate[2]) <= 1e-6 * max(1.0, abs(wanted)):
+                    unused.remove(candidate)
+                    break
+            else:
+                return False
+        return not unused
 
     @staticmethod
     def type_name(type_id: str) -> str:

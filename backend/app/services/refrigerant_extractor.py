@@ -196,6 +196,18 @@ _APPROX_RE = re.compile(r"[~\u2248*]|\bapprox(?:imately|imate)?\b\.?|\(\s*est(?:
 _ROLE_RECOVERED_RE = re.compile(r"\b(?:recover(?:ed|y)|removed|reclaim(?:ed)?|evacuated)\b", re.I)
 _ROLE_NET_RE = re.compile(r"\bnet\b", re.I)
 _ROLE_ADDED_RE = re.compile(r"\b(?:added|charged|top[- ]?(?:up|off)|recharge[ds]?)\b", re.I)
+# A work order whose service lines say the gas was recovered or reclaimed (the words, not "removed" or "evacuated", which
+# also describe parts and are the quantity table's own role words) and that says nothing about charging or adding it.
+_RECOVERY_WORDS_RE = re.compile(r"\b(?:recover(?:ed|y|ing)|reclaim(?:ed|ing)?)\b", re.I)
+_CHARGE_WORDS_RE = re.compile(
+    r"\b(?:added|adding|add|charged|charging|recharg\w+|top(?:ped)?[- ]?(?:up|off)|topped|installed|installing|filled|"
+    r"refilled|replenish\w*)\b", re.I)
+# "No refrigerant was charged or added", "nothing added", "none charged": a statement that nothing went in.
+_CHARGE_TOKEN = r"(?:charg\w+|added|add|recharg\w+|top\w*|install\w+|fill\w*)"
+_NOTHING_CHARGED_RE = re.compile(
+    rf"\b(?:no|not|nothing|none|never|without|zero)\b[^.;:\n]{{0,60}}?\b{_CHARGE_TOKEN}\b(?:\s*(?:,|/|or|and|nor)\s*{_CHARGE_TOKEN}\b)*",
+    re.I)
+_RECOVERY_QTY_RE = re.compile(r"(?:recover\w*|reclaim\w*)\D{0,40}?(\d[\d,]*(?:\.\d+)?)", re.I)
 _TOTAL_KEYS = ("total", "total qty", "total quantity")
 _BUSINESS_WORD_RE = re.compile(
     r"\b(?:supply|supplies|services?|mechanical|refrigeration|company|co\.?|inc\.?|llc|ltd\.?|corp\.?|systems|"
@@ -359,6 +371,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         groups, skipped = self._service_table_groups(rows, document_unit)
         notes: list[str] = []
         table = self._merge_event_lines(groups)
+        table = self._drop_recovery_billing(table, groups, rows)
         if skipped:
             notes.append(TOTALS_NOTE)
         if self.recovered_only_seen:
@@ -724,6 +737,57 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                     continue
             result.append(r)
         return result
+
+    def _drop_recovery_billing(self, table: list[ServiceRecord], groups: list[list[ServiceRecord]],
+                               rows: Sequence[Row]) -> list[ServiceRecord]:
+        """A recovery-only work order bills the recovered gas by the pound ("R-404A refrigerant 30.0 lb"): that line
+        repeats what came out of the equipment, it is not gas put in. When the work order says the gas was recovered or
+        reclaimed and nothing was charged or added, such an undated billing line is not a record.
+
+        Kept as they were (the lines stay, flagged for the reviewer): any charged or added amount, a word of charging or
+        adding in the work (a negated one, "nothing was charged", is no such word), a billing line whose quantity is not
+        the recovered one when the recovered quantity is printed, and a line that has its own date or equipment (a log
+        line, not a bill). A charged or added event always wins over a reclaim, as in ``_merge_event_lines``."""
+
+        billing = [r for r in table if r.role is None and r.priced and r.added is not None and r.recovered is None
+                   and r.date is None and r.equipment is None and r.refrigerant is not None]
+        if not billing:
+            return table
+        flat = [r for g in groups for r in g]
+        if any(r.added is not None and r.added[1].value > 0 for r in table if r not in billing):
+            return table  # something was added: the added event wins
+        used = {id(loc.row) for r in flat
+                for loc in (r.refrigerant and r.refrigerant[0], r.added and r.added[0], r.recovered and r.recovered[0])
+                if loc is not None and loc.row is not None}
+        texts = [row.text for row in rows if id(row) not in used and self._header(row) is None]
+        if any(_CHARGE_WORDS_RE.search(_NOTHING_CHARGED_RE.sub(" ", t)) for t in texts):
+            return table
+        amounts = [r.recovered[1].value for r in flat if r.role == "recovered" and r.recovered is not None
+                   and r.recovered[1].value > 0]
+        said = False
+        for t in texts:
+            if _RECOVERY_WORDS_RE.search(t):
+                quantity = _RECOVERY_QTY_RE.search(t)
+                value = float(quantity.group(1).replace(",", "")) if quantity else None
+                if value == 0:
+                    continue  # "recovered 0.0 lb": nothing came out
+                said = True
+                if value is not None:
+                    amounts.append(value)
+        if not (said or amounts):
+            return table
+        total = sum(amounts)
+        kept = []
+        dropped = False
+        for r in table:
+            if r in billing and r.added is not None and (
+                    not amounts or any(abs(r.added[1].value - a) < 1e-6 for a in amounts) or abs(r.added[1].value - total) < 1e-6):
+                dropped = True
+                continue
+            kept.append(r)
+        if dropped:
+            self.recovered_only_seen = True
+        return kept
 
     @staticmethod
     def _implied_added(net: ServiceRecord, recovered: ServiceRecord) -> tuple[float, str] | None:
