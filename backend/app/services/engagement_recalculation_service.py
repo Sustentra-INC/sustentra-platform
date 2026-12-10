@@ -274,9 +274,11 @@ class RecalculationInputs:
     # E7 (R40): line key -> the unit the company counts that line in ("therm", "ccf", ...), for a bill that prints its
     # usage in two units. Wins over the unit of ``reported_activity`` (the located company workbook).
     company_units: dict[str, str] = field(default_factory=dict)
+    # Deprecated: accepted and validated on input, kept on the inputs, but never read. The share comes from the
+    # approach accepted on Methodology review, and is 100 until one is.
     consolidated_shares: dict[str, float] = field(default_factory=dict)
     # BE-11b: the Methodology review's confirmed consolidation approach and entities (consolidation_basis), or None
-    # when no approach is confirmed: then the share is Setup's, as above.
+    # when no approach is confirmed: then every share is 100.
     consolidation_basis: dict[str, Any] | None = None
 
 
@@ -1062,7 +1064,7 @@ class EngagementRecalculationService:
                 built = recalculation_lines.Built(needs_input=[{
                     "kind": "calculation_lines", "key": "calculation_lines",
                     "message": "The calculation lines could not be built. Try again, and report it if it persists."}])
-                if inputs.consolidation_basis or any(v != 100.0 for v in inputs.consolidated_shares.values()):
+                if inputs.consolidation_basis:
                     # the consolidated shares are applied on the lines: without them the totals are not share-adjusted
                     needs_input.extend({
                         "kind": "consolidated_share", "key": f"consolidated_share:lines:{source}", "category": source,

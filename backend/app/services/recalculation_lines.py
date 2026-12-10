@@ -1210,8 +1210,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     built = Built()
     def share_of_facility(anchor_id: str) -> basis.Share:
-        return basis.resolve(inputs.consolidation_basis, facility_names.get(anchor_id),
-                             inputs.consolidated_shares.get(anchor_id), anchor_id)
+        return basis.resolve(inputs.consolidation_basis, facility_names.get(anchor_id), anchor_id)
 
     unmapped_seen: set[tuple[str, str]] = set()
     for bucket in buckets.values():
@@ -1284,12 +1283,11 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
                 "message": f"{c.record.label}: this record belongs to {facility_names.get(own) or own} ({was}), but it "
                            f"was moved to {where} ({bucket.share:g}%), so it counts at {bucket.share:g}%. "
                            "Confirm it."})
-    known_facilities = set(facility_names)
     built.inputs = {
-        "consolidated_shares": dict(inputs.consolidated_shares),
+        "consolidated_shares": {},  # deprecated: the share typed in Setup is no longer read (kept so the shape holds)
         "consolidation_approach": (inputs.consolidation_basis or {}).get("approach"),
         "unknown_line_keys": sorted(unknown, key=lambda e: (e["setting"], e["key"])),
-        "unknown_facility_ids": sorted(set(inputs.consolidated_shares) - known_facilities),
+        "unknown_facility_ids": [],
     }
     built.needs_input = builder.needs_input
     built.decided = builder.decided

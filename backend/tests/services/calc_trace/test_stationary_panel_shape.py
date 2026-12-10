@@ -15,7 +15,7 @@ import pytest
 from backend.app.services.calc_trace import panel_shape
 from backend.app.services.calc_trace.model import Column, LineTrace, TraceResult
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
-from backend.tests.services.calc_trace.panel_shape_snapshot import snapshot, without_new
+from backend.tests.services.calc_trace.panel_shape_snapshot import snapshot, without_new, without_typed_share_echo
 from backend.tests.services.calc_trace.recalc_scenarios import run
 from backend.tests.services.calc_trace.test_calc_trace_decisions import line_of
 from backend.tests.services.calc_trace.test_stationary_equations import (
@@ -189,7 +189,7 @@ def test_values_that_follow_a_methodology_decision_are_marked() -> None:
         assert marks[f"ef.{gas}"] == ["ef_source"]
         assert marks[f"ef2.{gas}"] == ["ef_source"]
         assert marks[f"gwp.{gas}"] == ["gwp_set"]
-    assert marks["share"] is None  # BE-11b: this share is Setup's (no approach confirmed): no Methodology decision
+    assert marks["share"] == ["share"]  # an accepted Equity Share approach decides it (MVP-437: Setup's is not read)
     for plain in ("activity.total", "unit_conversion", "hhv", "cc", "co2_per_c", "fuel_to_kg"):
         assert marks[plain] is None  # not a Methodology value
     # only the calculation method is a Methodology decision; the equation of a gas is a per-line choice
@@ -295,7 +295,7 @@ def test_the_existing_recalculation_output_for_the_stationary_fixtures_is_unchan
     for name in before:
         # Equal up to float summation order: Python 3.12's sum() is compensated (exact), 3.11's is not, so a total
         # can differ in the last bits (2397.306 vs 2397.3059999999996) with the same arithmetic.
-        _assert_same(without_new(after[name]), before[name], name)
+        _assert_same(without_typed_share_echo(without_new(after[name])), without_typed_share_echo(before[name]), name)
     # the fixtures do exercise the stationary lines, with and without company figures, a share and decisions
     lines = [ln for name in after for ln in after[name]["calculation_lines"]]
     assert len(lines) >= 12 and all("share_adjusted" in ln["results"] for ln in lines)

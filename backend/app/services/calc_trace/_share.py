@@ -8,21 +8,25 @@ from backend.app.services.calc_trace.model import Side, SourceRef, TraceInput
 
 
 def source_ref(line: dict[str, Any]) -> SourceRef:
-    """The line's ``consolidated_share_source`` as a trace source: Methodology review's approach and entity, or the
-    share typed in Setup. A line with no such source (an older caller) reads as Setup."""
+    """The line's ``consolidated_share_source`` as a trace source: Methodology review's approach and entity, or 100
+    while no approach is accepted. A line with no such source (an older caller) reads as that default."""
 
     source = line.get("consolidated_share_source") or {}
     if source.get("kind") == "methodology":
-        return SourceRef("methodology", field=str(source.get("field") or "consolidation_approach"),
-                         label=f"{source.get('approach')}: {source.get('entity')}")
+        label = f"{source.get('approach')}: {source.get('entity')}"
+        if source.get("basis") == "financial_control":
+            label += " (joint venture % the company discloses)"
+        return SourceRef("methodology", field=str(source.get("field") or "consolidation_approach"), label=label)
     if source.get("kind") == "none":
         return SourceRef("derived", label="No facility on this line: counted in full",
                          from_=["no facility on this line"])
-    why = "" if source.get("approach") is None else (
-        f" (the {source['approach']} entities do not decide this facility: {source.get('unresolved')})")
-    return SourceRef("derived", field=str(source.get("field") or "settings.recalculation.consolidated_shares"),
-                     label="Consolidated share set in Setup" + why,
-                     from_=[str(source.get("field") or "settings.recalculation.consolidated_shares")])
+    if source.get("kind") == "unmapped":
+        return SourceRef("derived", field="consolidation_approach",
+                         label=f"The {source.get('approach')} entities do not decide this facility: "
+                               f"{source.get('unresolved')}", from_=["consolidation_approach"])
+    return SourceRef("derived", field="consolidation_approach",
+                     label="No consolidation approach accepted yet: counted in full",
+                     from_=["consolidation_approach"])
 
 
 def share_input(line: dict[str, Any]) -> TraceInput:

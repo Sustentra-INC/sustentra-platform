@@ -6,6 +6,7 @@ writes the current engine's output."""
 from __future__ import annotations
 
 import json
+import re
 import sys
 from typing import Any
 
@@ -94,6 +95,23 @@ def restore_share_source(value: Any) -> Any:
         return {k: restore_share_source(v) for k, v in value.items()}
     if isinstance(value, list):
         return [restore_share_source(v) for v in value]
+    return value
+
+
+def without_typed_share_echo(value: Any) -> Any:
+    """``value`` without what changed when the share typed in Setup stopped being read (MVP-437): the typed shares the
+    calculation inputs echoed (``consolidated_shares``, now always empty: set to empty) and the source named on each line of a
+    category's ``consolidated_share`` note. No figure is touched."""
+
+    if isinstance(value, dict):
+        return {k: (without_typed_share_echo([{a: b for a, b in n.items() if a != "source"} if isinstance(n, dict) else n
+                                              for n in v]) if k == "consolidated_share" and isinstance(v, list)
+                    else without_typed_share_echo(v))
+                for k, v in (({**value, "consolidated_shares": {}} if "unknown_line_keys" in value else value).items())}
+    if isinstance(value, list):  # a share of 0 under an approach is outside the boundary: the flag says so
+        return [without_typed_share_echo(v) for v in value if v != "outside_consolidation_boundary"]
+    if isinstance(value, str) and re.fullmatch(r"[0-9.]+% \(.+\)", value):  # "50% (where the share came from)"
+        return value.split(" (")[0] + " (share source)"
     return value
 
 
