@@ -83,7 +83,7 @@ _DMY = re.compile(r"^(\d{1,2})([./-])(\d{1,2})\2((?:19|20)?\d{2})$")
 _MONTH_NAME = re.compile(r"^([A-Za-z]{3,9})\.?(?:[ ,/-]+((?:19|20)?\d{2}))?$")
 _YEAR_ONLY = re.compile(r"^(?:(?:fy|cy|year)\s*)?((?:19|20)\d{2})$", re.I)
 _RANGE_SPLIT = re.compile(r"\s+(?:-|–|—|to|through|thru)\s+", re.I)
-_YEAR_IN_TEXT = re.compile(r"\b((?:19|20)\d{2})\b")
+_YEAR_IN_TEXT = re.compile(r"(?<![\d])((?:19|20)\d{2})(?![\d])")  # also "FY2025"
 _YEAR_HEADER = re.compile(r"^(?:(?:fy|cy|year)\s*)?(?:19|20)\d{2}(?:\s*[(\[].*[)\]])?$", re.I)
 # a line about when it was made, not about the period the figures cover
 _RUN_LINE = re.compile(
@@ -684,7 +684,6 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
             for found in periods_for(year):
                 if found is not None and found[0].year != year:
                     return
-    parsed_rows = sum(1 for f in rows_period if f is not None)
     # a row whose period covers other rows' periods ("FY2025", "Jan - Dec 2025") is their total when it says so or when its
     # figures equal the sum of the rows it covers; a covering row that is neither is a reading of its own (a quarterly bill
     # beside monthly ones) and stays
@@ -717,8 +716,8 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
         if index in total_rows:
             continue
         period = rows_period[index]
-        if has_period_column and period is None and parsed_rows >= max(2, len(table.rows) // 2):
-            continue  # a line that is no month or date in a table of months and dates: a note, not a reading
+        if has_period_column and period is None:
+            continue  # no month or date that can be told (a note, or a month with no year): never read without its period
         facility_cell = row_cells.get(facility_col.key) if facility_col is not None else None
         if facility_cell is not None and (not facility_cell.text.strip() or _TOTAL_LABEL.match(_norm(facility_cell.text))
                                           or _TOTAL_ROW.search(_norm(facility_cell.text))):
@@ -746,6 +745,8 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
             row_period = periods_for(column_year[column.key])[index] if column.key in column_year else period
             if table.kind == "pivot":
                 row_period = parse_period(column.label, table.year, table.day_first)
+                if row_period is None:
+                    continue  # "Q1" with no year printed anywhere: the year is not guessed
             context = f"{column.header or column.label} | {row.text}"
             raw_quantity = numeric[1]
             if column.scale != 1.0:  # "'000 kWh": the figure is in thousands (once, whatever the unit comes from)
@@ -811,7 +812,9 @@ def layout_tables(rows: Sequence[Row]) -> list[_Table]:
         return []
     texts = [cell.text for row in rows for cell in row.cells]
     european = _is_european(texts, any(r.delimiter == ";" for r in rows))
-    day_first = any(re.fullmatch(r"\d{1,2}\.\d{1,2}\.\d{2,4}", _norm(t)) for t in texts)
+    day_first = any(re.fullmatch(r"\d{1,2}\.\d{1,2}\.\d{2,4}", _norm(t)) for t in texts) or (
+        european and not any(int(m.group(2)) > 12 >= int(m.group(1)) for t in texts
+                             for m in re.finditer(r"(?<!\d)(\d{1,2})[/-](\d{1,2})[/-]\d{2,4}(?!\d)", t)))
     global_year = _year_hint(rows)
     tables: list[_Table] = []
     for block in _blocks(rows):

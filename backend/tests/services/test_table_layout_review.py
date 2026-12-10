@@ -144,3 +144,18 @@ def test_the_ghg_guard_reads_headings_not_notes(tmp_path) -> None:  # type: igno
     assert confirmed([*gas, "See asset inventory; used for the emissions calculation"]) == "CT-S1-FUELQTY"
     assert confirmed(["Gas log", "Month,Boiler 1 (therms),Furnace (therms),Emissions (kg CO\u2082e)", "2025-01,900,100,5", "2025-02,800,90,4"]) is None
     assert confirmed(["GHG inventory", "Month,Boiler 1 (therms),Furnace (therms)", "2025-01,900,100", "2025-02,800,90"]) is None
+
+
+def test_no_period_without_a_year_and_no_refrigerant_tab_file(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from backend.app.adapters.parsers.csv_parser import CsvParser
+    from backend.app.services.extraction_target_service import ExtractionTargetService
+    from backend.app.services.refrigerant_extractor import CANONICAL_TYPE_ID, RefrigerantServiceExtractor
+
+    # months with no year anywhere are never dated by a guess: nothing is read
+    assert tl.layout_records(_rows([["Month", "North (kWh)", "South (kWh)"], ["January", "1", "2"], ["February", "3", "4"]])) == []
+    path = tmp_path / "log.tsv"
+    path.write_text("Date\tRefrigerant\tAdded (kg)\n2025-03-01\tR-410A\t4\n2025-04-01\tR-410A\t5\n", encoding="utf-8")
+    parsed = CsvParser().parse(path, "D", "R")
+    outcome = RefrigerantServiceExtractor().extract(
+        parsed, ExtractionTargetService().get_targets_for_canonical_type(CANONICAL_TYPE_ID), "E")
+    assert outcome.candidates == [] and outcome.halt_reason is not None

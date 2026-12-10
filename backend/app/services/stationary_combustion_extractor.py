@@ -1119,6 +1119,21 @@ class StationaryCombustionExtractor:
     # Whether a unit that cannot be the fuel's (therms on diesel, gallons on natural gas) is flagged / refused. Only the
     # combusted fuels of this extractor have that rule; electricity, thermal energy, mobile fuel and refrigerant do not.
     CHECKS_UNIT_FIT: bool = True
+    # Whether a data table is also read by its layout (table_layout.py). Refrigerant service records are not: their periods
+    # and amounts (added, recovered, charge) are the refrigerant reader's own.
+    USES_LAYOUT: bool = True
+
+    def _dates_day_first(self, rows: Sequence[Row]) -> bool:
+        """Day-first or month-first for the document's slash and dash dates: what its dates show (a day over 12), else
+        day-first for a semicolon-delimited file (the European convention, with its decimal comma) unless a date shows
+        month-first. Never guessed month-first for a file written the European way."""
+
+        texts = self._date_order_texts(rows)
+        if slash_dates_are_day_first(texts):
+            return True
+        if not any(r.delimiter == ";" for r in rows):
+            return False
+        return not any(int(m.group(2)) > 12 >= int(m.group(1)) for t in texts for m in _SLASH_DATE_RE.finditer(t))
 
     def _date_order_texts(self, rows: Sequence[Row]) -> list[str]:
         """The cells whose slash dates settle day-first or month-first for the document (all of them here)."""
@@ -1139,7 +1154,7 @@ class StationaryCombustionExtractor:
         electricity is Scope 2)."""
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
+        token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
             if self._document_fuel(rows) is None and not self._is_fuelless_run_log(rows):
                 return False
@@ -1205,7 +1220,7 @@ class StationaryCombustionExtractor:
             raise ValueError("parser_output must include a non-empty 'document_id'.")
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
+        token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
             outcome = self._extract(rows, parser_output, targets, evidence_id, document_id)
             hidden = [str(n) for n in parser_output.get("hidden_sheets") or []]
@@ -3920,7 +3935,7 @@ class StationaryCombustionExtractor:
         if (not records and self.TWO_COLUMN_CSV and self.TWO_COLUMN_USAGE
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
-        laid_out = self._layout_records(rows)
+        laid_out = self._layout_records(rows) if self.USES_LAYOUT else []
         if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
                          or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
                              and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them

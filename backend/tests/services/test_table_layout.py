@@ -41,8 +41,10 @@ def test_demand_and_degree_days_are_not_usage():
 
 
 def test_pivot_drops_grand_total_row_and_column():
-    rows = _rows([["Sum of kWh", "Column Labels"], ["Row Labels", "Q1", "Q2", "Grand Total"], ["Plant A", "10", "20", "30"],
-                  ["Plant B", "1", "2", "3"], ["Grand Total", "11", "22", "33"]])
+    grid = [["Sum of kWh", "Column Labels"], ["Row Labels", "Q1", "Q2", "Grand Total"], ["Plant A", "10", "20", "30"],
+            ["Plant B", "1", "2", "3"], ["Grand Total", "11", "22", "33"]]
+    assert tl.layout_records(_rows(grid)) == []  # no year printed anywhere: the quarters are not dated by a guess
+    rows = _rows([["Electricity FY2025"], *grid])
     got = tl.layout_records(rows)
     assert [(r.extra["site"].raw, r.quantity.raw) for r in got] == [("Plant A", "10"), ("Plant A", "20"), ("Plant B", "1"),
                                                                     ("Plant B", "2")]
