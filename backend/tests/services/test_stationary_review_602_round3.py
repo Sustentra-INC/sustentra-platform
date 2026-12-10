@@ -85,20 +85,13 @@ def test_a_usage_header_over_period_rows_still_merges() -> None:
     assert sorted(r["quantity"] for r in read_text(text)) == [900.0, 1100.0, 1250.0]
 
 
-def test_a_labelled_days_like_number_is_held() -> None:
-    text = GAS_HEAD + "Usage: 30 450\nUnits: therms\n"
-    assert all(r["quantity"] < 300 for r in read_text(text))
-    out = _outcome(_text_output(text))
-    assert out.halt_reason is not None and "days" in out.halt_reason["message"]
-
-
 def test_a_quantity_header_without_a_days_word_still_merges_30_450() -> None:
     got = read_rows([["Month", "Therms"], ["Jan 2025", "30 450"], ["Feb 2025", "28 400"]], title="Valley Gas - Fresno")
     assert sorted(r["quantity"] for r in got) == [2840.0, 3045.0]
 
 
-def test_a_days_word_on_the_table_holds_a_days_like_cell() -> None:
-    got = read_rows([["Month", "Days", "Usage Therms"], ["Jan 2025", 31, "30 450"], ["Feb 2025", 28, "28 400"]], title="Valley Gas - Fresno")
+def test_a_days_like_cell_in_a_days_only_table_is_held() -> None:
+    got = read_rows([["Month", "Days usage"], ["Jan 2025", "30 450"], ["Feb 2025", "28 400"]], title="Valley Gas - Fresno")
     assert got == []
 
 

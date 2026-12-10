@@ -76,8 +76,7 @@ _PLANNING_WORD = re.compile(r"\b(?:target\w*|budget\w*|plan|plans|planned|foreca
 # A tariff or billing plan NAME: "Rate plan ...", "budget plan", "budget billing", or "Plan" followed by a code ("Plan E-1", "Plan
 # TOU-D"). A bare "plan" ("Gallons - plan", "kWh (plan)") is a planned number.
 _TARIFF_PLAN_WORD = re.compile(
-    r"\b(?:(?:rate|billing|service|pricing|tariff|budget)\s+(?:billing\s+)?plans?|budget\s+billing|"
-    r"plans?\s+(?:[a-z]{1,4}-?\d\w*|[a-z]{1,5}-[a-z0-9]+))\b")
+    r"\b(?:(?:rate|billing|service|pricing|tariff|budget)\s+(?:billing\s+)?plans?|budget\s+billing)\b")
 _USAGE_OR_UNIT = re.compile(
     r"\b(?:usage|use|used|consumption|consumed|quantity|qty|volume|kwh|mwh|gwh|kw|therms?|dth|dekatherms?|mmbtu|btu|ccf|mcf|"
     r"cf|gal|gallons?|litres?|liters?|units?)\b")
@@ -85,6 +84,10 @@ _USAGE_OR_UNIT = re.compile(
 
 _TARIFF_CODE_RE = re.compile(
     r"[\s(:-]*(?:[a-z]{1,4}-[a-z0-9]+|[a-z]{1,2}\d\w*|[a-z]|\d\w*|year)(?![a-z0-9])")
+
+
+_VS_ACTUAL_RE = re.compile(r"\bvs?\.?\s+actuals?\b")
+_PLAN_PERIOD_RE = re.compile(r"[\s(:-]*(?:fy\s?\d{2,4}|q\s?[1-4]|h\s?[12]|(?:19|20)\d{2})(?![a-z0-9])")  # a plan for a period, not a tariff
 
 
 def _planning_is_subject(text: str) -> bool:
@@ -95,12 +98,14 @@ def _planning_is_subject(text: str) -> bool:
     low = " ".join(text.lower().split())
     unit = _USAGE_OR_UNIT.search(low)
     tariff_spans = [t.span() for t in _TARIFF_PLAN_WORD.finditer(low)]
+    if _PLANNING_WORD.search(low) and _VS_ACTUAL_RE.search(low):
+        return True  # "kWh Plan E-1 vs actual": a comparison of the plan with the actual, never the actual
     for m in _PLANNING_WORD.finditer(low):
         if unit is None or m.start() < unit.start():
             return True  # "Budget kWh", "Plan kWh", "Target therms", "Projected usage"; no usage word at all: "Budget amount"
         if any(a <= m.start() < z for a, z in tariff_spans):
             continue  # "Rate plan TOU-D", "budget plan", "budget billing", "Plan E-1"
-        if m.group(0) in ("plan", "plans") and _TARIFF_CODE_RE.match(low, m.end()):
+        if m.group(0) in ("plan", "plans") and not _PLAN_PERIOD_RE.match(low, m.end()) and _TARIFF_CODE_RE.match(low, m.end()):
             continue  # "Plan 2", "Plan A", "Plan E-1", "Plan TOU-D", "Plan year": a tariff code follows
         return True  # "kWh (forecast)", "Gallons - plan"
     return False
@@ -3667,7 +3672,8 @@ class StationaryCombustionExtractor:
                 columns["meter"] = index  # the row's own meter number, for a bill of several meters
         # "Month | Therms" or "Month | Therms | Targeted reduction therms": the one column left besides the quantity (a column that
         # is never usage - a target, a budget, a plan, a variance - does not count) names the period of each line
-        left = [i for i, t in enumerate(texts) if i != columns["quantity"] and t.strip(" :#") and not self._not_usage(t)]
+        left = [i for i, t in enumerate(texts) if i != columns["quantity"] and t.strip(" :#") and not self._not_usage(t)
+                and not re.fullmatch(r"(?:billing |service )?days(?: in (?:period|cycle))?", t.strip(" :#"))]
         if "date" not in columns and len(left) == 1 and (len(texts) == 2 or any(self._not_usage(t) for t in texts)):
             if texts[left[0]].strip(" :#") in _PERIOD_LABEL_HEADERS:
                 columns["label_period"] = left[0]  # the label column names the period
@@ -4341,27 +4347,42 @@ class StationaryCombustionExtractor:
         if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
                          or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
                              and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them
-            return self._without_days_and_usage(self._without_purchased_thermal(self._without_quarter_subtotals(laid_out)))
-        return self._without_days_and_usage(self._without_purchased_thermal(self._without_quarter_subtotals(records)))
+            return self._without_days_and_usage(self._without_purchased_thermal(self._without_quarter_subtotals(laid_out)), rows)
+        return self._without_days_and_usage(self._without_purchased_thermal(self._without_quarter_subtotals(records)), rows)
 
     _DAYS_AND_USAGE_RE = re.compile(r"^\(?-?(?:2[89]|3[01])[ \u00a0\u202f]\d{3}(?:[.,]\d+)?\)?$")
     _DAYS_WORD_RE = re.compile(r"\b(?:days?|period\s+length|billing\s+days|days\s+in\s+period)\b", re.IGNORECASE)
 
-    def _without_days_and_usage(self, records: list[UsageRecord]) -> list[UsageRecord]:
+    def _without_days_and_usage(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
         """A bare space-grouped number whose first group is 28-31 ("30 450") may be the days of the period and the usage in one
-        cell, not 30,450. It is held when it sits on a line or table that says days, or when no quantity header stands over it
-        (a labelled line or unheaded rows). Under a quantity header with no days word it is one number."""
+        cell, not 30,450. It is held only when a days word stands on its line or table AND its row has no days cell of its own
+        (then the days and the usage could be one cell). When the row has its own days figure ("Jan 2025 | 31 | 30 125") the
+        grouping is not ambiguous. A document that loses a record this way is held whole, never read with a month missing."""
 
-        kept = []
+        def own_days_cell(record: UsageRecord) -> bool:
+            row = record.quantity.row
+            cells = [c.text.strip() for c in row.cells] if row is not None else []
+            return any(re.fullmatch(r"(?:2[89]|3[01])(?:\.0)?", t) for t in cells)
+
+        def days_word(record: UsageRecord) -> bool:
+            if self._DAYS_WORD_RE.search(record.quantity.context or ""):
+                return True
+            row = record.quantity.row
+            at = next((i for i, r in enumerate(rows) if r is row), None)
+            for above in reversed(rows[max(0, (at or 0) - 6):at or 0]):  # the header row over a table
+                texts = [c.text for c in above.cells if c.text.strip()]
+                if len(texts) >= 2 and not any(re.search(r"\d", t) for t in texts):
+                    return self._DAYS_WORD_RE.search(" ".join(texts)) is not None
+            return False
+
         for record in records:
             raw = " ".join(record.quantity.raw.split())
             if record.quantity_cell and self._DAYS_AND_USAGE_RE.match(raw) \
-                    and (not record.quantity_header or self._DAYS_WORD_RE.search(record.quantity.context or "")):
+                    and days_word(record) and not own_days_cell(record):
                 self._hold_message = ("A figure such as '30 450' may be the days of the period and the usage in one cell, so it was "
-                                      "not read as 30,450. Check the document.")
-                continue
-            kept.append(record)
-        return kept
+                                      "not read as 30,450 and the document was held. Check the document.")
+                return []
+        return records
 
     def _without_quarter_subtotals(self, records: list[UsageRecord]) -> list[UsageRecord]:
         """A "Q1", "Q2 2025" or "Q1 total" line of a table that also lists the months of that quarter (two or more of them,
