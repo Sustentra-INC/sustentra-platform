@@ -516,6 +516,23 @@ class FacilityPlacement:
     conflict: bool = False
 
 
+def _own_row_elsewhere(facilities: list[dict[str, Any]], record: Any, chosen: dict[str, Any],
+                       company: Any) -> dict[str, Any] | None:
+    """The Setup facility a record's own row names when it is not ``chosen`` (the facility a reviewer chose for the
+    whole document), in a document whose records name two or more places; None otherwise. A single-site document is
+    the reviewer's to correct as a whole, so it is never asked here."""
+
+    if getattr(record, "record_index", None) is None or len(getattr(record, "document_places", ())) < 2:
+        return None
+    name, address = record.for_placement("facility_name"), record.for_placement("service_address")
+    if not (_norm_text(name) or _norm_text(address)):
+        return None
+    found, _ = match_facility_state(name, address, facilities, company)
+    if found is None or found.get("facilityId") == chosen.get("facilityId"):
+        return None
+    return found
+
+
 def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], document_id: str,
                       record: ReviewedRecord, company: Any = None) -> FacilityPlacement:
     """The one place a record's Setup facility is decided: the reviewer's choice, else the facility name and
@@ -525,12 +542,24 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     The number is used only when the name and address steps found nothing at all (not when they were ambiguous)
     and the bill gives no name and no address. A bill whose name or address matched nothing is never placed by
     its number: it gets a note that names the facility the number is listed on and asks for a choice. Values a
-    reviewer rejected, or that only Claude read, are not read here."""
+    reviewer rejected, or that only Claude read, are not read here.
+
+    The reviewer's choice is for the whole document. In a document whose records name several places (a workbook of
+    two sites), a record whose own row names another Setup facility is not placed by it: it is left unplaced, with a
+    note (``_own_row_elsewhere``). A wrong facility is worse than none."""
 
     chosen = (decisions.get(document_id) or {}).get("facilityId")
     if chosen:
         for facility in facilities:
             if facility.get("facilityId") == chosen:
+                own_site = _own_row_elsewhere(facilities, record, facility, company)
+                if own_site is not None:  # a document of several sites: the row's own site is never overridden
+                    # Left unplaced, with no facility to choose: another choice for the whole document would only
+                    # move the conflict to the rows of the other site. The row is moved by hand, or its name corrected.
+                    return FacilityPlacement(
+                        note=f"This row names {own_site.get('name')}, but the whole document was placed on "
+                             f"{facility.get('name')}. Move the row to its facility by hand, or correct its facility "
+                             "name.", conflict=True)
                 return FacilityPlacement(facility, "Chosen by the reviewer", by="reviewer",
                                          reason=chosen_sentence(facility.get("name")))
     name, address = record.for_placement("facility_name"), record.for_placement("service_address")
@@ -667,6 +696,10 @@ class ReviewedRecord:
     swapped: bool = False
     basis_decided: bool = False
     other_unit: ReviewedField | None = None
+    # The places the document's records name, each record's own facility name (else its service address), set aside
+    # case and punctuation (``group_reviewed_records``). Two or more: the document holds several sites, so a facility
+    # chosen for the whole document never moves a record whose own row names another Setup facility.
+    document_places: frozenset[str] = frozenset()
 
     @property
     def has_alternate(self) -> bool:
@@ -1402,7 +1435,17 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     for record in records:
         if record.has_alternate:
             _apply_basis(record)
+    places = frozenset(place for record in records if (place := _own_place(record)))
+    for record in records:
+        record.document_places = places
     return records
+
+
+def _own_place(record: ReviewedRecord) -> str:
+    """The place a record's own row names (its facility name, else its service address), set aside case and
+    punctuation; "" for none."""
+
+    return _norm_text(record.for_placement("facility_name")) or _norm_text(record.for_placement("service_address"))
 
 
 def _ai_check_state(item: dict[str, Any]) -> str | None:

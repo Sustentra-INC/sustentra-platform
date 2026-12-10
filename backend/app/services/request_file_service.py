@@ -29,7 +29,7 @@ from backend.app.services import calculation_lines as cl
 from backend.app.services import request_origin as ro
 from backend.app.services import request_tree_service as rts
 from backend.app.services.evidence_tree_service import DocState, Loaded
-from backend.app.services.reviewed_evidence import AI_SUGGESTED, group_reviewed_records
+from backend.app.services.reviewed_evidence import AI_SUGGESTED, _norm_text, group_reviewed_records
 
 SUPPORTING = "supporting"
 REFERENCE = "reference"  # Block 1: the client's own summary documents, reference only
@@ -257,20 +257,27 @@ def read_facts(read: Mapping[str, Any] | None, *, loaded: Loaded, reference: Any
     inputs = parse_inputs(dict(settings or {}))
     records = group_reviewed_records({"document_id": "request-file", "file_name": file_name}, type_id or "", items, [],
                                      with_history=False) if type_id else []
-    placed = cl.place_record(records[0], ref=reference, facilities=loaded.facilities, decisions={},
+    every = [cl.place_record(r, ref=reference, facilities=loaded.facilities, decisions={},
                              vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                             company=company) if records else None
+                             company=company) for r in records]
+    # The file is for one facility only when every record is placed on that same facility: a file of several sites (or
+    # one whose rows are not all placed) is never suggested onto the first record's facility.
+    anchors = {cl.facility_anchor_id(p.facility) if p.facility else None for p in every}
+    placed = every[0] if every and len(anchors) == 1 else None
     facility = placed.facility if placed is not None else None
     anchor = cl.facility_anchor_id(facility) if facility else None
     name = str(facility.get("name")) if facility else None
     suggested = read.get("facility_suggestion") if ai_allowed else None
-    if facility is None and isinstance(suggested, dict):  # Sustentra's AI named a facility the bill does not
+    names_a_place = any(_norm_text(r.for_placement("facility_name")) or _norm_text(r.for_placement("service_address"))
+                        for r in records)
+    if facility is None and isinstance(suggested, dict) and not names_a_place:
+        # Sustentra's AI named a facility the file does not: only for a file none of whose rows names a place
         found = next((f for f in loaded.facilities if str(f.get("facilityId")) == str(suggested.get("facility_id"))), None)
         if found is not None:
             anchor, name = cl.facility_anchor_id(found), str(found.get("name"))
     if name is None and records:
-        printed = records[0].best("facility_name")
-        name = " ".join(str(printed).split()) if printed else None
+        printed = {" ".join(str(p).split()) for r in records if (p := r.best("facility_name"))}
+        name = printed.pop() if len(printed) == 1 else None
     periods = [cl.record_period(r) for r in records]
     starts, ends = [p[0] for p in periods if p[0]], [p[1] for p in periods if p[1]]
     line_key = placed.line_key if placed is not None else None
@@ -320,10 +327,12 @@ def document_summary(doc: DocState, loaded: Loaded, folders: Sequence[Folder],
                      decision: Mapping[str, Any] | None) -> dict[str, Any]:
     periods = [cl.record_period(r) for r in doc.records]
     starts, ends = [p[0] for p in periods if p[0]], [p[1] for p in periods if p[1]]
-    anchor = next((a for a in doc.facility_ids if a), None)
+    # the document's facility only when every record is on the same one: never the first record's for them all
+    anchors = set(doc.facility_ids)
+    anchor = next(iter(anchors)) if len(anchors) == 1 else None
     names = {cl.facility_anchor_id(f): str(f.get("name")) for f in loaded.facilities}
-    printed = doc.records[0].best("facility_name") if doc.records else None
-    facility = names.get(anchor) if anchor else (" ".join(str(printed).split()) if printed else None)
+    printed = {" ".join(str(p).split()) for r in doc.records if (p := r.best("facility_name"))}
+    facility = names.get(anchor) if anchor else (printed.pop() if len(printed) == 1 else None)
     path = path_of(doc.slots, folders, decision)
     reference = cl.in_summary_block(doc.slots)
     start, end = (min(starts) if starts else None), (max(ends) if ends else None)

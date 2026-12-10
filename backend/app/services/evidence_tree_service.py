@@ -385,6 +385,12 @@ class EvidenceTreeService:
         rows: dict[str, list[tuple[dict[str, Any], DocState, cl.Slot]]] = {}
         for doc in loaded.docs:
             for slot in doc.slots:
+                line = by_key.get(slot.target)
+                if facility_id is not None and (line is None or line.facility_id is None):
+                    # a place that is not a facility's line: in one facility's view, only the records on that facility
+                    own = {i for i in slot.records if doc.facility_ids[i] == facility_id}
+                    if own and own != slot.records:
+                        slot = cl.Slot(slot.target, own, list(slot.flags), set(slot.aliases))
                 row = self._row(doc, slot, by_key, facility_names, setup_names, decisions)
                 if facility_id is None or row["facility_id"] == facility_id:
                     rows.setdefault(slot.target, []).append((row, doc, slot))
@@ -485,8 +491,12 @@ class EvidenceTreeService:
             for target, found in rows.items():
                 if target != cl.BLOCK_SUMMARY:
                     for row, doc, slot in found:
-                        if row["facility_id"] == anchor and doc.document_id in from_requests:
+                        if doc.document_id not in from_requests:
+                            continue
+                        if row["facility_id"] == anchor:
                             seen |= {(doc.document_id, i) for i in slot.records}
+                        elif row["facility_id"] is None:  # records on different facilities: each counts at its own
+                            seen |= {(doc.document_id, i) for i in slot.records if doc.facility_ids[i] == anchor}
             return sum(cl.tally([by_id[d].records[i]])["to_review"] for d, i in seen)
 
         summary_superseded = superseded_rows.get(cl.BLOCK_SUMMARY, [])
@@ -567,14 +577,20 @@ class EvidenceTreeService:
         ends = [p[1] for p in periods if p[1]]
         line = lines.get(slot.target)
         facility_id = line.facility_id if line else None
-        if facility_id is None:  # blocks and unassigned: the Setup facility of the shown records, if any
-            facility_id = next((doc.facility_ids[i] for i in sorted(slot.records) if doc.facility_ids[i]), None)
+        several: list[str] = []
+        if facility_id is None:  # blocks, General and unassigned: the one Setup facility every shown record is on, if any
+            facility_id, several = self._one_facility(doc, slot)
         facility_name = facility_names.get(facility_id) if facility_id else None
         facility_note = next((doc.facility_notes[i] for i in sorted(slot.records) if doc.facility_notes[i]), None)
         if facility_id is not None:  # a placed row: the records placed on its facility whose address differs
             facility_note = self._address_note([doc.facility_address_differs[i] for i in sorted(slot.records)
                                                 if doc.facility_ids[i] == facility_id])
-        if facility_id is None and records:
+        if several:  # the records are on different facilities: the row is on none of them, never on the first one's
+            facility_name = ", ".join(facility_names.get(f) or f for f in several)
+            facility_note = facility_note or (
+                f"The rows of this document are on different facilities ({facility_name}). Each row is placed by its own "
+                "facility name.")
+        elif facility_id is None and records:
             printed: dict[str, str] = {}  # the facility names the unplaced records print, first spelling of each
             for r in records:
                 shown = " ".join(str(r.best("facility_name") or "").split())
@@ -644,6 +660,20 @@ class EvidenceTreeService:
                 f"({'; '.join(places)}) {'differ' if many else 'differs'} from this facility's address.")
 
     @staticmethod
+    def _one_facility(doc: DocState, slot: cl.Slot) -> tuple[str | None, list[str]]:
+        """The Setup facility of a place that is not a facility's line (a block, a General, unassigned): the one facility
+        every record shown there is on, else None. A record on no facility makes it None too: the row is never labelled
+        with a facility one of its records is not on. Also the facilities, in order, when the records are on two or more."""
+
+        found = [doc.facility_ids[i] for i in sorted(slot.records)]
+        distinct = list(dict.fromkeys(f for f in found if f))
+        if len(distinct) > 1:
+            return None, distinct
+        if len(distinct) == 1 and all(found):
+            return distinct[0], []
+        return None, []
+
+    @staticmethod
     def _basis(doc: DocState, slot: cl.Slot, facility_id: str | None, facility_name: str | None) -> dict[str, Any] | None:
         """How the row's facility was found. Only a record placed on the very facility the row is on carries its
         basis; a document the reviewer moved by hand to another one is the reviewer's own choice."""
@@ -692,14 +722,18 @@ class EvidenceTreeService:
                 anchor = line.facility_id if line else None
                 if facility_id is not None and anchor != facility_id:
                     continue
-                name = records[0].best("facility_name") if records else None
+                printed: dict[str, str] = {}  # every facility name the records print, never the first one's for them all
+                for r in records:
+                    if shown := " ".join(str(r.best("facility_name") or "").split()):
+                        printed.setdefault(norm_text(shown), shown)
+                name = ", ".join(printed.values()) or None
                 counts = cl.tally([]) if slot.target == cl.BLOCK_SUMMARY else cl.tally(records)
                 out.setdefault(slot.target, []).append({
                     "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
                     "period_start": min(starts).isoformat() if starts else None,
                     "period_end": max(ends).isoformat() if ends else None,
                     "facility_id": anchor,
-                    "facility_name": facility_names.get(anchor) if anchor else (" ".join(str(name).split()) if name else None),
+                    "facility_name": facility_names.get(anchor) if anchor else name,
                     "processing_status": doc.document.get("processing_status"),
                     **doc.halt,
                     "detected_type": cl.type_name(doc.canonical_type_id),

@@ -59,6 +59,13 @@ class FakePipeline:
             return {"pipeline_run": {"canonical_type_id": "CT-S1-FUELQTY", "canonical_type_source": "classifier"},
                     "extraction_result": {"items": items, "facility_suggestion": {
                         "facility_id": "F1", "quote": "Kent", "source": "file_name"}}}
+        if self.mode == "two_sites":  # a workbook with a row for each of two Setup facilities; the AI named the first
+            items = [{**i, "record_index": n, "normalized_value": plant if i["field_name"] == "facility_name"
+                      else i["normalized_value"]}
+                     for n, plant in ((1, "Kent Cannery"), (2, "Tacoma Works")) for i in GAS_ITEMS]
+            return {"pipeline_run": {"canonical_type_id": "CT-S1-FUELQTY", "canonical_type_source": "classifier"},
+                    "extraction_result": {"items": items, "facility_suggestion": {
+                        "facility_id": "F1", "quote": "Kent", "source": "file_name"}}}
         return {"pipeline_run": {"canonical_type_id": "CT-S1-FUELQTY", "canonical_type_source": "classifier"},
                 "extraction_result": {"items": GAS_ITEMS}}
 
@@ -218,6 +225,25 @@ def test_suggestion_with_ai_off_ignores_what_the_ai_added_and_with_ai_on_says_so
     on = suggestions(engagement, reply2, file2).json()
     assert on["ai_used"] is True and "Sustentra's AI read the file as" in on["folder"]["reason"]
     assert "Claude" not in json.dumps(on)
+
+
+def test_a_file_of_two_sites_is_never_suggested_onto_its_first_rows_facility(world: FakeStore, monkeypatch) -> None:
+    """The read of a reply file names Kent Cannery on one row and Tacoma Works on the other (and Sustentra's AI suggests
+    Kent for the file): the suggestion is never Kent's line, which would file both rows there."""
+
+    ai(monkeypatch, True)
+    engagement = create(reporting_period_start="2025-01-01", reporting_period_end="2025-12-31", settings={
+        "facilities": [{"facilityId": "F1", "name": "Kent Cannery"}, {"facilityId": "F2", "name": "Tacoma Works"}],
+        "assuranceLevel": "Limited"})["id"]
+    world.add_document("D0", "CT-S1-FUELQTY", [_gas(plant="Kent Cannery"), _gas(plant="Tacoma Works")],
+                       engagement_id=engagement, org_id=str(ORG_A))  # both sites' gas lines exist
+    register(world, "D0", engagement, "scan_0417.pdf")
+    raise_request(engagement, document_id=None)
+    reply, file_id = reply_file(engagement)
+    world.pipeline.mode = "two_sites"  # type: ignore[attr-defined]
+    body = suggestions(engagement, reply, file_id).json()
+    assert body["folder"] is None or body["folder"]["key"] != GAS_KENT
+    assert "Kent Cannery" not in json.dumps(body.get("folder"))
 
 
 def test_the_read_is_cached_per_file_and_a_failing_read_still_answers(world: FakeStore, monkeypatch) -> None:
