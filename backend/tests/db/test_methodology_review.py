@@ -479,7 +479,11 @@ def settle(eid: str, field_id: str, value: object) -> None:
     """Edit a field and accept the edit again: only an accepted value counts (Claire, 9 Dec)."""
 
     assert act(eid, field_id, "edit", {"value": value}).status_code == 200
-    assert act(eid, field_id, "accept").status_code == 200
+    accepted = act(eid, field_id, "accept")
+    if accepted.status_code == 409 and accepted.json()["detail"]["code"] == "line_has_open_issue":  # B1: Resolve, then Accept
+        assert act(eid, field_id, "resolve").status_code == 200
+        accepted = act(eid, field_id, "accept")
+    assert accepted.status_code == 200
 
 
 def _workpaper_basis(content: bytes) -> str:

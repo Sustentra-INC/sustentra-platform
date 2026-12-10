@@ -1,5 +1,14 @@
 # Changelog
 
+## Methodology: Mismatch and Not 100-year issues, Resolve, Accept blocked while open (B1, 10 Dec 2026)
+
+No migration, no AI call, no number changes.
+
+- **`issue` on each Methodology row** in `GET .../methodology-review` (and in the record every action returns): `null`, or `{ code: "mismatch" | "not_100_year", message, resolved, resolved_by, resolved_at }`. Only emission factor rows and GWP rows can have one. `mismatch`: the company's statement and its own workbook disagree on the database, year or AR; nothing is raised without a workbook or when it cites nothing. `not_100_year`: a 20-year or 500-year GWP horizon ("Not stated" raises nothing).
+- **New `POST .../methodology-review/{field_id}/resolve`** `{ note? }`: stores `{ code, fingerprint, by, at, note }` in the field's history and writes one `methodology_decision` event (`action: "resolve"`). It changes no number; the verifier still clicks Accept. The issue reopens when what it compares changes.
+- **Accept is blocked while an issue is open.** `POST .../{field_id}/accept` answers `409 line_has_open_issue`; `POST .../boxes/{box}/accept` answers `409 box_has_open_issues` with the `lines` that have one. The box's `skipped` code `has_issue` is removed (it was never returned).
+- Debo: see notes/debo-handoff-methodology-issues.md.
+
 ## A spreadsheet of two sites is placed row by row, never on one facility (#597, 10 Dec 2026)
 
 No migration, no new route, no AI call. Found on staging: a workbook with rows for two Setup facilities showed every row on the first one.

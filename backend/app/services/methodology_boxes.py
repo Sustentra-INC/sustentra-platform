@@ -14,12 +14,14 @@ the others: it is listed in ``skipped`` with a code and a sentence. The codes:
     cannot_accept     the value to accept no longer fits the field (the sentence says why)
     history_full      the record is too large to take one more event
     needs_single_choice  accepting it would leave the GWP choice blocked (two general sets, or a horizon the data does not
-                      hold): the calculation would stop. Left for a single Accept, until PR 3's Issue and Resolve.
+                      hold and an issue was resolved): the calculation would stop. Left for a single Accept.
     would_stop_calculation  a Scope 2 emission factor source row naming a source that holds no electricity or no steam and
                       heat table (40 CFR Part 98 Subpart C): the recalculation then sets aside all purchased electricity
                       or all steam and heat (``scope2_source.lacks``). Left for a single Accept.
-    has_issue         PR 3 (Issue and Resolve, ruling Q12): a row with an open issue is left for Resolve. Not built yet:
-                      ``has_open_issue`` below is the one place PR 3 turns on.
+
+A box with an open issue is not accepted at all (Claire, 9 Dec): ``open_issue_lines`` lists the lines of the box that have
+one (``methodology_issues``) and the API answers 409 ``box_has_open_issues`` before ``plan_accept`` runs. Resolve clears the
+issue; the verifier then clicks Accept.
 
 Box history (PRO-35). ``history_items`` merges the events every field of the box keeps (newest 50 each, ruling Q14)
 with the box's own events (a whole-box Accept, kept in the audit log with ids only), newest first. Each entry says
@@ -38,12 +40,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import methodology_review as rules
-from backend.app.services import ef_source, methodology_gwp, review_field, scope2_source, workpaper_item_service
+from backend.app.services import ef_source, methodology_gwp, methodology_issues, review_field, scope2_source, workpaper_item_service
 from backend.app.services.request_service import Actor, stamp
 
 BOX_ACCEPTED_EVENT = "methodology_box_accepted"
 NOT_SHOWN, ALREADY_DECIDED, NOTHING_TO_ACCEPT = "not_shown", "already_decided", "nothing_to_accept"
-CANNOT_ACCEPT, HISTORY_FULL, HAS_ISSUE = "cannot_accept", "history_full", "has_issue"
+CANNOT_ACCEPT, HISTORY_FULL = "cannot_accept", "history_full"
+BOX_HAS_OPEN_ISSUES = "box_has_open_issues"
+LINE_HAS_OPEN_ISSUE = "line_has_open_issue"
 NEEDS_SINGLE_CHOICE = "needs_single_choice"
 WOULD_STOP_CALCULATION = "would_stop_calculation"
 BUSY_CODES = ("40P01", "40001", "55P03")  # deadlock, serialization failure, lock not available
@@ -102,12 +106,41 @@ def field_ids_of(box: str, stored: Mapping[str, Mapping[str, Any]]) -> list[str]
     return [*rules.BOX_FIELDS[box], *rows]
 
 
-def has_open_issue(field: Mapping[str, Any], record: Mapping[str, Any], stored: Mapping[str, Mapping[str, Any]]) -> bool:
-    """HOOK for PR 3 (Issue and Resolve; open question Q12, "does Accept box resolve a row with an open issue? skip
-    them" is the working answer). PR 3 computes a row's ``issue`` for the emission factor and GWP rows; when it is set
-    this returns True and the row is skipped with ``has_issue``. Until PR 3 no row has an issue."""
+def open_issue_lines(box: str, stored: Mapping[str, Mapping[str, Any]], facts: Mapping[str, Any] | None
+                     ) -> list[dict[str, str]]:
+    """The lines of the box that are on the page and have an open issue (``{field_id, label, code, message}``), in the
+    order the plan takes them. ``facts`` is what the company's workbook says (``methodology_issues.workbook_facts``)."""
 
-    return False
+    if not rules.box_shown(box, stored):
+        return []
+    meta = {**rules.new_meta(), **(stored.get(rules.META_KEY) or {})}
+    shown: list[str] = []
+    labels: dict[str, str] = {}
+    for field_id in sorted(field_ids_of(box, stored)):
+        field, record = _definition(field_id), stored.get(field_id)
+        if field is None or record is None or not rules.is_shown(field, record, meta, stored):
+            continue
+        shown.append(field_id)
+        labels[field_id] = str(field["label"])
+    return methodology_issues.open_lines(shown, stored, facts, labels)
+
+
+def box_issue_detail(box: str, lines: list[dict[str, str]]) -> dict[str, Any]:
+    """The 409 body of a box Accept stopped by open issues."""
+
+    names = ", ".join(f"'{line['label']}'" for line in lines)
+    many = len(lines) != 1
+    return {"code": BOX_HAS_OPEN_ISSUES, "box": box, "lines": lines,
+            "message": f"'{rules.BOX_LABELS[box]}' can't be accepted while {names} {'have' if many else 'has'} an open "
+                       f"issue. Resolve {'them' if many else 'it'} first."}
+
+
+def line_issue_detail(field_id: str, label: str, issue: methodology_issues.Issue) -> dict[str, Any]:
+    """The 409 body of a single Accept stopped by an open issue."""
+
+    return {"code": LINE_HAS_OPEN_ISSUE, "field_id": field_id,
+            "message": f"'{label}' has an open issue: {issue.message} Resolve it first.",
+            "issue": {"code": issue.code, "message": issue.message}}
 
 
 def _skip(field: Mapping[str, Any], code: str, reason: str) -> dict[str, str]:
@@ -141,9 +174,6 @@ def plan_accept(box: str, stored: Mapping[str, Mapping[str, Any]], actor: Actor,
         if status not in (rules.PENDING, rules.EDITED):  # an edited field waits for Accept, which the box gives it
             skipped.append(_skip(field, ALREADY_DECIDED, f"'{label}' is already {status}."))
             continue
-        if has_open_issue(field, record, stored):
-            skipped.append(_skip(field, HAS_ISSUE, f"'{label}' has an issue to resolve first."))
-            continue
         try:
             updated = rules.accept(record, field, actor, now, max_year, box=box)
         except rules.MethodologyConflict:  # pending with no suggestion and no value (or nothing left of an older one)
@@ -165,8 +195,9 @@ def _gwp_ok(records: Mapping[str, Mapping[str, Any]]) -> bool:
 
 def _keep_gwp_workable(accepted: list[tuple[str, dict[str, Any]]], skipped: list[dict[str, str]],
                        stored: Mapping[str, Mapping[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
-    """Until PR 3 (Issue and Resolve), a whole-box Accept never blocks the calculation. Confirming two general GWP sets
-    ("keep one"), or a 20 or 500 year horizon, stops every total; one click on a box must not do that. A GWP row whose
+    """A whole-box Accept never blocks the calculation. Confirming two general GWP sets ("keep one"), or a 20 or 500 year
+    horizon (an open issue stops the box before this, a resolved one does not), stops every total; one click on a box
+    must not do that. A GWP row whose
     acceptance leaves the choice blocked is skipped (``needs_single_choice``) and left for its own Accept. Several rows
     that only conflict with each other are all left. Other boxes: a Scope 1 source with no factor for one fuel or unit
     only flags that line (no figure for it, per line, from the line's own data), and a confirmed consolidation approach
@@ -288,6 +319,10 @@ def field_entries(field: Mapping[str, Any], record: Mapping[str, Any]) -> list[d
             entry["restored"] = event["restored"]
         if event.get("box"):
             entry["via_box_accept"] = True
+        if action == methodology_issues.RESOLVE_ACTION:
+            entry["code"] = event.get("code")
+            if event.get("note"):
+                entry["note"] = event["note"]
         entry["text"] = _sentence(entry)
         out.append(entry)
         known = True
@@ -296,7 +331,8 @@ def field_entries(field: Mapping[str, Any], record: Mapping[str, Any]) -> list[d
 
 
 _VERBS = {"accept": "Accepted", "edit": "Edited", "reject": "Rejected", "revert": "Reverted", "add_row": "Added a row",
-          "remove_row": "Removed a row"}
+          "remove_row": "Removed a row", "resolve": "Resolved"}
+_ISSUE_WORDS = {methodology_issues.MISMATCH: "mismatch", methodology_issues.NOT_100_YEAR: "not 100-year issue"}
 
 
 def _sentence(entry: Mapping[str, Any]) -> str:
@@ -306,6 +342,8 @@ def _sentence(entry: Mapping[str, Any]) -> str:
     label = entry["label"]
     if entry["action"] in ("add_row", "remove_row"):
         return f"{verb}: {label}"
+    if entry["action"] == methodology_issues.RESOLVE_ACTION:
+        return f"{verb} the {_ISSUE_WORDS.get(str(entry.get('code')), 'issue')} on '{label}'"
     return f"{verb} '{label}': {entry['from_text']} → {entry['to_text']}"
 
 
