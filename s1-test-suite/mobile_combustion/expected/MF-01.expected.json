@@ -1,7 +1,7 @@
 {
   "document_id": "MF-01",
   "file": "MF-01_northline_fleet_card_statement.pdf",
-  "description": "Fleet fuel-card statement: one record per fuel transaction; DEF and car wash lines skipped; odometer column ignored; masked card per line; B20 is diesel with a 20% blend. Supplier is the card issuer (19 Nov ruling); station and card are kept per transaction (fuelling location and card number); the account is the statement's.",
+  "description": "Fleet fuel-card statement: one record per fuel transaction; DEF and car wash lines skipped; odometer column ignored; masked card per line; B20 is read as fuel b20 with a 20% blend (PR 587: plain diesel overstated it as 100% fossil; the reviewer picks the fuel). Supplier is the card issuer (19 Nov ruling); station and card are kept per transaction (fuelling location and card number); the account is the statement's.",
   "expected_classification": "CT-S1-MOBFUEL",
   "expected_halt": null,
   "document_fields": {},
@@ -38,7 +38,7 @@
     },
     {
       "transaction_date": "2024-03-14",
-      "fuel_type": "diesel",
+      "fuel_type": "b20",
       "activity_quantity": 55.02,
       "activity_unit": "gal",
       "raw_quantity": "55.020",

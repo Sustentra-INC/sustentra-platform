@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import copy
 import logging
 import time
@@ -74,6 +76,10 @@ from backend.app.services.mobile_combustion_extractor import (
 from backend.app.services.mobile_combustion_extractor import (
     MobileCombustionExtractor,
     fuel_use_cues,
+    has_mobile_structure,
+    has_stationary_signal,
+    stationary_signal_words,
+    may_switch_to_mobile,
     names_combusted_fuel,
 )
 from backend.app.services.refrigerant_extractor import (
@@ -459,7 +465,11 @@ class PipelineOrchestrationService:
                         other_type = MOBFUEL_TYPE_ID if canonical_type_id == FUELQTY_TYPE_ID else FUELQTY_TYPE_ID
                         other_extractor = (MobileCombustionExtractor() if other_type == MOBFUEL_TYPE_ID
                                            else StationaryCombustionExtractor())
-                        if other_extractor.confirms(parser_output):
+                        # A switch either way needs the other side's evidence alone: per-line vehicles next to a
+                        # boiler are held, not read as stationary.
+                        switch_ok = (may_switch_to_mobile(parser_output) if other_type == MOBFUEL_TYPE_ID
+                                     else not has_mobile_structure(parser_output))
+                        if switch_ok and other_extractor.confirms(parser_output):
                             # The cues are one-sided and the other fuel type's content check
                             # passes: read it as that type (e.g. a diesel log for a standby
                             # generator that the classifier took for fleet fuel).
@@ -483,6 +493,18 @@ class PipelineOrchestrationService:
                             warnings.append(halt_reason["message"])
                             canonical_type_id = None
                             canonical_type_source = "none"
+                if (canonical_type_id == MOBFUEL_TYPE_ID and canonical_type_source == "classifier"
+                        and has_stationary_signal(parser_output)):
+                    # Mobile and stationary signals together: never guessed, held for a reviewer.
+                    halt_reason = {
+                        "code": HALT_UNSUPPORTED,
+                        "message": f"The classifier chose {canonical_type_id}, but the document also names a "
+                        f"site where fuel is burned ({', '.join(stationary_signal_words(parser_output))}). "
+                        "Set the document type manually.",
+                    }
+                    warnings.append(halt_reason["message"])
+                    canonical_type_id = None
+                    canonical_type_source = "none"
                 if canonical_type_id is not None and canonical_type_source == "classifier":
                     if self._electricity_reroute(canonical_type_id, parser_output):
                         warnings.append(
@@ -518,6 +540,18 @@ class PipelineOrchestrationService:
                             "service record)."
                         )
                         canonical_type_id = REFRIGERANT_TYPE_ID
+                        canonical_type_source = "content_check"
+                        extraction_targets = self._get_target_service().get_targets_for_canonical_type(
+                            canonical_type_id,
+                            include_optional=include_optional,
+                            include_deprecated=include_deprecated,
+                        )
+                    elif canonical_type_id == "CT-S1-MOBASSET" and self._fuel_log_reroute(parser_output):
+                        warnings.append(
+                            f"The classifier chose {canonical_type_id} (an asset list), but the document is a log "
+                            f"of fuel quantities for vehicles or equipment; using {MOBFUEL_TYPE_ID}."
+                        )
+                        canonical_type_id = MOBFUEL_TYPE_ID
                         canonical_type_source = "content_check"
                         extraction_targets = self._get_target_service().get_targets_for_canonical_type(
                             canonical_type_id,
@@ -995,6 +1029,9 @@ class PipelineOrchestrationService:
                 return None
         else:
             fuel_type = str(next(iter(fuel_leaders)))
+        if (fuel_type == FUELQTY_TYPE_ID and PipelineOrchestrationService._fuel_cues_conflict(fuel_type, mobile, stationary)
+                and may_switch_to_mobile(parser_output) and MobileCombustionExtractor().confirms(parser_output)):
+            return MOBFUEL_TYPE_ID  # a delivery to a vehicle fuel tank: the context is the fleet's and the content reads
         if PipelineOrchestrationService._fuel_cues_conflict(fuel_type, mobile, stationary):
             # A run log (run hours plus fuel added) is a generator's, whatever the classifier guessed: read it
             # as stationary fuel use, as a confident classification already does. Any other mixed-cue document
@@ -1004,6 +1041,8 @@ class PipelineOrchestrationService:
             ):
                 return None
             fuel_type = FUELQTY_TYPE_ID
+        if fuel_type == MOBFUEL_TYPE_ID and has_stationary_signal(parser_output):
+            return None  # vehicle and site signals together are never guessed
         extractor = StationaryCombustionExtractor() if fuel_type == FUELQTY_TYPE_ID else MobileCombustionExtractor()
         return fuel_type if extractor.confirms(parser_output) else None
 
@@ -1094,6 +1133,19 @@ class PipelineOrchestrationService:
         if not leaders & (FGAS_RELATED_TYPE_IDS | {REFRIGERANT_TYPE_ID}) or best < FUEL_CONTENT_CHECK_FLOOR:
             return None
         return REFRIGERANT_TYPE_ID if RefrigerantServiceExtractor().confirms(parser_output) else None
+
+    @staticmethod
+    def _fuel_log_reroute(parser_output: dict) -> bool:
+        """A document taken for a vehicle or equipment list (from its file name or a word like "forklift") whose
+        content is dated fuel quantities, and which carries no VIN or serial column: a fuel log."""
+
+        texts = [str(p.get("text") or "") for p in parser_output.get("pages") or [] if isinstance(p, dict)]
+        texts += [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
+        if re.search(r"\bvin\b|serial|model year|registration|license plate", "\n".join(texts), re.IGNORECASE):
+            return False
+        if has_stationary_signal(parser_output) or not may_switch_to_mobile(parser_output):
+            return False  # a generator, a heater or a building tank in the file: not for a rule to split
+        return MobileCombustionExtractor().confirms(parser_output)
 
     @staticmethod
     def _fuel_cues_conflict(fuel_type: str, mobile: list[str], stationary: list[str]) -> bool:
