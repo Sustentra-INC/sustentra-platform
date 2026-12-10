@@ -264,6 +264,7 @@ describe("the demo backend's methodology review", () => {
     const INSTR = "Scope 2 instrument types (market-based)";
     const RECORDS = "Source records";
     const edit = (id: string, value: unknown) => demoApi(`${BASE}/${encodeURIComponent(id)}/edit`, { method: "POST", body: { value } });
+    const accept = (id: string) => demoApi(`${BASE}/${encodeURIComponent(id)}/accept`, { method: "POST", body: {} });
 
     it("instrument types stay hidden until a market-based category is Yes; source records until a value", async () => {
       await open();
@@ -274,6 +275,10 @@ describe("the demo backend's methodology review", () => {
       await open();
       expect(screen.queryByText(INSTR, { selector: "span" })).toBeNull(); // a No is not a market-based number
       await edit("category:market:steam", "Yes");
+      cleanup();
+      await open();
+      expect(screen.queryByText(INSTR, { selector: "span" })).toBeNull(); // an edit waits for Accept, so it is not a Yes in force yet
+      await accept("category:market:steam");
       cleanup();
       await open();
       expect(row(INSTR)).toBeTruthy();
@@ -309,6 +314,7 @@ describe("the demo backend's methodology review", () => {
     it("None clears the other instrument types and choosing another clears None", async () => {
       await open();
       await edit("category:market:electricity", "Yes");
+      await accept("category:market:electricity");
       cleanup();
       await open();
       rowAction(row(INSTR), "Edit", `${INSTR}`);
@@ -391,5 +397,50 @@ describe("the demo backend's methodology review", () => {
       await expect(edit("gas:co2", "Not detected")).rejects.toMatchObject({ status: 422 });
       await expect(edit("category:scope1:mobile", "Included")).rejects.toMatchObject({ status: 422 });
     });
+  });
+});
+
+describe("the demo backend: an edit waits for Accept (MVP-436)", () => {
+  const FIELD = "consolidation_approach";
+  const edit = (value: unknown, id = FIELD) => demoApi<MethodologyRecord>(`${BASE}/${id}/edit`, { method: "POST", body: { value } });
+  const accept = (id = FIELD) => demoApi<MethodologyRecord>(`${BASE}/${id}/accept`, { method: "POST", body: {} });
+
+  it("an edit has status edited and edited: true; Accept keeps the edited value and the flag", async () => {
+    const waiting = await edit("Equity Share");
+    expect(waiting.decision).toMatchObject({ status: "edited", value: "Equity Share", edited: true });
+    const done = await accept();
+    expect(done.decision).toMatchObject({ status: "accepted", value: "Equity Share", edited: true });
+    await expect(accept()).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("a statement taken as it is carries no edited flag", async () => {
+    const wire = await demoApi<Wire>(BASE);
+    const withValue = wire.fields.find((f) => f.field_id === "reporting_period")!;
+    expect(withValue.decision?.status).toBe("accepted");
+    expect(withValue.decision?.edited).toBeUndefined();
+  });
+
+  it("Accept on a box takes the edited fields in it", async () => {
+    await edit("Equity Share");
+    const answer = await demoApi<{ accepted: string[] }>(`${BASE}/boxes/boundary/accept`, { method: "POST", body: {} });
+    expect(answer.accepted).toContain(FIELD);
+    const after = (await get()).fields.find((f) => f.field_id === FIELD)!;
+    expect(after.decision).toMatchObject({ status: "accepted", value: "Equity Share", edited: true });
+  });
+
+  it("an edited Yes does not make a market-based category count until it is accepted", async () => {
+    const id = "category:market:electricity";
+    await edit("Yes", id);
+    const shown = async () => (await get()).fields.find((f) => f.field_id === "scope2:instruments") as { shown?: boolean } | undefined;
+    expect((await shown())?.shown).toBe(false);
+    await accept(id);
+    expect((await shown())?.shown).toBe(true);
+  });
+
+  it("all seven gas rows are always shown", async () => {
+    const wire = await demoApi<Wire>(BASE);
+    const gases = wire.fields.filter((f) => f.field_id.startsWith("gas:"));
+    expect(gases).toHaveLength(7);
+    expect(gases.every((f) => (f as { shown?: boolean }).shown === true)).toBe(true);
   });
 });

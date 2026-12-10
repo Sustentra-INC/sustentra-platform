@@ -28,7 +28,7 @@ type Rec = {
   user_added?: boolean;
   removed?: boolean;
   suggestion: Record<string, Json> | null;
-  decision: { status: string; value: Json; reason?: string; by: { name: string; login: string }; at: string } | null;
+  decision: { status: string; value: Json; reason?: string; edited?: true; by: { name: string; login: string }; at: string } | null;
   history: { at: string; by: { name: string; login: string }; action: string; to?: Json }[];
 };
 type Def = {
@@ -269,7 +269,7 @@ export function demoGwpChoice(engagementId: string): DemoGwpChoice {
   const state = stateFor(engagementId);
   const order = state.records.filter((r) => r.fieldId === "gwp" || r.fieldId.startsWith("gwp:"));
   const confirmed = order
-    .map((r, i) => ({ id: r.fieldId, position: i + 1, v: r.decision?.value as Record<string, string> | null, ok: r.decision?.status === "accepted" || r.decision?.status === "edited" }))
+    .map((r, i) => ({ id: r.fieldId, position: i + 1, v: r.decision?.value as Record<string, string> | null, ok: r.decision?.status === "accepted" }))
     .filter((c) => c.ok && c.v && typeof c.v === "object") as { id: string; position: number; v: Record<string, string> }[];
   if (!confirmed.length) return base;
   const general = confirmed.filter((c) => useOf(c.v.applies_to) === "general");
@@ -444,7 +444,7 @@ function already(d: Def, status: string): never {
   return demoError(409, `'${d.label}' is already ${status}. Revert it to pending first if you want to decide again.`);
 }
 
-function transition(state: State, record: Rec, action: string, decision: { status: string; value: Json; reason?: string }, to?: Json): Rec {
+function transition(state: State, record: Rec, action: string, decision: { status: string; value: Json; reason?: string; edited?: true }, to?: Json): Rec {
   // Any Methodology decision makes the page sign-off stale (and the Verification ones: they depend on it too).
   bumpDemoPart("methodology");
   const at = stamp(state);
@@ -473,7 +473,7 @@ function listedRecord(state: State, r: Rec): Record<string, unknown> {
   const marketYes = marketDepends.some((id) => {
     const other = state.records.find((x) => x.fieldId === id);
     const dec = other?.decision;
-    if (dec && (dec.status === "accepted" || dec.status === "edited")) return dec.value === "Yes";
+    if (dec && dec.status === "accepted") return dec.value === "Yes";
     return (!dec || dec.status === "pending") && other?.suggestion?.value === "Yes";
   });
   const shown = d?.required !== false || hasValue || state.revealed.has(r.fieldId) || marketYes;
@@ -693,7 +693,12 @@ export const methodologyRoutes: DemoRoute[] = [
         const record = state.records.find((r) => r.fieldId === d.fieldId && !r.removed);
         if (!record) continue;
         const status = statusOf(record);
-        if (status !== "pending") {
+        if (status === "edited") {
+          // An edit waits for Accept: the box takes the edited value as it is.
+          const clean = validate(d, record.decision?.value);
+          fields.push(publicRecord(transition(state, record, "accept", { status: "accepted", value: clean, edited: true }, clean)));
+          accepted.push(d.fieldId);
+        } else if (status !== "pending") {
           skipped.push({ [WIRE_ID]: d.fieldId, label: d.label, code: "already_decided", reason: `'${d.label}' is already ${status}.` });
         } else if (!record.suggestion) {
           skipped.push({ [WIRE_ID]: d.fieldId, label: d.label, code: "nothing_to_accept", reason: `There is nothing to accept for '${d.label}'.` });
@@ -755,6 +760,11 @@ export const methodologyRoutes: DemoRoute[] = [
       const state = stateFor(params.id);
       const { record, d } = find(state, params.field);
       const status = statusOf(record);
+      if (status === "edited") {
+        // The edited value is kept; it counts from now on and keeps its "edited" marker.
+        const kept = validate(d, record.decision?.value);
+        return publicRecord(transition(state, record, "accept", { status: "accepted", value: kept, edited: true }, kept));
+      }
       if (status !== "pending") already(d, status);
       const value = record.suggestion ? record.suggestion.value : record.decision?.value;
       if (value === null || value === undefined) {
@@ -771,7 +781,7 @@ export const methodologyRoutes: DemoRoute[] = [
       const state = stateFor(params.id);
       const { record, d } = find(state, params.field);
       const clean = validate(d, bodyOf(body).value);
-      return publicRecord(transition(state, record, "edit", { status: "edited", value: clean }, clean));
+      return publicRecord(transition(state, record, "edit", { status: "edited", value: clean, edited: true }, clean));
     },
   },
   {

@@ -12,19 +12,25 @@ import { dropReasonWords, itemLabel, valueText } from "../utils/methodologyText"
 
 const isObject = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** What the row holds now: the reviewer's accepted or edited value, else the suggestion's. */
+/** What the row holds now: the reviewer's accepted value, else the suggestion's. An edit counts only once it is accepted. */
 export function currentValue(record: MethodologyRecord | undefined): MethodologyValue | undefined {
   if (!record) return undefined;
   const d = record.decision;
-  if (d && (d.status === "accepted" || d.status === "edited")) return d.value;
+  if (d && d.status === "accepted") return d.value;
   return record.suggestion?.value;
 }
 
 const hasValue = (v: MethodologyValue | undefined) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0);
 
-/** Suggestions still waiting for a reviewer. The page header shows it. */
+/** A row that needs Accept: a suggestion nobody has decided, or an edit that has not been accepted yet. */
+export function needsAccept(r: MethodologyRecord): boolean {
+  const status = r.decision?.status ?? "pending";
+  return status === "edited" || (Boolean(r.suggestion) && status === "pending");
+}
+
+/** Rows waiting for a reviewer. The page header shows it. */
 export function waitingForReview(data: MethodologyReviewData): number {
-  return data.fields.filter((r) => r.suggestion && (!r.decision || r.decision.status === "pending")).length;
+  return data.fields.filter(needsAccept).length;
 }
 
 const list = (items: string[], and = "and") => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${and} ${items[items.length - 1]}`);

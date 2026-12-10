@@ -62,8 +62,8 @@ function fixture(over: Record<string, unknown> = {}): Record<string, unknown> {
       { ...def, field_id: "reporting_period", group: "boundary", box: "boundary", label: "Reporting period", kind: "date_range" },
       { ...def, field_id: "consolidation_approach", group: "boundary", box: "boundary", label: "Consolidation approach", kind: "enum", allowed: ["Equity Share", "Financial Control", "Operational Control"] },
       { ...def, field_id: "scopes:covered", group: "boundary", box: "boundary", label: "Scopes covered", kind: "multiselect", allowed: SCOPES },
-      { ...def, field_id: "gas:co2", group: "gases", box: "gases", label: "Gas: CO2", kind: "enum", required: false, allowed: ["Included", "Declared absent", "Not mentioned"], shown_with_any: ["gas:co2", "gas:ch4"] },
-      { ...def, field_id: "gas:ch4", group: "gases", box: "gases", label: "Gas: CH4", kind: "enum", required: false, allowed: ["Included", "Declared absent", "Not mentioned"], shown_with_any: ["gas:co2", "gas:ch4"] },
+      { ...def, field_id: "gas:co2", group: "gases", box: "gases", label: "Gas: CO2", kind: "enum", allowed: ["Included", "Declared absent", "Not mentioned"] },
+      { ...def, field_id: "gas:ch4", group: "gases", box: "gases", label: "Gas: CH4", kind: "enum", allowed: ["Included", "Declared absent", "Not mentioned"] },
       { ...def, field_id: "category:scope1:stationary", group: "scope1", box: "scope1", label: "Scope 1 Stationary Combustion", kind: "enum", allowed: ["Yes", "No", "Not detected"] },
       { ...def, field_id: "category:location:electricity", group: "scope2", box: "scope2_location", label: "Location-based Purchased Electricity", kind: "enum", allowed: ["Yes", "No", "Not detected"] },
       {
@@ -150,14 +150,21 @@ describe("the page, box by box", () => {
     expect(screen.queryByText("Scope 1 emission categories")).toBeNull();
   });
 
-  it("hides the gas rows together until the server shows them, then draws the box", async () => {
+  it("shows all seven gas rows, even when the documents say nothing about gases", async () => {
+    const gases = ["co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3"];
     const data = fixture();
-    (data.fields as { field_id: string; shown?: boolean }[]).forEach((f) => {
-      if (f.field_id.startsWith("gas:")) f.shown = false;
-    });
+    data.boxes = (data.boxes as { box: string }[]).map((b) => (b.box === "gases" ? box("gases", "Gases covered", gases.map((g) => `gas:${g}`)) : b));
+    data.catalog = [
+      ...(data.catalog as { field_id: string }[]).filter((d) => !d.field_id.startsWith("gas:")),
+      ...gases.map((g) => ({ ...def, field_id: `gas:${g}`, group: "gases", box: "gases", label: `Gas: ${g.toUpperCase()}`, kind: "enum", allowed: ["Included", "Declared absent", "Not mentioned"] })),
+    ];
+    data.fields = [
+      ...(data.fields as { field_id: string }[]).filter((f) => !f.field_id.startsWith("gas:")),
+      ...gases.map((g) => ({ field_id: `gas:${g}`, shown: true, suggestion: null, decision: null, history: [] })),
+    ];
     await open(data);
-    expect(screen.queryByRole("region", { name: "Gases covered" })).toBeNull();
-    expect(screen.queryByText("CO₂")).toBeNull();
+    const rows = card("Gases covered").querySelectorAll("[data-field-id]");
+    expect(Array.from(rows).map((r) => r.getAttribute("data-field-id"))).toEqual(gases.map((g) => `gas:${g}`));
   });
 
   it("shows the boxes on a server that sends no boxes, one per group", async () => {

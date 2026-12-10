@@ -42,7 +42,7 @@ import type { MaybePromise } from "../requests/maybePromise";
 import { andThen } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
 import { dropReasonWords, itemLabel, valueText } from "../utils/methodologyText";
-import { MethodologySummary, waitingForReview } from "./MethodologySummary";
+import { MethodologySummary, needsAccept, waitingForReview } from "./MethodologySummary";
 import { IconRetry } from "./icons";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { AiExplainPopover } from "./AiExplainPopover";
@@ -484,8 +484,9 @@ export function sourceShort(ref: MethodologySuggestion["source_reference"] | und
   return page ? `p. ${page[1]}` : place;
 }
 
-/** A suggestion Accept can take: pending, and not a period saved before it became two dates. */
+/** What Accept can take: an edit waiting for Accept, or a pending suggestion that is not a period saved before it became two dates. */
 export function acceptable(def: CatalogField, record: MethodologyRecord): boolean {
+  if (record.decision?.status === "edited") return true;
   const pendingStatus = (record.decision?.status ?? "pending") === "pending";
   const oldText = def.kind === "date_range" && typeof record.suggestion?.value === "string";
   return Boolean(record.suggestion) && pendingStatus && !oldText;
@@ -610,7 +611,9 @@ export function FieldRow({
   const { suggestion, decision } = record;
   const status = decision?.status ?? "pending";
   const pendingStatus = status === "pending";
-  const decided = status === "accepted" || status === "edited";
+  // An edit is shown (the reviewer needs to see what they typed) but it is not in force until Accept: `waiting` marks it.
+  const waiting = status === "edited";
+  const decided = status === "accepted" || waiting;
   const current = decided ? (Array.isArray(decision?.value) && decision.value.length === 0 ? "No entries" : valueText(decision?.value)) : "";
   // A period saved before it became two dates is kept as the text it was; the reviewer re-enters it as dates.
   const oldText = def.kind === "date_range" && typeof decision?.value === "string" && decision.value ? decision.value : null;
@@ -633,7 +636,9 @@ export function FieldRow({
   const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by?.name ?? "a reviewer"} · ${when(decision.at)}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
-  const editedMark = status === "edited" ? <span className="s1-mb-edited" role="img" aria-label="Edited" title={decidedTip ?? "Edited"} /> : null;
+  // It stays after the edit is accepted (the server keeps `decision.edited`).
+  const wasEdited = waiting || (status === "accepted" && decision?.edited === true);
+  const editedMark = wasEdited ? <span className="s1-mb-edited" role="img" aria-label="Edited" title={waiting ? (decidedTip ?? "Edited") : `Edited · ${decidedTip}`} /> : null;
   const skipNote = skipReason ? <span className="s1-mr-muted s1-mb-skip">{skipReason}</span> : null;
   const chip = status === "accepted" ? "accepted" : status === "edited" ? "corrected" : status === "rejected" ? "rejected" : null;
   // With a suggestion showing, "Not decided yet" would only repeat it.
@@ -723,9 +728,10 @@ export function FieldRow({
     knownMarker
   );
   // The document page's side panel keeps its status chip and who-decided line; an edit shows as the corner marker instead.
-  const statusChip = status === "edited" ? null : chip ? <span className={`s1-mr-chip s1-mr-chip--${chip}`}>{statusWord(status)}</span> : !pendingStatus ? <span className="s1-chip">{statusWord(status)}</span> : null;
+  const waitingChip = <span className="s1-mr-chip s1-mr-chip--corrected" title={decidedTip}>Waiting for Accept</span>;
+  const statusChip = waiting ? waitingChip : chip ? <span className={`s1-mr-chip s1-mr-chip--${chip}`}>{statusWord(status)}</span> : !pendingStatus ? <span className="s1-chip">{statusWord(status)}</span> : null;
   // On the Methodology page the state is a compact chip in the line's actions, with who decided and when in its tooltip.
-  const lineState = status === "accepted" || status === "rejected" ? <span className={`s1-mr-chip s1-mr-chip--${chip}`} title={decidedTip}>{statusWord(status)}</span> : null;
+  const lineState = waiting ? waitingChip : status === "accepted" || status === "rejected" ? <span className={`s1-mr-chip s1-mr-chip--${chip}`} title={decidedTip}>{statusWord(status)}</span> : null;
   // A value the client stated in its report was not decided by a person here: it reads "Stated by client".
   const statedByClient = decision?.by?.login === CLIENT_STATED_LOGIN && status !== "pending";
   const decidedBy =
@@ -763,7 +769,7 @@ export function FieldRow({
             Source
           </button>
         ) : null}
-        {pendingStatus && suggestion && !suggestionIsOldText ? (
+        {waiting || (pendingStatus && suggestion && !suggestionIsOldText) ? (
           <button
             type="button"
             className="s1-button s1-button--compact"
@@ -885,6 +891,7 @@ export function FieldRow({
       />
     </span>
   ) : null;
+  // An edit shows its value (with the waiting chip); only Accept makes it count.
   const shown = decided ? decision?.value : suggestion?.value;
   const parts = isObjectValue(shown) ? shown : {};
   const str = (v: MethodologyValue | undefined) => (typeof v === "string" ? v : "");
@@ -1212,7 +1219,7 @@ export function BackendMethodologyReview({
     }
   }
 
-  /** Accept every pending field of one box. A refusal (nothing to accept, someone else saving) shows its sentence in the box. */
+  /** Accept every pending field of one box, and every edited field waiting for Accept. A refusal (nothing to accept, someone else saving) shows its sentence in the box. */
   async function acceptWholeBox(box: MethodologyBox) {
     setBusy(true);
     setNotice(null);
@@ -1282,8 +1289,8 @@ export function BackendMethodologyReview({
           // The box's fixed fields come in the server's order; rows added or found (entities, factor sources, GWP sets) follow in catalog order.
           const rank = (d: CatalogField) => (box.fieldIds.includes(d.fieldId) ? box.fieldIds.indexOf(d.fieldId) : box.fieldIds.length);
           const ordered = box.fieldIds.length ? [...all].sort((x, y) => rank(x) - rank(y)) : all;
-          // "Needs review": a suggestion still waiting for the reviewer.
-          const defs = show === "review" ? ordered.filter((d) => records.get(d.fieldId)?.suggestion && (records.get(d.fieldId)?.decision?.status ?? "pending") === "pending") : ordered;
+          // "Needs review": a suggestion still waiting for the reviewer, or an edit waiting for Accept.
+          const defs = show === "review" ? ordered.filter((d) => needsAccept(records.get(d.fieldId)!)) : ordered;
           return { box, defs };
         })
         .filter((v) => v.defs.length > 0),
@@ -1413,7 +1420,7 @@ export function BackendMethodologyReview({
                 "Entities",
                 addEntity,
                 tableOf(
-                  ["Name", "Included", "Equity %", entities.length ? `Review · ${entities.filter((d) => ["accepted", "edited"].includes(records.get(d.fieldId)?.decision?.status ?? "")).length} of ${entities.length}` : "Actions"],
+                  ["Name", "Included", "Equity %", entities.length ? `Review · ${entities.filter((d) => records.get(d.fieldId)?.decision?.status === "accepted").length} of ${entities.length}` : "Actions"],
                   entities.map((d) => rowFor(d, "entity", skipped)),
                   ["s1-mb-col-name", "s1-mb-col-value", "s1-mb-col-pct", "s1-mb-col-actions"]
                 )
@@ -1707,7 +1714,8 @@ export function boxRequestTarget(box: MethodologyBox, engagement: EngagementConf
 
 /** The Add to requests window's target for a Methodology row: the row's label and what it holds now. */
 export function followUpTarget(def: CatalogField, record: MethodologyRecord | undefined, engagement: EngagementConfig): AddToRequestsTarget {
-  const decided = record?.decision && record.decision.status !== "pending" ? record.decision.value : null;
+  // An edit waiting for Accept is not what the row holds yet.
+  const decided = record?.decision?.status === "accepted" ? record.decision.value : null;
   const now = valueText((decided ?? record?.suggestion?.value) as MethodologyValue);
   const year = engagement.reportingPeriod.start.slice(0, 4);
   return {
