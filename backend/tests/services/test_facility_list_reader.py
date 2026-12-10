@@ -41,7 +41,7 @@ HEADER = ["Facility Name", "Address", "City", "State", "ZIP", "Ownership %"]
 ROWS = [
     ["Austin Plant", "100 Congress Ave", "Austin", "TX", "78701", "100%"],
     ["Denver Office", "200 Larimer St", "Denver", "CO", "80202", "60%"],
-    ["Boston Lab", "300 Beacon St", "Boston", "MA", "02116", "0.5"],
+    ["Boston Lab", "300 Beacon St", "Boston", "MA", "02116", "50%"],
 ]
 
 
@@ -74,7 +74,7 @@ def test_percent_formats_60_60pct_and_fraction():
     assert _pcts([60, 55, 100, 40, 10]) == [60, 55, 100, 40, 10]
     assert _pcts(["60%", "55%", "100%", "40%", "10%"]) == [60, 55, 100, 40, 10]
     assert _pcts([0.6, 0.55, 1, 0.4, "0.1"]) == [60, 55, 100, 40, 10]  # the whole column is 0..1: fractions
-    assert _pcts([60, "60%", 0.6, 20, 10])[2] == 0.6  # a number outside 0..1 is in the column: no fractions
+    assert _pcts([60, "60%", 20, 10, 5]) == [60, 60, 20, 10, 5]
 
 
 def test_percent_formatted_cells_mean_percent_whatever_the_stored_number():
@@ -116,7 +116,7 @@ def test_header_below_a_title_block_and_fields_beyond_the_basics():
         ["Facility Name", "Street", "City, State, ZIP", "Utility Account #", "Meter No.", "eGRID Subregion",
          "Ownership %", "Financial Control % / JV %", "In Scope?"],
         ["Austin Plant", "100 Congress Ave", "Austin, TX 78701", "A-1; A-2", "M1, M2", "ERCT", "100%", 100, "Yes"],
-        ["Denver Office", "200 Larimer St", "Denver, CO 80202", 5551212, "M9", "RMPA", 0.6, "40%", "No"],
+        ["Denver Office", "200 Larimer St", "Denver, CO 80202", 5551212, "M9", "RMPA", "60%", "40%", "No"],
     ]
     result = read_facility_list(_xlsx({"Sheet1": rows}), "w.xlsx")
     assert result.found and result.header_row == 4
@@ -315,11 +315,61 @@ def test_a_repeated_header_row_ends_the_table():
 
 
 # --- review of #598: how values are read -----------------------------------------------------------------------
-def test_ownership_with_a_jv_partner_word_is_ownership_not_control():
-    rows = [["Facility Name", "Address", "City", "Ownership % (JV partner)", "JV %"], ["Austin Plant", "1 A St", "Austin", "70%", "30%"],
-            ["Denver Office", "2 B St", "Denver", "60%", "40%"]]
-    first = read_facility_list(_csv(rows), "x.csv").rows[0]
-    assert first.ownership_pct == 70.0 and first.financial_control_pct == 30.0
+def test_ownership_header_that_names_a_jv_partner_stores_nothing():
+    rows = [["Facility Name", "Address", "City", "Ownership % (JV partner)", "JV %"], ["Austin Plant", "100 Congress Ave", "Austin", "70%", "30%"],
+            ["Denver Office", "200 Larimer St", "Denver", "60%", "40%"]]
+    result = read_facility_list(_csv(rows), "x.csv")
+    assert [r.ownership_pct for r in result.rows] == [None, None]
+    assert [r.financial_control_pct for r in result.rows] == [30.0, 40.0]  # "JV %" alone is the JV field
+    assert [p.code for p in result.problems].count("pct_header_ambiguous") == 1
+    assert result.problems[-1].cell == "D1" or any(p.cell == "D1" for p in result.problems)
+
+
+def test_mixed_percent_column_is_not_guessed():
+    rows = _pct_rows([0.6, "60%", 70, 0.25, 80])
+    result = read_facility_list(_csv(rows), "x.csv")
+    assert [r.ownership_pct for r in result.rows] == [None, 60, 70, None, 80]
+    assert [p.code for p in result.problems].count("pct_mixed_scale") == 2
+    assert [r.ownership_pct for r in read_facility_list(_csv(_pct_rows([0.6, 0.5, "60%", 0.4, 0.3])), "x.csv").rows][2] == 60
+
+
+def test_tonnes_and_location_market_based_columns_refuse_the_table():
+    for extra in ("Location-based (t)", "Market-based (t)", "Scope 2 (kg)", "CO2 (mt)", "Intensity tonnes"):
+        rows = [["Facility Name", "Address", "City", extra], ["Austin Plant", "1 A St", "Austin", 12.5], ["Denver Office", "2 B St", "Denver", 9.0]]
+        _refused(rows)
+
+
+def test_site_contact_and_cost_center_do_not_refuse_the_list():
+    rows = [["Facility Name", "Address", "City", "Site Contact", "Cost Center"], ["Austin Plant", "100 Congress Ave", "Austin", "Jo", "CC1"],
+            ["Denver Office", "200 Larimer St", "Denver", "Sam", "CC2"]]
+    assert read_facility_list(_csv(rows), "x.csv").found
+
+
+def test_a_name_that_starts_with_total_is_kept_when_it_is_a_place():
+    rows = [HEADER, ROWS[0], ["Total Wine Store", "5 Wine Way", "Reno", "NV", "89501", "100%"], ["Total Owned Sites", None, None, None, None, None],
+            ["Regional Total", None, None, None, None, None]]
+    assert [r.name for r in read_facility_list(_csv(rows), "x.csv").rows] == ["Austin Plant", "Total Wine Store"]
+
+
+def test_a_stray_cell_far_down_is_not_a_row_cap():
+    wb = Workbook()
+    ws = wb.active
+    for row in [HEADER, *ROWS]:
+        ws.append(row)
+    ws["K30000"] = "stray"
+    buf = io.BytesIO()
+    wb.save(buf)
+    result = read_facility_list(buf.getvalue(), "w.xlsx")
+    assert result.found and "row_cap_reached" not in _codes(result)
+
+
+def test_too_many_merged_ranges_stop_the_merge_reading_with_a_problem(monkeypatch):
+    from backend.app.services import facility_list_reader as flr
+
+    monkeypatch.setattr(flr, "MAX_MERGE_RANGES", 5)
+    merges = [f"K{i}:L{i}" for i in range(1, 30)]
+    result = read_facility_list(_xlsx({"S": [HEADER, *ROWS]}, merges={"S": merges}), "w.xlsx")
+    assert result.found and "merge_cap_reached" in _codes(result)
 
 
 def test_account_numbers_are_split_only_on_semicolon_pipe_and_line_break():

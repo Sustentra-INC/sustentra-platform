@@ -37,10 +37,11 @@ from typing import Any
 # The same labels as request_file_service._TOTAL_LABELS (that file is not edited: the set is repeated here).
 _TOTAL_LABELS = frozenset({"total", "totals", "grand total", "subtotal", "sub total", "sum", "all sites", "all facilities"})
 _SKIP_NAMES = _TOTAL_LABELS | {"all locations", "company"}
-_TOTAL_RE = re.compile(r"\b(totals?|sub-?total)\b", re.IGNORECASE)
 
 MAX_ROWS = 20000
 MAX_COLS = 80
+MAX_MERGE_RANGES = 5000
+MAX_MERGE_CELLS = 50000
 HEADER_SEARCH_ROWS = 40
 MIN_DATA_ROWS = 2
 MIN_CONFIDENCE = 0.55
@@ -99,20 +100,25 @@ _PLACE_FIELDS = ("address", "city", "state", "zip", "csz", "accounts", "meters")
 _NAME_HINTS = ("facilit", "site", "plant", "propert", "location")
 
 # Header words that make a table something other than a facility list.
-_NOT_A_LIST_TOKENS = frozenset({
-    # people, vendors, customers, assets, vehicles
+# People, vendors, customers, assets, vehicles: only when the column is about nothing else ("Phone", "Contact name",
+# "Payment terms"). "Site Contact" is a column of a facility list.
+_PERSON_TOKENS = frozenset({
     "phone", "telephone", "tel", "mobile", "email", "title", "contact", "vendor", "vendors", "supplier", "suppliers",
     "customer", "customers", "payment", "terms", "asset", "assets", "equipment", "serial", "vin", "make", "model",
     "plate", "vehicle", "vehicles", "driver", "employee", "employees",
-    # bills
+})
+_PERSON_FILLER = frozenset({"name", "names", "number", "no", "id", "type", "of", "the", "address", "details", "info"})
+# Bills and emissions: any such word in a header refuses the table. The units t, tonnes, mt and kg count: a column in
+# tonnes is an emissions column.
+_QUANTITY_TOKENS = frozenset({
     "kwh", "mwh", "therm", "therms", "ccf", "mcf", "mmbtu", "gallons", "gallon", "usage", "consumption", "billing",
     "invoice", "charges", "charge", "amount", "cost", "reading", "statement", "due", "kw", "period",
-    # emissions
     "tco2e", "mtco2e", "co2e", "co2", "emissions", "emission", "ghg", "scope1", "scope2", "scope3", "tonnes", "tonne",
-    "tons", "gwp", "method",
+    "tons", "gwp", "method", "t", "mt", "kg",
 })
-_NOT_A_LIST_PHRASES = ("scope 1", "scope 2", "scope 3", "metric tons", "mt co2", "emission factor", "kg co2", "lb mwh",
-                       "heat content", "co2 factor", "period start", "period end")
+_QUANTITY_PHRASES = ("scope 1", "scope 2", "scope 3", "metric tons", "mt co2", "emission factor", "kg co2", "lb mwh",
+                     "heat content", "co2 factor", "period start", "period end", "location based", "market based")
+_IGNORED_HEADERS = frozenset({"site contact", "site contact name", "cost center", "cost centre", "cost center code", "cost code"})
 
 
 @dataclass(frozen=True)
@@ -173,7 +179,8 @@ class _Sheet:
     merges: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)  # cell -> top-left of its merged range
     errors: set[tuple[int, int]] = field(default_factory=set)  # cells that held #REF!, #N/A ... (now empty)
     hidden: set[int] = field(default_factory=set)  # hidden rows
-    capped: bool = False  # more than MAX_ROWS rows: the rest was not read
+    capped: bool = False  # content below MAX_ROWS: the rest was not read
+    merges_capped: bool = False  # too many merged ranges: merges were not read in full
     ncols: int = 0
 
     def __post_init__(self) -> None:
@@ -251,7 +258,7 @@ def _sheets_from_csv(data: bytes) -> list[_Sheet]:
     capped = False
     for r, raw in enumerate(csv.reader(io.StringIO(text), delimiter=delimiter), start=1):
         if r > MAX_ROWS:
-            capped = True
+            capped = any(v.strip() for v in raw)
             break
         grid.append([_clean_cell(v, r, c, errors) for c, v in enumerate(raw[:MAX_COLS], start=1)])
     return [_Sheet(None, grid, errors=errors, capped=capped)]
@@ -280,19 +287,26 @@ def _sheet_xml_paths(zf: zipfile.ZipFile) -> dict[str, str]:
     return out
 
 
-def _merges_and_hidden(zf: zipfile.ZipFile, path: str) -> tuple[dict[tuple[int, int], tuple[int, int]], set[int]]:
+def _merges_and_hidden(zf: zipfile.ZipFile, path: str) -> tuple[dict[tuple[int, int], tuple[int, int]], set[int], bool]:
     """Merged ranges and hidden rows of one sheet, read from its xml (openpyxl's read-only mode does not give them)."""
     from openpyxl.utils.cell import range_boundaries
 
     xml = zf.read(path).decode("utf-8", "replace")
     merges: dict[tuple[int, int], tuple[int, int]] = {}
+    ranges = walked = 0
+    capped = False
     for m in re.finditer(r'<mergeCell\b[^>]*\bref="([^"]+)"', xml):
+        ranges += 1
+        if ranges > MAX_MERGE_RANGES or walked > MAX_MERGE_CELLS:  # a hostile or generated sheet: stop reading merges
+            capped = True
+            break
         try:
             c1, r1, c2, r2 = range_boundaries(m.group(1))
         except (ValueError, TypeError):
             continue
         if None in (c1, r1, c2, r2) or (r2 - r1 + 1) * (c2 - c1 + 1) > 5000:
             continue
+        walked += (min(r2, MAX_ROWS) - r1 + 1) * (min(c2, MAX_COLS) - c1 + 1)
         for r in range(r1, min(r2, MAX_ROWS) + 1):
             for c in range(c1, min(c2, MAX_COLS) + 1):
                 merges[(r, c)] = (r1, c1)
@@ -303,7 +317,7 @@ def _merges_and_hidden(zf: zipfile.ZipFile, path: str) -> tuple[dict[tuple[int, 
             rn = re.search(r'\br="(\d+)"', attrs)
             if rn:
                 hidden.add(int(rn.group(1)))
-    return merges, hidden
+    return merges, hidden, capped
 
 
 def _sheets_from_xlsx(data: bytes, only: str | None) -> tuple[list[_Sheet], list[str]]:
@@ -331,7 +345,7 @@ def _sheets_from_xlsx(data: bytes, only: str | None) -> tuple[list[_Sheet], list
             capped = False
             for r, row in enumerate(ws.iter_rows(min_row=1, max_row=MAX_ROWS + 1, max_col=MAX_COLS), start=1):
                 if r > MAX_ROWS:
-                    capped = True
+                    capped = any(not _blank(getattr(cell, "value", None)) for cell in row)  # a stray empty row is no cap
                     break
                 values: list[Any] = []
                 for c, cell in enumerate(row, start=1):
@@ -342,12 +356,13 @@ def _sheets_from_xlsx(data: bytes, only: str | None) -> tuple[list[_Sheet], list
                 grid.append(values)
             merges: dict[tuple[int, int], tuple[int, int]] = {}
             hidden: set[int] = set()
+            merges_capped = False
             if zf is not None and ws.title in paths:
                 try:
-                    merges, hidden = _merges_and_hidden(zf, paths[ws.title])
+                    merges, hidden, merges_capped = _merges_and_hidden(zf, paths[ws.title])
                 except Exception:
                     pass
-            out.append(_Sheet(ws.title, grid, formats, merges, errors, hidden, capped))
+            out.append(_Sheet(ws.title, grid, formats, merges, errors, hidden, capped, merges_capped))
     finally:
         workbook.close()
     return out, titles
@@ -385,16 +400,25 @@ def _field_for(texts: Sequence[str]) -> str | None:
         if "financial control" in text:
             return "control"
         if tokens & {"ownership", "equity"}:
-            return "ownership" if "pct" in tokens else None  # "JV ownership %" is an ownership %, never the JV field
+            if "joint venture" in text or tokens & {"jv", "partner", "partners"}:
+                return "pct_ambiguous"  # "Ownership % (JV partner)": whose share? nothing is stored from it
+            return "ownership" if "pct" in tokens else None
         if "joint venture" in text or "jv" in tokens:
             return "control"
     return None
 
 
 def _not_a_list(headers: Sequence[str]) -> bool:
-    joined = " ".join(headers)
-    return bool({tok for h in headers for tok in h.split()} & _NOT_A_LIST_TOKENS) or any(
-        p in joined for p in _NOT_A_LIST_PHRASES)
+    for h in headers:
+        if h in _IGNORED_HEADERS:
+            continue
+        tokens = h.split()
+        if set(tokens) & _QUANTITY_TOKENS or any(p in h for p in _QUANTITY_PHRASES):
+            return True
+        rest = [t for t in tokens if t not in _PERSON_FILLER]
+        if rest and all(t in _PERSON_TOKENS for t in rest):
+            return True
+    return False
 
 
 def _nonblank_cells(sheet: _Sheet, row: int) -> int:
@@ -436,7 +460,7 @@ def _try_header(sheet: _Sheet, row: int, two_row: bool) -> _Header | None:
         columns["site_id"] = [c for _, c in name_cols[1:]]
     for key in [k for k in labels if k.startswith("name@")]:
         del labels[key]
-    if len(columns) < 3 or not any(f in columns for f in _PLACE_FIELDS):
+    if len(columns) - len(columns.get("pct_ambiguous", [])) < 3 or not any(f in columns for f in _PLACE_FIELDS):
         return None
     return _Header(row, row + (2 if two_row else 1), columns, labels, _not_a_list(all_texts))
 
@@ -490,9 +514,15 @@ _YES = frozenset({"yes", "y", "true", "1", "x", "in", "included", "include", "in
 _NO = frozenset({"no", "n", "false", "0", "out", "excluded", "exclude", "out of scope", "not included", "not in scope"})
 
 
+_TOTAL_END_RE = re.compile(r"\b(totals?|sub-?total)$")
+_TOTAL_START_RE = re.compile(r"^(totals?|sub-?total)\b")
+
+
 def _is_total(label: str) -> bool:
+    """A total label by its words alone: "Total", "Grand total", "Regional total". A name that only STARTS with total
+    ("Total Wine Store") is a total only when the row has no place on it (see _read_row)."""
     low = label.strip().lower().rstrip(":")
-    return low in _SKIP_NAMES or bool(_TOTAL_RE.search(low))
+    return low in _SKIP_NAMES or bool(_TOTAL_END_RE.search(low))
 
 
 def _split_ids(value: Any) -> tuple[str, ...]:
@@ -511,20 +541,35 @@ def _num(text: str) -> float | None:
         return None
 
 
-def _is_fraction_column(sheet: _Sheet, col: int, rows: Sequence[int]) -> bool:
-    """Every plain number in the column (not a "60%" text, not a percent-formatted cell) lies in 0..1."""
-    seen = False
+def _plain_number(v: Any, formatted: bool) -> float | None:
+    """The number in a cell that is neither percent-formatted nor a "60%" text; None for anything else."""
+    if _blank(v) or isinstance(v, bool) or formatted:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    text = str(v).strip()
+    return None if text.endswith("%") else _num(text)
+
+
+def _column_scale(sheet: _Sheet, col: int, rows: Sequence[int]) -> str:
+    """fraction: every plain number lies in 0..1 (and none is a "60%" text); percent: none does; mixed: 0..1 numbers sit
+    next to numbers above 1 or "%" texts, so a 0..1 number cannot be told from a percent."""
+    small = big = percent_text = False
     for r in rows:
         v = sheet.value(r, col)
-        if _blank(v) or isinstance(v, bool) or (r, col) in sheet.formats:
+        if isinstance(v, str) and v.strip().endswith("%"):
+            percent_text = True
             continue
-        number = float(v) if isinstance(v, (int, float)) else (None if str(v).strip().endswith("%") else _num(str(v).strip()))
+        number = _plain_number(v, (r, col) in sheet.formats)
         if number is None:
             continue
-        if not 0 <= number <= 1:
-            return False
-        seen = True
-    return seen
+        if 0 < number <= 1:
+            small = True
+        elif number > 1:
+            big = True
+    if small and (big or percent_text):
+        return "mixed"
+    return "fraction" if small else "percent"
 
 
 def _parse_pct(value: Any, fmt: str | None, fraction_col: bool) -> tuple[float | None, str | None]:
@@ -606,7 +651,7 @@ class _Table:
     problems: list[Problem]  # list-level: rows below the table, hidden rows, error rows
 
 
-def _read_row(sheet: _Sheet, r: int, header: _Header, document: str, fraction: dict[int, bool]) -> FacilityRow | None:
+def _read_row(sheet: _Sheet, r: int, header: _Header, document: str, scales: dict[int, str]) -> FacilityRow | None:
     def cell_value(fld: str) -> tuple[Any, int | None]:
         for c in header.columns.get(fld, []):
             v = sheet.value(r, c)
@@ -680,7 +725,12 @@ def _read_row(sheet: _Sheet, r: int, header: _Header, document: str, fraction: d
 
     for fld, attr, label in (("ownership", "ownership_pct", "Ownership"), ("control", "financial_control_pct", "Financial control / JV")):
         for c in header.columns.get(fld, []):
-            number, bad = _parse_pct(sheet.value(r, c), sheet.formats.get((r, c)), fraction.get(c, False))
+            scale = scales.get(c, "percent")
+            plain = _plain_number(sheet.value(r, c), (r, c) in sheet.formats)
+            if scale == "mixed" and plain is not None and 0 < plain <= 1:  # 0.6 or 60%? the column does not say
+                problems.append(Problem("pct_mixed_scale", f"{label} {plain:g} sits in a column that mixes 0-1 numbers with percents; not used.", src(c).cell))
+                continue
+            number, bad = _parse_pct(sheet.value(r, c), sheet.formats.get((r, c)), scale == "fraction")
             if bad is not None:
                 problems.append(Problem("pct_unreadable", f"{label} '{bad}' is not a percentage.", src(c).cell))
                 continue
@@ -708,6 +758,9 @@ def _read_row(sheet: _Sheet, r: int, header: _Header, document: str, fraction: d
             if flag is None:
                 problems.append(Problem("in_scope_unreadable", f"'{_text(value)}' is not a yes or no.", src(col).cell))
 
+    if _TOTAL_START_RE.match(name.lower()) and not (
+            row.address or row.city or row.state or row.zip or row.account_numbers or row.meter_numbers):
+        return None  # "Total owned sites" with numbers only: a total row
     if not row.address:
         problems.append(Problem("missing_address", f"{name} has no address.", row.source.cell))
     if row.state and row.zip:
@@ -738,15 +791,17 @@ def _read_table(sheet: _Sheet, header: _Header, document: str) -> _Table:
         if _header_like(sheet, r, header):
             stop = r
             break
+    for c in header.columns.get("pct_ambiguous", []):
+        problems.append(Problem("pct_header_ambiguous", f"Header '{_text(sheet.value(header.row, c))}' mentions both ownership and JV / partner; no percent was stored from it.", _coord(header.row, c)))
     rows_in = [r for r in range(header.data_start, stop) if r not in sheet.hidden]
-    fraction = {c: _is_fraction_column(sheet, c, rows_in) for f in ("ownership", "control") for c in header.columns.get(f, [])}
+    scales = {c: _column_scale(sheet, c, rows_in) for f in ("ownership", "control") for c in header.columns.get(f, [])}
 
     rows: list[FacilityRow] = []
     for r in range(header.data_start, stop):
         if r in sheet.hidden:
             problems.append(Problem("hidden_row_skipped", f"Row {r} is hidden and was not read.", _coord(r, name_col)))
             continue
-        row = _read_row(sheet, r, header, document, fraction)
+        row = _read_row(sheet, r, header, document, scales)
         if row is None:
             if _nonblank_cells(sheet, r) == 0 and any((r, c) in sheet.errors for c in range(1, sheet.ncols + 1)):
                 problems.append(Problem("error_row_dropped", f"Row {r} holds only error cells (#REF!, #N/A ...) and was dropped.", _coord(r, name_col)))
@@ -868,6 +923,8 @@ def _read(data: bytes, document: str, suffix: str, sheet: str | None) -> Facilit
     if confidence < MIN_CONFIDENCE:
         return _nothing("not_a_facility_list", f"{document} reads too weakly as a facility list (confidence {confidence}).")
     problems = _list_problems(table.rows) + table.problems
+    if sh.merges_capped:
+        problems.append(Problem("merge_cap_reached", f"The sheet has more than {MAX_MERGE_RANGES} merged ranges; merged cells were not read in full."))
     if sh.capped:
         problems.append(Problem("row_cap_reached", f"Only the first {MAX_ROWS} rows were read; the rest of the sheet was not."))
     return FacilityListResult(
