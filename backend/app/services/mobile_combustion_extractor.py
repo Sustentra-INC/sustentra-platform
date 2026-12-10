@@ -38,6 +38,7 @@ from backend.app.services.stationary_combustion_extractor import (
     ELECTRIC_UNITS,
     HALT_UNREADABLE,
     HALT_UNSUPPORTED,
+    _DAY_FIRST,
     _LEGAL_SUFFIXES,
     ExtractionOutcome,
     Located,
@@ -49,6 +50,7 @@ from backend.app.services.stationary_combustion_extractor import (
     parse_date,
     parse_dates,
     parse_number,
+    slash_dates_are_day_first,
 )
 
 CANONICAL_TYPE_ID = "CT-S1-MOBFUEL"
@@ -125,25 +127,81 @@ SUPPORTING_STATIONARY_CUES = re.compile(
 )
 
 
-# Anything that says the fuel is burned at a site (a heater, a generator, a bulk tank at a building). It blocks every
-# switch TO mobile that rests on context: a wrong category is worse than a halt.
+# --- mobile or stationary: where the fuel is used -----------------------------------------------------------------
+# A wrong category is worse than a halt, so a document that shows both is held for a reviewer. The decision reads a
+# signal only from where the fuel goes or what burns it: a ship-to / deliver-to line, a tank or equipment description,
+# product-use text ("fuel for the plant"). It never reads one from a party: the customer or remit address, a merchant,
+# vendor, supplier or loading point, or a company's name ("Northside Facility Services LLC", "Radiant Fuels"). Mobile
+# cues are read the same way, and a sentence about payment ("fuel card accepted") or a negation ("not for vehicles") is
+# not vehicle context.
 _ISSUER_WORDS = frozenset({"card", "cards", "fuel", "network", "payments", "payment", "bank", "fleet", "energy", "services"})
 
-STATIONARY_SIGNALS = re.compile(
-    r"\bboilers?\b|\bfurnaces?\b|\bgenerators?\b|\bgensets?\b|\bstandby\b|\bheaters?\b|\bheating\b|space heat|"
-    r"radiant|\bkilns?\b|day tank|\btherms?\b|\bbuilding\b|\bpremises\b|\bwarehouse\b|\basme\b|"
-    # "the on-site tank for yard equipment / vehicles" is the fleet's tank (the reading of a vehicle-fueling tank)
-    r"\bsite tank\b(?![^.\n]{0,40}\b(?:vehicles?|fleet|trucks?|forklifts?|yard equipment|mobile equipment)\b)|"
-    r"\bfire pump\b|\bdock heat|"
-    # A plant, an office building, an aboveground storage tank, a facility: places that burn fuel, not vehicles.
-    # "Fleet facility card" / "facility fuel card" is a card product's name, not a site.
-    # ("Plant 3", a power or treatment plant; a bare "Reno Plant" is a facility name that fleet logs print per fill-up)
-    r"\bplant\s*(?:#|no\.?)?\s*\d|\b(?:power|treatment|processing|manufacturing|production|steam|asphalt|batch) plants?\b|"
-    r"\boffice buildings?\b|\bbasement\b|"
-    r"\babove[- ]?ground (?:fuel |storage )?tanks?\b|\bstorage tanks?\b|(?-i:\bASTs?\b)|"
-    r"(?<!fleet )\bfacilit(?:y|ies)\b(?!\s+(?:fuel\s+)?cards?\b)",
+# Where the fuel is delivered or used: the text after one of these, up to the next label or column gap.
+_USE_LABEL = (
+    r"\b(?:deliver(?:ed|y)?|ship(?:ped)?|dispensed|fill(?:ed)?)\s+(?:to|at|into)\b"
+    r"|\b(?:service|delivery|use|installation)\s+(?:location|site|address|point)\b"
+    r"|\b(?:location|site|facility(?:\s+name)?|tank|equipment|application|end\s+use|use|purpose|appliance)\s*"
+    r"(?:#|no\.?|id)?\s*:"
+    r"|\bfuel(?:ed)?\s+for\b|\bfor\s+use\b|\bused\s+(?:for|in|at|by)\b|\bto\s+(?:heat|keep|run|power|fire|supply)\b"
+)
+# A party to the sale, or where the fuel was loaded: never where it is used.
+_PARTY_LABEL = (
+    r"\b(?:customer|account|cardholder|card\s+holder|company|merchant|vendor|station|supplier|carrier|hauler|issuer|"
+    r"remit(?:tance)?)\s*(?:name|no\.?|number|#|id|address)?\s*[:#]"
+    r"|\b(?:bill(?:ed)?|sold|remit|mail|pay|invoice)\s+to\b|\bterminal\b|\borigin\b|\bloaded\s+at\b|\bloading\b"
+    r"|\brack\b|\bship(?:ped)?\s+from\b|\brefinery\b|\bbol\b"
+)
+_LABELS = re.compile(f"(?P<use>{_USE_LABEL})|(?P<party>{_PARTY_LABEL})", re.I)
+_CELL_GAP = re.compile(r"\t|\s{2,}|\|")
+
+# Fuel-burning equipment: stationary wherever it is described (outside a party's name or address).
+_EQUIPMENT = re.compile(
+    r"\bboilers?\b|\bfurnaces?\b|\b(?:emergency\s+|standby\s+)?generators?\b|\bgen-?sets?\b|\bheaters?\b|"
+    r"\bspace\s+heat(?:ing|ers?)?\b|\bradiant\s+heat\w*|\bkilns?\b|\bfire\s+pump\b|\bdock\s+heat\w*|\bday\s+tanks?\b|"
+    r"\bheating\s+oil\b|\btherms?\b|\basme\b",
     re.I,
 )
+# Use and site words that say stationary only where the fuel is delivered or used ("Deliver to: Plant 4 oven
+# burner", "Fuel for the plant to keep the process lines warm"); elsewhere they name a company, a street or a column.
+_USE_WORDS = re.compile(
+    r"\bprocess(?:ing)?\b|\bovens?\b|\bburners?\b|\bdryers?\b|\bheat(?:ing)?\b|\bwarm\b",
+    re.I,
+)
+_SITE_WORDS = re.compile(
+    r"\bplants?\b|\bfacilit(?:y|ies)\b|\bbuildings?\b|\boffices?\b|\bpremises\b|\bwarehouses?\b|\bbasement\b|"
+    r"\bboiler\s+(?:room|house)\b|\bfactory\b|\bschool\b|\bhospital\b",
+    re.I,
+)
+# A storage tank the fuel is delivered into: a numbered tank, an aboveground storage tank (AST, in any case), a
+# storage, basement, process or site tank.
+_TANK = re.compile(
+    r"\btanks?\s*(?:#|no\.?|number)?\s*:?\s*[a-z]{0,3}-?\d+\b|\bast(?:s|-?\d+)?\b|"
+    r"\babove[- ]?ground\s+(?:fuel\s+|storage\s+)?tanks?\b|\bstorage\s+tanks?\b|"
+    r"\b(?:basement|process|site|heating|oil|fuel\s+oil|propane)\s+tanks?\b",
+    re.I,
+)
+# A tank named as the fleet's own ("bulk tank 1 (vehicle fueling)", "the on-site tank for yard equipment"), unless
+# the text denies it ("not for vehicles").
+_FLEET_TANK_TAIL = re.compile(
+    r"^[^.;\n]{0,40}?\b(?:vehicles?|fleet|trucks?|forklifts?|yard\s+equipment|mobile\s+equipment)\b", re.I)
+_NEGATED = re.compile(r"\b(?:not|no|never|non|except|excluding|without)\b", re.I)
+_NEGATION = re.compile(r"\b(?:not|no|never|non|except|excluding|without)\b[^.;\n]{0,30}$", re.I)
+# The words after a match that make it part of a business name ("Radiant Heating Co", "Plant City Fuels").
+_NAME_TAIL = re.compile(
+    r"^\s*(?:&\s*\w+\s*)?(?:fuels?|petroleum|energy|propane|services?|supply|supplies|solutions|systems|co\b|company|"
+    r"inc\b|llc\b|corp\b|group|distributors?|distributing|station|stop|mart|market|ltd\b)", re.I)
+_STREET = re.compile(
+    r"\b\d+[a-z]?\s+(?:[a-z0-9.'-]+\s+){0,4}(?:rd|road|st|street|ave|avenue|blvd|boulevard|dr|drive|ln|lane|way|hwy|"
+    r"highway|pkwy|parkway|ct|court|pl|place|cir|circle|ter|terrace|trl|trail|pike)\b\.?|\bp\.?\s*o\.?\s+box\b",
+    re.I,
+)
+# A sentence about how the seller is paid, not about the vehicle the fuel went into.
+_PAYMENT_BOILERPLATE = re.compile(r"\baccept(?:ed|s)?\b|\bon\s+file\b|\bwelcome\b|\bhonou?red\b|\bnot\s+required\b",
+                                  re.I)
+
+USE = "use"
+PARTY = "party"
+OTHER = "other"
 
 
 def _corpus_text(parser_output: dict) -> str:
@@ -153,42 +211,122 @@ def _corpus_text(parser_output: dict) -> str:
     return "\n".join(texts)
 
 
-# A plant named as where the fuel was loaded (a supplier's terminal, rack or refinery) is not the customer's site.
-_LOADING_POINT = re.compile(r"terminal|origin|ship(?:ped)? from|loaded|loading|rack|refinery|supplier|vendor|bol\b", re.I)
+def _segments(text: str) -> list[tuple[str, str]]:
+    """(kind, text) for each part of the document: the text from a use label on is USE, from a party label on PARTY,
+    and any other cell OTHER. A part runs to the next label or column gap; a label with nothing after it hands its kind
+    to the next cell ("Deliver to:" | "Plant 3")."""
+
+    parts: list[tuple[str, str]] = []
+    pending: str | None = None
+    for line in text.splitlines():
+        for cell in _CELL_GAP.split(line):
+            if not cell.strip():
+                continue
+            kind = pending or OTHER
+            pending = None
+            position = 0
+            for match in _LABELS.finditer(cell):
+                if cell[position:match.start()].strip():
+                    parts.append((kind, cell[position:match.start()]))
+                kind = USE if match.group("use") else PARTY
+                position = match.start()
+            rest = cell[position:]
+            parts.append((kind, rest))
+            label = _LABELS.match(rest)
+            if kind != OTHER and label is not None and not re.sub(r"[\W_]+", "", rest[label.end():]):
+                pending = kind
+    return parts
 
 
-def _stationary_signal_matches(text: str) -> list[re.Match[str]]:
+def _is_party_shaped(text: str) -> bool:
+    """A company name (a legal suffix) or a street address: who, not where the fuel is used."""
+
+    words = set(re.sub(r"[\W_]+", " ", text.casefold()).split())
+    return bool(words & _LEGAL_SUFFIXES) or bool(_STREET.search(text))
+
+
+def _words(pattern: re.Pattern[str], text: str) -> list[str]:
+    return [" ".join(m.group(0).lower().split()) for m in pattern.finditer(text) if not _NAME_TAIL.match(text[m.end():])]
+
+
+def _tank_key(words: str) -> str:
+    return re.sub(r"[\W_]+", "", words.lower())
+
+
+def _tanks(text: str) -> list[tuple[str, bool]]:
+    """(words, the fleet's own tank) for each storage tank named in the text: a tank is the fleet's when the words
+    right after it say so ("Yard Tank 1 (vehicle fueling)"), unless they deny it ("not for vehicles")."""
+
     found = []
-    for match in STATIONARY_SIGNALS.finditer(text):
-        word = match.group(0).lower()
-        if "plant" in word and _LOADING_POINT.search(text[max(0, match.start() - 60):match.start()]):
+    for match in _TANK.finditer(text):
+        tail = text[match.end():]
+        if _NAME_TAIL.match(tail):
             continue
-        if word.startswith("facilit"):
-            end = text.find("\n", match.end())
-            line = text[text.rfind("\n", 0, match.start()) + 1:len(text) if end == -1 else end]
-            if len(line.split()) <= 3:
-                continue  # a column header or a label cell ("Facility", "Facility name"), not a place
-        found.append(match)
+        fleet = _FLEET_TANK_TAIL.match(tail)
+        found.append((" ".join(match.group(0).lower().split()), fleet is not None and not _NEGATED.search(fleet.group(0))))
     return found
 
 
+def stationary_evidence(parser_output: dict) -> list[tuple[str, str]]:
+    """(kind, words) of every stationary signal, kind being "equipment" (fuel-burning equipment or use), "tank" (a
+    storage tank the fuel goes into) or "site" (a plant, facility or building the fuel is delivered to). A tank the
+    document itself names as the fleet's ("Yard Tank 1 (vehicle fueling)") is not one, wherever it is named."""
+
+    parts = [(kind, text) for kind, text in _segments(_corpus_text(parser_output))
+             if not (kind == PARTY or (kind == OTHER and _is_party_shaped(text)))]
+    fleet_tanks = {_tank_key(words) for _, text in parts for words, fleet in _tanks(text) if fleet}
+    found: list[tuple[str, str]] = []
+    for kind, text in parts:
+        found += [("equipment", w) for w in _words(_EQUIPMENT, text)]
+        found += [("tank", words) for words, fleet in _tanks(text) if not fleet and _tank_key(words) not in fleet_tanks]
+        if kind == USE:
+            found += [("equipment", w) for w in _words(_USE_WORDS, text)]
+            found += [("site", w) for w in _words(_SITE_WORDS, text)]
+    return found
+
+
+def has_mobile_structure(parser_output: dict) -> bool:
+    """Per-transaction vehicle evidence: at least two fuel lines that each carry a vehicle, unit or card, or a table
+    with an odometer or driver column, or dated fills at two or more retail sites. One bulk delivery into a tank or
+    to a site is not mobile structure, whatever its footer says."""
+
+    return MobileCombustionExtractor().has_per_line_vehicle_evidence(parser_output)
+
+
 def has_stationary_signal(parser_output: dict) -> bool:
-    return bool(_stationary_signal_matches(_corpus_text(parser_output)))
+    """True when the document says the fuel is used at a site. Fuel-burning equipment always counts. A storage tank or
+    a site counts unless the fuel lines themselves carry per-transaction vehicle evidence (a fleet log printed at a
+    plant, a card statement mailed to a building)."""
+
+    evidence = stationary_evidence(parser_output)
+    if any(kind == "equipment" for kind, _ in evidence):
+        return True
+    return bool(evidence) and not has_mobile_structure(parser_output)
 
 
 def stationary_signal_words(parser_output: dict) -> list[str]:
-    return sorted({" ".join(m.group(0).lower().split()) for m in _stationary_signal_matches(_corpus_text(parser_output))})
+    return sorted({words for _, words in stationary_evidence(parser_output)})
 
 
 def has_decisive_mobile_cue(parser_output: dict) -> bool:
-    """A cue that is vehicle context on its own (a fuel card, an odometer, a forklift, "vehicle fueling"): a pump,
-    a "fleet" word or a unit number is not."""
+    """A cue that is vehicle context on its own (a fuel card, an odometer, a forklift, "vehicle fueling"), read where
+    the fuel is used: not in a party's name or address, a payment sentence ("fuel card accepted") or a negation."""
 
-    return bool(DECISIVE_MOBILE_CUES.search(_corpus_text(parser_output)))
+    for kind, text in _segments(_corpus_text(parser_output)):
+        if kind == PARTY or _is_party_shaped(text) or _PAYMENT_BOILERPLATE.search(text):
+            continue
+        if any(not _NEGATION.search(text[:m.start()]) for m in DECISIVE_MOBILE_CUES.finditer(text)):
+            return True
+    return False
 
 
 def may_switch_to_mobile(parser_output: dict) -> bool:
-    return has_decisive_mobile_cue(parser_output) and not has_stationary_signal(parser_output)
+    """A document typed otherwise may be read as mobile only with vehicle evidence (per-line structure or a decisive
+    cue in context) and no stationary signal."""
+
+    if has_stationary_signal(parser_output):
+        return False
+    return has_mobile_structure(parser_output) or has_decisive_mobile_cue(parser_output)
 
 
 def fuel_use_cues(parser_output: dict) -> tuple[list[str], list[str]]:
@@ -660,6 +798,55 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         if not any(MOBILE_CUES.search(cell.text) for row in rows for cell in row.cells):
             return False
         return super().confirms(parser_output)
+
+    _PER_LINE_VEHICLE_HEADER = re.compile(r"\bodometer\b|\bodo\b|\bdriver\b|\bplate\b|\bmiles\b|\bmileage\b", re.I)
+
+    def has_per_line_vehicle_evidence(self, parser_output: dict) -> bool:
+        """Two or more fuel lines that each carry a vehicle, unit or card (in a column or a card section's banner), or
+        that sit under an odometer or driver column, or dated fills at two or more retail sites."""
+
+        rows = self._rows(parser_output)
+        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
+        try:
+            records = self._quantity_records(rows)
+            records, _, _ = self._read_card_sections(rows, records)
+        finally:
+            _DAY_FIRST.reset(token)
+        if len(records) < 2:
+            return self._vehicle_table_in_text(rows)
+        if sum(1 for r in records if r.extra.get("vehicle") or r.extra.get("card")) >= 2:
+            return True
+        lines = [r.quantity.row for r in records if r.quantity.row is not None]
+        if len(lines) >= 2:
+            first = min(line.index for line in lines)
+            header = next((rows[i] for i in range(first - 1, max(-1, first - 4), -1) if len(rows[i].cells) >= 3), None)
+            if header is not None and any(self._PER_LINE_VEHICLE_HEADER.search(c.text) for c in header.cells):
+                return True
+        sites = {_norm(located.raw) for r in records for key in ("merchant", "location")
+                 if (located := r.extra.get(key)) is not None and r.start is not None}
+        return len(sites) >= 2 or self._vehicle_table_in_text(rows)
+
+    _VEHICLE_COLUMN = re.compile(r"\b(?:vehicle|veh|unit|card|odometer|odo|driver|plate|asset|truck)\b", re.I)
+    _QUANTITY_COLUMN = re.compile(r"\b(?:gallons?|gal|litres?|liters?|qty|quantity|volume)\b", re.I)
+    _DATED_LINE = re.compile(r"^\s*\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b")
+
+    def _vehicle_table_in_text(self, rows: Sequence[Row]) -> bool:
+        """The same structure when the table's columns ran together into one line of text: a header naming a date, a
+        vehicle / card / odometer / driver column and a quantity, with two or more dated lines under it."""
+
+        for position, row in enumerate(rows):
+            text = row.text
+            if not (re.search(r"\bdate\b", text, re.I) and self._QUANTITY_COLUMN.search(text)
+                    and self._VEHICLE_COLUMN.search(text)):
+                continue
+            dated = 0
+            for line in rows[position + 1:position + 60]:
+                if not self._DATED_LINE.match(line.text):
+                    break
+                dated += 1
+            if dated >= 2:
+                return True
+        return False
 
     # ---------------------------------------------------------------------------------
     def _extract(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,

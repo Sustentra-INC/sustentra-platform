@@ -13,7 +13,11 @@ from backend.app.services.extraction_target_service import ExtractionTargetServi
 from backend.app.services.mobile_combustion_extractor import (
     biodiesel_blend_fuel,
     MobileCombustionExtractor,
+    has_decisive_mobile_cue,
+    has_mobile_structure,
     has_stationary_signal,
+    may_switch_to_mobile,
+    stationary_signal_words,
 )
 from backend.app.services.pipeline_orchestration_service import (
     FUELQTY_TYPE_ID,
@@ -82,10 +86,24 @@ def test_a_card_products_name_or_a_plain_fleet_statement_is_not_a_stationary_sig
     assert not has_stationary_signal(_text_output(text))
 
 
-@pytest.mark.parametrize("text", ["Propane for space heating", "Plant 3", "AST-2", "above ground storage tank",
-                                  "Main office building", "Storage tank 4", "Fuel delivered to the main facility, 9 Depot Rd"])
+@pytest.mark.parametrize("text", ["Propane for space heating", "Deliver to: Plant 3", "AST-2", "above ground storage tank",
+                                  "Location: Main office building", "Storage tank 4",
+                                  "Fuel delivered to the main facility, 9 Depot Rd", "Ship to: Plant 3, tank 2"])
 def test_the_wider_stationary_signals(text: str) -> None:
     assert has_stationary_signal(_text_output(text))
+
+
+@pytest.mark.parametrize("text", [
+    "Brindle Foods LLC\n1200 Warehouse Rd, Reno NV 89502",  # the customer's address
+    "Building 4, 9 Depot Rd, Reno NV",  # an address line
+    "Northside Facility Services LLC",  # a company's name
+    "Radiant Fuels Reno NV",  # a merchant's name
+    "Cards for the standby trucks",
+    "Plant 3",  # a site named outside the delivery or use context
+    "Remit to: Springfield Plant boiler supply, PO Box 4",  # a party's address
+])
+def test_a_party_name_or_address_is_never_a_stationary_signal(text: str) -> None:
+    assert not has_stationary_signal(_text_output(text))
 
 
 @pytest.mark.parametrize("text", [
@@ -99,6 +117,124 @@ def test_a_loading_point_or_a_fleet_tank_is_not_a_stationary_signal(text: str) -
 
 def test_ordinary_words_that_contain_ast_are_not_signals() -> None:
     assert not has_stationary_signal(_text_output("Last, past or fast fuel stop; Contrast Ltd"))
+
+
+# --- the PR 587 probes (route3: held, route4: narrowing attacks, held; route5: fleet statements, read as mobile) ------
+LINE = "Diesel                          900 gal      3.6000    3240.00"
+DUE = TOTAL + "3240.00"
+CARD = "Fuel card accepted at all our stations."
+HEAD = ["ACE PETROLEUM", "DELIVERY TICKET  DATE 04/14/2025"]
+HELD = {
+    "A1_emergency_generator_day_tank": [
+        "RIVERBEND FUEL CO, 88 Truck Route Rd, Salem OR", "DELIVERY TICKET  TKT# 4410  DELIVERY DATE 02/11/2025",
+        "Ship to: Salem plant, emergency generator day tank", "Truck 14   Driver P. Lane   fuel card / fleet card accepted",
+        "ULSD #2                         200 gal      3.5000     700.00", TOTAL + "700.00"],
+    "A2_boiler_room_heating_oil": [
+        "NORTHERN OIL", "DELIVERY TICKET  DATE 01/09/2025", "Deliver to: Boiler room, 5 Elm St",
+        "Fuel card accepted. Odometer not required.", "#2 Heating oil                  400 gal      3.2000    1280.00",
+        TOTAL + "1280.00"],
+    "A3_office_building_odometer": DOCS["tank_fill_office_building_odometer"],
+    "A4_space_heating_fleet_garage": DOCS["propane_space_heating_fleet_garage"],
+    "B1_plant_ast_fuel_card_footer": DOCS["plant_ast_fuel_card_footer"],
+    "B2_office_basement_tank_odometer": [
+        "NORTHERN OIL", "DELIVERY TICKET  DATE 01/20/2025", "Deliver to: Head office, 5 Elm St, basement tank",
+        "Delivery truck odometer 120455", "#2 Fuel oil                     300 gal      3.2000     960.00",
+        TOTAL + "960.00"],
+    "N1_springfield_plant_boiler": [*HEAD, "Deliver to: Springfield plant boiler house tank", CARD, LINE, DUE],
+    "N2_springfield_plant_tank_process_dryers": [*HEAD, "Deliver to: Springfield Plant, tank 2 (process dryers)", CARD,
+                                                 LINE, DUE],
+    "N3_plant_process_lines_warm": [*HEAD, "Fuel for the plant to keep the process lines warm this winter", CARD, LINE, DUE],
+    "N4_facility_label_line": [*HEAD, "Facility: Plant Three", "Tank: 10,000 gal process tank", CARD, LINE, DUE],
+    "N5_vendor_before_ship_to_plant": ["ACE PETROLEUM  Vendor #4471  Ship to: Plant 3, tank 2",
+                                       "DELIVERY TICKET  DATE 04/14/2025", CARD, LINE, DUE],
+    "N6_loaded_at_plant_lowercase_ast": ["Loaded at Plant 3 rack for delivery to customer ast tank 2",
+                                         "DELIVERY TICKET  DATE 04/14/2025", CARD, LINE, DUE],
+    "N7_site_tank_not_for_vehicles": [*HEAD, "Site tank T-2 (not for vehicles or fleet use)", CARD, LINE, DUE],
+    "N8_fleet_facility_grain_dryer": [*HEAD, "Deliver to: fleet facility grain dryer tank", CARD, LINE, DUE],
+    "N9_facility_name_oven_burner": [*HEAD, "Facility name", "Reno Plant", "Equipment: process oven burner", CARD, LINE,
+                                     DUE],
+    "N10_terminal_then_plant_oven": ["ACE PETROLEUM",
+                                     "DELIVERY TICKET  DATE 04/14/2025  TERMINAL Boise   Deliver to Plant 4 oven burner",
+                                     CARD, LINE, DUE],
+}
+_FLEET_ROWS = [
+    "DATE        CARD   VEHICLE  ODOMETER  MERCHANT              PRODUCT   GALLONS  PPG    AMOUNT",
+    "01/05/2025  1111   T-12     50210     Pilot #455 Reno NV    DIESEL    85.200   3.899  332.19",
+    "01/12/2025  1111   T-12     51022     Loves #312 Sparks NV  DIESEL    90.100   3.879  349.50",
+    "01/19/2025  2222   V-3      22110     Chevron Reno NV       UNLEADED  14.500   3.459   50.16",
+    "TOTAL                                              731.85"]
+_PERIOD = "Statement period 01/01/2025 - 01/31/2025"
+MOBILE = {
+    "F1_customer_address_warehouse_rd": ["WEX FLEET CARD STATEMENT", "Brindle Foods LLC", "1200 Warehouse Rd, Reno NV 89502",
+                                         _PERIOD, *_FLEET_ROWS],
+    "F2_customer_address_building_4": ["WEX FLEET CARD STATEMENT", "Brindle Foods LLC", "Building 4, 9 Depot Rd, Reno NV",
+                                       _PERIOD, *_FLEET_ROWS],
+    "F3_plain": ["WEX FLEET CARD STATEMENT", "Brindle Foods LLC", "9 Depot Rd, Reno NV 89502", _PERIOD, *_FLEET_ROWS],
+    "F4_merchant_radiant_fuels": ["WEX FLEET CARD STATEMENT", "Brindle Foods LLC", "9 Depot Rd, Reno NV 89502", _PERIOD,
+                                  _FLEET_ROWS[0], _FLEET_ROWS[1].replace("Pilot #455 Reno NV", "Radiant Fuels Reno"),
+                                  *_FLEET_ROWS[2:]],
+    "F5_company_northside_facility_services": ["WEX FLEET CARD STATEMENT", "Northside Facility Services LLC",
+                                               "9 Depot Rd, Reno NV 89502", _PERIOD, *_FLEET_ROWS],
+    "F6_standby_trucks": ["WEX FLEET CARD STATEMENT", "Brindle Foods LLC", "9 Depot Rd, Reno NV 89502", _PERIOD,
+                          "Cards for the standby trucks", *_FLEET_ROWS],
+}
+
+
+@pytest.fixture(scope="module")
+def service() -> Any:
+    from backend.tools.accuracy.runner import build_service
+
+    logging.disable(logging.CRITICAL)
+    try:
+        yield build_service()
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def _pipeline_type(service: Any, name: str, lines: list[str], tmp_path: Path) -> str | None:
+    svc, org = service
+    path = tmp_path / f"{name}.txt"
+    path.write_text("\n".join(lines))
+    out = svc.process_local_document(
+        local_file_path=str(path), engagement_id="E", evidence_id="ev", document_id="d",
+        file_name=path.name, mime_type="text/plain", persist_run=False, org_id=org)
+    return out["pipeline_run"].get("canonical_type_id")
+
+
+@pytest.mark.parametrize("name", sorted(HELD))
+def test_a_document_with_stationary_evidence_is_held_not_read_as_mobile(name: str, service: Any, tmp_path: Path) -> None:
+    parsed = _text_output("\n".join(HELD[name]))
+    assert has_stationary_signal(parsed), stationary_signal_words(parsed)
+    assert not may_switch_to_mobile(parsed)
+    assert not has_mobile_structure(parsed)  # one bulk delivery, whatever its footer says
+    assert _low_confidence(parsed) is None
+    assert _pipeline_type(service, name, HELD[name], tmp_path) != MOBFUEL_TYPE_ID
+
+
+@pytest.mark.parametrize("name", sorted(MOBILE))
+def test_a_fleet_card_statement_reads_as_mobile(name: str, service: Any, tmp_path: Path) -> None:
+    parsed = _text_output("\n".join(MOBILE[name]))
+    assert not has_stationary_signal(parsed), stationary_signal_words(parsed)
+    assert has_mobile_structure(parsed)
+    assert may_switch_to_mobile(parsed)
+    assert _pipeline_type(service, name, MOBILE[name], tmp_path) == MOBFUEL_TYPE_ID
+
+
+@pytest.mark.parametrize("text", [
+    "Site tank T-2 (not for vehicles or fleet use)", "Tank 4 - no fleet vehicles", "Day tank for the fleet garage"])
+def test_a_negated_fleet_use_is_never_the_fleet_tank_exception(text: str) -> None:
+    assert has_stationary_signal(_text_output(text))
+
+
+@pytest.mark.parametrize("text", ["Fuel card accepted at all our stations.", "Fleet card on file", "Not for vehicle fueling"])
+def test_a_payment_sentence_or_a_negation_is_not_vehicle_context(text: str) -> None:
+    assert not has_decisive_mobile_cue(_text_output(text))
+
+
+def test_equipment_on_a_fleet_log_still_holds_it() -> None:
+    log = _text_output("\n".join([*_FLEET_ROWS[:3], "01/20/2025  3333   GEN-1    0         Yard    DIESEL  40.000  3.899"
+                                  "  155.96", "Equipment: standby generator G-1"]))
+    assert has_stationary_signal(log)
 
 
 @pytest.fixture(scope="module")
