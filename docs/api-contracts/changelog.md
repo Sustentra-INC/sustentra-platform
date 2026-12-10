@@ -1,5 +1,15 @@
 # Changelog
 
+## A spreadsheet of two sites is placed row by row, never on one facility (#597, 10 Dec 2026)
+
+No migration, no new route, no AI call. Found on staging: a workbook with rows for two Setup facilities showed every row on the first one.
+
+- **Evidence tree (additive meaning).** A row that is not on a facility's line (General, a block, unassigned) has a `facility_id` only when every record in it is on that facility. When its records are on two or more facilities, `facility_id` is `null`, `facility_name` lists them ("Northgate Plant, Southbay Warehouse") and `facility_note` says "The rows of this document are on different facilities (...)". With `?facility_id=`, such a row shows only that facility's records (and their counts). `facility_suggestion` is `null` on a document whose rows name a place.
+- **A facility chosen for the whole document** (`POST /documents/{id}/facility`, also how the AI's suggestion is taken) still places every row of a single-site document, however its rows spell the site. In a document whose rows resolve to two or more Setup facilities, a row naming another facility is left unplaced: `facility_id: null`, `facility_candidates: []` and `facility_note` "This row names B, but the whole document was placed on A. Remove the document's facility choice, or move this row to B." Show a "move row" action, not a facility picker.
+- **New reason `row_names_other_facility`** for such a record: in `uncounted_values.documents[].reason`, the open item `not_on_a_line:<category>:row_names_other_facility` (its message names the facility the rows point at) and, for a record filed on a line of another family, `calculation_unplaced[].reason`.
+- **Request reply files.** The suggested folder is a facility's line only when every row that names a place (a total row is no place) is on that facility.
+- Debo: see notes/debo-handoff-multisite-placement.md.
+
 ## A sheet, CSV or Word table with two kinds of evidence is split into one document per kind (MVP-440, 10 Dec 2026)
 
 No migration, no new route, no AI call. **A spreadsheet, CSV/TSV file or Word table that holds electricity and gas (or fuel) side by side or one under the other is now cut into one document per kind; each part is typed and read on its own.** Before, the file was typed as one kind and about half its readings were missed. Always on for tables (the PDF split switch `S1_SPLIT_MIXED_PDFS` does not apply to it).

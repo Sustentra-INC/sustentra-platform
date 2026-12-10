@@ -257,19 +257,19 @@ def read_facts(read: Mapping[str, Any] | None, *, loaded: Loaded, reference: Any
     inputs = parse_inputs(dict(settings or {}))
     records = group_reviewed_records({"document_id": "request-file", "file_name": file_name}, type_id or "", items, [],
                                      with_history=False) if type_id else []
+    # The file is for one facility only when every row that names a place is placed on that same facility (a row with
+    # no place, or a total row, says nothing): a file of several sites is never suggested onto its first row's facility.
+    named = [r for r in records if _names_a_place(r)]
     every = [cl.place_record(r, ref=reference, facilities=loaded.facilities, decisions={},
                              vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                             company=company) for r in records]
-    # The file is for one facility only when every record is placed on that same facility: a file of several sites (or
-    # one whose rows are not all placed) is never suggested onto the first record's facility.
+                             company=company) for r in (named or records)]
     anchors = {cl.facility_anchor_id(p.facility) if p.facility else None for p in every}
     placed = every[0] if every and len(anchors) == 1 else None
     facility = placed.facility if placed is not None else None
     anchor = cl.facility_anchor_id(facility) if facility else None
     name = str(facility.get("name")) if facility else None
     suggested = read.get("facility_suggestion") if ai_allowed else None
-    names_a_place = any(_norm_text(r.for_placement("facility_name")) or _norm_text(r.for_placement("service_address"))
-                        for r in records)
+    names_a_place = bool(named)
     if facility is None and isinstance(suggested, dict) and not names_a_place:
         # Sustentra's AI named a facility the file does not: only for a file none of whose rows names a place
         found = next((f for f in loaded.facilities if str(f.get("facilityId")) == str(suggested.get("facility_id"))), None)
@@ -302,6 +302,17 @@ def _read_sentence(facts: ReadFacts) -> str | None:
     return f"{subject} {_article(label)} {label}{where}{', service period ' + when if when else ''}."
 
 
+_TOTAL_LABELS = frozenset({"total", "totals", "grand total", "subtotal", "sub total", "sum", "all sites", "all facilities"})
+
+
+def _names_a_place(record: Any) -> bool:
+    """Whether a record's own row names a place (a facility name or a service address). A total row's label
+    ("Total", "Grand total") is no place."""
+
+    name, address = _norm_text(record.for_placement("facility_name")), _norm_text(record.for_placement("service_address"))
+    return bool(address or (name and name not in _TOTAL_LABELS))
+
+
 # --- the suggestions ------------------------------------------------------------------------------
 def suggest_folder(node: str | None, loaded: Loaded, folders: Sequence[Folder],
                    facts: ReadFacts | None) -> dict[str, Any] | None:
@@ -328,7 +339,7 @@ def document_summary(doc: DocState, loaded: Loaded, folders: Sequence[Folder],
     periods = [cl.record_period(r) for r in doc.records]
     starts, ends = [p[0] for p in periods if p[0]], [p[1] for p in periods if p[1]]
     # the document's facility only when every record is on the same one: never the first record's for them all
-    anchors = set(doc.facility_ids)
+    anchors = {a for a, r in zip(doc.facility_ids, doc.records) if _names_a_place(r)} or set(doc.facility_ids)
     anchor = next(iter(anchors)) if len(anchors) == 1 else None
     names = {cl.facility_anchor_id(f): str(f.get("name")) for f in loaded.facilities}
     printed = {" ".join(str(p).split()) for r in doc.records if (p := r.best("facility_name"))}

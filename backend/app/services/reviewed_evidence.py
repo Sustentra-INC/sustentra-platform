@@ -514,20 +514,63 @@ class FacilityPlacement:
     # The name matched a Setup facility but the printed address plainly is not its address: nothing is placed (a
     # person decides) and ``note`` says so. ``candidates`` are that facility and the one the address points at.
     conflict: bool = False
+    # The facility a record's own row names when the reviewer placed its whole document on another one (a document of
+    # several sites): the record is left unplaced (``conflict``) and this says where its row points.
+    row_names: dict[str, Any] | None = None
+
+
+@dataclass
+class DocumentPlaces:
+    """The places a document's rows name: each distinct (facility name, service address) pair a record gives for
+    placement, and whether the document is mobile fuel. Shared by every record of the document
+    (``group_reviewed_records``); which Setup facilities they resolve to is worked out once per set of facilities."""
+
+    pairs: tuple[tuple[Any, Any], ...]
+    mobile: bool = False
+    _resolved: dict[Any, frozenset[str]] = field(default_factory=dict)
+
+    def facility_ids(self, facilities: list[dict[str, Any]], company: Any) -> frozenset[str]:
+        """The distinct Setup facilities the rows resolve to (rows that name nothing, or match nothing or several, add
+        none)."""
+
+        key = (tuple((str(f.get("facilityId")), str(f.get("name")), str(f.get("address"))) for f in facilities),
+               str(company))
+        if key not in self._resolved:
+            self._resolved[key] = frozenset(
+                str(found.get("facilityId")) for name, address in self.pairs
+                if (found := _row_site(facilities, name, address, self.mobile, company)) is not None)
+        return self._resolved[key]
+
+
+def _row_site(facilities: list[dict[str, Any]], name: Any, address: Any, mobile: bool,
+              company: Any) -> dict[str, Any] | None:
+    """The one Setup facility a row's own name and address point at, by the rules ``place_on_facility`` places by: a
+    mobile row only by the facility's exact full name (a supplier's depot is no site); otherwise the name and address
+    match (``match_facility_state``). None when nothing, or more than one facility, matches."""
+
+    if mobile:
+        wanted = " ".join(str(name or "").casefold().split())
+        exact = [f for f in facilities if wanted and " ".join(str(f.get("name") or "").casefold().split()) == wanted]
+        return exact[0] if len(exact) == 1 else None
+    if not (_norm_text(name) or _norm_text(address)):
+        return None
+    found, _ = match_facility_state(name, address, facilities, company)
+    return found
 
 
 def _own_row_elsewhere(facilities: list[dict[str, Any]], record: Any, chosen: dict[str, Any],
                        company: Any) -> dict[str, Any] | None:
     """The Setup facility a record's own row names when it is not ``chosen`` (the facility a reviewer chose for the
-    whole document), in a document whose records name two or more places; None otherwise. A single-site document is
-    the reviewer's to correct as a whole, so it is never asked here."""
+    whole document), in a document whose rows resolve to two or more distinct Setup facilities; None otherwise. A
+    single-site document (however its rows spell the site) is the reviewer's to correct as a whole: never asked here."""
 
-    if getattr(record, "record_index", None) is None or len(getattr(record, "document_places", ())) < 2:
+    places = getattr(record, "document_places", None)
+    if getattr(record, "record_index", None) is None or not isinstance(places, DocumentPlaces):
         return None
-    name, address = record.for_placement("facility_name"), record.for_placement("service_address")
-    if not (_norm_text(name) or _norm_text(address)):
+    if len(places.facility_ids(facilities, company)) < 2:
         return None
-    found, _ = match_facility_state(name, address, facilities, company)
+    found = _row_site(facilities, record.for_placement("facility_name"), record.for_placement("service_address"),
+                      places.mobile, company)
     if found is None or found.get("facilityId") == chosen.get("facilityId"):
         return None
     return found
@@ -544,9 +587,9 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     its number: it gets a note that names the facility the number is listed on and asks for a choice. Values a
     reviewer rejected, or that only Claude read, are not read here.
 
-    The reviewer's choice is for the whole document. In a document whose records name several places (a workbook of
-    two sites), a record whose own row names another Setup facility is not placed by it: it is left unplaced, with a
-    note (``_own_row_elsewhere``). A wrong facility is worse than none."""
+    The reviewer's choice is for the whole document. In a document whose rows resolve to two or more Setup facilities
+    (a workbook of two sites), a record whose own row names another Setup facility is not placed by it: it is left
+    unplaced, with a note and ``row_names`` (``_own_row_elsewhere``). A wrong facility is worse than none."""
 
     chosen = (decisions.get(document_id) or {}).get("facilityId")
     if chosen:
@@ -555,11 +598,11 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                 own_site = _own_row_elsewhere(facilities, record, facility, company)
                 if own_site is not None:  # a document of several sites: the row's own site is never overridden
                     # Left unplaced, with no facility to choose: another choice for the whole document would only
-                    # move the conflict to the rows of the other site. The row is moved by hand, or its name corrected.
+                    # move the conflict to the rows of the other site.
                     return FacilityPlacement(
                         note=f"This row names {own_site.get('name')}, but the whole document was placed on "
-                             f"{facility.get('name')}. Move the row to its facility by hand, or correct its facility "
-                             "name.", conflict=True)
+                             f"{facility.get('name')}. Remove the document's facility choice, or move this row to "
+                             f"{own_site.get('name')}.", conflict=True, row_names=own_site)
                 return FacilityPlacement(facility, "Chosen by the reviewer", by="reviewer",
                                          reason=chosen_sentence(facility.get("name")))
     name, address = record.for_placement("facility_name"), record.for_placement("service_address")
@@ -696,10 +739,10 @@ class ReviewedRecord:
     swapped: bool = False
     basis_decided: bool = False
     other_unit: ReviewedField | None = None
-    # The places the document's records name, each record's own facility name (else its service address), set aside
-    # case and punctuation (``group_reviewed_records``). Two or more: the document holds several sites, so a facility
-    # chosen for the whole document never moves a record whose own row names another Setup facility.
-    document_places: frozenset[str] = frozenset()
+    # The places the document's rows name (``DocumentPlaces``, set by ``group_reviewed_records``). When they resolve to
+    # two or more Setup facilities, a facility chosen for the whole document never moves a record whose own row names
+    # another one.
+    document_places: DocumentPlaces | None = None
 
     @property
     def has_alternate(self) -> bool:
@@ -1435,17 +1478,15 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     for record in records:
         if record.has_alternate:
             _apply_basis(record)
-    places = frozenset(place for record in records if (place := _own_place(record)))
+    pairs: dict[tuple[str, str], tuple[Any, Any]] = {}  # each distinct place once (a 5,000-row log names a few)
+    for record in records:
+        name, address = record.for_placement("facility_name"), record.for_placement("service_address")
+        if _norm_text(name) or _norm_text(address):
+            pairs.setdefault((_norm_text(name), _norm_text(address)), (name, address))
+    places = DocumentPlaces(tuple(pairs.values()), mobile=canonical_type_id == MOBILE)
     for record in records:
         record.document_places = places
     return records
-
-
-def _own_place(record: ReviewedRecord) -> str:
-    """The place a record's own row names (its facility name, else its service address), set aside case and
-    punctuation; "" for none."""
-
-    return _norm_text(record.for_placement("facility_name")) or _norm_text(record.for_placement("service_address"))
 
 
 def _ai_check_state(item: dict[str, Any]) -> str | None:

@@ -331,3 +331,17 @@ def test_a_fuel_only_the_ai_read_leaves_the_rows_in_general_on_no_one_facility(a
     assert in_b == []  # Site B's rows are on no facility (the whole file was placed on Site A): never on Site A's view
     in_a = [r for r in _rows(ai_world["tree_a"]) if r["document_id"] == gas]
     assert len(in_a) == 1 and in_a[0]["values"] * 2 == rows[0]["values"]
+
+
+def test_a_row_left_off_by_the_whole_document_choice_says_which_facility_it_names(ai_world: dict[str, Any]) -> None:
+    """Its reason is ``row_names_other_facility`` (never "no Setup facility matches"), and the open item names the
+    facility the rows point at."""
+
+    long_doc = ai_world["by_name"][LONG]
+    recalculation = ai_world["recalculation"]
+    off = [d for d in recalculation["uncounted_values"]["documents"] if d["document_id"] == long_doc]
+    assert off == [{"document_id": long_doc, "file_name": LONG, "reason": "row_names_other_facility",
+                    "accepted_records": 3}]
+    items = [n for n in recalculation["needs_input"] if str(n.get("key", "")).endswith(":row_names_other_facility")]
+    assert len(items) == 1 and f"({B})" in items[0]["message"]
+    assert "Remove the document's facility choice" in items[0]["message"]

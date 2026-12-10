@@ -59,10 +59,14 @@ class FakePipeline:
             return {"pipeline_run": {"canonical_type_id": "CT-S1-FUELQTY", "canonical_type_source": "classifier"},
                     "extraction_result": {"items": items, "facility_suggestion": {
                         "facility_id": "F1", "quote": "Kent", "source": "file_name"}}}
-        if self.mode == "two_sites":  # a workbook with a row for each of two Setup facilities; the AI named the first
+        if self.mode in ("two_sites", "one_site_total"):
+            # a workbook with a row for each of two Setup facilities (the AI named the first), or one site's rows and a
+            # total row
+            plants = (("Kent Cannery", "Tacoma Works") if self.mode == "two_sites"
+                      else ("Kent Cannery", "Kent Cannery", "Total"))
             items = [{**i, "record_index": n, "normalized_value": plant if i["field_name"] == "facility_name"
                       else i["normalized_value"]}
-                     for n, plant in ((1, "Kent Cannery"), (2, "Tacoma Works")) for i in GAS_ITEMS]
+                     for n, plant in enumerate(plants, start=1) for i in GAS_ITEMS]
             return {"pipeline_run": {"canonical_type_id": "CT-S1-FUELQTY", "canonical_type_source": "classifier"},
                     "extraction_result": {"items": items, "facility_suggestion": {
                         "facility_id": "F1", "quote": "Kent", "source": "file_name"}}}
@@ -244,6 +248,23 @@ def test_a_file_of_two_sites_is_never_suggested_onto_its_first_rows_facility(wor
     body = suggestions(engagement, reply, file_id).json()
     assert body["folder"] is None or body["folder"]["key"] != GAS_KENT
     assert "Kent Cannery" not in json.dumps(body.get("folder"))
+
+
+def test_a_file_of_one_site_with_a_total_row_is_suggested_onto_that_sites_line(world: FakeStore, monkeypatch) -> None:
+    """Rows "Kent Cannery", "Kent Cannery" and "Total": a total row names no place, so the file is Kent's."""
+
+    ai(monkeypatch, False)
+    engagement = create(reporting_period_start="2025-01-01", reporting_period_end="2025-12-31", settings={
+        "facilities": [{"facilityId": "F1", "name": "Kent Cannery"}, {"facilityId": "F2", "name": "Tacoma Works"}],
+        "assuranceLevel": "Limited"})["id"]
+    world.add_document("D0", "CT-S1-FUELQTY", [_gas(plant="Kent Cannery"), _gas(plant="Tacoma Works")],
+                       engagement_id=engagement, org_id=str(ORG_A))
+    register(world, "D0", engagement, "scan_0417.pdf")
+    raise_request(engagement, document_id=None)
+    reply, file_id = reply_file(engagement)
+    world.pipeline.mode = "one_site_total"  # type: ignore[attr-defined]
+    body = suggestions(engagement, reply, file_id).json()
+    assert body["folder"]["key"] == GAS_KENT and "Kent Cannery" in body["folder"]["reason"]
 
 
 def test_the_read_is_cached_per_file_and_a_failing_read_still_answers(world: FakeStore, monkeypatch) -> None:

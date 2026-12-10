@@ -98,6 +98,7 @@ PLACEMENT_SOURCES = ("stationary_combustion", "mobile_combustion", "purchased_el
                      "fugitive_refrigerants", "purchased_steam", "purchased_heating")
 # Why a record is on no line, and what to do about it (the Results open item for its category). In a hint,
 # {it} / {them} / {its} follow the number of records.
+ROW_NAMES_OTHER_FACILITY = "row_names_other_facility"
 NOT_ON_A_LINE_WHY = {
     "not_on_a_line": "the document is not on a calculation line",
     "in_general": "the document is in General, which feeds no calculation",
@@ -109,6 +110,7 @@ NOT_ON_A_LINE_WHY = {
     "identifier_on_several_facilities": "the account or meter number is listed on more than one Setup facility",
     "facility_ambiguous": "more than one Setup facility matches the name or address",
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
+    "row_names_other_facility": "the whole document was placed on one facility, but the row names another",
 }
 NOT_ON_A_LINE_HINT = {
     "not_on_a_line": "Place {them} in Supporting documents.",
@@ -122,6 +124,8 @@ NOT_ON_A_LINE_HINT = {
                                         "more than one facility in Setup).",
     "facility_ambiguous": "Choose the facility in Supporting documents.",
     "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
+    "row_names_other_facility": "Remove the document's facility choice, or move {them} to the facility {its} row names, "
+                                "in Supporting documents.",
 }
 
 
@@ -1381,7 +1385,12 @@ class EngagementRecalculationService:
                 general_documents.setdefault((source, "in_general"), set()).add(
                     str(record.file_name or record.document_id))
                 continue
-            by_category[(str(rollup_category(record.canonical_type_id, record.best("energy_type"))), reason)] += 1
+            category = str(rollup_category(record.canonical_type_id, record.best("energy_type")))
+            by_category[(category, reason)] += 1
+            if reason == ROW_NAMES_OTHER_FACILITY:  # the message names the facility the rows point at
+                named = place_on_facility(self._facilities, decisions, record.document_id, record, self._company).row_names
+                if named is not None:
+                    general_documents.setdefault((category, reason), set()).add(str(named.get("name")))
         documents = sorted(entries.values(), key=lambda d: (str(d["file_name"]).casefold(), d["document_id"], d["reason"]))
         listed = {d["document_id"]: d for d in documents}
         return {
@@ -1416,6 +1425,8 @@ class EngagementRecalculationService:
         matches several, Claude only suggested one, or nothing in the document matches a Setup facility."""
 
         found = place_on_facility(self._facilities, decisions, record.document_id, record, self._company)
+        if found.row_names is not None:
+            return ROW_NAMES_OTHER_FACILITY
         if found.ambiguous:
             return "identifier_on_several_facilities" if found.note else "facility_ambiguous"
         suggestion = self._suggested_facilities.get(record.document_id)
