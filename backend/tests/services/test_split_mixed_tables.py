@@ -64,10 +64,10 @@ WIDE_MERGES = ("A2:A3", "B2:C2", "D2:E2")
 class Plant:
     """The real pipeline (rules only) behind the real processing service, over in-memory stores."""
 
-    def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch, repository: Any = None) -> None:
         self.pipeline, _ = build_service()
         storage = LocalStorageService(tmp / "uploads")
-        self.uploads = DocumentUploadService(storage_service=storage, document_repository=InMemoryDocumentRepository())
+        self.uploads = DocumentUploadService(storage_service=storage, document_repository=repository or InMemoryDocumentRepository())
         self.runs = InMemoryProcessingRunRepository(lambda: NOW)
         self.service = DocumentProcessingService(self.runs, self.uploads, self.pipeline, storage, worker_id="reader:1")
         self.events: list[dict[str, Any]] = []
@@ -144,8 +144,8 @@ def test_a_sheet_with_electricity_and_gas_side_by_side_becomes_two_documents_eac
         assert [r["service_period_start"] for r in records] == [f"2025-{m:02d}-01" for m in range(1, 7)]
         assert [r["service_period_end"] for r in records] == ["2025-01-31", "2025-02-28", "2025-03-31", "2025-04-30",
                                                               "2025-05-31", "2025-06-30"]
-        # the title's place is carried only because the file as it stands assigns that very place
-        assert {r["facility_name"] for r in records} == {"Tamarack Brewery"}
+        # the title's place is a weak claim (0.5): the whole file does not assign it at 0.7 or more, so no part names it
+        assert {r["facility_name"] for r in records} == {None}
     assert {r["fuel_type"] for r in gas} == {"natural_gas"}
 
 
@@ -268,15 +268,13 @@ def test_a_file_the_user_gave_a_type_is_not_split(plant: Plant) -> None:
     assert plant.children(parent) == []
 
 
-def test_two_plants_on_two_sheets_each_with_both_kinds_make_one_part_per_kind(plant: Plant) -> None:
+def test_two_sheets_whose_parts_would_name_the_tab_as_the_facility_are_not_cut(plant: Plant) -> None:
+    """The part's reader names the tab ("Brewery log"), a place the whole file never assigned: nothing is cut."""
+
     other = [[c + 5 if isinstance(c, int) else c for c in row] for row in wide_rows("Tamarack Taproom - utility log H1 2025")]
     parent = plant.upload(workbook({"Brewery log": wide_rows(), "Taproom log": other}, WIDE_MERGES), "two_plants.xlsx", XLSX)
     plant.read(parent)
-    children = plant.children(parent)
-    assert len(children) == 2
-    for child in children:
-        records = plant.records(child["document_id"])
-        assert len(records) == 12 and {r["facility_name"] for r in records} == {"Tamarack Brewery", "Tamarack Taproom"}
+    assert plant.children(parent) == []
 
 
 def test_a_consolidated_sheet_that_repeats_the_others_is_not_read_in_the_parts(plant: Plant) -> None:
@@ -302,8 +300,8 @@ def test_a_weak_place_from_a_tab_or_a_title_is_never_a_facility_in_a_part(plant:
         stored = plant.uploads.storage_service.resolve_storage_uri(child["storage_uri"])
         header = [str(c.value) for sheet in openpyxl.load_workbook(stored) for row in sheet.iter_rows() for c in row]
         facilities = {str(r.get("facility_name")).lower() for r in plant.records(child["document_id"]) if r.get("facility_name")}
-        if "Facility" in header:  # written only when the file as it stands assigns that very place
-            assert facilities <= parent_facilities(plant, parent)
+        assert "Facility" not in header  # a weak tab or title name (0.4 / 0.5) is never a Facility column
+        assert facilities == set()  # and no part reader names a place for these files
         assert facilities <= parent_facilities(plant, parent)  # never a place the file as it stands does not assign
 
 
@@ -518,3 +516,21 @@ def test_the_message_names_types_in_words_and_counts_readings() -> None:
                     "Electricity (1 reading), Gas (12 readings).")
     assert ds.is_table_part({"parent_attachment_key": f"table:{ELEC}"}) and not ds.is_table_part({"parent_attachment_key": "1:abc"})
     assert not ds.is_table_part({})
+
+
+def test_a_retired_part_cannot_be_restored_as_not_a_duplicate_and_never_counts() -> None:
+    from backend.app.services.reviewed_evidence import add_exact_copies, exact_copies, set_aside_reason, superseded_ids
+
+    docs = [{"document_id": "P"}, {"document_id": "R", "exact_duplicate_of": "P", "split_retired": True},
+            {"document_id": "C", "exact_duplicate_of": "P"}]
+    copies = exact_copies(docs)
+    assert copies == {"R": "retired:P", "C": "P"}
+    restore = {"kind": "not_duplicate", "otherDocumentId": "P"}
+    for decisions in ({}, {"R": {"relationships": [restore]}, "C": {"relationships": [restore]}},
+                      {"P": {"disposition": "withdrawn"}}):  # a restore, or the original withdrawn: a retired part still counts nowhere
+        out = add_exact_copies(decisions, copies)
+        assert set_aside_reason(out, "R", superseded_ids(out)) == "duplicate"
+        assert [r for r in out["R"]["relationships"] if r["kind"] == "not_duplicate"] == []
+    # an ordinary exact copy is still restorable
+    out = add_exact_copies({"C": {"relationships": [restore]}}, copies)
+    assert set_aside_reason(out, "C", superseded_ids(out)) is None

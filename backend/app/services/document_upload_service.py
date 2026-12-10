@@ -153,8 +153,8 @@ class DocumentUploadService:
         if document is None or document.get("split_retired"):
             return document
         key = f"retired:{document.get('parent_attachment_key')}:{document_id}"
-        return self._document_repository.save({**document, "parent_attachment_key": key, "exact_duplicate_of": parent_id,
-                                               "split_retired": True})
+        return self._document_repository.patch(document_id, {
+            "parent_attachment_key": key, "exact_duplicate_of": parent_id, "split_retired": True})
 
     def mark_pages_not_added(self, document_id: str, pages: str) -> dict | None:
         """Record on a part split off a file which pages of that file were not added as documents (``split_pages_not_added``),

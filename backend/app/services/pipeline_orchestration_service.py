@@ -141,6 +141,7 @@ _OTHER_NAME = re.compile(
     r"feed[- ]?in|net[- ]metering|renewable|green)\b", re.IGNORECASE)
 _TABLE_PARSER_KINDS = frozenset({"excel", "xls", "csv", "docx", "doc", "text"})
 KIND_ELECTRICITY, KIND_FUEL = "electricity", "fuel"
+STRONG_PLACE = 0.7  # a facility the file's own reader names at least this surely may be carried into a part
 
 
 def _digit_cell(text: str) -> bool:
@@ -1653,7 +1654,8 @@ class PipelineOrchestrationService:
         result = self._extraction_service.extract(
             {"parser_output": output, "extraction_targets": targets, "evidence_id": "table-split-parent"})
         for item in result.get("items") or []:
-            if item.get("field_name") == "facility_name" and item.get("normalized_value"):
+            if (item.get("field_name") == "facility_name" and item.get("normalized_value")
+                    and float(item.get("confidence") or 0) >= STRONG_PLACE):  # a weak place (tab, title) is not assigned
                 sites.add(" ".join(str(item["normalized_value"]).split()).lower())
         return sites
 

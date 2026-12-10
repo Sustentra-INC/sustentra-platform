@@ -1534,14 +1534,15 @@ def decides_set_aside(decisions: dict[str, dict[str, Any]]) -> bool:
     return False
 
 
+RETIRED_PREFIX = "retired:"  # an exact-copy original that is really a retired table part
 NOT_DUPLICATE = "not_duplicate"  # a reviewer's relationship on an exact copy's decision: count this file after all
 
 
 def exact_copies(documents: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """copy document id -> the document it is a byte-identical copy of, from the documents' own records (B6)."""
 
-    return {str(d["document_id"]): str(d["exact_duplicate_of"]) for d in documents
-            if d.get("document_id") and d.get("exact_duplicate_of")}
+    return {str(d["document_id"]): ("retired:" if d.get("split_retired") else "") + str(d["exact_duplicate_of"])
+            for d in documents if d.get("document_id") and d.get("exact_duplicate_of")}
 
 
 def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, str]) -> dict[str, dict[str, Any]]:
@@ -1558,7 +1559,11 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
     if not copies:
         return decisions
     groups: dict[str, list[str]] = {}
+    retired: dict[str, str] = {}
     for copy_id, original in copies.items():
+        if original.startswith(RETIRED_PREFIX):  # a table part that was retired (MVP-440): never counts, never restorable
+            retired[copy_id] = original[len(RETIRED_PREFIX):]
+            continue
         groups.setdefault(original, [original]).append(copy_id)
     superseded = superseded_ids(decisions)
 
@@ -1582,6 +1587,13 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
             own["relationships"] = [*(rels if isinstance(rels, list) else []),
                                     {"kind": "duplicate", "otherDocumentId": counting, "exact": True}]
             out[member] = own
+    for part, parent in retired.items():
+        own = dict(out.get(part) or {})
+        listed = own.get("relationships")
+        rels = [r for r in (listed if isinstance(listed, list) else [])
+                if not (isinstance(r, dict) and r.get("kind") == NOT_DUPLICATE)]  # a restore of a retired part is ignored
+        own["relationships"] = [*rels, {"kind": "duplicate", "otherDocumentId": parent, "exact": True}]
+        out[part] = own
     return out
 
 
