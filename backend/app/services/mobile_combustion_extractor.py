@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 import re
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import date, timedelta
 from collections.abc import Sequence
@@ -77,7 +78,7 @@ def biodiesel_blend_fuel(pct: int | float) -> str:
 NON_FUEL_PATTERNS = re.compile(
     r"diesel exhaust fluid|exhaust fluid|exh\.? ?fluid|\bdef\b|\bdef(?=\d)|ad ?blue|\burea\b|car ?wash|\bwash\b|"
     r"oil change|motor oil|engine oil|lubricant|washer fluid|windshield|"
-    r"additive|anti-? ?gel|injector cleaner|fuel treatment|fuel filter|coolant|antifreeze|grease|"
+    r"fuel filter|coolant|antifreeze|grease|"
     r"merchandise|snacks?|convenience|tank rental|cylinder deposit|"
     r"\bfees?\b|\btax(?:es)?\b|\bexcise\b|surcharge|\bdeposit\b|\bdiscount\b|\brebate\b",
     re.IGNORECASE,
@@ -98,7 +99,8 @@ MOBILE_FUELS: tuple[tuple[str, str], ...] = (
      r"regular unleaded|premium unleaded|super unleaded|\breg unl\b", "gasoline"),
     # Pump grade names alone ("Regular", "Plus 89", "Premium 93", "UNLD"): only when the
     # text is the grade itself (optionally with octane / ethanol code), not a sentence.
-    (r"^(?:regular|reg|premium|prem|super|plus|mid|mid ?grade|unld|unl)(?: (?:8[5-9]|9[0-4]))?(?: e\d{1,2})?$|"
+    (r"^(?:regular|reg|premium|prem|super|plus|mid ?grade)(?: (?:8[5-9]|9[0-4]))?\s*(?:w/|with|\+)\s*\w[\w ]*$|"
+     r"^(?:regular|reg|premium|prem|super|plus|mid|mid ?grade|unld|unl)(?: (?:8[5-9]|9[0-4]))?(?: e\d{1,2})?$|"
      r"^(?:8[5-9]|9[0-4]) octane$|\b(?:regular|premium|super|plus|mid) (?:8[5-9]|9[0-4])\b", "gasoline"),
 )
 _GRADE_CONTEXT = r"gas|unleaded|unld|fuel|ethanol|flex|petrol|regular|premium|super|plus|\bmid\b"
@@ -223,6 +225,7 @@ _STREET = re.compile(
 _PAYMENT_BOILERPLATE = re.compile(r"\baccept(?:ed|s)?\b|\bon\s+file\b|\bwelcome\b|\bhonou?red\b|\bnot\s+required\b",
                                   re.I)
 
+_HELD_LINES: ContextVar[dict[int, str] | None] = ContextVar("mobile_held_lines", default=None)
 PERIOD_FROM_CYCLE = "period_from_statement_cycle"  # a line with no date of its own: dated by its statement's cycle
 CYCLE_YEAR_END = "statement_cycle_crosses_year_end"  # that cycle runs over a year end: the line may belong to either year
 UNDATED_LINE = "undated_line_not_read"  # a line with a quantity and no date was not read as a purchase: not informational
@@ -499,7 +502,7 @@ def parse_biofuel_blend(text: str, fuel: str | None = None) -> dict[str, Any] | 
     "20% biodiesel", "E10", "Unleaded 10% ethanol", "E85"), or None. A percent outside 1-100 (ethanol 1-85) or a
     bare code that is not a fuel ("Bay B12") is not a blend. A fuel quantity is never read here."""
 
-    low = _spaced_codes(_norm(str(text)))
+    low = _spaced_codes(_without_ruled_out(_norm(str(text))))
     if NON_FUEL_PATTERNS.search(low):
         return None
     candidates: list[tuple[str, int | float]] = []
@@ -544,8 +547,6 @@ def normalize_mobile_fuel(text: str) -> tuple[str, int | float | None, str] | No
     return hit[0], blend["blend_pct"], hit[2]
 
 
-# "no diesel", "excluding the diesel trucks": a fuel the text names only to leave it out
-_RULED_OUT = re.compile(r"\b(?:no|not|never|except|excluding|without|other\s+than)\s+(?:\w+\s+){0,2}$")
 _BLEND_NOT_STATED = re.compile(
     r"(?:\bup\s*to|\bmax(?:imum)?|\bapproved|\bcompatible|\bcapable|\brated|\bsuitable|\ballowed|\blimit(?:ed)?|"
     r"\bok(?:ay)?\s+for|\bwarranty|\bto|\bupto)\W*$")
@@ -567,6 +568,19 @@ def _stated_blend_codes(low: str) -> list[tuple[str, int]]:
     return found
 
 
+_RULED_OUT_CLAUSE = re.compile(
+    r"\b(?:diesel|gasoline|gas|unleaded|ethanol|biodiesel|propane|cng|lng)\b(?:\s+\w+){0,2}\s+"
+    r"(?:excluded|removed|n/a|not\s+applicable|discontinued)\b|"
+    r"\(?\b(?:not|never|excluding|except|without|other\s+than)\b[^()\n;,]{0,40}\)?"
+    r"|\(?\bno\s+(?!\.?\s*#?\s*[1-6]\b)(?:\w+\s+)?(?:diesel|gasoline|gas|unleaded|ethanol|e\d{1,2}|biodiesel|propane|cng|lng)\b[^()\n;,]{0,20}\)?")
+
+
+def _without_ruled_out(low: str) -> str:
+    """The text with a fuel it names only to rule it out removed ("Diesel (not E10 gasoline)", "no gasoline")."""
+
+    return _RULED_OUT_CLAUSE.sub(" ", low)
+
+
 def _normalize_core(text: str) -> tuple[str, int | None, str] | None:
     """(fuel_type, biofuel_blend_pct, matched text) for a product description, or None.
 
@@ -577,7 +591,7 @@ def _normalize_core(text: str) -> tuple[str, int | None, str] | None:
 
     if NON_FUEL_PATTERNS.search(str(text)):
         return None
-    low = re.sub(r"\b([be])-(\d{1,3})\b", r"\1\2", _norm(str(text)))  # "B-5" is the B5 code ("BD5" stays no fuel line)
+    low = re.sub(r"\b([be])-(\d{1,3})\b", r"\1\2", _without_ruled_out(_norm(str(text))))  # "B-5" is the B5 code ("BD5" stays no fuel line)
     codes = _stated_blend_codes(low)
     if len({digits for letter, digits in codes if letter == "b"}) > 1:
         return None  # "B5 / B20" on one line: two blends, no one of them is this line's: a person reads it
@@ -863,7 +877,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
 
         def in_span(month: int, day: int) -> date | None:
             options: list[date] = []
-            for year in range(first.year, last.year + 1):
+            for year in range(first.year - 1, last.year + 2):  # a line just over a year end of the cycle
                 try:
                     options.append(date(year, month, day))
                 except ValueError:
@@ -978,27 +992,58 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             return 3
         return super()._quantity_header_score(text)
 
+    def _cell_fuels(self, text: str) -> set[str]:
+        """Every fuel one cell names ("gasoline pickups, a diesel truck"), a fuel it only rules out left aside."""
+
+        if NON_FUEL_PATTERNS.search(text):
+            return set()
+        low = _without_ruled_out(_norm(text))
+        found: set[str] = set()
+        for pattern, fuel in _MOBILE_FUEL_RE:
+            if (match := pattern.search(low)) is not None:
+                found.add(fuel)
+                low = low[:match.start()] + " " + low[match.end():]
+        if (hit := normalize_mobile_fuel(text)) is not None:
+            found.add(hit[0])
+        return found
+
+    def _scan_fuel(self, rows: Sequence[Row]) -> tuple[Located | None, bool]:
+        """The fuel named in the text (the one a table's own header names, else the first), and whether the text
+        disagrees with itself: a header that names two fuels ("Gasoline / Diesel (gal)"), or a header and another
+        line of the document naming different fuels. A bare code like "B12" (a bus or a bay) is not a fuel."""
+
+        in_header: dict[str, Located] = {}
+        elsewhere: dict[str, Located] = {}
+        first: Located | None = None
+        for row in rows:
+            header_row = len(row.cells) >= 3 and any(self._quantity_header_score(_norm(c.text)) > 0 for c in row.cells)
+            for cell in row.cells:
+                low = _norm(cell.text)
+                if re.fullmatch(r"[be]\d{1,2}", low) or not (fuels := self._cell_fuels(cell.text)):
+                    continue
+                located = Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN)
+                first = first or located
+                target = in_header if header_row and self._quantity_header_score(low) > 0 else elsewhere
+                for fuel in fuels:
+                    target.setdefault(fuel, located)
+        conflict = len(in_header) > 1 or bool(in_header and set(elsewhere) - set(in_header))
+        if in_header:
+            return next(iter(in_header.values())), conflict
+        return first, False
+
     def _document_fuel(self, rows: Sequence[Row]) -> Located | None:
         labeled = self._find_labeled(rows, self.FUEL_LABEL_GROUPS, accept=lambda v: self._fuel(v) is not None,
                                      accept_bare=lambda v: self._fuel(v) is not None)
         if labeled is not None:
             return labeled
-        # Free-text scan: a bare code like "B12" (a bus or a bay) is not a fuel here. A fuel named only to be ruled out
-        # ("no diesel", "excluding diesel trucks") is not the document's. Where the document names several, the one a
-        # table's own header names ("Gasoline (gal)") is the table's fuel; otherwise the first, as before.
-        first: Located | None = None
-        for row in rows:
-            header = len(row.cells) >= 3 and any(self._quantity_header_score(_norm(c.text)) > 0 for c in row.cells)
-            for cell in row.cells:
-                low = _norm(cell.text)
-                named = self._fuel(cell.text)
-                if re.fullmatch(r"[be]\d{1,2}", low) or named is None or _RULED_OUT.search(low[:max(low.find(named[1]), 0)]):
-                    continue
-                located = Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN)
-                if header and self._quantity_header_score(low) > 0:
-                    return located
-                first = first or located
-        return first
+        return self._scan_fuel(rows)[0]
+
+    def _fuel_in_conflict(self, rows: Sequence[Row]) -> bool:
+        """The document's fuel is not decided: no "Fuel:" line, and its table header and its text name different fuels."""
+
+        labeled = self._find_labeled(rows, self.FUEL_LABEL_GROUPS, accept=lambda v: self._fuel(v) is not None,
+                                     accept_bare=lambda v: self._fuel(v) is not None)
+        return labeled is None and self._scan_fuel(rows)[1]
 
     def confirms(self, parser_output: dict) -> bool:
         """Content check: a mobile fuel, a quantity in a fuel unit, and a vehicle/fleet cue."""
@@ -1014,55 +1059,120 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     _VEHICLE_HEADER = re.compile(r"\b(?:vehicles?|veh|trucks?|tractors?|plates?|fleet|card|odometer|odo|driver)\b", re.I)
     _TANK_NAME = re.compile(r"\btanks?\b|\bast\b|^ast-?\d|\bday\s+tank", re.I)
 
-    # A header that names a number printed at the right end of a statement line: quantity, price or amount.
-    _NUMBER_HEADER = re.compile(
-        r"\b(?:qty|quantity|gal|gals|gallons?|litres?|liters?|ltrs?|units?|volume|price|ppu|ppg|rate|amount|amt|total|"
-        r"cost|net|gross)\b|\$|/\s*gal|per\s+gal", re.IGNORECASE)
+    # --- a statement line that is short of a cell -------------------------------------------------------------------
+    # A line of plain text with fewer cells than its header (a blank cell leaves no gap in text) is placed by what its
+    # cells are, never by order alone: a date under a date column, a figure under a figure column, an id (it has a
+    # digit) under a vehicle or card column, never a name. The left-to-right reading stands when every cell fits and its
+    # quantity times price is its amount (or that cannot be checked): a line missing its last columns reads as staging
+    # always did. Otherwise the one placement that fits is taken; with none, or several, the line is held (noted) and
+    # no quantity is read from it.
+    _DATE_COLUMN = re.compile(r"\b(?:date|posted|day)\b")
+    _ID_COLUMN = re.compile(r"\b(?:vehicle|veh|unit|truck|asset|equipment|card|plate)\b")
+    _PRICE_COLUMN = re.compile(r"\bprice\b|\bppu\b|\bppg\b|\brate\b|/\s*gal|per\s+gal")
+    _AMOUNT_COLUMN = re.compile(r"\b(?:amount|amt|total|cost|net|gross)\b")
+    _QUANTITY_COLUMN = re.compile(r"\b(?:qty|quantity|gal|gals|gallons?|litres?|liters?|ltrs?|volume)\b")
+    _FIGURE_COLUMN = re.compile(r"\b(?:odometer|odo|miles|mileage|mpg|tax|taxes|discount|tip)\b")
+    _FIGURE = re.compile(r"^[$€£]?\s*-?\(?\d[\d,]*(?:\.\d+)?\)?\s*(?:gal\w*|l|litres?|liters?)?$", re.IGNORECASE)
 
-    @staticmethod
-    def _assign_columns(row: Row, header_cells: Sequence[Cell]) -> dict[int, Cell]:
-        """As the base, and a line of plain text that is short of a cell (no odometer, no quantity) is placed from the
-        right: the figures at its end sit under the last columns (quantity, price, amount), whatever cell is missing
-        before them. A line with no quantity cell leaves the quantity column empty, so the price or the amount is never
-        read as a quantity; a product cell that names a fuel is put under the product column."""
+    def _column_kind(self, header: str) -> str:
+        low = _norm(header)
+        if self._DATE_COLUMN.search(low):
+            return "date"
+        figure = bool(self._PRICE_COLUMN.search(low) or self._AMOUNT_COLUMN.search(low)
+                      or self._QUANTITY_COLUMN.search(low) or self._FIGURE_COLUMN.search(low))
+        if figure:
+            return "figure"
+        if self._ID_COLUMN.search(low):
+            return "id"
+        if low.strip(" :#") in PRODUCT_HEADERS:
+            return "product"
+        return "text"
 
+    def _cell_fits(self, cell: Cell, kind: str) -> bool:
+        text = cell.text.strip()
+        if kind == "date":
+            return parse_date(text) is not None
+        if kind == "figure":
+            return self._FIGURE.match(text) is not None and parse_date(text) is None
+        if kind == "id":
+            return bool(re.search(r"\d", text)) and len(text.split()) <= 2 and len(text) <= 24 and parse_date(text) is None
+        if kind == "product":
+            return self._FIGURE.match(text) is None
+        return True
+
+    def _quantity_adds_up(self, placed: dict[int, Cell], header_cells: Sequence[Cell]) -> bool | None:
+        """Whether quantity times price is the amount on this placement; None when a column or a figure is missing."""
+
+        def column(pattern: re.Pattern[str], exclude: re.Pattern[str] | None = None) -> float | None:
+            for index, head in enumerate(header_cells):
+                low = _norm(head.text)
+                if pattern.search(low) and not (exclude and exclude.search(low)) and index in placed:
+                    number = parse_number(placed[index].text)
+                    return number[0] if number else None
+            return None
+
+        quantity = column(self._QUANTITY_COLUMN, self._PRICE_COLUMN)
+        price = column(self._PRICE_COLUMN)
+        amount = column(self._AMOUNT_COLUMN, re.compile(r"\btax"))
+        if price is not None and price > 25:
+            return False  # no fuel costs 25 a gallon: a total or an amount sits under the price column
+        if quantity is None or price is None or amount is None:
+            return None
+        return abs(quantity * price - amount) <= max(0.02, 0.01 * abs(amount))
+
+    def _placements(self, cells: Sequence[Cell], kinds: Sequence[str], limit: int = 60) -> list[dict[int, Cell]]:
+        """Up to ``limit`` ways to put the cells, in their order, under distinct columns they fit."""
+
+        found: list[dict[int, Cell]] = []
+
+        def place(position: int, slot: int, so_far: dict[int, Cell]) -> None:
+            if len(found) >= limit:
+                return
+            if position == len(cells):
+                found.append(dict(so_far))
+                return
+            for index in range(slot, len(kinds) - (len(cells) - position) + 1):
+                if self._cell_fits(cells[position], kinds[index]):
+                    so_far[index] = cells[position]
+                    place(position + 1, index + 1, so_far)
+                    del so_far[index]
+
+        place(0, 0, {})
+        return found
+
+    def _assign_columns(self, row: Row, header_cells: Sequence[Cell]) -> dict[int, Cell]:  # type: ignore[override]
         assigned = StationaryCombustionExtractor._assign_columns(row, header_cells)
         if row.sheet_row is not None or not StationaryCombustionExtractor._shifted_row(row, header_cells):
             return assigned
-        tail_columns = 0
-        for head in reversed(header_cells):
-            if not MobileCombustionExtractor._NUMBER_HEADER.search(_norm(head.text)):
-                break
-            tail_columns += 1
-        if tail_columns < 2:
+        kinds = [self._column_kind(h.text) for h in header_cells]
+        if (len(row.cells) > len(kinds)
+                or all(self._cell_fits(c, kinds[i]) for i, c in assigned.items()) and self._quantity_adds_up(
+                    assigned, header_cells) is not False):
             return assigned
-        figures = 0
-        for cell in reversed(row.cells):
-            if parse_number(cell.text) is None or parse_date(cell.text) is not None:
-                break
-            figures += 1
-        if figures == 0:
-            return assigned
-        tail = min(figures, tail_columns)
-        head_cells = row.cells[:len(row.cells) - tail]
-        head_slots = len(header_cells) - tail
-        if len(head_cells) > head_slots:
-            return assigned
-        placed: dict[int, Cell] = {}
-        fuel_at = next((i for i, c in enumerate(head_cells) if normalize_mobile_fuel(c.text) is not None), None)
-        product_slot = next((i for i, h in enumerate(header_cells[:head_slots])
-                             if _norm(h.text).strip(" :#") in PRODUCT_HEADERS), None)
-        if (len(head_cells) < head_slots and fuel_at is not None and product_slot is not None
-                and fuel_at <= product_slot):
-            for i, cell in enumerate(head_cells):
-                placed[i if i < fuel_at else product_slot + (i - fuel_at)] = cell
-            if max(placed) >= head_slots:
-                return assigned
-        else:
-            placed = dict(enumerate(head_cells))
-        for offset, cell in enumerate(row.cells[len(row.cells) - tail:]):
-            placed[len(header_cells) - tail + offset] = cell
-        return placed
+        fitting = [p for p in self._placements(row.cells, kinds) if self._quantity_adds_up(p, header_cells) is not False]
+
+        def weak(placed: dict[int, Cell]) -> int:  # a plain figure under an id column fits, but only just
+            return sum(1 for i, c in placed.items() if kinds[i] == "id" and self._FIGURE.match(c.text.strip()))
+
+        if fitting:
+            best = min(weak(p) for p in fitting)
+            fitting = [p for p in fitting if weak(p) == best]
+        if len(fitting) == 1:
+            return fitting[0]
+        if fitting:
+            # several fit: only the columns every one of them agrees on are read; when they differ in figure columns
+            # alone (a price, an amount, an odometer) and agree on the quantity, the quantity is still read
+            shared = {i: c for i, c in fitting[0].items() if all(p.get(i) is c for p in fitting[1:])}
+            differing = {i for p in fitting for i in p} - set(shared)
+            quantity = next((i for i, h in enumerate(header_cells) if self._QUANTITY_COLUMN.search(_norm(h.text))
+                             and not self._PRICE_COLUMN.search(_norm(h.text))), None)
+            if quantity in shared and all(kinds[i] == "figure" for i in differing):
+                return shared
+        held = _HELD_LINES.get()
+        if held is not None and parse_date(row.cells[0].text) is not None and any(
+                self._FIGURE.match(c.text.strip()) for c in row.cells):
+            held.setdefault(row.index, " ".join(row.text.split())[:90])
+        return {}
 
     def _usage_records(self, rows: list[Row]) -> list[UsageRecord]:
         token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
@@ -1135,6 +1245,19 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     # ---------------------------------------------------------------------------------
     def _extract(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                  document_id: str) -> ExtractionOutcome:
+        held: dict[int, str] = {}
+        token = _HELD_LINES.set(held)
+        try:
+            outcome = self._extract_core(rows, parser_output, targets, evidence_id, document_id)
+        finally:
+            _HELD_LINES.reset(token)
+        for text in held.values():
+            outcome.notes.append(f"Check: the line \"{text}\" was not read: its cells do not fit the table's columns one "
+                                 "way only (a cell is missing), so no quantity is taken from it. Read it by hand.")
+        return outcome
+
+    def _extract_core(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
+                      document_id: str) -> ExtractionOutcome:
         if not any(cell.text.strip() for row in rows for cell in row.cells):
             return ExtractionOutcome(candidates=[], halt_reason={
                 "code": HALT_UNREADABLE,
@@ -1157,6 +1280,14 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 "code": HALT_UNSUPPORTED,
                 "message": "No vehicle fuel (gasoline, diesel, biodiesel, ethanol blend, CNG, LNG, propane or "
                 "jet fuel) is named in the document, so it is not mobile-combustion evidence.",
+            })
+
+        if (any(r.fuel is None for r in records) or not records) and self._fuel_in_conflict(rows):
+            return ExtractionOutcome(candidates=[], halt_reason={
+                "code": HALT_UNSUPPORTED,
+                "message": "The document names different fuels (a table header and its text disagree, or a header names "
+                "two) and these lines name none of their own, so which fuel they are is not clear. It is held for a "
+                "reviewer.",
             })
 
         issuer = self._issuer(rows)
@@ -1289,7 +1420,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 return self._missing(target, *args)
             flags = []
             fuel_value = chosen[0]
-            if fuel_value == "diesel" and chosen[1] is not None and chosen[1] < 100:
+            if fuel_value == "diesel" and chosen[1] is not None and chosen[1] <= 100:
                 # A biodiesel blend (B2, B5, B20, B99) is not plain diesel, and the emission factors have no blend
                 # category (only "Biodiesel (100%)"): the fuel is the exact blend as the document prints it, which
                 # no emission factor matches, so the reviewer chooses; the blend share is kept.
@@ -1425,7 +1556,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             return normalized  # the product states its own blend
         for source in ((record.extra.get("blend") if record is not None else None), document.get("blend")):
             found = self._blend_text(source.raw) if source is not None else None
-            if found is not None and found["bio"] != "ethanol" and 0 < found["blend_pct"] < 100:
+            if found is not None and found["bio"] != "ethanol" and (
+                    0 < found["blend_pct"] < 100 or (found["blend_pct"] == 100 and normalized[0] == "diesel")):
                 return "diesel", found["blend_pct"], normalized[2]
         return normalized
 
