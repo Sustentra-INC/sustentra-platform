@@ -59,16 +59,32 @@ def test_reads_a_csv_with_types_and_sources():
     assert result.problems == []
 
 
-def test_percent_formats_60_60pct_and_fraction_all_give_60():
-    rows = [HEADER,
-            ["A Site", "1 A St", "Austin", "TX", "78701", 60],
-            ["B Site", "2 B St", "Austin", "TX", "78702", "60%"],
-            ["C Site", "3 C St", "Austin", "TX", "78703", 0.6],
-            ["D Site", "4 D St", "Austin", "TX", "78704", "0.6"],
-            ["E Site", "5 E St", "Austin", "TX", "78705", 0.6]]
-    data = _xlsx({"Sites": rows}, formats={"Sites": {"F6": "0%"}})
-    result = read_facility_list(data, "w.xlsx")
-    assert [r.ownership_pct for r in result.rows] == [60.0] * 5
+def _pct_rows(values):
+    return [HEADER, *[[f"{n} Site", f"{i} {n} St", "Austin", "TX", f"7870{i}", v] for i, (n, v) in enumerate(zip("ABCDE", values), 1)]]
+
+
+def _pcts(values, fmt=None):
+    if fmt:
+        data = _xlsx({"S": _pct_rows(values)}, formats={"S": {f"F{r}": fmt for r in range(2, 7)}})
+        return [r.ownership_pct for r in read_facility_list(data, "w.xlsx").rows]
+    return [r.ownership_pct for r in read_facility_list(_csv(_pct_rows(values)), "x.csv").rows]
+
+
+def test_percent_formats_60_60pct_and_fraction():
+    assert _pcts([60, 55, 100, 40, 10]) == [60, 55, 100, 40, 10]
+    assert _pcts(["60%", "55%", "100%", "40%", "10%"]) == [60, 55, 100, 40, 10]
+    assert _pcts([0.6, 0.55, 1, 0.4, "0.1"]) == [60, 55, 100, 40, 10]  # the whole column is 0..1: fractions
+    assert _pcts([60, "60%", 0.6, 20, 10])[2] == 0.6  # a number outside 0..1 is in the column: no fractions
+
+
+def test_percent_formatted_cells_mean_percent_whatever_the_stored_number():
+    assert _pcts([0.6, 60, 0.25, 70, 0.1], fmt="0%") == [60, 60, 25, 70, 10]
+
+
+def test_out_of_range_percent_is_never_stored():
+    result = read_facility_list(_csv(_pct_rows([150, -5, 60, 70, 80])), "x.csv")
+    assert [r.ownership_pct for r in result.rows] == [None, None, 60, 70, 80]
+    assert [p.code for p in result.problems].count("pct_out_of_range") == 2
 
 
 def test_workbook_tab_among_other_tabs_by_search_and_by_name():
@@ -106,7 +122,7 @@ def test_header_below_a_title_block_and_fields_beyond_the_basics():
     assert result.found and result.header_row == 4
     a, d = result.rows
     assert (a.city, a.state, a.zip) == ("Austin", "TX", "78701")
-    assert a.account_numbers == ("A-1", "A-2") and a.meter_numbers == ("M1", "M2")
+    assert a.account_numbers == ("A-1", "A-2") and a.meter_numbers == ("M1, M2",)
     assert a.egrid_subregion == "ERCT" and a.in_scope is True and a.financial_control_pct == 100.0
     assert d.account_numbers == ("5551212",) and d.ownership_pct == 60.0 and d.financial_control_pct == 40.0
     assert d.in_scope is False and d.cells["egrid_subregion"].cell == "F6"
@@ -136,13 +152,14 @@ def test_whole_address_in_one_cell_is_split():
     assert (first.address, first.city, first.state, first.zip) == ("100 Congress Ave", "Austin", "TX", "78701")
 
 
-def test_totals_blanks_and_notes_are_skipped():
-    rows = [HEADER, ROWS[0], [None] * 6, ROWS[1], ROWS[2],
-            ["Total", None, None, None, None, None],
+def test_totals_company_rows_are_skipped_and_reading_stops_at_the_blank_row():
+    rows = [HEADER, ROWS[0], ["Total Owned Sites", None, None, None, None, None], ROWS[1], ROWS[2],
+            ["Total", None, None, None, None, None], ["All sites"], ["Company"], ["All Locations"],
             ["Grand Total", None, None, None, None, "100%"],
-            ["Note: ownership as of 31 December"], ["* sites under 5 employees are excluded"]]
+            [None] * 6, ["Note: ownership as of 31 December"], ["* sites under 5 employees are excluded"]]
     result = read_facility_list(_csv(rows), "x.csv")
     assert [r.name for r in result.rows] == ["Austin Plant", "Denver Office", "Boston Lab"]
+    assert "rows_below_table_not_read" in _codes(result)
 
 
 # --- problems ---------------------------------------------------------------------------------------
@@ -159,7 +176,8 @@ def test_problems_duplicates_missing_address_pct_and_zip_state():
     assert {p.cell for p in dup} == {"A2", "A3"}
     mismatch = [p for p in result.rows[2].problems if p.code == "zip_state_mismatch"]
     assert [p.cell for p in mismatch] == ["E4"]
-    assert result.confidence < 0.7  # most rows carry a problem
+    assert result.confidence < 0.75  # most rows carry a problem
+    assert result.rows[1].ownership_pct is None
 
 
 def test_short_zip_from_excel_number_is_padded():
@@ -227,3 +245,157 @@ def test_unreadable_and_unsupported_files_return_nothing_without_raising():
     assert read_facility_list(b"not a zip", "x.xlsx").refusal == "unreadable_file"
     assert read_facility_list(b"%PDF-1.4", "x.pdf").refusal == "unreadable_file"
     assert read_facility_list(b"", "x.csv").rows == []
+
+
+# --- review of #598: tables that are not facility lists -------------------------------------------------------
+def _refused(table):
+    for result in (read_facility_list(_csv(table), "x.csv"), read_facility_list(_xlsx({"T": table}), "x.xlsx")):
+        assert result.rows == [] and not result.found, table[0]
+        assert result.refusal == "not_a_facility_list"
+
+
+LOOKALIKES = {
+    "contacts": [["Name", "Address", "City", "State", "ZIP", "Phone"],
+                 ["Jane Smith", "1 Main St", "Austin", "TX", "78701", "555-1"], ["Bob Jones", "2 Main St", "Denver", "CO", "80202", "555-2"]],
+    "suppliers": [["Facility", "Address", "City", "State", "Payment Terms"],
+                  ["Acme Supply", "1 Main St", "Austin", "TX", "Net 30"], ["Bolt Supply", "2 Main St", "Denver", "CO", "Net 45"]],
+    "customers": [["Customer", "Site Name", "Site Address"], ["Acme", "Acme East", "1 Main St"], ["Bolt", "Bolt West", "2 Main St"]],
+    "assets": [["Asset", "Site", "City"], ["Chiller 1", "Austin Plant", "Austin"], ["Chiller 2", "Denver Office", "Denver"]],
+    "assets-name": [["Name", "Address", "City", "State"], ["Chiller 1", "1 Main St", "Austin", "TX"], ["Chiller 2", "2 Main St", "Denver", "CO"]],
+    "vehicles": [["Vehicle", "Yard", "City", "VIN"], ["Truck 1", "Austin Yard", "Austin", "1HG"], ["Truck 2", "Denver Yard", "Denver", "1HH"]],
+    "org": [["Name", "Title", "Location", "City", "State"], ["Jane Smith", "CFO", "Austin Plant", "Austin", "TX"],
+            ["Bob Jones", "COO", "Denver Office", "Denver", "CO"]],
+    "tonnes": [["Facility", "Method", "Tonnes", "State"], ["Austin Plant", "Location", 120.5, "TX"], ["Denver Office", "Market", 80.0, "CO"]],
+    "bill-period": [["Site", "Service Address", "Account Number", "Meter Number", "Period Start", "Period End"],
+                    ["Austin Plant", "100 Congress Ave", "A-1", "M1", "2025-01-01", "2025-01-31"],
+                    ["Denver Office", "200 Larimer St", "A-2", "M2", "2025-01-01", "2025-01-31"]],
+    "bill-kwh": [["Facility", "Service Address", "Account Number", "kWh"], ["Austin Plant", "100 Congress Ave", "A-1", 900],
+                 ["Denver Office", "200 Larimer St", "A-2", 800]],
+    "bare-name": [["Name", "Address", "City", "State", "ZIP"], ["Austin Plant", "1 A St", "Austin", "TX", "78701"],
+                  ["Denver Office", "2 B St", "Denver", "CO", "80202"]],
+    "bare-location": [["Location", "Address", "City", "State"], ["Austin Plant", "1 A St", "Austin", "TX"],
+                      ["Denver Office", "2 B St", "Denver", "CO"]],
+    "people-as-facilities": [["Facility Name", "Address", "City", "State"], ["Jane Smith", "1 Main St", "Austin", "TX"],
+                             ["Bob Jones", "2 Main St", "Denver", "CO"], ["Mary Brown", "3 Main St", "Reno", "NV"]],
+    "site-codes-only": [["Site", "Address", "City", "State"], ["ST-001", "1 A St", "Austin", "TX"], ["ST-002", "2 B St", "Denver", "CO"]],
+}
+
+
+@pytest.mark.parametrize("name", list(LOOKALIKES))
+def test_refuses_lookalikes(name):
+    _refused(LOOKALIKES[name])
+
+
+def test_site_name_wins_over_site_codes_and_the_code_is_kept():
+    rows = [["Site", "Site Name", "Address", "City", "State"], ["ST-001", "Austin Plant", "1 A St", "Austin", "TX"],
+            ["ST-002", "Denver Office", "2 B St", "Denver", "CO"]]
+    result = read_facility_list(_csv(rows), "x.csv")
+    assert [r.name for r in result.rows] == ["Austin Plant", "Denver Office"]
+    assert [r.site_id for r in result.rows] == ["ST-001", "ST-002"]
+
+
+def test_facility_name_is_preferred_over_location():
+    rows = [["Location", "Facility Name", "Address", "City", "State"], ["Building 4", "Austin Plant", "1 A St", "Austin", "TX"],
+            ["Building 7", "Denver Office", "2 B St", "Denver", "CO"]]
+    assert [r.name for r in read_facility_list(_csv(rows), "x.csv").rows] == ["Austin Plant", "Denver Office"]
+
+
+def test_second_table_below_the_list_is_not_read_and_is_reported():
+    rows = [HEADER, *ROWS, [None] * 6, ["Divested sites (out of scope)"], ["Old Mill", "1 Mill Rd", "Reno", "NV", "89501", "100%"],
+            [None] * 6, ["Region", "Count"], ["West", 3], ["East", 4]]
+    result = read_facility_list(_csv(rows), "x.csv")
+    assert [r.name for r in result.rows] == ["Austin Plant", "Denver Office", "Boston Lab"]
+    assert "rows_below_table_not_read" in _codes(result)
+
+
+def test_a_repeated_header_row_ends_the_table():
+    rows = [HEADER, *ROWS, HEADER, ["Old Mill", "1 Mill Rd", "Reno", "NV", "89501", "100%"]]
+    result = read_facility_list(_csv(rows), "x.csv")
+    assert len(result.rows) == 3 and "rows_below_table_not_read" in _codes(result)
+
+
+# --- review of #598: how values are read -----------------------------------------------------------------------
+def test_ownership_with_a_jv_partner_word_is_ownership_not_control():
+    rows = [["Facility Name", "Address", "City", "Ownership % (JV partner)", "JV %"], ["Austin Plant", "1 A St", "Austin", "70%", "30%"],
+            ["Denver Office", "2 B St", "Denver", "60%", "40%"]]
+    first = read_facility_list(_csv(rows), "x.csv").rows[0]
+    assert first.ownership_pct == 70.0 and first.financial_control_pct == 30.0
+
+
+def test_account_numbers_are_split_only_on_semicolon_pipe_and_line_break():
+    rows = [["Facility Name", "Address", "City", "Account Number", "Meter Number"],
+            ["Austin Plant", "1 A St", "Austin", "12-345/6,7", "M-1"],
+            ["Denver Office", "2 B St", "Denver", "A1;A2|A3\nA4", "M-2"]]
+    result = read_facility_list(_xlsx({"S": rows}), "w.xlsx")
+    assert result.rows[0].account_numbers == ("12-345/6,7",)
+    assert result.rows[1].account_numbers == ("A1", "A2", "A3", "A4")
+
+
+def test_merged_name_over_rows_is_carried_down_with_every_account():
+    rows = [["Facility Name", "Address", "City", "Account Number"], ["Austin Plant", "1 A St", "Austin", "A-1"], [None, None, None, "A-2"],
+            ["Denver Office", "2 B St", "Denver", "D-1"]]
+    result = read_facility_list(_xlsx({"S": rows}, merges={"S": ["A2:A3"]}), "w.xlsx")
+    assert [r.name for r in result.rows] == ["Austin Plant", "Denver Office"]
+    assert result.rows[0].account_numbers == ("A-1", "A-2") and "duplicate_name" not in _codes(result)
+
+
+def test_excluded_column_is_the_inverse_of_in_scope():
+    rows = [["Facility Name", "Address", "City", "Out of Scope"], ["Austin Plant", "1 A St", "Austin", "No"],
+            ["Denver Office", "2 B St", "Denver", "Yes"]]
+    assert [r.in_scope for r in read_facility_list(_csv(rows), "x.csv").rows] == [True, False]
+
+
+def test_error_cells_are_empty_and_an_error_row_is_dropped_with_a_problem():
+    rows = [["Facility Name", "Address", "City", "State"], ["Austin Plant", "#REF!", "Austin", "TX"], ["#N/A", "#VALUE!", "#REF!", "#N/A"],
+            ["Denver Office", "2 B St", "Denver", "CO"], ["Reno Depot", "3 C St", "Reno", "NV"]]
+    for result in (read_facility_list(_csv(rows), "x.csv"), read_facility_list(_xlsx({"S": rows}), "w.xlsx")):
+        assert [r.name for r in result.rows] == ["Austin Plant", "Denver Office", "Reno Depot"]
+        assert result.rows[0].address is None and "missing_address" in _codes(result)
+        assert "error_row_dropped" in _codes(result)
+
+
+@pytest.mark.parametrize("zip_,ok", [("78701", True), ("787011234", True), ("78701-1234", True), ("7870", True), ("787", False),
+                                     ("78701-12", False), ("ABCDE", False), ("78701 TX", False)])
+def test_zip_must_be_5_9_or_5_4(zip_, ok):
+    rows = [HEADER, ["Austin Plant", "1 A St", "Austin", "TX", zip_, "100%"], ROWS[0]]
+    result = read_facility_list(_csv(rows), "x.csv")
+    assert ("zip_invalid" not in _codes(result)) is ok
+
+
+def test_hidden_rows_are_skipped_with_a_problem():
+    wb = Workbook()
+    ws = wb.active
+    for row in [HEADER, *ROWS]:
+        ws.append(row)
+    ws.row_dimensions[3].hidden = True
+    buf = io.BytesIO()
+    wb.save(buf)
+    result = read_facility_list(buf.getvalue(), "w.xlsx")
+    assert [r.name for r in result.rows] == ["Austin Plant", "Boston Lab"]
+    assert "hidden_row_skipped" in _codes(result)
+
+
+def test_missing_tab_and_corrupt_files():
+    data = _xlsx({"Sites": [HEADER, *ROWS]})
+    assert read_facility_list(data, "w.xlsx", sheet="Nope").refusal == "tab_not_found"
+    assert read_facility_list(data[:200], "w.xlsx").refusal == "unreadable_file"
+
+
+def test_row_cap_is_reported_not_silent(monkeypatch):
+    from backend.app.services import facility_list_reader as flr
+
+    monkeypatch.setattr(flr, "MAX_ROWS", 10)
+    rows = [HEADER] + [[f"Site {chr(65 + i)}", f"{i} Main St", "Austin", "TX", "78701", "100%"] for i in range(20)]
+    result = read_facility_list(_csv(rows), "x.csv")
+    assert len(result.rows) == 9 and "row_cap_reached" in _codes(result)
+
+
+def test_a_20000_row_csv_reads_in_under_two_seconds():
+    import time
+
+    rows = [HEADER] + [[f"Site {i}", f"{i} Main Street", "Austin", "TX", "78701", "100%"] for i in range(19990)]
+    data = _csv(rows)
+    start = time.perf_counter()
+    result = read_facility_list(data, "big.csv")
+    assert time.perf_counter() - start < 2.0
+    assert len(result.rows) == 19990

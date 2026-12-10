@@ -11,19 +11,24 @@ row, and every value on it, keeps its source: document, sheet and cell.
 
 What it refuses (``rows`` is empty and ``refusal`` says why):
 
-* the sheet is not clearly a facility list: it needs a facility-name column plus at least one place or identifier
-  column, three recognised columns in all, and two data rows;
-* a bill table (usage, charges, billing period), a GHG summary (scope 1 / 2, tCO2e) or an emission-factor table is
-  never read as a facility list, even when it also has a name or address column;
-* two candidate tables (two tabs, or two tables on one tab): nothing is returned and ``two_candidate_tables`` is flagged.
-  Name the tab with ``sheet=`` to choose.
+* a table with no column that names a facility or site ("Facility", "Facility name", "Site", "Site name",
+  "Location name", "Plant", "Property"); a bare "Name" or "Location" is not enough;
+* a table with a person, vendor, customer, asset or vehicle column (Phone, Email, Title, Vendor, Customer, VIN ...);
+* a table with ANY bill column (usage, kWh, therms, period start / end, amount, charges) or emissions column;
+* two candidate tables (two tabs, or two tables on one tab): nothing is returned and ``two_candidate_tables`` is flagged;
+* a table whose content does not look like places (names that are people, codes) or is too thin: confidence below
+  ``MIN_CONFIDENCE``.
+
+Reading stops at the first fully blank row or at a repeated header row; anything below is reported as a problem.
 """
 
 from __future__ import annotations
 
 import csv
+import html
 import io
 import re
+import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePath
@@ -31,20 +36,25 @@ from typing import Any
 
 # The same labels as request_file_service._TOTAL_LABELS (that file is not edited: the set is repeated here).
 _TOTAL_LABELS = frozenset({"total", "totals", "grand total", "subtotal", "sub total", "sum", "all sites", "all facilities"})
+_SKIP_NAMES = _TOTAL_LABELS | {"all locations", "company"}
+_TOTAL_RE = re.compile(r"\b(totals?|sub-?total)\b", re.IGNORECASE)
 
 MAX_ROWS = 20000
 MAX_COLS = 80
 HEADER_SEARCH_ROWS = 40
 MIN_DATA_ROWS = 2
+MIN_CONFIDENCE = 0.55
+_ERRORS = frozenset({"#REF!", "#N/A", "#VALUE!", "#DIV/0!", "#NAME?", "#NULL!", "#NUM!"})
 
 # --- header vocabulary ----------------------------------------------------------------------------
 # Exact matches on the normalised header text (lower case, letters and digits only, words joined by one space).
+# The facility-name column must name a facility or a site; the rank decides between several (lower wins).
+_NAME_RANK: dict[str, int] = {
+    "facility name": 0, "facility site name": 0, "site name": 1, "location name": 2, "plant name": 3,
+    "property name": 3, "facility": 4, "facility site": 4, "site": 5, "plant": 6, "property": 6,
+}
 _SYNONYMS: dict[str, frozenset[str]] = {
-    "name": frozenset({
-        "name", "facility", "facility name", "facility site", "facility site name", "site", "site name", "location name",
-        "property", "property name", "building", "building name", "entity name", "facility id name", "asset name",
-        "operation name", "plant name", "store name", "location", "facilities", "sites",
-    }),
+    "name": frozenset(_NAME_RANK),
     "address": frozenset({
         "address", "street address", "street", "address line 1", "address 1", "site address", "facility address",
         "service address", "physical address", "street 1", "address line", "mailing address", "property address",
@@ -55,7 +65,7 @@ _SYNONYMS: dict[str, frozenset[str]] = {
     "csz": frozenset({"city state zip", "city state zip code", "city st zip", "city state postal code", "city and state"}),
     "accounts": frozenset({
         "account number", "account numbers", "account no", "account", "accounts", "utility account", "utility accounts",
-        "utility account number", "utility account numbers", "account", "acct", "acct no", "acct number", "account id",
+        "utility account number", "utility account numbers", "acct", "acct no", "acct number", "account id",
         "electric account", "gas account", "utility account no",
     }),
     "meters": frozenset({
@@ -64,7 +74,7 @@ _SYNONYMS: dict[str, frozenset[str]] = {
     }),
     "egrid": frozenset({
         "egrid", "egrid subregion", "egrid sub region", "egrid region", "egrid code", "egrid subregion acronym",
-        "grid region", "grid subregion", "subregion", "egrid sub-region", "egrid subregion code",
+        "grid region", "grid subregion", "subregion", "egrid subregion code",
     }),
     "ownership": frozenset({
         "ownership", "ownership pct", "pct ownership", "ownership percentage", "ownership percent", "equity share",
@@ -73,25 +83,36 @@ _SYNONYMS: dict[str, frozenset[str]] = {
     }),
     "control": frozenset({
         "financial control", "financial control pct", "pct financial control", "financial control percentage",
-        "jv", "jv pct", "pct jv", "joint venture", "joint venture pct", "pct joint venture", "jv ownership",
-        "joint venture ownership", "joint venture percentage", "jv percentage", "jv share", "joint venture share",
+        "jv", "jv pct", "pct jv", "joint venture", "joint venture pct", "pct joint venture",
+        "joint venture percentage", "jv percentage", "jv share", "joint venture share",
     }),
     "in_scope": frozenset({
         "in scope", "included", "include", "in boundary", "in inventory", "included in inventory", "in the inventory",
         "included in boundary", "in scope y n", "include y n", "included y n", "in reporting boundary", "inscope",
     }),
+    "excluded": frozenset({
+        "excluded", "exclude", "out of scope", "out of boundary", "excluded y n", "excluded from inventory",
+        "out of scope y n", "not in scope", "excluded from boundary",
+    }),
 }
 _PLACE_FIELDS = ("address", "city", "state", "zip", "csz", "accounts", "meters")
+_NAME_HINTS = ("facilit", "site", "plant", "propert", "location")
 
-# Tokens that mark a bill table, a GHG summary and an emission-factor table (never a facility list).
-_BILL_TOKENS = frozenset({
-    "kwh", "mwh", "therm", "therms", "ccf", "mcf", "mmbtu", "gallons", "usage", "consumption", "billing", "invoice",
-    "charges", "charge", "due", "kw", "cost", "amount", "reading", "statement", "rate", "delivery",
+# Header words that make a table something other than a facility list.
+_NOT_A_LIST_TOKENS = frozenset({
+    # people, vendors, customers, assets, vehicles
+    "phone", "telephone", "tel", "mobile", "email", "title", "contact", "vendor", "vendors", "supplier", "suppliers",
+    "customer", "customers", "payment", "terms", "asset", "assets", "equipment", "serial", "vin", "make", "model",
+    "plate", "vehicle", "vehicles", "driver", "employee", "employees",
+    # bills
+    "kwh", "mwh", "therm", "therms", "ccf", "mcf", "mmbtu", "gallons", "gallon", "usage", "consumption", "billing",
+    "invoice", "charges", "charge", "amount", "cost", "reading", "statement", "due", "kw", "period",
+    # emissions
+    "tco2e", "mtco2e", "co2e", "co2", "emissions", "emission", "ghg", "scope1", "scope2", "scope3", "tonnes", "tonne",
+    "tons", "gwp", "method",
 })
-_GHG_TOKENS = frozenset({"tco2e", "mtco2e", "co2e", "emissions", "emission", "ghg", "scope1", "scope2", "scope3", "tonnes", "gwp"})
-_GHG_PHRASES = ("scope 1", "scope 2", "scope 3", "scope1", "scope2", "scope3", "metric tons", "mt co2")
-_EF_PHRASES = ("emission factor", "kg co2", "lb mwh", "lb co2", "kg mmbtu", "heat content", "co2 factor", "kg gallon",
-               "g co2", "lbs mwh", "factor")
+_NOT_A_LIST_PHRASES = ("scope 1", "scope 2", "scope 3", "metric tons", "mt co2", "emission factor", "kg co2", "lb mwh",
+                       "heat content", "co2 factor", "period start", "period end")
 
 
 @dataclass(frozen=True)
@@ -115,6 +136,7 @@ class FacilityRow:
     city: str | None = None
     state: str | None = None
     zip: str | None = None
+    site_id: str | None = None  # a site code kept next to the site name ("ST-001")
     account_numbers: tuple[str, ...] = ()
     meter_numbers: tuple[str, ...] = ()
     egrid_subregion: str | None = None
@@ -134,7 +156,7 @@ class FacilityListResult:
     sheet: str | None = None
     header_row: int | None = None
     columns: dict[str, str] = field(default_factory=dict)  # field -> header text found
-    refusal: str | None = None  # why nothing was returned: not_a_facility_list / two_candidate_tables / unreadable_file
+    refusal: str | None = None  # not_a_facility_list / two_candidate_tables / unreadable_file / tab_not_found
     candidates: list[tuple[str | None, int]] = field(default_factory=list)  # (sheet, header row) for two_candidate_tables
 
     @property
@@ -147,16 +169,34 @@ class FacilityListResult:
 class _Sheet:
     name: str | None
     grid: list[list[Any]]  # grid[r - 1][c - 1]
-    formats: dict[tuple[int, int], str]  # number formats that matter (percent)
-    merges: dict[tuple[int, int], tuple[int, int]]  # cell -> top-left cell of its merged range
+    formats: dict[tuple[int, int], str] = field(default_factory=dict)  # percent number formats
+    merges: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)  # cell -> top-left of its merged range
+    errors: set[tuple[int, int]] = field(default_factory=set)  # cells that held #REF!, #N/A ... (now empty)
+    hidden: set[int] = field(default_factory=set)  # hidden rows
+    capped: bool = False  # more than MAX_ROWS rows: the rest was not read
+    ncols: int = 0
+
+    def __post_init__(self) -> None:
+        self.ncols = min(max((len(row) for row in self.grid), default=0), MAX_COLS)  # once, not per cell
 
     def value(self, r: int, c: int) -> Any:
-        if 1 <= r <= len(self.grid) and 1 <= c <= len(self.grid[r - 1]):
-            return self.grid[r - 1][c - 1]
+        if 1 <= r <= len(self.grid):
+            row = self.grid[r - 1]
+            if 1 <= c <= len(row):
+                return row[c - 1]
         return None
 
-    def width(self) -> int:
-        return max((len(row) for row in self.grid), default=0)
+    def merged_value(self, r: int, c: int) -> Any:
+        """The cell's value, or the value of the top-left cell of the merged range it sits in."""
+        v = self.value(r, c)
+        if not _blank(v):
+            return v
+        top = self.merges.get((r, c))
+        return self.value(*top) if top else v
+
+
+def _blank(v: Any) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
 
 
 def _col_letters(c: int) -> str:
@@ -187,52 +227,130 @@ def _norm(value: Any) -> str:
 
 
 # --- opening files --------------------------------------------------------------------------------
+def _clean_cell(value: Any, r: int, c: int, errors: set[tuple[int, int]]) -> Any:
+    if isinstance(value, str):
+        if value.strip() in _ERRORS:
+            errors.add((r, c))
+            return None
+        return value if value.strip() else None
+    return value
+
+
 def _sheets_from_csv(data: bytes) -> list[_Sheet]:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("latin-1")
-    sample = text[:4096]
     delimiter = ","
     try:
-        delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+        delimiter = csv.Sniffer().sniff(text[:4096], delimiters=",;\t|").delimiter
     except csv.Error:
         pass
     grid: list[list[Any]] = []
-    for raw in csv.reader(io.StringIO(text), delimiter=delimiter):
-        if len(grid) >= MAX_ROWS:
+    errors: set[tuple[int, int]] = set()
+    capped = False
+    for r, raw in enumerate(csv.reader(io.StringIO(text), delimiter=delimiter), start=1):
+        if r > MAX_ROWS:
+            capped = True
             break
-        grid.append([cell if cell.strip() else None for cell in raw[:MAX_COLS]])
-    return [_Sheet(None, grid, {}, {})]
+        grid.append([_clean_cell(v, r, c, errors) for c, v in enumerate(raw[:MAX_COLS], start=1)])
+    return [_Sheet(None, grid, errors=errors, capped=capped)]
 
 
-def _sheets_from_xlsx(data: bytes, only: str | None) -> list[_Sheet]:
+def _xml_attrs(tag: str) -> dict[str, str]:
+    """Attributes of one xml tag, namespace prefixes dropped (r:id -> id)."""
+    return {m.group(1): html.unescape(m.group(2)) for m in re.finditer(r'(?:\w+:)?(\w+)="([^"]*)"', tag)}
+
+
+def _sheet_xml_paths(zf: zipfile.ZipFile) -> dict[str, str]:
+    """Sheet title -> the sheet's xml path in the archive."""
+    workbook = zf.read("xl/workbook.xml").decode("utf-8", "replace")
+    rels = zf.read("xl/_rels/workbook.xml.rels").decode("utf-8", "replace")
+    targets: dict[str, str] = {}
+    for tag in re.findall(r"<Relationship\b[^>]*>", rels):
+        a = _xml_attrs(tag)
+        if "Id" in a and "Target" in a:
+            t = a["Target"]
+            targets[a["Id"]] = t.lstrip("/") if t.startswith("/") else "xl/" + t
+    out: dict[str, str] = {}
+    for tag in re.findall(r"<sheet\b[^>]*>", workbook):
+        a = _xml_attrs(tag)
+        if "name" in a and a.get("id") in targets:
+            out[a["name"]] = targets[a["id"]]
+    return out
+
+
+def _merges_and_hidden(zf: zipfile.ZipFile, path: str) -> tuple[dict[tuple[int, int], tuple[int, int]], set[int]]:
+    """Merged ranges and hidden rows of one sheet, read from its xml (openpyxl's read-only mode does not give them)."""
+    from openpyxl.utils.cell import range_boundaries
+
+    xml = zf.read(path).decode("utf-8", "replace")
+    merges: dict[tuple[int, int], tuple[int, int]] = {}
+    for m in re.finditer(r'<mergeCell\b[^>]*\bref="([^"]+)"', xml):
+        try:
+            c1, r1, c2, r2 = range_boundaries(m.group(1))
+        except (ValueError, TypeError):
+            continue
+        if None in (c1, r1, c2, r2) or (r2 - r1 + 1) * (c2 - c1 + 1) > 5000:
+            continue
+        for r in range(r1, min(r2, MAX_ROWS) + 1):
+            for c in range(c1, min(c2, MAX_COLS) + 1):
+                merges[(r, c)] = (r1, c1)
+    hidden: set[int] = set()
+    for m in re.finditer(r"<row\b([^>]*)>", xml):
+        attrs = m.group(1)
+        if re.search(r'\bhidden="(?:1|true)"', attrs):
+            rn = re.search(r'\br="(\d+)"', attrs)
+            if rn:
+                hidden.add(int(rn.group(1)))
+    return merges, hidden
+
+
+def _sheets_from_xlsx(data: bytes, only: str | None) -> tuple[list[_Sheet], list[str]]:
     from openpyxl import load_workbook
 
-    workbook = load_workbook(io.BytesIO(data), data_only=True, keep_links=False)
+    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
+    titles = [ws.title for ws in workbook.worksheets]
+    paths: dict[str, str] = {}
+    zf: zipfile.ZipFile | None = None
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        paths = _sheet_xml_paths(zf)
+    except Exception:
+        zf = None
     out: list[_Sheet] = []
-    for ws in workbook.worksheets:
-        if only is not None and ws.title != only:
-            continue
-        if getattr(ws, "sheet_state", "visible") != "visible" and only is None:
-            continue
-        grid: list[list[Any]] = []
-        formats: dict[tuple[int, int], str] = {}
-        for r, row in enumerate(ws.iter_rows(min_row=1, max_row=min(ws.max_row or 0, MAX_ROWS), max_col=MAX_COLS), start=1):
-            values: list[Any] = []
-            for c, cell in enumerate(row, start=1):
-                values.append(cell.value)
-                if cell.value is not None and "%" in str(cell.number_format):
-                    formats[(r, c)] = str(cell.number_format)
-            grid.append(values)
-        merges: dict[tuple[int, int], tuple[int, int]] = {}
-        for rng in ws.merged_cells.ranges:
-            top, left = rng.min_row, rng.min_col
-            for r in range(rng.min_row, min(rng.max_row, MAX_ROWS) + 1):
-                for c in range(rng.min_col, min(rng.max_col, MAX_COLS) + 1):
-                    merges[(r, c)] = (top, left)
-        out.append(_Sheet(ws.title, grid, formats, merges))
-    return out
+    try:
+        for ws in workbook.worksheets:
+            if only is not None and ws.title != only:
+                continue
+            if getattr(ws, "sheet_state", "visible") != "visible" and only is None:
+                continue
+            grid: list[list[Any]] = []
+            formats: dict[tuple[int, int], str] = {}
+            errors: set[tuple[int, int]] = set()
+            capped = False
+            for r, row in enumerate(ws.iter_rows(min_row=1, max_row=MAX_ROWS + 1, max_col=MAX_COLS), start=1):
+                if r > MAX_ROWS:
+                    capped = True
+                    break
+                values: list[Any] = []
+                for c, cell in enumerate(row, start=1):
+                    v = _clean_cell(getattr(cell, "value", None), r, c, errors)
+                    values.append(v)
+                    if v is not None and not isinstance(v, str) and "%" in str(getattr(cell, "number_format", "")):
+                        formats[(r, c)] = str(cell.number_format)
+                grid.append(values)
+            merges: dict[tuple[int, int], tuple[int, int]] = {}
+            hidden: set[int] = set()
+            if zf is not None and ws.title in paths:
+                try:
+                    merges, hidden = _merges_and_hidden(zf, paths[ws.title])
+                except Exception:
+                    pass
+            out.append(_Sheet(ws.title, grid, formats, merges, errors, hidden, capped))
+    finally:
+        workbook.close()
+    return out, titles
 
 
 # --- header detection -----------------------------------------------------------------------------
@@ -242,7 +360,7 @@ class _Header:
     data_start: int  # the first row that can be data
     columns: dict[str, list[int]]  # field -> columns
     labels: dict[str, str]  # field -> header text
-    refused: str | None  # bill / ghg / ef when the header looks like one of those
+    refused: bool  # a person / vendor / asset / bill / emissions column is present
 
 
 def _label_candidates(sheet: _Sheet, row: int, col: int, two_row: bool) -> list[str]:
@@ -262,61 +380,97 @@ def _field_for(texts: Sequence[str]) -> str | None:
         for fld, words in _SYNONYMS.items():
             if text in words:
                 return fld
-    for text in texts:  # headers that carry both percent columns' words ("Financial Control % / JV %")
+    for text in texts:  # headers that carry the percent columns' words ("Financial Control % / JV %")
         tokens = set(text.split())
-        if "financial control" in text or "joint venture" in text or "jv" in tokens:
+        if "financial control" in text:
             return "control"
-        if tokens & {"ownership", "equity"} and "pct" in tokens:
-            return "ownership"
+        if tokens & {"ownership", "equity"}:
+            return "ownership" if "pct" in tokens else None  # "JV ownership %" is an ownership %, never the JV field
+        if "joint venture" in text or "jv" in tokens:
+            return "control"
     return None
 
 
-def _kind_of_table(headers: Sequence[str]) -> str | None:
-    """bill / ghg / ef when the header words are those of a bill table, a GHG summary or an emission-factor table."""
+def _not_a_list(headers: Sequence[str]) -> bool:
     joined = " ".join(headers)
-    tokens = {tok for h in headers for tok in h.split()}
-    if tokens & _GHG_TOKENS or any(p in joined for p in _GHG_PHRASES):
-        return "ghg"
-    if any(p in joined for p in _EF_PHRASES):
-        return "ef"
-    if len(tokens & _BILL_TOKENS) >= 2:
-        return "bill"
-    return None
+    return bool({tok for h in headers for tok in h.split()} & _NOT_A_LIST_TOKENS) or any(
+        p in joined for p in _NOT_A_LIST_PHRASES)
+
+
+def _nonblank_cells(sheet: _Sheet, row: int) -> int:
+    return sum(1 for c in range(1, sheet.ncols + 1) if not _blank(sheet.value(row, c)))
 
 
 def _try_header(sheet: _Sheet, row: int, two_row: bool) -> _Header | None:
     # a two-row header has labels on both rows; a lone title line above the header row is no group header
-    if two_row and sum(1 for c in range(1, min(sheet.width(), MAX_COLS) + 1) if _text(sheet.value(row, c))) < 2:
+    if two_row and _nonblank_cells(sheet, row) < 2:
         return None
     columns: dict[str, list[int]] = {}
     labels: dict[str, str] = {}
     all_texts: list[str] = []
-    for c in range(1, min(sheet.width(), MAX_COLS) + 1):
+    name_cols: list[tuple[int, int]] = []  # (rank, col)
+    for c in range(1, sheet.ncols + 1):
         cands = _label_candidates(sheet, row, c, two_row)
         if not cands:
             continue
-        all_texts.append(cands[0] if len(cands) == 1 else " ".join(dict.fromkeys(cands)))
+        all_texts.append(" ".join(dict.fromkeys(cands)))
         fld = _field_for(cands)
         if fld is None:
             continue
-        # a merged header cell is one column of its field, not several
-        if fld in columns and fld not in ("accounts", "meters"):
+        shown = _text(sheet.value(row + 1, c) if two_row and sheet.value(row + 1, c) else sheet.value(row, c))
+        if fld == "name":
+            rank = min((_NAME_RANK[t] for t in cands if t in _NAME_RANK), default=9)
+            name_cols.append((rank, c))
+            labels.setdefault(f"name@{c}", shown)
             continue
+        if fld in columns and fld not in ("accounts", "meters"):
+            continue  # a merged header cell is one column of its field, not several
         columns.setdefault(fld, []).append(c)
-        labels.setdefault(fld, _text(sheet.value(row + 1, c) if two_row and sheet.value(row + 1, c) else sheet.value(row, c)))
-    if "name" not in columns or len(columns) < 3 or not any(f in columns for f in _PLACE_FIELDS):
+        labels.setdefault(fld, shown)
+    if not name_cols:
         return None
-    return _Header(row, row + (2 if two_row else 1), columns, labels, _kind_of_table(all_texts))
+    name_cols.sort()
+    columns["name"] = [name_cols[0][1]]
+    labels["name"] = labels.pop(f"name@{name_cols[0][1]}")
+    if len(name_cols) > 1:  # "Site" with codes next to "Site Name": the name wins, the code is kept as the site id
+        columns["site_id"] = [c for _, c in name_cols[1:]]
+    for key in [k for k in labels if k.startswith("name@")]:
+        del labels[key]
+    if len(columns) < 3 or not any(f in columns for f in _PLACE_FIELDS):
+        return None
+    return _Header(row, row + (2 if two_row else 1), columns, labels, _not_a_list(all_texts))
+
+
+def _maybe_header_row(sheet: _Sheet, r: int) -> bool:
+    """A cheap test before the real one: some cell of the row (or the next) names a facility, site, plant ..."""
+    for rr in (r, r + 1):
+        if rr > len(sheet.grid):
+            continue
+        for v in sheet.grid[rr - 1]:
+            if isinstance(v, str) and any(h in v.lower() for h in _NAME_HINTS):
+                return True
+    return False
+
+
+def _name_header_cell(sheet: _Sheet, r: int) -> bool:
+    """Far down the sheet (looking for a second table): a cell that is, as written, a facility-name header. Cheap, because
+    it runs on every data row of a long list."""
+    for rr in (r, r + 1):
+        if rr <= len(sheet.grid):
+            for v in sheet.grid[rr - 1]:
+                if isinstance(v, str) and len(v) <= 40 and v.lower().replace("_", " ").replace("-", " ").strip(" *:#") in _NAME_RANK:
+                    return True
+    return False
 
 
 def _header_candidates(sheet: _Sheet) -> list[_Header]:
     """Every row that reads as a header, nearby two-row forms folded into one table."""
     found: list[_Header] = []
-    last = min(len(sheet.grid), MAX_ROWS)
     r = 1
+    last = len(sheet.grid)
     while r <= last:
         best: _Header | None = None
-        if r <= HEADER_SEARCH_ROWS or found:
+        if (r <= HEADER_SEARCH_ROWS and _maybe_header_row(sheet, r)) or (r > HEADER_SEARCH_ROWS and found and _name_header_cell(sheet, r)):
             for two_row in (False, True):
                 h = _try_header(sheet, r, two_row)
                 if h is not None and (best is None or len(h.columns) > len(best.columns)):
@@ -331,45 +485,66 @@ def _header_candidates(sheet: _Sheet) -> list[_Header]:
 
 # --- reading rows ---------------------------------------------------------------------------------
 _NOTE_RE = re.compile(r"^\s*(\*|note|notes|source|sources|footnote|\(\d+\)|\d+\)|n\.b\.|nb:|legend|key:|see )", re.IGNORECASE)
-_CSZ_RE = re.compile(r"^(?P<city>.*?)[,\s]+(?P<state>[A-Za-z]{2})[,\s]+(?P<zip>\d{4,5})(?:-\d{4})?$")
+_CSZ_RE = re.compile(r"^(?P<city>.*?)[,\s]+(?P<state>[A-Za-z]{2})[,\s]+(?P<zip>\d{4,5}(?:-\d{4})?)$")
 _YES = frozenset({"yes", "y", "true", "1", "x", "in", "included", "include", "in scope", "inscope"})
 _NO = frozenset({"no", "n", "false", "0", "out", "excluded", "exclude", "out of scope", "not included", "not in scope"})
 
 
 def _is_total(label: str) -> bool:
     low = label.strip().lower().rstrip(":")
-    return low in _TOTAL_LABELS or low.startswith(("total ", "grand total", "subtotal ", "sub-total"))
+    return low in _SKIP_NAMES or bool(_TOTAL_RE.search(low))
 
 
 def _split_ids(value: Any) -> tuple[str, ...]:
-    text = _text(value)
-    if not text:
+    """Account / meter numbers, split only on ';', '|' and line breaks ('/', '-' and ',' belong to a number)."""
+    if value is None:
         return ()
-    parts = [p.strip() for p in re.split(r"[;,/\n|]+", text)]
+    raw = _text(value) if isinstance(value, (int, float)) else str(value)
+    parts = [re.sub(r"\s+", " ", p).strip() for p in re.split(r"[;|\r\n]+", raw)]
     return tuple(dict.fromkeys(p for p in parts if p))
 
 
-def _parse_pct(value: Any, fmt: str | None) -> tuple[float | None, str | None]:
-    """A percent as 0-100: 60, "60%", 0.6, "0.6" and a cell formatted as a percent (0.6 shown 60%) all give 60.
-    Returns (value, unreadable_text)."""
+def _num(text: str) -> float | None:
+    try:
+        return float(text.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _is_fraction_column(sheet: _Sheet, col: int, rows: Sequence[int]) -> bool:
+    """Every plain number in the column (not a "60%" text, not a percent-formatted cell) lies in 0..1."""
+    seen = False
+    for r in rows:
+        v = sheet.value(r, col)
+        if _blank(v) or isinstance(v, bool) or (r, col) in sheet.formats:
+            continue
+        number = float(v) if isinstance(v, (int, float)) else (None if str(v).strip().endswith("%") else _num(str(v).strip()))
+        if number is None:
+            continue
+        if not 0 <= number <= 1:
+            return False
+        seen = True
+    return seen
+
+
+def _parse_pct(value: Any, fmt: str | None, fraction_col: bool) -> tuple[float | None, str | None]:
+    """A percent as 0-100. A cell formatted as a percent: 0.6 and 60 both mean 60%. A plain number is a fraction only
+    when the whole column is 0..1. "60%" is 60. Returns (value, unreadable_text)."""
     if value is None or isinstance(value, bool):
         return None, None
     if isinstance(value, (int, float)):
         number = float(value)
-        scaled = number * 100 if (fmt is not None or 0 <= number <= 1) else number
-        return round(scaled, 4), None
+        scale = (fmt is not None and 0 <= number <= 1) or (fmt is None and fraction_col)
+        return round(number * 100 if scale else number, 4), None
     text = str(value).strip()
     if not text or text.lower() in {"n/a", "na", "-", "--", "none", "tbd", "not applicable"}:
         return None, None
-    percent = text.endswith("%")
-    cleaned = text.rstrip("%").strip().replace(",", "")
-    try:
-        number = float(cleaned)
-    except ValueError:
+    number_ = _num(text.rstrip("%").strip())
+    if number_ is None:
         return None, text
-    if not percent and 0 <= number <= 1:
-        number *= 100
-    return round(number, 4), None
+    if not text.endswith("%") and fraction_col:
+        number_ *= 100
+    return round(number_, 4), None
 
 
 def _parse_flag(value: Any) -> bool | None:
@@ -383,12 +558,20 @@ def _parse_flag(value: Any) -> bool | None:
     return None
 
 
-def _zip_text(value: Any) -> str | None:
+def _zip_text(value: Any) -> tuple[str | None, str | None]:
+    """(zip, bad_text): 5 digits, 9 digits or 5-4. A 4-digit number is a ZIP that lost its leading zero."""
+    if _blank(value):
+        return None, None
     text = _text(value)
-    if not text:
-        return None
-    match = re.match(r"^(\d{3,5})(?:-\d{4})?$", text)
-    return match.group(1).zfill(5) if match else text
+    if re.fullmatch(r"\d{5}", text):
+        return text, None
+    if re.fullmatch(r"\d{4}", text):
+        return text.zfill(5), None
+    if re.fullmatch(r"\d{9}", text):
+        return f"{text[:5]}-{text[5:]}", None
+    if re.fullmatch(r"\d{5}-\d{4}", text):
+        return text, None
+    return None, text
 
 
 # The first three digits of a ZIP by state (USPS ranges, a few known exceptions added). A mismatch is a problem for the
@@ -408,40 +591,44 @@ _ZIP3: dict[str, tuple[tuple[int, int], ...]] = {
 }
 
 
-def _zip_fits_state(state: str, zip5: str) -> bool | None:
+def _zip_fits_state(state: str, zip_: str) -> bool | None:
     """None when the state or ZIP cannot be judged."""
     ranges = _ZIP3.get(state.upper())
-    if ranges is None or not re.fullmatch(r"\d{5}", zip5):
+    if ranges is None or not re.fullmatch(r"\d{5}(-\d{4})?", zip_):
         return None
-    prefix = int(zip5[:3])
+    prefix = int(zip_[:3])
     return any(lo <= prefix <= hi for lo, hi in ranges)
 
 
-def _read_row(sheet: _Sheet, r: int, header: _Header, document: str) -> FacilityRow | None:
+@dataclass
+class _Table:
+    rows: list[FacilityRow]
+    problems: list[Problem]  # list-level: rows below the table, hidden rows, error rows
+
+
+def _read_row(sheet: _Sheet, r: int, header: _Header, document: str, fraction: dict[int, bool]) -> FacilityRow | None:
     def cell_value(fld: str) -> tuple[Any, int | None]:
         for c in header.columns.get(fld, []):
             v = sheet.value(r, c)
-            if _text(v):
+            if not _blank(v):
                 return v, c
         return None, None
 
     def src(c: int) -> Source:
         return Source(document, sheet.name, _coord(r, c))
 
-    name_value, name_col = cell_value("name")
-    name = _text(name_value)
-    if name_col is None or not name:
-        return None  # blank, or a row without a name (a note, a stray value)
-    if _is_total(name):
+    name_col = header.columns["name"][0]
+    name = _text(sheet.merged_value(r, name_col))  # a name merged over several rows is carried down
+    if not name or _is_total(name):
         return None
-    others = [c for c in range(1, sheet.width() + 1) if c != name_col and _text(sheet.value(r, c))]
-    if not others and (_NOTE_RE.match(name) or len(name) > 80):
+    if (_NOTE_RE.match(name) or len(name) > 80) and not any(
+            not _blank(sheet.value(r, c)) for c in range(1, sheet.ncols + 1) if c != name_col):
         return None  # a note line
 
     row = FacilityRow(name=name, source=src(name_col), cells={"name": src(name_col)})
     problems = row.problems
 
-    for fld, attr in (("address", "address"), ("city", "city"), ("egrid", "egrid_subregion")):
+    for fld, attr in (("address", "address"), ("city", "city"), ("egrid", "egrid_subregion"), ("site_id", "site_id")):
         value, col = cell_value(fld)
         if col is not None:
             setattr(row, attr, _text(value))
@@ -452,17 +639,22 @@ def _read_row(sheet: _Sheet, r: int, header: _Header, document: str) -> Facility
         row.cells["state"] = src(col)
     value, col = cell_value("zip")
     if col is not None:
-        row.zip = _zip_text(value)
+        row.zip, bad = _zip_text(value)
         row.cells["zip"] = src(col)
+        if bad:
+            problems.append(Problem("zip_invalid", f"ZIP '{bad}' is not 5 digits, 9 digits or 5-4.", src(col).cell))
 
     value, col = cell_value("csz")
     if col is not None:
         match = _CSZ_RE.match(_text(value))
         row.cells["city_state_zip"] = src(col)
         if match:
+            zip_, bad = _zip_text(match["zip"])
             row.city = row.city or match["city"].strip(" ,") or None
             row.state = row.state or match["state"].upper()
-            row.zip = row.zip or _zip_text(match["zip"])
+            row.zip = row.zip or zip_
+            if bad:
+                problems.append(Problem("zip_invalid", f"ZIP '{bad}' is not 5 digits, 9 digits or 5-4.", src(col).cell))
         else:
             row.city = row.city or _text(value)
             problems.append(Problem("city_state_zip_unreadable", f"Could not split '{_text(value)}' into city, state and ZIP.", src(col).cell))
@@ -473,30 +665,32 @@ def _read_row(sheet: _Sheet, r: int, header: _Header, document: str) -> Facility
         if len(parts) >= 3:
             tail = _CSZ_RE.match(", ".join(parts[-2:]))
             if tail:
+                zip_, _bad = _zip_text(tail["zip"])
                 row.address = ", ".join(parts[:-2])
-                row.city, row.state, row.zip = tail["city"].strip(" ,") or None, tail["state"].upper(), _zip_text(tail["zip"])
+                row.city, row.state, row.zip = tail["city"].strip(" ,") or None, tail["state"].upper(), zip_
 
     for fld, attr in (("accounts", "account_numbers"), ("meters", "meter_numbers")):
         found: list[str] = []
         for c in header.columns.get(fld, []):
-            found.extend(_split_ids(sheet.value(r, c)))
-            if _text(sheet.value(r, c)):
+            ids = _split_ids(sheet.value(r, c))
+            found.extend(ids)
+            if ids:
                 row.cells.setdefault(attr, src(c))
         setattr(row, attr, tuple(dict.fromkeys(found)))
 
     for fld, attr, label in (("ownership", "ownership_pct", "Ownership"), ("control", "financial_control_pct", "Financial control / JV")):
         for c in header.columns.get(fld, []):
-            raw = sheet.value(r, c)
-            number, bad = _parse_pct(raw, sheet.formats.get((r, c)))
+            number, bad = _parse_pct(sheet.value(r, c), sheet.formats.get((r, c)), fraction.get(c, False))
             if bad is not None:
                 problems.append(Problem("pct_unreadable", f"{label} '{bad}' is not a percentage.", src(c).cell))
                 continue
             if number is None:
                 continue
+            if not 0 <= number <= 100:  # never stored
+                problems.append(Problem("pct_out_of_range", f"{label} {number:g}% is outside 0 to 100; not used.", src(c).cell))
+                break
             setattr(row, attr, number)
             row.cells[attr] = src(c)
-            if not 0 <= number <= 100:
-                problems.append(Problem("pct_out_of_range", f"{label} {number:g}% is outside 0 to 100.", src(c).cell))
             break
 
     value, col = cell_value("in_scope")
@@ -505,84 +699,161 @@ def _read_row(sheet: _Sheet, r: int, header: _Header, document: str) -> Facility
         row.cells["in_scope"] = src(col)
         if row.in_scope is None:
             problems.append(Problem("in_scope_unreadable", f"'{_text(value)}' is not a yes or no.", src(col).cell))
+    else:
+        value, col = cell_value("excluded")  # "Excluded" / "Out of scope" Yes: the inverse of in scope
+        if col is not None:
+            flag = _parse_flag(value)
+            row.in_scope = None if flag is None else not flag
+            row.cells["in_scope"] = src(col)
+            if flag is None:
+                problems.append(Problem("in_scope_unreadable", f"'{_text(value)}' is not a yes or no.", src(col).cell))
 
     if not row.address:
         problems.append(Problem("missing_address", f"{name} has no address.", row.source.cell))
     if row.state and row.zip:
-        fits = _zip_fits_state(row.state, row.zip)
-        if fits is False:
+        if _zip_fits_state(row.state, row.zip) is False:
             cell = (row.cells.get("zip") or row.cells.get("city_state_zip") or row.source).cell
             problems.append(Problem("zip_state_mismatch", f"ZIP {row.zip} does not fit state {row.state}.", cell))
     return row
 
 
-def _read_table(sheet: _Sheet, header: _Header, document: str) -> list[FacilityRow]:
+def _header_like(sheet: _Sheet, r: int, header: _Header) -> bool:
+    """A repeated header row: its name cell reads as a facility-name header."""
+    v = sheet.value(r, header.columns["name"][0])
+    return isinstance(v, str) and _norm(v) in _NAME_RANK
+
+
+def _read_table(sheet: _Sheet, header: _Header, document: str) -> _Table:
+    problems: list[Problem] = []
+    name_col = header.columns["name"][0]
+    last = len(sheet.grid)
+    # where the table ends: the first fully blank row, or a repeated header row
+    stop = last + 1
+    for r in range(header.data_start, last + 1):
+        if r in sheet.hidden:
+            continue
+        if _nonblank_cells(sheet, r) == 0 and not any((r, c) in sheet.errors for c in range(1, sheet.ncols + 1)):
+            stop = r
+            break
+        if _header_like(sheet, r, header):
+            stop = r
+            break
+    rows_in = [r for r in range(header.data_start, stop) if r not in sheet.hidden]
+    fraction = {c: _is_fraction_column(sheet, c, rows_in) for f in ("ownership", "control") for c in header.columns.get(f, [])}
+
     rows: list[FacilityRow] = []
-    for r in range(header.data_start, len(sheet.grid) + 1):
-        row = _read_row(sheet, r, header, document)
-        if row is not None:
-            rows.append(row)
-    return rows
+    for r in range(header.data_start, stop):
+        if r in sheet.hidden:
+            problems.append(Problem("hidden_row_skipped", f"Row {r} is hidden and was not read.", _coord(r, name_col)))
+            continue
+        row = _read_row(sheet, r, header, document, fraction)
+        if row is None:
+            if _nonblank_cells(sheet, r) == 0 and any((r, c) in sheet.errors for c in range(1, sheet.ncols + 1)):
+                problems.append(Problem("error_row_dropped", f"Row {r} holds only error cells (#REF!, #N/A ...) and was dropped.", _coord(r, name_col)))
+            continue
+        top = sheet.merges.get((r, name_col))
+        if top is not None and top[0] < r and rows and rows[-1].name == row.name:
+            prev = rows[-1]  # the same merged name over several rows: one facility, every row's accounts and meters kept
+            prev.account_numbers = tuple(dict.fromkeys(prev.account_numbers + row.account_numbers))
+            prev.meter_numbers = tuple(dict.fromkeys(prev.meter_numbers + row.meter_numbers))
+            for attr in ("address", "city", "state", "zip", "egrid_subregion", "ownership_pct", "financial_control_pct", "in_scope"):
+                if getattr(prev, attr) is None and getattr(row, attr) is not None:
+                    setattr(prev, attr, getattr(row, attr))
+            continue
+        rows.append(row)
+
+    below = [r for r in range(stop + 1, last + 1) if r not in sheet.hidden and _nonblank_cells(sheet, r) > 0]
+    if stop <= last and below:
+        problems.append(Problem("rows_below_table_not_read", f"{len(below)} rows below row {stop} were not read (the list ends at the first blank or header row).", _coord(below[0], name_col)))
+    return _Table(rows, problems)
 
 
-def _name_looks_like_names(rows: Sequence[FacilityRow]) -> bool:
-    """A facility-name column holds words, not numbers or dates."""
-    texty = sum(1 for r in rows if re.search(r"[A-Za-z]{2}", r.name) and not re.fullmatch(r"[\d\W_]+", r.name))
-    return texty >= max(MIN_DATA_ROWS, round(0.8 * len(rows)))
+_PLACE_WORDS = frozenset({
+    "plant", "office", "warehouse", "store", "lab", "laboratory", "center", "centre", "facility", "building", "site", "campus",
+    "mill", "yard", "hq", "headquarters", "branch", "depot", "factory", "station", "terminal", "plaza", "tower", "park",
+    "hall", "hospital", "school", "clinic", "restaurant", "shop", "market", "hotel", "garage", "farm", "ranch", "mine",
+    "refinery", "distribution", "dc", "hub", "complex", "works", "base", "port", "dock", "location", "store",
+})
+_PERSON_RE = re.compile(r"^[A-Z][a-z]+(?: [A-Z]\.?)?(?: [A-Z][a-z'-]+)$")
+_CODE_RE = re.compile(r"^[A-Za-z]{0,4}[-_]?\d+[A-Za-z]?$")
+
+
+def _is_person_like(name: str) -> bool:
+    words = {w.lower() for w in re.split(r"\W+", name) if w}
+    return bool(_PERSON_RE.match(name)) and not words & _PLACE_WORDS
+
+
+def _place_share(rows: Sequence[FacilityRow]) -> float:
+    """The share of rows whose location parses: a street address, a city and state, a ZIP, or an account / meter."""
+    def ok(r: FacilityRow) -> bool:
+        if r.address and re.search(r"\d", r.address) and re.search(r"[A-Za-z]{3}", r.address):
+            return True
+        return bool((r.city and r.state) or r.zip or r.account_numbers or r.meter_numbers)
+    return sum(1 for r in rows if ok(r)) / len(rows)
+
+
+def _names_are_places(rows: Sequence[FacilityRow]) -> bool:
+    """Names are words, not numbers, dates or bare codes."""
+    texty = [r for r in rows if re.search(r"[A-Za-z]{2}", r.name) and not re.fullmatch(r"[\d\W_]+", r.name) and not _CODE_RE.match(r.name)]
+    return len(texty) >= max(MIN_DATA_ROWS, round(0.8 * len(rows)))
 
 
 def _list_problems(rows: Sequence[FacilityRow]) -> list[Problem]:
     seen: dict[str, list[FacilityRow]] = {}
     for row in rows:
         seen.setdefault(re.sub(r"\s+", " ", row.name).strip().lower(), []).append(row)
-    out: list[Problem] = []
     for same in seen.values():
         if len(same) > 1:
             for row in same:
-                p = Problem("duplicate_name", f"'{row.name}' appears {len(same)} times in the list.", row.source.cell)
-                row.problems.append(p)
-    for row in rows:
-        out.extend(row.problems)
-    return out
+                row.problems.append(Problem("duplicate_name", f"'{row.name}' appears {len(same)} times in the list.", row.source.cell))
+    return [p for row in rows for p in row.problems]
 
 
 def _confidence(header: _Header, rows: Sequence[FacilityRow]) -> float:
+    """From the content: names that look like places (not people), locations that parse, how much of the list is flagged."""
     places = sum(1 for f in _PLACE_FIELDS if f in header.columns)
-    score = 0.5 + 0.08 * min(places, 3) + (0.06 if len(rows) >= 5 else 0.0)
-    score += 0.05 if "egrid" in header.columns or "ownership" in header.columns or "in_scope" in header.columns else 0.0
-    flagged = sum(1 for r in rows if r.problems)
-    if flagged > 0.2 * len(rows):
+    person = sum(1 for r in rows if _is_person_like(r.name)) / len(rows)
+    score = 0.4 + 0.07 * min(places, 3) + 0.2 * _place_share(rows) - 0.6 * person
+    score += 0.05 if {"egrid", "ownership", "in_scope", "excluded"} & set(header.columns) else 0.0
+    score += 0.05 if len(rows) >= 5 else 0.0
+    if sum(1 for r in rows if r.problems) > 0.2 * len(rows):
         score -= 0.15
-    return round(max(0.4, min(score, 0.95)), 2)
+    return round(max(0.0, min(score, 0.95)), 2)
 
 
 # --- the entry point ------------------------------------------------------------------------------
 def read_facility_list(data: bytes, filename: str, sheet: str | None = None) -> FacilityListResult:
     """Read the facility list in ``data`` (an xlsx or csv file named ``filename``).
 
-    ``sheet`` names the tab to read inside a workbook; without it every visible tab is looked at, and exactly one must
-    read as a facility list. Never raises on a bad file: it returns ``refusal='unreadable_file'``.
+    ``sheet`` names the tab to read inside a workbook (``tab_not_found`` when there is none of that name); without it
+    every visible tab is looked at, and exactly one must read as a facility list. Never raises: a bad file returns
+    ``refusal='unreadable_file'``.
     """
     document = PurePath(filename).name
-    suffix = PurePath(filename).suffix.lower()
     try:
-        if suffix in (".csv", ".tsv", ".txt"):
-            sheets = _sheets_from_csv(data)
-        elif suffix in (".xlsx", ".xlsm"):
-            sheets = _sheets_from_xlsx(data, sheet)
-        else:
-            return _nothing("unreadable_file", f"{document} is not an xlsx or csv file.")
-    except Exception:  # a corrupt or password-protected file is a refusal, not a crash
-        return _nothing("unreadable_file", f"{document} could not be opened.")
+        return _read(data, document, PurePath(filename).suffix.lower(), sheet)
+    except Exception:  # a corrupt or password-protected file, or anything unforeseen, is a refusal, not a crash
+        return _nothing("unreadable_file", f"{document} could not be read.")
 
-    found: list[tuple[_Sheet, _Header, list[FacilityRow]]] = []
+
+def _read(data: bytes, document: str, suffix: str, sheet: str | None) -> FacilityListResult:
+    if suffix in (".csv", ".tsv", ".txt"):
+        sheets = _sheets_from_csv(data)
+    elif suffix in (".xlsx", ".xlsm"):
+        sheets, titles = _sheets_from_xlsx(data, sheet)
+        if sheet is not None and sheet not in titles:
+            return _nothing("tab_not_found", f"{document} has no tab named '{sheet}'.")
+    else:
+        return _nothing("unreadable_file", f"{document} is not an xlsx or csv file.")
+
+    found: list[tuple[_Sheet, _Header, _Table]] = []
     for sh in sheets:
         for header in _header_candidates(sh):
-            if header.refused is not None:
+            if header.refused:
                 continue
-            rows = _read_table(sh, header, document)
-            if len(rows) >= MIN_DATA_ROWS and _name_looks_like_names(rows):
-                found.append((sh, header, rows))
+            table = _read_table(sh, header, document)
+            if len(table.rows) >= MIN_DATA_ROWS and _names_are_places(table.rows):
+                found.append((sh, header, table))
 
     if not found:
         return _nothing("not_a_facility_list", f"{document} does not read as a facility list.")
@@ -592,14 +863,18 @@ def read_facility_list(data: bytes, filename: str, sheet: str | None = None) -> 
                           + ", ".join(f"{n or 'file'} row {r}" for n, r in where) + ". Choose one.")
         return FacilityListResult([], 0.0, [problem], refusal="two_candidate_tables", candidates=where)
 
-    sh, header, rows = found[0]
-    problems = _list_problems(rows)
+    sh, header, table = found[0]
+    confidence = _confidence(header, table.rows)
+    if confidence < MIN_CONFIDENCE:
+        return _nothing("not_a_facility_list", f"{document} reads too weakly as a facility list (confidence {confidence}).")
+    problems = _list_problems(table.rows) + table.problems
+    if sh.capped:
+        problems.append(Problem("row_cap_reached", f"Only the first {MAX_ROWS} rows were read; the rest of the sheet was not."))
     return FacilityListResult(
-        rows=rows, confidence=_confidence(header, rows), problems=problems, sheet=sh.name, header_row=header.row,
-        columns={f: t for f, t in header.labels.items()},
+        rows=table.rows, confidence=confidence, problems=problems, sheet=sh.name, header_row=header.row,
+        columns=dict(header.labels),
     )
 
 
 def _nothing(refusal: str, message: str) -> FacilityListResult:
     return FacilityListResult([], 0.0, [Problem(refusal, message)], refusal=refusal)
-
