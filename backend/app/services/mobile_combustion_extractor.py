@@ -57,6 +57,14 @@ RECORD_FIELDS = ("fuel_type", "activity_quantity", "activity_unit", "transaction
                  "fueling_location", "vehicle_or_equipment_id", "transaction_id", "biofuel_blend_pct", "card_number")
 DOCUMENT_FIELDS = ("account_number",)
 
+
+def biodiesel_blend_fuel(pct: int | float) -> str:
+    """The fuel code of a diesel blend below B100, as the document names it ("b20", "b5"): not one of the
+    auto-matched fuels, so a reviewer picks the fuel."""
+
+    return f"b{int(pct)}" if float(pct) == int(pct) else "biodiesel_blend"
+
+
 # --- fuel vocabulary ------------------------------------------------------------------
 # Non-fuel lines, even when they name a fuel ("Federal excise tax - diesel", "DEF"):
 # a line matching these is never a fuel line.
@@ -110,7 +118,7 @@ SUPPORTING_MOBILE_CUES = re.compile(
     re.I | re.M,
 )
 DECISIVE_STATIONARY_CUES = re.compile(
-    r"\bboilers?\b|\bfurnaces?\b|\bgenerators?\b|heating oil|day tank|\btherms?\b|\bstandby\b", re.I
+    r"\bboilers?\b|\bfurnaces?\b|\bgenerators?\b|heating oil|day tank|\btherms?\b|\bstandby\b|space heating", re.I
 )
 SUPPORTING_STATIONARY_CUES = re.compile(
     r"space heat|\bkiln|\bbuilding\b|service address|\bpremises\b|\bmeter (?:number|#|id|reading)", re.I
@@ -124,7 +132,16 @@ _ISSUER_WORDS = frozenset({"card", "cards", "fuel", "network", "payments", "paym
 STATIONARY_SIGNALS = re.compile(
     r"\bboilers?\b|\bfurnaces?\b|\bgenerators?\b|\bgensets?\b|\bstandby\b|\bheaters?\b|\bheating\b|space heat|"
     r"radiant|\bkilns?\b|day tank|\btherms?\b|\bbuilding\b|\bpremises\b|\bwarehouse\b|\basme\b|"
-    r"\bsite tank\b|\bfire pump\b|\bdock heat",
+    # "the on-site tank for yard equipment / vehicles" is the fleet's tank (the reading of a vehicle-fueling tank)
+    r"\bsite tank\b(?![^.\n]{0,40}\b(?:vehicles?|fleet|trucks?|forklifts?|yard equipment|mobile equipment)\b)|"
+    r"\bfire pump\b|\bdock heat|"
+    # A plant, an office building, an aboveground storage tank, a facility: places that burn fuel, not vehicles.
+    # "Fleet facility card" / "facility fuel card" is a card product's name, not a site.
+    # ("Plant 3", a power or treatment plant; a bare "Reno Plant" is a facility name that fleet logs print per fill-up)
+    r"\bplant\s*(?:#|no\.?)?\s*\d|\b(?:power|treatment|processing|manufacturing|production|steam|asphalt|batch) plants?\b|"
+    r"\boffice buildings?\b|\bbasement\b|"
+    r"\babove[- ]?ground (?:fuel |storage )?tanks?\b|\bstorage tanks?\b|(?-i:\bASTs?\b)|"
+    r"(?<!fleet )\bfacilit(?:y|ies)\b(?!\s+(?:fuel\s+)?cards?\b)",
     re.I,
 )
 
@@ -136,8 +153,31 @@ def _corpus_text(parser_output: dict) -> str:
     return "\n".join(texts)
 
 
+# A plant named as where the fuel was loaded (a supplier's terminal, rack or refinery) is not the customer's site.
+_LOADING_POINT = re.compile(r"terminal|origin|ship(?:ped)? from|loaded|loading|rack|refinery|supplier|vendor|bol\b", re.I)
+
+
+def _stationary_signal_matches(text: str) -> list[re.Match[str]]:
+    found = []
+    for match in STATIONARY_SIGNALS.finditer(text):
+        word = match.group(0).lower()
+        if "plant" in word and _LOADING_POINT.search(text[max(0, match.start() - 60):match.start()]):
+            continue
+        if word.startswith("facilit"):
+            end = text.find("\n", match.end())
+            line = text[text.rfind("\n", 0, match.start()) + 1:len(text) if end == -1 else end]
+            if len(line.split()) <= 3:
+                continue  # a column header or a label cell ("Facility", "Facility name"), not a place
+        found.append(match)
+    return found
+
+
 def has_stationary_signal(parser_output: dict) -> bool:
-    return bool(STATIONARY_SIGNALS.search(_corpus_text(parser_output)))
+    return bool(_stationary_signal_matches(_corpus_text(parser_output)))
+
+
+def stationary_signal_words(parser_output: dict) -> list[str]:
+    return sorted({" ".join(m.group(0).lower().split()) for m in _stationary_signal_matches(_corpus_text(parser_output))})
 
 
 def has_decisive_mobile_cue(parser_output: dict) -> bool:
@@ -736,12 +776,17 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             if normalized_fuel is None:
                 return self._missing(target, *args)
             flags = []
+            fuel_value = normalized_fuel[0]
+            if fuel_value == "diesel" and normalized_fuel[1] is not None and normalized_fuel[1] < 100:
+                # A biodiesel blend (B5, B20) is not plain diesel, and the emission factors have no blend category
+                # (only "Biodiesel (100%)"): the fuel is left for the reviewer to choose; the blend share is kept.
+                fuel_value = biodiesel_blend_fuel(normalized_fuel[1])
             allowed = (target.get("normalization") or {}).get("allowed_values") or []
-            if allowed and normalized_fuel[0] not in allowed:
+            if allowed and fuel_value not in allowed:
                 flags.append("value_not_in_allowed_values")
             if normalized_fuel[1] is not None and normalized_fuel[1] < 100:
                 flags.append("biofuel_blend")
-            return self._candidate(target, fuel_loc, fuel_loc.raw, normalized_fuel[0], None, *args, parser_output,
+            return self._candidate(target, fuel_loc, fuel_loc.raw, fuel_value, None, *args, parser_output,
                                    flags)
         if field_id == "biofuel_blend_pct":
             return self._blend_candidate(target, record, normalized_fuel, fuel_loc, document, *args, parser_output)
@@ -898,6 +943,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         re.IGNORECASE,
     )
 
+    _NOT_THE_FUEL_DATE = re.compile(r"\b(?:due|payment|print(?:ed)?|statement|invoice|order|terms?)\s*[:#-]?\s*$", re.I)
+
     def _date_in_text_line(self, rows: Sequence[Row]) -> Located | None:
         """A date printed after a delivery / transaction / ship / service DATE inside a line of plain text ("TKT#
         SR0304-7712 DATE 03/04/2025 TERMINAL Boise Rack"). A bare DATE counts only when the line holds no due, terms
@@ -905,7 +952,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
 
         found: list[tuple[int, Located]] = []
         for row in rows[:30]:
-            for cell in row.cells:
+            for position, cell in enumerate(row.cells):
                 low = cell.text.lower()
                 for match in self._DATE_WORD.finditer(cell.text):
                     hit = parse_date(cell.text[match.end():])
@@ -914,6 +961,13 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                     specific = " " in match.group("label").strip()
                     if not specific and re.search(r"\bdue\b|\bterms?\b|\bnet \d+|statement|invoice|print", low):
                         continue
+                    if not specific:
+                        # "DUE" and "DATE 04/03/2025" in two cells: the word before the bare DATE decides
+                        before = cell.text[:match.start()]
+                        if not before.strip() and position > 0:
+                            before = row.cells[position - 1].text
+                        if self._NOT_THE_FUEL_DATE.search(before):
+                            continue
                     located = Located(cell.text[match.end():][:hit[2]], [cell], row, CONF_DOCUMENT_SCAN, context=cell.text)
                     found.append((0 if specific else 1, located))
         return min(found, key=lambda f: f[0])[1] if found else None

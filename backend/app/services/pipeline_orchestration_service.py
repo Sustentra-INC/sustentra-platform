@@ -77,6 +77,7 @@ from backend.app.services.mobile_combustion_extractor import (
     MobileCombustionExtractor,
     fuel_use_cues,
     has_stationary_signal,
+    stationary_signal_words,
     may_switch_to_mobile,
     names_combusted_fuel,
 )
@@ -488,6 +489,18 @@ class PipelineOrchestrationService:
                             warnings.append(halt_reason["message"])
                             canonical_type_id = None
                             canonical_type_source = "none"
+                if (canonical_type_id == MOBFUEL_TYPE_ID and canonical_type_source == "classifier"
+                        and has_stationary_signal(parser_output)):
+                    # Mobile and stationary signals together: never guessed, held for a reviewer.
+                    halt_reason = {
+                        "code": HALT_UNSUPPORTED,
+                        "message": f"The classifier chose {canonical_type_id}, but the document also names a "
+                        f"site where fuel is burned ({', '.join(stationary_signal_words(parser_output))}). "
+                        "Set the document type manually.",
+                    }
+                    warnings.append(halt_reason["message"])
+                    canonical_type_id = None
+                    canonical_type_source = "none"
                 if canonical_type_id is not None and canonical_type_source == "classifier":
                     if self._electricity_reroute(canonical_type_id, parser_output):
                         warnings.append(
@@ -1024,6 +1037,8 @@ class PipelineOrchestrationService:
             ):
                 return None
             fuel_type = FUELQTY_TYPE_ID
+        if fuel_type == MOBFUEL_TYPE_ID and has_stationary_signal(parser_output):
+            return None  # vehicle and site signals together are never guessed
         extractor = StationaryCombustionExtractor() if fuel_type == FUELQTY_TYPE_ID else MobileCombustionExtractor()
         return fuel_type if extractor.confirms(parser_output) else None
 

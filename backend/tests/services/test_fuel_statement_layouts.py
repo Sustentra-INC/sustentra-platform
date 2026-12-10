@@ -76,7 +76,7 @@ def test_sections_per_card_with_a_banner_above_each_header_and_year_less_dates(m
     assert [r["activity_quantity"] for r in records] == [10, 11, 36]
     assert [r["transaction_date"] for r in records] == ["2025-01-24", "2025-02-11", "2025-01-23"]
     assert [r["vehicle_or_equipment_id"] for r in records] == ["V-204", "V-204", "V-205"]
-    assert records[2]["fuel_type"] == "diesel"
+    assert records[2]["fuel_type"] == "b20"  # B20 is not plain diesel: the reviewer chooses the fuel
 
 
 def test_a_card_held_by_another_company_is_left_out_with_a_note(mobile: list[dict]) -> None:
