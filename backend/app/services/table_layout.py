@@ -768,7 +768,7 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
             record = UsageRecord(quantity=quantity, unit_raw=unit, unit_located=unit_located, hint=None,
                                  quantity_header=column.header or None,
                                  doc_unit="applied" if column.unit_stated and unit_col is None else None,
-                                 layout_wide=several,
+                                 layout_wide=several, quantity_cell=True,
                                  double_count="covers_other_rows" if index in covering else None)
             if row_period is not None and period_col is not None and table.kind != "pivot":
                 source = row_cells.get(period_col.key)

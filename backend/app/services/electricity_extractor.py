@@ -452,11 +452,11 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         wanted = sum(v for v in (self._mwh(r, unit_hint) for r in parts) if v is not None)
         best: tuple[float, Any, Any] | None = None
         for cell in under.cells[1:]:
-            number = parse_number(cell.text)
+            number = parse_number(cell.text, quantity=True)
             if number is None:
                 continue
             probe = UsageRecord(quantity=Located(number[1], [cell], under, parts[-1].quantity.confidence),
-                                unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located, hint=None)
+                                unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located, hint=None, quantity_cell=True)
             value = self._mwh(probe, unit_hint)
             if value is not None and (best is None or abs(value - wanted) < best[0]):
                 best = (abs(value - wanted), cell, number)
@@ -470,7 +470,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         owner = next((r for r in parts if r.hint and not _COMPONENT_RE.search(_norm(r.hint))
                       and _TOTAL_RE.match(_norm(r.hint)) is None), None)
         return UsageRecord(quantity=quantity, unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located,
-                           hint=owner.hint if owner else None, hint_kind=owner.hint_kind if owner else None)
+                           hint=owner.hint if owner else None, hint_kind=owner.hint_kind if owner else None,
+                           quantity_cell=True)
 
     def _statement_bundle(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                           document_id: str, unit_hint: Located | None, doc_energy: Located,
