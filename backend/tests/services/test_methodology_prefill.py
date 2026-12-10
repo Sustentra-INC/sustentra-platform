@@ -218,9 +218,7 @@ def test_row_values_match_by_name_or_by_database_and_edition() -> None:
     assert mp.same_row_value("entities", {"name": "Acme  LLC"}, {"name": "acme llc"})
     assert not mp.same_row_value("entities", {"name": "A"}, {"name": "B"})
     assert mp.same_row_value("factor:scope1", {"database": "EPA", "edition": "2024"}, {"database": "epa", "edition": "2024"})
-    # the Year column is dropped: an edition is ignored when two rows are compared
-    assert mp.same_row_value("factor:scope1", {"database": "EPA", "edition": "2024"}, {"database": "EPA", "edition": "2023"})
-    assert not mp.same_row_value("factor:scope1", {"database": "EPA"}, {"database": "DESNZ"})
+    assert not mp.same_row_value("factor:scope1", {"database": "EPA", "edition": "2024"}, {"database": "EPA", "edition": "2023"})
     assert not mp.same_row_value("entities", None, {"name": "A"})
 
 

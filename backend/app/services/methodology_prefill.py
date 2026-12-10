@@ -2367,7 +2367,7 @@ def same_row_value(group: str, a: Any, b: Any) -> bool:
 
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
-    keys = ("name",) if group == "entities" else ("set", "horizon", "applies_to") if group == "gwp" else ("database",)
+    keys = ("name",) if group == "entities" else ("set", "horizon", "applies_to") if group == "gwp" else ("database", "edition")
     return all(norm(str(a.get(k) or "")) == norm(str(b.get(k) or "")) for k in keys)
 
 
@@ -2378,7 +2378,10 @@ def _database_words(text: Any) -> list[str]:
     """A database name as comparable words: case, punctuation, spacing, "the", "U.S."/"US" and "&"/"and" ignored."""
 
     lowered = norm(str(text or "")).replace("&", " and ")
-    return [w for w in _DB_WORDS.sub(" ", lowered.replace("u.s.", "us")).split() if w not in ("the", "and")]
+    # A year ("Hub 2024") is the edition, which is part of the words now that the row has no Year column: it does not
+    # make a source another source, so a re-read with another edition still replaces the row.
+    return [w for w in _DB_WORDS.sub(" ", lowered.replace("u.s.", "us")).split()
+            if w not in ("the", "and") and not re.fullmatch(r"(19|20)\d\d", w)]
 
 
 def _contains_words(long: list[str], short: list[str]) -> bool:
