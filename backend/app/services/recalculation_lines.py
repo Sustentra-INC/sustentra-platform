@@ -1177,7 +1177,10 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
             count = groups_using.get(place.level2_label.lower(), 0)
             return "fuel_shared_by_vehicle_groups" if count > 1 else "no_vehicle_group"
         if place.anchor_id is None and place.facility is None:
-            if place_on_facility(facilities, decisions, c.record.document_id, c.record, company).ambiguous:
+            found = place_on_facility(facilities, decisions, c.record.document_id, c.record, company)
+            if found.row_names is not None:  # the whole document was placed on another facility than its row names
+                return "row_names_other_facility"
+            if found.ambiguous:
                 return "identifier_on_two_facilities"
             return "no_facility_match"
         return "no_calculation_line"

@@ -131,6 +131,7 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
   no_vehicle_group: "No vehicle group uses this fuel. Add one under Recalculation inputs.",
   no_facility_match: "No facility in Engagement setup matches it.",
   identifier_on_two_facilities: "Its account or meter number points at more than one facility in Engagement setup, so it is not placed.",
+  row_names_other_facility: "The whole document was placed on one facility, but this row names another.",
   no_calculation_line: "It has no calculation line.",
 };
 

@@ -764,7 +764,9 @@ calculation_lines: [{
 - Values count only when their document is placed on a calculation line (Claire, Evidence Screen tab I8).
   A record in Unassigned supporting evidence, parked in a block, or on a line that no longer exists feeds no
   category, line or total until the document is placed. `uncounted_values` lists what was left out:
-  `{accepted_values, documents: [{document_id, file_name, accepted_values}]}`; Results shows "N accepted
+  `{accepted_values, documents: [{document_id, file_name, accepted_values}]}` (each document entry also has
+  `reason`; `row_names_other_facility` is a record its whole document's facility choice does not place, because
+  its row names another Setup facility: its `not_on_a_line` open item names that facility); Results shows "N accepted
   values not counted: their documents aren't on a calculation line yet" with a link to Evidence. Data quality
   checks still read every document, so such a bill is not a missing month. Such a record's own questions
   (a fuel to choose, a value awaiting review) still appear in `needs_input` / `awaiting_review`, so it can be
@@ -774,7 +776,9 @@ calculation_lines: [{
   Its `reason`, before the ruling, was one of: `unknown_line` (filed on a line that no longer
   exists), `moved_to_another_place` (a reviewer filed it elsewhere), `fuel_shared_by_vehicle_groups`
   (mobile fuel used by two or more groups), `no_vehicle_group` (mobile fuel no group uses),
-  `no_facility_match` (no Setup facility matches), `identifier_on_two_facilities` (the bill's account or
+  `no_facility_match` (no Setup facility matches), `row_names_other_facility` (the reviewer placed the whole
+  document on one Setup facility, but this record's own row names another; the document's rows name two or more
+  Setup facilities), `identifier_on_two_facilities` (the bill's account or
   meter number is listed on two or more Setup facilities, so it is not placed), `no_calculation_line`. Lines plus unplaced add up to the
   category on `sum_co2e_t`; a consolidated share below 100% scales `total_co2e_t` only.
 - `calculation_line_inputs`: `{consolidated_shares, unknown_line_keys: [{setting, key}],

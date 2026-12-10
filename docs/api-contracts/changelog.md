@@ -1,5 +1,14 @@
 # Changelog
 
+## A spreadsheet of two sites is placed row by row, never on one facility (#597, 10 Dec 2026)
+
+No migration, no new route, no AI call. Found on staging: a workbook with rows for two Setup facilities showed every row on the first one.
+
+- **Evidence tree (additive meaning).** A row that is not on a facility's line (General, a block, unassigned) has a `facility_id` only when every record in it is on that facility. When its records are on two or more facilities, `facility_id` is `null`, `facility_name` lists them ("Northgate Plant, Southbay Warehouse") and `facility_note` says "The rows of this document are on different facilities (...)". With `?facility_id=`, such a row shows only that facility's records (and their counts). `facility_suggestion` is `null` on a document whose rows name a place.
+- **A facility chosen for the whole document** (`POST /documents/{id}/facility`, also how the AI's suggestion is taken) still places every row of a single-site document, however its rows spell the site. In a document whose rows resolve to two or more Setup facilities, a row naming another facility is left unplaced: `facility_id: null`, `facility_candidates: []` and `facility_note` "This row names B, but the whole document was placed on A. Remove the document's facility choice, or move this row to B." Show a "move row" action, not a facility picker.
+- **New reason `row_names_other_facility`** for such a record: in `uncounted_values.documents[].reason`, the open item `not_on_a_line:<category>:row_names_other_facility` (its message names the facility the rows point at) and, for a record filed on a line of another family, `calculation_unplaced[].reason`.
+- **Request reply files.** The suggested folder is a facility's line only when every row that names a place (a total row is no place) is on that facility.
+- Debo: see notes/debo-handoff-multisite-placement.md.
 ## Methodology: all seven gases always show; an edit waits for Accept (MVP-436, 9 Dec 2026)
 
 One data migration (`0060_methodology_edit_reaccept`), no new route, no AI call. Gas rows `gas:*` are `required: true` and the catalog key `shown_with_any` is removed. `decision.status: "edited"` on a Methodology field now means *waiting for Accept* and contributes nothing to the calculation or the Verification page; Accept (field or box) is allowed from `edited`, keeps the value and sets `decision.edited: true`, the marker that stays. Existing `edited` decisions were migrated to `accepted` + `edited: true`, so no engagement's numbers change. Details in methodology-review.md.

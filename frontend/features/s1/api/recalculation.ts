@@ -423,6 +423,7 @@ export type CalcUnplacedReason =
   | "no_vehicle_group"
   | "no_facility_match"
   | "identifier_on_two_facilities"
+  | "row_names_other_facility"
   | "no_calculation_line";
 
 /** Records on no calculation line: reported on their own, never dropped. */
@@ -449,6 +450,7 @@ export type UncountedReason =
   | "identifier_on_several_facilities"
   | "facility_ambiguous"
   | "facility_suggested_not_confirmed"
+  | "row_names_other_facility"
   | "no_calculation_line";
 
 export interface UncountedValues {
@@ -467,6 +469,7 @@ export const UNCOUNTED_REASON: Record<UncountedReason, string> = {
   identifier_on_several_facilities: "the account or meter number is listed on more than one Setup facility",
   facility_ambiguous: "more than one Setup facility matches the name or address",
   facility_suggested_not_confirmed: "Sustentra's AI suggested a facility and nobody has confirmed it",
+  row_names_other_facility: "the whole document was placed on one facility, but the row names another",
   no_calculation_line: "no calculation line for it yet",
 };
 
@@ -484,6 +487,7 @@ export function uncountedHint(reason: UncountedReason, records: number): string 
     identifier_on_several_facilities: `Choose the facility in Supporting documents (${one ? "its" : "their"} account or meter number is on more than one facility in Engagement setup).`,
     facility_ambiguous: "Choose the facility in Supporting documents.",
     facility_suggested_not_confirmed: "Confirm the suggested facility in Supporting documents.",
+    row_names_other_facility: `Remove the document's facility choice, or move ${it} to the facility ${one ? "its row names" : "their rows name"}, in Supporting documents.`,
   };
   return hints[reason];
 }
