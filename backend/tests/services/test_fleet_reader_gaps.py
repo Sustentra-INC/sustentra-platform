@@ -318,13 +318,81 @@ def test_a_log_whose_only_fuel_is_ruled_out_names_no_fuel(targets: list[dict]) -
     assert _halt(targets, text) is not None
 
 
-@pytest.mark.parametrize("product", ["Diesel + additive", "Diesel w/ additive", "ULSD Treated w/ Anti-Gel", "Unleaded w/ Fuel Treatment",
-                                     "Diesel Clear (no additive)", "Premium w/ Techron", "Premium w/ cleaner", "Winter Diesel Anti-Gel Blend"])
-def test_a_fuel_with_an_additive_named_on_the_same_line_is_fuel(targets: list[dict], product: str) -> None:
-    records = _read(targets, HEADER + COLUMNS + f"03/04  ****1111  T-12  {product}  50.5  3.50  176.75\n"
+@pytest.mark.parametrize("product", [
+    "Diesel Additive", "Diesel Fuel Additive", "Diesel Anti-Gel", "Diesel Fuel Treatment", "Diesel w/ additive", "Diesel + additive",
+    "ULSD Treated w/ Anti-Gel", "Unleaded w/ Fuel Treatment", "Premium w/ Techron", "Premium w/ cleaner",
+    "Winter Diesel Anti-Gel Blend", "Diesel #2 (Additized)",
+])
+def test_a_line_naming_a_fuel_and_an_additive_is_held_with_a_note_not_counted(targets: list[dict], product: str) -> None:
+    text = (HEADER + COLUMNS + "03/04  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
+            f"03/05  ****1111  T-12  {product}  1  12.99  12.99\n03/06  ****1111  T-12  Unleaded  12.0  3.50  42.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+    records = _records(targets, outcome)
+
+    assert _column(records, "activity_quantity") == [50.5, 12]
+    assert any(product[:60] in note and "held" in note for note in outcome.notes)
+
+
+def test_the_reviewers_additive_line_is_not_one_gallon_of_diesel(targets: list[dict]) -> None:
+    text = (HEADER + COLUMNS + "03/04  ****1111  T-12  Diesel Additive  1  12.99  12.99\n"
+            "03/06  ****1111  T-12  Unleaded  12.0  3.50  42.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+
+    assert [c["normalized_value"] for c in outcome.candidates if c["field_name"] == "activity_quantity"] == [12.0]
+    assert not any(c["field_name"] == "fuel_type" and c["normalized_value"] == "diesel" for c in outcome.candidates)
+    assert any("Diesel Additive" in note for note in outcome.notes)
+
+
+def test_an_additive_a_line_rules_out_does_not_hold_it(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + COLUMNS + "03/04  ****1111  T-12  Diesel Clear (no additive)  50.5  3.50  176.75\n"
                     "03/06  ****1111  T-12  Unleaded  12.0  3.50  42.00\n")
 
     assert _column(records, "activity_quantity") == [50.5, 12]
+
+
+def test_a_receipt_line_for_a_fuel_additive_is_held_not_read(targets: list[dict]) -> None:
+    text = "SHELL\nDate 03/04/2025\nDIESEL ADDITIVE 1.000 GAL @ 12.99\nTotal 12.99\n"
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+
+    assert not [c for c in outcome.candidates if c["field_name"] == "activity_quantity" and c["normalized_value"]]
+
+
+# --- the review's last probes ------------------------------------------------------------------------------------------
+LOG = "Acme Fleet Vehicle Fuel Log March 2025\n"
+LOG_LINES = "Date  Vehicle  Gallons  Odometer\n03/04/2025  T-12  50.5  12000\n03/09/2025  T-13  40.0  12500\n"
+
+
+@pytest.mark.parametrize(("notes", "fuel"), [
+    ("Fuel: Unleaded gasoline\nNo 2 trucks were fuelled twice\n", "gasoline"),
+    ("Vans run on unleaded\nNo. 2 diesel not used\n", "gasoline"),
+    ("#2 diesel not used this month; unleaded only\n", "diesel"),
+])
+def test_a_count_or_a_grade_beside_a_negation_in_a_log_header(targets: list[dict], notes: str, fuel: str) -> None:
+    assert _column(_read(targets, LOG + notes + LOG_LINES), "fuel_type") == [fuel, fuel]
+
+
+def test_a_short_line_with_odometer_and_amount_both_missing_still_reads_its_quantity(targets: list[dict]) -> None:
+    text = (HEADER + "Date  Card  Odometer  Vehicle  Product  Gallons  Price  Amount\n"
+            "03/04  ****1111  T-12  Diesel  50.5  3.50\n03/09  ****1111  T-12  Diesel  40.0  3.50\n")
+
+    assert _column(_read(targets, text), "activity_quantity") == [50.5, 40]
+
+
+def test_a_line_with_only_a_price_and_an_amount_is_held_not_read_as_a_quantity(targets: list[dict]) -> None:
+    text = (HEADER + "Date  Card  Odometer  Vehicle  Product  Gallons  Price  Amount\n"
+            "03/04  ****1111  12000  T-12  Diesel  3.50  176.75\n03/09  ****1111  12500  T-12  Diesel  3.50  140.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+
+    assert not [c for c in outcome.candidates if c["field_name"] == "activity_quantity" and c["normalized_value"]]
+
+
+def test_a_name_in_the_vehicle_column_is_held_with_a_note(targets: list[dict]) -> None:
+    text = (HEADER + "Date  Card  Vehicle  Driver  Product  Gallons  Price  Amount\n"
+            "03/04  ****1111  J.Smith  Diesel  50.5  3.50  176.75\n03/09  ****1111  A.Ng  Diesel  40.0  3.50  140.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+
+    assert not [c for c in outcome.candidates if c["field_name"] == "activity_quantity" and c["normalized_value"]]
+    assert any("J.Smith" in note for note in outcome.notes)
 
 
 @pytest.mark.parametrize("product", ["Fuel Additive", "Anti-Gel", "Fuel Treatment", "Grease", "Coolant"])

@@ -225,6 +225,10 @@ _STREET = re.compile(
 _PAYMENT_BOILERPLATE = re.compile(r"\baccept(?:ed|s)?\b|\bon\s+file\b|\bwelcome\b|\bhonou?red\b|\bnot\s+required\b",
                                   re.I)
 
+_HELD_PRODUCTS: ContextVar[set[str] | None] = ContextVar("mobile_held_products", default=None)
+# an additive or a treatment named on a line: "Diesel Additive", "Diesel Anti-Gel", "Unleaded w/ Fuel Treatment"
+_ADDITIVE = re.compile(r"additi\w*|anti-? ?gel|fuel treatment|\btreat(?:ed|ment)\b|injector cleaner|\bcleaner\b|techron",
+                       re.IGNORECASE)
 _HELD_LINES: ContextVar[dict[int, str] | None] = ContextVar("mobile_held_lines", default=None)
 PERIOD_FROM_CYCLE = "period_from_statement_cycle"  # a line with no date of its own: dated by its statement's cycle
 CYCLE_YEAR_END = "statement_cycle_crosses_year_end"  # that cycle runs over a year end: the line may belong to either year
@@ -572,7 +576,7 @@ _RULED_OUT_CLAUSE = re.compile(
     r"\b(?:diesel|gasoline|gas|unleaded|ethanol|biodiesel|propane|cng|lng)\b(?:\s+\w+){0,2}\s+"
     r"(?:excluded|removed|n/a|not\s+applicable|discontinued)\b|"
     r"\(?\b(?:not|never|excluding|except|without|other\s+than)\b[^()\n;,]{0,40}\)?"
-    r"|\(?\bno\s+(?!\.?\s*#?\s*[1-6]\b)(?:\w+\s+)?(?:diesel|gasoline|gas|unleaded|ethanol|e\d{1,2}|biodiesel|propane|cng|lng)\b[^()\n;,]{0,20}\)?")
+    r"|\(?\bno\s+(?!\.?\s*#?\s*[1-6]\b)(?:\w+\s+)?(?:diesel|gasoline|gas|unleaded|ethanol|e\d{1,2}|biodiesel|propane|cng|lng|additives?|anti-? ?gel)\b[^()\n;,]{0,20}\)?")
 
 
 def _without_ruled_out(low: str) -> str:
@@ -983,7 +987,21 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             kept.append(record)
         return kept, sorted(left_out.items()), sorted(to_check.items())
 
+    def _names_fuel_and_additive(self, text: str) -> bool:
+        """A line that names a fuel AND an additive or treatment is neither a fuel purchase nor a non-fuel line to drop
+        unseen: it is held for a person, with a note. (An additive a line rules out - "Diesel Clear (no additive)" -
+        is not named.)"""
+
+        if _ADDITIVE.search(_without_ruled_out(_norm(text))) is None or normalize_mobile_fuel(text) is None:
+            return False
+        held = _HELD_PRODUCTS.get()
+        if held is not None:
+            held.add(" ".join(text.split())[:60])
+        return True
+
     def _fuel(self, text: str) -> tuple[str, str] | None:
+        if self._names_fuel_and_additive(text):
+            return None
         hit = normalize_mobile_fuel(text)
         return (hit[0], hit[2]) if hit else None
 
@@ -1246,11 +1264,17 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     def _extract(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                  document_id: str) -> ExtractionOutcome:
         held: dict[int, str] = {}
+        products: set[str] = set()
         token = _HELD_LINES.set(held)
+        product_token = _HELD_PRODUCTS.set(products)
         try:
             outcome = self._extract_core(rows, parser_output, targets, evidence_id, document_id)
         finally:
             _HELD_LINES.reset(token)
+            _HELD_PRODUCTS.reset(product_token)
+        for name in sorted(products):
+            outcome.notes.append(f"Check: a line for \"{name}\" names a fuel and an additive or treatment. It is held, not "
+                                 "counted as fuel: a person decides whether any of it is fuel.")
         for text in held.values():
             outcome.notes.append(f"Check: the line \"{text}\" was not read: its cells do not fit the table's columns one "
                                  "way only (a cell is missing), so no quantity is taken from it. Read it by hand.")
@@ -2054,7 +2078,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         for row in rows:
             line = row.text
             match = self._DELIVERY_LINE_RE.search(line)
-            if match is None or NON_FUEL_PATTERNS.search(line):
+            if match is None or NON_FUEL_PATTERNS.search(line) or self._names_fuel_and_additive(line):
                 continue
             label = line[:match.start()].strip()
             qty, price, amount = (float(match.group(g).replace(",", "")) for g in ("qty", "price", "amount"))
@@ -2086,7 +2110,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 above = rows[position - 1] if position > 0 and rows[position - 1].page == row.page else None
                 if above is not None and not any(_RECEIPT_QTY_RE.search(c.text) for c in above.cells):
                     product_cells += above.cells
-                if any(NON_FUEL_PATTERNS.search(c.text) for c in product_cells):
+                if any(NON_FUEL_PATTERNS.search(c.text) or self._names_fuel_and_additive(c.text) for c in product_cells):
                     continue
                 fuel_cell = next((c for c in product_cells if self._fuel(c.text) is not None), None)
                 fuel = None
