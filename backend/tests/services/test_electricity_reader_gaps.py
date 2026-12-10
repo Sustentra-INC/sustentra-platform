@@ -612,8 +612,8 @@ def test_a_line_whose_subject_is_another_month_is_left_out(lines: tuple[str, ...
     assert full(_charges(*lines)) == [(7.0, None, None, *JAN)]
 
 
-def test_lines_with_date_ranges_of_their_own_are_held() -> None:
-    assert full(_charges("Energy 12/01-12/31\t6,000\tkWh", "Energy 01/01-01/31\t7,000\tkWh")) == []
+def test_a_line_with_a_date_range_of_another_month_is_left_out() -> None:
+    assert full(_charges("Energy 12/01-12/31\t6,000\tkWh", "Energy 01/01-01/31\t7,000\tkWh")) == [(7.0, None, None, *JAN)]
 
 
 def test_a_held_electricity_bill_says_why_not_that_it_has_no_electricity() -> None:
@@ -628,7 +628,6 @@ def test_a_held_electricity_bill_says_why_not_that_it_has_no_electricity() -> No
     "Description\tQuantity\tUnit\tRate ($/kWh x 1000)\tAmount\nEnergy\t12,000\tkWh\t120.00\t$1,440.00\n",
     "Prices per kWh x 1000\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12,000\n",
     "Usage: 12,000 kWh (12 blocks of kWh x 1000)\n",
-    "Total usage: 12,000 kWh x 1000 = $1,320.00\n",
 ])
 def test_a_rates_x_1000_does_not_scale_the_usage(text: str) -> None:
     assert mwh(HEAD + text) == [12.0]
@@ -753,3 +752,122 @@ def test_a_different_unit_is_a_different_site() -> None:
 # a fee row is never a zero record
 def test_a_late_payment_row_never_makes_a_zero_record() -> None:
     assert full(_charges("Energy\t12,000\tkWh", "Late payment charge\t0\tkWh")) == [(12.0, None, None, *JAN)]
+
+
+# --- round 3 (re-review of 959e1d79) -----------------------------------------------------------------------------
+H = ("Valley Power and Light\nService address: 100 Main St, Springfield, IL 62701\n"
+     "Service period\tJan 01, 2025 to Jan 31, 2025\n")
+ADDR = "100 Main St, Springfield, IL 62701"
+HELD_MESSAGE = "held for a reviewer"
+
+
+def _one(text: str) -> list[tuple[float, str | None, str | None, str | None, str | None]]:
+    return full(text)
+
+
+# H1: the same site written with and without commas is one record
+@pytest.mark.parametrize("first,second", [
+    ("100 Main St Springfield IL 62701", "100 Main St, Springfield, IL 62701"),
+    ("100 Main St, Suite 100, Springfield, IL 62701", "100 Main St, Springfield, IL 62701"),
+    ("100 Main St, Springfield", "100 Main St"),
+    ("100 Main Street", "100 Main St"),
+    ("Acme Plant, 100 Main St, Springfield, IL", "100 Main St, Springfield, IL"),
+    ("100 Main St, Springfield, IL 62701-1234", "100 Main St, Springfield, IL 62701"),
+])
+def test_one_site_on_two_pages_is_one_record(first: str, second: str) -> None:
+    head = "Valley Power and Light\nService period\tJan 01, 2025 to Jan 31, 2025\n"
+    out = _read(pages_bill(head + f"Service address: {first}\nTotal usage: 12,000 kWh\n",
+                           f"Detail\nService address: {second}\nTotal usage: 12,000 kWh\n"))
+    assert [(r["mwh"], r["start"], r["end"]) for r in out] == [(12.0, *JAN)]
+
+
+def test_one_site_twice_on_one_page_is_one_record() -> None:
+    text = (HEAD + "Service address: 100 Main St Springfield IL 62701\nTotal usage: 12,000 kWh\n"
+            "Service address: 100 Main St, Springfield, IL 62701\nEnergy used: 12,000 kWh\n")
+    assert [r[0] for r in full(text)] == [12.0]
+
+
+def test_the_same_street_with_different_figures_is_held() -> None:
+    text = (HEAD + "Service address: 100 Main St, Springfield, IL 62701\nTotal usage: 12,000 kWh\n"
+            "Service address: 100 Main St, Chicago, IL 60601\nTotal usage: 8,000 kWh\n")
+    assert mwh(text) == []
+    assert "several sites, layout not clear" in halt_message(text)
+
+
+# H2: lines above a usage line that are not a heading never drop it
+@pytest.mark.parametrize("above", [
+    "Previous reading: 1,000\nPresent reading: 13,000\nUsage: 12,000 kWh\n",
+    "Previous reading 1,000\nPresent reading 13,000\nUsage 12,000 kWh\n",
+    "Previous reading 1,000\nPresent reading 13,000\nkWh used 12,000\n",
+    "Previous reading 1,000\nPresent reading 13,000\nTotal kWh 12,000\n",
+    "Previous reading 1,000\nPresent reading 13,000\nUsage: 12,000 kWh\n",
+    "Previous balance $120.00\nPayment received -$120.00\nTotal usage: 12,000 kWh\n",
+    "Average temperature 45 F\nTotal usage: 12,000 kWh\n",
+    "Prior read date 12/31/2024\nCurrent read date 01/31/2025\nTotal usage: 12,000 kWh\n",
+    "Days in period 31\nRate schedule GS-1 (2025 tariff year)\nTotal usage: 12,000 kWh\n",
+    "Thank you for your payment last month\nTotal usage: 12,000 kWh\n",
+])
+def test_lines_above_a_usage_line_that_are_not_a_heading_do_not_drop_it(above: str) -> None:
+    assert _one(H + above) == [(12.0, None, ADDR, *JAN)]
+
+
+def test_an_other_period_heading_alone_is_held_with_the_reviewer_message() -> None:
+    for text in ("Last year (Jan 2024)\nPeriod: Jan 2024\nTotal usage: 11,000 kWh\n", "Last year\nTotal usage: 12,000 kWh\n"):
+        assert mwh(H + text) == []
+        assert HELD_MESSAGE in halt_message(H + text)
+
+
+# H3: one usage per site and period
+@pytest.mark.parametrize("lines", [
+    ("Energy charge (estimated)\t12,000\tkWh", "Adjustment to actual\t11,500\tkWh"),
+    ("Energy charge\t12,000\tkWh", "Corrected usage\t10,000\tkWh"),
+    ("Energy charge\t12,000\tkWh", "Correction to meter reading\t2,000\tkWh"),
+    ("Energy charge\t12,000\tkWh", "Billing adjustment\t-2,000\tkWh"),
+    ("Energy charge\t12,000\tkWh", "Transmission\t11,800\tkWh"),
+    ("Fuel adjustment\t11,800\tkWh", "Energy charge\t12,000\tkWh"),
+    ("Energy charge\t12,000\tkWh", "Reversal of estimated usage\t-10,000\tkWh", "Actual usage\t11,000\tkWh"),
+])
+def test_charge_lines_that_disagree_on_usage_are_held_never_two_records(lines: tuple[str, ...]) -> None:
+    text = H + CHARGES + "".join(f"{line}\t0.10\t$1.00\n" for line in lines)
+    assert mwh(text) == []
+    assert "charge lines disagree on usage" in halt_message(text) or "another period" in halt_message(text)
+
+
+@pytest.mark.parametrize("lines", [
+    ("Energy charge\t12,000\tkWh", "Fuel adjustment\t12,000\tkWh"),
+    ("Energy\t12,000\tkWh", "Annual true-up\t12,000\tkWh"),
+    ("Delivery\t12,000\tkWh", "Supply\t12,000\tkWh"),
+])
+def test_equal_figures_on_several_charge_lines_are_one_usage(lines: tuple[str, ...]) -> None:
+    text = H + CHARGES + "".join(f"{line}\t0.10\t$1.00\n" for line in lines)
+    assert [r[0] for r in full(text)] == [12.0]
+
+
+def test_peak_parts_are_still_several_records() -> None:
+    text = H + CHARGES + "On-peak energy\t5,000\tkWh\t0.1\t$1\nOff-peak energy\t7,000\tkWh\t0.1\t$1\n"
+    assert [r[0] for r in full(text)] == [5.0, 7.0]
+
+
+# M1: a priced "x 1000" next to a quantity is not read
+def test_a_quantity_followed_by_x_1000_and_a_price_is_held() -> None:
+    assert mwh(H + "Total usage: 12 kWh x 1000 at $0.11\n") == []
+    assert mwh(H + "Total usage: 12 kWh x 1000\n") == [12.0]
+
+
+# M2: a date range of the bill's own period is this period
+@pytest.mark.parametrize("line", ["Energy Dec 15 - Jan 14", "Energy charge 12/15-01/14", "Energy charge"])
+def test_a_charge_line_that_repeats_the_bills_two_month_dates_reads(line: str) -> None:
+    text = ("Valley Power and Light\nService period\tDec 15, 2024 to Jan 14, 2025\n" + CHARGES
+            + f"{line}\t12,000\tkWh\t0.11\t$1,320.00\n")
+    assert full(text) == [(12.0, None, None, "2024-12-15", "2025-01-14")]
+
+
+@pytest.mark.parametrize("line", ["Energy charge 01/01-01/31", "Energy charge Jan 1-31"])
+def test_a_charge_line_that_repeats_the_bills_own_dates_reads(line: str) -> None:
+    assert full(_charges(f"{line}\t12,000\tkWh")) == [(12.0, None, None, *JAN)]
+
+
+# LOW: meter-reading words in a charge description are not another period
+def test_meter_reading_words_in_a_charge_description_are_not_another_period() -> None:
+    assert full(_charges("Energy charge (previous read 1,000, present read 13,000)\t12,000\tkWh")) == [
+        (12.0, None, None, *JAN)]
