@@ -4,20 +4,27 @@ Two issues exist. Pure functions: nothing here reads or writes the database, and
 
 ``mismatch``
     The company's own statement and its own workbook disagree on the database, the year or the AR.
-    * An emission factor row (``factor:scope1:*``, ``factor:scope2:*``): the row's database, as the company wrote it,
-      against the source the workbook cites (the engagement-wide ``ef_source`` value of the company column). Both are
-      read with ``ef_source.normalise``; when either names none of the loaded sources, the database family (Hub,
-      40 CFR 98, eGRID, ...) and the year in the words are compared instead.
-    * A GWP row (``gwp``, ``gwp:*``): the row's set against the set the workbook's own GWP values are: CH4 25 and N2O 298
-      is AR4, 28 and 265 is AR5, 27 (or 29.8, fossil) and 273 is AR6.
-    There is no issue when there is no workbook, or when it cites nothing (or cites something this cannot read).
+    * A Scope 1 emission factor row (``factor:scope1:*``) only: the workbook is the stationary combustion workbook, so
+      Scope 2 rows (electricity, steam) are never compared. The row's database, as the company wrote it, against the
+      source the workbook cites (the engagement-wide ``ef_source`` value of the company column). Both are read with
+      ``ef_source.normalise``; when either names none of the loaded sources, the database family (Hub, 40 CFR 98,
+      ...) and the year in the words are compared instead. With several Scope 1 rows, the issue is raised only when
+      none of them agrees with the workbook (one that agrees, or that cannot be compared, is enough).
+    * A GWP row (``gwp``, ``gwp:*``) whose use is general (``methodology_gwp.use_of``): rows limited to refrigerants,
+      or embedded in third-party factors, are not compared. The row's set against the set the workbook's own GWP values
+      are: CH4 25 and N2O 298 is AR4, 28 and 265 is AR5, 27 (or 29.8, fossil) and 273 is AR6. Mixed values (28 with
+      298, or 34 with 298) say nothing: Claire's open question 15.
+    There is no issue when there is no workbook, when it cites nothing, cites something this cannot read, or when the
+    cited source is a stray note away from the factor rows (``company_column.rules.EF_SOURCE_FAR``).
 
 ``not_100_year``
     A GWP row with a 20-year or a 500-year time horizon. "Not stated" raises nothing.
 
-Resolve. An issue has a fingerprint (what it compares). ``resolve`` stores ``{code, fingerprint, by, at, note?}`` as an
-event of the field's history; an issue is resolved while an event with its code and its current fingerprint is there.
-Change the row, or the workbook value, and the fingerprint changes: the issue is open again. The calculation never
+Resolve. An issue has a fingerprint (what it compares). One ``resolve`` clears every open issue of the row: it stores
+``{code, fingerprint, by, at, note?}`` for each as an event of the field's history, and keeps the latest of each code on
+the record (``resolutions``), so the 50-event history cap cannot reopen it. An issue is resolved while a resolution with
+its code and its current fingerprint is there. Change the row, or the workbook value, and the fingerprint changes: the
+issue is open again. The calculation never
 reads a resolution: Resolve clears the red box, and the verifier still clicks Accept.
 """
 
@@ -32,13 +39,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from backend.app.services import ef_source, review_field
+from backend.app.services import ef_source, methodology_gwp, review_field
+from backend.app.services.company_column.rules import EF_SOURCE_FAR
 from backend.app.services.request_service import Actor, stamp
 
 MISMATCH, NOT_100_YEAR = "mismatch", "not_100_year"
 RESOLVE_ACTION = "resolve"  # the history event
 MAX_NOTE = review_field.MAX_REASON
-_FACTOR_PREFIXES = (f"{ef_source.ROW_PREFIX['s1']}:", f"{ef_source.ROW_PREFIX['s2']}:")
+_FACTOR_PREFIX = f"{ef_source.ROW_PREFIX['s1']}:"  # Scope 1 only: the workbook is the stationary combustion workbook
+RESOLUTIONS = "resolutions"  # the record's latest resolution per issue code
 _GWP_ID = "gwp"
 _BAD_HORIZONS = ("20-year", "500-year")
 _MAX_WORDS = 120  # a quoted word run in a message
@@ -72,9 +81,9 @@ class Issue:
 # --- what a row holds and what the workbook says ------------------------------------------------------------------
 
 def has_issues(field_id: str) -> bool:
-    """Only the emission factor rows and the GWP rows can have an issue."""
+    """Only the Scope 1 emission factor rows and the GWP rows can have an issue."""
 
-    return field_id.startswith(_FACTOR_PREFIXES) or field_id == _GWP_ID or field_id.startswith(f"{_GWP_ID}:")
+    return field_id.startswith(_FACTOR_PREFIX) or field_id == _GWP_ID or field_id.startswith(f"{_GWP_ID}:")
 
 
 def current_value(record: Mapping[str, Any]) -> Any:
@@ -95,7 +104,8 @@ def current_value(record: Mapping[str, Any]) -> Any:
 
 def _workbook_value(state: Mapping[str, Any] | None, value_id: str) -> Any:
     """One engagement-wide company value: the reviewer's accepted or edited value, else what the locator found. A
-    rejected value, or none found, is None."""
+    rejected value, or none found, is None. A text the locator took from a stray cell (``EF_SOURCE_FAR``) that nobody
+    accepted is None too."""
 
     if not state:
         return None
@@ -107,7 +117,9 @@ def _workbook_value(state: Mapping[str, Any] | None, value_id: str) -> Any:
         if decision.get("status") == review_field.REJECTED:
             return None
     found = ((state.get("located") or {}).get("found") or {}).get(value_id)
-    return found.get("value") if isinstance(found, Mapping) else None
+    if not isinstance(found, Mapping) or str(found.get("reason") or "").endswith(EF_SOURCE_FAR):
+        return None
+    return found.get("value")
 
 
 def workbook_facts(state: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -159,17 +171,28 @@ def _fingerprint(*parts: Any) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
-def _factor_issues(value: Any, facts: Mapping[str, Any]) -> list[Issue]:
+def _factor_words(value: Any) -> str:
+    if not isinstance(value, Mapping):
+        return ""
+    return " ".join(" ".join(str(value.get(k) or "").strip() for k in ("database", "edition")).split())
+
+
+def _factor_issues(value: Any, facts: Mapping[str, Any], others: Iterable[Any] = ()) -> list[Issue]:
+    """``others``: the values of the other Scope 1 rows. The row is a mismatch only when it disagrees with the workbook
+    and none of the others agrees with it (or cannot be compared)."""
+
     cited = facts.get("ef_source")
-    if not isinstance(value, Mapping) or not isinstance(cited, str) or not cited.strip():
+    words = _factor_words(value)
+    if not isinstance(cited, str) or not cited.strip() or not words:
         return []
-    words = " ".join(str(value.get(k) or "").strip() for k in ("database", "edition")).strip()
-    words = " ".join(words.split())
-    if not words:
-        return []
-    row, theirs = _identity(words), _identity(cited)
+    theirs = _identity(cited)
+    row = _identity(words)
     if _same_database(row, theirs) is not False:
         return []
+    for other in others:
+        other_words = _factor_words(other)
+        if other_words and _same_database(_identity(other_words), theirs) is not False:
+            return []
     message = (f"The company's statement names '{_clip(words)}', but its own workbook cites '{_clip(cited)}'. "
                "Check which database the company used.")
     return [Issue(MISMATCH, message, _fingerprint(MISMATCH, row, theirs))]
@@ -196,7 +219,8 @@ def _gwp_issues(value: Any, facts: Mapping[str, Any]) -> list[Issue]:
         issues.append(Issue(NOT_100_YEAR, f"The time horizon is {horizon}. Sustentra calculates with 100-year GWP "
                                           "values only.", _fingerprint(NOT_100_YEAR, horizon)))
     gwp = facts.get("gwp") or {}
-    implied = implied_set(gwp) if gwp else None
+    general = methodology_gwp.use_of(value.get("applies_to")) == methodology_gwp.GENERAL
+    implied = implied_set(gwp) if gwp and general else None
     if implied is not None and isinstance(gwp_set, str) and gwp_set in ("AR4", "AR5", "AR6") and gwp_set != implied:
         values = ", ".join(f"{gas} {gwp[gas]:g}" for gas in _GWP_SET_OF if gas in gwp)
         issues.append(Issue(MISMATCH, f"The company's statement names {gwp_set}, but the GWP values in its workbook "
@@ -205,22 +229,30 @@ def _gwp_issues(value: Any, facts: Mapping[str, Any]) -> list[Issue]:
     return issues
 
 
-def issues_of(field_id: str, record: Mapping[str, Any], facts: Mapping[str, Any] | None) -> list[Issue]:
-    """Every issue the row has now (resolved or not), the one that stops the calculation first."""
+def issues_of(field_id: str, record: Mapping[str, Any], facts: Mapping[str, Any] | None,
+              stored: Mapping[str, Mapping[str, Any]] | None = None) -> list[Issue]:
+    """Every issue the row has now (resolved or not), the one that stops the calculation first. ``stored``: every
+    Methodology record of the engagement, for the other Scope 1 rows a factor row is compared with."""
 
     if not has_issues(field_id) or record.get("removed"):
         return []
     value = current_value(record)
-    if field_id.startswith(_FACTOR_PREFIXES):
-        return _factor_issues(value, facts or {})
+    if field_id.startswith(_FACTOR_PREFIX):
+        others = [current_value(r) for k, r in (stored or {}).items()
+                  if k != field_id and k.startswith(_FACTOR_PREFIX) and not r.get("removed")]
+        return _factor_issues(value, facts or {}, others)
     return _gwp_issues(value, facts or {})
 
 
 # --- Resolve ------------------------------------------------------------------------------------------------------------
 
 def resolution_of(record: Mapping[str, Any], issue: Issue) -> Mapping[str, Any] | None:
-    """The newest Resolve event for this issue as it is now (same code, same fingerprint), or None."""
+    """The newest resolution of this issue as it is now (same code, same fingerprint), or None: the one kept on the
+    record, else a Resolve event still in the history."""
 
+    kept = (record.get(RESOLUTIONS) or {}).get(issue.code)
+    if isinstance(kept, Mapping) and kept.get("fingerprint") == issue.fingerprint:
+        return kept
     for event in reversed(record.get("history") or []):
         if (isinstance(event, Mapping) and event.get("action") == RESOLVE_ACTION and event.get("code") == issue.code
                 and event.get("fingerprint") == issue.fingerprint):
@@ -228,14 +260,16 @@ def resolution_of(record: Mapping[str, Any], issue: Issue) -> Mapping[str, Any] 
     return None
 
 
-def open_issues(field_id: str, record: Mapping[str, Any], facts: Mapping[str, Any] | None) -> list[Issue]:
-    return [i for i in issues_of(field_id, record, facts) if resolution_of(record, i) is None]
+def open_issues(field_id: str, record: Mapping[str, Any], facts: Mapping[str, Any] | None,
+                stored: Mapping[str, Mapping[str, Any]] | None = None) -> list[Issue]:
+    return [i for i in issues_of(field_id, record, facts, stored) if resolution_of(record, i) is None]
 
 
-def view(field_id: str, record: Mapping[str, Any], facts: Mapping[str, Any] | None) -> dict[str, Any] | None:
+def view(field_id: str, record: Mapping[str, Any], facts: Mapping[str, Any] | None,
+         stored: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any] | None:
     """The row's ``issue`` on the page: the first open one, else the first resolved one, else None."""
 
-    found = issues_of(field_id, record, facts)
+    found = issues_of(field_id, record, facts, stored)
     if not found:
         return None
     issue = next((i for i in found if resolution_of(record, i) is None), found[0])
@@ -252,36 +286,40 @@ def clean_note(note: Any) -> str | None:
 
 
 def resolve(field_id: str, record: Mapping[str, Any], label: str, facts: Mapping[str, Any] | None, actor: Actor,
-            now: datetime, note: Any = None) -> dict[str, Any]:
-    """Resolve the row's first open issue: one history event, nothing else changes (the decision, the value and the
-    calculation stay as they are). 409 when the row has no open issue."""
+            now: datetime, note: Any = None, stored: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """Resolve every open issue of the row: one history event and one kept resolution per issue, nothing else changes
+    (the decision, the value and the calculation stay as they are). 409 when the row has no open issue."""
 
     text = clean_note(note)
-    pending = open_issues(field_id, record, facts)
+    pending = open_issues(field_id, record, facts, stored)
     if not pending:
         raise review_field.ReviewConflict(f"'{label}' has no open issue to resolve.")
-    issue = pending[0]
-    event: dict[str, Any] = {"at": stamp(now), "by": review_field.by(actor), "action": RESOLVE_ACTION,
-                             "code": issue.code, "fingerprint": issue.fingerprint}
-    if text:
-        event["note"] = text
+    events: list[dict[str, Any]] = []
+    for issue in pending:
+        event: dict[str, Any] = {"at": stamp(now), "by": review_field.by(actor), "action": RESOLVE_ACTION,
+                                 "code": issue.code, "fingerprint": issue.fingerprint}
+        if text:
+            event["note"] = text
+        events.append(event)
     out = copy.deepcopy(dict(record))
-    out["history"] = review_field.fit([*record.get("history", []), event], out)
-    if not out["history"] or out["history"][-1] != event:
+    out[RESOLUTIONS] = {**(record.get(RESOLUTIONS) or {}),
+                        **{e["code"]: {k: v for k, v in e.items() if k not in ("action", "code")} for e in events}}
+    out["history"] = review_field.fit([*record.get("history", []), *events], out)
+    if not out["history"] or out["history"][-1] != events[-1]:
         raise review_field.ReviewInvalid("This field's history is too long to record another change.")
     return out
 
 
 def open_lines(field_ids: Iterable[str], stored: Mapping[str, Mapping[str, Any]], facts: Mapping[str, Any] | None,
                label_of: Mapping[str, str]) -> list[dict[str, str]]:
-    """The lines (of a box) that have an open issue: ``{field_id, label, code, message}``, in the order given."""
+    """The lines with an open issue: ``{field_id, label, code, message}``, in the order given."""
 
     out = []
     for field_id in field_ids:
         record = stored.get(field_id)
         if record is None:
             continue
-        for issue in open_issues(field_id, record, facts):
+        for issue in open_issues(field_id, record, facts, stored):
             out.append({"field_id": field_id, "label": label_of.get(field_id, field_id), "code": issue.code,
                         "message": issue.message})
     return out

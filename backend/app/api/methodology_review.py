@@ -209,16 +209,18 @@ async def _facts(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, Any]
     return issues.workbook_facts(company_column.by_line(events).get(company_values.ENGAGEMENT_KEY))
 
 
-def _with_issue(item: dict[str, Any], record: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
+def _with_issue(item: dict[str, Any], record: dict[str, Any], facts: dict[str, Any],
+                stored: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """The row as the API returns it, with its ``issue`` (``{code, message, resolved, resolved_by, resolved_at}`` or
-    null)."""
+    null). ``stored``: every Methodology record, for the other Scope 1 rows a factor row is compared with."""
 
-    return {**item, "issue": issues.view(str(record["field_id"]), record, facts)}
+    return {**item, "issue": issues.view(str(record["field_id"]), record, facts, stored)}
 
 
 async def _public_with_issue(db: AsyncSession, engagement: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-    facts = await _facts(db, engagement) if issues.has_issues(str(record["field_id"])) else {}
-    return _with_issue(_public(record), record, facts)
+    if not issues.has_issues(str(record["field_id"])):
+        return _with_issue(_public(record), record, {})
+    return _with_issue(_public(record), record, await _facts(db, engagement), await _all_records(db, engagement))
 
 
 def new_client(settings: Settings) -> LlmClient | None:
@@ -481,7 +483,7 @@ async def get_methodology_review(
     fields = []
     for f in rules.CATALOG:
         record = stored.get(f["field_id"]) or rules.new_record(f["field_id"])
-        item = {**_with_issue(_public(record), record, facts), "display_state": rules.display_state(record, meta),
+        item = {**_with_issue(_public(record), record, facts, stored), "display_state": rules.display_state(record, meta),
                 "shown": rules.is_shown(f, record, meta, stored)}
         fields.append(item)
     catalog = [dict(f) for f in rules.CATALOG]
@@ -489,7 +491,7 @@ async def get_methodology_review(
         definition = rules.row_field(key)
         if definition is not None and not record.get("removed"):
             definition["user_added"] = bool(record.get("user_added"))  # the record's flag is the truth
-            fields.append({**_with_issue(_public(record), record, facts), "display_state": rules.HAS_VALUE,
+            fields.append({**_with_issue(_public(record), record, facts, stored), "display_state": rules.HAS_VALUE,
                            "shown": True})
             catalog.append(definition)
     return {
@@ -531,7 +533,7 @@ async def _act(action: str, field_id: str, request: Request, user: CurrentUser, 
     now, actor = _now(), actor_of(user)
     latest_year = rules.period_end_year(engagement)  # the latest base year
     if action == "accept" and issues.has_issues(field_id):
-        found = issues.open_issues(field_id, record, await _facts(db, engagement))
+        found = issues.open_issues(field_id, record, await _facts(db, engagement), await _all_records(db, engagement))
         if found:  # Resolve first, then Accept (Claire, 9 Dec)
             raise HTTPException(status_code=409, detail=box_rules.line_issue_detail(field_id, str(field["label"]), found[0]))
     with _rules():
@@ -652,19 +654,20 @@ async def resolve_field(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     """Resolve the issue (the red box) of an emission factor or GWP row, with an optional note. It stores
-    ``{code, fingerprint, by, at, note}`` in the field's history and writes one audit event. Nothing else changes: the
+    ``{code, fingerprint, by, at, note}`` for every open issue of the row, in the field's history and (the latest of each
+    code) on the record, and writes one audit event. Nothing else changes: the
     decision, the value and every number stay as they are, and the calculation never reads it. The row is then still
     to be accepted. The issue opens again when what it compares changes. 409 when the row has no open issue."""
 
     with _busy():
         field, record = await _locked(db, engagement, field_id, user)
-    facts = await _facts(db, engagement)
+    facts, stored = await _facts(db, engagement), await _all_records(db, engagement)
     with _rules():
         updated = issues.resolve(field_id, record, str(field["label"]), facts, actor_of(user), _now(),
-                                 body.note if body else None)
+                                 body.note if body else None, stored)
     saved = await _save(db, engagement, field_id, updated, user)
     await _audit(db, request, user, engagement, field_id, issues.RESOLVE_ACTION, rules.status_of(saved))
-    return _with_issue(_public(saved), saved, facts)
+    return _with_issue(_public(saved), saved, facts, {**stored, field_id: saved})
 
 
 def _box_or_404(box: str) -> str:
@@ -756,7 +759,7 @@ async def accept_box(
     )
     saved = {i: r for i, r in accepted}
     return {"box": box, "label": rules.BOX_LABELS[box], "accepted": list(saved), "skipped": skipped,
-            "fields": [_with_issue(_public(r), r, facts) for r in saved.values()]}
+            "fields": [_with_issue(_public(r), r, facts, {**stored, **saved}) for r in saved.values()]}
 
 
 @router.get("/engagements/{engagement_id}/methodology-review/boxes/{box}/history", response_model=dict[str, Any])

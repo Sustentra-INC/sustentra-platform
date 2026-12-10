@@ -108,8 +108,10 @@ def field_ids_of(box: str, stored: Mapping[str, Mapping[str, Any]]) -> list[str]
 
 def open_issue_lines(box: str, stored: Mapping[str, Mapping[str, Any]], facts: Mapping[str, Any] | None
                      ) -> list[dict[str, str]]:
-    """The lines of the box that are on the page and have an open issue (``{field_id, label, code, message}``), in the
-    order the plan takes them. ``facts`` is what the company's workbook says (``methodology_issues.workbook_facts``)."""
+    """The lines of the box that are on the page, are not accepted yet, and have an open issue (``{field_id, label,
+    code, message}``), in the order the plan takes them. A line accepted before issues existed keeps its red box (it
+    still needs Resolve) but does not stop the box. ``facts`` is what the company's workbook says
+    (``methodology_issues.workbook_facts``)."""
 
     if not rules.box_shown(box, stored):
         return []
@@ -119,6 +121,8 @@ def open_issue_lines(box: str, stored: Mapping[str, Mapping[str, Any]], facts: M
     for field_id in sorted(field_ids_of(box, stored)):
         field, record = _definition(field_id), stored.get(field_id)
         if field is None or record is None or not rules.is_shown(field, record, meta, stored):
+            continue
+        if rules.status_of(record) == review_field.ACCEPTED:
             continue
         shown.append(field_id)
         labels[field_id] = str(field["label"])

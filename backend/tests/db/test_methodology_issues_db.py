@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from backend.app.services.company_column.rules import EF_SOURCE_FAR
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     A_MEMBER,
     BASE,
@@ -24,6 +25,7 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     seeded,
 )
 from backend.tests.db.test_methodology_box_actions_db import accept_box, gas_total, rows_of, sug
+from backend.tests.db.test_methodology_boxes_db import decided, seed
 from backend.tests.db.test_methodology_review import act, add_row, no_known_values, record, review, suggest  # noqa: F401 - no_known_values is an autouse fixture
 
 FACTOR = "factor:scope1"
@@ -41,14 +43,16 @@ def record_issue(fields: list[dict[str, Any]], field_id: str) -> Any:
     return next(f for f in fields if f["field_id"] == field_id)["issue"]
 
 
-def workbook(eid: str, found: dict[str, Any], seq: int = 1) -> None:
+def workbook(eid: str, found: dict[str, Any], seq: int = 1, far: bool = False) -> None:
     """What a locate run stored for the company's workbook: the engagement-wide values."""
 
     event = {"line_key": "company-workbook", "stream": "company|located|", "target": "company", "target_id": "located",
              "side": None, "seq": seq,
              "record": {"document_id": "WB-1", "file_name": "company.xlsx", "located_at": "2026-12-04T12:00:00Z",
                         "by": {"name": "Rita", "login": "r"}, "ai": "off", "read_in_part": False,
-                        "found": {k: {"value": v, "origin": "rules"} for k, v in found.items()}, "not_found": [],
+                        "found": {k: {"value": v, "origin": "rules",
+                                      "reason": "the text naming the emission factor source" + (EF_SOURCE_FAR if far else "")}
+                                  for k, v in found.items()}, "not_found": [],
                         "ambiguous": {}}}
     asyncio.run(_admin(
         "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload, created_by, updated_by) "
@@ -80,9 +84,34 @@ def test_a_factor_row_that_names_another_database_year_than_the_workbook_shows_a
                      "message": "The company's statement names 'EPA GHG Emission Factors Hub 2025', but its own workbook "
                                 "cites 'EPA GHG Emission Factors Hub 2024'. Check which database the company used."}
     other = factor_row(eid, "40 CFR Part 98 Subpart C", "")
-    assert issue(eid, other)["code"] == "mismatch"  # a different database
+    assert issue(eid, other)["code"] == "mismatch" and issue(eid, field_id)["code"] == "mismatch"  # none agrees
     same = factor_row(eid, "EPA Hub", "2024")
-    assert issue(eid, same) is None  # the same database and year, worded differently
+    # one Scope 1 row agrees with the workbook (the same database and year, worded differently): no row has an issue
+    assert issue(eid, same) is None and issue(eid, field_id) is None and issue(eid, other) is None
+
+
+def test_a_scope_2_factor_row_never_has_a_mismatch_and_cannot_be_resolved() -> None:
+    eid = create()["id"]
+    workbook(eid, {"ef_source": "EPA GHG Emission Factors Hub 2025"})
+    scope2 = add_row(eid, "factor:scope2").json()["field"]["field_id"]
+    assert act(eid, scope2, "edit", {"value": {"database": "eGRID", "edition": "2023", "source_id": None}}).status_code == 200
+    assert issue(eid, scope2) is None
+    assert resolve(eid, scope2).status_code == 409
+    assert act(eid, scope2, "accept").status_code == 200
+
+
+def test_a_workbook_source_found_away_from_the_factor_rows_raises_nothing() -> None:
+    eid = create()["id"]
+    workbook(eid, {"ef_source": "40 CFR Part 98"}, far=True)
+    field_id = factor_row(eid, "EPA Hub", "2025")
+    assert issue(eid, field_id) is None
+
+
+def test_a_gwp_row_for_refrigerants_only_is_not_compared_with_the_workbook() -> None:
+    eid = create()["id"]
+    workbook(eid, {"gwp.CH4": 25, "gwp.N2O": 298})
+    suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year", "applies_to": "HFC refrigerants only"}))
+    assert issue(eid, "gwp") is None
 
 
 def test_a_gwp_row_that_names_another_ar_than_the_workbooks_values_shows_a_mismatch() -> None:
@@ -226,14 +255,40 @@ def test_a_factor_box_is_stopped_by_a_mismatch_and_accepts_once_it_is_resolved()
     eid = create()["id"]
     workbook(eid, {"ef_source": "EPA Hub 2024"})
     bad = factor_row(eid, "EPA Hub", "2025")
-    good = factor_row(eid, "EPA Hub", "2024")
+    also_bad = factor_row(eid, "40 CFR Part 98 Subpart C", "")
     refused = accept_box(eid, "factors")
-    assert refused.status_code == 409 and [ln["field_id"] for ln in refused.json()["detail"]["lines"]] == [bad]
-    assert refused.json()["detail"]["lines"][0]["code"] == "mismatch"
+    assert refused.status_code == 409 and {ln["field_id"] for ln in refused.json()["detail"]["lines"]} == {bad, also_bad}
+    assert {ln["code"] for ln in refused.json()["detail"]["lines"]} == {"mismatch"}
     assert resolve(eid, bad).status_code == 200
+    assert accept_box(eid, "factors").status_code == 409  # the other one is still open
+    assert resolve(eid, also_bad).status_code == 200
     done = accept_box(eid, "factors")
-    assert done.status_code == 200 and set(done.json()["accepted"]) == {bad, good}
+    assert done.status_code == 200 and set(done.json()["accepted"]) == {bad, also_bad}
     assert all(f["issue"] is None or f["issue"]["resolved"] for f in done.json()["fields"])
+
+
+def test_one_resolve_clears_every_open_issue_of_the_row() -> None:
+    eid = create()["id"]
+    workbook(eid, {"gwp.CH4": 25, "gwp.N2O": 298})
+    suggest(eid, "gwp", sug({"set": "AR5", "horizon": "20-year"}))
+    assert issue(eid, "gwp")["code"] == "not_100_year"
+    body = resolve(eid, "gwp").json()
+    assert body["issue"]["resolved"] is True
+    stored = record(eid, "gwp")
+    assert [e["code"] for e in stored["history"] if e["action"] == "resolve"] == ["not_100_year", "mismatch"]
+    assert resolve(eid, "gwp").status_code == 409  # nothing is left open
+
+
+def test_a_line_accepted_before_issues_existed_keeps_its_red_box_but_does_not_block_the_box() -> None:
+    eid = create()["id"]
+    workbook(eid, {"gwp.CH4": 25, "gwp.N2O": 298})
+    seed(eid, "gwp", decided({"set": "AR5", "horizon": "100-year"}))
+    row = "gwp:ab12cd34ef56"
+    suggest(eid, row, sug({"set": "AR6", "horizon": "100-year", "applies_to": "HFC refrigerants only"}))
+    assert issue(eid, "gwp")["resolved"] is False  # still shown
+    done = accept_box(eid, "gwp")
+    assert done.status_code == 200 and done.json()["accepted"] == [row]
+    assert resolve(eid, "gwp").status_code == 200 and issue(eid, "gwp")["resolved"] is True  # Resolve still clears it
 
 
 # --- the numbers --------------------------------------------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import pytest
 from backend.app.services import methodology_boxes as boxes
 from backend.app.services import methodology_issues as issues
 from backend.app.services import review_field
+from backend.app.services.company_column.rules import EF_SOURCE_FAR
 from backend.app.services.request_service import Actor
 
 ACTOR = Actor(user_id="u1", name="Ada Admin", login="ada@acme.test")
@@ -47,7 +48,6 @@ def codes(field_id: str, record: dict[str, Any], f: dict[str, Any] | None) -> li
     (("EPA Hub", "2025"), "DEFRA 2025", True),  # a database no loaded source is: the families are compared
     (("DEFRA", "2024"), "UK Government DEFRA 2025", True),  # the same family, a different year
     (("DEFRA", "2025"), "DEFRA conversion factors 2025", False),
-    (("eGRID", "2023"), "EPA Hub 2025", True),
     (("EPA Hub", ""), "EPA Hub 2025", False),  # a year only one side gives is not a disagreement
     (("Some in-house table", "2025"), "EPA Hub 2025", False),  # a name that cannot be placed says nothing
     (("EPA Hub", "2025"), "EPA Hub 2025 and 40 CFR Part 98", False),  # a cited text that names two databases says nothing
@@ -148,13 +148,78 @@ def test_the_not_100_year_message() -> None:
     assert issue.message == "The time horizon is 20-year. Sustentra calculates with 100-year GWP values only."
 
 
-def test_a_row_with_both_issues_shows_the_one_that_stops_the_calculation_first_then_the_other() -> None:
+def test_a_row_with_both_issues_shows_the_one_that_stops_the_calculation_first_and_one_resolve_clears_both() -> None:
     record = row("gwp", {"set": "AR5", "horizon": "20-year"})
     f = facts(None, CH4=25, N2O=298)
     assert codes("gwp", record, f) == ["not_100_year", "mismatch"]
     assert issues.view("gwp", record, f)["code"] == "not_100_year"  # type: ignore[index]
     resolved = issues.resolve("gwp", record, "GWP", f, ACTOR, NOW)
-    assert issues.view("gwp", resolved, f)["code"] == "mismatch" and not issues.view("gwp", resolved, f)["resolved"]  # type: ignore[index]
+    assert issues.open_issues("gwp", resolved, f) == []
+    assert issues.view("gwp", resolved, f)["resolved"] is True  # type: ignore[index]
+    assert [e["code"] for e in resolved["history"]] == ["not_100_year", "mismatch"]
+
+
+# --- where an issue is not raised (#599 review) ---------------------------------------------------------------------------
+
+def test_scope_2_factor_rows_never_have_a_mismatch_the_workbook_is_the_stationary_one() -> None:
+    scope2 = "factor:scope2:ab12cd34ef56"
+    record = row(scope2, {"database": "eGRID", "edition": "2023"})
+    assert not issues.has_issues(scope2) and codes(scope2, record, facts("EPA GHG Emission Factors Hub 2025")) == []
+
+
+def test_with_several_scope_1_rows_a_mismatch_is_raised_only_when_none_agrees_with_the_workbook() -> None:
+    other = "factor:scope1:cd34ef56ab12"
+    hub24 = row(FACTOR, {"database": "EPA Hub", "edition": "2024"})
+    hub25 = row(other, {"database": "EPA Hub", "edition": "2025"})
+    stored = {FACTOR: hub24, other: hub25}
+    f = facts("EPA Hub 2025")
+    assert issues.issues_of(FACTOR, hub24, f, stored) == [] and issues.issues_of(other, hub25, f, stored) == []
+    assert [i.code for i in issues.issues_of(FACTOR, hub24, f, {FACTOR: hub24})] == ["mismatch"]  # alone it disagrees
+    cfr = row(other, {"database": "40 CFR Part 98", "edition": ""})
+    both_off = {FACTOR: hub24, other: cfr}
+    assert [i.code for i in issues.issues_of(FACTOR, hub24, f, both_off)] == ["mismatch"]
+    assert [i.code for i in issues.issues_of(other, cfr, f, both_off)] == ["mismatch"]
+    unplaced = row(other, {"database": "Some in-house table", "edition": ""})
+    assert issues.issues_of(FACTOR, hub24, f, {FACTOR: hub24, other: unplaced}) == []  # one that cannot be compared is enough
+    removed = {**hub25, "removed": True}
+    assert [i.code for i in issues.issues_of(FACTOR, hub24, f, {FACTOR: hub24, other: removed})] == ["mismatch"]
+
+
+@pytest.mark.parametrize("note, raised", [("", True), ("default", True), ("HFC refrigerants only", False),
+                                           ("embedded in the third-party factors", False)])
+def test_a_gwp_row_limited_to_refrigerants_or_embedded_in_factors_is_not_compared_with_the_workbook(
+        note: str, raised: bool) -> None:
+    record = row(GWP_ROW, {"set": "AR5", "horizon": "100-year", "applies_to": note})
+    assert codes(GWP_ROW, record, facts(None, CH4=25, N2O=298)) == (["mismatch"] if raised else [])
+
+
+def test_a_20_year_refrigerant_row_is_still_not_100_year() -> None:
+    record = row(GWP_ROW, {"set": "AR5", "horizon": "20-year", "applies_to": "refrigerants only"})
+    assert codes(GWP_ROW, record, None) == ["not_100_year"]
+
+
+@pytest.mark.parametrize("workbook", [{"CH4": 28, "N2O": 298}, {"CH4": 34, "N2O": 298}])
+def test_mixed_gwp_values_in_the_workbook_raise_nothing_claires_question_15(workbook: dict[str, float]) -> None:
+    assert codes("gwp", row("gwp", {"set": "AR5", "horizon": "100-year"}), facts(None, **workbook)) == []
+
+
+def test_a_workbook_source_found_away_from_the_factor_rows_cites_nothing_unless_a_person_accepted_it() -> None:
+    far = {"located": {"found": {"ef_source": {"value": "40 CFR 98", "reason": "the text naming the emission factor source"
+                                                                              + EF_SOURCE_FAR}}}, "decisions": {}}
+    assert issues.workbook_facts(far)["ef_source"] is None
+    near = {"located": {"found": {"ef_source": {"value": "40 CFR 98", "reason": "the text naming the emission factor source"}}},
+            "decisions": {}}
+    assert issues.workbook_facts(near)["ef_source"] == "40 CFR 98"
+    accepted = {**far, "decisions": {"ef_source": {"decision": {"status": "accepted", "value": "40 CFR 98"}}}}
+    assert issues.workbook_facts(accepted)["ef_source"] == "40 CFR 98"
+
+
+def test_a_resolution_survives_the_history_cap() -> None:
+    record = row("gwp", {"set": "AR5", "horizon": "20-year"}, "accepted")
+    resolved = issues.resolve("gwp", record, "GWP", None, ACTOR, NOW)
+    crowded = {**resolved, "history": [{"at": "x", "by": {}, "action": "edit"}] * 50}  # the Resolve event has dropped out
+    assert issues.open_issues("gwp", crowded, None) == []
+    assert issues.view("gwp", crowded, None)["resolved"] is True  # type: ignore[index]
 
 
 # --- Resolve ----------------------------------------------------------------------------------------------------------------
@@ -166,7 +231,11 @@ def test_resolve_stores_code_fingerprint_who_when_and_the_note_in_the_history_an
     assert resolved["history"] == [{"at": "2026-12-10T09:30:00.000Z", "by": {"name": "Ada Admin", "login": "ada@acme.test"},
                                     "action": "resolve", "code": "not_100_year", "fingerprint": issue.fingerprint,
                                     "note": "The company confirmed it."}]
-    assert {k: v for k, v in resolved.items() if k != "history"} == {k: v for k, v in record.items() if k != "history"}
+    assert {k: v for k, v in resolved.items() if k not in ("history", "resolutions")} == {
+        k: v for k, v in record.items() if k != "history"}
+    assert resolved["resolutions"] == {"not_100_year": {"at": "2026-12-10T09:30:00.000Z", "fingerprint": issue.fingerprint,
+                                                         "by": {"name": "Ada Admin", "login": "ada@acme.test"},
+                                                         "note": "The company confirmed it."}}
     view = issues.view("gwp", resolved, None)
     assert view == {"code": "not_100_year", "message": issue.message, "resolved": True,
                     "resolved_by": {"name": "Ada Admin", "login": "ada@acme.test"}, "resolved_at": "2026-12-10T09:30:00.000Z"}
@@ -234,6 +303,16 @@ def test_a_box_lists_every_line_with_an_open_issue_and_a_resolved_one_is_left_of
     detail = boxes.box_issue_detail("gwp", boxes.open_issue_lines("gwp", stored, None))
     assert detail["code"] == "box_has_open_issues" and detail["lines"][0]["field_id"] == GWP_ROW
     assert detail["message"] == "'GWP source' can't be accepted while 'GWP set' has an open issue. Resolve it first."
+
+
+def test_a_line_accepted_before_issues_existed_keeps_its_red_box_but_does_not_block_the_box() -> None:
+    accepted = row("gwp", {"set": "AR5", "horizon": "20-year"}, "accepted")
+    other = row(GWP_ROW, {"set": "AR5", "horizon": "500-year"})
+    assert [ln["field_id"] for ln in boxes.open_issue_lines("gwp", {"gwp": accepted}, None)] == []
+    assert issues.view("gwp", accepted, None)["resolved"] is False  # type: ignore[index]  # still shown, still to be resolved
+    assert [ln["field_id"] for ln in boxes.open_issue_lines("gwp", {"gwp": accepted, GWP_ROW: other}, None)] == [GWP_ROW]
+    edited = row("gwp", {"set": "AR5", "horizon": "20-year"}, "edited")
+    assert [ln["field_id"] for ln in boxes.open_issue_lines("gwp", {"gwp": edited}, None)] == ["gwp"]
 
 
 def test_a_removed_row_and_the_other_boxes_have_no_open_lines() -> None:
