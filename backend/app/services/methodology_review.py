@@ -822,8 +822,12 @@ def _carry_edition(record: Mapping[str, Any], field: Mapping[str, Any], value: A
 
     if field.get("kind") != "factor" or not isinstance(value, dict) or "edition" in value:
         return value
-    stored = (record.get("decision") or {}).get("value")
-    edition = stored.get("edition") if isinstance(stored, dict) else None
+    edition = None
+    # the decided value first, else the AI's suggestion the reviewer is editing before any decision
+    for held in ((record.get("decision") or {}).get("value"), (record.get("suggestion") or {}).get("value")):
+        if isinstance(held, dict) and isinstance(held.get("edition"), str) and held["edition"].strip():
+            edition = held["edition"]
+            break
     database = value.get("database")
     if not isinstance(edition, str) or not edition.strip() or not isinstance(database, str):
         return value

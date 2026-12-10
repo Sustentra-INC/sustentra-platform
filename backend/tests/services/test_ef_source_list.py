@@ -306,6 +306,11 @@ def test_saving_a_row_without_an_edition_keeps_the_year_the_row_was_decided_with
     assert m._carry_edition(record, field, {"database": "Our own factors"}) == {"database": "Our own factors"}
     assert m._carry_edition(record, field, {"database": "EPA Hub", "edition": ""}) == {"database": "EPA Hub", "edition": ""}
     assert m._carry_edition({"decision": None}, field, {"database": "EPA Hub"}) == {"database": "EPA Hub"}
+    # a suggestion nobody has decided yet carries its year too
+    suggested = {"decision": None, "suggestion": {"value": {"database": "EPA Hub", "edition": "2024"}}}
+    assert m._carry_edition(suggested, field, {"database": "EPA Hub"}) == {"database": "EPA Hub", "edition": "2024"}
+    edited = m.edit({**row0, **suggested}, field, {"database": "EPA Hub"}, actor, now)
+    assert edited["decision"]["value"] == {"database": "EPA Hub 2024"}
 
 
 def test_a_stored_row_and_a_read_that_joins_the_year_are_the_same_row() -> None:
