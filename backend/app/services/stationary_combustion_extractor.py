@@ -1115,6 +1115,11 @@ class StationaryCombustionExtractor:
     # combusted fuels of this extractor have that rule; electricity, thermal energy, mobile fuel and refrigerant do not.
     CHECKS_UNIT_FIT: bool = True
 
+    def _date_order_texts(self, rows: Sequence[Row]) -> list[str]:
+        """The cells whose slash dates settle day-first or month-first for the document (all of them here)."""
+
+        return [c.text for r in rows for c in r.cells]
+
     def handles(self, targets: Sequence[dict]) -> bool:
         return bool(targets) and all(t.get("canonical_type_id") == self.CANONICAL_TYPE_ID for t in targets)
 
@@ -1129,7 +1134,7 @@ class StationaryCombustionExtractor:
         electricity is Scope 2)."""
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first([c.text for r in rows for c in r.cells]))
+        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
         try:
             if self._document_fuel(rows) is None and not self._is_fuelless_run_log(rows):
                 return False
@@ -1150,7 +1155,9 @@ class StationaryCombustionExtractor:
 
         keyed = [" ".join(t.lower().replace("_", " ").split()) for t in texts]
         for index, text in enumerate(keyed):
-            if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(text):
+            # "Fuel added after run (gal)" is an added-fuel column; a bare "after" or "before" is a level column
+            plain = re.sub(r"\b(?:added|refill(?:ed)?|filled)\s+(?:after|following|at the end of|at end of)\b", " ", text)
+            if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(plain):
                 return index
         return None
 
@@ -1193,7 +1200,7 @@ class StationaryCombustionExtractor:
             raise ValueError("parser_output must include a non-empty 'document_id'.")
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first([c.text for r in rows for c in r.cells]))
+        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
         try:
             outcome = self._extract(rows, parser_output, targets, evidence_id, document_id)
             hidden = [str(n) for n in parser_output.get("hidden_sheets") or []]
@@ -2051,6 +2058,7 @@ class StationaryCombustionExtractor:
                 current.cells.append(cell)
             else:
                 rows.append(Row(cells=[cell], page=cell.page))
+        rows = self._split_stacked_lines(rows)
         for row in rows:
             row.cells.sort(key=lambda c: c.left)
         # Lines without geometry: split columns on runs of 2+ spaces, tabs or pipes. A CSV row
@@ -2081,6 +2089,31 @@ class StationaryCombustionExtractor:
         for index, row in enumerate(rows):
             row.index = index
         return rows
+
+    @staticmethod
+    def _split_stacked_lines(rows: list[Row]) -> list[Row]:
+        """Two lines printed a hair apart (a banner over a table header) can fall in one visual row. Cells of one
+        line never overlap sideways, so a cell that overlaps another and sits higher is a line of its own."""
+
+        result: list[Row] = []
+        for row in rows:
+            boxed = [c for c in row.cells if c.box and c.box["width"] > 0]
+            upper: list[Cell] = []
+            if len(boxed) > 1:
+                for cell in boxed:
+                    for other in boxed:
+                        if other is cell or other.box is None or cell.box is None:
+                            continue
+                        overlap = min(cell.right, other.right) - max(cell.left, other.left)
+                        if (overlap > 0.5 * min(cell.box["width"], other.box["width"])
+                                and cell.box["top"] < other.box["top"]):
+                            upper.append(cell)
+                            break
+            if upper and len(upper) < len(row.cells):
+                result.append(Row(cells=upper, page=row.page))
+                row.cells = [c for c in row.cells if not any(c is u for u in upper)]
+            result.append(row)
+        return result
 
     @staticmethod
     def _hidden_row_ranges(parser_output: dict) -> dict[str, list[tuple[int, int]]]:
@@ -3353,6 +3386,9 @@ class StationaryCombustionExtractor:
             return None
         return Located(found, [cell], above, CONF_TABLE)  # the unit actually found, so the fuel-fit check judges it
 
+    # A transaction list (fuel card) holds dated lines with no quantity; the stationary reader stops at one.
+    SKIP_QUANTITYLESS_DATED_ROWS = False
+
     def _table_records(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         records = self._table_records_core(rows, header_row, columns)
         # Side-by-side quantity columns that name different fuel families ("Diesel gallons | Propane gallons"): each row
@@ -3464,6 +3500,8 @@ class StationaryCombustionExtractor:
             if row.page != current_page or (
                 row.cells[0].box and header_cells[0].box
                 and row.top - last_top > 4 * max(header_cells[0].height, 1e-6)
+                # the line just above is this table's own header repeated (a section's header): not a page break
+                and not [_norm(c.text) for c in rows[row.index - 1].cells] == header_texts
             ):
                 # The table may continue under a repeated header (next page, or after a page footer).
                 repeat = next(
@@ -3547,6 +3585,9 @@ class StationaryCombustionExtractor:
                 qty_cells = [c for c in parts if c is not None and c.text.strip() not in _BLANK_PART]
                 qty_cell = qty_cells[0]
             if qty_cell is None or number is None:
+                if (self.SKIP_QUANTITYLESS_DATED_ROWS and records and dated
+                        and self._dated_rows_follow(rows, position, header_cells, columns)):
+                    continue  # a dated purchase with no quantity (oil, parts) inside a transaction list
                 break  # a usage table's data starts right under its header
             last_top = row.top
             unit_cell = assigned.get(columns["unit"]) if "unit" in columns else None
