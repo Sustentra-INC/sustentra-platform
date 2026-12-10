@@ -3131,14 +3131,14 @@ class StationaryCombustionExtractor:
         for row in rows:
             for cell in row.cells:
                 text = _norm(cell.text)
-                fuel = self._fuel(cell.text) if _SERVICE_TITLE.match(text) else None
-                if fuel is not None and (fuel[0] != "natural_gas" or "natural gas" in text):
-                    titles.append((row, cell, fuel[0]))
+                named = self._fuel(cell.text) if _SERVICE_TITLE.match(text) else None
+                if named is not None and (named[0] != "natural_gas" or "natural gas" in text):
+                    titles.append((row, cell, named[0]))
         if not titles or len({fuel for _, _, fuel in titles}) != 1:
             return None
         units = self._units_by_page(rows)
-        fuel = titles[0][2]
-        if not units or not all(self._unit_fits_fuel(unit, fuel) for found in units.values() for unit in found):
+        title_fuel = titles[0][2]
+        if not units or not all(self._unit_fits_fuel(unit, title_fuel) for found in units.values() for unit in found):
             return None
         if not set(units) <= {row.page for row, _, _ in titles}:
             return None

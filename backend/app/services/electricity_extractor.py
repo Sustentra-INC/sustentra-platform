@@ -121,6 +121,22 @@ def _is_net_line(row: Row) -> bool:
         and any(re.search(r"\d", c.text) for c in row.cells)
 
 
+_OTHER_PERIOD_RE = re.compile(
+    r"\b(?:last|prior|previous|history|annual|average|avg|year|years|12[- ]month|twelve[- ]month|to date|ytd)\b")
+
+
+def _about_another_period(rows: Sequence[Row], position: int) -> bool:
+    """A usage line right under a heading about another period ("Your last 12 months", "Usage history")."""
+
+    page = rows[position].page
+    for above in range(position - 1, max(position - 3, -1), -1):
+        if rows[above].page != page:
+            break
+        if _OTHER_PERIOD_RE.search(_norm(rows[above].text)):
+            return True
+    return False
+
+
 def detect_electricity(text: str) -> tuple[str, str] | None:
     """(energy_type, matched cue) when ``text`` names electricity, else None."""
 
@@ -301,7 +317,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         takes the first. The figure is in the same cell, or in the cell beside a label that stands alone."""
 
         for position, row in enumerate(rows):
-            if row.hidden or not self._in_electric_section(rows, position):
+            if row.hidden or not self._in_electric_section(rows, position) or _about_another_period(rows, position):
                 continue
             for at, cell in enumerate(row.cells):
                 text = " ".join(cell.text.split())
