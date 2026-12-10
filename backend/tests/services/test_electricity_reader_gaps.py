@@ -566,3 +566,190 @@ def test_a_kwh_figure_times_1000_is_scaled() -> None:
     assert full(HEAD + "Total usage: 1,250 kWh x 1000\n") == [(1250.0, None, None, *JAN)]
     assert full(HEAD + "Meter\tPeriod\tkWh x 1000\nM-1\tJan\t12\n") == [(12.0, None, None, *JAN)]
     assert mwh("Usage figures are kWh x 1000\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12\n") == [12.0]
+
+
+# --- round 2 (re-review of 492bf8df) -----------------------------------------------------------------------------
+def pages_bill(*pages: str) -> dict[str, Any]:
+    return {"document_id": "D", "pages": [{"page_number": i + 1, "text": text} for i, text in enumerate(pages)],
+            "text_blocks": [{"block_id": f"b{i}", "page_number": i + 1, "text": text, "confidence": None,
+                             "bounding_box": None, "source_reference_id": None} for i, text in enumerate(pages)],
+            "tables": [], "key_value_pairs": [], "source_references": []}
+
+
+def pages(*texts: str) -> list[float]:
+    return [r["mwh"] for r in _read(pages_bill(*texts))]
+
+
+def halt_message(text: str) -> str:
+    outcome = ElectricityExtractor().extract(text_bill(text), TARGETS, "EV")
+    assert outcome.halt_reason is not None
+    return str(outcome.halt_reason["message"])
+
+
+# H1: riders and adjustments of this bill are not another period's
+@pytest.mark.parametrize("lines", [
+    ("Energy charge\t12,000\tkWh", "Fuel cost adjustment\t12,000\tkWh"),
+    ("Energy charge\t12,000\tkWh", "Power cost adjustment\t12,000\tkWh", "Storm recovery\t12,000\tkWh"),
+    ("Energy charge\t12,000\tkWh", "Corrective maintenance surcharge\t12,000\tkWh"),
+    ("Energy charge\t12,000\tkWh", "2023 rate case rider\t12,000\tkWh"),
+    ("Energy charge (Winter Oct-May)\t12,000\tkWh",),
+    ("Energy (2024 tariff)\t12,000\tkWh",),
+    ("Energy charge - Marketing\t12,000\tkWh",),
+    ("Energy\t12,000\tkWh", "Annual true-up\t3,000\tkWh"),
+    ("Energy\t12,000\tkWh", "Annual true-up\t12,000\tkWh"),
+    ("Energy\t12,000\tkWh", "Late payment charge\t0\tkWh"),
+])
+def test_riders_and_adjustments_of_this_bill_still_read(lines: tuple[str, ...]) -> None:
+    assert full(_charges(*lines)) == [(12.0, None, None, *JAN)]
+
+
+@pytest.mark.parametrize("lines", [
+    ("Energy 12/2024\t6,000\tkWh", "Energy 01/2025\t7,000\tkWh"),
+    ("Dec. energy\t6,000\tkWh", "Jan. energy\t7,000\tkWh"),
+    ("Energy Dec\t6,000\tkWh", "Energy Jan\t7,000\tkWh"),
+])
+def test_a_line_whose_subject_is_another_month_is_left_out(lines: tuple[str, ...]) -> None:
+    assert full(_charges(*lines)) == [(7.0, None, None, *JAN)]
+
+
+def test_lines_with_date_ranges_of_their_own_are_held() -> None:
+    assert full(_charges("Energy 12/01-12/31\t6,000\tkWh", "Energy 01/01-01/31\t7,000\tkWh")) == []
+
+
+def test_a_held_electricity_bill_says_why_not_that_it_has_no_electricity() -> None:
+    message = halt_message(_charges("December energy\t6,000\tkWh", "January energy\t6,000\tkWh"))
+    assert "another period" in message and "No electricity quantity" not in message
+
+
+# H2: a rate's "x 1000" never scales the kWh
+@pytest.mark.parametrize("text", [
+    "Total usage: 12,000 kWh at $/kWh x 1000 = 0.12\n",
+    "Description\tkWh\tRate per kWh x 1000\tAmount\nEnergy\t12,000\t120.00\t$1,440.00\n",
+    "Description\tQuantity\tUnit\tRate ($/kWh x 1000)\tAmount\nEnergy\t12,000\tkWh\t120.00\t$1,440.00\n",
+    "Prices per kWh x 1000\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12,000\n",
+    "Usage: 12,000 kWh (12 blocks of kWh x 1000)\n",
+    "Total usage: 12,000 kWh x 1000 = $1,320.00\n",
+])
+def test_a_rates_x_1000_does_not_scale_the_usage(text: str) -> None:
+    assert mwh(HEAD + text) == [12.0]
+
+
+def test_x_1000_in_brackets_after_the_unit_scales() -> None:
+    assert mwh(HEAD + "Total usage: 1,250 kWh (x1,000)\n") == [1250.0]
+    assert mwh(HEAD + "Meter\tPeriod\tkWh (x1,000)\nM-1\tJan\t1,250\n") == [1250.0]
+
+
+# H3 / H5 / M4: several sites are read only in the clean layouts
+def test_a_period_printed_above_each_address_holds() -> None:
+    text = ("Valley Power and Light\nService period: Dec 01, 2024 to Dec 31, 2024\nService address: 100 Main St\n"
+            "Usage: 5,000 kWh\nService period: Jan 01, 2025 to Jan 31, 2025\nService address: 200 Oak St\n"
+            "Usage: 7,000 kWh\nBilling period: Jan 01, 2025 to Jan 31, 2025\n")
+    assert mwh(text) == []
+    assert "several sites, layout not clear" in halt_message(text)
+
+
+def test_three_sites_with_a_period_above_each_hold() -> None:
+    text = ("Valley Power and Light\nService period: Dec 01, 2024 to Dec 31, 2024\nService address: 100 Main St\n"
+            "Usage: 5,000 kWh\nService period: Jan 01, 2025 to Jan 31, 2025\nService address: 200 Oak St\n"
+            "Usage: 7,000 kWh\nService period: Feb 01, 2025 to Feb 28, 2025\nService address: 300 Elm St\n"
+            "Usage: 9,000 kWh\nTotal: 21,000 kWh\nStatement period: Feb 01, 2025 to Feb 28, 2025\n")
+    assert mwh(text) == []
+
+
+def test_an_address_far_below_the_last_usage_holds() -> None:
+    text = HEAD + ("Service address: 999 HQ Rd\nUsage: 5,000 kWh\nService address: 100 Main St\nUsage: 7,000 kWh\n"
+                   "Charges\nEnergy charge $500\nDelivery $200\nTaxes $30\nTotal $730\nPay by Feb 20\n"
+                   "Service address: 200 Oak St\n")
+    assert mwh(text) == []
+
+
+def test_addresses_under_each_usage_line_hold() -> None:
+    assert mwh(HEAD + "Usage: 5,000 kWh\nService address: 100 Main St\nUsage: 7,000 kWh\nService address: 200 Oak St\n") == []
+    assert mwh(HEAD + "Usage: 5,000 kWh\nMeter A - 100 Main St\nUsage: 7,000 kWh\nMeter B - 200 Oak St\n") == []
+
+
+def test_a_site_block_split_across_pages_holds() -> None:
+    first = HEAD + "Service address: 100 Main St\nUsage: 5,000 kWh\nService address: 200 Oak St\n"
+    assert pages(first, "Meter B\nUsage: 7,000 kWh\n") == []
+    one = HEAD + "Service address: 100 Main St\nUsage: 5,000 kWh\n"
+    assert pages(one, "Service address: 200 Oak St\nService period: Feb 01, 2025 to Feb 28, 2025\nUsage: 7,000 kWh\n") == []
+
+
+def test_a_site_with_no_usage_line_holds() -> None:
+    assert mwh(HEAD + "Service address: 100 Main St\nService address: 200 Oak St\nUsage: 7,000 kWh\nUsage: 5,000 kWh\n") == []
+
+
+def test_a_period_printed_below_each_usage_holds() -> None:
+    text = ("Valley Power and Light\nService address: 100 Main St\nUsage: 5,000 kWh\n"
+            "Service period: Jan 01, 2025 to Jan 31, 2025\nService address: 200 Oak St\nUsage: 7,000 kWh\n"
+            "Service period: Feb 01, 2025 to Feb 28, 2025\n")
+    assert mwh(text) == []
+
+
+def test_a_bill_period_printed_only_at_the_bottom_of_several_sites_holds() -> None:
+    assert mwh("Valley Power and Light\n" + SITES + "Service period: Jan 01, 2025 to Jan 31, 2025\n") == []
+
+
+def test_the_last_sites_address_repeated_at_the_end_is_not_an_ambiguity_even_far_down() -> None:
+    text = HEAD + SITES + "Charges\nEnergy charge $500\nDelivery $200\nTaxes $30\nTotal $730\nPay by Feb 20\nService address: 200 Oak Street\n"
+    assert full(text) == [(5.0, None, "100 Main St", *JAN), (7.0, None, "200 Oak St", *JAN)]
+
+
+def test_a_second_page_of_sites_in_the_clean_layout_is_read() -> None:
+    out = _read(pages_bill(HEAD + "Facility: North Plant\nService address: 100 Main St\nUsage: 5,000 kWh\n",
+                           "Service address: 200 Oak St\nUsage: 7,000 kWh\n"))
+    assert [(r["mwh"], r["address"], r["facility"], r["start"], r["end"]) for r in out] == [
+        (5.0, "100 Main St", None, *JAN), (7.0, "200 Oak St", None, *JAN)]
+
+
+# H4: an other-period heading opens a block
+@pytest.mark.parametrize("text", [
+    "Last year\nPeriod: Jan 2024\nUsage this period: 11,000 kWh\nThis year\nUsage this period: 12,000 kWh\n",
+    "Last year (Jan 2024)\nUsage this period: 11,000 kWh\nThis year (Jan 2025)\nUsage this period: 12,000 kWh\n",
+    "Last year:\nUsage this period: 11,000 kWh\nTotal usage: 12,000 kWh\n",
+    "Same month last year\nUsage this period: 11,000 kWh\nTotal usage: 12,000 kWh\n",
+    "Current period\nUsage this period: 12,000 kWh\nPrevious period\nUsage this period: 11,000 kWh\n",
+    "This year\nUsage this period: 12,000 kWh\nLast year\nUsage this period: 11,000 kWh\n",
+])
+def test_an_other_period_heading_excludes_its_block_even_for_a_this_period_label(text: str) -> None:
+    assert full(HEAD + text) == [(12.0, None, None, *JAN)]
+
+
+@pytest.mark.parametrize("text", [
+    "Previous year\nUsage this period: 11,000 kWh\n",
+    "Last year\nPeriod: Jan 2024\nUsage this period: 11,000 kWh\n",
+])
+def test_an_other_period_block_alone_is_held(text: str) -> None:
+    assert mwh(HEAD + text) == []
+
+
+# M1: one site in two periods with equal figures is not one record
+def test_the_same_meter_in_two_periods_with_equal_figures_holds() -> None:
+    text = ("Valley Power and Light\nMeter A - 100 Main St\nService period: Dec 01, 2024 to Dec 31, 2024\n"
+            "Usage: 5,000 kWh\nMeter A - 100 Main St\nService period: Jan 01, 2025 to Jan 31, 2025\nUsage: 5,000 kWh\n")
+    assert mwh(text) == []
+    text = text.replace("Meter A - 100 Main St\nService period: Jan", "Meter A - 100 Main Street\nService period: Jan")
+    assert mwh(text) == []
+
+
+# M2: the site key
+@pytest.mark.parametrize("a,b", [
+    ("100 Main St, Springfield, IL 62701", "100 Main St, Springfield IL"),
+    ("100 Main St #2", "100 Main St Suite 2"),
+    ("100 Main St Unit 2", "100 Main Street Ste 2"),
+    ("100 Main St Apt 2", "100 Main St #2"),
+    ("100 5th Ave", "100 Fifth Avenue"),
+])
+def test_the_same_address_written_two_ways_is_one_record(a: str, b: str) -> None:
+    out = full(HEAD + f"Service address: {a}\nUsage: 5,000 kWh\nService address: {b}\nUsage: 5,000 kWh\n")
+    assert len(out) == 1 and out[0][0] == 5.0 and out[0][3:] == JAN
+
+
+def test_a_different_unit_is_a_different_site() -> None:
+    text = HEAD + "Service address: 100 Main St Suite 2\nUsage: 5,000 kWh\nService address: 100 Main St Suite 3\nUsage: 7,000 kWh\n"
+    assert [r[0] for r in full(text)] == [5.0, 7.0]
+
+
+# a fee row is never a zero record
+def test_a_late_payment_row_never_makes_a_zero_record() -> None:
+    assert full(_charges("Energy\t12,000\tkWh", "Late payment charge\t0\tkWh")) == [(12.0, None, None, *JAN)]
