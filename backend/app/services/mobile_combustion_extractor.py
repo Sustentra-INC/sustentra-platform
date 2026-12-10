@@ -40,8 +40,10 @@ from backend.app.services.stationary_combustion_extractor import (
     HALT_UNSUPPORTED,
     _DAY_FIRST,
     _LEGAL_SUFFIXES,
+    _MONTHS,
     _TOTAL_ROW_WORDS,
     _blank_dates,
+    Cell,
     ExtractionOutcome,
     Located,
     Row,
@@ -73,8 +75,10 @@ def biodiesel_blend_fuel(pct: int | float) -> str:
 # Non-fuel lines, even when they name a fuel ("Federal excise tax - diesel", "DEF"):
 # a line matching these is never a fuel line.
 NON_FUEL_PATTERNS = re.compile(
-    r"diesel exhaust fluid|\bdef\b|adblue|car ?wash|\bwash\b|oil change|motor oil|engine oil|"
-    r"lubricant|washer fluid|windshield|merchandise|snacks?|convenience|tank rental|cylinder deposit|"
+    r"diesel exhaust fluid|exhaust fluid|exh\.? ?fluid|\bdef\b|\bdef(?=\d)|ad ?blue|\burea\b|car ?wash|\bwash\b|"
+    r"oil change|motor oil|engine oil|lubricant|washer fluid|windshield|"
+    r"additive|anti-? ?gel|injector cleaner|fuel treatment|fuel filter|coolant|antifreeze|grease|"
+    r"merchandise|snacks?|convenience|tank rental|cylinder deposit|"
     r"\bfees?\b|\btax(?:es)?\b|\bexcise\b|surcharge|\bdeposit\b|\bdiscount\b|\brebate\b",
     re.IGNORECASE,
 )
@@ -219,6 +223,8 @@ _STREET = re.compile(
 _PAYMENT_BOILERPLATE = re.compile(r"\baccept(?:ed|s)?\b|\bon\s+file\b|\bwelcome\b|\bhonou?red\b|\bnot\s+required\b",
                                   re.I)
 
+PERIOD_FROM_CYCLE = "period_from_statement_cycle"  # a line with no date of its own: dated by its statement's cycle
+CYCLE_YEAR_END = "statement_cycle_crosses_year_end"  # that cycle runs over a year end: the line may belong to either year
 UNDATED_LINE = "undated_line_not_read"  # a line with a quantity and no date was not read as a purchase: not informational
 
 USE = "use"
@@ -505,15 +511,14 @@ def parse_biofuel_blend(text: str, fuel: str | None = None) -> dict[str, Any] | 
             candidates.append(("ethanol", _num(found.group(1))))
     if re.search(r"ethanol[- ]free|\bno ethanol|non[- ]ethanol", low):
         candidates = [c for c in candidates if c[0] != "ethanol"]
-    for found in _BLEND_RE.finditer(low):
-        letter, digits = found.group(1), found.group(2)
-        before, after = low[:found.start()], low[found.end():]
-        if _NOT_A_FUEL_CODE.search(before) or re.match(r"-\s*[be]?\d", after) or re.search(r"[\d.]-$", before):
-            continue  # "Bay B12", "Pump B-12", a range "B6-B20" or "10-B12" is not a blend
+    codes = _stated_blend_codes(low)  # "Bay B12", "Pump B-12", a range "B6-B20", "approved up to B20" are no blend
+    if len({pct for letter, pct in codes if letter == "b"}) > 1:
+        return None  # two different blends on one line: no one of them is this line's
+    for letter, code_pct in codes:
         if letter == "b" and (re.search(r"diesel|ulsd|\bdsl\b|\bbio", low) or re.fullmatch(r"b\d{1,3}", low)):
-            candidates.append(("biodiesel", int(digits)))
+            candidates.append(("biodiesel", code_pct))
         elif letter == "e" and (re.search(_GRADE_CONTEXT, low) or re.fullmatch(r"e\d{1,3}", low)):
-            candidates.append(("ethanol", int(digits)))
+            candidates.append(("ethanol", code_pct))
     for bio, pct in candidates:
         if not 0 < pct <= (100 if bio == "biodiesel" else 85):
             continue
@@ -539,6 +544,27 @@ def normalize_mobile_fuel(text: str) -> tuple[str, int | float | None, str] | No
     return hit[0], blend["blend_pct"], hit[2]
 
 
+_BLEND_NOT_STATED = re.compile(
+    r"(?:\bup\s*to|\bmax(?:imum)?|\bapproved|\bcompatible|\bcapable|\brated|\bsuitable|\ballowed|\blimit(?:ed)?|"
+    r"\bok(?:ay)?\s+for|\bwarranty|\bto|\bupto)\W*$")
+_BLEND_NOT_STATED_AFTER = re.compile(r"^\s*(?:approved|compatible|capable|ok\b|rated|suitable|allowed)")
+
+
+def _stated_blend_codes(low: str) -> list[tuple[str, int]]:
+    """The "B5" / "E10" codes a product text states as its own blend, in order: not a bay or pump number, not a
+    range ("B6-B20"), and not a blend the text only allows ("approved up to B20", "B20 compatible")."""
+
+    found: list[tuple[str, int]] = []
+    for match in _BLEND_RE.finditer(low):
+        before, after = low[:match.start()], low[match.end():]
+        if _NOT_A_FUEL_CODE.search(before) or re.match(r"-\s*[be]?\d", after) or re.search(r"[\d.]-$", before):
+            continue
+        if _BLEND_NOT_STATED.search(before[-24:]) or _BLEND_NOT_STATED_AFTER.match(after):
+            continue
+        found.append((match.group(1), int(match.group(2))))
+    return found
+
+
 def _normalize_core(text: str) -> tuple[str, int | None, str] | None:
     """(fuel_type, biofuel_blend_pct, matched text) for a product description, or None.
 
@@ -549,26 +575,27 @@ def _normalize_core(text: str) -> tuple[str, int | None, str] | None:
 
     if NON_FUEL_PATTERNS.search(str(text)):
         return None
-    low = _norm(str(text))
+    low = re.sub(r"\b([be])-(\d{1,3})\b", r"\1\2", _norm(str(text)))  # "B-5" is the B5 code ("BD5" stays no fuel line)
+    codes = _stated_blend_codes(low)
+    if len({digits for letter, digits in codes if letter == "b"}) > 1:
+        return None  # "B5 / B20" on one line: two blends, no one of them is this line's: a person reads it
     # A stated biodiesel blend below B100 is diesel with a blend share, even when the
     # product says "biodiesel" ("B20 Biodiesel").
-    for letter, digits in _BLEND_RE.findall(low):
-        if letter == "b" and 1 <= int(digits) < 100 and ("diesel" in low or re.fullmatch(r"b\d{1,2}", low)):
-            return "diesel", int(digits), f"b{digits}"
+    for letter, pct in codes:
+        if letter == "b" and 1 <= pct < 100 and ("diesel" in low or re.fullmatch(r"b\d{1,2}", low)):
+            return "diesel", pct, f"b{pct}"
         # Ethanol blends: E51-E85 is "e85" (mostly ethanol); E1-E50 is gasoline with a blend share.
         if letter == "e" and (re.search(_GRADE_CONTEXT, low) or re.fullmatch(r"e\d{1,2}", low)):
-            pct = int(digits)
             if 51 <= pct <= 85:
-                return "e85", pct, f"e{digits}"
+                return "e85", pct, f"e{pct}"
             if 1 <= pct <= 50:
-                return "gasoline", pct, f"e{digits}"
+                return "gasoline", pct, f"e{pct}"
     for pattern, fuel in _MOBILE_FUEL_RE:
         match = pattern.search(low)
         if match is None:
             continue
         blend: int | None = None
-        for letter, digits in _BLEND_RE.findall(low):
-            pct = int(digits)
+        for letter, pct in codes:
             if letter == "b" and fuel in ("diesel", "biodiesel") and 1 <= pct <= 100:
                 blend = pct
             elif letter == "e" and fuel in ("gasoline", "e85") and 1 <= pct <= 100:
@@ -671,8 +698,125 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
 
     _SHORT_DATE = re.compile(r"^(\d{1,2})/(\d{1,2})(?![\d/.\-])")
 
+    # a date with a month name and no year: "04-Mar", "4 Mar", "04MAR", "Mar 4", "Mar-04", "Mar. 4"
+    _MONTH_ALT = "|".join(sorted(_MONTHS, key=len, reverse=True))
+    _NAMED_SHORT_DATE = re.compile(
+        rf"^(?:(?P<d1>\d{{1,2}})[\s.\-/]*(?P<m1>{_MONTH_ALT})\.?|(?P<m2>{_MONTH_ALT})\.?[\s.\-/]*(?P<d2>\d{{1,2}}))"
+        r"(?![\w/.\-]*\d)(?![a-z])", re.IGNORECASE)
+    _YEAR_CELL = re.compile(r"^(?:19|20)\d{2}$")
+    _MONTH_CELL = re.compile(rf"^(?:{_MONTH_ALT})\.?$", re.IGNORECASE)
+    _DAY_CELL = re.compile(r"^\d{1,2},?$")
+    _NUMERIC_SHORT_CELL = re.compile(r"^\d{1,2}[/-]\d{1,2}[/-]?$")
+
     def _rows(self, parser_output: dict) -> list[Row]:
-        return self._with_statement_years(super()._rows(parser_output))
+        return self._with_statement_years(self._merge_split_dates(super()._rows(parser_output)))
+
+    @staticmethod
+    def _joined(first: Cell, second: Cell, text: str) -> Cell:
+        """One cell for two neighbours: the text given, the box spanning both, the first one's place."""
+
+        box = first.box
+        if first.box and second.box:
+            left = min(first.box["left"], second.box["left"])
+            top = min(first.box["top"], second.box["top"])
+            right = max(first.box["left"] + first.box["width"], second.box["left"] + second.box["width"])
+            bottom = max(first.box["top"] + first.box["height"], second.box["top"] + second.box["height"])
+            box = {**first.box, "left": left, "top": top, "width": right - left, "height": bottom - top}
+        return replace(first, text=text, box=box, raw_text=None)
+
+    def _joined_many(self, cells: Sequence[Cell], text: str) -> Cell:
+        new = cells[0]
+        for extra in cells[1:]:
+            new = self._joined(new, extra, text)
+        return replace(new, text=text, raw_text=None)
+
+    def _split_date_at(self, cells: Sequence[Cell], position: int) -> tuple[str, int] | None:
+        """(date text, number of cells) when the cells from ``position`` hold one date in two or three pieces and
+        neither the first piece nor the next one is a date alone."""
+
+        if position + 1 >= len(cells):
+            return None
+        text, following = cells[position].text.strip(), cells[position + 1].text.strip()
+        if parse_date(text) is not None or parse_date(following) is not None:
+            return None
+        third = cells[position + 2].text.strip() if position + 2 < len(cells) else ""
+        year = third if self._YEAR_CELL.match(third) else ""
+        found: tuple[str, int] | None = None
+        if self._MONTH_CELL.match(text) and self._DAY_CELL.match(following):
+            found = (f"{text} {following.rstrip(',')} {year}".strip(), 3 if year else 2)
+        elif self._DAY_CELL.match(text) and self._MONTH_CELL.match(following):
+            found = (f"{text.rstrip(',')} {following} {year}".strip(), 3 if year else 2)
+        elif self._NUMERIC_SHORT_CELL.match(text) and self._YEAR_CELL.match(following):
+            found = (f"{text.rstrip('/-')}/{following}", 2)
+        elif self._NAMED_SHORT_DATE.match(text) and self._YEAR_CELL.match(following):
+            found = (f"{text} {following}", 2)
+        if found is None:
+            return None
+        named = self._NAMED_SHORT_DATE.match(found[0])  # a date with no year: the statement's period gives it one
+        return found if parse_date(found[0]) is not None or (named is not None and named.end() == len(found[0])) else None
+
+    def _merge_split_dates(self, rows: list[Row]) -> list[Row]:
+        """A date a line prints across cells ("04" | "Mar", "Mar" | "04" | "2025", "03/04" | "2025", or a Month | Day
+        (| Year) header over numbers) is one date. Spreadsheet cells are never joined (each holds its own column); a
+        group is joined only when the pieces together read as a date and neither does alone."""
+
+        where = self._month_day_header(rows)
+        for row in rows:
+            if any(c.column for c in row.cells):
+                continue
+            merged: list[Cell] = []
+            position = 0
+            changed = False
+            while position < len(row.cells):
+                hit = self._split_date_at(row.cells, position)
+                if hit is not None:
+                    text, count = hit
+                    merged.append(self._joined_many(row.cells[position:position + count], text))
+                    position += count
+                    changed = True
+                else:
+                    merged.append(row.cells[position])
+                    position += 1
+            if changed:
+                row.cells = [replace(c, part=i) for i, c in enumerate(merged, start=1)] if all(
+                    c.part for c in row.cells) else merged
+        if where is not None:
+            self._join_month_day_columns(rows, where)
+        return rows
+
+    @staticmethod
+    def _month_day_header(rows: Sequence[Row]) -> tuple[int, int] | None:
+        """(row index, cell position) of a header that names "Month | Day" as neighbouring columns."""
+
+        for row in rows[:60]:
+            if any(c.column for c in row.cells) or len(row.cells) < 4:
+                continue
+            texts = [c.text.strip().lower() for c in row.cells]
+            for position in range(len(texts) - 1):
+                if texts[position] == "month" and texts[position + 1] == "day":
+                    return row.index, position
+        return None
+
+    def _join_month_day_columns(self, rows: list[Row], where: tuple[int, int]) -> None:
+        header_index, position = where
+        header = next((r for r in rows if r.index == header_index), None)
+        if header is None:
+            return
+        width = len(header.cells)
+        count = 3 if position + 2 < width and header.cells[position + 2].text.strip().lower() == "year" else 2
+        header.cells = [*header.cells[:position], self._joined_many(header.cells[position:position + count], "Date"),
+                        *header.cells[position + count:]]
+        body = [r for r in rows if r.index > header_index and len(r.cells) == width and not any(c.column for c in r.cells)]
+        for row in body:
+            parts = [c.text.strip() for c in row.cells[position:position + count]]
+            if not (parts[0].isdigit() and parts[1].isdigit()) or (count == 3 and not self._YEAR_CELL.match(parts[2])):
+                continue
+            text = "/".join(parts)
+            row.cells = [*row.cells[:position], self._joined_many(row.cells[position:position + count], text),
+                         *row.cells[position + count:]]
+        for row in [header, *body]:
+            if all(c.part for c in row.cells):
+                row.cells = [replace(c, part=i) for i, c in enumerate(row.cells, start=1)]
 
     @staticmethod
     def _statement_span(rows: Sequence[Row]) -> tuple[date, date] | None:
@@ -680,7 +824,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         04/01/2025 - 06/30/2025", "Cycle 01/20/25 to 02/19/25"), else one year back from a lone statement date."""
 
         for row in rows[:40]:
-            if any(MobileCombustionExtractor._SHORT_DATE.match(c.text) for c in row.cells):
+            if any(MobileCombustionExtractor._SHORT_DATE.match(c.text)
+                   or MobileCombustionExtractor._NAMED_SHORT_DATE.match(c.text.strip()) for c in row.cells):
                 break  # the transactions start: the header is above
             found = parse_dates(row.text)
             if len(found) >= 2:
@@ -695,11 +840,13 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         return None
 
     def _with_statement_years(self, rows: list[Row]) -> list[Row]:
-        """A transaction list that prints dates without a year ("01/24") gets the year the statement's own period
-        gives it, so the line is a dated purchase like any other. Nothing changes without such a period."""
+        """A transaction list that prints dates without a year ("01/24", "24-Jan", "Jan 24") gets the year the
+        statement's own period gives it, so the line is a dated purchase like any other. Nothing changes without
+        such a period."""
 
         short = [c for row in rows for c in row.cells if self._SHORT_DATE.match(c.text)]
-        if not short:
+        named = [c for row in rows for c in row.cells if self._NAMED_SHORT_DATE.match(c.text.strip())]
+        if not short and not named:
             return rows
         span = self._statement_span(rows)
         if span is None:
@@ -707,11 +854,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         first, last = span
         day_first = any(int(m.group(1)) > 12 >= int(m.group(2)) for c in short if (m := self._SHORT_DATE.match(c.text))) \
             and not any(int(m.group(2)) > 12 >= int(m.group(1)) for c in short if (m := self._SHORT_DATE.match(c.text)))
-        for cell in short:
-            match = self._SHORT_DATE.match(cell.text)
-            if match is None:
-                continue
-            month, day = (int(match.group(2)), int(match.group(1))) if day_first else (int(match.group(1)), int(match.group(2)))
+
+        def in_span(month: int, day: int) -> date | None:
             options: list[date] = []
             for year in range(first.year, last.year + 1):
                 try:
@@ -719,11 +863,28 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 except ValueError:
                     continue
             if not options:
-                continue
+                return None
             chosen = min(options, key=lambda d: 0 if first <= d <= last else min(abs((d - first).days), abs((d - last).days)))
             if not first - timedelta(days=45) <= chosen <= last + timedelta(days=45):
-                continue  # a month the statement cannot hold: not a date of this statement
-            cell.text = f"{month:02d}/{day:02d}/{chosen.year}" + cell.text[match.end():]
+                return None  # a month the statement cannot hold: not a date of this statement
+            return chosen
+
+        for cell in short:
+            match = self._SHORT_DATE.match(cell.text)
+            if match is None:
+                continue
+            month, day = (int(match.group(2)), int(match.group(1))) if day_first else (int(match.group(1)), int(match.group(2)))
+            chosen = in_span(month, day)
+            if chosen is not None:
+                cell.text = f"{month:02d}/{day:02d}/{chosen.year}" + cell.text[match.end():]
+        for cell in named:
+            match = self._NAMED_SHORT_DATE.match(cell.text.strip())
+            if match is None:
+                continue
+            month = _MONTHS[(match.group("m1") or match.group("m2")).lower().rstrip(".")]
+            chosen = in_span(month, int(match.group("d1") or match.group("d2")))
+            if chosen is not None:
+                cell.text = chosen.isoformat()  # ISO: neither a day-first nor a month-first reading can turn it
         return rows
 
     # A card section's banner on a statement grouped by card: "CARD ****4470 ACME FOODS LLC UNIT V-204 DRIVER H. Lee"
@@ -836,6 +997,56 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     # not vehicle evidence by itself.
     _VEHICLE_HEADER = re.compile(r"\b(?:vehicles?|veh|trucks?|tractors?|plates?|fleet|card|odometer|odo|driver)\b", re.I)
     _TANK_NAME = re.compile(r"\btanks?\b|\bast\b|^ast-?\d|\bday\s+tank", re.I)
+
+    # A header that names a number printed at the right end of a statement line: quantity, price or amount.
+    _NUMBER_HEADER = re.compile(
+        r"\b(?:qty|quantity|gal|gals|gallons?|litres?|liters?|ltrs?|units?|volume|price|ppu|ppg|rate|amount|amt|total|"
+        r"cost|net|gross)\b|\$|/\s*gal|per\s+gal", re.IGNORECASE)
+
+    @staticmethod
+    def _assign_columns(row: Row, header_cells: Sequence[Cell]) -> dict[int, Cell]:
+        """As the base, and a line of plain text that is short of a cell (no odometer, no quantity) is placed from the
+        right: the figures at its end sit under the last columns (quantity, price, amount), whatever cell is missing
+        before them. A line with no quantity cell leaves the quantity column empty, so the price or the amount is never
+        read as a quantity; a product cell that names a fuel is put under the product column."""
+
+        assigned = StationaryCombustionExtractor._assign_columns(row, header_cells)
+        if row.sheet_row is not None or not StationaryCombustionExtractor._shifted_row(row, header_cells):
+            return assigned
+        tail_columns = 0
+        for head in reversed(header_cells):
+            if not MobileCombustionExtractor._NUMBER_HEADER.search(_norm(head.text)):
+                break
+            tail_columns += 1
+        if tail_columns < 2:
+            return assigned
+        figures = 0
+        for cell in reversed(row.cells):
+            if parse_number(cell.text) is None or parse_date(cell.text) is not None:
+                break
+            figures += 1
+        if figures == 0:
+            return assigned
+        tail = min(figures, tail_columns)
+        head_cells = row.cells[:len(row.cells) - tail]
+        head_slots = len(header_cells) - tail
+        if len(head_cells) > head_slots:
+            return assigned
+        placed: dict[int, Cell] = {}
+        fuel_at = next((i for i, c in enumerate(head_cells) if normalize_mobile_fuel(c.text) is not None), None)
+        product_slot = next((i for i, h in enumerate(header_cells[:head_slots])
+                             if _norm(h.text).strip(" :#") in PRODUCT_HEADERS), None)
+        if (len(head_cells) < head_slots and fuel_at is not None and product_slot is not None
+                and fuel_at <= product_slot):
+            for i, cell in enumerate(head_cells):
+                placed[i if i < fuel_at else product_slot + (i - fuel_at)] = cell
+            if max(placed) >= head_slots:
+                return assigned
+        else:
+            placed = dict(enumerate(head_cells))
+        for offset, cell in enumerate(row.cells[len(row.cells) - tail:]):
+            placed[len(header_cells) - tail + offset] = cell
+        return placed
 
     def _usage_records(self, rows: list[Row]) -> list[UsageRecord]:
         token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
@@ -967,10 +1178,21 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         undated_notes: list[str] = []
         record_list: list[UsageRecord | None] = list(records) if records else [None]
         multi = len(record_list) > 1
+        # A line with no date of its own on a statement takes the statement's billing cycle, flagged.
+        cycle = self._statement_cycle(rows) if (multi or any("card" in r.extra for r in records)) else None
+        line_fuels = {hit[0] for r in records if r.fuel is not None and (hit := normalize_mobile_fuel(r.fuel.raw))}
+        scanned_fuels = self._fuels_named(rows)
+        cycle_records: list[int] = []
         for index, record in enumerate(record_list, start=1):
-            values = self._record_values(record, (doc_date, doc_date), doc_fuel, unit_hint, rows)
+            from_cycle = cycle is not None and record is not None and record.start is None and record.end is None
+            period = (cycle[0], cycle[1]) if from_cycle and cycle is not None else (doc_date, doc_date)
+            values = self._record_values(record, period, doc_fuel, unit_hint, rows)
             fuel_loc = record.fuel if record and record.fuel else doc_fuel
             normalized_fuel = normalize_mobile_fuel(fuel_loc.raw)
+            if (record is None or record.fuel is None) and normalized_fuel is not None and (
+                    len(line_fuels) > 1 or (doc_fuel.confidence <= CONF_DOCUMENT_SCAN and len(scanned_fuels) > 1)):
+                normalized_fuel = None  # no fuel of its own, and the document names several: a reviewer chooses
+            type_fuel = self._blend_named_fuel(normalized_fuel, fuel_loc, record, document)
             record_index = index if multi else None
             record_key = self._mobile_record_key(index, record, values) if multi else None
             record_candidates: list[dict] = []
@@ -985,7 +1207,18 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                     continue  # optional and display-only: a placeholder only where there is a card to show
                 record_candidates.append(self._mobile_candidate(
                     target, field_id, record, values, document, normalized_fuel, fuel_loc, document_id,
-                    evidence_id, record_key, record_index, parser_output))
+                    evidence_id, record_key, record_index, parser_output, type_fuel))
+            if from_cycle and cycle is not None:
+                # no date of its own: the line is dated by its statement's cycle, and a cycle over a year end may put
+                # it in either year
+                crossing = cycle[2].year != cycle[3].year
+                for candidate in record_candidates:
+                    if candidate["field_name"] in ("transaction_date", "activity_quantity", "service_period_start",
+                                                   "service_period_end"):
+                        extra = [PERIOD_FROM_CYCLE, *([CYCLE_YEAR_END] if crossing else [])]
+                        candidate["validation_flags"] = [*candidate["validation_flags"],
+                                                         *(f for f in extra if f not in candidate["validation_flags"])]
+                cycle_records.append(index)
             if multi:
                 label = self._mobile_record_display(index, record, values)
                 for candidate in record_candidates:
@@ -1014,6 +1247,13 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                  for card, holder in skipped_cards]
         notes += [f"Check: card {card} is held by {holder}, which differs from this account's customer. Its lines are kept."
                   for card, holder in checked_cards]
+        if cycle_records and cycle is not None:
+            crossing = cycle[2].year != cycle[3].year
+            shown = ", ".join(str(i) for i in cycle_records[:12]) + (" and others" if len(cycle_records) > 12 else "")
+            notes.append(
+                f"Check: record(s) {shown} have no date of their own; their period is the statement cycle "
+                f"{cycle[2].isoformat()} to {cycle[3].isoformat()}"
+                + (", which runs over a year end, so each may belong to either year." if crossing else "."))
         notes += subtotal_notes + undated_notes
         return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
@@ -1021,7 +1261,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     def _mobile_candidate(self, target: dict, field_id: str, record: UsageRecord | None, values: dict[str, Any],
                           document: dict[str, Located | None], normalized_fuel: tuple[str, int | float | None, str] | None,
                           fuel_loc: Located, document_id: str, evidence_id: str, record_key: str | None,
-                          record_index: int | None, parser_output: dict) -> dict:
+                          record_index: int | None, parser_output: dict,
+                          type_fuel: tuple[str, int | float | None, str] | None = None) -> dict:
         args = (document_id, evidence_id, record_key, record_index)
         if field_id in ("activity_quantity", "activity_unit", "service_period_start", "service_period_end"):
             return self._record_candidate(target, values, *args, parser_output)
@@ -1032,23 +1273,26 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             located, iso = hit
             return self._candidate(target, located, located.raw, iso, None, *args, parser_output, [])
         if field_id == "fuel_type":
-            if normalized_fuel is None:
+            chosen = type_fuel or normalized_fuel
+            if chosen is None:
                 return self._missing(target, *args)
             flags = []
-            fuel_value = normalized_fuel[0]
-            if fuel_value == "diesel" and normalized_fuel[1] is not None and normalized_fuel[1] < 100:
-                # A biodiesel blend (B5, B20) is not plain diesel, and the emission factors have no blend category
-                # (only "Biodiesel (100%)"): the fuel is left for the reviewer to choose; the blend share is kept.
-                fuel_value = biodiesel_blend_fuel(normalized_fuel[1])
+            fuel_value = chosen[0]
+            if fuel_value == "diesel" and chosen[1] is not None and chosen[1] < 100:
+                # A biodiesel blend (B2, B5, B20, B99) is not plain diesel, and the emission factors have no blend
+                # category (only "Biodiesel (100%)"): the fuel is the exact blend as the document prints it, which
+                # no emission factor matches, so the reviewer chooses; the blend share is kept.
+                fuel_value = biodiesel_blend_fuel(chosen[1])
             allowed = (target.get("normalization") or {}).get("allowed_values") or []
             if allowed and fuel_value not in allowed:
                 flags.append("value_not_in_allowed_values")
-            if normalized_fuel[1] is not None and normalized_fuel[1] < 100:
+            if chosen[1] is not None and chosen[1] < 100:
                 flags.append("biofuel_blend")
             return self._candidate(target, fuel_loc, fuel_loc.raw, fuel_value, None, *args, parser_output,
                                    flags)
         if field_id == "biofuel_blend_pct":
-            return self._blend_candidate(target, record, normalized_fuel, fuel_loc, document, *args, parser_output)
+            return self._blend_candidate(target, record, type_fuel or normalized_fuel, fuel_loc, document, *args,
+                                         parser_output)
         if field_id == "statement_date":  # the statement's own date (display only), never a transaction date
             return self._candidate_for_text(target, document.get("statement_date"), *args, parser_output, field_id)
         column = {"merchant_or_supplier": "merchant", "fueling_location": "location",
@@ -1119,6 +1363,78 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         if bare is not None and 0 < float(bare.group(1)) <= 100:
             return {"blend_pct": _num(bare.group(1)), "base": None, "bio": None}
         return None
+
+    def _statement_cycle(self, rows: Sequence[Row]) -> tuple[Located, Located, date, date] | None:
+        """The billing cycle a statement prints ("Billing period 03/01/2025 - 03/31/2025", "Cycle 12/20/24 to
+        01/19/25", "Statement period: Dec 20, 2024 - Jan 19, 2025"): (where its first date and its last date are
+        printed, the first date, the last date). A statement date or a due date is not a cycle."""
+
+        start, end = self._document_period(rows)
+        pair: tuple[Located, Located, list[str]] | None = None
+        if start is not None and (start is end or end is None):
+            if len(found := parse_dates(start.raw)) >= 2:
+                pair = (start, start, found)
+        elif start is not None and end is not None:
+            first, last = parse_dates(start.raw), parse_dates(end.raw)
+            if first and last:
+                pair = (start, end, [first[0], last[-1]])
+        elif end is not None and len(found := parse_dates(end.raw)) >= 2:
+            pair = (end, end, found)
+        if pair is None:
+            for row in rows[:40]:
+                if not re.search(r"\bcycle\b|\bperiod\b", row.text, re.IGNORECASE) or re.search(
+                        r"\bdue\b|\bpayment\b|\bprevious\b", row.text, re.IGNORECASE):
+                    continue
+                found = parse_dates(row.text)
+                if len(found) >= 2:
+                    cell = next((c for c in row.cells if len(parse_dates(c.text)) >= 2), row.cells[0])
+                    located = Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN, context=row.text)
+                    pair = (located, located, found)
+                    break
+        if pair is None:
+            return None
+        try:
+            first_date, last_date = date.fromisoformat(pair[2][0]), date.fromisoformat(pair[2][-1])
+        except ValueError:
+            return None
+        if not first_date <= last_date or (last_date - first_date).days > 400:
+            return None
+        return pair[0], pair[1], first_date, last_date
+
+    def _fuels_named(self, rows: Sequence[Row]) -> set[str]:
+        """The fuels the document's cells name anywhere (a bare "B12" code is a bus or a bay, not a fuel)."""
+
+        named: set[str] = set()
+        for row in rows:
+            for cell in row.cells:
+                low = _norm(cell.text)
+                if re.fullmatch(r"[be]\d{1,2}", low) or NON_FUEL_PATTERNS.search(cell.text):
+                    continue
+                for pattern, fuel in _MOBILE_FUEL_RE:  # every fuel one cell names ("gasoline pickups, a diesel truck")
+                    if (match := pattern.search(low)) is not None and not pattern.pattern.startswith("^"):
+                        named.add(fuel)
+                        low = low[:match.start()] + " " + low[match.end():]
+                hit = normalize_mobile_fuel(cell.text)
+                if hit is not None:
+                    named.add(hit[0])
+        return named
+
+    def _blend_named_fuel(self, normalized: tuple[str, int | float | None, str] | None, fuel_loc: Located,
+                          record: UsageRecord | None, document: dict[str, Located | None],
+                          ) -> tuple[str, int | float | None, str] | None:
+        """A diesel line whose product names no blend, but whose own Blend column (or a blend the document states once)
+        gives a share below 100, is that blend: B5 beside "Diesel" is the B5 fuel, never plain diesel."""
+
+        if normalized is None or normalized[0] not in ("diesel", "biodiesel"):
+            return normalized
+        if parse_biofuel_blend(fuel_loc.raw, normalized[0]) is not None or (
+                normalized[0] == "diesel" and normalized[1] is not None):
+            return normalized  # the product states its own blend
+        for source in ((record.extra.get("blend") if record is not None else None), document.get("blend")):
+            found = self._blend_text(source.raw) if source is not None else None
+            if found is not None and found["bio"] != "ethanol" and 0 < found["blend_pct"] < 100:
+                return "diesel", found["blend_pct"], normalized[2]
+        return normalized
 
     def _blend_candidate(self, target: dict, record: UsageRecord | None,
                          normalized_fuel: tuple[str, int | float | None, str] | None, fuel_loc: Located,

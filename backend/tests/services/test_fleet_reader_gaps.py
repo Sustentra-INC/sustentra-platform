@@ -1,0 +1,388 @@
+"""Fleet fuel reader gaps (fictional statements and logs): the date of a fuel-card line in every common form, a line
+with no date taking its statement's cycle (flagged), DEF and other non-fuel lines never becoming fuel, the fuel a
+vehicle log names, the exact biodiesel blend, and a quantity that is never the price or the amount."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import openpyxl
+import pytest
+
+from backend.app.adapters.parsers.excel_parser import ExcelParser
+from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.mobile_combustion_extractor import (
+    CYCLE_YEAR_END,
+    PERIOD_FROM_CYCLE,
+    MobileCombustionExtractor,
+    normalize_mobile_fuel,
+    parse_biofuel_blend,
+)
+from backend.tests.services.test_stationary_combustion_extractor import _text_output
+
+
+@pytest.fixture(scope="module")
+def targets() -> list[dict]:
+    return ExtractionTargetService().get_targets_for_canonical_type("CT-S1-MOBFUEL")
+
+
+HEADER = """WEX Fleet Card Statement
+Customer: Brindle Foods LLC
+Billing period 03/01/2025 - 03/31/2025
+"""
+COLUMNS = "Date  Card  Vehicle  Product  Gallons  Price  Amount\n"
+
+
+def _records(targets: list[dict], outcome: Any) -> dict[int | None, dict[str, dict]]:
+    records: dict[int | None, dict[str, dict]] = {}
+    for candidate in outcome.candidates:
+        records.setdefault(candidate["record_index"], {})[candidate["field_name"]] = candidate
+    return records
+
+
+def _read(targets: list[dict], text: str) -> dict[int | None, dict[str, dict]]:
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+    assert outcome.halt_reason is None, outcome.halt_reason
+    return _records(targets, outcome)
+
+
+def _halt(targets: list[dict], text: str) -> str | None:
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+    return outcome.halt_reason["code"] if outcome.halt_reason else None
+
+
+def _sheet(tmp_path: Path, rows: list[list[Any]]) -> dict:
+    path = tmp_path / "log.xlsx"
+    workbook = openpyxl.Workbook()
+    for row in rows:
+        workbook.active.append(row)
+    workbook.save(path)
+    return ExcelParser().parse(path, "D", "R")
+
+
+def _sheet_read(targets: list[dict], tmp_path: Path, rows: list[list[Any]]) -> dict[int | None, dict[str, dict]]:
+    outcome = MobileCombustionExtractor().extract(_sheet(tmp_path, rows), targets, "EV")
+    assert outcome.halt_reason is None, outcome.halt_reason
+    return _records(targets, outcome)
+
+
+def _column(records: dict[int | None, dict[str, dict]], field: str) -> list[Any]:
+    return [r[field]["normalized_value"] if field in r else None
+            for _, r in sorted(records.items(), key=lambda kv: kv[0] or 0)]
+
+
+# --- 1. the date of a card line, in every common form -----------------------------------------------------------------
+@pytest.mark.parametrize(("first", "second"), [
+    ("03/04", "03/09"),
+    ("03/04/25", "03/09/25"),
+    ("03/04/2025", "03/09/2025"),
+    ("2025-03-04", "2025-03-09"),
+    ("04-Mar", "09-Mar"),
+    ("4 Mar", "9 Mar"),
+    ("04MAR", "09MAR"),
+    ("Mar 4", "Mar 9"),
+    ("Mar-04", "Mar-09"),
+    ("04-Mar-25", "09-Mar-25"),
+    ("4 Mar 2025", "9 Mar 2025"),
+    ("Mar 4, 2025", "Mar 9, 2025"),
+])
+def test_a_card_line_date_is_read_in_every_common_form(targets: list[dict], first: str, second: str) -> None:
+    records = _read(targets, HEADER + COLUMNS
+                    + f"{first}  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
+                    + f"{second}  ****1111  T-12  Diesel  40.0  3.50  140.00\n")
+
+    assert _column(records, "transaction_date") == ["2025-03-04", "2025-03-09"]
+    assert not any(PERIOD_FROM_CYCLE in c["validation_flags"] for r in records.values() for c in r.values())
+
+
+@pytest.mark.parametrize("lines", [
+    ["04  Mar  ****1111  T-12  Diesel  50.5  3.50  176.75", "09  Mar  ****1111  T-12  Diesel  40.0  3.50  140.00"],
+    ["Mar  04  ****1111  T-12  Diesel  50.5  3.50  176.75", "Mar  09  ****1111  T-12  Diesel  40.0  3.50  140.00"],
+    ["Mar  04  2025  ****1111  T-12  Diesel  50.5  3.50  176.75", "Mar  09  2025  ****1111  T-12  Diesel  40.0  3.50  140.00"],
+    ["03/04  2025  ****1111  T-12  Diesel  50.5  3.50  176.75", "03/09  2025  ****1111  T-12  Diesel  40.0  3.50  140.00"],
+])
+def test_a_date_split_across_cells_is_one_date(targets: list[dict], lines: list[str]) -> None:
+    records = _read(targets, HEADER + COLUMNS + "\n".join(lines) + "\n")
+
+    assert _column(records, "transaction_date") == ["2025-03-04", "2025-03-09"]
+    assert _column(records, "activity_quantity") == [50.5, 40]
+
+
+def test_month_and_day_columns_are_one_date(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + "Month  Day  Card  Vehicle  Product  Gallons  Price  Amount\n"
+                    "03  04  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
+                    "03  09  ****1111  T-12  Diesel  40.0  3.50  140.00\n")
+
+    assert _column(records, "transaction_date") == ["2025-03-04", "2025-03-09"]
+    assert _column(records, "activity_quantity") == [50.5, 40]
+
+
+def test_numbers_beside_a_month_name_are_not_a_date(targets: list[dict]) -> None:
+    # "Mar" in a merchant name, "2025" a plain number of gallons: nothing is joined into a date
+    records = _read(targets, HEADER + "Date  Card  Vehicle  Product  Gallons  Price  Amount\n"
+                    "03/04  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
+                    "03/09  ****1111  T-12  Diesel  2025  3.50  7087.50\n")
+
+    assert _column(records, "transaction_date") == ["2025-03-04", "2025-03-09"]
+
+
+def test_a_short_date_outside_the_statement_is_not_moved_into_it(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + COLUMNS + "03/04  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
+                    "09-Aug  ****1111  T-12  Diesel  40.0  3.50  140.00\n")
+
+    assert _column(records, "transaction_date")[0] == "2025-03-04"
+    assert _column(records, "transaction_date")[1] != "2025-08-09"
+
+
+# --- 1b. a line with no date takes the statement cycle, flagged ----------------------------------------------------------
+def test_a_line_with_no_date_takes_the_statement_cycle_and_says_so(targets: list[dict]) -> None:
+    text = (HEADER + "Card  Vehicle  Product  Gallons  Price  Amount\n"
+            "****1111  T-12  Diesel  50.5  3.50  176.75\n****1111  T-13  Diesel  40.0  3.50  140.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+    records = _records(targets, outcome)
+
+    assert _column(records, "transaction_date") == ["2025-03-01", "2025-03-01"]
+    for record in records.values():
+        assert PERIOD_FROM_CYCLE in record["transaction_date"]["validation_flags"]
+        assert PERIOD_FROM_CYCLE in record["activity_quantity"]["validation_flags"]
+        assert CYCLE_YEAR_END not in record["transaction_date"]["validation_flags"]
+    assert any("statement cycle 2025-03-01 to 2025-03-31" in note for note in outcome.notes)
+
+
+def test_a_cycle_over_a_year_end_is_flagged_on_a_line_with_no_date(targets: list[dict]) -> None:
+    text = ("NorthStar Fleet Statement\nCustomer: Brindle Foods LLC\nCycle  12/20/24 to 01/19/25\n"
+            "Card  Vehicle  Product  Gallons  Price  Amount\n"
+            "****1111  T-12  Diesel  50.5  3.50  176.75\n****1111  T-13  Diesel  40.0  3.50  140.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+    records = _records(targets, outcome)
+
+    for record in records.values():
+        assert PERIOD_FROM_CYCLE in record["transaction_date"]["validation_flags"]
+        assert CYCLE_YEAR_END in record["transaction_date"]["validation_flags"]
+    assert any("over a year end" in note for note in outcome.notes)
+
+
+def test_a_dated_line_over_a_year_end_gets_its_own_year(targets: list[dict]) -> None:
+    text = ("NorthStar Fleet Statement\nCustomer: Brindle Foods LLC\nCycle  12/20/24 to 01/19/25\n" + COLUMNS
+            + "12/26  ****1111  T-12  Diesel  50.5  3.50  176.75\n01/02  ****1111  T-13  Diesel  40.0  3.50  140.00\n")
+    records = _read(targets, text)
+
+    assert _column(records, "transaction_date") == ["2024-12-26", "2025-01-02"]
+    assert not any(PERIOD_FROM_CYCLE in c["validation_flags"] for r in records.values() for c in r.values())
+
+
+def test_a_statement_date_or_due_date_is_not_a_cycle(targets: list[dict]) -> None:
+    text = ("WEX Fleet Card Statement\nCustomer: Brindle Foods LLC\nStatement period  due date 04/20/2025  04/02/2025\n"
+            "Card  Vehicle  Product  Gallons  Price  Amount\n"
+            "****1111  T-12  Diesel  50.5  3.50  176.75\n****1111  T-13  Diesel  40.0  3.50  140.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+
+    assert not any(PERIOD_FROM_CYCLE in c["validation_flags"] for c in outcome.candidates)
+
+
+# --- 2. DEF and other non-fuel lines never become fuel ------------------------------------------------------------------
+@pytest.mark.parametrize("product", [
+    "DEF", "Def", "AdBlue", "Ad Blue", "Blue DEF", "Diesel Exhaust Fluid", "Diesel Exh Fluid", "DEF Fluid", "DEF-Bulk",
+    "Exhaust Fluid", "Urea", "Diesel (DEF)", "Diesel Additive", "Diesel Anti-Gel", "Diesel Fuel Filter",
+    "Car Wash", "Oil Change", "Motor Oil", "Parts", "Coolant", "Windshield Washer Fluid", "Grease",
+])
+def test_a_non_fuel_line_creates_no_fuel_record(targets: list[dict], product: str) -> None:
+    records = _read(targets, HEADER + COLUMNS
+                    + "03/04  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
+                    + f"03/05  ****1111  T-12  {product}  5.0  3.50  17.50\n"
+                    + "03/06  ****1111  T-12  Unleaded  12.0  3.50  42.00\n")
+
+    assert _column(records, "activity_quantity") == [50.5, 12]
+    assert _column(records, "fuel_type") == ["diesel", "gasoline"]
+
+
+@pytest.mark.parametrize("product", ["DEF", "Diesel Exhaust Fluid", "AdBlue", "Diesel Exh Fluid", "Urea"])
+def test_a_statement_of_only_def_creates_no_record(targets: list[dict], product: str) -> None:
+    text = HEADER + COLUMNS + f"03/04  ****1111  T-12  {product}  5.0  3.50  17.50\n03/09  ****1111  T-12  {product}  6.0  3.50  21.00\n"
+
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+
+    assert not [c for c in outcome.candidates if c["field_name"] == "fuel_type" and c["normalized_value"]]
+
+
+@pytest.mark.parametrize("text", ["DEF", "Diesel Exhaust Fluid", "AdBlue", "Diesel Exh Fluid", "Blue DEF", "Diesel additive",
+                                  "Car Wash", "Oil change", "Diesel Fuel Filter"])
+def test_a_non_fuel_product_is_not_a_fuel(text: str) -> None:
+    assert normalize_mobile_fuel(text) is None
+
+
+@pytest.mark.parametrize("text", ["Diesel", "ULSD", "Defender Diesel", "Unleaded", "Biodiesel B20"])
+def test_a_word_that_only_looks_like_a_non_fuel_is_still_a_fuel(text: str) -> None:
+    assert normalize_mobile_fuel(text) is not None
+
+
+# --- 3. the fuel a vehicle log names ----------------------------------------------------------------------------------
+def test_a_log_that_names_gasoline_in_its_fuel_column_is_gasoline(targets: list[dict], tmp_path: Path) -> None:
+    records = _sheet_read(targets, tmp_path, [
+        ["Driver odometer log"], ["Date", "Vehicle", "Odometer", "Fuel", "Gallons"],
+        ["2025-03-04", "V-1", 1000, "Unleaded", 12.0], ["2025-03-05", "V-2", 2000, "Regular", 14.0],
+        ["2025-03-06", "V-3", 3000, "Premium", 11.0], ["2025-03-07", "V-4", 4000, "E10", 9.0]])
+
+    assert _column(records, "fuel_type") == ["gasoline"] * 4
+
+
+@pytest.mark.parametrize("header", ["Type of Fuel", "Fuel Product", "Fuel used", "Fuel Name", "Fueltype", "Fuel Purchased", "Product"])
+def test_a_log_names_its_fuel_under_any_fuel_header(targets: list[dict], tmp_path: Path, header: str) -> None:
+    records = _sheet_read(targets, tmp_path, [
+        ["Fleet driver log"], [], ["Date", "Vehicle", "Odometer", header, "Gallons", "Cost"],
+        ["2025-03-04", "V-1", 1000, "Unleaded", 12.0, 41.99], ["2025-03-05", "V-2", 2000, "Gasoline", 14.0, 45.99]])
+
+    assert _column(records, "fuel_type") == ["gasoline", "gasoline"]
+
+
+def test_a_log_text_that_names_gasoline_is_gasoline(targets: list[dict]) -> None:
+    for text in ("Gasoline Fleet Log - Q1\nDate  Vehicle  Odometer  Gallons  Miles\n03/04/2025  V-1  1000  12.0  100\n03/05/2025  V-2  2000  14.0  150\n",
+                 "Vehicle fuel log\nFuel: Regular Unleaded\nDate  Vehicle  Odometer  Gallons  Cost\n03/04/2025  V-1  1000  12.0  41.99\n03/05/2025  V-2  2000  14.0  45.99\n"):
+        assert _column(_read(targets, text), "fuel_type") == ["gasoline", "gasoline"]
+
+
+def test_a_log_that_never_names_a_fuel_is_not_read_as_diesel(targets: list[dict], tmp_path: Path) -> None:
+    sheets = [["Driver odometer log"], ["Date", "Driver", "Vehicle", "Odometer", "Gallons"],
+              ["2025-03-04", "Lee", "V-1", 1000, 12.0], ["2025-03-05", "Kim", "V-2", 2000, 14.0]]
+    outcome = MobileCombustionExtractor().extract(_sheet(tmp_path, sheets), targets, "EV")
+
+    assert not [c for c in outcome.candidates if c["field_name"] == "fuel_type" and c["normalized_value"]]
+    assert _halt(targets, "Driver odometer log\nDate  Vehicle  Odometer  Gallons\n03/04/2025  V-1  1000  12.0\n03/05/2025  V-2  2000  14.0\n") is not None
+
+
+def test_a_line_with_no_fuel_of_its_own_in_a_mixed_log_is_left_to_a_reviewer(targets: list[dict], tmp_path: Path) -> None:
+    records = _sheet_read(targets, tmp_path, [
+        ["Date", "Vehicle", "Odometer", "Fuel", "Gallons"],
+        ["2025-03-04", "V-1", 1000, "Unleaded", 12.0], ["2025-03-05", "V-2", 2000, None, 14.0],
+        ["2025-03-06", "V-3", 3000, "Diesel", 14.0]])
+
+    assert _column(records, "fuel_type") == ["gasoline", None, "diesel"]
+    assert _column(records, "activity_quantity") == [12, 14, 14]
+
+
+def test_a_blank_fuel_cell_in_a_log_of_one_fuel_keeps_that_fuel(targets: list[dict], tmp_path: Path) -> None:
+    records = _sheet_read(targets, tmp_path, [
+        ["Date", "Vehicle", "Odometer", "Fuel", "Gallons"],
+        ["2025-03-04", "V-1", 1000, "Unleaded", 12.0], ["2025-03-05", "V-2", 2000, None, 14.0]])
+
+    assert _column(records, "fuel_type") == ["gasoline", "gasoline"]
+
+
+def test_a_note_about_another_fuel_does_not_turn_a_gasoline_log_to_diesel(targets: list[dict]) -> None:
+    text = ("Diesel trucks are on the yard sheet\nVehicle fuel log - sales pickups\nFuel: Gasoline\n"
+            "Date  Vehicle  Odometer  Gallons  Cost\n03/04/2025  V-1  1000  12.0  41.99\n03/05/2025  V-2  2000  14.0  45.99\n")
+
+    assert _column(_read(targets, text), "fuel_type") == ["gasoline", "gasoline"]
+
+
+def test_a_log_with_two_fuels_named_in_free_text_and_no_line_fuel_is_left_to_a_reviewer(targets: list[dict]) -> None:
+    text = ("Vehicle fuel log (gasoline pickups, diesel box truck)\nDate  Vehicle  Odometer  Gallons  Cost\n"
+            "03/04/2025  V-1  1000  12.0  41.99\n03/05/2025  V-2  2000  14.0  45.99\n")
+
+    assert _column(_read(targets, text), "fuel_type") == [None, None]
+
+
+# --- 4. the exact biodiesel blend ---------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("product", "pct"), [
+    ("B2 Diesel", 2), ("B5 Diesel", 5), ("Diesel B5", 5), ("B5", 5), ("Biodiesel B5", 5),
+    ("B10", 10), ("B11 Diesel", 11), ("B20", 20), ("B-5", 5), ("B99", 99),
+    ("B99 Biodiesel", 99), ("Diesel B05", 5), ("B7 Diesel", 7),
+])
+def test_a_blend_is_read_as_its_own_exact_code(targets: list[dict], product: str, pct: int) -> None:
+    records = _read(targets, HEADER + COLUMNS + f"03/04  ****1111  T-12  {product}  50.5  3.50  176.75\n"
+                    + "03/05  ****1111  T-12  Diesel  40.0  3.50  140.00\n")
+
+    assert records[1]["fuel_type"]["normalized_value"] == f"b{pct}"
+    assert records[1]["biofuel_blend_pct"]["normalized_value"] == pct
+    assert "biofuel_blend" in records[1]["fuel_type"]["validation_flags"]
+    assert records[2]["fuel_type"]["normalized_value"] == "diesel"
+
+
+def test_b100_is_biodiesel_and_a_plain_diesel_has_no_blend(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + COLUMNS + "03/04  ****1111  T-12  B100  50.5  3.50  176.75\n"
+                    "03/05  ****1111  T-12  Diesel  40.0  3.50  140.00\n")
+
+    assert _column(records, "fuel_type") == ["biodiesel", "diesel"]
+    assert records[1]["biofuel_blend_pct"]["normalized_value"] == 100
+
+
+def test_b5_is_never_read_as_b20_when_the_document_mentions_b20(targets: list[dict]) -> None:
+    text = (HEADER + "Note: trucks V-205 and V-206 are B20 approved\n" + COLUMNS
+            + "03/04  ****1111  T-12  B5 Diesel  50.5  3.50  176.75\n03/05  ****1111  T-12  B5  40.0  3.50  140.00\n")
+    records = _read(targets, text)
+
+    assert _column(records, "fuel_type") == ["b5", "b5"]
+    assert _column(records, "biofuel_blend_pct") == [5, 5]
+
+
+@pytest.mark.parametrize("text", ["Diesel B5 (approved up to B20)", "Diesel B5 up to B20", "Diesel B5, B20 compatible", "Diesel B5 max B20", "B5 diesel B20 capable"])
+def test_a_blend_the_text_only_allows_is_not_the_blend_bought(text: str) -> None:
+    hit = normalize_mobile_fuel(text)
+
+    assert hit is not None and hit[:2] == ("diesel", 5)
+    assert parse_biofuel_blend(text) == {"blend_pct": 5, "base": "diesel", "bio": "biodiesel"}
+
+
+@pytest.mark.parametrize("text", ["B5 / B20 diesel", "Diesel B5 B20", "B5 or B20 diesel"])
+def test_two_blends_in_one_product_cell_are_read_as_neither(text: str) -> None:
+    assert normalize_mobile_fuel(text) is None
+    assert parse_biofuel_blend(text) is None
+
+
+@pytest.mark.parametrize("text", ["Bay B12 diesel", "Pump B-12 Diesel"])
+def test_a_bay_or_pump_code_is_not_a_blend(text: str) -> None:
+    hit = normalize_mobile_fuel(text)
+
+    assert hit is not None and hit[1] is None
+
+
+def test_a_blend_column_beside_diesel_makes_the_exact_blend(targets: list[dict], tmp_path: Path) -> None:
+    records = _sheet_read(targets, tmp_path, [
+        ["Fleet fuel log"], ["Date", "Vehicle", "Odometer", "Fuel", "Blend", "Gallons"],
+        ["2025-03-04", "V-1", 1000, "Diesel", "B5", 50.0], ["2025-03-05", "V-2", 2000, "Diesel", "B20", 60.0],
+        ["2025-03-06", "V-2", 2000, "Diesel", "5%", 60.0], ["2025-03-07", "V-2", 2000, "Biodiesel", "99%", 60.0],
+        ["2025-03-08", "V-2", 2000, "Diesel", None, 60.0], ["2025-03-09", "V-2", 2000, "Biodiesel", "B100", 60.0]])
+
+    assert _column(records, "fuel_type") == ["b5", "b20", "b5", "b99", "diesel", "biodiesel"]
+    assert _column(records, "biofuel_blend_pct") == [5, 20, 5, 99, None, 100]
+
+
+# --- 5. the quantity is never the price or the amount ---------------------------------------------------------------------
+@pytest.mark.parametrize("price", ["Price", "Unit Price", "PPU", "Rate", "Price (gal)", "Gallon Price", "Price per Gallon", "$/Gal"])
+@pytest.mark.parametrize("order", [0, 1, 2])
+def test_the_quantity_is_not_taken_from_a_price_or_amount_column(targets: list[dict], tmp_path: Path, price: str,
+                                                                 order: int) -> None:
+    tail = [("Gallons", 50.5), (price, 3.51), ("Amount", 177.26)]
+    tail = [tail[0], tail[1], tail[2]] if order == 0 else [tail[1], tail[0], tail[2]] if order == 1 else [tail[1], tail[2], tail[0]]
+    records = _sheet_read(targets, tmp_path, [
+        ["Fleet card statement"], ["Date", "Card", "Vehicle", "Product", *[t[0] for t in tail]],
+        ["2025-03-04", "****1111", "T-1", "Diesel", *[t[1] for t in tail]]])
+
+    assert _column(records, "activity_quantity") == [50.5]
+
+
+def test_a_line_short_of_a_cell_keeps_its_figures_under_their_own_columns(targets: list[dict]) -> None:
+    text = (HEADER + "Date  Card  Vehicle  Odometer  Product  Gallons  Price  Amount\n"
+            "03/04  ****1111  T-12  1000  Diesel  50.5  3.50  176.75\n"
+            "03/06  ****1111  T-12  Diesel  12.0  3.499  41.99\n")
+
+    assert _column(_read(targets, text), "activity_quantity") == [50.5, 12]
+
+
+def test_a_line_with_no_quantity_is_not_read_with_its_price(targets: list[dict]) -> None:
+    text = (HEADER + "Date  Card  Vehicle  Odometer  Product  Gallons  Price  Amount\n"
+            "03/04  ****1111  T-12  1000  Diesel  50.5  3.50  176.75\n"
+            "03/06  ****1111  T-12  1000  Diesel  3.499  41.99\n")
+    quantities = _column(_read(targets, text), "activity_quantity")
+
+    assert 3.499 not in quantities and 41.99 not in quantities
+    assert quantities[0] == 50.5
+
+
+def test_a_line_with_a_price_and_an_amount_only_is_not_a_fuel_record(targets: list[dict]) -> None:
+    text = (HEADER + COLUMNS + "03/04  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
+            "03/05  ****1111  T-12  Diesel  3.50  97.00\n")
+    quantities = _column(_read(targets, text), "activity_quantity")
+
+    assert 3.5 not in quantities and 97 not in quantities
