@@ -537,7 +537,7 @@ def _title_facility(table: _Table, sheet_name: str | None) -> str | None:
         head = _norm(re.split(r"\s+[-–—:|]\s+", text)[0])
         if not head or len(head) > 60 or _ROLLUP_WORD.search(head) or _ENERGY_WORD.fullmatch(head) \
                 or re.fullmatch(r"(?:memo(?:randum)?|re|to|from|date|subject)\b.*", head, re.I) \
-                or _RUN_LINE.search(text) or _LEGAL_SUFFIX.search(head) or _EQUIPMENT.search(head) \
+                or _RUN_LINE.search(head) or _LEGAL_SUFFIX.search(head) or _EQUIPMENT.search(head) \
                 or re.search(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\b(?:19|20)\d{2}-\d{2}-\d{2}\b", head):
             continue  # a run line, the company itself, a piece of equipment or a date names no place
         words = re.sub(r"\b(?:fy|cy|h[12]|q[1-4]|(?:19|20)\d{2})\b", " ", head, flags=re.I)
@@ -685,11 +685,33 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
                 if found is not None and found[0].year != year:
                     return
     parsed_rows = sum(1 for f in rows_period if f is not None)
-    # a row whose period covers other rows' periods ("FY2025", "Jan - Dec 2025") is their total, never a reading
+    # a row whose period covers other rows' periods ("FY2025", "Jan - Dec 2025") is their total when it says so or when its
+    # figures equal the sum of the rows it covers; a covering row that is neither is a reading of its own (a quarterly bill
+    # beside monthly ones) and stays
+    covering: set[int] = set()
     for index, found in enumerate(rows_period):
-        if found is not None and sum(1 for other, g in enumerate(rows_period) if other != index and g is not None
-                                     and found[0] <= g[0] and g[1] <= found[1] and g != found) >= 2:
+        if found is None:
+            continue
+        covered = [o for o, g in enumerate(rows_period) if o != index and g is not None
+                   and found[0] <= g[0] and g[1] <= found[1] and g != found]
+        if len(covered) < 2:
+            continue
+        label = " ".join(c.text for k, c in table.cells[index].items()
+                         if k in {pc.key for pc in period_cols})
+        if _TOTAL_ROW.search(label) or _TOTAL_LABEL.match(_norm(label)) or _YEAR_ONLY.match(_norm(label)) \
+                or _norm(label).lower().startswith(("fy", "cy", "annual", "year")):
             total_rows.add(index)
+            continue
+        sums = []
+        for column in use:
+            mine = _number(table.cells[index][column.key].text, european) if column.key in table.cells[index] else None
+            parts = [_number(table.cells[o][column.key].text, european) for o in covered if column.key in table.cells[o]]
+            if mine is not None and parts and all(parts):
+                sums.append(abs(math.fsum(p[0] for p in parts if p) - mine[0]) <= SUM_TOLERANCE * abs(mine[0] or 1))
+        if sums and all(sums):
+            total_rows.add(index)
+        else:
+            covering.add(index)  # kept, and flagged: it may repeat the rows it covers
     has_period_column = bool(period_cols)
     for index, (row_cells, row) in enumerate(zip(table.cells, table.rows)):
         if index in total_rows:
@@ -726,7 +748,7 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
                 row_period = parse_period(column.label, table.year, table.day_first)
             context = f"{column.header or column.label} | {row.text}"
             raw_quantity = numeric[1]
-            if column.scale != 1.0 and unit_col is None:  # "'000 kWh": the figure is in thousands
+            if column.scale != 1.0:  # "'000 kWh": the figure is in thousands (once, whatever the unit comes from)
                 raw_quantity = f"{numeric[0] * column.scale:.10g}"
             quantity = _located(cell, row, raw_quantity, CONF_TABLE, context)
             unit_located = _located(unit_cell, row if unit_cell is not None and unit_col is not None else None,
@@ -734,7 +756,8 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
             record = UsageRecord(quantity=quantity, unit_raw=unit, unit_located=unit_located, hint=None,
                                  quantity_header=column.header or None,
                                  doc_unit="applied" if column.unit_stated and unit_col is None else None,
-                                 layout_wide=several)
+                                 layout_wide=several,
+                                 double_count="covers_other_rows" if index in covering else None)
             if row_period is not None and period_col is not None and table.kind != "pivot":
                 source = row_cells.get(period_col.key)
                 record.start = _located(source, row, row_period[0].isoformat(), CONF_TABLE, context)

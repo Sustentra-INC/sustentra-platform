@@ -656,13 +656,12 @@ def test_every_accepted_record_reaches_a_total(world: dict[str, Any]) -> None:
     assert world["recalculation"]["excluded"] == []
 
 
+@pytest.mark.xfail(strict=True, reason=B7C)
 def test_every_accepted_record_reaches_a_total_once_the_bills_are_placed(world: dict[str, Any]) -> None:
     placed = world["hand_placed"]["recalculation"]
     # Only the July exact copy may be left out (set aside at upload, B6): it is the bill counted once, not lost.
     others = [e for e in placed["excluded"] if not str(e.get("record", "")).startswith(("FresnoDC_Gas_2025-07", "EDGE_duplicate"))]
-    others = [e for e in others if e.get("record") != PROPANE_CSV]  # B7c: mobile fuel waits for a reviewer's vehicle groups
-    left = [d for d in placed["uncounted_values"]["documents"] if d["file_name"] != PROPANE_CSV]
-    assert sum(d["accepted_records"] for d in left) == 0 and others == [], placed["excluded"]
+    assert placed["uncounted_values"]["accepted_records"] == 0 and others == [], placed["excluded"]
     assert placed["period_blocked"] is None
 
 

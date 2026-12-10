@@ -123,6 +123,23 @@ _EQUIPMENT_WORDS = re.compile(
     r"\b(?:boilers?|furnaces?|generators?|heaters?|kilns?|ovens?|dryers?|burners?|rtus?|space heat\w*|process heat\w*)\b",
     re.IGNORECASE)
 # A company's own GHG summary says CO2e (with a subscript 2 too: the text is folded first), scopes, an inventory, emissions.
+_GHG_STRONG_WORDS = re.compile(r"\bscope\s*[123]\b|\bt?co2\s?-?e\b|\bmtco2|\btonnes?\b.{0,12}\bco2", re.IGNORECASE)
+
+
+def _digit_cell(text: str) -> bool:
+    return bool(re.fullmatch(r"[\d.,\s'-]+", text.strip()))
+
+
+_NOTE_START = re.compile(r"^\W*(?:see|note|notes|used|source|sources|this|these|for|figures|values|prepared|exported)\b", re.I)
+
+
+def _is_heading(text: str) -> bool:
+    """A header row or a title: short, not a sentence, not the start of a note."""
+
+    cleaned = " ".join(text.split())
+    return len(cleaned.split()) <= 12 and not cleaned.endswith(".") and _NOTE_START.match(cleaned) is None
+
+
 _GHG_SUMMARY_WORDS = re.compile(
     r"\bscope\s*[123]\b|\bt?co2\s?-?e?\b|\bghg\b|\bgreenhouse\b|\bemissions?\b|\binventory\b|\bmtco2|\btonnes?\b.{0,12}\bco2",
     re.IGNORECASE)
@@ -1040,10 +1057,14 @@ class PipelineOrchestrationService:
             return None
         texts = [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
         folded = unicodedata.normalize("NFKC", "\n".join(texts))  # "CO₂e" with a subscript 2 reads as "CO2e"
-        if _GHG_SUMMARY_WORDS.search(folded):
-            return None
         reader = StationaryCombustionExtractor()
-        records = reader._layout_records(reader._rows(parser_output))
+        rows = reader._rows(parser_output)
+        # only a heading says what a document is: a header row or a title line (no figures in it), never a note or a footer
+        headings = unicodedata.normalize("NFKC", "\n".join(
+            row.text for row in rows if not any(_digit_cell(c.text) for c in row.cells) and _is_heading(row.text)))
+        if _GHG_SUMMARY_WORDS.search(headings) or _GHG_STRONG_WORDS.search(folded):
+            return None
+        records = reader._layout_records(rows)
         if not records:
             return None
         electric = sum(1 for r in records if fuel_units.canonical_unit(r.unit_raw) in ELECTRIC_UNITS)

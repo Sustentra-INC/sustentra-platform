@@ -26,8 +26,35 @@ def _months(year: int = 2025) -> list[str]:
 def test_a_row_whose_period_covers_the_others_is_their_total() -> None:
     grid: list[list[str | None]] = [["Month", "North (kWh)", "South (kWh)"]]
     grid += [[m, str(1000 + i), str(2000 + i)] for i, m in enumerate(_months())]
-    for label in ("FY2025", "Jan - Dec 2025", "2025-01 to 2025-12"):
-        assert len(tl.layout_records(_rows([*grid, [label, "12078", "24078"]]))) == 24, label
+    north, south = sum(1000 + i for i in range(12)), sum(2000 + i for i in range(12))
+    # labelled a total or a year: dropped; a range that equals the sum of the rows it covers: dropped
+    for label in ("FY2025", "Annual", "Jan - Dec 2025", "2025-01 to 2025-12"):
+        got = tl.layout_records(_rows([*grid, [label, str(north), str(south)]]))
+        assert len(got) == 24, label
+    # a covering row that is neither labelled nor the sum is a reading of its own: kept, and flagged
+    kept = tl.layout_records(_rows([*grid, ["Jan - Dec 2025", "1", "2"]]))
+    assert len(kept) == 26 and sum(1 for r in kept if r.double_count) == 2
+
+
+def test_a_quarterly_bill_beside_monthly_ones_is_kept_and_flagged() -> None:
+    grid: list[list[str | None]] = [["Start", "End", "North (kWh)", "South (kWh)"],
+                                    ["2025-01-01", "2025-03-31", "9000", "9100"], ["2025-01-15", "2025-02-14", "3100", "3200"],
+                                    ["2025-02-01", "2025-02-28", "2900", "3000"], ["2025-04-01", "2025-04-30", "3000", "3100"]]
+    got = tl.layout_records(_rows(grid))
+    assert len(got) == 8 and sum(1 for r in got if r.double_count) == 2
+
+
+def test_the_scale_of_a_quantity_column_applies_with_a_unit_column_once() -> None:
+    rows = _rows([["Facility", "Month", "Energy", "Quantity ('000)", "Unit"],
+                  ["Fresno DC", "2025-01", "Electricity", "41", "kWh"], ["Fresno DC", "2025-02", "Electricity", "42", "kWh"]])
+    got = tl.layout_records(rows)
+    assert [(parse_number(r.quantity.raw)[0], r.unit_raw) for r in got if parse_number(r.quantity.raw)] == [
+        (41000.0, "kWh"), (42000.0, "kWh")]
+
+
+def test_a_title_with_an_as_of_date_still_names_its_site() -> None:
+    rows = _rows([["Halvorsen Fresno DC - as of Dec 2025"], ["Month", "Usage (kWh)"], ["2025-01", "1"], ["2025-02", "2"]])
+    assert [r.extra["layout_site"].raw for r in tl.layout_records(rows)] == ["Halvorsen Fresno DC"] * 2
 
 
 def test_year_headers_are_never_places_and_each_column_keeps_its_year() -> None:
@@ -99,3 +126,21 @@ def test_ghg_summary_words_fold_the_subscript_and_catch_inventories() -> None:
     for text in ("Emissions (kg CO₂e)", "GHG inventory 2025", "Total tCO2e", "Greenhouse gas emissions", "Scope 2"):
         assert _GHG_SUMMARY_WORDS.search(unicodedata.normalize("NFKC", text)), text
     assert not _GHG_SUMMARY_WORDS.search("Month Usage (kWh)")
+
+
+def test_the_ghg_guard_reads_headings_not_notes(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from backend.app.adapters.parsers.csv_parser import CsvParser
+    from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService as P
+
+    low = {"status": "low_confidence", "candidate_matches": []}
+
+    def confirmed(lines: list[str]) -> str | None:
+        path = tmp_path / "log.csv"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return P._layout_content_confirmed(low, CsvParser().parse(path, "D", "R"))
+
+    gas = ["Gas log", "Month,Boiler 1 (therms),Furnace (therms)", "2025-01,900,100", "2025-02,800,90"]
+    assert confirmed(gas) == "CT-S1-FUELQTY"
+    assert confirmed([*gas, "See asset inventory; used for the emissions calculation"]) == "CT-S1-FUELQTY"
+    assert confirmed(["Gas log", "Month,Boiler 1 (therms),Furnace (therms),Emissions (kg CO\u2082e)", "2025-01,900,100,5", "2025-02,800,90,4"]) is None
+    assert confirmed(["GHG inventory", "Month,Boiler 1 (therms),Furnace (therms)", "2025-01,900,100", "2025-02,800,90"]) is None
