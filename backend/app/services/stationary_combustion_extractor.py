@@ -546,6 +546,17 @@ _NUMBER_RE = re.compile(
     r"(?P<num>\d{1,3}(?:[,.]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
     r"(?!\d)(?P<close>\))?(?P<trail>-(?![\w\d])|\s?CR\b)?"
 )
+# A cell that is only a number written with a space (or no-break / narrow no-break space) as the thousands mark,
+# the European/French/Canadian way: "186 420", "1 234 567", "186 420,5", "(186 420)", "186 420 CR", "186 420 gal".
+# The first group is 1-3 digits with no leading zero and every later group is exactly 3, so "1 23", "12 3456"
+# and "012 345" are not grouped. Only the whole text may be the number (optionally with a sign, a currency mark,
+# a trailing credit mark and one unit word): "Meter 12 345 kWh" or "Units 2 100 120" is not one number.
+_SPACE_GROUPED_RE = re.compile(
+    r"\s*(?P<open>\()?\s*(?P<sign>-)?\s*[$\u20ac\u00a3]?\s*"
+    r"(?P<num>[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?)"
+    r"(?![\d.,])\s*(?P<close>\))?(?P<trail>-|\s?CR\b)?"
+    r"(?:\s*[A-Za-z\u00b5][A-Za-z\u00b3\u00b2/.\u00b5]{0,11})?\s*",
+)
 _EXPORTED_FROM_RE = re.compile(
     r"\bexported (?:from|by)\s+(.+?)(?:\s+(?:business |customer |online |web )?(?:portal|account|website)\b|\s+on\s|\s+\d{1,2}/\d{1,2}/\d{2,4}|$)",
     re.IGNORECASE)
@@ -1068,9 +1079,16 @@ def parse_number(text: str) -> tuple[float, str] | None:
 
     Handles both thousands conventions ("1,234.5" and "1.234,5"), a decimal comma
     ("12,5"), and credits written "(1,234)", "-1,234", "1,234-" or "1,234 CR"
-    (returned negative).
+    (returned negative). A space as the thousands mark ("186 420") counts only when the whole text is that
+    number (``_SPACE_GROUPED_RE``): inside a line with other words or numbers it stays the first group only.
     """
 
+    spaced = _SPACE_GROUPED_RE.fullmatch(text.replace("−", "-"))
+    if spaced is not None and bool(spaced.group("open")) == bool(spaced.group("close")):
+        digits = re.sub(r"[ \u00a0\u202f]", "", spaced.group("num")).replace(",", ".")
+        value = float(digits)
+        negative = bool(spaced.group("open") or spaced.group("sign") or spaced.group("trail"))
+        return (-value if negative else value), text.strip()
     match = _NUMBER_RE.search(text.replace("−", "-"))
     if not match:
         return None
