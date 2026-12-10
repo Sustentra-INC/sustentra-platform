@@ -135,12 +135,12 @@ def test_mixed_units_rows_add_up_to_the_total_in_the_total_unit() -> None:
     assert sum(r["counted_in_base"] for r in step1["rows"]) == pytest.approx(150)
 
 
-def test_inputs_incomplete_and_the_unknown_facility_ids_are_reported() -> None:
+def test_inputs_incomplete_is_reported_and_a_typed_share_for_an_unknown_facility_is_ignored() -> None:
     store = _gas_store()
     store.add_document("COAL", "CT-S1-FUELQTY", [_gas_record(5, fuel="coal")])  # needs an EPA fuel choice
     result = _service(store).recalculate(_engagement(recalculation={"consolidated_shares": {"fac-zzz": 50}}), _own)
     assert result["calculation_lines"] and all(ln["inputs_incomplete"] for ln in result["calculation_lines"])
-    assert result["calculation_line_inputs"]["unknown_facility_ids"] == ["fac-zzz"]
+    assert result["calculation_line_inputs"]["unknown_facility_ids"] == []  # deprecated: typed shares are not read
     assert not any(ln["inputs_incomplete"] for ln in _run(_gas_store())["calculation_lines"])
 
 

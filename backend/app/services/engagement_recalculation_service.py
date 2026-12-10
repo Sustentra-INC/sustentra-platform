@@ -274,9 +274,11 @@ class RecalculationInputs:
     # E7 (R40): line key -> the unit the company counts that line in ("therm", "ccf", ...), for a bill that prints its
     # usage in two units. Wins over the unit of ``reported_activity`` (the located company workbook).
     company_units: dict[str, str] = field(default_factory=dict)
+    # Deprecated: accepted and validated on input, kept on the inputs, but never read. The share comes from the
+    # approach accepted on Methodology review, and is 100 until one is.
     consolidated_shares: dict[str, float] = field(default_factory=dict)
     # BE-11b: the Methodology review's confirmed consolidation approach and entities (consolidation_basis), or None
-    # when no approach is confirmed: then the share is Setup's, as above.
+    # when no approach is confirmed: then every share is 100.
     consolidation_basis: dict[str, Any] | None = None
 
 
@@ -395,6 +397,9 @@ def _validate_line_inputs(value: dict[str, Any]) -> None:
             isinstance(k, str) and k.strip() and _plain_number(v) and 0 <= v <= 100 for k, v in shares.items()):
         raise ValueError("consolidated_shares maps each facility to a percentage from 0 to 100")
 
+
+SETUP_SHARES_NOTICE = ("Shares typed in Setup are no longer used; shares come from the consolidation approach "
+                       "accepted on Methodology Review.")
 
 VEHICLE_GROUP_KEYS = {"fuel", "vehicle_type", "factor_fuel_type", "on_road", "model_year", "distance",
                       "distance_unit", "fuel_quantity", "fuel_unit", "label", "group_id"}
@@ -1062,7 +1067,7 @@ class EngagementRecalculationService:
                 built = recalculation_lines.Built(needs_input=[{
                     "kind": "calculation_lines", "key": "calculation_lines",
                     "message": "The calculation lines could not be built. Try again, and report it if it persists."}])
-                if inputs.consolidation_basis or any(v != 100.0 for v in inputs.consolidated_shares.values()):
+                if inputs.consolidation_basis:
                     # the consolidated shares are applied on the lines: without them the totals are not share-adjusted
                     needs_input.extend({
                         "kind": "consolidated_share", "key": f"consolidated_share:lines:{source}", "category": source,
@@ -1170,6 +1175,9 @@ class EngagementRecalculationService:
             "needs_input": needs_input,
             "awaiting_review": awaiting,
             **({"fuel_type_notes": notes} if (notes := self._fuel_type_notes()) else {}),  # B-11: only when there are any
+            # MVP-437: only when shares are still typed in Setup (deprecated, never read): a plain notice, no figure moves
+            **({"notices": [{"kind": "setup_shares_not_used", "level": "info", "message": SETUP_SHARES_NOTICE}]}
+               if inputs.consolidated_shares else {}),
             # BE-11k: bills wholly outside the reporting period that count because the user accepted them. An open
             # item to look at, never a reason for a category to read incomplete: the user decides.
             "outside_period_items": self._outside_period_items(period),

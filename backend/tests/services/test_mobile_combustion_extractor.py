@@ -153,7 +153,7 @@ def test_pump_receipt(targets: list[dict]) -> None:
 def test_blend_fields(targets: list[dict]) -> None:
     text = "Fleet Fuel Card\nProduct: B20 Biodiesel\nGallons: 100.0\nDate: 2024-05-01\nVehicle: T-9\n"
     fields = _by_field(MobileCombustionExtractor().extract(_text_output(text), targets, "EV-1").candidates)
-    assert fields["fuel_type"]["normalized_value"] == "diesel"
+    assert fields["fuel_type"]["normalized_value"] == "b20"  # a blend is not plain diesel
     assert "biofuel_blend" in fields["fuel_type"]["validation_flags"]
     assert fields["biofuel_blend_pct"]["normalized_value"] == 20
     assert fields["biofuel_blend_pct"]["unit"] == "%"

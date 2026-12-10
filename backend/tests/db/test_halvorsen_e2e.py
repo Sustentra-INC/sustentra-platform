@@ -15,7 +15,7 @@ Two worlds are read from the one build:
   (duplicates, periods, units) are then checked on their own, whatever placement does.
 
 Known defects are marked ``xfail(strict=True)``, each with the id of its fix: when the fix lands the test flips to
-XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``B7b`` (the e-mail's CSV attachment was not typed) landed in #589. ``N2`` (the Boise CSV's facility column was not read) landed in #589 too. ``N3`` and ``B7c`` (the propane CSV is mobile fuel, on no line until a reviewer groups it) are gaps this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
+XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``N3`` (the June bundle page's facility) landed in #588. ``B7b`` (the e-mail's CSV attachment was not typed) and ``N2`` (the Boise CSV's facility column was not read) landed in #589. ``B7c`` (the propane CSV is mobile fuel, on no line until a reviewer groups it) is a gap this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
 twice: fleet log and fuel card, refrigerant log and work order) is a gap too: the key counts them once, the product
 flags the pair for a reviewer (Q-003) but does not net it out, so it is strict like the others. A bill crossing the
 year end is pro-rated (14 of 31 days, #582) and asserted.
@@ -74,8 +74,6 @@ MISMATCH = "EDGE_usage_total_mismatch_BoiseDepot_Gas_2025-01.pdf"
 BOISE_CSV = "BoiseDepot_Electricity_kWh_2025.csv"
 
 # --- the known defects, one reason each ------------------------------------------------------------------------
-N3 = ("N3: no fix in flight: the 3rd bill of the bundled PDF (June) is read with no facility although its page prints the "
-      "SERVICE ADDRESS, so its 218 MMBtu are counted on no facility")
 B7C = ("B7c: the e-mail's propane CSV is typed mobile fuel (it names forklifts): read, 12 records with their dates, but a mobile "
        "record sits on no calculation line until a reviewer groups the vehicles, and it has a transaction date, not a service period")
 JULY_PAIR = ("FresnoDC_Gas_2025-07.pdf", "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf")  # byte-identical (B6): the one uploaded second is set aside
@@ -431,7 +429,7 @@ def test_document_is_placed_on_its_facility(world: dict[str, Any], name: str) ->
     assert _placed_on(world, name) == PLACED[name]
 
 
-@pytest.mark.xfail(strict=True, reason=reasons(N3, B7C))
+@pytest.mark.xfail(strict=True, reason=B7C)
 def test_no_bill_is_left_in_a_general_folder_with_no_facility(world: dict[str, Any]) -> None:
     """The headline failure: all the gas and electricity bills filed on no facility."""
 
@@ -502,7 +500,6 @@ def _pipeline_marks(case_id: str) -> list[Any]:
     """Why a line total cannot match in the pipeline as it ships."""
 
     why = {
-        "gas-F-BOISE": N3,
     }.get(case_id)
     if why:
         return [xfail(why)]
@@ -648,7 +645,7 @@ def test_the_refrigerant_log_and_the_work_order_overlap_is_reported(world: dict[
 
 
 # --- the whole result --------------------------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, reason=reasons(N3, B7C))
+@pytest.mark.xfail(strict=True, reason=B7C)
 def test_every_accepted_record_reaches_a_total(world: dict[str, Any]) -> None:
     """Nothing accepted sits in a bucket that no total reads."""
 

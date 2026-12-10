@@ -7,6 +7,7 @@ from typing import Any
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.services.test_calculation_lines import ELEC_KC, ELEC_STL, GAS_KC, KC, STL
 from backend.tests.services.test_calculation_lines import _elec as _elec_record
+from backend.tests.services.share_basis import move_typed_shares
 from backend.tests.services.test_calculation_lines import _gas as _gas_record
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _diesel_purchase, _own
 
@@ -19,6 +20,7 @@ def run(store: FakeStore, with_traces: bool = True, line_decisions: list[dict] |
         **recalculation: Any) -> dict:
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
                   "settings": {"facilities": [KC, STL], "recalculation": recalculation}}
+    engagement = move_typed_shares(engagement)
     return EngagementRecalculationService(store, store, store).recalculate(
         engagement, _own, None, with_traces=with_traces, line_decisions=line_decisions)
 
