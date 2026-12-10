@@ -91,7 +91,8 @@ QUANTITY_LABELS: tuple[tuple[str, ...], ...] = (
 # is not this bill's usage, and the value must carry its own kWh or MWh unit.
 # "thousand", "thousands", "'000", "'000s", "(000)", "(000s)", "000s": a unit given in thousands.
 _K = r"(?:thousands?|['\u2019]000s?|\(000s?\)|000s)"
-_K_AFTER = rf"(?:\(\s*(?:thousands?|['\u2019]?000s?)\s*\)|{_K})"  # after the unit: "kWh ('000)", "kWh (000)", "kWh thousands"
+_X1000 = r"[x\u00d7*]\s*1,?000(?![\d,.])"  # "kWh x 1000": a figure to be multiplied by 1,000
+_K_AFTER = rf"(?:\(\s*(?:thousands?|['\u2019]?000s?)\s*\)|{_K}|{_X1000})"  # after the unit: "kWh ('000)", "kWh (000)", "kWh thousands"
 _SPACES = "\u00a0\u2007\u2009\u202f "  # a space, no-break space, figure space, thin space, narrow no-break space
 _USAGE_LABEL = (
     r"(?:(?:total|net|billed|metered|current)\s+)?(?:(?:electric(?:ity)?|energy)\s+)?"
@@ -127,6 +128,21 @@ _UTILITY_NAME_RE = re.compile(
 )
 
 
+# Street-type and direction words, written out, so "100 Main St" and "100 Main Street" are one site.
+_STREET_WORDS = {
+    "st": "street", "str": "street", "ave": "avenue", "av": "avenue", "rd": "road", "blvd": "boulevard", "dr": "drive",
+    "ln": "lane", "ct": "court", "hwy": "highway", "pkwy": "parkway", "pl": "place", "cir": "circle",
+    "ter": "terrace", "trl": "trail", "sq": "square", "ste": "suite", "n": "north", "s": "south", "e": "east",
+    "w": "west", "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
+}
+
+
+def _site_key(address: str) -> str:
+    """An address compared ignoring case, punctuation and abbreviations of street types and directions."""
+
+    return " ".join(_STREET_WORDS.get(word, word) for word in _name_key(address).split())
+
+
 _NET_LINE_RE = re.compile(r"^net\s+(?:[a-z]+\s+)?(?:usage|use|used|consumption|energy|kwh|mwh)\b")
 
 
@@ -151,11 +167,25 @@ _LAST_PERIOD_COLUMN_RE = re.compile(
     r"|\byears?\s+ago\b|\b12[- ]month\b|\byear[- ]to[- ]date\b|\bytd\b|\baverage\b")
 
 
+# A heading that is only the name of another period ("Last year", "Same period last year", "Previous billing period").
+_OTHER_HEADING_RE = re.compile(
+    r"(?:your\s+)?(?:(?:same|corresponding)\s+(?:period|month|billing\s+period|time)\s+)?"
+    r"(?:(?:last|prior|previous)\s+(?:year|month|period|bill|billing\s+period|cycle|(?:12|twelve)[- ]months?)"
+    r"|(?:12|twelve)[- ]months?|usage\s+history|history)(?:['\u2019]s)?(?:\s+usage)?")
+_THIS_HEADING_RE = re.compile(
+    r"(?:your\s+)?(?:this|current)\s+(?:year|month|period|billing\s+period|bill|cycle|statement)(?:\s+usage)?")
+
+
 def _own_label(row: Row) -> str:
     """The words a row's first cell puts before its figure: "usage this period" of "Usage this period: 12,000 kWh"."""
 
     text = _norm(row.cells[0].text) if row.cells else ""
     return re.split(r"[:=]|\d", text, maxsplit=1)[0].strip()
+
+
+def _own_label_says_this(row: Row) -> bool:
+    label = _own_label(row)
+    return _THIS_PERIOD_RE.search(label) is not None and _OTHER_PERIOD_RE.search(label) is None
 
 
 def _about_another_period(rows: Sequence[Row], position: int) -> bool:
@@ -164,7 +194,14 @@ def _about_another_period(rows: Sequence[Row], position: int) -> bool:
     above that carries a kWh figure of its own ("Average daily usage: 387 kWh") is a line, not a heading."""
 
     label = _own_label(rows[position])
-    if _THIS_PERIOD_RE.search(label) and not _OTHER_PERIOD_RE.search(label):
+    says_this = _THIS_PERIOD_RE.search(label) is not None and _OTHER_PERIOD_RE.search(label) is None
+    if says_this:
+        # "Usage this period" is this bill's wherever it stands, except right under a heading that names another
+        # period ("Last year", "Same period last year"): then the line is that period's, whatever it calls itself.
+        if position > 0 and rows[position - 1].page == rows[position].page:
+            heading = _norm(rows[position - 1].text).strip(" :")
+            if _OTHER_HEADING_RE.fullmatch(heading) and not _ENERGY_FIGURE_RE.search(heading):
+                return True
         return False
     if any(not _ENERGY_FIGURE_RE.search(_norm(c.text)) and _OTHER_PERIOD_RE.search(_norm(c.text))
            for c in rows[position].cells):
@@ -175,7 +212,11 @@ def _about_another_period(rows: Sequence[Row], position: int) -> bool:
             break
         text = _norm(rows[above].text)
         if _ENERGY_FIGURE_RE.search(text):
+            if _own_label_says_this(rows[above]):
+                return False  # a line that is this period's own ends the block of the heading above it
             continue
+        if _THIS_HEADING_RE.fullmatch(text.strip(" :")):
+            return False  # "This year", "Current period": this bill's block
         if len(rows[above].cells) >= 2 and any(_CURRENT_COLUMN_RE.search(_norm(c.text)) for c in rows[above].cells):
             continue  # "Last year | This period": the heading of columns, one of which is this period's (``_this_period_column``)
         if _OTHER_PERIOD_RE.search(text):
@@ -224,16 +265,18 @@ _GLUED_HYPHEN = re.compile(
 _THOUSANDS_UNIT = re.compile(
     r"(?<![\d,.])(?:thousands?|['’]000s?|\(000s?\)|000s)\s*(?:of\s+)?(?:kwh|mwh|kilowatt)"
     r"|(?:kwh|mwh)\s*(?:\(\s*(?:thousands?|['’]?000['’]?s?)\s*\)|thousands?\b|['’]000s?|000s\b"
-    r"|in\s+thousands?\b)")
+    r"|in\s+thousands?\b|" + _X1000 + r")")
 # A line of the sheet that says its energy figures are in thousands ("All usage in thousands of kWh").
-_THOUSANDS_NOTE = re.compile(r"\b(?:in|of|x|\()\s*(?:thousands?|['’]000s?|000s|000\))")
+_THOUSANDS_NOTE = re.compile(r"\b(?:in|of|x|\()\s*(?:thousands?|['’]000s?|000s|000\))|(?<![\w.,])" + _X1000)
 _MONEY_WORDS = re.compile(r"[$€£]|\b(?:usd|eur|gbp|dollars?|costs?|amounts?|charges?|currency|revenue)\b")
 _ENERGY_WORDS = re.compile(r"\b(?:kwh|mwh|kilowatt|usage|consumption|energy|quantit(?:y|ies))\b")
+_NOTE_UNITS = re.compile(r"\b(kvarh|kvah|kwh|mwh|gwh|kilowatt[- ]hours?)\b")
+_READING_WORDS = re.compile(r"\b(?:reading|readings|read|previous|prior|opening|closing|begin|beginning|start)\b")
 THOUSANDS_KEY = "thousands"  # UsageRecord.extra: where the record's unit says it is in thousands
 
 
 _THOUSANDS_MARK = re.compile(
-    r"(?<![\d,.])(?:\(\s*(?:thousands?|['’]?000s?)\s*\)|(?:thousands?(?:\s+of)?|['’]000s?|000s)(?![a-z0-9]))",
+    r"(?<![\d,.])(?:\(\s*(?:thousands?|['’]?000s?)\s*\)|(?:thousands?(?:\s+of)?|['’]000s?|000s)(?![a-z0-9])|" + _X1000 + r")",
     re.IGNORECASE)
 
 
@@ -442,7 +485,86 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         wider = super()._table_records_core(
             rows, header_row, {k: v for k, v in columns.items() if k not in ("product", "product_alt")})
         kept = [r for r in wider if r.quantity.row is not None and self._is_electric_line(rows, r)]
-        return kept if len(kept) > len(records) else records
+        chosen = kept if len(kept) > len(records) else records
+        # A line that describes another period's energy ("December energy", "Prior period adjustment", "Reverse
+        # estimated usage") is not read with this bill's period: left out. What remains is read only when it is plain
+        # (no line is left whose period is also in doubt); otherwise nothing is read and the bill is held.
+        period = self._iso_period(self._document_period(rows))
+        flagged_rows = [row for row in self._charge_lines(rows, header_row, columns["quantity"])
+                        if self._row_names_another_period(row, period)]
+        if not flagged_rows:
+            return chosen
+        # The shared read counts one usage priced on several lines once: a line of another period may have hidden an
+        # equal line of this one ("December energy 6,000" / "January energy 6,000"). Hold when a line went missing.
+        if len(self._charge_lines(rows, header_row, columns["quantity"])) > len(chosen):
+            return []
+        remaining = [r for r in chosen if not self._names_another_period(r, period)]
+        if len(remaining) > 1 and any(self._REBILL_LINE.search(label) for r in chosen for label in _labels(r)):
+            return []  # a bill that reverses or rebills a line: which of the lines left is this period's is not clear
+        return remaining
+
+    _REBILL_LINE = re.compile(r"\b(?:revers\w*|rebill\w*|re-bill\w*|correct\w*|back[- ]?bill\w*)\b")
+
+    @staticmethod
+    def _charge_lines(rows: Sequence[Row], header_row: Row, quantity: int) -> list[Row]:
+        """The rows right under a table's header whose quantity cell is a figure."""
+
+        found: list[Row] = []
+        for row in rows[header_row.index + 1:]:
+            if row.page != header_row.page or len(row.cells) != len(header_row.cells) \
+                    or parse_number(row.cells[quantity].text) is None:
+                break
+            found.append(row)
+        return found
+
+    def _row_names_another_period(self, row: Row, period: tuple[str, str] | None) -> bool:
+        probe = UsageRecord(quantity=Located("0", [], row, 0.0), unit_raw=None, unit_located=None, hint=None)
+        return self._names_another_period(probe, period)
+
+    _MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                    "november", "december")
+    _MONTH_WORD = re.compile(r"(?<![a-z])(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+                             r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])")
+    _OTHER_PERIOD_LINE = re.compile(
+        r"\b(?:prior|previous|prev|adjust\w*|rebill\w*|re-bill\w*|revers\w*|correct\w*|true[- ]?up|"
+        r"back[- ]?bill\w*|late|catch[- ]?up|credit(?:ed)? for)\b|\b(?:19|20)\d\d\b")
+
+    def _names_another_period(self, record: UsageRecord, period: tuple[str, str] | None) -> bool:
+        """A charge line whose description names a month other than the bill's period (or any month when the period
+        spans more than one), a year, or says prior / previous / adjustment / rebill / reverse / correction. ("Estimated energy" alone is this period's
+        own estimated usage: read, and flagged as an estimate by the shared reader; "Reverse estimated Dec usage" is
+        caught by "reverse" and the month.)"""
+
+        for label in _labels(record):
+            hit = self._OTHER_PERIOD_LINE.search(label)
+            if hit is not None:
+                year = re.fullmatch(r"(?:19|20)\d\d", hit.group(0))
+                if year is None or period is None or hit.group(0) not in (period[0][:4], period[1][:4]):
+                    return True
+            for month in self._MONTH_WORD.findall(label):
+                number = next(i for i, name in enumerate(self._MONTH_NAMES, 1) if name.startswith(month[:3]))
+                if period is None or number not in self._months_of(period):
+                    return True
+        return False
+
+    @staticmethod
+    def _months_of(period: tuple[str, str]) -> set[int]:
+        """The months a period (iso start, iso end) touches; a period that spans more than one month is not one
+        month's, so a line naming a month cannot be told from another's (the caller treats it as another period)."""
+
+        if period[0][:7] == period[1][:7]:
+            return {int(period[0][5:7])}
+        return set()  # spans months: no month name is "this bill's"
+
+    def _iso_period(self, period: tuple[Located | None, Located | None]) -> tuple[str, str] | None:
+        """(first date, last date) of a period as iso dates, or None when it is not stated whole."""
+
+        first, last = period
+        if first is None or last is None:
+            return None
+        starts = parse_dates(first.raw)
+        ends = parse_dates(last.raw)
+        return (starts[0], ends[-1]) if starts and ends else None
 
     def _is_electric_line(self, rows: Sequence[Row], record: UsageRecord) -> bool:
         """A kWh or MWh line of a table whose description names no other service."""
@@ -596,6 +718,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         sited: list[tuple[UsageRecord, tuple[Row, Cell, str, str | None]]] = []
         loose: list[UsageRecord] = []
         floor = -1
+        positions: list[int] = []
         for position, record in found:
             site = self._site_above(rows, position, floor)
             floor = position
@@ -603,21 +726,100 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 loose.append(record)
             else:
                 sited.append((record, site))
-        if len(sited) < 2 or len({_name_key(site[2]) for _, site in sited}) < 2:
+                positions.append(position)
+        if len(sited) < 2:
             return None
-        figures = [parse_number(record.quantity.raw) for record, _ in sited]
+        keys = [_site_key(site[2]) for _, site in sited]
+        sites_of_meter: dict[str, set[str]] = {}
+        for (_, site), key in zip(sited, keys):
+            if site[3] is not None:
+                sites_of_meter.setdefault(_name_key(site[3]), set()).add(key)
+        if any(len(places) > 1 for places in sites_of_meter.values()):
+            return []  # one meter id at two addresses: the page contradicts itself
+        keep: list[int] = []
+        for key in dict.fromkeys(keys):
+            members = [i for i, k in enumerate(keys) if k == key]
+            chosen = self._one_site(sited, members)
+            if chosen is None:
+                return []
+            keep.extend(chosen)
+        if self._site_follows_last_usage(rows, max(position for position, _ in found), keys[-1]):
+            return []  # an address after the last usage line: the addresses may stand under their usage, not over it
+        figures = [parse_number(sited[i][0].quantity.raw) for i in keep]
         wanted = sum(n[0] for n in figures if n is not None)
         for record in loose:
             total = parse_number(record.quantity.raw)
             if total is None or None in figures or abs(total[0] - wanted) > TOU_TOLERANCE * max(abs(wanted), 1e-9):
                 return []  # a line that is neither a site's nor the sum of them: the page contradicts itself
+        periods = self._site_periods(rows, [(positions[i], sited[i][1][0].index) for i in keep])
+        if periods is None:
+            return []
         out: list[UsageRecord] = []
-        for record, (row, cell, address, meter) in sited:
+        for at, i in enumerate(keep):
+            record, (row, cell, address, meter) = sited[i]
             record.extra["address"] = Located(address, [cell], row, CONF_SAME_CELL, context=cell.text)
             if meter is not None:
                 record.hint, record.hint_kind = meter, "meter"
+            own = periods[at]
+            if own is not None:
+                record.start, record.end = own
             out.append(record)
         return out
+
+    @staticmethod
+    def _one_site(sited: list[tuple[UsageRecord, tuple[Row, Cell, str, str | None]]],
+                  members: list[int]) -> list[int] | None:
+        """The lines to keep for one site: the one line, or a repeat of one reading (the same figure again, under
+        no meter id or the same one). Several meters with figures of their own are all kept. None when lines for
+        one site cannot be told apart (different figures for one meter, equal figures for different meters)."""
+
+        if len(members) == 1:
+            return members
+        figures = [parse_number(sited[i][0].quantity.raw) for i in members]
+        if any(f is None for f in figures):
+            return None
+        values = [f[0] for f in figures if f is not None]
+        meters = [sited[i][1][3] for i in members]
+        ids = [_name_key(m) if m else None for m in meters]
+        named = {i for i in ids if i}
+        if len(named) > 1:
+            if None not in ids and len(set(values)) == len(values):
+                return members  # two meters at one site, each with its own reading
+            return None
+        return members[:1] if len(set(values)) == 1 else None
+
+    def _site_follows_last_usage(self, rows: Sequence[Row], last: int, last_site: str) -> bool:
+        """A service address (or a meter line with one) under the last usage line that is not the last line's own
+        site again."""
+
+        trailing = self._site_in(rows, range(last + 1, min(last + 7, len(rows))), rows[last].page)
+        return trailing is not None and _site_key(trailing[2]) != last_site
+
+    def _site_periods(self, rows: Sequence[Row],
+                      places: list[tuple[int, int]]) -> list[tuple[Located, Located] | None] | None:
+        """The period printed inside each site's own block of lines (from its address line to the next site's), or
+        None when the blocks show periods that cannot be tied to each site: a site with none whose bill period
+        differs from another's, or a block with half a period. Sites that print none keep the bill's period."""
+
+        starts = [min(address_row, usage) for usage, address_row in places]
+        bill = self._iso_period(self._document_period(rows[:starts[0]]))  # the period printed above the first site
+        found: list[tuple[Located, Located] | None] = []
+        isos: list[tuple[str, str] | None] = []
+        for at, (usage, _) in enumerate(places):
+            end = starts[at + 1] if at + 1 < len(places) else len(rows)
+            page = rows[usage].page
+            block = [r for r in rows[starts[at]:end] if r.page == page]
+            first, last = self._document_period(block)
+            iso = self._iso_period((first, last))
+            if (first is not None or last is not None) and iso is None:
+                return None  # half a period
+            isos.append(iso)
+            found.append((first, last) if iso is not None and first is not None and last is not None else None)
+        if all(i is None for i in isos):
+            return [None] * len(places)
+        if any(i is None for i in isos) and (bill is None or any(i != bill for i in isos if i is not None)):
+            return None  # some sites print a period and one does not: its own cannot be told
+        return found
 
     _SITE_HEADING = re.compile(r"^(?:service|premises|site|supply)\s+(?:address|location|point)\s*:?$|^premises\s*:?$",
                                re.IGNORECASE)
@@ -628,10 +830,14 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         "Service address: 100 Main St" and "Meter A", or one line "Meter A - 100 Main St". Only a street the bill calls
         the service address or puts on a meter's line counts: a remit-to or mailing street is not a site."""
 
+        return self._site_in(rows, range(position - 1, max(floor, position - 12), -1), rows[position].page)
+
+    def _site_in(self, rows: Sequence[Row], indices: range, page: int | None) -> tuple[Row, Cell, str, str | None] | None:
+        """The first service address (or meter line with one) among the rows at ``indices``, on ``page``."""
+
         address: tuple[Row, Cell, str] | None = None
         meter: str | None = None
-        page = rows[position].page
-        for above in range(position - 1, max(floor, position - 12), -1):
+        for above in indices:
             row = rows[above]
             if row.page != page:
                 break
@@ -757,8 +963,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             out.append(record)
         return out
 
-    @staticmethod
-    def _mark_thousands(record: UsageRecord, rows: Sequence[Row]) -> None:
+    def _mark_thousands(self, record: UsageRecord, rows: Sequence[Row]) -> None:
         """Say on the record (``extra``) where its unit is given in thousands ("'000 kWh", "thousand kWh", "kWh ('000)"):
         in its own unit cell or header, in its label, or in a note of the sheet above it ("All usage in thousands of
         kWh"). One mark however many places say it: the figure is multiplied by 1,000 once."""
@@ -773,18 +978,63 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         hit = next(((text, cell) for text, cell in sources if _says_thousands(text)), None)
         row = record.quantity.row
         if hit is None and row is not None and row.index < len(rows) and rows[row.index] is row:
-            for above in range(row.index - 1, max(row.index - 13, -1), -1):
-                if rows[above].page != row.page:
-                    break
-                note = next((c for c in rows[above].cells if _is_thousands_note(c.text)), None)
-                if note is not None:
-                    hit = (note.text, note)
-                    break
+            note = self._thousands_note_above(record, rows, row)
+            if note is not None:
+                hit = (note.text, note)
         if hit is not None and row is not None:
             where = hit[1] or record.quantity.label_cell or (cells[0] if cells else None)
             if where is not None:
                 record.extra[THOUSANDS_KEY] = Located(" ".join((hit[0] or "").split()), [where], row,
                                                       record.quantity.confidence)
+
+    def _thousands_note_above(self, record: UsageRecord, rows: Sequence[Row], row: Row) -> Cell | None:
+        """The note of the sheet that says the record's figures are in thousands, or None. A note speaks for the
+        table directly under it only: the scan goes up from the record's row, through the rows of its own table to its
+        header, and stops at any other table (a header or a row of figures) before it reaches a note. The unit the
+        note names has to be the record's own (a kWh note is never read for kVArh or MWh), and a note about meter
+        readings is never read for a usage column."""
+
+        unit = self._record_unit(record, None)
+        tabled = record.quantity_header is not None or _HEADER_SEPARATOR in (record.quantity.context or "")
+        if record.quantity_header is not None and _READING_WORDS.search(_norm(record.quantity_header)):
+            return None
+        own_header_passed = False
+        for above in range(row.index - 1, max(row.index - 13, -1), -1):
+            candidate = rows[above]
+            if candidate.page != row.page:
+                return None
+            note = next((c for c in candidate.cells if _is_thousands_note(c.text)), None)
+            if note is not None:
+                return note if self._note_fits(note.text, unit) else None
+            if tabled and not own_header_passed:
+                own_header_passed = self._usage_header(candidate) is not None
+                continue
+            if self._usage_header(candidate) is not None or self._table_like(candidate):
+                return None  # another table sits between the note and this one
+        return None
+
+    @staticmethod
+    def _table_like(row: Row) -> bool:
+        """A header row (two or more cells with no digit) or a row of figures (a cell that is a bare number or a unit
+        figure): a line of some table, not a note or a title."""
+
+        if _ENERGY_FIGURE_RE.search(_norm(row.text)):
+            return True
+        if len(row.cells) < 2:
+            return False
+        if any(re.fullmatch(r"[\s(\-$]*\d[\d,. ]*\)?%?", c.text) for c in row.cells):
+            return True
+        return not any(re.search(r"\d", c.text) for c in row.cells)
+
+    @staticmethod
+    def _note_fits(note: str, unit: str | None) -> bool:
+        """A note names the unit its figures are in: that is the record's unit, or the note names none."""
+
+        low = _norm(note)
+        if re.search(r"\breadings?\b", low):
+            return False  # "Meter readings in thousands of kWh": the readings, not the usage between them
+        named = {("kwh" if u.startswith("kilowatt") else u) for u in _NOTE_UNITS.findall(low)}
+        return not named or (unit is not None and named == {unit.lower()})
 
     def _part_energy(self, rows: Sequence[Row]) -> Located | None:
         return self._document_fuel(rows)
@@ -917,6 +1167,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         }
         self._apply_inherited(document_values, rows, inherited)
         period = self._document_period(rows)
+        # Records at different addresses are different sites: the bill's one facility name is none of theirs.
+        several_sites = len({_site_key(r.extra["address"].raw) for r in records if r.extra.get("address") is not None}) > 1
 
         candidates: list[dict] = []
         reasons: dict[str, str | None] = {}
@@ -932,8 +1184,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 if field_id in DOCUMENT_FIELDS:
                     header = document_values.get(field_id)
                     own = self._record_own_value(field_id, record)
-                    if field_id == "facility_name" and header is not None and header.last_resort \
-                            and record.extra.get("address") is not None:
+                    if field_id == "facility_name" and header is not None and record.extra.get("address") is not None \
+                            and (header.last_resort or several_sites):
                         header = None  # the customer is not a site: a meter with its own address is placed by it
                     if field_id == "facility_name":
                         # an electricity table has no site column of its own; a table read by its layout names the place
