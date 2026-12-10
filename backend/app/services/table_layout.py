@@ -922,13 +922,16 @@ class KindPart:
 
 
 def record_signature(record: UsageRecord) -> tuple:
-    """What a reading says, for comparing two reads of the same table: period, quantity, unit, place, repeated-rows flag."""
+    """What a reading says, for comparing two reads of the same table: period, quantity, unit, the place a column or header named
+    (strong), the place only a title or tab gave (weak) and the repeated-rows flag."""
 
     number = parse_number(record.quantity.raw)
-    site = record.extra.get("layout_site")
+    strong = record.extra.get("site")
+    weak = record.extra.get("layout_site") if strong is None else None
     return (record.start.raw if record.start else "", record.end.raw if record.end else "",
             round(number[0], 6) if number else record.quantity.raw, fuel_units.canonical_unit(record.unit_raw) or "",
-            _norm(site.raw).lower() if site is not None else "", record.double_count or "")
+            _norm(strong.raw).lower() if strong is not None else "", _norm(weak.raw).lower() if weak is not None else "",
+            bool(record.double_count))
 
 
 def _grid_rows(grid: Sequence[Sequence[object]], sheet: str | None) -> list[Row]:
@@ -990,7 +993,8 @@ def _row_periods(table: _Table, picks: list[tuple[int, int, UsageRecord]]) -> di
     return found
 
 
-def _part_sheet(table: _Table, picks: list[tuple[int, int, UsageRecord]], taken: set[str]) -> PartSheet | None:
+def _part_sheet(table: _Table, picks: list[tuple[int, int, UsageRecord]], taken: set[str],
+                assigned: frozenset[str] | set[str]) -> PartSheet | None:
     """The rows and columns of ``table`` that one kind of evidence reads: its quantity cells (``picks``: data row, column,
     reading), the columns that say where and what (facility, unit, stream) and the header rows over them, whatever merged cell
     they sat under. The period is written as a start and an end the table's own reading gave (a month label or a date cell
@@ -1014,17 +1018,23 @@ def _part_sheet(table: _Table, picks: list[tuple[int, int, UsageRecord]], taken:
         for number, name in enumerate(("Period start", "Period end")):
             out_columns.append(_OutColumn([""] * (levels_count - 1) + [name], name, True,
                                           {i: periods[i][number] for i in rows_kept}))
-    # a place that only a title line or the tab's name gave is written as a column of its own, so a reader that reads the table
-    # row by row (not by its layout) finds it as it finds any facility column
-    sites = {r.extra["layout_site"].raw for _, _, r in picks if "layout_site" in r.extra}
-    if (not any(c.role == "facility" for c in columns.values()) and len(sites) == 1
-            and all("layout_site" in r.extra and r.extra["layout_site"].confidence < 0.7 for _, _, r in picks)):
-        named = next(iter(sites))
-        out_columns.insert(0, _OutColumn([""] * (levels_count - 1) + ["Facility"], "Facility", True, {i: named for i in rows_kept}))
     out: list[list[object]] = []
     for row in table.above:
         if len(row.cells) == 1:
             out.append([row.cells[0].text])
+    # A place that only a title line or the tab's name gave stays what it was, a weak claim: the title lines go with the part and
+    # a tab's place is one line of its own. It is written as a Facility column (a reader takes that for a strong claim) only when
+    # the file as it stands already gets that very place from its own reader (``assigned``, lower-case): the part then names no
+    # place the file did not.
+    weak = {r.extra["layout_site"].raw for _, _, r in picks if "layout_site" in r.extra and "site" not in r.extra}
+    if (not any(c.role == "facility" for c in columns.values()) and len(weak) == 1
+            and all("layout_site" in r.extra and "site" not in r.extra for _, _, r in picks)
+            and " ".join(next(iter(weak)).split()).lower() in assigned):
+        named = next(iter(weak))
+        out_columns.insert(0, _OutColumn([""] * (levels_count - 1) + ["Facility"], "Facility", True, {i: named for i in rows_kept}))
+    if (not any(c.role == "facility" for c in columns.values()) and _title_facility(table, table.sheet) is None
+            and (place := _sheet_place(table.sheet))):
+        out.append([place])
     for level in range(levels_count):
         shown = [c.levels[level] for c in out_columns]
         if sum(1 for text in shown if text.strip()) == 1:
@@ -1040,7 +1050,8 @@ def _part_sheet(table: _Table, picks: list[tuple[int, int, UsageRecord]], taken:
     return PartSheet(_sheet_name(table.sheet, taken), out)
 
 
-def split_by_kind(rows: Sequence[Row], kind_of: Callable[[UsageRecord], str | None]) -> dict[str, KindPart]:
+def split_by_kind(rows: Sequence[Row], kind_of: Callable[[UsageRecord], str | None],
+                  assigned: frozenset[str] | set[str] = frozenset()) -> dict[str, KindPart]:
     """The data tables of a grid-like document cut into one part per kind of evidence (``kind_of`` names a reading's kind, or
     ``None`` for one that is no evidence of any kind we read: that reading goes into no part). A quantity cell belongs to one
     part only, so nothing is counted in two parts; totals and columns that are no usage are in none. Empty when the document
@@ -1059,7 +1070,7 @@ def split_by_kind(rows: Sequence[Row], kind_of: Callable[[UsageRecord], str | No
                 by_kind.setdefault(kind, []).append(position)
         for kind, positions in by_kind.items():
             sheet = _part_sheet(table, [(*table.sources[p], table.records[p]) for p in sorted(positions)],
-                                taken.setdefault(kind, set()))
+                                taken.setdefault(kind, set()), assigned)
             if sheet is None:
                 continue
             part = parts.setdefault(kind, KindPart(kind))

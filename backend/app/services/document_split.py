@@ -344,7 +344,8 @@ def is_table_part(document: Mapping[str, Any]) -> bool:
 
 
 def table_part_bytes(sheets: Sequence[Any]) -> bytes:
-    """The workbook of a part: one sheet per table (``name``, ``rows`` of text, numbers and ``None``)."""
+    """The workbook of a part: one sheet per table (``name``, ``rows`` of text, numbers and ``None``). Every text cell is written
+    as text, never as a formula; numbers stay numbers."""
 
     import io
 
@@ -356,6 +357,10 @@ def table_part_bytes(sheets: Sequence[Any]) -> bytes:
         target = book.create_sheet(sheet.name)
         for row in sheet.rows:
             target.append(list(row))
+        for line in target.iter_rows():
+            for cell in line:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"  # text stays text: a client's "=1+1" or "@x" is never a live formula
     out = io.BytesIO()
     book.save(out)
     return out.getvalue()

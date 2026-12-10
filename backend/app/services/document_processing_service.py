@@ -338,20 +338,36 @@ class DocumentProcessingService:
         if not parts and not existing:
             return None
         if parts:
-            self._make_table_parts(run, document, parts, existing)
+            wanted = {p.key for p in parts}
+            for stale in [c for c in existing if c.get("parent_attachment_key") not in wanted]:
+                self._retire_part(document, stale)  # a part of a kind the file no longer holds: never counted beside the new ones
+            existing = [c for c in existing if c.get("parent_attachment_key") in wanted]
+            try:
+                made = self._make_table_parts(run, document, parts, existing)
+            except Exception as exc:  # a part could not be made: no kind counts alone, the file is read whole
+                logger.error("table_split_rolled_back", extra={"document_id": document["document_id"],
+                                                                "error_type": type(exc).__name__})
+                lister = getattr(self._uploads, "list_children", None)
+                for child in [c for c in (lister(str(document["document_id"])) if lister is not None else [])
+                              if split.is_table_part(c)]:
+                    self._retire_part(document, child)
+                return None
+            for child in made:
+                self._ask_read(child, run)
+            self._ensure_reads(run, existing)
             self._mark_split(document, len(parts))
             return {"code": split.HALT_SPLIT, "message": split.table_message(parts, self._pipeline.type_name)}
         self._ensure_reads(run, existing)  # parts from an earlier read that this one would not cut: keep them, count the file nowhere
         return {"code": split.HALT_SPLIT, "message": split.table_children_message(existing)}
 
     def _make_table_parts(self, run: ProcessingRun, document: dict[str, Any], parts: list[split.TablePart],
-                          existing: list[dict[str, Any]]) -> None:
-        """Make a document of its own for each kind not made yet (found by its key), and ask for its read. A part made
-        earlier whose read was never asked for is asked for too. A failure raises: the read is tried again."""
+                          existing: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Make a document of its own for each kind not made yet (found by its key); returns the ones made now. A failure
+        raises, and the caller retires every part, so one kind is never counted while the other is lost."""
 
         parent_id = str(document["document_id"])
         made = {c.get("parent_attachment_key") for c in existing}
-        self._ensure_reads(run, existing)
+        created: list[dict[str, Any]] = []
         for part in parts:
             if part.key in made:
                 continue
@@ -366,7 +382,16 @@ class DocumentProcessingService:
                 continue
             document_audit.record_automatic(document_audit.DOCUMENT_UPLOADED, run.org_id, child, via="table_split",
                                             parent_document_id=parent_id)
-            self._ask_read(child, run)
+            created.append(child)
+        return created
+
+    def _retire_part(self, document: dict[str, Any], part: dict[str, Any]) -> None:
+        """Set a part aside (stored and visible, counted in nothing, its key freed): a part of a kind the file no longer holds,
+        or every part when one could not be made. Documents are never deleted."""
+
+        retire = getattr(self._uploads, "retire_part", None)
+        if retire is not None:
+            retire(str(part["document_id"]), str(document["document_id"]))
 
     def _attachments_halt(self, run: ProcessingRun, document: dict[str, Any], path: Any) -> dict[str, str] | None:
         """B7: an email whose attachments are readable documents. Each becomes a document of its own, once: the child

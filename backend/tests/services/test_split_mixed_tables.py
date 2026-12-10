@@ -144,6 +144,7 @@ def test_a_sheet_with_electricity_and_gas_side_by_side_becomes_two_documents_eac
         assert [r["service_period_start"] for r in records] == [f"2025-{m:02d}-01" for m in range(1, 7)]
         assert [r["service_period_end"] for r in records] == ["2025-01-31", "2025-02-28", "2025-03-31", "2025-04-30",
                                                               "2025-05-31", "2025-06-30"]
+        # the title's place is carried only because the file as it stands assigns that very place
         assert {r["facility_name"] for r in records} == {"Tamarack Brewery"}
     assert {r["fuel_type"] for r in gas} == {"natural_gas"}
 
@@ -211,7 +212,7 @@ def test_a_re_read_of_the_parent_finds_its_parts_and_makes_none(plant: Plant) ->
     assert plant.items(parent["document_id"]) == []
 
 
-def test_a_read_that_stopped_halfway_makes_only_the_missing_part_next_time(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_part_that_cannot_be_made_rolls_the_others_back_and_the_file_is_read_whole(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
     parent = mixed_sheet(plant)
     real, calls = plant.uploads.upload_document, {"n": 0}
 
@@ -223,10 +224,34 @@ def test_a_read_that_stopped_halfway_makes_only_the_missing_part_next_time(plant
 
     monkeypatch.setattr(plant.uploads, "upload_document", flaky)
     plant.read(parent)
-    assert len(plant.children(parent)) == 1
+    children = plant.children(parent)
+    assert len(children) == 1 and children[0]["split_retired"] is True and children[0]["exact_duplicate_of"] == parent["document_id"]
+    assert not ds.is_table_part(children[0])  # its key is freed
+    assert plant.run_of(parent["document_id"])["halt_reason"] is None or plant.run_of(parent["document_id"])["halt_reason"]["code"] != ds.HALT_SPLIT
+    # the next read makes both parts, and the retired one is counted nowhere
+    plant.read(parent)
+    active = [c for c in plant.children(parent) if ds.is_table_part(c)]
+    assert len(active) == 2 and len({c["parent_attachment_key"] for c in active}) == 2
+    assert plant.run_of(parent["document_id"])["halt_reason"]["code"] == ds.HALT_SPLIT
+
+
+def test_a_part_of_a_kind_the_file_no_longer_holds_is_retired(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = mixed_sheet(plant)
+    plant.read(parent)
+    real = plant.pipeline.plan_table_split
+    other = "CT-S1-MOBFUEL"
+
+    def changed(**kw: Any) -> list[ds.TablePart] | None:
+        parts = real(**kw)
+        assert parts is not None
+        return [parts[0] if parts[0].type_id == ELEC else parts[1], ds.TablePart(other, "x_part_3.xlsx", parts[0].content, 6)]
+
+    monkeypatch.setattr(plant.pipeline, "plan_table_split", changed)
     plant.read(parent)
     children = plant.children(parent)
-    assert len(children) == 2 and len({c["parent_attachment_key"] for c in children}) == 2
+    assert sorted(c["parent_attachment_key"] for c in children if ds.is_table_part(c)) == [f"table:{other}", f"table:{ELEC}"]
+    retired = [c for c in children if c.get("split_retired")]
+    assert len(retired) == 1 and retired[0]["exact_duplicate_of"] == parent["document_id"]
 
 
 def test_a_part_is_never_split_again(plant: Plant) -> None:
@@ -261,6 +286,33 @@ def test_a_consolidated_sheet_that_repeats_the_others_is_not_read_in_the_parts(p
     plant.read(parent)
     for child in plant.children(parent):
         assert len(plant.records(child["document_id"])) == 6
+
+
+@pytest.mark.parametrize(("tab", "title"), [
+    ("Halvorsen Industries", None), ("Acme Holdings LLC", None), ("Fresno & Reno", None), ("Pacific Northwest", None),
+    ("Data", "Western Region - utilities H1 2025"), ("Data", "Building log H1 2025"), ("Taproom H2", None)])
+def test_a_weak_place_from_a_tab_or_a_title_is_never_a_facility_in_a_part(plant: Plant, tab: str, title: str | None) -> None:
+    """The tab name (0.4) and a title (0.5) are weak claims. A part never reads them as a facility the whole file did not."""
+
+    rows: list[list[Any]] = [[title]] if title else []
+    rows += [["Month", "Natural gas", "Electricity"], [None, "therm", "kWh"], *[[m, 100 + i, 1000 + i] for i, m in enumerate(MONTHS)]]
+    parent = plant.upload(workbook({tab: rows}), "log.xlsx", XLSX)
+    plant.read(parent)
+    for child in plant.children(parent):
+        stored = plant.uploads.storage_service.resolve_storage_uri(child["storage_uri"])
+        header = [str(c.value) for sheet in openpyxl.load_workbook(stored) for row in sheet.iter_rows() for c in row]
+        facilities = {str(r.get("facility_name")).lower() for r in plant.records(child["document_id"]) if r.get("facility_name")}
+        if "Facility" in header:  # written only when the file as it stands assigns that very place
+            assert facilities <= parent_facilities(plant, parent)
+        assert facilities <= parent_facilities(plant, parent)  # never a place the file as it stands does not assign
+
+
+def parent_facilities(plant: Plant, parent: dict) -> set[str]:
+    stored = plant.uploads.storage_service.resolve_storage_uri(parent["storage_uri"])
+    output = plant.pipeline._parser_service.parse_document(file_path=str(stored), document_id="p", processing_run_id="r",  # noqa: SLF001
+                                                          mime_type=XLSX, org_id=None)
+    kinds = {s for t in ("CT-S2-ELEC", "CT-S1-FUELQTY") for s in plant.pipeline._facilities_read(output, t)}  # noqa: SLF001
+    return kinds
 
 
 # --- never split: the file is read as it is today ----------------------------------------------------------------------
@@ -383,8 +435,8 @@ def test_split_by_kind_gives_each_kind_its_cells_only() -> None:
     for p in parts.values():
         rows = p.sheets[0].rows
         assert any("Period start" in r and "Period end" in r for r in rows)
-        assert any("Facility" in r for r in rows)
-        assert sum(1 for r in rows if "Site A utilities" in r) == 3  # the title line, and the place on each of the two rows
+        assert not any("Facility" in r for r in rows)  # a weak place is never written as a Facility column
+        assert ["Site A utilities"] in [[v for v in r if v] for r in rows]  # the title line goes with the part
 
 
 def test_split_by_kind_with_one_kind_gives_nothing() -> None:
@@ -427,6 +479,30 @@ def test_a_file_whose_parts_exist_is_never_read_whole_again_even_if_it_would_not
     assert run["halt_reason"]["code"] == ds.HALT_SPLIT
     assert run["halt_reason"]["message"] == "This file holds 2 kinds of evidence, each added as a document of its own and read on its own."
     assert plant.items(parent["document_id"]) == []
+
+
+@pytest.mark.parametrize("hostile", ["=HYPERLINK(\"http://x\")", "+1+1", "-2+3", "@SUM(A1)", "\tcmd", "\rcmd"])
+def test_a_part_never_holds_a_live_formula(hostile: str) -> None:
+    """A client's cell that starts with = + - @ tab or CR is written as text. Numbers stay numbers."""
+
+    data = ds.table_part_bytes([tl.PartSheet("S", [[hostile, "plain", 12, 2.5, None]])])
+    sheet = openpyxl.load_workbook(io.BytesIO(data)).active
+    first, second, third, fourth = sheet[1][:4]
+    assert (first.value, first.data_type) == (hostile, "s") and second.data_type == "s"
+    assert (third.value, third.data_type) == (12, "n") and (fourth.value, fourth.data_type) == (2.5, "n")
+
+
+def test_a_hostile_facility_in_a_long_csv_is_text_in_the_saved_parts(plant: Plant) -> None:
+    text = "Facility;Period start;Period end;Energy;Quantity;Unit\n" + "\n".join(
+        f"=1+1;01.{m:02d}.2025;{day}.{m:02d}.2025;{kind};{q};{unit}" for m, day in ((1, 31), (2, 28))
+        for kind, q, unit in (("Electricity", "1.000,5", "kWh"), ("Natural gas", "250,0", "therm")))
+    parent = plant.upload(text.encode("utf-8-sig"), "hostile.csv", "text/csv")
+    plant.read(parent)
+    for child in plant.children(parent):
+        stored = plant.uploads.storage_service.resolve_storage_uri(child["storage_uri"])
+        cells = [c for sheet in openpyxl.load_workbook(stored) for row in sheet.iter_rows() for c in row if c.value is not None]
+        assert not any(c.data_type == "f" for c in cells)
+        assert any(c.value == "=1+1" and c.data_type == "s" for c in cells) or not plant.children(parent)
 
 
 def test_part_file_names_are_plain_and_never_say_a_kind() -> None:

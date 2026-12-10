@@ -201,12 +201,21 @@ _ROLE_ADDED_RE = re.compile(r"\b(?:added|charged|top[- ]?(?:up|off)|recharge[ds]
 _RECOVERY_WORDS_RE = re.compile(r"\b(?:recover(?:ed|y|ing)|reclaim(?:ed|ing)?)\b", re.I)
 _CHARGE_WORDS_RE = re.compile(
     r"\b(?:added|adding|add|charged|charging|recharg\w+|top(?:ped)?[- ]?(?:up|off)|topped|installed|installing|filled|"
-    r"refilled|replenish\w*)\b", re.I)
-# "No refrigerant was charged or added", "nothing added", "none charged": a statement that nothing went in.
+    r"refilled|replenish\w*|restor\w*\s+(?:the\s+)?(?:full\s+)?charge|full\s+charge|to\s+(?:nameplate|weight|spec)|"
+    r"brought\s+up|(?:put\s+)?back\s+in(?:to)?\s+service|returned\s+to\s+service|"
+    r"new\s+(?:R-?\s?\d+\w*|refrigerant|gas|charge))\b", re.I)
+# "No refrigerant was charged or added", "nothing added", "none charged": a statement that nothing went in. A negation reaches
+# to the end of its own clause only: not over a comma, a stop, or "and" / "but" ("no leaks found and system recharged").
 _CHARGE_TOKEN = r"(?:charg\w+|added|add|recharg\w+|top\w*|install\w+|fill\w*)"
 _NOTHING_CHARGED_RE = re.compile(
-    rf"\b(?:no|not|nothing|none|never|without|zero)\b[^.;:\n]{{0,60}}?\b{_CHARGE_TOKEN}\b(?:\s*(?:,|/|or|and|nor)\s*{_CHARGE_TOKEN}\b)*",
+    rf"\b(?:no|not|nothing|none|never|without|zero)\b(?:(?!\b(?:and|but|then|however|so|while|after)\b)[^.;:,\n]){{0,40}}?"
+    rf"\b{_CHARGE_TOKEN}\b(?:\s*(?:,|/|or|nor)\s*{_CHARGE_TOKEN}\b)*",
     re.I)
+RECOVERY_BILLING_NOTE = ("The work order records refrigerant recovered, and the invoice line repeats that quantity, so it was not "
+                         "read as gas added.")
+RECOVERY_HELD_NOTE = ("The work order says refrigerant was recovered or reclaimed, but the invoice line reads as gas added and "
+                      "the work does not settle it (a charge is mentioned, or no recovered quantity is named, or the quantities "
+                      "differ). Check whether any gas went into the equipment before accepting it.")
 _RECOVERY_QTY_RE = re.compile(r"(?:recover\w*|reclaim\w*)\D{0,40}?(\d[\d,]*(?:\.\d+)?)", re.I)
 _TOTAL_KEYS = ("total", "total qty", "total quantity")
 _BUSINESS_WORD_RE = re.compile(
@@ -291,7 +300,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
 
         rows = self._rows(parser_output)
         records, notes = self._records_and_notes(rows)
-        return RECOVERED_ONLY_NOTE in notes or any(
+        return RECOVERED_ONLY_NOTE in notes or RECOVERY_BILLING_NOTE in notes or any(
             r.refrigerant is not None and (r.added or r.recovered) for r in records)
 
     # ---------------------------------------------------------------------------------
@@ -305,7 +314,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
             })
         found, notes = self._records_and_notes(rows)
         records = [r for r in found if r.refrigerant is not None or r.added or r.recovered]
-        if not records and RECOVERED_ONLY_NOTE in notes:
+        if not records and (RECOVERED_ONLY_NOTE in notes or RECOVERY_BILLING_NOTE in notes):
             return ExtractionOutcome(candidates=[], records=0, notes=notes)  # a disposal: recovery only
         if not any(r.refrigerant is not None for r in records):
             return ExtractionOutcome(candidates=[], halt_reason={
@@ -370,11 +379,16 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         document_unit = self._document_mass_unit(rows)
         groups, skipped = self._service_table_groups(rows, document_unit)
         notes: list[str] = []
+        self.recovery_billing_dropped = self.recovery_billing_held = False
         table = self._merge_event_lines(groups)
         table = self._drop_recovery_billing(table, groups, rows)
         if skipped:
             notes.append(TOTALS_NOTE)
-        if self.recovered_only_seen:
+        if self.recovery_billing_dropped:
+            notes.append(RECOVERY_BILLING_NOTE)
+            if not table and not self.recovered_only_seen:
+                return [], notes
+        if self.recovered_only_seen and not self.recovery_billing_held:  # held: a line may be gas added, the note says so
             notes.append(RECOVERED_ONLY_NOTE)
             if not table:
                 return [], notes
@@ -386,6 +400,8 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                 r.possible_summary = r.date is None and r.equipment is None
             if any(r.possible_summary for r in table):
                 notes.append(POSSIBLE_SUMMARY_NOTE)
+            if self.recovery_billing_held:
+                notes.append(RECOVERY_HELD_NOTE)
             self._decide_purchase(table, rows)
             if any(r.purchase for r in table):
                 notes.append(PURCHASE_NOTE)
@@ -658,6 +674,8 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                 and a.refrigerant[1].name == b.refrigerant[1].name)
 
     recovered_only_seen = False
+    recovery_billing_dropped = False
+    recovery_billing_held = False
 
     def _merge_event_lines(self, groups: list[list[ServiceRecord]]) -> list[ServiceRecord]:
         """One service event, one record. In a work order's quantity table the recovered, added and net lines of
@@ -740,14 +758,15 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
 
     def _drop_recovery_billing(self, table: list[ServiceRecord], groups: list[list[ServiceRecord]],
                                rows: Sequence[Row]) -> list[ServiceRecord]:
-        """A recovery-only work order bills the recovered gas by the pound ("R-404A refrigerant 30.0 lb"): that line
-        repeats what came out of the equipment, it is not gas put in. When the work order says the gas was recovered or
-        reclaimed and nothing was charged or added, such an undated billing line is not a record.
+        """A recovery-only work order bills the recovered gas by the pound ("R-404A refrigerant 30.0 lb"): that line repeats what
+        came out of the equipment, it is not gas put in. It is dropped only when the work order names the recovered quantity,
+        the line is that quantity, and nothing in the work speaks of charging, adding or restoring the charge (a negated word,
+        "nothing was charged", is no such word; a negation reaches to the end of its own clause).
 
-        Kept as they were (the lines stay, flagged for the reviewer): any charged or added amount, a word of charging or
-        adding in the work (a negated one, "nothing was charged", is no such word), a billing line whose quantity is not
-        the recovered one when the recovered quantity is printed, and a line that has its own date or equipment (a log
-        line, not a bill). A charged or added event always wins over a reclaim, as in ``_merge_event_lines``."""
+        When the work and the bill disagree (a charge is mentioned beside a recovery, no recovered quantity is named, or the
+        quantities differ) nothing is guessed: the line is kept, flagged ``possible_double_count`` (bulk accept never lifts it) and
+        the note says so. A line with its own date or equipment is a log line, not a bill, and is left as it is. A charged or
+        added event always wins, as in ``_merge_event_lines``."""
 
         billing = [r for r in table if r.role is None and r.priced and r.added is not None and r.recovered is None
                    and r.date is None and r.equipment is None and r.refrigerant is not None]
@@ -760,8 +779,6 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                 for loc in (r.refrigerant and r.refrigerant[0], r.added and r.added[0], r.recovered and r.recovered[0])
                 if loc is not None and loc.row is not None}
         texts = [row.text for row in rows if id(row) not in used and self._header(row) is None]
-        if any(_CHARGE_WORDS_RE.search(_NOTHING_CHARGED_RE.sub(" ", t)) for t in texts):
-            return table
         amounts = [r.recovered[1].value for r in flat if r.role == "recovered" and r.recovered is not None
                    and r.recovered[1].value > 0]
         said = False
@@ -775,18 +792,25 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                 if value is not None:
                     amounts.append(value)
         if not (said or amounts):
-            return table
+            return table  # no recovery in the work: an ordinary bill
+        charge = any(_CHARGE_WORDS_RE.search(_NOTHING_CHARGED_RE.sub(" ", t)) for t in texts)
         total = sum(amounts)
-        kept = []
-        dropped = False
+        kept: list[ServiceRecord] = []
+        dropped = held = False
         for r in table:
-            if r in billing and r.added is not None and (
-                    not amounts or any(abs(r.added[1].value - a) < 1e-6 for a in amounts) or abs(r.added[1].value - total) < 1e-6):
+            if r not in billing or r.added is None:
+                kept.append(r)
+            elif amounts and not charge and (any(abs(r.added[1].value - a) < 1e-6 for a in amounts)
+                                             or abs(r.added[1].value - total) < 1e-6):
                 dropped = True
-                continue
-            kept.append(r)
+            else:
+                r.flags.setdefault("added", []).append("possible_double_count")
+                held = True
+                kept.append(r)
         if dropped:
-            self.recovered_only_seen = True
+            self.recovery_billing_dropped = True
+        if held:
+            self.recovery_billing_held = True
         return kept
 
     @staticmethod
