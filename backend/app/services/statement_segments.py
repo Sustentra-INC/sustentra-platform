@@ -282,6 +282,16 @@ def _title_text(row: Row) -> str | None:
     return None
 
 
+_NOT_AN_ACCOUNT_RE = re.compile(
+    r"\b(?:po|p\.o\.?|box|suite|ste|street|st|avenue|ave|road|rd|drive|dr|invoice|statement|inv)\b|,")
+
+
+def _account_like(value: str) -> bool:
+    """A value under an account heading is an account number: it has a digit, and is no address, PO box or invoice."""
+
+    return bool(re.search(r"\d", value)) and _NOT_AN_ACCOUNT_RE.search(value.lower()) is None
+
+
 def _accounts(rows: Sequence[Row]) -> set[str]:
     """The account numbers a run of rows states ("Account Number: 4471-20983-6")."""
 
@@ -296,7 +306,7 @@ def _accounts(rows: Sequence[Row]) -> set[str]:
                 if not re.search(r"\d", value) and position + 1 < len(rows):
                     # "ACCOUNT NUMBER | STATEMENT # | ..." over "31-770912 | 7091225010 | ...": the value is under its heading
                     under = _same_column(row, at, rows[position + 1]) if rows[position + 1].page == row.page else None
-                    value = under.text if under is not None else value
+                    value = under.text if under is not None and _account_like(under.text) else value
             else:
                 for label in labels:
                     if _norm(cell.text).startswith(label + ":"):

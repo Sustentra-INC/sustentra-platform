@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from backend.app.domain import fuel_units
@@ -95,6 +96,11 @@ _TOTAL_USAGE_LABEL_ONLY = re.compile(rf"^{_USAGE_LABEL}\s*:?\s*$", re.IGNORECASE
 _TOTAL_USAGE_VALUE_ONLY = re.compile(rf"^{_USAGE_VALUE}$", re.IGNORECASE)
 
 
+# A heading that names a service: the total-usage line under one that is not electricity is not this reader's.
+_ELECTRIC_HEADING_RE = re.compile(r"\b(?:electric|electricity|electrical|power)\b")
+_OTHER_SERVICE_HEADING_RE = re.compile(
+    r"\b(?:natural gas|gas|propane|water|sewer|sewage|wastewater|steam|chilled|heating oil|fuel oil|oil|fuel|diesel)\b")
+
 # Words that name an electric utility in a plain-text letterhead ("Riverside Electric Utility",
 # "Valley Power and Light", "Southern California Edison", "Pedernales Electric Cooperative").
 _SENTENCE = re.compile(r"^\s*(?:your|thank|please|this|here|we|you)\b|\b(?:is|are|was|were)\b", re.IGNORECASE)
@@ -103,6 +109,16 @@ _UTILITY_NAME_RE = re.compile(
     r"|cooperative|co-op|authority)\b",
     re.I,
 )
+
+
+_NET_LINE_RE = re.compile(r"^net\s+(?:[a-z]+\s+)?(?:usage|use|used|consumption|energy|kwh|mwh)\b")
+
+
+def _is_net_line(row: Row) -> bool:
+    """A "Net usage: 9,000 kWh" line: a figure after a label that begins with "net"."""
+
+    return len(row.cells) <= 3 and any(_NET_LINE_RE.match(_norm(c.text)) for c in row.cells[:1]) \
+        and any(re.search(r"\d", c.text) for c in row.cells)
 
 
 def detect_electricity(text: str) -> tuple[str, str] | None:
@@ -230,6 +246,24 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         return None
 
     def _quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """Scope 2 counts the energy drawn from the grid: a "kWh used / delivered" figure is preferred to a "Net usage"
+        line (net of on-site generation), whichever comes first. A bill with only a net figure is read and flagged."""
+
+        net_rows = [row for row in rows if _is_net_line(row)]
+        if not net_rows:
+            return self._gross_quantity_records(rows)
+        # the net lines left blank (the rows keep their positions: the readers address rows by index)
+        blanked = [replace(row, cells=[]) if any(row is n for n in net_rows) else row for row in rows]
+        records = self._gross_quantity_records(blanked)
+        if self._table_fits(records):
+            return records
+        records = self._gross_quantity_records(rows)
+        for record in records:
+            if any(record.quantity.row is n for n in net_rows):
+                record.net_generation = True
+        return records
+
+    def _gross_quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
         """The usual reads, then (when none of them found a kWh or MWh line) the labelled total-usage line: a file that
         also holds a gas or water statement has a usage table in another unit, which the table read returns first
         and which would otherwise hide this statement's own total."""
@@ -244,12 +278,30 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         return (self._total_usage_line(rows) if label_groups is None else []) or super()._labeled_quantity_records(
             rows, label_groups)
 
+    def _in_electric_section(self, rows: Sequence[Row], position: int) -> bool:
+        """False when the nearest service heading above the row on its page names another service (gas, water, steam,
+        fuel) and not electricity: a gas statement billed in kWh is not purchased electricity."""
+
+        page = rows[position].page
+        for above in range(position, -1, -1):
+            if rows[above].page != page:
+                break
+            for cell in reversed(rows[above].cells):
+                text = _norm(cell.text)
+                if not text or len(text.split()) > 8 or re.search(r"\d", text):
+                    continue
+                if _ELECTRIC_HEADING_RE.search(text):
+                    return True
+                if _OTHER_SERVICE_HEADING_RE.search(text):
+                    return False
+        return True
+
     def _total_usage_line(self, rows: Sequence[Row]) -> list[UsageRecord]:
         """The bill's labelled total-usage line (see ``_TOTAL_USAGE_LINE``): the first one, as the labelled read
         takes the first. The figure is in the same cell, or in the cell beside a label that stands alone."""
 
-        for row in rows:
-            if row.hidden:
+        for position, row in enumerate(rows):
+            if row.hidden or not self._in_electric_section(rows, position):
                 continue
             for at, cell in enumerate(row.cells):
                 text = " ".join(cell.text.split())
