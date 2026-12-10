@@ -866,6 +866,297 @@
     "facility": "unplaced",
     "category": "mobile_combustion"
    }
+  },
+  {
+   "id": "dec10-Heating_Oil_Delivery",
+   "path": "docs/dec10/Heating_Oil_Delivery.docx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "stationary",
+    "records": 1,
+    "quantities": [
+     {
+      "qty": 1250.0,
+      "unit": "gal"
+     }
+    ],
+    "facility": "Medford DC",
+    "category": "stationary_combustion"
+   },
+   "note": "Heating oil is typed as its grade (distillate No. 2), not generic fuel oil."
+  },
+  {
+   "id": "dec10-Steam_Therms_Sheet",
+   "path": "docs/dec10/Steam_Therms_Sheet.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   },
+   "note": "Steam billed in therms is purchased steam: never natural gas."
+  },
+  {
+   "id": "dec10-Gas_And_Steam_Therms_Columns",
+   "path": "docs/dec10/Gas_And_Steam_Therms_Columns.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "stationary",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 90.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 80.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 70.0,
+      "unit": "MMBtu"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "stationary_combustion"
+   },
+   "note": "A steam column beside a gas column: only the gas is read."
+  },
+  {
+   "id": "dec10-Gas_Actual_Plan_Estimate",
+   "path": "docs/dec10/Gas_Actual_Plan_Estimate.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "stationary",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 90.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 80.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 70.0,
+      "unit": "MMBtu"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "stationary_combustion"
+   },
+   "note": "Plan and estimate columns beside the actual one are never readings."
+  },
+  {
+   "id": "dec10-Gas_Projected_Only",
+   "path": "docs/dec10/Gas_Projected_Only.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   },
+   "note": "A projected column alone is no reading."
+  },
+  {
+   "id": "dec10-Gas_Bare_Quarter_Rows",
+   "path": "docs/dec10/Gas_Bare_Quarter_Rows.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "stationary",
+    "records": 6,
+    "quantities": [
+     {
+      "qty": 90.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 80.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 70.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 60.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 50.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 40.0,
+      "unit": "MMBtu"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "stationary_combustion"
+   },
+   "note": "Q1 / Q2 lines inside a monthly table are subtotals, not records."
+  },
+  {
+   "id": "dec10-Gas_Quarter_Total_Rows",
+   "path": "docs/dec10/Gas_Quarter_Total_Rows.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "stationary",
+    "records": 6,
+    "quantities": [
+     {
+      "qty": 90.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 80.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 70.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 60.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 50.0,
+      "unit": "MMBtu"
+     },
+     {
+      "qty": 40.0,
+      "unit": "MMBtu"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "stationary_combustion"
+   },
+   "note": "'Q1 total' / 'Q2 subtotal' lines are not records, and the months after Q1 are read.",
+   "known_gap": {
+    "id": "TABLE-AFTER-QTOTAL",
+    "reason": "TABLE-AFTER-QTOTAL: deferred (the months after a 'Q1 total' line are not read, as on staging; the total line is never a record)"
+   }
+  },
+  {
+   "id": "dec10-Forklift_And_Boiler_Propane_Columns",
+   "path": "docs/dec10/Forklift_And_Boiler_Propane_Columns.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   },
+   "note": "Forklift and boiler columns together: use not clear, held."
+  },
+  {
+   "id": "dec10-Boiler_And_Fleet_Merged_Headers",
+   "path": "docs/dec10/Boiler_And_Fleet_Merged_Headers.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   },
+   "note": "Merged headers naming a forklift use and a boiler use: held."
+  },
+  {
+   "id": "dec10-Fleet_Merged_Header_Bulk_Fuel",
+   "path": "docs/dec10/Fleet_Merged_Header_Bulk_Fuel.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "mobile",
+    "records": 6,
+    "quantities": [
+     {
+      "qty": 50.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 55.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 60.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 100.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 110.0,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   },
+   "note": "Propane and diesel under a 'Fleet' header are mobile, never stationary."
+  },
+  {
+   "id": "dec10-Generators_Merged_Header_Bulk_Fuel",
+   "path": "docs/dec10/Generators_Merged_Header_Bulk_Fuel.xlsx",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "stationary",
+    "records": 6,
+    "quantities": [
+     {
+      "qty": 50.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 55.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 60.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 100.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 110.0,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "stationary_combustion"
+   },
+   "note": "Diesel and propane under a 'Backup generators' header are stationary."
+  },
+  {
+   "id": "dec10-Steam_Lbs_With_Therms_Equivalent",
+   "path": "docs/dec10/Steam_Lbs_With_Therms_Equivalent.pdf",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   },
+   "note": "Steam in lbs with a therms equivalent: no stationary record, and not re-typed as another record by the content check."
   }
  ],
  "text_probes": [
@@ -1550,10 +1841,6 @@
    "text": "Lakeshore Gas\nTotal usage-1,200 therms\n",
    "expect": {
     "total": 120.0
-   },
-   "known_gap": {
-    "id": "GAP-GLUED-HYPHEN",
-    "reason": "a hyphen glued to the number ('Total usage-1,200 therms') is read as a minus: a negative usage record"
    }
   },
   {
@@ -2054,11 +2341,7 @@
    "name": "Plant",
    "address": "2 S Rd, Dayton, OH",
    "account": null,
-   "expect": null,
-   "known_gap": {
-    "id": "GAP-PLACE-CONTRADICT",
-    "reason": "the name or account number points at one facility and the address at another: the record is placed on the address's facility instead of being left for a person to choose"
-   }
+   "expect": null
   },
   {
    "id": "place-10-plant_acct_of_north",
@@ -2311,11 +2594,7 @@
    "name": "Halvorsen Cold Storage",
    "address": "4410 E Harlan Ave, Fresno, CA",
    "account": "4417-72-20001",
-   "expect": null,
-   "known_gap": {
-    "id": "GAP-PLACE-CONTRADICT",
-    "reason": "the name or account number points at one facility and the address at another: the record is placed on the address's facility instead of being left for a person to choose"
-   }
+   "expect": null
   },
   {
    "id": "place-21-company_unknown_addr_acct_h2",

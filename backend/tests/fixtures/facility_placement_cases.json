@@ -334,7 +334,7 @@
    }
   },
   {
-   "id": "the address wins over an account number on another facility",
+   "id": "an address and an account number on another facility contradict: never placed",
    "records": [
     {
      "service_address": [
@@ -349,10 +349,10 @@
    ],
    "expect": {
     "facility": [
-     "fac-kent"
+     null
     ],
     "note": [
-     null
+     "Account 2001-7788 is listed on Tacoma Plant, but this bill's service address (450 Valley Freight Rd, Kent, WA 98032) matches Kent Cannery. Choose the facility."
     ]
    }
   },
