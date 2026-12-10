@@ -47,7 +47,13 @@ PERIOD_TYPES = frozenset({STATIONARY, ELECTRICITY, THERMAL})
 AI_IDENTIFIER_FIELDS = ("meter_number", "account_number", "service_address", "statement_date")
 
 # Unambiguous extractor fuel codes -> EPA names. Everything else asks the reviewer.
-STATIONARY_AUTO = {"natural_gas": "Natural Gas", "kerosene": "Kerosene", "diesel": "Distillate Fuel Oil No. 2"}
+STATIONARY_AUTO = {
+    "natural_gas": "Natural Gas", "kerosene": "Kerosene", "diesel": "Distillate Fuel Oil No. 2",
+    # a fuel-oil grade the document names (heating oil, No. 2, distillate, No. 4/5/6); plain "fuel_oil" asks the reviewer
+    "distillate_fuel_oil_no_1": "Distillate Fuel Oil No. 1", "distillate_fuel_oil_no_2": "Distillate Fuel Oil No. 2",
+    "distillate_fuel_oil_no_4": "Distillate Fuel Oil No. 4", "residual_fuel_oil_no_5": "Residual Fuel Oil No. 5",
+    "residual_fuel_oil_no_6": "Residual Fuel Oil No. 6",
+}
 MOBILE_AUTO = {
     "diesel": "Diesel Fuel",
     "gasoline": "Motor Gasoline",
@@ -185,6 +191,21 @@ def _setup_names(facility: dict[str, Any], company: Any) -> set[str]:
     if shared and rest and not (len(rest) == 1 and rest[0] in _GENERIC_SITE_WORDS):
         names.add(" ".join(rest))  # never a lone generic word ("Plant"): it would fit every plant of the company
     return names
+
+
+def _generic_name_target(name: Any, found: dict[str, Any], facilities: list[dict[str, Any]],
+                         company: Any) -> dict[str, Any] | None:
+    """A bill's facility name that is only a generic site word ("Plant", "Warehouse") never places a record by
+    itself (``_setup_names``). When it is, with the engagement's company in front, exactly the full name of a Setup
+    facility other than ``found`` (the one the address placed), the name and the address point at two facilities:
+    that other facility, else None."""
+
+    text = _norm_text(name)
+    company_key = _company_key(company)
+    if text not in _GENERIC_SITE_WORDS or not company_key or _is_company(name, company):
+        return None
+    others = [f for f in facilities if f is not found and _norm_text(f.get("name")) == f"{company_key} {text}"]
+    return others[0] if len(others) == 1 else None
 
 
 def _segments(address: Any, drop_po_box: bool) -> list[list[str]]:
@@ -642,18 +663,29 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
             return FacilityPlacement(
                 note=f"Facility name matches {found.get('name')} but the address {why}. Choose the facility.",
                 candidates=(found, *(points_elsewhere or ([other] if other is not None else []))), conflict=True)
-        if by_name and _norm_text(name) != _norm_text(found.get("name")):
-            # matched only by the shortened form of its name ("Fresno Plant" for "Acme Fresno Plant"): a number that
-            # points at another facility outweighs it
-            elsewhere = match_by_identifier(
-                clean_account(record.for_placement("account_number"))
-                if record.for_placement("account_number") is not None else None,
-                record.for_placement("meter_number"), facilities)
-            if elsewhere.facility is not None and elsewhere.facility is not found and not elsewhere.ambiguous:
+        elsewhere = match_by_identifier(
+            clean_account(record.for_placement("account_number"))
+            if record.for_placement("account_number") is not None else None,
+            record.for_placement("meter_number"), facilities)
+        shortened = by_name and _norm_text(name) != _norm_text(found.get("name"))  # a name matched only in its short form
+        if (not by_name or shortened) and elsewhere.facility is not None and elsewhere.facility is not found \
+                and not elsewhere.ambiguous:
+            # the account or meter number is listed on another facility than the one the address (or a shortened name)
+            # found: the signals contradict, so nobody is placed (a wrong facility is worse than none). A full facility
+            # name still outweighs a number on another facility (the number is provisional).
+            basis = (f"facility name ({' '.join(str(name).split())})" if by_name
+                     else f"service address ({' '.join(str(address).split())})")
+            return FacilityPlacement(
+                note=f"{elsewhere.what} is listed on {elsewhere.facility.get('name')}, but this bill's {basis} "
+                     f"matches {found.get('name')}. Choose the facility.",
+                candidates=(found, elsewhere.facility), conflict=True)
+        if not by_name:
+            named = _generic_name_target(name, found, facilities, company)
+            if named is not None:  # a lone generic word ("Plant") that is exactly another facility's own name
                 return FacilityPlacement(
-                    note=f"{elsewhere.what} is listed on {elsewhere.facility.get('name')}, but this bill's facility name "
-                         f"({' '.join(str(name).split())}) matches {found.get('name')}. Choose the facility.",
-                    candidates=(found, elsewhere.facility), conflict=True)
+                    note=f"Facility name ({' '.join(str(name).split())}) is the name of {named.get('name')}, but the "
+                         f"address matches {found.get('name')}. Choose the facility.",
+                    candidates=(found, named), conflict=True)
         return FacilityPlacement(
             found, "Facility name in Setup" if by_name else "Service address in Setup",
             by="facility_name" if by_name else "service_address",

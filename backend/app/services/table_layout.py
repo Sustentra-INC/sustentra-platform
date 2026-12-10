@@ -42,6 +42,7 @@ from backend.app.services.stationary_combustion_extractor import (
     _TIME_OF_USE,
     detect_fuel,
     parse_number,
+    use_of_header,
 )
 
 MAX_HEADER_ROWS = 4
@@ -299,6 +300,7 @@ class _Table:
     records: list[UsageRecord] = field(default_factory=list)
     sources: list[tuple[int, int]] = field(default_factory=list)  # (data row index, column key) of each record
     kind: str = ""
+    mixed_use: bool = False  # its quantity columns name both a mobile and a stationary use of the fuel: read by nobody
 
 
 _GRID_SOURCES = ("csv_parser-", "docx_parser-", "doc_parser-")
@@ -616,6 +618,10 @@ def _read_table(table: _Table) -> None:
     measures = [c for c in measures if c.role == "measure"]
     if not measures:
         return
+    uses = {use_of_header(c.header) for c in measures if not c.total} - {None}
+    if len(uses) > 1 or "mixed" in uses:
+        table.mixed_use = True
+        return  # columns for a forklift or a fleet beside columns for a boiler or a generator: the use is not clear, a person decides
     value_col = None
     if unit_col is not None or stream_col is not None:
         named = [c for c in measures if _VALUE_HEADER.search(c.header.lower())]
@@ -813,6 +819,18 @@ def _signature(record: UsageRecord) -> tuple[str, str, str]:
 def layout_tables(rows: Sequence[Row]) -> list[_Table]:
     """Every data table of a grid-like document with the records read from it. Empty for a laid-out page."""
 
+    tables = [t for t in _read_tables(rows) if t.records]
+    return [t for t in tables if not any(o is not t and _summarises(t, o) for o in tables)]
+
+
+def has_mixed_use(rows: Sequence[Row]) -> bool:
+    """Whether a table of the document has fuel columns for a forklift or a fleet beside columns for a boiler or a generator
+    (or a column that says both): its use is not clear, so no reader takes a quantity from it."""
+
+    return any(t.mixed_use for t in _read_tables(rows))
+
+
+def _read_tables(rows: Sequence[Row]) -> list[_Table]:
     if not _is_gridlike(rows):
         return []
     texts = [cell.text for row in rows for cell in row.cells]
@@ -825,9 +843,8 @@ def layout_tables(rows: Sequence[Row]) -> list[_Table]:
     for block in _blocks(rows):
         for table in _find_tables(block, global_year, european, day_first):
             _read_table(table)
-            if table.records:
-                tables.append(table)
-    return [t for t in tables if not any(o is not t and _summarises(t, o) for o in tables)]
+            tables.append(table)
+    return tables
 
 
 def _amount(record: UsageRecord) -> float | None:
