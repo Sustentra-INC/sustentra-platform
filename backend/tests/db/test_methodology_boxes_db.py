@@ -120,13 +120,20 @@ def test_the_scope_boxes_follow_scopes_covered_and_all_show_without_a_value() ->
     suggest(eid, "scopes:covered", {"value": [pick("Scope 1"), pick("Scope 2 location-based")], "quote": "q"})
     assert shown_boxes(eid) == ["scope1", "scope2_location"]  # the AI's reading, undecided
     assert act(eid, "scopes:covered", "edit", {"value": [pick("Scope 2 market-based")]}).status_code == 200
-    assert shown_boxes(eid) == ["scope2_market"]  # the reviewer's word wins
-    assert shown_boxes(eid) == ["scope2_market"]
-    assert act(eid, "scopes:covered", "edit", {"value": [pick("Scope 1"), pick("Scope 2 location-based"),
-                                                          pick("Scope 2 market-based")]}).status_code == 200
+    assert shown_boxes(eid) == list(SCOPE_BOXES)  # an edit waits for Accept: it counts as nothing (Claire, 9 Dec)
+    assert act(eid, "scopes:covered", "accept").status_code == 200
+    assert shown_boxes(eid) == ["scope2_market"]  # accepted again: the reviewer's word wins
+    both = [pick("Scope 1"), pick("Scope 2 location-based"), pick("Scope 2 market-based")]
+    assert act(eid, "scopes:covered", "edit", {"value": both}).status_code == 200
+    assert shown_boxes(eid) == list(SCOPE_BOXES)  # the new edit removed the acceptance
+    assert act(eid, "scopes:covered", "accept").status_code == 200
     assert shown_boxes(eid) == list(SCOPE_BOXES)
-    assert act(eid, "scopes:covered", "revert").status_code == 200  # back to the previous decision
+    assert act(eid, "scopes:covered", "revert").status_code == 200  # back to the edit before the accept: waiting
+    assert shown_boxes(eid) == list(SCOPE_BOXES)
+    assert act(eid, "scopes:covered", "revert").status_code == 200  # back to the accepted market-based value
     assert shown_boxes(eid) == ["scope2_market"]
+    assert act(eid, "scopes:covered", "revert").status_code == 200  # its edit, waiting
+    assert shown_boxes(eid) == list(SCOPE_BOXES)
     assert act(eid, "scopes:covered", "revert").status_code == 200  # and to the AI's reading
     assert shown_boxes(eid) == ["scope1", "scope2_location"]
     assert act(eid, "scopes:covered", "reject", {"reason": "Not what the report says"}).status_code == 200
@@ -206,8 +213,10 @@ def test_instrument_types_are_text_shown_with_the_market_box_and_an_old_list_rea
     assert catalog["scope2:instruments"]["required"] is False and catalog["scope2:instruments"]["box"] == "scope2_market"
     assert record(eid, "scope2:instruments")["shown"] is True  # its box shows: Scopes covered holds nothing
     assert act(eid, "scopes:covered", "edit", {"value": [pick("Scope 1"), pick("Scope 2 location-based")]}).status_code == 200
+    assert act(eid, "scopes:covered", "accept").status_code == 200
     assert record(eid, "scope2:instruments")["shown"] is False and boxes(eid)["scope2_market"]["shown"] is False
     assert act(eid, "scopes:covered", "edit", {"value": [pick("Scope 2 market-based")]}).status_code == 200
+    assert act(eid, "scopes:covered", "accept").status_code == 200
     assert record(eid, "scope2:instruments")["shown"] is True
     saved = act(eid, "scope2:instruments", "edit", {"value": "  PPA with Windkraft Nord; unbundled EACs  "})
     assert saved.status_code == 200 and saved.json()["decision"]["value"] == "PPA with Windkraft Nord; unbundled EACs"
@@ -229,16 +238,18 @@ def test_instrument_types_are_text_shown_with_the_market_box_and_an_old_list_rea
     assert back.json()["decision"]["value"] == text and back.json()["decision"]["status"] == "accepted"
 
 
-def test_the_gas_rows_and_the_optional_rows_are_hidden_until_they_have_a_value() -> None:
+def test_the_gas_rows_always_show_and_the_optional_rows_are_hidden_until_they_have_a_value() -> None:
     eid = create()["id"]
     fields = {f["field_id"]: f for f in review(eid).json()["fields"]}
-    assert fields["gas:co2"]["shown"] is False and fields["boundary:acquisitions"]["shown"] is False
+    assert fields["gas:co2"]["shown"] is True and fields["boundary:acquisitions"]["shown"] is False
     assert fields["base_year:restatement"]["shown"] is False
     assert fields["base_year:year"]["shown"] is True and fields["base_year:policy"]["shown"] is True  # must appear
-    assert all(fields[f"gas:{g}"]["shown"] is False for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3"))
+    assert all(fields[f"gas:{g}"]["shown"] is True for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3"))  # Claire, 9 Dec
+    assert all("shown_with_any" not in f and f["required"] is True
+               for f in review(eid).json()["catalog"] if f["field_id"].startswith("gas:"))
+    assert act(eid, "gas:co2", "reveal").status_code == 422  # must appear: nothing to add
     suggest(eid, "gas:co2", {"value": "Included", "quote": "We report CO2."})
-    assert record(eid, "gas:co2")["shown"] is True
-    assert record(eid, "gas:nf3")["shown"] is True  # one gas has a value: the seven lines of the row show together
+    assert record(eid, "gas:co2")["shown"] is True and record(eid, "gas:nf3")["shown"] is True
     revealed = act(eid, "base_year:restatement", "reveal")
     assert revealed.status_code == 200 and record(eid, "base_year:restatement")["shown"] is True
     assert act(eid, "base_year:year", "reveal").status_code == 422  # must appear: nothing to add

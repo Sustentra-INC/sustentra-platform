@@ -100,6 +100,7 @@ def test_0018_down_and_up_returns_a_parked_run_to_the_queue() -> None:
             "0057_exam_notes_rerun",
             "0058_email_attachment_key",
             "0059_document_exact_duplicate",
+            "0060_methodology_edit_reaccept",
         )
         fetch("TRUNCATE s1_processing_runs")
         fetch("TRUNCATE users, organizations CASCADE")

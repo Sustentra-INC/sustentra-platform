@@ -59,12 +59,12 @@ class Share:
 
 
 def _confirmed(record: Mapping[str, Any] | None) -> Any | None:
-    """The value of a record's decision when the reviewer accepted or edited it, else None."""
+    """The value of a record's decision when the reviewer accepted it, else None. An edited value waits for Accept and counts as nothing."""
 
     if not isinstance(record, Mapping) or record.get("removed"):
         return None
     decision = record.get("decision")
-    if isinstance(decision, Mapping) and decision.get("status") in ("accepted", "edited"):
+    if isinstance(decision, Mapping) and decision.get("status") == "accepted":
         return decision.get("value")
     return None
 

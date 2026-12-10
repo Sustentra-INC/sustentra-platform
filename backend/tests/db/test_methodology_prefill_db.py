@@ -286,9 +286,8 @@ def test_rows_read_not_checked_until_a_prefill_finishes_then_not_detected(claude
     before = review(eid).json()
     assert before["prefill_ran_at"] is None and set(states(eid).values()) == {"not_checked"}
     optional = {c["field_id"] for c in before["catalog"] if not c["required"]}
-    gases = {f"gas:{g}" for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3")}
     assert optional == {"boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records",
-                        "scope2:instruments", "base_year:restatement", *gases}  # the sheet's "only if the company has a value" rows
+                        "scope2:instruments", "base_year:restatement"}  # the sheet's "only if the company has a value" rows (the gases must appear)
     # hidden until a value, except the instrument types, which show with their box (nothing is read in Scopes covered)
     assert all(f["shown"] is (f["field_id"] not in optional - {"scope2:instruments"}) for f in before["fields"])
     assert prefill(eid).status_code == 200
@@ -764,12 +763,16 @@ def test_instrument_types_show_with_the_market_box_and_add_an_item_overrides(cla
     assert INSTR in shown_ids(eid) and RECORDS not in shown_ids(eid)  # Scopes covered holds nothing: every scope box shows
     only_scope_1 = [{"option": "Scope 1", "wording": ""}]
     assert act(eid, "scopes:covered", "edit", {"value": only_scope_1}).status_code == 200
+    assert INSTR in shown_ids(eid)  # an edit waits for Accept and counts as nothing: every scope box still shows
+    assert act(eid, "scopes:covered", "accept").status_code == 200
     assert INSTR not in shown_ids(eid)  # the market-based box is not shown
     assert act(eid, "category:market:steam", "edit", {"value": "Yes"}).status_code == 200
     assert INSTR not in shown_ids(eid)  # a market category no longer decides it: Scopes covered does
     assert act(eid, "scopes:covered", "edit", {"value": [{"option": "Scope 2 market-based", "wording": ""}]}).status_code == 200
+    assert act(eid, "scopes:covered", "accept").status_code == 200
     assert INSTR in shown_ids(eid) and RECORDS not in shown_ids(eid)
-    assert act(eid, "scopes:covered", "edit", {"value": only_scope_1}).status_code == 200  # change of mind: hidden again
+    assert act(eid, "scopes:covered", "edit", {"value": only_scope_1}).status_code == 200  # change of mind
+    assert act(eid, "scopes:covered", "accept").status_code == 200  # accepted again: hidden again
     assert INSTR not in shown_ids(eid)
     assert act(eid, INSTR, "reveal").status_code == 200 and INSTR in shown_ids(eid)  # "Add an item" overrides
     assert act(eid, RECORDS, "reveal").status_code == 200 and RECORDS in shown_ids(eid)
@@ -816,28 +819,29 @@ def test_prefill_keeps_a_quote_per_option_and_the_reviewer_can_change_the_select
     assert act(eid, INSTR, "edit", {"value": "None"}).status_code == 200  # text: "None" is just a word
 
 
-# --- gases covered: one row, a line per gas; hidden while the documents are silent, then all seven show ------------
+# --- gases covered: one row, a line per gas; all seven always show (Claire, 9 Dec) -------------------------------
 
 GASES = ["gas:co2", "gas:ch4", "gas:n2o", "gas:hfcs", "gas:pfcs", "gas:sf6", "gas:nf3"]
 GAS_LINE = "The inventory covers CO₂, CH₄ and N₂O; SF6 and NF3 are not emitted at our Käserei sites (瑞士)."
 
 
-def test_the_seven_gas_rows_show_together_once_any_gas_has_a_value_and_keep_their_own_values(claude: FakeClaude) -> None:
+def test_the_seven_gas_rows_always_show_and_keep_their_own_values(claude: FakeClaude) -> None:
     eid = create()["id"]
     body = review(eid).json()
     defs = {c["field_id"]: c for c in body["catalog"] if c["field_id"].startswith("gas:")}
     assert list(defs) == GASES
-    assert all(d["required"] is False and d["allowed"] == ["Included", "Declared absent", "Not mentioned"] for d in defs.values())
+    assert all(d["required"] is True and "shown_with_any" not in d and d["allowed"] == ["Included", "Declared absent", "Not mentioned"]
+               for d in defs.values())
     assert [d["label"] for d in defs.values()] == ["Gas: CO2", "Gas: CH4", "Gas: N2O", "Gas: HFCs", "Gas: PFCs", "Gas: SF6", "Gas: NF3"]
-    assert not set(GASES) & shown_ids(eid)  # sheet row 9, "only if the company has a value": hidden while the documents are silent
+    assert set(GASES) <= shown_ids(eid)  # sheet row 9, "Must appear": shown while the documents are silent
     assert {"group": "gases", "label": "Gases covered"} in body["groups"]
     # the category set and the gas set stay apart
     assert act(eid, "gas:co2", "edit", {"value": "Yes"}).status_code == 422
     assert act(eid, "gas:co2", "edit", {"value": "Not detected"}).status_code == 422
     assert act(eid, "category:scope1:mobile", "edit", {"value": "Included"}).status_code == 422
-    assert not set(GASES) & shown_ids(eid)  # the refusals wrote nothing
+    assert asyncio.run(_admin("SELECT count(*) AS n FROM workpaper_items WHERE item_key LIKE 'gas:%'"))[0]["n"] == 0  # the refusals wrote nothing
     assert act(eid, "gas:hfcs", "edit", {"value": "Included"}).status_code == 200
-    assert set(GASES) <= shown_ids(eid)  # one gas has a value: all seven lines of the row show (a gas the documents do not mention reads Not mentioned)
+    assert set(GASES) <= shown_ids(eid)  # all seven lines stay (a gas the documents do not mention reads Not mentioned)
 
 
 def test_prefill_with_a_quote_suggests_only_the_gases_it_found(claude: FakeClaude, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -856,10 +860,10 @@ def test_prefill_with_a_quote_suggests_only_the_gases_it_found(claude: FakeClaud
     assert states(eid)["gas:pfcs"] == "not_detected" and record(eid, "gas:pfcs")["shown"]
 
 
-def test_adding_one_gas_shows_all_seven_and_a_reviewer_can_set_not_mentioned_and_decide_a_gas(claude: FakeClaude) -> None:
+def test_a_reviewer_can_set_not_mentioned_and_decide_a_gas_and_there_is_nothing_to_add(claude: FakeClaude) -> None:
     eid = create()["id"]
-    assert not record(eid, "gas:nf3")["shown"]
-    assert act(eid, "gas:nf3", "reveal").status_code == 200  # "Add an item" on the row
+    assert record(eid, "gas:nf3")["shown"]
+    assert act(eid, "gas:nf3", "reveal").status_code == 422  # must appear: no "Add an item"
     assert set(GASES) <= shown_ids(eid) and states(eid)["gas:nf3"] == "not_checked"
     assert act(eid, "gas:nf3", "edit", {"value": "Not mentioned"}).status_code == 200
     assert record(eid, "gas:nf3")["decision"]["value"] == "Not mentioned" and states(eid)["gas:nf3"] == "has_value"

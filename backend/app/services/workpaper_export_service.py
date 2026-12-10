@@ -501,8 +501,10 @@ def _method_row(item: Mapping[str, Any]) -> tuple[int, list[Any]] | None:
     status = str((decision or {}).get("status") or methodology_review.PENDING)
     if status not in methodology_review.STATUSES:
         return None
-    if status in (methodology_review.ACCEPTED, methodology_review.EDITED):
+    if status == methodology_review.ACCEPTED:
         answer: str | None = _method_answer(field, (decision or {}).get("value"))
+    elif status == methodology_review.EDITED:  # waits for Accept: shown as such, never as the value in force
+        answer = "Edited, waiting to be accepted: " + _method_answer(field, (decision or {}).get("value"))
     elif status == methodology_review.REJECTED:
         answer = None  # a rejected answer has no value
     elif suggestion is not None and suggestion.get("value") is not None:

@@ -129,7 +129,8 @@ def test_method_shows_what_the_reviewer_decided_and_what_is_only_suggested() -> 
     assert accepted["Quote"] == SUGGESTION["quote"] and accepted["Document"] == "report.pdf"
     assert accepted["Page"] == 14
     assert accepted["Decided by"] == "Dana Reviewer" and accepted["Decided at"] == "2026-11-02 10:30:00"
-    assert rows["Gas: CH4"]["Status"] == "Edited" and rows["Gas: CH4"]["Answer"] == "Declared absent"
+    assert rows["Gas: CH4"]["Status"] == "Edited"
+    assert rows["Gas: CH4"]["Answer"] == "Edited, waiting to be accepted: Declared absent"  # an edit counts only once accepted again
     rejected = rows["Gas: N2O"]
     assert rejected["Status"] == "Rejected" and not rejected["Answer"]
     pending = rows["Gas: CO2"]

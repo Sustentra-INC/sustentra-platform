@@ -1,5 +1,9 @@
 # Changelog
 
+## Methodology: all seven gases always show; an edit waits for Accept (MVP-436, 9 Dec 2026)
+
+One data migration (`0060_methodology_edit_reaccept`), no new route, no AI call. Gas rows `gas:*` are `required: true` and the catalog key `shown_with_any` is removed. `decision.status: "edited"` on a Methodology field now means *waiting for Accept* and contributes nothing to the calculation or the Verification page; Accept (field or box) is allowed from `edited`, keeps the value and sets `decision.edited: true`, the marker that stays. Existing `edited` decisions were migrated to `accepted` + `edited: true`, so no engagement's numbers change. Details in methodology-review.md.
+
 ## An exact copy of an uploaded file is set aside (B6, 9 Dec 2026)
 
 One migration (`0059_document_exact_duplicate`: two columns and a unique index on `s1_documents`), no new route, no AI call. **A file whose bytes are identical to a document already in the same engagement (the same batch or an earlier one) is now an exact copy: stored and listed, but set aside as a duplicate of the original, so it counts in no total, calculation line or workpaper number.** Before, both were read and both counted (found on staging: a gas bill uploaded twice counted 804 MMBtu twice).

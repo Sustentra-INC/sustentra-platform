@@ -109,16 +109,17 @@ def test_skipped_fields_say_why() -> None:
     suggest(eid, MOBILE, sug("No"))
     assert act(eid, MOBILE, "accept").status_code == 200  # already decided
     suggest(eid, PROCESS, sug("No"))
-    assert act(eid, PROCESS, "edit", {"value": "Yes"}).status_code == 200  # edited counts as decided
+    assert act(eid, PROCESS, "edit", {"value": "Yes"}).status_code == 200  # edited waits for Accept: the box gives it
     # FUGITIVE has no record at all: nothing to accept
     body = accept_box(eid, "scope1").json()
-    assert body["accepted"] == [STATIONARY]
+    assert body["accepted"] == [PROCESS, STATIONARY]
     skipped = {s["field_id"]: s for s in body["skipped"]}
-    assert set(skipped) == {MOBILE, PROCESS, FUGITIVE}
+    assert set(skipped) == {MOBILE, FUGITIVE}
     assert skipped[MOBILE]["code"] == "already_decided" and skipped[MOBILE]["reason"] == "'Scope 1 Mobile Combustion' is already accepted."
-    assert skipped[PROCESS]["code"] == "already_decided" and "edited" in skipped[PROCESS]["reason"]
     assert skipped[FUGITIVE]["code"] == "nothing_to_accept" and skipped[FUGITIVE]["label"] == "Scope 1 Fugitive Emissions"
-    assert record(eid, PROCESS)["decision"]["status"] == "edited" and record(eid, PROCESS)["decision"]["value"] == "Yes"
+    # the box re-accepted the edited value: accepted, the value kept, the "edited" marker stays
+    decision = record(eid, PROCESS)["decision"]
+    assert decision["status"] == "accepted" and decision["value"] == "Yes" and decision["edited"] is True
     # no row is made for a field with nothing on it
     assert asyncio.run(_admin("SELECT count(*) AS n FROM workpaper_items WHERE item_key = $1", FUGITIVE))[0]["n"] == 0
 
@@ -312,14 +313,16 @@ def test_history_merges_the_fields_and_the_box_newest_first_with_who_and_what_ch
     assert accept_box(eid, "scope1", "a_admin").status_code == 200  # process and fugitive
     assert act(eid, STATIONARY, "revert", None, "a_member").status_code == 200
     items = history(eid, "scope1").json()["items"]
-    assert [i["scope"] for i in items] == ["field", "box", "field", "field", "field", "field"]
-    revert, boxed, via_a, via_b, mobile, edit = items
-    assert (revert["action"], revert["field_id"], revert["by"]["login"], revert["restored"]) == ("revert", STATIONARY, "member@acme.test", "detected")
-    assert (revert["from_text"], revert["to_text"]) == ("No", "Yes") and revert["label"] == "Scope 1 Stationary Combustion"
-    assert revert["text"] == "Reverted 'Scope 1 Stationary Combustion': No → Yes"
-    assert (boxed["action"], boxed["count"], boxed["by"]["login"]) == ("accept_box", 2, "admin@acme.test")
-    assert boxed["field_ids"] == [FUGITIVE, PROCESS] and boxed["text"] == "Accepted 2 items in 'Scope 1 emission categories'"
-    assert {via_a["field_id"], via_b["field_id"]} == {PROCESS, FUGITIVE} and via_a["via_box_accept"] and via_b["via_box_accept"]
+    assert [i["scope"] for i in items] == ["field", "box", "field", "field", "field", "field", "field"]
+    revert, boxed, via_a, via_b, via_c, mobile, edit = items
+    # the box also re-accepted the edited stationary value, so the revert goes back to that edit (the decision before it)
+    assert (revert["action"], revert["field_id"], revert["by"]["login"], revert["restored"]) == ("revert", STATIONARY, "member@acme.test", "previous")
+    assert (revert["from_text"], revert["to_text"]) == ("No", "No") and revert["label"] == "Scope 1 Stationary Combustion"
+    assert revert["text"] == "Reverted 'Scope 1 Stationary Combustion': No → No"
+    assert (boxed["action"], boxed["count"], boxed["by"]["login"]) == ("accept_box", 3, "admin@acme.test")
+    assert boxed["field_ids"] == [FUGITIVE, PROCESS, STATIONARY] and boxed["text"] == "Accepted 3 items in 'Scope 1 emission categories'"
+    assert {via_a["field_id"], via_b["field_id"], via_c["field_id"]} == {PROCESS, FUGITIVE, STATIONARY}
+    assert via_a["via_box_accept"] and via_b["via_box_accept"] and via_c["via_box_accept"]
     assert (mobile["action"], mobile["from_text"], mobile["to_text"], mobile["by"]["login"]) == ("accept", "No", "No", "member@acme.test")
     assert (edit["action"], edit["from_text"], edit["to_text"], edit["edited"], edit["by"]["login"]) == ("edit", "Yes", "No", True, "admin@acme.test")
     assert [i["at"] for i in items] == sorted((i["at"] for i in items), reverse=True)
