@@ -2341,12 +2341,17 @@ def verify(output: PrefillOutput, documents: Sequence[PrefillDocument], *, model
         group = f"factor:{factor.scope}"
         definition = rules.row_field(f"{group}:aaaa")
         assert definition is not None
+        # The Year column is dropped: an edition the document gives is kept in the company's words by joining it to the
+        # database name (unless the name already holds it), so "EPA Hub" + "2024" still maps to Hub 2024.
+        edition = " ".join(str(factor.edition or "").split())
+        database = " ".join(str(factor.database or "").split())
+        if edition and edition.lower() not in database.lower():
+            database = f"{database} {edition}".strip()
         try:
-            value = rules.validate_value(definition, {"database": factor.database, "edition": factor.edition})
+            value = rules.validate_value(definition, {"database": database})
         except rules.MethodologyInvalid:
             drop("invalid_value", group, factor)
             continue
-        edition = value["edition"]
         has_digits = any(ch.isdigit() for ch in edition)
         def edition_printed(quote: str, e: str = edition) -> bool:
             return edition_in(e, quote)
@@ -2362,7 +2367,7 @@ def same_row_value(group: str, a: Any, b: Any) -> bool:
 
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
-    keys = ("name",) if group == "entities" else ("set", "horizon", "applies_to") if group == "gwp" else ("database", "edition")
+    keys = ("name",) if group == "entities" else ("set", "horizon", "applies_to") if group == "gwp" else ("database",)
     return all(norm(str(a.get(k) or "")) == norm(str(b.get(k) or "")) for k in keys)
 
 

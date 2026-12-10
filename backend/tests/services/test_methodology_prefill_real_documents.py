@@ -105,7 +105,8 @@ def test_every_source_in_a_list_is_kept_with_its_own_quote() -> None:
     assert not dropped
     assert len([k for k in kept if k.row_group in ("factor:scope1", "factor:scope2")]) == 5
     start = {k.suggestion["value"]["database"]: k.suggestion["source_reference"] for k in kept}
-    assert start["Australian National Greenhouse Accounts Factors"]["text_snippet"].startswith("• Australian National Green")
+    # the Year column is dropped: the edition the document gives is joined to the company's name for the source
+    assert start["Australian National Greenhouse Accounts Factors February 2023"]["text_snippet"].startswith("• Australian National Green")
 
 
 def test_a_sentence_that_runs_over_lines_is_kept_as_the_boundary_sentence() -> None:

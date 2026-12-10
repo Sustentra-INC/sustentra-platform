@@ -2,7 +2,7 @@
 
 Read off what was calculated, never off what was chosen: a category with no result lists none, a category whose
 numbers read no emission factor table (refrigerants: the GWP set, not a factor table) lists none, and a source that no
-counted line read is not listed. Each entry is ``{id, label, edition}``, the same shape as ``ef_sources.options``.
+counted line read is not listed. Each entry is ``{id, label}``, the same shape as ``ef_sources.options`` (the Year column is dropped: no edition).
 The default source comes first, then the others in the order the sources are loaded.
 """
 
@@ -29,7 +29,7 @@ SCOPE_CATEGORIES: dict[str, tuple[str, ...]] = {
 def entries(source_ids: Iterable[str]) -> list[dict[str, str]]:
     found = set(source_ids)
     ordered = [s for s in ef_source.SOURCE_IDS if s in found]  # default is first in SOURCE_IDS
-    return [{"id": s, "label": ef_source.label_of(s), "edition": ef_source.edition_of(s)} for s in ordered]
+    return [{"id": s, "label": ef_source.label_of(s)} for s in ordered]
 
 
 def build(categories: Mapping[str, Any], stationary_ids: Iterable[str],

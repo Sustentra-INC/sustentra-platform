@@ -86,7 +86,7 @@ def test_reverting_an_added_row_restores_the_blank_value() -> None:
     definition = m.row_field("factor:scope2:abcd1234")
     edited = m.edit(row, definition, {"database": "EPA", "edition": "1"}, ACTOR, NOW)  # type: ignore[arg-type]
     reverted = m.revert(edited, definition, ACTOR, NOW)  # type: ignore[arg-type]
-    assert reverted["decision"]["value"] == {"database": "", "edition": ""}
+    assert reverted["decision"]["value"] == {"database": ""}
 
 
 def test_a_suggestion_is_bounded_and_a_max_length_edit_still_fits() -> None:

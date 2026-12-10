@@ -17,12 +17,10 @@ from backend.tests.services.calc_trace.test_ef_source import (
 from backend.tests.services.test_calculation_lines import KC, STL, _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
 
-H25 = {"id": HUB25, "label": "EPA GHG Emission Factors Hub 2025",
-       "edition": "Hub 2025 (last modified January 15, 2025)"}
-H24 = {"id": HUB24, "label": "EPA GHG Emission Factors Hub 2024",
-       "edition": "Hub 2024 (last modified June 5, 2024)"}
-C98 = {"id": CFR, "label": "40 CFR Part 98 Subpart C (Tables C-1 and C-2)",
-       "edition": "40 CFR Part 98 Subpart C, Tables C-1 and C-2 (eCFR as of 2026-11-25)"}
+# The name is the source's file name without its extension; there is no edition (the Year column is dropped).
+H25 = {"id": HUB25, "label": "2025 GHG Emission Factors Hub"}
+H24 = {"id": HUB24, "label": "EPA GHG Emission Factors Hub 2024"}
+C98 = {"id": CFR, "label": "40 CFR Part 98 Subpart C (Tables C-1 and C-2)"}
 
 
 def used(response: dict[str, Any]) -> dict[str, Any]:

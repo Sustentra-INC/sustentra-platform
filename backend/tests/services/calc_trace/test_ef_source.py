@@ -173,7 +173,7 @@ def test_an_engagement_with_no_structured_choice_calculates_exactly_as_before() 
     assert settled(plain) == settled(explicit)
     assert plain["ef_sources"]["scopes"]["s1"]["source_id"] == HUB25
     assert plain["ef_sources"]["scopes"]["s1"]["origin"] == "default" and plain["ef_sources"]["default"] == HUB25
-    assert [o["id"] for o in plain["ef_sources"]["options"]] == [HUB25, HUB24, CFR]
+    assert [o["id"] for o in plain["ef_sources"]["options"]] == [HUB25]  # the list offers only the loaded, not retired sources
     for line in stationary_lines(plain).values():
         assert line["ef_source"] == {"id": HUB25, "scope_default": HUB25, "chosen_by": "default",
                                      "flag": "ef_source_unconfirmed"}
@@ -232,7 +232,7 @@ def test_a_structured_source_id_wins_over_the_free_text_and_which_scope_a_row_is
     assert chosen["s1"]["row"] == "factor:scope1:aaa111"
     # Claire: a scope sometimes uses more than one database. The first names the scope, the other is offered to a line.
     assert chosen["s1"]["other_source_ids"] == [HUB24] and chosen["s1"]["flag"] == ef_source.SEVERAL
-    assert chosen["s2"]["source_id"] == HUB25 and chosen["s2"]["flag"] == ef_source.UNMAPPED
+    assert chosen["s2"]["source_id"] == HUB25 and chosen["s2"]["flag"] == ef_source.NOT_LOADED and chosen["s2"]["not_loaded"] == ["egrid_2023"]
     assert chosen["s2"]["text"] == "eGRID 2023"
 
 
@@ -276,12 +276,12 @@ def test_a_gallon_line_on_subpart_c_says_so_and_is_not_calculated_on_another_sou
     issue = line["ef_source"]["issue"]
     assert issue["reason"] == "no_factor_in_source" and issue["missing"] == "unit" and issue["unit"] == "gal"
     assert "no per-gallon factor" in issue["message"] and "Subpart C" in issue["message"]
-    assert issue["options"] == [HUB25, HUB24]  # the sources that can value the line, to pick from
+    assert issue["options"] == [HUB25]  # the sources that can value the line, to pick from
     assert response["categories"]["stationary_combustion"] is None  # nothing was counted from Hub 2025 instead
     asked = [n for n in response["needs_input"] if n["kind"] == "ef_source_choice"]
     assert len(asked) == 1 and asked[0]["reason"] == "no_factor_in_source" and asked[0]["missing"] == "unit"
     assert asked[0]["ef_source"] == CFR and asked[0]["line_keys"] == [DIESEL]
-    assert asked[0]["category"] == "stationary_combustion" and asked[0]["options"] == [HUB25, HUB24]
+    assert asked[0]["category"] == "stationary_combustion" and asked[0]["options"] == [HUB25]
     assert line["inputs_incomplete"] is True
     trace = line["trace"]
     assert trace["state"] == "blocked" and trace["blocking"] == [{"input_id": "ef_source", "message": issue["message"]}]
@@ -295,7 +295,7 @@ def test_a_fuel_the_source_does_not_list_needs_a_choice_with_the_missing_part_na
     response = run(wood, CFR)
     asked = next(n for n in response["needs_input"] if n["kind"] == "ef_source_choice")
     assert asked["reason"] == "no_factor_in_source" and asked["missing"] == "fuel"
-    assert asked["options"] == [HUB25, HUB24] and "no factor for North American Hardwood" in asked["message"]
+    assert asked["options"] == [HUB25] and "no factor for North American Hardwood" in asked["message"]
     assert response["categories"]["stationary_combustion"] is None
     assert asked["unit"] == "MMBtu" and asked["line_keys"] == ["biogenic:biogenic:north-american-hardwood:fac-kc01"]
 

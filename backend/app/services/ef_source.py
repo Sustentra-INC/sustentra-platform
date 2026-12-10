@@ -1,14 +1,20 @@
 """The emission factor source of a calculation (BE-11e): per scope from the Methodology review, per line as an override.
 
-Three sources are loaded (``emission_factor_loader``): ``epa_ghg_hub_2025`` (the default), ``epa_ghg_hub_2024`` and
-``epa_40cfr98_subpart_c``.
+The sources are listed in ``reference-data/emission-factors/sources.json`` (``emission_factor_loader``). Only those with
+``available: true`` are loaded and can give a number: ``epa_ghg_hub_2025`` (the default) and the retired ``epa_ghg_hub_2024``
+and ``epa_40cfr98_subpart_c`` (they still load for engagements that accepted them, but are no longer offered). eGRID2023,
+Green-e residual mix and the DESNZ conversion factors are listed with the tables they will supply and are named by
+``normalise``, but until their values are loaded they are never used for a number: a scope that accepted only such a
+source keeps the default and says so (``source_not_loaded``).
 
-* **Per scope.** Each Scope 1 / Scope 2 factor row of the Methodology review (``factor:scope1:*``, ``factor:scope2:*``)
-  holds the company's free text (``database``, ``edition``), kept as it is, and may hold a structured ``source_id``.
-  A confirmed (accepted) row names the scope's source: its ``source_id`` when set, else the id the free text
-  maps to (``normalise``). With no confirmed row, or text that maps to none of the three, the scope keeps
+* **Per scope and table.** Each Scope 1 / Scope 2 factor row of the Methodology review (``factor:scope1:*``,
+  ``factor:scope2:*``) holds the company's free text (``database``; an older row may still hold an ``edition``, which
+  the free text mapping reads but nothing new writes), kept as it is, and may hold a structured ``source_id``.
+  A confirmed (accepted) row names a source: its ``source_id`` when set, else the id the free text maps to
+  (``normalise``). For each table of the scope (``SCOPE_TABLES``) the source is the first accepted one that supplies
+  the table AND is available. With no confirmed row, or text that maps to no available source, the scope keeps
   ``epa_ghg_hub_2025`` and says why (``flag``), so an engagement with no structured choice calculates exactly as
-  before. When a scope's rows name more than one source, the first names the scope and the others are listed
+  before. When a scope's rows name more than one usable source, the first names the scope and the others are listed
   (``other_source_ids``) for a line to pick.
 * **Per line.** A line's ``ef_source`` choice (a decision on the line, the way steam's ``ef_option`` is one) switches
   the line to another source: every gas of the line, and with it the line, its category and its scope totals.
@@ -32,20 +38,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import (  # noqa: F401 - DEFAULT_SOURCE_ID is re-read by decisions
-    DEFAULT_SOURCE_ID, SOURCE_EDITIONS, SOURCE_PATHS, EmissionFactorNotFoundError,
-    emission_factor_source, fuel_key,
+    DEFAULT_SOURCE_ID, KNOWN_SOURCE_IDS, OFFERED_SOURCE_IDS, SOURCE_EDITIONS, SOURCE_PATHS, EmissionFactorNotFoundError,
+    emission_factor_source, fuel_key, is_available, source_catalog, source_supplies,
 )
 from backend.app.services import workpaper_item_service
 
 KIND = "methodology"
-SOURCE_IDS: tuple[str, ...] = tuple(SOURCE_PATHS)
+SOURCE_IDS: tuple[str, ...] = tuple(SOURCE_PATHS)  # the sources whose values are loaded (retired ones included)
+# The sources a list offers (a scope's, a line's): loaded and not retired. The ids a stored decision may name are
+# ``KNOWN_SOURCE_IDS`` (they also hold the retired ones and those not loaded yet).
+OFFERED_IDS: tuple[str, ...] = OFFERED_SOURCE_IDS
 SCOPES = ("s1", "s2")
 ROW_PREFIX = {"s1": "factor:scope1", "s2": "factor:scope2"}
 SCOPE_LABEL = {"s1": "Scope 1", "s2": "Scope 2"}
-SHORT_LABEL = {"epa_ghg_hub_2025": "EPA GHG Emission Factors Hub 2025",
-               "epa_ghg_hub_2024": "EPA GHG Emission Factors Hub 2024",
-               "epa_40cfr98_subpart_c": "40 CFR Part 98 Subpart C (Tables C-1 and C-2)"}
-SHORT_EDITION = {"epa_ghg_hub_2025": "2025", "epa_ghg_hub_2024": "2024", "epa_40cfr98_subpart_c": "eCFR 2026-11-25"}
+# What the system calls a source: its file name without the extension (sources.json ``name``).
+SHORT_LABEL = {sid: entry["name"] for sid, entry in source_catalog().items()}
+SHORT_EDITION = {sid: entry["short_citation"] for sid, entry in source_catalog().items()}  # a trace's year
+# The tables each scope reads: Scope 1 stationary and mobile fuels, Scope 2 grid electricity and steam and heat.
+SCOPE_TABLES = {"s1": ("stationary", "mobile"), "s2": ("electricity_location", "steam_heat")}
+LEAD_TABLE = {"s1": "stationary", "s2": "electricity_location"}  # the table that names the scope's ``source_id``
 CHOICE_ID = "ef_source"  # the line choice
 STATIONARY = "stationary_combustion"  # the emission category the factor tables below are for
 
@@ -56,40 +67,75 @@ GASES = tuple(GAS_KEYS)
 
 # Why a scope runs on the default: no decision, the text maps to no source, or a decision that did not drive it.
 NO_DECISION, UNMAPPED, SEVERAL, AMBIGUOUS = "no_decision", "unmapped", "several_sources", "ambiguous"
+# the accepted source is a listed one whose values are not loaded yet (eGRID, Green-e, DESNZ): never used for a number
+NOT_LOADED = "source_not_loaded"
 # what a line and its trace say when the scope's source is not a confirmed Methodology decision
 UNCONFIRMED_FLAG, AMBIGUOUS_FLAG = "ef_source_unconfirmed", "ef_source_ambiguous"
+NOT_LOADED_FLAG = "ef_source_not_loaded"
 FOLLOW_SCOPE = "follow_scope"  # a line's stored choice to follow its scope's source (no pick of its own)
 
 _CFR = re.compile(r"\b(40\s*cfr|cfr\s*(part\s*)?98|part\s*98|subpart\s*c|c-1|c-2)\b", re.I)
 _HUB = re.compile(r"\b(hub|ghg\s+emission\s+factors|emission\s+factors\s+hub)\b", re.I)
+_EGRID = re.compile(r"\begrid", re.I)
+_GREEN_E = re.compile(r"\bgreen[\s-]*e\b|\bresidual\s+mix\b", re.I)
+_UK = re.compile(r"\b(desnz|beis|defra)\b|\buk\s+gov(ernment)?\b|\bgovernment\s+(ghg\s+)?conversion\s+factors\b", re.I)
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
+
+# Sources with one loaded edition: the id and the years the free text may carry for it.
+EGRID, GREEN_E, UK_GOV = "egrid_2023", "green_e_residual_mix_2025", "desnz_ghg_conversion_2026"
+_ONE_EDITION = {EGRID: {"2023"}, GREEN_E: {"2025", "2023"}, UK_GOV: {"2026"}}
+
+
+def _families(text: str) -> set[str]:
+    """Which families of source the text names: ``cfr``, ``hub``, ``egrid``, ``green_e``, ``uk``. An eGRID mention beside
+    the Hub or Green-e is not another source (both describe themselves by it)."""
+
+    found = set()
+    if _CFR.search(text):
+        found.add("cfr")
+    if _HUB.search(text):
+        found.add("hub")
+    if _GREEN_E.search(text):
+        found.add("green_e")
+    if _UK.search(text):
+        found.add("uk")
+    if _EGRID.search(text) and not found & {"hub", "green_e"}:
+        found.add("egrid")
+    return found
 
 
 def names_several(database: Any, edition: Any = None) -> bool:
-    """True when the free text names more than one of the sources (the Hub and 40 CFR 98): it is ambiguous."""
+    """True when the free text names more than one of the sources (the Hub and 40 CFR 98, Green-e and DESNZ...): it is
+    ambiguous."""
 
-    text = f"{database or ''} {edition or ''}"
-    return bool(_CFR.search(text)) and bool(_HUB.search(text))
+    return len(_families(f"{database or ''} {edition or ''}")) > 1
 
 
 def normalise(database: Any, edition: Any = None) -> str | None:
-    """The source id a Methodology row's free text names, or None when it names none of the three, or more than one.
+    """The source id a Methodology row's free text names, or None when it names none of the listed sources, or more than
+    one. The id may be one that is not loaded yet (eGRID2023, the Green-e residual mix, the DESNZ conversion factors):
+    ``scope_choice`` never uses such a source for a number.
 
-    "40 CFR Part 98 Subpart C" is Subpart C whatever the edition. The EPA Hub is read by its edition year: 2025 or
-    2024; any other year anywhere in the text, or none, is None. Text that names both the Hub and 40 CFR 98 is
-    ambiguous and maps to nothing (``names_several``). It never guesses: the scope keeps the default and says so."""
+    "40 CFR Part 98 Subpart C" is Subpart C whatever the year. The EPA Hub is read by its edition year: 2025 or 2024; any
+    other year anywhere in the text, or none, is None. eGRID, Green-e / "residual mix" and DESNZ / BEIS / DEFRA / "UK
+    Government conversion factors" have one edition each: no year, or that edition's year, maps; another year is None.
+    Text that names more than one source is ambiguous and maps to nothing (``names_several``). It never guesses: the
+    scope keeps the default and says so. ``edition`` is only read from a row stored before the Year column was dropped."""
 
     text = f"{database or ''} {edition or ''}"
-    if names_several(database, edition):
+    families = _families(text)
+    if len(families) != 1:
         return None
-    if _CFR.search(text):
+    (family,) = families
+    if family == "cfr":
         return "epa_40cfr98_subpart_c"
-    if not _HUB.search(text):
-        return None
     found = set(_YEAR.findall(text))
-    if len(found) == 1 and found <= {"2024", "2025"}:
-        return "epa_ghg_hub_2025" if "2025" in found else "epa_ghg_hub_2024"
-    return None
+    if family == "hub":
+        if len(found) == 1 and found <= {"2024", "2025"}:
+            return "epa_ghg_hub_2025" if "2025" in found else "epa_ghg_hub_2024"
+        return None
+    source_id = {"egrid": EGRID, "green_e": GREEN_E, "uk": UK_GOV}[family]
+    return source_id if found <= _ONE_EDITION[source_id] else None
 
 
 def label_of(source_id: str) -> str:
@@ -97,7 +143,17 @@ def label_of(source_id: str) -> str:
 
 
 def edition_of(source_id: str) -> str:
+    """The edition text a trace cites. Not part of any list payload (the Year column is dropped)."""
+
     return SOURCE_EDITIONS.get(source_id, source_id)
+
+
+def source_entry(source_id: str) -> dict[str, Any]:
+    """What the list says about one source in the shape the API serves: id, name, available, supplies."""
+
+    entry = source_catalog()[source_id]
+    return {"id": source_id, "name": entry["name"], "available": entry["available"],
+            "supplies": list(entry["supplies"])}
 
 
 # --- the scope's source, from the Methodology review ---------------------------------------------------------
@@ -116,12 +172,15 @@ def line_flag(flag: str | None, origin: str) -> str | None:
 
     if origin == "methodology":
         return None
-    return AMBIGUOUS_FLAG if flag == AMBIGUOUS else UNCONFIRMED_FLAG
+    return {AMBIGUOUS: AMBIGUOUS_FLAG, NOT_LOADED: NOT_LOADED_FLAG}.get(str(flag), UNCONFIRMED_FLAG)
 
 
 def default_scope(scope: str, flag: str = NO_DECISION) -> dict[str, Any]:
     return {"scope": scope, "source_id": DEFAULT_SOURCE_ID, "origin": "default", "flag": flag, "row": None,
-            "label": label_of(DEFAULT_SOURCE_ID), "text": None, "other_source_ids": [], "unmapped_text": []}
+            "label": label_of(DEFAULT_SOURCE_ID), "text": None, "other_source_ids": [], "unmapped_text": [],
+            "not_loaded": [],
+            "tables": {t: {"source_id": DEFAULT_SOURCE_ID, "origin": "default", "flag": flag}
+                       for t in SCOPE_TABLES[scope]}}
 
 
 def default_choice() -> dict[str, dict[str, Any]]:
@@ -130,8 +189,23 @@ def default_choice() -> dict[str, dict[str, Any]]:
     return {scope: default_scope(scope) for scope in SCOPES}
 
 
+def _source_for_table(usable: list[tuple[str, str, str]], table: str) -> str:
+    """The first accepted, available source that supplies ``table``. When none does, the first accepted available one: it
+    names the scope as it always did, and the calculation reports its missing table for the reviewer (a source never
+    stands in for another), so no number moves."""
+
+    for _row, source_id, _words in usable:
+        if source_supplies(source_id, table):
+            return source_id
+    return usable[0][1]
+
+
 def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[str, Any]:
-    """One scope's source from the stored Methodology records (rows in stored order, oldest first)."""
+    """One scope's source from the stored Methodology records (rows in stored order, oldest first).
+
+    Per table of the scope, the first accepted source that supplies the table AND is available. A source whose values are
+    not loaded yet is never used (``not_loaded`` lists it); with nothing usable the scope keeps the default and flags
+    ``source_not_loaded`` (or ``unmapped`` / ``ambiguous`` when the words name no listed source)."""
 
     prefix = ROW_PREFIX[scope]
     rows = [(k, v) for k, r in records.items() if k.startswith(f"{prefix}:") and (v := _confirmed(r)) is not None]
@@ -143,22 +217,32 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
     for row_id, value in rows:
         words = " ".join(str(value.get(k) or "").strip() for k in ("database", "edition")).strip()
         explicit = value.get("source_id")
-        found = explicit if explicit in SOURCE_IDS else normalise(value.get("database"), value.get("edition"))
+        found = explicit if explicit in KNOWN_SOURCE_IDS else normalise(value.get("database"), value.get("edition"))
         if found is None:
             unmapped.append(words)
-            ambiguous = ambiguous or (explicit not in SOURCE_IDS and names_several(value.get("database"),
-                                                                                    value.get("edition")))
+            ambiguous = ambiguous or (explicit not in KNOWN_SOURCE_IDS and names_several(value.get("database"),
+                                                                                         value.get("edition")))
         else:
             mapped.append((row_id, found, words))
     if not mapped:
         out = default_scope(scope, AMBIGUOUS if ambiguous else UNMAPPED)
         out.update(row=rows[0][0], text=" ".join(unmapped[0].split()) or None, unmapped_text=unmapped)
         return out
-    first_id, first, words = mapped[0]
-    others = [s for s in dict.fromkeys(m[1] for m in mapped) if s != first]
-    return {"scope": scope, "source_id": first, "origin": "methodology", "flag": SEVERAL if others else None,
-            "row": first_id, "label": label_of(first), "text": words or None, "other_source_ids": others,
-            "unmapped_text": unmapped}
+    not_loaded = list(dict.fromkeys(m[1] for m in mapped if not is_available(m[1])))
+    usable = [m for m in mapped if is_available(m[1])]
+    if not usable:  # every accepted source is listed but not loaded: the default, and why
+        out = default_scope(scope, NOT_LOADED)
+        out.update(row=mapped[0][0], text=mapped[0][2] or None, unmapped_text=unmapped, not_loaded=not_loaded)
+        return out
+    tables = {t: _source_for_table(usable, t) for t in SCOPE_TABLES[scope]}
+    lead = tables[LEAD_TABLE[scope]]
+    first_id, _, words = next(m for m in usable if m[1] == lead)
+    others = [s for s in dict.fromkeys(m[1] for m in usable) if s != lead]
+    flag = NOT_LOADED if not_loaded and mapped[0][1] in not_loaded else (SEVERAL if others else None)
+    return {"scope": scope, "source_id": lead, "origin": "methodology", "flag": flag,
+            "row": first_id, "label": label_of(lead), "text": words or None, "other_source_ids": others,
+            "unmapped_text": unmapped, "not_loaded": not_loaded,
+            "tables": {t: {"source_id": src, "origin": "methodology", "flag": None} for t, src in tables.items()}}
 
 
 def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -176,7 +260,7 @@ def of_engagement(engagement: Mapping[str, Any] | None, scope: str = "s1") -> di
 
     attached = (engagement or {}).get("methodology_ef_sources")
     found = attached.get(scope) if isinstance(attached, Mapping) else None
-    if not isinstance(found, Mapping) or found.get("source_id") not in SOURCE_IDS:
+    if not isinstance(found, Mapping) or found.get("source_id") not in SOURCE_IDS:  # loaded ones only
         return default_scope(scope)
     return dict(found)
 
@@ -349,4 +433,4 @@ def issue(source_id: str, fuel: str, unit: str, why: str, missing: str, hhv: flo
     if found is not None:
         extra["expected_range"] = [found[0], found[1]]
     return {**extra, "reason": reason_of(missing), "missing": missing, "ef_source": source_id, "fuel": fuel, "unit": unit, "message": why,
-            "options": [s for s in SOURCE_IDS if s != source_id and availability(s, fuel, unit, hhv=hhv).available]}
+            "options": [s for s in OFFERED_IDS if s != source_id and availability(s, fuel, unit, hhv=hhv).available]}
