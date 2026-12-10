@@ -74,7 +74,7 @@ describe("Methodology review with nothing found", () => {
 
   it("hides the zero count in the header", async () => {
     await open(empty());
-    expect(screen.queryByText(/suggested, waiting for review/)).toBeNull();
+    expect(screen.queryByText(/waiting for review/)).toBeNull();
   });
 
   it("says Nothing found yet once in each box that has no value, and keeps the rows and their Edit", async () => {
@@ -127,7 +127,7 @@ describe("Methodology review with values the engagement already knows", () => {
 
   it("counts them as waiting for review and offers Accept on each", async () => {
     await open(withKnown());
-    expect(screen.getByText("2 suggested, waiting for review")).toBeTruthy();
+    expect(screen.getByText("2 waiting for review")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Accept: Reporting period" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Accept: Scope 1 Stationary Combustion" })).toBeTruthy();
   });

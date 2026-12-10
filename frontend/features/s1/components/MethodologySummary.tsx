@@ -12,11 +12,12 @@ import { dropReasonWords, itemLabel, valueText } from "../utils/methodologyText"
 
 const isObject = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** What the row holds now: the reviewer's accepted value, else the suggestion's. An edit counts only once it is accepted. */
+/** What the row holds now: the reviewer's accepted value, else the suggestion's. An edit counts only once it is accepted: until then the row holds nothing. */
 export function currentValue(record: MethodologyRecord | undefined): MethodologyValue | undefined {
   if (!record) return undefined;
   const d = record.decision;
   if (d && d.status === "accepted") return d.value;
+  if (d && d.status === "edited") return undefined; // waiting for Accept: it holds nothing yet
   return record.suggestion?.value;
 }
 

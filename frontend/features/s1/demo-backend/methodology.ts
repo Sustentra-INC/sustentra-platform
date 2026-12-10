@@ -30,6 +30,8 @@ type Rec = {
   suggestion: Record<string, Json> | null;
   decision: { status: string; value: Json; reason?: string; edited?: true; by: { name: string; login: string }; at: string } | null;
   history: { at: string; by: { name: string; login: string }; action: string; to?: Json }[];
+  /** The decisions before each change, newest last: Revert goes back to the one before (the real backend does the same). */
+  before?: (Rec["decision"])[];
 };
 type Def = {
   fieldId: string;
@@ -450,6 +452,7 @@ function transition(state: State, record: Rec, action: string, decision: { statu
   const at = stamp(state);
   const event: Rec["history"][number] = { at, by: DEMO_ACTOR, action };
   if (to !== undefined && to !== null) event.to = to;
+  if (action !== "revert") record.before = [...(record.before ?? []), record.decision ? clone(record.decision) : null].slice(-50);
   record.decision = { ...decision, by: DEMO_ACTOR, at };
   record.history = [...record.history, event].slice(-50);
   return record;
@@ -695,17 +698,25 @@ export const methodologyRoutes: DemoRoute[] = [
         const status = statusOf(record);
         if (status === "edited") {
           // An edit waits for Accept: the box takes the edited value as it is.
-          const clean = validate(d, record.decision?.value);
-          fields.push(publicRecord(transition(state, record, "accept", { status: "accepted", value: clean, edited: true }, clean)));
-          accepted.push(d.fieldId);
+          try {
+            const clean = validate(d, record.decision?.value);
+            fields.push(publicRecord(transition(state, record, "accept", { status: "accepted", value: clean, edited: true }, clean)));
+            accepted.push(d.fieldId);
+          } catch (error) {
+            skipped.push({ [WIRE_ID]: d.fieldId, label: d.label, code: "cannot_accept", reason: error instanceof Error ? error.message : `'${d.label}' cannot be accepted.` });
+          }
         } else if (status !== "pending") {
           skipped.push({ [WIRE_ID]: d.fieldId, label: d.label, code: "already_decided", reason: `'${d.label}' is already ${status}.` });
         } else if (!record.suggestion) {
           skipped.push({ [WIRE_ID]: d.fieldId, label: d.label, code: "nothing_to_accept", reason: `There is nothing to accept for '${d.label}'.` });
         } else {
-          const clean = validate(d, record.suggestion.value);
-          fields.push(publicRecord(transition(state, record, "accept", { status: "accepted", value: clean }, clean)));
-          accepted.push(d.fieldId);
+          try {
+            const clean = validate(d, record.suggestion.value);
+            fields.push(publicRecord(transition(state, record, "accept", { status: "accepted", value: clean }, clean)));
+            accepted.push(d.fieldId);
+          } catch (error) {
+            skipped.push({ [WIRE_ID]: d.fieldId, label: d.label, code: "cannot_accept", reason: error instanceof Error ? error.message : `'${d.label}' cannot be accepted.` });
+          }
         }
       }
       if (!accepted.length) {
@@ -807,6 +818,14 @@ export const methodologyRoutes: DemoRoute[] = [
       if (statusOf(record) === "pending") demoError(409, `'${d.label}' is already pending, so there is nothing to revert.`);
       // A suggestion stays on the record, so reverting puts the reviewer back where they started.
       const blank = record.user_added ? blankValue(record.fieldId) : null;
+      // Back to the decision before this one (a waiting edit comes back as waiting); nothing before means pending.
+      const stack = record.before ?? [];
+      const previous = stack.length ? stack[stack.length - 1] : null;
+      record.before = stack.slice(0, -1);
+      if (previous && previous.status !== "pending") {
+        const { status, value, reason, edited } = previous;
+        return publicRecord(transition(state, record, "revert", { status, value, ...(reason ? { reason } : {}), ...(edited ? { edited } : {}) }));
+      }
       return publicRecord(transition(state, record, "revert", { status: "pending", value: blank }));
     },
   },

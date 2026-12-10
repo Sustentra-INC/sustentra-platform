@@ -443,4 +443,13 @@ describe("the demo backend: an edit waits for Accept (MVP-436)", () => {
     expect(gases).toHaveLength(7);
     expect(gases.every((f) => (f as { shown?: boolean }).shown === true)).toBe(true);
   });
+
+  it("Revert after a re-accept brings back the waiting edit; Revert again goes to pending", async () => {
+    await edit("Equity Share");
+    await accept();
+    const back = await demoApi<MethodologyRecord>(`${BASE}/${FIELD}/revert`, { method: "POST", body: {} });
+    expect(back.decision).toMatchObject({ status: "edited", value: "Equity Share", edited: true });
+    const pending = await demoApi<MethodologyRecord>(`${BASE}/${FIELD}/revert`, { method: "POST", body: {} });
+    expect(pending.decision?.status).toBe("pending");
+  });
 });

@@ -1165,7 +1165,7 @@ describe("the summary of the read and the tables", () => {
 
   it("shows the waiting count once, in the header, not in the summary", async () => {
     await open(vi.fn(), summaryFixture());
-    expect(screen.getByText("4 suggested, waiting for review")).toBeTruthy();
+    expect(screen.getByText("4 waiting for review")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Summary of the read" }).textContent).not.toContain("waiting for review");
   });
 
@@ -1465,6 +1465,14 @@ describe("an edit waits for Accept", () => {
     expect(within(r).getByRole("img", { name: "Edited" })).toBeInTheDocument();
   });
 
+  it("a waiting edit shows no AI mark next to the value the reviewer typed", async () => {
+    await open(vi.fn(), fixture());
+    expect(within(row("Consolidation approach")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeInTheDocument();
+    cleanup();
+    await open(vi.fn(), withDecision("consolidation_approach", edited));
+    expect(within(row("Consolidation approach")).queryByRole("button", { name: "Suggested by Sustentra's AI" })).toBeNull();
+  });
+
   it("an accepted value that was never edited has no marker", async () => {
     await open(vi.fn(), withDecision("consolidation_approach", { status: "accepted", value: "Equity Share", by, at: "2026-11-02T10:00:00Z" }));
     expect(within(row("Consolidation approach")).queryByRole("img", { name: "Edited" })).toBeNull();
@@ -1472,10 +1480,10 @@ describe("an edit waits for Accept", () => {
 
   it("counts an edited field as waiting in the header, next to the pending suggestions", async () => {
     await open(vi.fn(), fixture()); // a pending suggestion, and the fixture's edited period
-    expect(screen.getByText("2 suggested, waiting for review")).toBeInTheDocument();
+    expect(screen.getByText("2 waiting for review")).toBeInTheDocument();
     cleanup();
     await open(vi.fn(), withDecision("reporting_period", reaccepted));
-    expect(screen.getByText("1 suggested, waiting for review")).toBeInTheDocument();
+    expect(screen.getByText("1 waiting for review")).toBeInTheDocument();
   });
 
   it("does not count an edited entity as reviewed until it is accepted", async () => {
@@ -1490,12 +1498,12 @@ describe("an edit waits for Accept", () => {
   const record = (decision: Dec): MethodologyRecord =>
     ({ fieldId: "consolidation_approach", userAdded: false, suggestion: { value: "Operational Control", quote: "q", document_id: "d1", file_name: "f.pdf", source_reference: null, origin: "ai" }, decision, history: [] }) as unknown as MethodologyRecord;
 
-  it("the summary and Add to requests hold the suggestion, not an edit that is waiting", () => {
-    expect(currentValue(record(edited))).toBe("Operational Control");
+  it("the summary and Add to requests hold nothing for an edit that is waiting, not the suggestion", () => {
+    expect(currentValue(record(edited))).toBeUndefined();
     expect(currentValue(record(reaccepted))).toBe("Equity Share");
     const def = { fieldId: "consolidation_approach", label: "Consolidation approach" } as Parameters<typeof followUpTarget>[0];
     const eng = { reportingPeriod: { start: "2025-01-01" } } as unknown as EngagementConfig;
-    expect(followUpTarget(def, record(edited), eng).prefill).toContain('"Operational Control"');
+    expect(followUpTarget(def, record(edited), eng).prefill).toBe("Consolidation approach: please tell us what applies.");
     expect(followUpTarget(def, record(reaccepted), eng).prefill).toContain('"Equity Share"');
   });
 

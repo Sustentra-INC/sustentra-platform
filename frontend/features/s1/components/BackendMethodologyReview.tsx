@@ -717,7 +717,8 @@ export function FieldRow({
         ) : null}
       </span>
     ) : null;
-  const marker = suggestion && suggestion.origin === "ai" ? (
+  // A value the reviewer typed, waiting for Accept, carries no "AI" mark: it is the reviewer's edit.
+  const marker = waiting ? null : suggestion && suggestion.origin === "ai" ? (
     <AiExplainPopover
       label={<span className="s1-mb-aimark" title={`Suggested by ${suggestedBy(suggestion.origin)}`} aria-label={`Suggested by ${suggestedBy(suggestion.origin)}`}>AI</span>}
       className="s1-mb-aibtn"
@@ -735,7 +736,7 @@ export function FieldRow({
   // A value the client stated in its report was not decided by a person here: it reads "Stated by client".
   const statedByClient = decision?.by?.login === CLIENT_STATED_LOGIN && status !== "pending";
   const decidedBy =
-    decision && status !== "pending" && status !== "edited" ? (
+    decision && status !== "pending" ? (
       statedByClient ? (
         <ProvenanceLabel source="human" action="stated" detail={reportPage(record)} />
       ) : (
@@ -1468,7 +1469,7 @@ export function BackendMethodologyReview({
             Sustentra&apos;s AI reads the client&apos;s reports and suggests what they state, each with a quote. Nothing counts until you accept or edit it.
           </InfoTip>
         </h2>
-        {pending > 0 ? <span className="s1-mr-muted">{pending} suggested, waiting for review</span> : null}
+        {pending > 0 ? <span className="s1-mr-muted">{pending} waiting for review</span> : null}
         <span className="s1-mr-show">
           <span className="s1-mr-muted" aria-hidden>
             Show:
@@ -1714,9 +1715,10 @@ export function boxRequestTarget(box: MethodologyBox, engagement: EngagementConf
 
 /** The Add to requests window's target for a Methodology row: the row's label and what it holds now. */
 export function followUpTarget(def: CatalogField, record: MethodologyRecord | undefined, engagement: EngagementConfig): AddToRequestsTarget {
-  // An edit waiting for Accept is not what the row holds yet.
+  // An edit waiting for Accept holds nothing yet, and the suggestion is not what the reviewer chose either.
+  const edited = record?.decision?.status === "edited";
   const decided = record?.decision?.status === "accepted" ? record.decision.value : null;
-  const now = valueText((decided ?? record?.suggestion?.value) as MethodologyValue);
+  const now = edited ? "" : valueText((decided ?? record?.suggestion?.value) as MethodologyValue);
   const year = engagement.reportingPeriod.start.slice(0, 4);
   return {
     origin: "methodology_row",
