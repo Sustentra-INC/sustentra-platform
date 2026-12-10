@@ -15,7 +15,7 @@ Two worlds are read from the one build:
   (duplicates, periods, units) are then checked on their own, whatever placement does.
 
 Known defects are marked ``xfail(strict=True)``, each with the id of its fix: when the fix lands the test flips to
-XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``B7b`` (the e-mail's CSV attachment was not typed) landed in #589. ``N2`` (the Boise CSV's facility column was not read) landed in #589 too. ``N3`` landed between the PRs. ``B7c`` (the propane CSV is mobile fuel, on no line until a reviewer groups it) is a gap this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
+XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``N3`` (the June bundle page's facility) landed in #588. ``B7b`` (the e-mail's CSV attachment was not typed) and ``N2`` (the Boise CSV's facility column was not read) landed in #589. ``B7c`` (the propane CSV is mobile fuel, on no line until a reviewer groups it) is a gap this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
 twice: fleet log and fuel card, refrigerant log and work order) is a gap too: the key counts them once, the product
 flags the pair for a reviewer (Q-003) but does not net it out, so it is strict like the others. A bill crossing the
 year end is pro-rated (14 of 31 days, #582) and asserted.
@@ -499,6 +499,10 @@ LINES = _line_cases()
 def _pipeline_marks(case_id: str) -> list[Any]:
     """Why a line total cannot match in the pipeline as it ships."""
 
+    why = {
+    }.get(case_id)
+    if why:
+        return [xfail(why)]
     if case_id == "r-404a-F-FRESNO":
         return [xfail(OVERLAP)]
     return []
