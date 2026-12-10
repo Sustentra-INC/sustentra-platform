@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-import re
-
 import copy
 import logging
+import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, cast
 from uuid import uuid4
 
+from backend.app.domain import fuel_units
 from backend.app.domain.pipeline import (
     CanonicalTypeSource,
     HaltReason,
@@ -93,6 +94,7 @@ from backend.app.services.stationary_combustion_extractor import (
     CANONICAL_TYPE_ID as FUELQTY_TYPE_ID,
 )
 from backend.app.services.stationary_combustion_extractor import (
+    ELECTRIC_UNITS,
     StationaryCombustionExtractor,
 )
 
@@ -117,6 +119,34 @@ AI_ROUTING_STATUSES = {"unclassified", "low_confidence"}
 # combusted fuel is named and a quantity is stated in a non-electric fuel unit).
 FUEL_CONTENT_CHECK_FLOOR = 0.4
 FUEL_TYPE_IDS = {FUELQTY_TYPE_ID, MOBFUEL_TYPE_ID}
+# A company's own GHG summary says tonnes of CO2e or scopes; a workbook that does is not read for its layout.
+_VEHICLE_WORDS = re.compile(
+    r"\b(?:vehicles?|trucks?|trks?-?\d*|vans?|forklifts?|fork lifts?|fleet|tractors?|trailers?|buses|bus|cars?|odometer|"
+    r"drivers?|vin|license plate|fuel ?cards?|unit\s*#?\s*\d+|veh-?\d+)\b", re.IGNORECASE)
+_EQUIPMENT_WORDS = re.compile(
+    r"\b(?:boilers?|furnaces?|generators?|heaters?|kilns?|ovens?|dryers?|burners?|rtus?|space heat\w*|process heat\w*)\b",
+    re.IGNORECASE)
+# A company's own GHG summary says CO2e (with a subscript 2 too: the text is folded first), scopes, an inventory, emissions.
+_GHG_STRONG_WORDS = re.compile(r"\bscope\s*[123]\b|\bt?co2\s?-?e\b|\bmtco2|\btonnes?\b.{0,12}\bco2", re.IGNORECASE)
+
+
+def _digit_cell(text: str) -> bool:
+    return bool(re.fullmatch(r"[\d.,\s'-]+", text.strip()))
+
+
+_NOTE_START = re.compile(r"^\W*(?:see|note|notes|used|source|sources|this|these|for|figures|values|prepared|exported)\b", re.I)
+
+
+def _is_heading(text: str) -> bool:
+    """A header row or a title: short, not a sentence, not the start of a note."""
+
+    cleaned = " ".join(text.split())
+    return len(cleaned.split()) <= 12 and not cleaned.endswith(".") and _NOTE_START.match(cleaned) is None
+
+
+_GHG_SUMMARY_WORDS = re.compile(
+    r"\bscope\s*[123]\b|\bt?co2\s?-?e?\b|\bghg\b|\bgreenhouse\b|\bemissions?\b|\binventory\b|\bmtco2|\btonnes?\b.{0,12}\bco2",
+    re.IGNORECASE)
 # Types read by a layout-aware extractor. Those extractors take one type's targets, so a
 # multi-type candidate gets its primary type's targets only: mixing in a runner-up type's
 # targets (e.g. a gas bill that also mentions electricity) would send it to the generic
@@ -592,6 +622,7 @@ class PipelineOrchestrationService:
                     or self._electricity_content_confirmed(classification_result, parser_output)
                     or self._refrigerant_content_confirmed(classification_result, parser_output)
                     or self._thermal_content_confirmed(classification_result, parser_output)
+                    or self._layout_content_confirmed(classification_result, parser_output)
                 ):
                     canonical_type_id = confirmed
                     canonical_type_source = "content_check"
@@ -1045,6 +1076,57 @@ class PipelineOrchestrationService:
             return None  # vehicle and site signals together are never guessed
         extractor = StationaryCombustionExtractor() if fuel_type == FUELQTY_TYPE_ID else MobileCombustionExtractor()
         return fuel_type if extractor.confirms(parser_output) else None
+
+    @staticmethod
+    def _layout_content_confirmed(classification_result: dict, parser_output: dict) -> str | None:
+        """The type of a spreadsheet, CSV or Word document whose data table was read by its layout, for a low-confidence
+        classification (its headers are ordinary: "Month", "Usage (kWh)", "Facility", "Quantity", "Unit", so no type
+        scores well). The table's own units decide: kWh/MWh readings are purchased electricity, a fuel unit a combusted
+        fuel (vehicle or equipment cues decide between mobile and stationary), and the chosen type's own content check
+        must pass. A company's GHG summary (a summary type among the matches, or tonnes of CO2e and scopes in the text)
+        is never read this way."""
+
+        if classification_result.get("status") != "low_confidence":
+            return None
+        matches = [m for m in classification_result.get("candidate_matches") or [] if isinstance(m, dict)]
+        if any(m.get("canonical_type_id") in SUMMARY_TYPES and float(m.get("confidence") or 0) >= FUEL_CONTENT_CHECK_FLOOR
+               for m in matches):
+            return None
+        texts = [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
+        folded = unicodedata.normalize("NFKC", "\n".join(texts))  # "CO₂e" with a subscript 2 reads as "CO2e"
+        reader = StationaryCombustionExtractor()
+        rows = reader._rows(parser_output)
+        # only a heading says what a document is: a header row or a title line (no figures in it), never a note or a footer
+        headings = unicodedata.normalize("NFKC", "\n".join(
+            row.text for row in rows if not any(_digit_cell(c.text) for c in row.cells) and _is_heading(row.text)))
+        if _GHG_SUMMARY_WORDS.search(headings) or _GHG_STRONG_WORDS.search(folded):
+            return None
+        if RefrigerantServiceExtractor().confirms(parser_output):
+            return None  # a refrigerant log is not a fuel or electricity table
+        records = reader._layout_records(rows)
+        if not records:
+            return None
+        electric = sum(1 for r in records if fuel_units.canonical_unit(r.unit_raw) in ELECTRIC_UNITS)
+        chosen: str
+        if electric >= len(records) - electric:
+            chosen = ELEC_TYPE_ID
+            extractor: Any = ElectricityExtractor()
+        else:
+            # The kind of use decides, never a default: vehicles (a truck, a van, a forklift, a fleet, TRK- or unit numbers)
+            # make it mobile fuel; equipment (a boiler, a generator, a furnace) or a gas-only unit makes it stationary;
+            # both together, or neither with a liquid or solid fuel, is left to a person (no type).
+            vehicle = bool(_VEHICLE_WORDS.search(folded))
+            equipment = bool(_EQUIPMENT_WORDS.search(folded))
+            gas_only = all(fuel_units.dimension_of(r.unit_raw or "") in (fuel_units.GAS_VOLUME, fuel_units.ENERGY)
+                           for r in records if fuel_units.canonical_unit(r.unit_raw) not in ELECTRIC_UNITS)
+            if vehicle and not equipment:
+                chosen = MOBFUEL_TYPE_ID
+            elif (equipment or gas_only) and not vehicle:
+                chosen = FUELQTY_TYPE_ID
+            else:
+                return None
+            extractor = MobileCombustionExtractor() if chosen == MOBFUEL_TYPE_ID else StationaryCombustionExtractor()
+        return chosen if extractor.confirms(parser_output) else None
 
     @staticmethod
     def _electricity_reroute(canonical_type_id: str | None, parser_output: dict) -> bool:

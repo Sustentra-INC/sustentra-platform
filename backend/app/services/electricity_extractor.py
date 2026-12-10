@@ -537,7 +537,10 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                             and record.extra.get("address") is not None:
                         header = None  # the customer is not a site: a meter with its own address is placed by it
                     if field_id == "facility_name":
-                        own = None  # an electricity table has no site column of its own
+                        # an electricity table has no site column of its own; a table read by its layout names the place
+                        # (a place from a column of the row wins; one from a title or a tab never replaces a header that matched)
+                        own = record.extra.get("site") or (
+                            record.extra.get("layout_site") if header is None or header.last_resort else None)
                     candidate = self._candidate_for_text(
                         target, own or header, document_id, evidence_id, record_key, record_index, parser_output,
                         field_id)

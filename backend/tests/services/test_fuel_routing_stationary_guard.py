@@ -291,6 +291,10 @@ SHEETS = {
         ["Date", "Truck", "Product", "Gallons"], [["2025-04-14", "T-7", "Diesel", 400], ["2025-05-14", "T-7", "Diesel", 500]]),
 }
 
+# Sheets with only stationary evidence (generator tanks named by unit, no vehicle anywhere): since the table reader
+# (#589) types them stationary from their units, which is correct; the guard only promises they are never mobile.
+STATIONARY_ONLY = {"Y4_generator_day_tanks_by_unit"}
+
 
 @pytest.mark.parametrize("name", sorted(SHEETS))
 def test_a_spreadsheet_with_stationary_evidence_is_held(name: str, service: Any, tmp_path: Path) -> None:
@@ -316,8 +320,13 @@ def test_a_spreadsheet_with_stationary_evidence_is_held(name: str, service: Any,
     svc, org = service
     out = svc.process_local_document(local_file_path=str(path), engagement_id="E", evidence_id="ev", document_id="d",
                                      file_name=path.name, mime_type=mime, persist_run=False, org_id=org)
-    # held: neither mobile nor (with per-line trucks beside a boiler) stationary
-    assert out["pipeline_run"].get("canonical_type_id") is None, out["pipeline_run"].get("warnings")
+    typed = out["pipeline_run"].get("canonical_type_id")
+    if name in STATIONARY_ONLY:
+        # nothing on it says vehicle: stationary is the right type, held is safe too; mobile never
+        assert typed in (None, "CT-S1-FUELQTY"), out["pipeline_run"].get("warnings")
+    else:
+        # held: neither mobile nor (with per-line trucks beside a boiler) stationary
+        assert typed is None, out["pipeline_run"].get("warnings")
 
 
 def test_equipment_on_a_fleet_log_still_holds_it() -> None:

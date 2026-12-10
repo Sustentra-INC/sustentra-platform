@@ -23,6 +23,7 @@ e.g. a water bill that has meters, CCF and a billing period).
 from __future__ import annotations
 
 import copy
+import logging
 import math
 import re
 from collections import Counter
@@ -36,6 +37,8 @@ from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_alternate as alternate_bill
 from backend.app.services import bill_notes
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
+
+_LOG = logging.getLogger("sustentra.stationary_extractor")
 
 CANONICAL_TYPE_ID = "CT-S1-FUELQTY"
 
@@ -642,6 +645,7 @@ class Row:
     sheet: str | None = None  # the worksheet a spreadsheet row is on (None for every other source)
     sheet_row: int | None = None  # its row number on that sheet (a blank row is a gap between two numbers)
     hidden: bool = False  # a spreadsheet row the sheet hides (or a filter hides): the client did not see it
+    delimiter: str | None = None  # a CSV/TSV row: the file's field separator when it is not a comma
 
     @property
     def text(self) -> str:
@@ -690,6 +694,7 @@ class UsageRecord:
     planned: bool = False  # a 3+ column table whose quantity header says budget/ordered/planned/forecast: read, flagged
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
+    layout_wide: bool = False  # read by table_layout from a table with several quantity columns, or a pivot or long format
     net_generation: bool = False  # read from a "Net usage" line only: energy net of on-site generation, flagged
 
 
@@ -1140,6 +1145,21 @@ class StationaryCombustionExtractor:
     # Whether a unit that cannot be the fuel's (therms on diesel, gallons on natural gas) is flagged / refused. Only the
     # combusted fuels of this extractor have that rule; electricity, thermal energy, mobile fuel and refrigerant do not.
     CHECKS_UNIT_FIT: bool = True
+    # Whether a data table is also read by its layout (table_layout.py). Refrigerant service records are not: their periods
+    # and amounts (added, recovered, charge) are the refrigerant reader's own.
+    USES_LAYOUT: bool = True
+
+    def _dates_day_first(self, rows: Sequence[Row]) -> bool:
+        """Day-first or month-first for the document's slash and dash dates: what its dates show (a day over 12), else
+        day-first for a semicolon-delimited file (the European convention, with its decimal comma) unless a date shows
+        month-first. Never guessed month-first for a file written the European way."""
+
+        texts = self._date_order_texts(rows)
+        if slash_dates_are_day_first(texts):
+            return True
+        if not any(r.delimiter == ";" for r in rows):
+            return False
+        return not any(int(m.group(2)) > 12 >= int(m.group(1)) for t in texts for m in _SLASH_DATE_RE.finditer(t))
 
     def _date_order_texts(self, rows: Sequence[Row]) -> list[str]:
         """The cells whose slash dates settle day-first or month-first for the document (all of them here)."""
@@ -1160,7 +1180,7 @@ class StationaryCombustionExtractor:
         electricity is Scope 2)."""
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
+        token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
             if self._document_fuel(rows) is None and not self._is_fuelless_run_log(rows):
                 return False
@@ -1226,7 +1246,7 @@ class StationaryCombustionExtractor:
             raise ValueError("parser_output must include a non-empty 'document_id'.")
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
+        token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
             outcome = self._extract(rows, parser_output, targets, evidence_id, document_id)
             hidden = [str(n) for n in parser_output.get("hidden_sheets") or []]
@@ -1731,7 +1751,10 @@ class StationaryCombustionExtractor:
             return None, None
         found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] = []
         unread = 0
+        repeats = self._repeating_sheets(rows)
         for name in names:
+            if name in repeats:  # a consolidated sheet restates the others: counted once, on their own sheets
+                continue
             part = [replace(row, index=n) for n, row in enumerate(r for r in rows if r.sheet == name)]
             part_hint = self._document_unit(part) or unit_hint
             records, more = self._part_records(part, part_hint)
@@ -1749,6 +1772,17 @@ class StationaryCombustionExtractor:
         if note:
             found[0][3].append(note)
         return found, None
+
+    @staticmethod
+    def _repeating_sheets(rows: Sequence[Row]) -> set[str]:
+        """Sheets that only repeat other sheets of the workbook (see table_layout.rollup_sheets)."""
+
+        from backend.app.services import table_layout  # it imports this module
+
+        try:
+            return table_layout.rollup_sheets(table_layout.layout_tables(rows))
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, AttributeError):
+            return set()
 
     _SUMMARY_TAB = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|yearly|grand|all|combined|consolidated|company|portfolio)\b", re.IGNORECASE)
 
@@ -2104,6 +2138,7 @@ class StationaryCombustionExtractor:
                             column=i if is_csv else None, part=i) for i, p in parts] or [cell],
                 page=cell.page,
                 sheet_row=int(csv_row.group(1)) if csv_row else None,
+                delimiter=parser_output.get("delimiter") if is_csv else None,
             ))
         hidden_rows = self._hidden_row_ranges(parser_output)
         for (sheet_name, row_number), sheet_cells in sheet_rows.items():
@@ -3975,7 +4010,27 @@ class StationaryCombustionExtractor:
         if (not records and self.TWO_COLUMN_CSV and self.TWO_COLUMN_USAGE
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
+        laid_out = self._layout_records(rows) if self.USES_LAYOUT else []
+        if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
+                         or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
+                             and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them
+            return laid_out
         return records
+
+    @staticmethod
+    def _layout_records(rows: Sequence[Row]) -> list[UsageRecord]:
+        """The records of the data tables of a spreadsheet, CSV or Word document read by their layout (table_layout.py):
+        a header over several rows, units on a row of their own, months down and sites across, a pivot, a long format.
+        Used when the reads above find nothing, or fewer than a table with several quantity columns (or a pivot, or a long format)
+        holds, which they read one column of; never for a laid-out page."""
+
+        from backend.app.services import table_layout  # it imports this module
+
+        try:
+            return table_layout.layout_records(rows)
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, AttributeError):
+            _LOG.warning("table_layout_failed", exc_info=True)  # a table that cannot be read is read as before, never a halt
+            return []
 
     # --- quarters and months listed one per row: "Q1  25,200", or inline "Q1 25,200; Q2 26,400" ---------------
     PERIOD_ROWS_FLAG = "period_rows_not_read"
