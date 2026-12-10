@@ -15,7 +15,7 @@ def source_ref(line: dict[str, Any]) -> SourceRef:
     if source.get("kind") == "methodology":
         label = f"{source.get('approach')}: {source.get('entity')}"
         if source.get("basis") == "financial_control":
-            label += " (joint venture % the company discloses)"
+            label += " (% the company discloses)"
         return SourceRef("methodology", field=str(source.get("field") or "consolidation_approach"), label=label)
     if source.get("kind") == "none":
         return SourceRef("derived", label="No facility on this line: counted in full",

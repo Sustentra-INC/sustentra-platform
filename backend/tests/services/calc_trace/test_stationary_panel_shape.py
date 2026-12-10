@@ -295,7 +295,10 @@ def test_the_existing_recalculation_output_for_the_stationary_fixtures_is_unchan
     for name in before:
         # Equal up to float summation order: Python 3.12's sum() is compensated (exact), 3.11's is not, so a total
         # can differ in the last bits (2397.306 vs 2397.3059999999996) with the same arithmetic.
-        _assert_same(without_typed_share_echo(without_new(after[name])), without_typed_share_echo(before[name]), name)
+        # only coal_eq3_share_0 has a 0 share, which an approach now marks as outside the boundary
+        flag = name == "coal_eq3_share_0"
+        _assert_same(without_typed_share_echo(without_new(after[name]), flag),
+                     without_typed_share_echo(before[name], flag), name)
     # the fixtures do exercise the stationary lines, with and without company figures, a share and decisions
     lines = [ln for name in after for ln in after[name]["calculation_lines"]]
     assert len(lines) >= 12 and all("share_adjusted" in ln["results"] for ln in lines)

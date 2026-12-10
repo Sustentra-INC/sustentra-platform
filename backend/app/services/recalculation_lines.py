@@ -1121,6 +1121,21 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
     return Filing(placements, known, slot_of, awaiting)
 
 
+def _unmapped_message(name: str, source: dict[str, Any]) -> str:
+    """Why a facility's share is unknown, in plain words."""
+
+    entity = (source.get("candidates") or [{}])[0].get("entity") or "the entity"
+    why = source.get("unresolved")
+    if why == basis.FINANCIAL_CONTROL_OUT_OF_RANGE:
+        return (f"{name}: the disclosed % for {entity} is not between 0 and 100, so its share is unknown and it "
+                "counts 0 here until a reviewer corrects it on Methodology review.")
+    if why == basis.OUTSIDE_BUT_PCT_DISCLOSED:
+        return (f"{name}: the company lists {entity} outside the boundary but also discloses a % for it, so its "
+                "share is unknown and it counts 0 here until a reviewer settles which is right on Methodology review.")
+    return (f"{name}: the {source['approach']} entities on Methodology review do not say which entity this facility "
+            "belongs to, so its share is unknown and it counts 0 here until a reviewer maps it to an entity.")
+
+
 def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRecord],
           inputs: RecalculationInputs, settings: dict[str, Any], decisions: dict[str, dict[str, Any]],
           tolerance: float, open_sources: dict[str, bool], facilities: list[dict[str, Any]],
@@ -1227,9 +1242,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
                     "key": f"consolidated_share_unmapped:{bucket.line.anchor_id}:{bucket.family}",
                     "facility_id": bucket.line.anchor_id, "facility": name,
                     "candidates": resolved.source["candidates"], "reason": resolved.source["unresolved"],
-                    "message": f"{name}: the {resolved.source['approach']} entities on Methodology review do not say "
-                               "which entity this facility belongs to, so its share is unknown and it counts 0 here "
-                               "until a reviewer maps it to an entity."})
+                    "message": _unmapped_message(name, resolved.source)})
         try:
             item = builder.assemble(bucket, bucket.share)
         except Exception as exc:  # noqa: BLE001 - one line that cannot be built must never empty the response

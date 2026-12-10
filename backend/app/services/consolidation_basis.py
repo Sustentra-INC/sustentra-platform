@@ -9,8 +9,9 @@ Per facility, in this order:
    "Entities and facilities in the boundary" table). A facility is matched to its entity by name: the entity's
    ``facilities`` list names it, as Setup does (case and spacing aside).
    * Equity Share: the entity's ``equity_share_pct``.
-   * Financial Control: the entity's ``financial_control`` when it is a number from 0 to 100 (the joint venture %
-     the company discloses for it); otherwise 100 when the entity is ``included`` (Yes), 0 when it is not (No).
+   * Financial Control: the entity's ``financial_control`` when it is a number from 0 to 100 (the % the company
+     discloses for it, a joint venture's share); otherwise 100 when the entity is ``included`` (Yes), 0 when it is
+     not (No). An entity listed outside the boundary (No) that also discloses a % contradicts itself: unmapped.
    * Operational Control: 100 when the entity is ``included`` (Yes), 0 when it is not (No).
    A facility at 0 is *outside the boundary*: its lines are kept, marked, and counted nowhere.
 2. **Default.** Only when no approach is confirmed at all: 100, labelled ``default``. The share typed in Setup
@@ -48,6 +49,7 @@ IN_SEVERAL_ENTITIES = "facility_in_several_entities"
 NO_EQUITY_SHARE = "entity_has_no_equity_share"
 NOT_INCLUDED_CONFIRMED = "entity_inclusion_not_stated"
 FINANCIAL_CONTROL_OUT_OF_RANGE = "entity_financial_control_not_0_to_100"
+OUTSIDE_BUT_PCT_DISCLOSED = "entity_outside_boundary_but_financial_control_disclosed"
 
 
 @dataclass(frozen=True)
@@ -164,6 +166,8 @@ def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, facility
         if jv is not None:  # Financial Control: the joint venture % the company discloses for the entity
             if not 0.0 <= jv <= 100.0:
                 return _unmapped(approach, FINANCIAL_CONTROL_OUT_OF_RANGE, [entity])
+            if entity.get("included") == "No" and jv > 0:  # out of scope yet a % above 0: a contradiction, never a guess
+                return _unmapped(approach, OUTSIDE_BUT_PCT_DISCLOSED, [entity])
             pct, field_ = jv, "financial_control"
         else:
             included, field_ = entity["included"], "included"

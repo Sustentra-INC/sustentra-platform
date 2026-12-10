@@ -398,6 +398,9 @@ def _validate_line_inputs(value: dict[str, Any]) -> None:
         raise ValueError("consolidated_shares maps each facility to a percentage from 0 to 100")
 
 
+SETUP_SHARES_NOTICE = ("Shares typed in Setup are no longer used; shares come from the consolidation approach "
+                       "accepted on Methodology Review.")
+
 VEHICLE_GROUP_KEYS = {"fuel", "vehicle_type", "factor_fuel_type", "on_road", "model_year", "distance",
                       "distance_unit", "fuel_quantity", "fuel_unit", "label", "group_id"}
 
@@ -1172,6 +1175,9 @@ class EngagementRecalculationService:
             "needs_input": needs_input,
             "awaiting_review": awaiting,
             **({"fuel_type_notes": notes} if (notes := self._fuel_type_notes()) else {}),  # B-11: only when there are any
+            # MVP-437: only when shares are still typed in Setup (deprecated, never read): a plain notice, no figure moves
+            **({"notices": [{"kind": "setup_shares_not_used", "level": "info", "message": SETUP_SHARES_NOTICE}]}
+               if inputs.consolidated_shares else {}),
             # BE-11k: bills wholly outside the reporting period that count because the user accepted them. An open
             # item to look at, never a reason for a category to read incomplete: the user decides.
             "outside_period_items": self._outside_period_items(period),

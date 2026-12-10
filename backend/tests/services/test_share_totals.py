@@ -667,9 +667,16 @@ def test_financial_control_uses_the_joint_venture_pct_the_company_discloses() ->
     assert cb.resolve(basis_of({"a": entity("JV", ["P"], included="Yes", financial_control=0)}, "Financial Control"),
                       "P").excluded  # a disclosed 0 is outside the boundary
     assert cb.resolve(basis_of({"a": entity("JV", ["P"], financial_control=100)}, "Financial Control"), "P").pct == 100.0
-    # the % wins over the in-scope answer; the in-scope answer is needed only when no % is disclosed
-    assert cb.resolve(basis_of({"a": entity("JV", ["P"], included="No", financial_control=40.0)}, "Financial Control"),
+    # the in-scope answer is needed only when no % is disclosed; with none stated, the % counts
+    assert cb.resolve(basis_of({"a": entity("JV", ["P"], included=None, financial_control=40.0)}, "Financial Control"),
                       "P").pct == 40.0
+    # listed outside the boundary yet a % above 0 is disclosed: a contradiction, so unmapped, never a guess
+    clash = cb.resolve(basis_of({"a": entity("JV", ["P"], included="No", financial_control=40.0)}, "Financial Control"),
+                       "P")
+    assert clash.unmapped and clash.pct == 0.0 and clash.source["unresolved"] == cb.OUTSIDE_BUT_PCT_DISCLOSED
+    both_zero = cb.resolve(basis_of({"a": entity("JV", ["P"], included="No", financial_control=0.0)},
+                                    "Financial Control"), "P")
+    assert not both_zero.unmapped and both_zero.excluded  # out and 0%: they agree
     # other approaches never read it
     assert cb.resolve(basis_of({"a": entity("JV", ["P"], included="Yes", financial_control=60.0)}, "Operational Control"),
                       "P").pct == 100.0
@@ -692,6 +699,30 @@ def test_financial_control_outside_0_to_100_is_unmapped_never_used(value: float)
     assert share.unmapped and share.pct == 0.0 and share.source["unresolved"] == cb.FINANCIAL_CONTROL_OUT_OF_RANGE
 
 
+def test_the_open_items_for_a_bad_or_contradicting_pct_say_what_is_wrong() -> None:
+    out = basis_of({"a": entity("Acme JV", ["Kansas City Plant"], included="Yes", financial_control=140.0),
+                    "b": entity("Acme Two", ["St Louis Plant"], included="No", financial_control=30.0),
+                    "c": entity("Acme Three", ["Chicago Plant"], included="Yes")}, "Financial Control")
+    items = {i["facility_id"]: i["message"] for i in run(gas_store(), out)["needs_input"]
+             if i["kind"] == "consolidated_share_unmapped"}
+    assert "disclosed % for Acme JV is not between 0 and 100" in items[A]
+    assert "lists Acme Two outside the boundary but also discloses a %" in items[B]
+    assert C not in items
+
+
+def test_a_line_with_no_facility_is_not_labelled_as_no_approach_when_one_is_accepted() -> None:
+    assert share_totals._source_text({"consolidated_share_source": {"kind": "none"}}) == (
+        "no facility on this line, counted in full")
+
+
+def test_a_notice_is_raised_only_while_shares_are_still_typed_in_setup() -> None:
+    typed = run(gas_store(), EQUITY, SETUP)
+    assert typed["notices"] == [{"kind": "setup_shares_not_used", "level": "info", "message": (
+        "Shares typed in Setup are no longer used; shares come from the consolidation approach accepted on "
+        "Methodology Review.")}]
+    assert "notices" not in run(gas_store(), EQUITY)
+
+
 def test_a_joint_venture_pct_scales_the_numbers_and_the_trace_names_where_it_came_from() -> None:
     jv = methodology("Financial Control", {
         "aaaa": entity("Acme Holdings", ["Kansas City Plant"], included="Yes"),
@@ -704,7 +735,7 @@ def test_a_joint_venture_pct_scales_the_numbers_and_the_trace_names_where_it_cam
     source = line(response, B, "natural-gas")["consolidated_share_source"]
     assert source["basis"] == "financial_control" and source["approach"] == "Financial Control"
     traced = line(response, B, "natural-gas")["trace"]["inputs"]["share"]["recomputed"]["source"]
-    assert traced["label"] == "Financial Control: Acme Midwest JV (joint venture % the company discloses)"
+    assert traced["label"] == "Financial Control: Acme Midwest JV (% the company discloses)"
 
 
 # --- hostile engine state ---------------------------------------------------------------------------------------

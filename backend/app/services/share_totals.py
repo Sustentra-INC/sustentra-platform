@@ -103,6 +103,8 @@ def _source_text(line: Mapping[str, Any]) -> str:
     source = line.get("consolidated_share_source") or {}
     if source.get("kind") == "methodology":
         return f"Methodology review, {source.get('approach')}: {source.get('entity')}"
+    if source.get("kind") == "none":
+        return "no facility on this line, counted in full"
     if source.get("kind") == "unmapped":
         return f"Methodology review, {source.get('approach')}: facility not matched to an entity"
     return "No approach accepted yet, counted in full"
