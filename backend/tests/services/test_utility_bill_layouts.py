@@ -205,3 +205,97 @@ def test_a_site_name_written_without_the_companys_leading_words_matches() -> Non
 @pytest.mark.parametrize("name", ["Brannock Dairy Foods Inc.", "Brannock Dairy Foods Inc., Accounts Payable"])
 def test_the_company_alone_names_no_site(name: str) -> None:
     assert match_facility(name, None, FACILITIES, "Brannock Dairy Foods Inc.") is None
+
+
+# --- review fixes ------------------------------------------------------------------------------------------------
+def test_meters_at_different_sites_are_not_merged_into_one_total() -> None:
+    text = ("Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\n"
+            "Meter\tService Location\tPrevious\tPresent\tkWh used\n"
+            "EL-770215\t100 Main St, Fresno, CA\t1,000\t2,000\t1,000\n"
+            "EL-770216\t900 Sierra Gate Rd, Reno, NV\t5,000\t7,000\t2,000\n"
+            "Total all meters: 3,000 kWh\n")
+    records = _records(elec.ElectricityExtractor(), elec.CANONICAL_TYPE_ID, text)
+    assert [r["activity_quantity"]["raw_value"] for r in records] == ["1,000", "2,000"]
+
+
+def test_meters_on_different_periods_are_not_merged_into_one_total() -> None:
+    text = ("Empire Power\nMeter\tFrom\tTo\tPrevious\tPresent\tkWh used\n"
+            "EL-1\t12/01/2024\t12/31/2024\t1\t2\t1,000\nEL-2\t11/15/2024\t12/14/2024\t1\t2\t2,000\n"
+            "Total all meters: 3,000 kWh\n")
+    records = _records(elec.ElectricityExtractor(), elec.CANONICAL_TYPE_ID, text)
+    assert len(records) == 2
+
+
+def test_a_money_total_is_not_the_usage_total() -> None:
+    text = ("Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\n"
+            "Meter\tType\tPrevious\tPresent\tMult\tkWh used\nEL-1\tA\t1\t2\t1\t1,000\nEL-2\tA\t1\t2\t1\t2,000\n"
+            "Total amount due $3,000.00\n")
+    records = _records(elec.ElectricityExtractor(), elec.CANONICAL_TYPE_ID, text)
+    assert len(records) == 2
+
+
+@pytest.mark.parametrize("a,b,unit,extractor,type_id", [
+    ("First 50 therms", "Over 50 therms", "therm", gas.StationaryCombustionExtractor, gas.CANONICAL_TYPE_ID),
+    ("First 500 kWh", "Next 500 kWh", "kWh", elec.ElectricityExtractor, elec.CANONICAL_TYPE_ID),
+])
+def test_equal_tier_blocks_are_both_counted(a: str, b: str, unit: str, extractor: Any, type_id: str) -> None:
+    quantity = a.split()[1]
+    text = ("Sierra\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\n"
+            f"{a}\t{quantity}\t{unit}\t0.80\t$40.00\n{b}\t{quantity}\t{unit}\t0.60\t$30.00\n")
+    assert len(_records(extractor(), type_id, text)) == 2
+
+
+def test_a_soft_hyphen_before_a_figure_is_not_a_minus() -> None:
+    text = "Lakeshore Gas\nService period\tJan 06, 2025 - Feb 05, 2025\nTotal usage­1,200 therms\n"
+    found = _read(gas.StationaryCombustionExtractor(), gas.CANONICAL_TYPE_ID, text)
+    assert found["activity_quantity"]["raw_value"] == "1,200"
+
+
+def _place(facilities: list[dict[str, Any]], company: str, name: str, account: str | None = None) -> Any:
+    from types import SimpleNamespace
+
+    from backend.app.services.reviewed_evidence import place_on_facility
+
+    values = {"facility_name": name, "account_number": account}
+    record = SimpleNamespace(for_placement=lambda key: values.get(key))
+    return place_on_facility(facilities, {}, "D", record, company)
+
+
+HALVORSEN = [
+    {"facilityId": "F", "name": "Halvorsen Fresno DC", "address": "4410 E Harlan Ave, Fresno, CA",
+     "accountNumbers": ["4417-72-10001"]},
+    {"facilityId": "R", "name": "Halvorsen Reno Plant", "address": "900 Sierra Gate Rd, Reno, NV",
+     "accountNumbers": ["4417-72-20001"]},
+]
+
+
+def test_a_site_after_the_company_comma_is_not_the_company() -> None:
+    placement = _place(HALVORSEN, "Halvorsen Cold Storage, Inc.", "Halvorsen Cold Storage, Reno Plant", "4417-72-10001")
+    assert placement.facility is None  # not placed silently on the account's facility
+
+
+def test_an_attention_suffix_is_still_the_company() -> None:
+    placement = _place(HALVORSEN, "Halvorsen Cold Storage, Inc.", "Halvorsen Cold Storage, Accounts Payable",
+                       "4417-72-10001")
+    assert placement.facility is not None and placement.facility["facilityId"] == "F"
+
+
+def test_a_lone_generic_word_is_not_a_name() -> None:
+    plants = [{"facilityId": "N", "name": "Acme North Plant", "address": "1 N Rd, Dayton, OH",
+               "accountNumbers": ["4417-66-10001"]},
+              {"facilityId": "S", "name": "Acme South Plant", "address": "2 S Rd, Dayton, OH",
+               "accountNumbers": ["4417-66-20001"]}]
+    assert match_facility("Plant", None, plants, "Acme") is None
+    placement = _place(plants, "Acme", "Plant", "4417-66-20001")
+    assert placement.facility is None and "Choose the facility" in (placement.note or "")
+
+
+def test_a_shortened_name_does_not_beat_a_number_that_points_elsewhere() -> None:
+    sites = [{"facilityId": "P", "name": "Acme Fresno Plant", "address": "100 Main St, Fresno, CA",
+              "accountNumbers": ["4417-65-10001"]},
+             {"facilityId": "W", "name": "Acme Fresno Warehouse", "address": "200 Oak St, Fresno, CA",
+              "accountNumbers": ["4417-65-20001"]}]
+    placement = _place(sites, "Acme Inc.", "Fresno Plant", "4417-65-20001")
+    assert placement.facility is None and placement.conflict
+    alone = _place(sites, "Acme Inc.", "Fresno Plant")
+    assert alone.facility is not None and alone.facility["facilityId"] == "P"

@@ -129,12 +129,25 @@ def _company_key(value: Any) -> str:
     return " ".join(words)
 
 
+_ATTENTION_SUFFIX = re.compile(
+    r"(?:attn|attention|accounts? payable|accounts? receivable|ap|a p|accounting|accounting dept|accounts payable dept|"
+    r"billing|billing dept|billing department|finance|finance dept|remit|remittance|invoices?|c o|care of)(?: .*)?")
+
+
 def _is_company(name: Any, company: Any) -> bool:
     """Whether ``name`` is the engagement's own company, as a bill-to line prints it: the name itself, or the name
     before a comma ("Acme Brewing Co., Accounts Payable")."""
 
     key = _company_key(company)
-    return bool(key) and key in {_company_key(name), _company_key(str(name or "").split(",")[0])}
+    if not key:
+        return False
+    text = str(name or "")
+    while True:  # "Acme Brewing Co., Accounts Payable": an attention suffix is dropped, a site after the comma is not
+        head, comma, tail = text.rpartition(",")
+        if not comma or not _ATTENTION_SUFFIX.fullmatch(_norm_text(tail)):
+            break
+        text = head
+    return _company_key(text) == key
 
 
 def _facility_names(name: Any, company: Any) -> set[str]:
@@ -150,6 +163,12 @@ def _facility_names(name: Any, company: Any) -> set[str]:
     return names
 
 
+_GENERIC_SITE_WORDS = frozenset({
+    "plant", "facility", "site", "warehouse", "depot", "building", "office", "offices", "location", "mill", "store",
+    "dc", "center", "centre", "campus", "yard", "branch", "factory", "farm", "station", "terminal", "hq", "headquarters",
+    "north", "south", "east", "west", "main", "central", "unit", "shop", "lab", "restaurant", "clinic", "hub"})
+
+
 def _setup_names(facility: dict[str, Any], company: Any) -> set[str]:
     """What a Setup facility may be called on a bill: its name, and its name without the words it shares with the
     engagement's company at the front ("Brannock Dairy Fresno Distribution Center" of "Brannock Dairy Foods Inc." is
@@ -162,8 +181,9 @@ def _setup_names(facility: dict[str, Any], company: Any) -> set[str]:
     shared = 0
     while shared < min(len(words), len(company_words)) and words[shared] == company_words[shared]:
         shared += 1
-    if shared and shared < len(words):
-        names.add(" ".join(words[shared:]))
+    rest = words[shared:]
+    if shared and rest and not (len(rest) == 1 and rest[0] in _GENERIC_SITE_WORDS):
+        names.add(" ".join(rest))  # never a lone generic word ("Plant"): it would fit every plant of the company
     return names
 
 
@@ -539,6 +559,18 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
             return FacilityPlacement(
                 note=f"Facility name matches {found.get('name')} but the address {why}. Choose the facility.",
                 candidates=(found, *(points_elsewhere or ([other] if other is not None else []))), conflict=True)
+        if by_name and _norm_text(name) != _norm_text(found.get("name")):
+            # matched only by the shortened form of its name ("Fresno Plant" for "Acme Fresno Plant"): a number that
+            # points at another facility outweighs it
+            elsewhere = match_by_identifier(
+                clean_account(record.for_placement("account_number"))
+                if record.for_placement("account_number") is not None else None,
+                record.for_placement("meter_number"), facilities)
+            if elsewhere.facility is not None and elsewhere.facility is not found and not elsewhere.ambiguous:
+                return FacilityPlacement(
+                    note=f"{elsewhere.what} is listed on {elsewhere.facility.get('name')}, but this bill's facility name "
+                         f"({' '.join(str(name).split())}) matches {found.get('name')}. Choose the facility.",
+                    candidates=(found, elsewhere.facility), conflict=True)
         return FacilityPlacement(
             found, "Facility name in Setup" if by_name else "Service address in Setup",
             by="facility_name" if by_name else "service_address",

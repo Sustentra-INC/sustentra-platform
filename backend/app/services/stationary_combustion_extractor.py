@@ -102,6 +102,10 @@ METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Tota
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
 FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
 _IDENTIFYING_COLUMNS = frozenset({"date", "start", "end", "range", "label_period", "id", "meter"})
+# A line that prices a block of the usage (tiers, time-of-use periods): its quantity is a part of the usage, never a repeat.
+_BLOCK_LINE = re.compile(r"\b(?:first|next|over|above|under|up to|additional|remaining|thereafter|tier|block|step|"
+                         r"(?:on|off|mid|part|super)[- ]?peak|shoulder|summer|winter)\b")
+_MONEY_TOTAL = re.compile(r"[$\u20ac\u00a3]|\b(?:amount|due|balance|charges?|bill|pay|payment|cost)\b", re.IGNORECASE)
 _CHARGE_HEADER = re.compile(r"\b(?:rate|amount|price|charges?)\b")
 _LEADING_FLAT_LINES = 3 # flat charge lines (label and amount only) a charges table may list before its first usage line
 MAX_SHEETS_READ = 50 # sheets of one workbook read as parts of their own (the parser's cell caps already span all)
@@ -497,7 +501,7 @@ _SHORT_RANGE_RE = re.compile(
     rf"(?<![\w])(?P<m1>{_MONTH_RE})\.?\s+(?P<d1>\d{{1,2}})\s*[-\u2013\u2014]\s*"
     rf"(?:(?P<m2>{_MONTH_RE})\.?\s+)?(?P<d2>\d{{1,2}}),?\s+(?P<y>\d{{4}})(?!\d)", re.IGNORECASE)
 _NUMBER_RE = re.compile(
-    r"(?P<open>\()?(?P<sign>-)?(?<![\w.,])"
+    r"(?P<open>\()?(?:(?<![A-Za-z0-9])(?P<sign>-))?(?<![\w.,])"
     r"(?P<num>\d{1,3}(?:[,.]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
     r"(?!\d)(?P<close>\))?(?P<trail>-(?![\w\d])|\s?CR\b)?"
 )
@@ -910,7 +914,8 @@ def _plain_hyphens(text: str) -> str:
     """Soft hyphens, non-breaking hyphens and the minus sign are how many PDFs draw the hyphen in an account number, a
     date range or a negative amount ("13 Feb 2025 <soft hyphen> 12 Mar 2025"). Every rule reads them as the plain hyphen."""
 
-    return text.translate(_HYPHEN_LOOKALIKES)
+    # a soft hyphen between a lower-case word and a figure ("usage<shy>1,200") is a gap, not a minus sign
+    return re.sub("(?<=[a-z])\u00ad(?=\\d)", " ", text).translate(_HYPHEN_LOOKALIKES)
 
 
 # =========================================================================================
@@ -1480,12 +1485,34 @@ class StationaryCombustionExtractor:
             by_table.setdefault((record.quantity.context or "").split(" | ", 1)[0], []).append(record)
         out: list[UsageRecord] = []
         for table in by_table.values():
+            if not self._one_place_and_period(table):
+                out.extend(table)  # meters at different sites or on different periods are not one bill's reading
+                continue
             table = self._without_read_total(table, out)
             meters = {_norm(r.hint) for r in table if r.hint and r.hint_kind == "meter" and r.hint.strip()}
             total = self._printed_meter_total(table, rows) if len(table) >= 2 and len(meters) == len(table) else None
             out.extend([total] if total is not None else table)
         order = {id(r): i for i, r in enumerate(records)}
         return sorted(out, key=lambda r: order.get(id(r), len(records)))
+
+    def _one_place_and_period(self, table: list[UsageRecord]) -> bool:
+        """Whether the meter lines of a table all say the same place and the same dates (a line that says none says the
+        bill's). A street address or a date on a meter's own line that differs from another's means the meters are
+        not one reading."""
+
+        def trait(record: UsageRecord) -> tuple[frozenset[str], tuple[str, ...]]:
+            row = record.quantity.row
+            texts = [c.text for c in row.cells if c not in record.quantity.cells] if row is not None else []
+            places = {_name_key(t) for t in texts if _STREET_LINE_RE.match(t) and not self._find_unit(t)}
+            if (extra := record.extra.get("address")) is not None:
+                places.add(_name_key(extra.raw))
+            dates = tuple(d for t in texts for d in parse_dates(t))
+            if record.start is not None and record.end is not None:
+                dates = (*dates, *parse_dates(record.start.raw), *parse_dates(record.end.raw))
+            return frozenset(places), dates
+
+        meters = [r for r in table if r.hint and r.hint_kind == "meter"]
+        return len({trait(r) for r in meters}) <= 1
 
     def _without_read_total(self, table: list[UsageRecord], out: list[UsageRecord]) -> list[UsageRecord]:
         """The table reader may have read the bill's total line itself as a last record ("Billing demand 1,058 kW |
@@ -1524,6 +1551,8 @@ class StationaryCombustionExtractor:
                 break
             for cell in row.cells:
                 found = self._METER_TOTAL_RE.search(cell.text)
+                if found is not None and _MONEY_TOTAL.search(cell.text[found.start():found.start("num")]):
+                    continue  # "Total amount due $3,000.00" is money, not usage
                 if found is None or abs(float(found.group("num").replace(",", "")) - wanted) > SUMMARY_TOLERANCE * wanted:
                     continue
                 number, unit_raw, unit_cell = found.group("num"), table[0].unit_raw, table[0].unit_located
@@ -3586,7 +3615,8 @@ class StationaryCombustionExtractor:
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
         if (len(records) >= 2 and not _IDENTIFYING_COLUMNS & columns.keys()
-                and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)):
+                and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)
+                and not any(_BLOCK_LINE.search(_norm(r.quantity.row.text)) for r in records if r.quantity.row is not None)):
             # A charges table (description, quantity, unit, rate, amount) with no date, period or id column prices one
             # usage on several lines (delivery, supply, tax): the same quantity again is the same usage, not another
             seen_quantities: set[tuple[float, str]] = set()
