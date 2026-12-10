@@ -35,6 +35,8 @@ from backend.app.services.stationary_combustion_extractor import (
 )
 from backend.app.services.stationary_combustion_extractor import (
     CONF_LETTERHEAD,
+    CONF_NEXT_CELL,
+    CONF_SAME_CELL,
     DOCUMENT_FIELDS,
     DOCUMENT_TITLE_WORDS,
     ELECTRIC_UNITS,
@@ -75,6 +77,22 @@ QUANTITY_LABELS: tuple[tuple[str, ...], ...] = (
      "total energy used", "energy consumption", "energy used", "energy usage",
      "total usage", "total consumption", "billed usage", "usage", "consumption", "kwh"),
 )
+
+
+# A labelled total-usage line: "Total usage this period: 272,759 kWh", "Electricity used for the billing period:
+# 41,200 kWh", "Net consumption (kWh): 9,100". The label is a usage word, optionally led by total / net / billed and
+# followed by a "this ... period" phrase; anything else in the label (last year, average, peak, demand, a month)
+# is not this bill's usage, and the value must carry its own kWh or MWh unit.
+_USAGE_LABEL = (
+    r"(?:(?:total|net|billed|metered|current)\s+)?(?:(?:electric(?:ity)?|energy)\s+)?"
+    r"(?:usage|use|used|consumption|consumed)"
+    r"(?:\s+(?:this|for\s+the|for\s+this|during\s+the|during\s+this|in\s+the|in\s+this)\s+"
+    r"(?:(?:billing|service|statement|usage|read|reading)\s+)?(?:period|cycle))?"
+    r"(?:\s*\(\s*(?:kwh|mwh)\s*\))?")
+_USAGE_VALUE = r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?P<unit>kwh|mwh)(?![a-z0-9])"
+_TOTAL_USAGE_LINE = re.compile(rf"^{_USAGE_LABEL}\s*[:=]\s*{_USAGE_VALUE}", re.IGNORECASE)
+_TOTAL_USAGE_LABEL_ONLY = re.compile(rf"^{_USAGE_LABEL}\s*:?\s*$", re.IGNORECASE)
+_TOTAL_USAGE_VALUE_ONLY = re.compile(rf"^{_USAGE_VALUE}$", re.IGNORECASE)
 
 
 # Words that name an electric utility in a plain-text letterhead ("Riverside Electric Utility",
@@ -210,6 +228,45 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             if _UTILITY_NAME_RE.search(name) and self._looks_like_org_name(name):
                 return Located(name, [row.cells[0]], row, CONF_LETTERHEAD - 0.05, context=text)
         return None
+
+    def _quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """The usual reads, then (when none of them found a kWh or MWh line) the labelled total-usage line: a file that
+        also holds a gas or water statement has a usage table in another unit, which the table read returns first
+        and which would otherwise hide this statement's own total."""
+
+        records = super()._quantity_records(rows)
+        if self._table_fits(records):
+            return records
+        return self._total_usage_line(rows) or records
+
+    def _labeled_quantity_records(self, rows: Sequence[Row],
+                                  label_groups: tuple[tuple[str, ...], ...] | None = None) -> list[UsageRecord]:
+        return (self._total_usage_line(rows) if label_groups is None else []) or super()._labeled_quantity_records(
+            rows, label_groups)
+
+    def _total_usage_line(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """The bill's labelled total-usage line (see ``_TOTAL_USAGE_LINE``): the first one, as the labelled read
+        takes the first. The figure is in the same cell, or in the cell beside a label that stands alone."""
+
+        for row in rows:
+            if row.hidden:
+                continue
+            for at, cell in enumerate(row.cells):
+                text = " ".join(cell.text.split())
+                match = _TOTAL_USAGE_LINE.match(text)
+                confidence = CONF_SAME_CELL
+                value_cell = cell
+                if match is None and _TOTAL_USAGE_LABEL_ONLY.match(text) and at + 1 < len(row.cells):
+                    value_cell = row.cells[at + 1]
+                    match = _TOTAL_USAGE_VALUE_ONLY.match(" ".join(value_cell.text.split()))
+                    confidence = CONF_NEXT_CELL
+                if match is None:
+                    continue
+                num, unit = match.group("num"), match.group("unit")
+                quantity = Located(num, [value_cell], row, confidence, label_cell=cell, context=row.text)
+                unit_located = Located(unit, [value_cell], row, confidence)
+                return [UsageRecord(quantity=quantity, unit_raw=unit, unit_located=unit_located, hint=None)]
+        return []
 
     def _record_unit(self, record: UsageRecord, unit_hint: Located | None) -> str | None:
         unit_text = record.unit_raw or (unit_hint.raw if unit_hint else None)

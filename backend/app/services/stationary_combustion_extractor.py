@@ -105,6 +105,19 @@ _IDENTIFYING_COLUMNS = frozenset({"date", "start", "end", "range", "label_period
 # A line that prices a block of the usage (tiers, time-of-use periods): its quantity is a part of the usage, never a repeat.
 _BLOCK_LINE = re.compile(r"\b(?:first|next|over|above|under|up to|additional|remaining|thereafter|tier|block|step|"
                          r"(?:on|off|mid|part|super)[- ]?peak|shoulder|summer|winter)\b")
+_BLOCK_NAME = re.compile(_BLOCK_LINE.pattern[:-2] + r"(?:\s+\d+(?:\.\d+)?)?\b")  # "tier 2", "first 50", "summer"
+
+
+def _block_names(row: "Row | None") -> frozenset[str]:
+    """The blocks a charges line names ("first 50", "tier 2", "summer"), as written; empty when it names none."""
+
+    if row is None:
+        return frozenset()
+    return frozenset(" ".join(m.group(0).split()) for m in _BLOCK_NAME.finditer(_norm(row.text)))
+
+
+# A statement's own title: "Natural Gas Statement", "Your Propane Service Bill" (a few words, no figures).
+_SERVICE_TITLE = re.compile(r"^(?:your |monthly |annual )?[a-z][a-z ]{2,30} (?:service )?(?:statement|bill|invoice)$")
 _MONEY_TOTAL = re.compile(r"[$\u20ac\u00a3]|\b(?:amount|due|balance|charges?|bill|pay|payment|cost)\b", re.IGNORECASE)
 _CHARGE_HEADER = re.compile(r"\b(?:rate|amount|price|charges?)\b")
 _LEADING_FLAT_LINES = 3 # flat charge lines (label and amount only) a charges table may list before its first usage line
@@ -3083,6 +3096,10 @@ class StationaryCombustionExtractor:
                                      accept_bare=lambda v: self._fuel(v) is not None)
         if labeled is not None:
             return labeled
+        for row in rows:  # "Natural Gas Statement" titles the service; the supplier's name ("Gas & Propane Co.") does not
+            for cell in row.cells:
+                if _SERVICE_TITLE.match(_norm(cell.text)) and self._fuel(cell.text) is not None:
+                    return Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN)
         for row in rows:
             for cell in row.cells:
                 if self._fuel(cell.text) is not None:
@@ -3656,18 +3673,24 @@ class StationaryCombustionExtractor:
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
         if (len(records) >= 2 and not _IDENTIFYING_COLUMNS & columns.keys()
-                and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)
-                and not any(_BLOCK_LINE.search(_norm(r.quantity.row.text)) for r in records if r.quantity.row is not None)):
+                and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)):
             # A charges table (description, quantity, unit, rate, amount) with no date, period or id column prices one
-            # usage on several lines (delivery, supply, tax): the same quantity again is the same usage, not another
-            seen_quantities: set[tuple[float, str]] = set()
+            # usage on several lines (delivery, supply, tax): the same quantity again is the same usage, not another.
+            # The exception is a block of the usage priced on its own line ("First 50 therms 50", "Over 50 therms 50"):
+            # a repeat is kept only when its own line names a block (tier, season, peak period) that differs from the
+            # block of the line it repeats. Two lines of the same block, or a block word elsewhere in the table, do not
+            # keep it ("Delivery - summer 3,811" and "Supply - summer 3,811" are one usage).
+            seen_quantities: dict[tuple[float, str], list[frozenset[str]]] = {}
             kept = []
             for record in records:
                 parsed_quantity = parse_number(record.quantity.raw)
                 repeat_key = (parsed_quantity[0] if parsed_quantity else math.nan, _norm(record.unit_raw or ""))
+                blocks = _block_names(record.quantity.row)
                 if parsed_quantity is not None and repeat_key in seen_quantities:
-                    continue
-                seen_quantities.add(repeat_key)
+                    if not blocks or any(blocks == earlier or not earlier for earlier in seen_quantities[repeat_key]):
+                        continue
+                if parsed_quantity is not None:
+                    seen_quantities.setdefault(repeat_key, []).append(blocks)
                 kept.append(record)
             records = kept
         if len(records) >= 3:
