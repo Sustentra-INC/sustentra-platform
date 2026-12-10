@@ -1211,10 +1211,6 @@
    "text": "Sierra Power\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nOn-peak energy\t4,000\tkWh\t0.14\t$560.00\nOff-peak energy\t4,000\tkWh\t0.08\t$320.00\n",
    "expect": {
     "total": 8.0
-   },
-   "known_gap": {
-    "id": "GAP-ELEC-RATE-AS-QTY",
-    "reason": "the electricity reader takes the rate column (0.14) as the kWh quantity on 'Description / Quantity / Unit / Rate / Amount' charge lines"
    }
   },
   {
@@ -1224,10 +1220,6 @@
    "text": "Sierra Power\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nDelivery\t9,000\tkWh\t0.05\t$450.00\nSupply\t9,000\tkWh\t0.07\t$630.00\n",
    "expect": {
     "total": 9.0
-   },
-   "known_gap": {
-    "id": "GAP-ELEC-RATE-AS-QTY",
-    "reason": "the electricity reader takes the rate column (0.05) as the kWh quantity on charge lines"
    }
   },
   {
@@ -1596,10 +1588,6 @@
    "text": "Sierra Power\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nOn-peak delivery\t9,000\tkWh\t0.05\t$450.00\nOn-peak supply\t9,000\tkWh\t0.07\t$630.00\n",
    "expect": {
     "total": 9.0
-   },
-   "known_gap": {
-    "id": "GAP-ELEC-RATE-AS-QTY",
-    "reason": "the electricity reader takes the rate column (0.05) as the kWh quantity on charge lines"
    }
   },
   {
