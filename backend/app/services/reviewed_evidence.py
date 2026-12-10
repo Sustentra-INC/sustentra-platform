@@ -534,6 +534,17 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                 return FacilityPlacement(facility, "Chosen by the reviewer", by="reviewer",
                                          reason=chosen_sentence(facility.get("name")))
     name, address = record.for_placement("facility_name"), record.for_placement("service_address")
+    if getattr(record, "canonical_type_id", None) == MOBILE and _norm_text(name):
+        # A mobile record's facility column can hold a supplier's depot ("Boise Depot"): only the facility's exact full
+        # name in Setup places it, never a shortened name, an alias or a partial match.
+        def same(text: Any) -> str:
+            return " ".join(str(text or "").casefold().split())
+
+        exact = [f for f in facilities if same(f.get("name")) == same(name)]
+        if len(exact) == 1:
+            return FacilityPlacement(exact[0], "Facility name in Setup", by="facility_name",
+                                     reason=name_matches_sentence("Facility name", exact[0].get("name")))
+        return FacilityPlacement()
     found, ambiguous = match_facility_state(name, address, facilities, company)
     if found is not None:
         by_name = match_facility(name, None, facilities, company) is found

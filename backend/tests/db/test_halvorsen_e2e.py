@@ -74,8 +74,8 @@ MISMATCH = "EDGE_usage_total_mismatch_BoiseDepot_Gas_2025-01.pdf"
 BOISE_CSV = "BoiseDepot_Electricity_kWh_2025.csv"
 
 # --- the known defects, one reason each ------------------------------------------------------------------------
-B7C = ("B7c: the e-mail's propane CSV is typed mobile fuel (it names forklifts): read, 12 records with their dates, but a mobile "
-       "record sits on no calculation line until a reviewer groups the vehicles, and it has a transaction date, not a service period")
+B7C = ("B7c: the e-mail's propane CSV is typed mobile fuel (it names forklifts): read with its facility and 12 monthly periods "
+       "(#593), but the test fleet's vehicle groups are diesel and gasoline only, so the propane records sit on no calculation line")
 JULY_PAIR = ("FresnoDC_Gas_2025-07.pdf", "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf")  # byte-identical (B6): the one uploaded second is set aside
 OVERLAP = ("OVERLAP, no fix yet: the same events appear in two documents (fleet log and fuel card, refrigerant log and "
            "work order); the key counts them once, the product flags the pair for a reviewer but does not net it out")
@@ -276,7 +276,7 @@ def test_the_email_attachment_is_typed_as_a_fuel_quantity(world: dict[str, Any])
 
 
 READ_DEFECTS: dict[str, str] = {}
-PERIOD_DEFECTS = {EMAIL: B7C}
+PERIOD_DEFECTS: dict[str, str] = {}
 
 
 def _read_marks(name: str) -> list[Any]:
@@ -413,8 +413,6 @@ for _name, _row in FILES.items():
 
 
 def _placement_marks(name: str) -> list[Any]:
-    if name == EMAIL:
-        return [xfail(B7C)]
     return []
 
 
@@ -429,7 +427,6 @@ def test_document_is_placed_on_its_facility(world: dict[str, Any], name: str) ->
     assert _placed_on(world, name) == PLACED[name]
 
 
-@pytest.mark.xfail(strict=True, reason=B7C)
 def test_no_bill_is_left_in_a_general_folder_with_no_facility(world: dict[str, Any]) -> None:
     """The headline failure: all the gas and electricity bills filed on no facility."""
 

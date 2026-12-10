@@ -99,6 +99,7 @@ _PLANNED_OR_ESTIMATED_HEADER = re.compile(r"\b(?:budget\w*|ordered|planned|forec
 FUEL_COLUMN_NOT_FOUND = "fuel_column_not_found"  # side-by-side fuel columns, none names this row's fuel; not informational
 SUMMED_TIME_OF_USE = "summed_time_of_use"  # no total column: the quantity is the sum of the time-of-use columns; not informational
 ESTIMATED_QUANTITY = "estimated_quantity"  # the table's quantity header says estimated: a person checks
+NET_QUANTITY = "net_of_generation_quantity"  # electricity: only a net usage line was read; on-site generation may be netted off: a person checks
 PLANNED_QUANTITY = "planned_quantity"  # a 3+ column table's quantity header says budget/ordered/planned/forecast: not informational
 HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
@@ -108,6 +109,30 @@ _IDENTIFYING_COLUMNS = frozenset({"date", "start", "end", "range", "label_period
 # A line that prices a block of the usage (tiers, time-of-use periods): its quantity is a part of the usage, never a repeat.
 _BLOCK_LINE = re.compile(r"\b(?:first|next|over|above|under|up to|additional|remaining|thereafter|tier|block|step|"
                          r"(?:on|off|mid|part|super)[- ]?peak|shoulder|summer|winter)\b")
+_BLOCK_NAME = re.compile(_BLOCK_LINE.pattern[:-2] + r"(?:\s+(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?))?\b")
+
+
+def _block_names(record: "UsageRecord") -> frozenset[str]:
+    """The blocks a charges line's own words name ("first 50", "next 1,000", "tier 2", "summer"), as written; empty when
+    it names none. The quantity's own cell is never read (its digits are not a block's number), and a year is not one."""
+
+    row = record.quantity.row
+    if row is None:
+        return frozenset()
+    names: set[str] = set()
+    for cell in row.cells:
+        if any(cell is q for q in record.quantity.cells) or not re.search(r"[a-z]", _norm(cell.text)):
+            continue
+        for m in _BLOCK_NAME.finditer(_norm(cell.text)):
+            number = m.group("n")
+            year = number is not None and re.fullmatch(r"(?:19|20)\d{2}", number) is not None
+            text = m.group(0)[: m.start("n") - m.start()] if year else m.group(0)
+            names.add(" ".join(text.split()))
+    return frozenset(names)
+
+
+# A statement's own title: "Natural Gas Statement", "Your Propane Service Bill" (a few words, no figures).
+_SERVICE_TITLE = re.compile(r"^(?:your |monthly |annual )?[a-z][a-z ]{2,30} (?:service )?(?:statement|bill|invoice)$")
 _MONEY_TOTAL = re.compile(r"[$\u20ac\u00a3]|\b(?:amount|due|balance|charges?|bill|pay|payment|cost)\b", re.IGNORECASE)
 _CHARGE_HEADER = re.compile(r"\b(?:rate|amount|price|charges?)\b")
 _LEADING_FLAT_LINES = 3 # flat charge lines (label and amount only) a charges table may list before its first usage line
@@ -670,6 +695,7 @@ class UsageRecord:
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
     layout_wide: bool = False  # read by table_layout from a table with several quantity columns, or a pivot or long format
+    net_generation: bool = False  # read from a "Net usage" line only: energy net of on-site generation, flagged
 
 
 @dataclass
@@ -3113,11 +3139,54 @@ class StationaryCombustionExtractor:
     # =================================================================================
     # Fuel
     # =================================================================================
+    _QUANTITY_UNIT = re.compile(r"(?:^|[\s:=])\d[\d,.]*\s*([^\W\d_]+)$")
+
+    def _units_by_page(self, rows: Sequence[Row]) -> dict[int | None, set[str]]:
+        """The units a page's cells state, by page: a unit on its own or after a figure ("therm", "500 gal")."""
+
+        found: dict[int | None, set[str]] = {}
+        for row in rows:
+            for cell in row.cells:
+                text = cell.text.strip()
+                match = self._QUANTITY_UNIT.search(text)
+                word = match.group(1) if match else text
+                if len(word.split()) == 1 and not fuel_units.is_ambiguous_in_text(word) \
+                        and (unit := self._canonical_unit(word)) is not None:
+                    found.setdefault(row.page, set()).add(unit)
+        return found
+
+    def _titled_fuel(self, rows: Sequence[Row]) -> Located | None:
+        """The fuel a statement's own title names ("Natural Gas Statement", "Propane Delivery Statement"), which the
+        supplier's name ("Gas & Propane Co.") does not decide. It counts only when the title names the fuel specifically
+        (a bare "Gas" does not: propane is gas too), every unit on the pages agrees with that fuel (therm, CCF, MMBtu
+        for natural gas; never gallons or litres), every page that states a quantity has such a title and all the titles
+        name the one fuel: one page's title is never applied to another statement's lines."""
+
+        titles: list[tuple[Row, Cell, str]] = []
+        for row in rows:
+            for cell in row.cells:
+                text = _norm(cell.text)
+                named = self._fuel(cell.text) if _SERVICE_TITLE.match(text) else None
+                if named is not None and (named[0] != "natural_gas" or "natural gas" in text):
+                    titles.append((row, cell, named[0]))
+        if not titles or len({fuel for _, _, fuel in titles}) != 1:
+            return None
+        units = self._units_by_page(rows)
+        title_fuel = titles[0][2]
+        if not units or not all(self._unit_fits_fuel(unit, title_fuel) for found in units.values() for unit in found):
+            return None
+        if not set(units) <= {row.page for row, _, _ in titles}:
+            return None
+        row, cell, _ = titles[0]
+        return Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN)
+
     def _document_fuel(self, rows: Sequence[Row]) -> Located | None:
         labeled = self._find_labeled(rows, self.FUEL_LABEL_GROUPS, accept=lambda v: self._fuel(v) is not None,
                                      accept_bare=lambda v: self._fuel(v) is not None)
         if labeled is not None:
             return labeled
+        if (titled := self._titled_fuel(rows)) is not None:
+            return titled
         for row in rows:
             for cell in row.cells:
                 if self._fuel(cell.text) is not None:
@@ -3691,18 +3760,24 @@ class StationaryCombustionExtractor:
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
         if (len(records) >= 2 and not _IDENTIFYING_COLUMNS & columns.keys()
-                and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)
-                and not any(_BLOCK_LINE.search(_norm(r.quantity.row.text)) for r in records if r.quantity.row is not None)):
+                and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)):
             # A charges table (description, quantity, unit, rate, amount) with no date, period or id column prices one
-            # usage on several lines (delivery, supply, tax): the same quantity again is the same usage, not another
-            seen_quantities: set[tuple[float, str]] = set()
+            # usage on several lines (delivery, supply, tax): the same quantity again is the same usage, not another.
+            # The exception is a block of the usage priced on its own line ("First 50 therms 50", "Over 50 therms 50"):
+            # a repeat is kept only when its own line names a block (tier, season, peak period) that differs from the
+            # block of the line it repeats. Two lines of the same block, or a block word elsewhere in the table, do not
+            # keep it ("Delivery - summer 3,811" and "Supply - summer 3,811" are one usage).
+            seen_quantities: dict[tuple[float, str], list[frozenset[str]]] = {}
             kept = []
             for record in records:
                 parsed_quantity = parse_number(record.quantity.raw)
                 repeat_key = (parsed_quantity[0] if parsed_quantity else math.nan, _norm(record.unit_raw or ""))
+                blocks = _block_names(record)
                 if parsed_quantity is not None and repeat_key in seen_quantities:
-                    continue
-                seen_quantities.add(repeat_key)
+                    if not blocks or any(blocks == earlier or not earlier for earlier in seen_quantities[repeat_key]):
+                        continue
+                if parsed_quantity is not None:
+                    seen_quantities.setdefault(repeat_key, []).append(blocks)
                 kept.append(record)
             records = kept
         if len(records) >= 3:
@@ -4737,6 +4812,9 @@ class StationaryCombustionExtractor:
             if (record.summed_tou and candidate.get("field_name") == "activity_quantity"
                     and SUMMED_TIME_OF_USE not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], SUMMED_TIME_OF_USE]
+            if (record.net_generation and candidate.get("field_name") == "activity_quantity"
+                    and NET_QUANTITY not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], NET_QUANTITY]
             if (record.planned and candidate.get("field_name") == "activity_quantity"
                     and PLANNED_QUANTITY not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], PLANNED_QUANTITY]
