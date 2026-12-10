@@ -24,7 +24,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Sequence
+from typing import Callable, Sequence
 
 from backend.app.domain import fuel_units
 from backend.app.services.stationary_combustion_extractor import (
@@ -282,6 +282,7 @@ class _Column:
     unit_upper: bool = False  # its unit is in a header row above its own name (a super header over several columns)
     scale: float = 1.0  # the multiplier its header states, 1000 for thousands
     unit_stated: bool = False  # its unit is a line of the sheet, not part of the column's own header
+    levels: list[str] = field(default_factory=list)  # the text it shows on each header row (a merged group cell carried over it)
 
 
 @dataclass
@@ -296,6 +297,7 @@ class _Table:
     day_first: bool
     european: bool
     records: list[UsageRecord] = field(default_factory=list)
+    sources: list[tuple[int, int]] = field(default_factory=list)  # (data row index, column key) of each record
     kind: str = ""
 
 
@@ -397,7 +399,7 @@ def _find_tables(block: list[Row], global_year: int | None, european: bool, day_
 
 def _build_columns(table: _Table) -> None:
     keys = sorted({k for row in table.header_rows for k in _keyed(row)} | {k for cells in table.cells for k in cells})
-    columns = {k: _Column(key=k) for k in keys}
+    columns = {k: _Column(key=k, levels=[""] * len(table.header_rows)) for k in keys}
     header_cells = [_keyed(row) for row in table.header_rows]
     for level, own in enumerate(header_cells):
         last_group = ""
@@ -406,11 +408,13 @@ def _build_columns(table: _Table) -> None:
             lower_has = any(k in below for below in header_cells[level + 1:])
             if cell is not None:
                 last_group = _norm(cell.text) if lower_has else ""
+                columns[k].levels[level] = cell.text
                 columns[k].header_cells.append(cell)
                 columns[k].header = _norm(f"{columns[k].header} {cell.text.replace('_', ' ')}")
                 columns[k].label = _norm(cell.text.replace("_", " "))
             elif last_group and lower_has:  # a merged group cell spans the columns to its right that have lower headers
                 columns[k].group = last_group
+                columns[k].levels[level] = last_group
                 columns[k].header = _norm(f"{columns[k].header} {last_group}")
     for column in columns.values():
         column.scale = _scale_of(column.header)
@@ -794,6 +798,7 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
                 if place.confidence >= 0.7:  # a column or a header names it; a title or a tab name is a weaker claim
                     record.extra["site"] = place
             table.records.append(record)
+            table.sources.append((index, column.key))
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -897,3 +902,174 @@ def layout_records(rows: Sequence[Row]) -> list[UsageRecord]:
     tables = layout_tables(rows)
     skip = rollup_sheets(tables)
     return [record for table in tables if table.sheet not in skip for record in table.records]
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# One table, several kinds of evidence (a sheet with electricity and gas side by side, or one under the other)
+# ------------------------------------------------------------------------------------------------------------------
+@dataclass
+class PartSheet:
+    """One sheet of a part: ``rows`` are cell values (text, or a number for a quantity), ``None`` for an empty cell."""
+
+    name: str
+    rows: list[list[object]]
+
+
+@dataclass
+class KindPart:
+    """What one kind of evidence takes from a workbook: its sheets, and the readings the layout read for it (signatures)."""
+
+    kind: str
+    sheets: list[PartSheet] = field(default_factory=list)
+    expected: list[tuple] = field(default_factory=list)
+
+
+def record_signature(record: UsageRecord) -> tuple:
+    """What a reading says, for comparing two reads of the same table: period, quantity, unit, the place a column or header named
+    (strong), the place only a title or tab gave (weak) and the repeated-rows flag."""
+
+    number = parse_number(record.quantity.raw)
+    strong = record.extra.get("site")
+    weak = record.extra.get("layout_site") if strong is None else None
+    return (record.start.raw if record.start else "", record.end.raw if record.end else "",
+            round(number[0], 6) if number else record.quantity.raw, fuel_units.canonical_unit(record.unit_raw) or "",
+            _norm(strong.raw).lower() if strong is not None else "", _norm(weak.raw).lower() if weak is not None else "",
+            bool(record.double_count))
+
+
+def _grid_rows(grid: Sequence[Sequence[object]], sheet: str | None) -> list[Row]:
+    """Rows as the reader would get them from a sheet holding ``grid`` (text and numbers; ``None`` is an empty cell)."""
+
+    rows = []
+    for number, values in enumerate(grid, start=1):
+        cells = [Cell(text=str(v), page=None, box=None, block_id=None, source_reference_id=None, confidence=None,
+                      order=number * 100 + c, column=c) for c, v in enumerate(values, start=1) if v not in (None, "")]
+        rows.append(Row(cells=cells, page=None, index=number - 1, sheet=sheet, sheet_row=number))
+    return rows
+
+
+def _cell_value(cell: Cell | None, is_quantity: bool, european: bool) -> object:
+    if cell is None or not cell.text.strip():
+        return None
+    if is_quantity and (numeric := _number(cell.text, european)) is not None:
+        value = numeric[0]
+        return int(value) if float(value).is_integer() and abs(value) < 1e15 else value
+    return cell.text
+
+
+_SHEET_NAME_BAD = re.compile(r"[\[\]:*?/\\]")
+
+
+def _sheet_name(wanted: str | None, taken: set[str]) -> str:
+    base = _norm(_SHEET_NAME_BAD.sub(" ", wanted or "")) or "Data"
+    name, number = base[:31], 1
+    while name.lower() in taken:
+        number += 1
+        suffix = f"_{number}"
+        name = base[:31 - len(suffix)] + suffix
+    taken.add(name.lower())
+    return name
+
+
+@dataclass
+class _OutColumn:
+    levels: list[str]  # the text on each header row
+    label: str  # its own name (the lowest header row's)
+    context: bool  # says where, when or what it is (not a quantity)
+    values: dict[int, object]  # the cell for each data row kept
+
+
+def _row_periods(table: _Table, picks: list[tuple[int, int, UsageRecord]]) -> dict[int, tuple[str, str]] | None:
+    """The period each data row's readings were read for, when it is one period for the whole row (a table of months or dates, one
+    row per month or per site and month); ``None`` when it is not (a pivot of periods across, a year per column) or a
+    reading has none."""
+
+    if table.kind not in ("wide", "long") or not any(c.role in ("period", "start", "end") for c in table.columns.values()):
+        return None
+    found: dict[int, tuple[str, str]] = {}
+    for row, _, record in picks:
+        if record.start is None:
+            return None
+        period = (record.start.raw, record.end.raw if record.end is not None else record.start.raw)
+        if found.setdefault(row, period) != period:
+            return None
+    return found
+
+
+def _part_sheet(table: _Table, picks: list[tuple[int, int, UsageRecord]], taken: set[str],
+                normalize: bool) -> PartSheet | None:
+    """The rows and columns of ``table`` that one kind of evidence reads: its quantity cells (``picks``: data row, column,
+    reading), the columns that say where and what (facility, unit, stream) and the header rows over them, whatever merged cell
+    they sat under. The period is written as a start and an end the table's own reading gave (a month label or a date cell
+    that stands for a month would be read as a day by a reader that does not read the layout); with ``normalize`` off the
+    period columns are kept as they were. The title lines above the table go with it, and a place only the tab's name gave is
+    written as a line."""
+
+    columns = table.columns
+    quantity_keys = {key for _, key, _ in picks}
+    periods = _row_periods(table, picks) if normalize else None
+    kept_roles = ("facility", "unit", "stream") if periods is not None else ("facility", "period", "start", "end", "unit", "stream")
+    levels_count = len(table.header_rows)
+    rows_kept = sorted({row for row, _, _ in picks})
+    out_columns: list[_OutColumn] = []
+    for key in sorted(quantity_keys | {c.key for c in columns.values() if c.role in kept_roles}):
+        column = columns[key]
+        out_columns.append(_OutColumn(
+            [column.levels[n] if n < len(column.levels) else "" for n in range(levels_count)], column.label,
+            key not in quantity_keys,
+            {i: _cell_value(table.cells[i].get(key), key in quantity_keys, table.european) for i in rows_kept}))
+    if periods is not None:
+        for number, name in enumerate(("Period start", "Period end")):
+            out_columns.append(_OutColumn([""] * (levels_count - 1) + [name], name, True,
+                                          {i: periods[i][number] for i in rows_kept}))
+    out: list[list[object]] = []
+    for row in table.above:
+        if len(row.cells) == 1:
+            out.append([row.cells[0].text])
+    # A place only a title line or the tab's name gave stays a weak claim: the title lines go with the part and a tab's place is
+    # one line of its own. It is never written as a Facility column, which every reader takes for a strong claim.
+    if (not any(c.role == "facility" for c in columns.values()) and _title_facility(table, table.sheet) is None
+            and (place := _sheet_place(table.sheet))):
+        out.append([place])
+    for level in range(levels_count):
+        shown = [c.levels[level] for c in out_columns]
+        if sum(1 for text in shown if text.strip()) == 1:
+            # a header row of one cell is no header row: the columns that said where and when had a merged cell down
+            # over it ("Month" over two rows); each says its own name again, which changes nothing it reads
+            shown = [text if text.strip() or not c.context else c.label for text, c in zip(shown, out_columns)]
+        if any(text.strip() for text in shown):
+            out.append([text if text.strip() else None for text in shown])
+    for index in rows_kept:
+        out.append([c.values[index] for c in out_columns])
+    if table.year is not None and _year_hint(_grid_rows(out, table.sheet)) != table.year:
+        out.insert(0, [f"Energy data {table.year}"])  # a line that names the year and no place
+    return PartSheet(_sheet_name(table.sheet, taken), out)
+
+
+def split_by_kind(rows: Sequence[Row], kind_of: Callable[[UsageRecord], str | None],
+                  normalize: bool = True) -> dict[str, KindPart]:
+    """The data tables of a grid-like document cut into one part per kind of evidence (``kind_of`` names a reading's kind, or
+    ``None`` for one that is no evidence of any kind we read: that reading goes into no part). A quantity cell belongs to one
+    part only, so nothing is counted in two parts; totals and columns that are no usage are in none. Empty when the document
+    has no layout tables or its readings are of one kind."""
+
+    tables = layout_tables(rows)
+    skip = rollup_sheets(tables)
+    kept = [t for t in tables if t.sheet not in skip]
+    parts: dict[str, KindPart] = {}
+    taken: dict[str, set[str]] = {}
+    for table in kept:
+        by_kind: dict[str, list[int]] = {}
+        for position, record in enumerate(table.records):
+            kind = kind_of(record)
+            if kind is not None:
+                by_kind.setdefault(kind, []).append(position)
+        for kind, positions in by_kind.items():
+            sheet = _part_sheet(table, [(*table.sources[p], table.records[p]) for p in sorted(positions)],
+                                taken.setdefault(kind, set()), normalize)
+            if sheet is None:
+                continue
+            part = parts.setdefault(kind, KindPart(kind))
+            part.sheets.append(sheet)
+            part.expected.extend(record_signature(table.records[p]) for p in positions)
+    return parts if len(parts) >= 2 else {}

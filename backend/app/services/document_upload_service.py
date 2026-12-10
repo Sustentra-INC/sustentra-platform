@@ -145,6 +145,17 @@ class DocumentUploadService:
             return document
         return self._document_repository.save({**document, "split_parts": parts})
 
+    def retire_part(self, document_id: str, parent_id: str) -> dict | None:
+        """Set a table part aside: it counts in nothing (it is saved as an exact copy of its parent, the way B6 sets a
+        repeated file aside) and its key is freed, so a later cut of the file can make a part for that kind again."""
+
+        document = self._document_repository.get_by_id(document_id)
+        if document is None or document.get("split_retired"):
+            return document
+        key = f"retired:{document.get('parent_attachment_key')}:{document_id}"
+        return self._document_repository.patch(document_id, {
+            "parent_attachment_key": key, "exact_duplicate_of": parent_id, "split_retired": True})
+
     def mark_pages_not_added(self, document_id: str, pages: str) -> dict | None:
         """Record on a part split off a file which pages of that file were not added as documents (``split_pages_not_added``),
         so the part reads as partly read (C-1)."""
