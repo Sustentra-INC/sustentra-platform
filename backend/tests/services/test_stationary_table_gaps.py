@@ -154,7 +154,7 @@ def test_a_grade_in_a_table_column_is_typed_and_a_plain_column_is_not() -> None:
 @pytest.mark.parametrize("header", ["Steam (therms)", "Purchased steam (therms)", "District heating (therms)", "STEAM USAGE therms",
                                     "Steam service - therm"])
 def test_steam_billed_in_therms_is_not_natural_gas(header: str) -> None:
-    assert detect_fuel(header) is None
+    assert detect_fuel(header, steam_aware=True) is None
     assert read_rows([["Month", header], [m(1), 900], [m(2), 800], [m(3), 700]], "Tamarack - utilities") == []
 
 
@@ -431,3 +431,33 @@ def test_a_hyphen_glued_to_the_label_is_not_a_minus(text: str) -> None:
 def test_real_credits_still_read_negative(text: str) -> None:
     got = read_text(f"Lakeshore Gas\n{text}\n")
     assert [r["quantity"] for r in got] == [-120.0]
+
+
+# ============================================================================================================
+# 8. Steam bills: no stationary record at all, and no re-typing on the strength of a heat unit
+# ============================================================================================================
+_BILL = ["Metro Energy Services", "Statement", "Account: 7781-22", "Service address: 12 Rail Rd, Medford OR",
+         "Billing period: 02/01/2025 - 02/28/2025"]
+
+
+@pytest.mark.parametrize("lines", [
+    ["Steam Service", "Steam used: 845 Mlb", "Equivalent: 8,450 therms"],
+    ["Steam Service", "Steam used: 845 Mlb", "Fuel adjustment: 120 therms"],
+    ["Steam Service", "Steam used: 845 Mlb", "Condensate return: 300 Mlb"],
+    ["Purchased Steam", "Usage 1,200,000 lbs of steam (12,000 therms)"],
+    ["District Heating", "Energy delivered: 1,020 MMBtu"],
+    ["Steam Service", "Steam used: 845 Mlb", "Gas cost adjustment: 12 therms"],
+])
+def test_a_steam_or_district_heat_bill_gives_the_stationary_reader_no_record(lines: list[str]) -> None:
+    assert read_text("\n".join([*_BILL, *lines, "Amount due $21,500.00"])) == []
+
+
+def test_a_bill_with_a_separate_gas_service_reads_only_the_gas() -> None:
+    got = read_text("\n".join([*_BILL, "Natural Gas Service", "Usage: 400 therms", "Steam Service", "Steam used: 845 Mlb"]))
+    assert [r["fuel"] for r in got] == ["natural_gas"]
+
+
+def test_the_fuel_check_the_pipeline_routes_by_still_reads_a_therm_as_a_gas_cue() -> None:
+    # so a steam bill in therms is held by the stationary reader, not re-typed as another record by the content check
+    assert detect_fuel("Steam (therms)") is not None
+    assert detect_fuel("Steam (therms)", steam_aware=True) is None

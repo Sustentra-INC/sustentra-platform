@@ -1140,6 +1140,19 @@
     "category": "stationary_combustion"
    },
    "note": "Diesel and propane under a 'Backup generators' header are stationary."
+  },
+  {
+   "id": "dec10-Steam_Lbs_With_Therms_Equivalent",
+   "path": "docs/dec10/Steam_Lbs_With_Therms_Equivalent.pdf",
+   "found_by": "10 Dec stationary and table reader gaps (heating oil, steam, bulk fuel uses, budget columns, quarter subtotals)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   },
+   "note": "Steam in lbs with a therms equivalent: no stationary record, and not re-typed as another record by the content check."
   }
  ],
  "text_probes": [

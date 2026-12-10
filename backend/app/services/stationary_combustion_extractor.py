@@ -1096,8 +1096,12 @@ def parse_number(text: str) -> tuple[float, str] | None:
     return (-value if negative else value), match.group(0).strip()
 
 
-def detect_fuel(text: str) -> tuple[str, str] | None:
+def detect_fuel(text: str, steam_aware: bool = False) -> tuple[str, str] | None:
     """(fuel_type, matched keyword) for the most specific fuel keyword in ``text``.
+
+    ``steam_aware``: a heat unit ("therms") beside steam, district heat or cooling is no sign of natural gas. Off by
+    default: the routing checks (``confirms``) keep reading a therm as a gas cue, so a steam bill is held by the reader,
+    never re-typed on its own.
 
     Mentions next to a percentage (fuel-mix lines on electricity bills) are ignored.
     """
@@ -1107,7 +1111,7 @@ def detect_fuel(text: str) -> tuple[str, str] | None:
         for match in pattern.finditer(low):
             if _PERCENT_NEAR.search(low[max(0, match.start() - 8): match.end() + 10]):
                 continue
-            if match.group(0) in UNIT_ONLY_GAS_CUES and PURCHASED_THERMAL_RE.search(low):
+            if steam_aware and match.group(0) in UNIT_ONLY_GAS_CUES and PURCHASED_THERMAL_RE.search(low):
                 continue  # "Steam (therms)": a heat unit beside steam is no sign of natural gas
             if fuel == "fuel_oil":
                 fuel = precise_fuel_oil(low) or fuel
@@ -4196,7 +4200,7 @@ class StationaryCombustionExtractor:
         kept = []
         for record in records:
             own = " ".join(filter(None, (record.fuel.raw if record.fuel else None, record.quantity_header)))
-            if own and names_purchased_thermal(own) and detect_fuel(own) is None:  # (a "therm" beside steam is no fuel)
+            if own and names_purchased_thermal(own) and detect_fuel(own, steam_aware=True) is None:  # (a "therm" beside steam is no fuel)
                 continue
             kept.append(record)
         # A column that says the fuel is for a forklift, a fleet or vehicles is mobile combustion, never read here; when the
