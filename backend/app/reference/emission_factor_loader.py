@@ -18,24 +18,45 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-DEFAULT_PATH = (
-    Path(__file__).resolve().parents[3] / "reference-data" / "emission-factors" / "epa_ghg_emission_factors_hub_2025.json"
-)
-
 _EF_DIR = Path(__file__).resolve().parents[3] / "reference-data" / "emission-factors"
 
-# The emission factor sources a calculation can read, by id. The default stays Hub 2025.
-DEFAULT_SOURCE_ID = "epa_ghg_hub_2025"
+SOURCES_PATH = _EF_DIR / "sources.json"
+# The tables a source can supply (``supplies`` in sources.json).
+TABLES = ("stationary", "mobile", "steam_heat", "electricity_location", "electricity_residual")
+
+
+@lru_cache(maxsize=1)
+def source_catalog() -> dict[str, dict[str, Any]]:
+    """Every emission factor source of ``sources.json`` by id, in file order: the offered ones, those whose values are
+    not loaded yet (``available`` false) and the retired ones."""
+
+    data = json.loads(SOURCES_PATH.read_text(encoding="utf-8"))
+    out: dict[str, dict[str, Any]] = {}
+    for entry in data["sources"]:
+        bad = [t for t in entry["supplies"] if t not in TABLES]
+        if bad:
+            raise ValueError(f"sources.json: {entry['id']} supplies unknown table(s) {bad}.")
+        if entry["available"] and not entry.get("data_file"):
+            raise ValueError(f"sources.json: {entry['id']} is available but has no data_file.")
+        out[entry["id"]] = entry
+    return out
+
+
+# The default stays Hub 2025.
+DEFAULT_SOURCE_ID = next(s["id"] for s in source_catalog().values() if s.get("default"))
+# Every id a stored decision may name (offered, not loaded yet, retired).
+KNOWN_SOURCE_IDS: tuple[str, ...] = tuple(source_catalog())
+# The sources whose values are loaded: a calculation can read them (retired ones included, for engagements that
+# accepted them). An unavailable source is never in here, so it can never be read for a number.
 SOURCE_PATHS: dict[str, Path] = {
-    "epa_ghg_hub_2025": DEFAULT_PATH,
-    "epa_ghg_hub_2024": _EF_DIR / "epa_ghg_emission_factors_hub_2024.json",
-    "epa_40cfr98_subpart_c": _EF_DIR / "epa_40cfr98_subpart_c.json",
+    s["id"]: _EF_DIR / s["data_file"] for s in source_catalog().values() if s["available"]
 }
-SOURCE_EDITIONS: dict[str, str] = {
-    "epa_ghg_hub_2025": "Hub 2025 (last modified January 15, 2025)",
-    "epa_ghg_hub_2024": "Hub 2024 (last modified June 5, 2024)",
-    "epa_40cfr98_subpart_c": "40 CFR Part 98 Subpart C, Tables C-1 and C-2 (eCFR as of 2026-11-25)",
-}
+# The sources the list offers: loaded and not retired.
+OFFERED_SOURCE_IDS: tuple[str, ...] = tuple(
+    s["id"] for s in source_catalog().values() if s["available"] and not s["retired"])
+# Per source, the edition text a trace cites (the Year column is gone from the list; a trace still cites it).
+SOURCE_EDITIONS: dict[str, str] = {s["id"]: s["citation"] for s in source_catalog().values()}
+DEFAULT_PATH = SOURCE_PATHS[DEFAULT_SOURCE_ID]
 FUEL_KEY_MAP_PATH = _EF_DIR / "fuel_key_map.json"
 
 AR6_LIBRARY_PATH = (
@@ -358,37 +379,65 @@ def default_emission_factor_reference() -> EmissionFactorReference:
 
 
 def emission_factor_source_ids() -> list[str]:
+    """The sources a calculation can read: loaded ones, retired included."""
+
     return list(SOURCE_PATHS)
 
 
 @lru_cache(maxsize=None)
 def emission_factor_source(source_id: str) -> EmissionFactorReference:
-    """One emission factor source by id: ``epa_ghg_hub_2025`` (the default), ``epa_ghg_hub_2024`` or
-    ``epa_40cfr98_subpart_c``. An unknown id raises ``EmissionFactorNotFoundError``."""
+    """One loaded emission factor source by id (``epa_ghg_hub_2025`` is the default; retired ones still load).
+    An unknown id, or a source whose values are not loaded yet, raises ``EmissionFactorNotFoundError``: a source
+    that is not available is never read for a number."""
 
     path = SOURCE_PATHS.get(source_id)
     if path is None:
+        entry = source_catalog().get(source_id)
+        if entry is not None:
+            raise EmissionFactorNotFoundError(
+                f"The emission factor source {entry['name']!r} is listed but its values are not loaded yet.")
         raise EmissionFactorNotFoundError(
             f"Unknown emission factor source {source_id!r}; use one of {emission_factor_source_ids()}."
         )
     return load_emission_factor_reference(path)
 
 
+def source_supplies(source_id: str, table: str) -> bool:
+    """Whether the source list says ``source_id`` supplies ``table`` (see ``TABLES``)."""
+
+    entry = source_catalog().get(source_id)
+    return entry is not None and table in entry["supplies"]
+
+
+def is_available(source_id: str) -> bool:
+    """True when the source's values are loaded, so a calculation may read it."""
+
+    return source_id in SOURCE_PATHS
+
+
 def emission_factor_sources() -> list[dict[str, Any]]:
-    """The sources a calculation can read, with edition and file digest (for ``GET /reference/recalculation``)."""
+    """The sources the list offers (``GET /reference/recalculation``): ``id``, ``name``, ``available`` (false until
+    the values are loaded: such a source is listed but never used for a number), ``supplies``, ``files`` with their
+    sha256 and ``default``. Retired sources are not offered. There is no edition (the Year column is dropped)."""
 
     out = []
-    for source_id in SOURCE_PATHS:
-        ref = emission_factor_source(source_id)
-        out.append({
-            "id": source_id,
-            "dataset": ref.dataset,
-            "edition": SOURCE_EDITIONS[source_id],
-            "source_file": ref.data["source_file"],
-            "source_sha256": ref.data["source_sha256"],
-            "stationary_fuel_count": len(ref.stationary_fuel_types()),
-            "default": source_id == DEFAULT_SOURCE_ID,
-        })
+    for entry in source_catalog().values():
+        if entry["retired"]:
+            continue
+        row: dict[str, Any] = {
+            "id": entry["id"],
+            "name": entry["name"],
+            "available": entry["available"],
+            "supplies": list(entry["supplies"]),
+            "files": [dict(f) for f in entry["files"]],
+            "default": entry["id"] == DEFAULT_SOURCE_ID,
+            "edition": entry["short_citation"],  # deprecated: the Year column is dropped; removed once the frontend has
+        }
+        if entry["available"]:  # what the loaded values say about themselves (as before, minus the edition)
+            ref = emission_factor_source(entry["id"])
+            row.update(dataset=ref.dataset, source_file=ref.data["source_file"],
+                       source_sha256=ref.data["source_sha256"], stationary_fuel_count=len(ref.stationary_fuel_types()))
+        out.append(row)
     return out
 
 

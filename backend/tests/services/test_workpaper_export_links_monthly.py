@@ -233,10 +233,8 @@ def test_reconciliation_rows_follow_the_months_of_a_counting_line() -> None:
 
 
 # --- R-4: the emission factor source of each scope, and lines the source has no factor for -------------------------
-H24 = {"id": "epa_ghg_hub_2024", "label": "EPA GHG Emission Factors Hub 2024",
-       "edition": "Hub 2024 (last modified June 5, 2024)"}
-H25 = {"id": "epa_ghg_hub_2025", "label": "EPA GHG Emission Factors Hub 2025",
-       "edition": "Hub 2025 (last modified January 15, 2025)"}
+H24 = {"id": "epa_ghg_hub_2024", "label": "EPA GHG Emission Factors Hub 2024"}
+H25 = {"id": "epa_ghg_hub_2025", "label": "2025 GHG Emission Factors Hub"}
 BLOCKED_MESSAGE = "40 CFR Part 98 Subpart C (Tables C-1 and C-2) has no electricity (eGRID subregion) factors"
 
 
@@ -250,9 +248,9 @@ def test_the_summary_prints_each_scopes_source_from_ef_sources_used() -> None:
                                                    "scope2_market": [H24]}, "categories": {}}
     summary = _summary(_build(recalculation)["Summary"])
     assert "Emission factors" not in summary
-    assert summary["Emission factors, Scope 1"] == f"{H25['label']} ({H25['edition']})"
-    assert summary["Emission factors, Scope 2 location-based"] == f"{H24['label']} ({H24['edition']})"
-    assert summary["Emission factors, Scope 2 market-based"] == f"{H24['label']} ({H24['edition']})"
+    assert summary["Emission factors, Scope 1"] == H25["label"]  # no edition: the Year column is dropped
+    assert summary["Emission factors, Scope 2 location-based"] == H24["label"]
+    assert summary["Emission factors, Scope 2 market-based"] == H24["label"]
     assert "Scope 2 not calculated" not in summary
 
 

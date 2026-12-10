@@ -84,7 +84,7 @@ def test_reverting_a_reviewer_added_row_restores_its_blank_value() -> None:
     act(eid, key, "edit", {"value": {"database": "EPA", "edition": "2025"}})
     reverted = act(eid, key, "revert").json()
     assert reverted["decision"]["status"] == "pending"
-    assert reverted["decision"]["value"] == {"database": "", "edition": ""}
+    assert reverted["decision"]["value"] == {"database": ""}
 
 
 def test_at_most_200_rows_can_be_added() -> None:

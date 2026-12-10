@@ -538,12 +538,12 @@ def test_revert_restores_a_previous_rejection_and_an_accepted_value_with_their_o
 def test_a_reviewer_added_row_reverts_to_its_previous_value_then_to_blank() -> None:
     eid = create()["id"]
     row = add_row(eid, "factor:scope1").json()["field"]["field_id"]
-    one = {"database": "EPA Hub", "edition": "2024"}
-    two = {"database": "DEFRA \u00e9", "edition": "2025"}
+    one = {"database": "EPA Hub 2024"}
+    two = {"database": "DEFRA \u00e9 2025"}
     assert act(eid, row, "edit", {"value": one}).status_code == 200
     assert act(eid, row, "edit", {"value": two}).status_code == 200
     assert act(eid, row, "revert").json()["decision"]["value"] == one
-    assert act(eid, row, "revert").json()["decision"]["value"] == {"database": "", "edition": ""}
+    assert act(eid, row, "revert").json()["decision"]["value"] == {"database": ""}
 
 
 def test_the_value_history_is_per_field_bounded_and_cannot_be_written_or_forged_through_the_api() -> None:
@@ -685,9 +685,9 @@ def test_an_emission_factor_row_names_the_source_each_scope_calculates_with() ->
     assert factor
     row = add_row(eid, "factor:scope1").json()["field"]["field_id"]
     parts = next(c for c in review(eid).json()["catalog"] if c["field_id"] == row)["parts"]
-    assert [p["key"] for p in parts] == ["database", "edition", "source_id"] and parts[2]["optional"] is True
-    assert parts[2]["allowed"] == list(__import__("backend.app.services.ef_source", fromlist=["x"]).SOURCE_IDS)
-    words = {"database": "U.S. EPA GHG Emission Factors Hub", "edition": "2024"}
+    assert [p["key"] for p in parts] == ["database", "source_id"] and parts[1]["optional"] is True  # no Year column
+    assert parts[1]["allowed"] == list(__import__("backend.app.services.ef_source", fromlist=["x"]).OFFERED_IDS)
+    words = {"database": "U.S. EPA GHG Emission Factors Hub 2024"}
     assert act(eid, row, "edit", {"value": words}).status_code == 200
     assert review(eid).json()["ef_sources"]["s1"]["flag"] == "no_decision"  # waiting for Accept: the default applies
     assert act(eid, row, "accept").status_code == 200
