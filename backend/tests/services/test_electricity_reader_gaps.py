@@ -351,3 +351,9 @@ def test_thousands_unit_in_a_total_usage_label_with_a_spaced_figure() -> None:
 
 def test_a_credit_in_thousands_keeps_its_sign_and_scale() -> None:
     assert mwh(HEAD + "Meter\tPeriod\t'000 kWh\nM-1\tJan\t(2)\n") == [-2.0]
+
+
+def test_charge_lines_with_dates_of_their_own_are_not_read_with_the_bills_period() -> None:
+    text = (HEAD + CHARGES + "Energy 01/01/2025 - 01/15/2025\t6,000\tkWh\t0.11\t$660.00\n"
+            "Energy 01/16/2025 - 01/31/2025\t6,000\tkWh\t0.11\t$660.00\n")
+    assert all(value >= 1 for value in mwh(text))  # held, or read with their own dates: never with the bill's period only

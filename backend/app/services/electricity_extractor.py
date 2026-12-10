@@ -56,6 +56,7 @@ from backend.app.services.stationary_combustion_extractor import (
     _PRODUCT_HEADERS,
     UsageRecord,
     _norm,
+    parse_dates,
     parse_number,
 )
 
@@ -449,6 +450,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         row = record.quantity.row
         if row is None or self._record_unit(record, None) not in ELECTRIC_UNITS:
             return False
+        if record.start is not None or record.end is not None or any(parse_dates(c.text) for c in row.cells):
+            return False  # a line with dates of its own is a period of its own: the bill's period would be the wrong one
         for label in _labels(record):
             label = _FUEL_CHARGE_RE.sub(" ", label)
             if _OTHER_SERVICE_HEADING_RE.search(label) and not _ELECTRIC_HEADING_RE.search(label):
