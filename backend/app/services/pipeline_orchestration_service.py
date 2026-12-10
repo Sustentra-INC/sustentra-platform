@@ -1114,6 +1114,8 @@ class PipelineOrchestrationService:
             row.text for row in rows if not any(_digit_cell(c.text) for c in row.cells) and _is_heading(row.text)))
         if _GHG_SUMMARY_WORDS.search(headings) or _GHG_STRONG_WORDS.search(folded):
             return None
+        if RefrigerantServiceExtractor().confirms(parser_output):
+            return None  # a refrigerant log is not a fuel or electricity table
         records = reader._layout_records(rows)
         if not records:
             return None

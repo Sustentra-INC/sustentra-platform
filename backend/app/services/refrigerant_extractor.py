@@ -284,6 +284,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
     PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS  # exactly as before: a "Fuel Type" column is the stationary reader's alone
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
+    USES_LAYOUT = False  # a service record's amounts are not a usage table
     SUMS_METERS = False
     PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
     TWO_COLUMN_CSV = False  # a two-column CSV is read for stationary fuel only
@@ -311,6 +312,13 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                 "code": HALT_UNREADABLE,
                 "message": "No readable text was found in the document (for example a scan without a text layer "
                 "while OCR is off, or an empty file). Upload a text-based PDF or enable OCR.",
+            })
+        if parser_output.get("delimiter") in ("\t", "|"):
+            # Tab- and pipe-separated files are new to the readers (they were refused at upload). The service dates and the
+            # added and recovered amounts of a refrigerant log in these layouts are not checked yet: unread, never wrong.
+            return ExtractionOutcome(candidates=[], halt_reason={
+                "code": HALT_UNSUPPORTED,
+                "message": "A refrigerant log in a tab- or pipe-separated file is not read yet. Upload it as a CSV or Excel file.",
             })
         found, notes = self._records_and_notes(rows)
         records = [r for r in found if r.refrigerant is not None or r.added or r.recovered]
