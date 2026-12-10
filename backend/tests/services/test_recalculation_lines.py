@@ -12,7 +12,8 @@ from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
     validate_recalculation_settings,
 )
-from backend.tests.services.test_calculation_lines import ELEC_KC, ELEC_STL, GAS_KC, GAS_STL, KC, STL
+from backend.tests.services.share_basis import with_equity_shares
+from backend.tests.services.test_calculation_lines import ELEC_KC,ELEC_STL, GAS_KC, GAS_STL, KC, STL
 from backend.tests.services.test_calculation_lines import _elec as _elec_record
 from backend.tests.services.test_calculation_lines import _gas as _gas_record
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _diesel_purchase, _own
@@ -126,7 +127,7 @@ def test_consolidated_share_scales_the_line_total_and_the_category_adds_up_the_s
     assert full["results"]["sum_co2e_t"] == pytest.approx(3452.4425, rel=1e-12)
     assert full_result["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(3478.99975, rel=1e-12)
     half_result = _service(_gas_store()).recalculate(
-        _engagement(recalculation={"consolidated_shares": {"fac-kc01": 50}}), _own)
+        with_equity_shares(_engagement(recalculation={}), {"fac-kc01": 50}), _own)
     half = _by_key(half_result)[GAS_KC]
     assert half["consolidated_share_pct"] == 50
     assert half["results"]["sum_co2e_t"] == pytest.approx(3452.4425, rel=1e-12)  # pre-share, as before

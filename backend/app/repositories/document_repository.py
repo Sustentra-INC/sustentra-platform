@@ -122,17 +122,23 @@ class _BaseDocumentRepository:
     def exact_copies(self, engagement_id: str) -> dict[str, str]:
         """document id -> the document it is a byte-identical copy of, for the engagement's documents (B6)."""
 
-        return {str(r["document_id"]): str(r["exact_duplicate_of"])
+        return {str(r["document_id"]): ("retired:" if r.get("split_retired") else "") + str(r["exact_duplicate_of"])
                 for r in self.list_by_engagement(engagement_id) if r.get("exact_duplicate_of")}
 
     def update_processing_status(self, document_id: str, processing_status: str) -> dict:
+        """Set the status and nothing else: a read still running on a part that was retired meanwhile cannot write its old
+        copy of the record back over the retirement."""
+
+        return self.patch(document_id, {"processing_status": processing_status})
+
+    def patch(self, document_id: str, fields: dict[str, Any]) -> dict:
+        """Set only ``fields`` on a document, leaving every other field as it now stands. Raises ``KeyError`` when the
+        document is not there. (The Postgres store does it in one statement; the others read and save.)"""
+
         existing = self.get_by_id(document_id)
         if existing is None:
             raise KeyError(f"Document not found: {document_id}")
-
-        updated = copy.deepcopy(existing)
-        updated["processing_status"] = processing_status
-        return self.save(updated)
+        return self.save({**copy.deepcopy(existing), **fields})
 
 
 class InMemoryDocumentRepository(_BaseDocumentRepository):
@@ -213,6 +219,14 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
 
     def list_by_parent(self, parent_document_id: str) -> list[dict]:
         return self._table.select(parent_document_id=parent_document_id)
+
+    def patch(self, document_id: str, fields: dict[str, Any]) -> dict:
+        if not self._table.patch(document_id, fields):
+            raise KeyError(f"Document not found: {document_id}")
+        found = self.get_by_id(document_id)
+        if found is None:  # pragma: no cover - the row was there a moment ago
+            raise KeyError(f"Document not found: {document_id}")
+        return found
 
     def get_by_id(self, document_id: str) -> dict | None:
         return self._table.latest(document_id=document_id)

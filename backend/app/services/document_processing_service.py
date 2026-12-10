@@ -225,7 +225,8 @@ class DocumentProcessingService:
         params = RunParams.of(run)
         try:
             chunked: dict[str, Any] = {}
-            halt = self._attachments_halt(run, document, path) or self._split_halt(run, document, path, params)
+            halt = (self._attachments_halt(run, document, path) or self._table_split_halt(run, document, path, params)
+                    or self._split_halt(run, document, path, params))
             if halt is not None:  # one file, several documents: the parts are read on their own, this one counts nothing
                 chunked = {"halt_override": halt}
             elif self._chunking is not None:
@@ -312,6 +313,85 @@ class DocumentProcessingService:
         # make nothing new, keep the parent out of the totals
         self._ensure_reads(run, existing)
         return {"code": split.HALT_SPLIT, "message": split.children_message(existing)}
+
+    def _table_split_halt(self, run: ProcessingRun, document: dict[str, Any], path: Any,
+                          params: RunParams) -> dict[str, str] | None:
+        """A spreadsheet, CSV file or Word table that holds two kinds of evidence (electricity and gas, say): each kind
+        becomes a document of its own, once, and is typed and read on its own (``plan_table_split`` says what is cut and
+        has checked that each part reads back as cut). The file itself counts nothing: the parts count, never the file and
+        its parts both. The part carries its type's key and the store refuses a second part with that key, so a re-read, or
+        two reads at once, make none twice; a file whose parts exist is never read whole again. ``None`` for any other file,
+        a part of a table, a part cut from a PDF (never split again), or a file the user gave a type: it is read as before."""
+
+        if document.get("parent_document_id") and (split.is_table_part(document) or not document.get("parent_attachment_key")):
+            return None  # only an e-mail's attachment may itself be split
+        planner = getattr(self._pipeline, "plan_table_split", None)
+        parts = None
+        if planner is not None and not params.canonical_type_id_override:
+            parts = planner(local_file_path=str(path), document_id=str(document["document_id"]),
+                            engagement_id=str(document["engagement_id"]), org_id=run.org_id,
+                            mime_type=document.get("mime_type"), file_name=document.get("file_name"))
+        if not parts and not (document.get("split_parts") and split.is_table_file(document.get("file_name"))):
+            return None  # not a table that holds two kinds, and never split: no look-up at all
+        lister = getattr(self._uploads, "list_children", None)
+        existing = [c for c in (lister(str(document["document_id"])) if lister is not None else []) if split.is_table_part(c)]
+        if not parts and not existing:
+            return None
+        if parts:
+            wanted = {p.key for p in parts}
+            for stale in [c for c in existing if c.get("parent_attachment_key") not in wanted]:
+                self._retire_part(document, stale)  # a part of a kind the file no longer holds: never counted beside the new ones
+            existing = [c for c in existing if c.get("parent_attachment_key") in wanted]
+            try:
+                made = self._make_table_parts(run, document, parts, existing)
+            except Exception as exc:  # a part could not be made: no kind counts alone, the file is read whole
+                logger.error("table_split_rolled_back", extra={"document_id": document["document_id"],
+                                                                "error_type": type(exc).__name__})
+                lister = getattr(self._uploads, "list_children", None)
+                for child in [c for c in (lister(str(document["document_id"])) if lister is not None else [])
+                              if split.is_table_part(c)]:
+                    self._retire_part(document, child)
+                return None
+            for child in made:
+                self._ask_read(child, run)
+            self._ensure_reads(run, existing)
+            self._mark_split(document, len(parts))
+            return {"code": split.HALT_SPLIT, "message": split.table_message(parts, self._pipeline.type_name)}
+        self._ensure_reads(run, existing)  # parts from an earlier read that this one would not cut: keep them, count the file nowhere
+        return {"code": split.HALT_SPLIT, "message": split.table_children_message(existing)}
+
+    def _make_table_parts(self, run: ProcessingRun, document: dict[str, Any], parts: list[split.TablePart],
+                          existing: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Make a document of its own for each kind not made yet (found by its key); returns the ones made now. A failure
+        raises, and the caller retires every part, so one kind is never counted while the other is lost."""
+
+        parent_id = str(document["document_id"])
+        made = {c.get("parent_attachment_key") for c in existing}
+        created: list[dict[str, Any]] = []
+        for part in parts:
+            if part.key in made:
+                continue
+            try:
+                child = self._uploads.upload_document(
+                    engagement_id=str(document["engagement_id"]), file_name=part.file_name, content=part.content,
+                    mime_type=split.XLSX_MIME, document_role=str(document.get("document_role") or "source_evidence"),
+                    uploaded_by=str(document.get("uploaded_by") or run.requested_by), org_id=run.org_id,
+                    batch_id=document.get("batch_id"), uploaded_by_client=bool(document.get("uploaded_by_client")),
+                    parent_document_id=parent_id, parent_attachment_key=part.key)
+            except AttachmentAlreadyAdded:  # a read running at the same time made it first
+                continue
+            document_audit.record_automatic(document_audit.DOCUMENT_UPLOADED, run.org_id, child, via="table_split",
+                                            parent_document_id=parent_id)
+            created.append(child)
+        return created
+
+    def _retire_part(self, document: dict[str, Any], part: dict[str, Any]) -> None:
+        """Set a part aside (stored and visible, counted in nothing, its key freed): a part of a kind the file no longer holds,
+        or every part when one could not be made. Documents are never deleted."""
+
+        retire = getattr(self._uploads, "retire_part", None)
+        if retire is not None:
+            retire(str(part["document_id"]), str(document["document_id"]))
 
     def _attachments_halt(self, run: ProcessingRun, document: dict[str, Any], path: Any) -> dict[str, str] | None:
         """B7: an email whose attachments are readable documents. Each becomes a document of its own, once: the child

@@ -115,7 +115,7 @@ def test_card_statement_with_ids_cities_and_blends(targets: list[dict]) -> None:
     rec = read(targets, _text(STATEMENT_A))
     assert len(rec) == 3
     assert values(rec[1]) | {"activity_quantity": 0} == {
-        "fuel_type": "diesel", "activity_quantity": 0, "biofuel_blend_pct": 20, "transaction_id": "TXN-0098231",
+        "fuel_type": "b20", "activity_quantity": 0, "biofuel_blend_pct": 20, "transaction_id": "TXN-0098231",
         "merchant_or_supplier": "River Fuel Stop", "fueling_location": "Akron OH"}
     assert rec[1]["biofuel_blend_pct"]["source_reference"]["biofuel"] == {
         "blend_pct": 20, "base": "diesel", "bio": "biodiesel"}

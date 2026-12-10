@@ -20,7 +20,10 @@ CT-S1-TRANSACT (S1-MOB-050/120).
 
 from __future__ import annotations
 
+import math
 import re
+from dataclasses import replace
+from datetime import date, timedelta
 from collections.abc import Sequence
 from typing import Any
 
@@ -35,13 +38,21 @@ from backend.app.services.stationary_combustion_extractor import (
     ELECTRIC_UNITS,
     HALT_UNREADABLE,
     HALT_UNSUPPORTED,
+    _DAY_FIRST,
+    _LEGAL_SUFFIXES,
+    _TOTAL_ROW_WORDS,
+    _blank_dates,
     ExtractionOutcome,
     Located,
     Row,
     StationaryCombustionExtractor,
     UsageRecord,
+    _is_customer,
     _norm,
     parse_date,
+    parse_dates,
+    parse_number,
+    slash_dates_are_day_first,
 )
 
 CANONICAL_TYPE_ID = "CT-S1-MOBFUEL"
@@ -49,6 +60,14 @@ CANONICAL_TYPE_ID = "CT-S1-MOBFUEL"
 RECORD_FIELDS = ("fuel_type", "activity_quantity", "activity_unit", "transaction_date", "merchant_or_supplier",
                  "fueling_location", "vehicle_or_equipment_id", "transaction_id", "biofuel_blend_pct", "card_number")
 DOCUMENT_FIELDS = ("account_number",)
+
+
+def biodiesel_blend_fuel(pct: int | float) -> str:
+    """The fuel code of a diesel blend below B100, as the document names it ("b20", "b5"): not one of the
+    auto-matched fuels, so a reviewer picks the fuel."""
+
+    return f"b{int(pct)}" if float(pct) == int(pct) else "biodiesel_blend"
+
 
 # --- fuel vocabulary ------------------------------------------------------------------
 # Non-fuel lines, even when they name a fuel ("Federal excise tax - diesel", "DEF"):
@@ -84,7 +103,7 @@ _BLEND_RE = re.compile(r"\b([be])(\d{1,3})\b")
 
 # Signals that a fuel document is about vehicles/equipment rather than a building.
 MOBILE_CUES = re.compile(
-    r"\bvehicle\b|\bfleet\b|fuel card|\bcard\b|\bdriver\b|odometer|\bpump\b|\bunit #|\bunit no\b|"
+    r"\bvehicle\b|\bfleet\b|fuel card|\bcard\b|\bdriver\b|odometer|\bpump\b|\bunit #|\bunit no\b|\bfuel island\b|\bbox truck\b|"
     r"license plate|\bplate\b|\bmerchant\b|\bstation\b|price/gal|\bppg\b|/gal\b|\bforklift\b|\bvin\b",
     re.IGNORECASE,
 )
@@ -92,18 +111,251 @@ MOBILE_CUES = re.compile(
 # Explicit context that decides stationary vs mobile when the classifier cannot.
 # Decisive cues count on their own; supporting cues only in pairs (an address's
 # "Unit #4" or a company called "Fleet Street Gas" must not flip a gas bill).
-DECISIVE_MOBILE_CUES = re.compile(r"fuel ?card|fleet card|odometer|\bforklifts?\b|license plate|\bmpg\b", re.I)
+DECISIVE_MOBILE_CUES = re.compile(
+    r"fuel ?card|fleet card|odometer|\bforklifts?\b|license plate|\bmpg\b|"
+    r"\b(?:vehicle|fleet|truck|equipment)\s+fuel(?:l)?ing\b|\bfuel(?:l)?ing\s+(?:of\s+)?(?:vehicles|trucks|fleet)\b|"
+    r"\bfuel island\b|\bbox truck\b", re.I)
 SUPPORTING_MOBILE_CUES = re.compile(
-    r"\bfleet\b|\bvehicles?\b|\bpump\b|\btruck stop\b|"
+    r"\bfleet\b(?!\s+(?:energy|services?|solutions|systems|fuels?|oil|petroleum|supply|propane|co\b|inc\b|llc\b|corp))|"
+    r"\bvehicles?\b|\bpump\b|\btruck stop\b|"
     r"\bunit #(?=[ \t]*(?:$|[a-z]{1,4}-?\d))|\bunit no\.?(?=[ \t]*(?:$|[a-z]{1,4}-?\d))",
     re.I | re.M,
 )
 DECISIVE_STATIONARY_CUES = re.compile(
-    r"\bboilers?\b|\bfurnaces?\b|\bgenerators?\b|heating oil|day tank|\btherms?\b|\bstandby\b", re.I
+    r"\bboilers?\b|\bfurnaces?\b|\bgenerators?\b|heating oil|day tank|\btherms?\b|\bstandby\b|space heating", re.I
 )
 SUPPORTING_STATIONARY_CUES = re.compile(
     r"space heat|\bkiln|\bbuilding\b|service address|\bpremises\b|\bmeter (?:number|#|id|reading)", re.I
 )
+
+
+# --- mobile or stationary: where the fuel is used -----------------------------------------------------------------
+# A wrong category is worse than a halt, so a document that shows both is held for a reviewer. The decision reads a
+# signal only from where the fuel goes or what burns it: a ship-to / deliver-to line, a tank or equipment description,
+# product-use text ("fuel for the plant"). It never reads one from a party: the customer or remit address, a merchant,
+# vendor, supplier or loading point, or a company's name ("Northside Facility Services LLC", "Radiant Fuels"). Mobile
+# cues are read the same way, and a sentence about payment ("fuel card accepted") or a negation ("not for vehicles") is
+# not vehicle context.
+_ISSUER_WORDS = frozenset({"card", "cards", "fuel", "network", "payments", "payment", "bank", "fleet", "energy", "services"})
+
+# Where the fuel is delivered or used: the text after one of these, up to the next label or column gap.
+_USE_LABEL = (
+    r"\b(?:deliver(?:ed|y)?|ship(?:ped)?|dispensed|fill(?:ed)?)\s+(?:to|at|into)\b"
+    r"|\b(?:service|delivery|use|installation)\s+(?:location|site|address|point)\b"
+    r"|\b(?:location|site|facility(?:\s+name)?|tank|equipment|application|end\s+use|use|purpose|appliance)\s*"
+    r"(?:#|no\.?|id)?\s*:"
+    r"|\bfuel(?:ed)?\s+for\b|\bfor\s+use\b|\bused\s+(?:for|in|at|by)\b|\bto\s+(?:heat|keep|run|power|fire|supply)\b"
+    r"|\b(?:memo|instructions?)\s*:"
+)
+# A free-text note on the statement ("Notes: ...", "Remarks: ...", "Comments: ..."): what the sender wrote beside the
+# fuel lines, not a delivery or use line. Where the fuel lines carry per-transaction vehicle evidence it says nothing
+# of where the fuel is used ("process questions to fleet desk", "block heaters on the trucks"); without it, it is read
+# like any use line.
+_NOTE_LABEL = r"\b(?:notes?|remarks?|comments?)\s*:"
+# A party to the sale, or where the fuel was loaded: never where it is used.
+_PARTY_LABEL = (
+    r"\b(?:customer|account|cardholder|card\s+holder|company|merchant|vendor|station|supplier|carrier|hauler|issuer|"
+    r"remit(?:tance)?)\s*(?:name|no\.?|number|#|id|address)?\s*[:#]"
+    r"|\b(?:bill(?:ed)?|sold|remit|mail|pay|invoice)\s+to\b|\bterminal\b|\borigin\b|\bloaded\s+at\b|\bloading\b"
+    r"|\brack\b|\bship(?:ped)?\s+from\b|\brefinery\b|\bbol\b"
+)
+_LABELS = re.compile(f"(?P<note>{_NOTE_LABEL})|(?P<use>{_USE_LABEL})|(?P<party>{_PARTY_LABEL})", re.I)
+_CELL_GAP = re.compile(r"\t|\s{2,}|\|")
+
+# Fuel-burning equipment (an engine or block heater is a vehicle's accessory, not a fuel burner): stationary wherever it is named, a customer's or account's line included ("Account: 4471
+# Springfield Plant boiler house"); only a business's name ("Boiler Supply Co") or a street ("Furnace Rd") is not.
+_EQUIPMENT = re.compile(
+    r"\bboilers?\b|\bfurnaces?\b|\b(?:emergency\s+|standby\s+)?generators?\b|\bgen-?sets?\b|(?<!block[ -])(?<!engine[ -])\bheaters?\b|"
+    r"\bspace\s+heat(?:ing|ers?)?\b|\bradiant\s+heat\w*|\bkilns?\b|\bfire\s+pump\b|\bdock\s+heat\w*|\bday\s+tanks?\b|"
+    r"\bheating\s+oil\b|\btherms?\b|\basme\b",
+    re.I,
+)
+# Use and site words. In a delivery, use or notes line every one counts ("Deliver to: Plant 4 oven burner", "Fuel for
+# the plant to keep the process lines warm", "Notes: keeps the warehouse warm"). In any other line that is not an
+# address, a company's name or a party's part they count too, but a bare "process" or "heat" there is a column or a
+# fee ("processing fee", "heat content"), so only the plain equipment and use phrases do.
+_USE_WORDS = re.compile(
+    r"\bprocess(?:ing)?\b|\bovens?\b|\bburners?\b|\bdryers?\b|\bheat(?:ing)?\b|\bwarm\b",
+    re.I,
+)
+_LINE_USE_WORDS = re.compile(
+    r"\bovens?\b|\bburners?\b|\bdryers?\b|\bkeeps?\b[^.;\n]{0,40}\bwarm\b|"
+    r"\bprocess\s+(?:lines?|heat(?:ing)?|dryers?|ovens?|burners?|steam|equipment|water)\b",
+    re.I,
+)
+_SITE_WORDS = re.compile(
+    r"\bplants?\b|(?<!fleet )\bfacilit(?:y|ies)\b(?!\s+(?:fuel\s+)?cards?\b)|\bbuildings?\b|\boffices?\b|\bpremises\b|\bwarehouses?\b|\bbasement\b|"
+    r"\bboiler\s+(?:room|house)\b|\bfactory\b|\bschool\b|\bhospital\b",
+    re.I,
+)
+# A storage tank the fuel is delivered into: a numbered tank, an aboveground storage tank (AST, in any case), a
+# storage, basement, process or site tank.
+_TANK = re.compile(
+    r"\btanks?\s*(?:#|no\.?|number)?\s*:?\s*[a-z]{0,3}-?\d+\b|\bast(?:s|-?\d+)?\b|"
+    r"\babove[- ]?ground\s+(?:fuel\s+|storage\s+)?tanks?\b|\bstorage\s+tanks?\b|"
+    r"\b(?:basement|process|site|heating|oil|fuel\s+oil|propane)\s+tanks?\b",
+    re.I,
+)
+# A tank named as the fleet's own ("bulk tank 1 (vehicle fueling)", "the on-site tank for yard equipment"), unless
+# the text denies it ("not for vehicles").
+# The words must follow the tank directly ("Tank 3 feeds the shop, vehicle fueling is from Tank 1" says nothing of
+# tank 3).
+_FLEET_TANK_TAIL = re.compile(
+    r"^\s*[(,:-]?\s*(?:(?:not|no|never|non|except|excluding)\s+)?(?:(?:used\s+)?for\s+(?:the\s+)?|feeds?\s+(?:the\s+)?)?"
+    r"(?:on-?road\s+|fleet\s+)?(?:vehicles?|fleet|trucks?|forklifts?|yard\s+equipment|mobile\s+equipment)\b", re.I)
+_NEGATED = re.compile(r"\b(?:not|no|never|non|except|excluding|without)\b", re.I)
+_NEGATION = re.compile(r"\b(?:not|no|never|non|except|excluding|without)\b[^.;\n]{0,30}$", re.I)
+# The words after a match that make it part of a business name ("Radiant Heating Co", "Plant City Fuels").
+_NAME_TAIL = re.compile(
+    r"^\s*(?:&\s*\w+\s*)?(?:fuels?|petroleum|energy|propane|services?|supply|supplies|solutions|systems|co\b|company|"
+    r"inc\b|llc\b|corp\b|group|distributors?|distributing|station|stop|mart|market|ltd\b|works|repair|rentals?|sales|"
+    r"rd\b|road|st\b|street|ave\b|avenue|blvd|dr\b|drive|ln\b|lane|way\b|hwy|highway)", re.I)
+_STREET = re.compile(
+    r"\b\d+[a-z]?\s+(?:[a-z0-9.'-]+\s+){0,4}(?:rd|road|st|street|ave|avenue|blvd|boulevard|dr|drive|ln|lane|way|hwy|"
+    r"highway|pkwy|parkway|ct|court|pl|place|cir|circle|ter|terrace|trl|trail|pike)\b\.?|\bp\.?\s*o\.?\s+box\b",
+    re.I,
+)
+# A sentence about how the seller is paid, not about the vehicle the fuel went into.
+_PAYMENT_BOILERPLATE = re.compile(r"\baccept(?:ed|s)?\b|\bon\s+file\b|\bwelcome\b|\bhonou?red\b|\bnot\s+required\b",
+                                  re.I)
+
+UNDATED_LINE = "undated_line_not_read"  # a line with a quantity and no date was not read as a purchase: not informational
+
+USE = "use"
+NOTE = "note"
+PARTY = "party"
+OTHER = "other"
+
+
+def _corpus_text(parser_output: dict) -> str:
+    texts = [str(p.get("text") or "") for p in parser_output.get("pages") or [] if isinstance(p, dict)]
+    if not any(texts):
+        texts = [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
+    return "\n".join(texts)
+
+
+def _segments(text: str) -> list[tuple[str, str]]:
+    """(kind, text) for each part of the document: the text from a use label on is USE (NOTE for a notes, remarks or
+    comments label), from a party label on PARTY, and any other cell OTHER. A part runs to the next label or column gap; a label with nothing after it hands its kind
+    to the next cell ("Deliver to:" | "Plant 3")."""
+
+    parts: list[tuple[str, str]] = []
+    pending: str | None = None
+    for line in text.splitlines():
+        for cell in _CELL_GAP.split(line):
+            if not cell.strip():
+                continue
+            kind = pending or OTHER
+            pending = None
+            position = 0
+            for match in _LABELS.finditer(cell):
+                if cell[position:match.start()].strip():
+                    parts.append((kind, cell[position:match.start()]))
+                kind = NOTE if match.group("note") else USE if match.group("use") else PARTY
+                position = match.start()
+            rest = cell[position:]
+            parts.append((kind, rest))
+            label = _LABELS.match(rest)
+            if kind != OTHER and label is not None and not re.sub(r"[\W_]+", "", rest[label.end():]):
+                pending = kind
+    return parts
+
+
+def _is_party_shaped(text: str) -> bool:
+    """A company name (a legal suffix) or a street address: who, not where the fuel is used."""
+
+    words = set(re.sub(r"[\W_]+", " ", text.casefold()).split())
+    return bool(words & _LEGAL_SUFFIXES) or bool(_STREET.search(text))
+
+
+def _words(pattern: re.Pattern[str], text: str) -> list[str]:
+    return [" ".join(m.group(0).lower().split()) for m in pattern.finditer(text) if not _NAME_TAIL.match(text[m.end():])]
+
+
+def _tank_key(words: str) -> str:
+    return re.sub(r"[\W_]+", "", words.lower())
+
+
+def _tanks(text: str) -> list[tuple[str, bool]]:
+    """(words, the fleet's own tank) for each storage tank named in the text: a tank is the fleet's when the words
+    right after it say so ("Yard Tank 1 (vehicle fueling)"), unless they deny it ("not for vehicles")."""
+
+    found = []
+    for match in _TANK.finditer(text):
+        tail = text[match.end():]
+        if _NAME_TAIL.match(tail):
+            continue
+        fleet = _FLEET_TANK_TAIL.match(tail)
+        found.append((" ".join(match.group(0).lower().split()), fleet is not None and not _NEGATED.search(fleet.group(0))))
+    return found
+
+
+def stationary_evidence(parser_output: dict) -> list[tuple[str, str]]:
+    """(kind, words) of every stationary signal, kind being "equipment" (fuel-burning equipment or use), "tank" (a
+    storage tank the fuel goes into) or "site" (a plant, facility or building the fuel is used at). Equipment is read
+    from every line; tanks, sites and use words never from a party's part, an address or a company's name. A tank the
+    document itself names as the fleet's ("Yard Tank 1 (vehicle fueling)") is not one, wherever it is named."""
+
+    segments = _segments(_corpus_text(parser_output))
+    found: list[tuple[str, str]] = [("equipment", w) for _, text in segments for w in _words(_EQUIPMENT, text)]
+    if any(kind == NOTE for kind, _ in segments) and has_mobile_structure(parser_output):
+        # A note ("Remarks: process questions to fleet desk") beside fuel lines that each show a vehicle, a card or an
+        # odometer gives no soft use word or site; fuel-burning equipment named in it still counts (above).
+        segments = [(kind, text) for kind, text in segments if kind != NOTE]
+    parts = [(kind, text) for kind, text in segments
+             if not (kind == PARTY or (kind == OTHER and _is_party_shaped(text)))]
+    fleet_tanks = {_tank_key(words) for _, text in parts for words, fleet in _tanks(text) if fleet}
+    for kind, text in parts:
+        found += [("tank", words) for words, fleet in _tanks(text) if not fleet and _tank_key(words) not in fleet_tanks]
+        found += [("equipment", w) for w in _words(_USE_WORDS if kind in (USE, NOTE) else _LINE_USE_WORDS, text)]
+        found += [("site", w) for w in _words(_SITE_WORDS, text)]
+    return found
+
+
+def has_mobile_structure(parser_output: dict) -> bool:
+    """Per-transaction vehicle evidence: at least two fuel lines that each carry a card, or a vehicle under a vehicle
+    column (not a bare "Unit" holding tank names), or a table with an odometer, driver or plate column. One bulk
+    delivery into a tank or to a site is not mobile structure, whatever its footer says; nor are fills at several
+    places (a heating-oil route delivers to schools and offices)."""
+
+    return MobileCombustionExtractor().has_per_line_vehicle_evidence(parser_output)
+
+
+def has_stationary_signal(parser_output: dict) -> bool:
+    """True when the document says the fuel is used at a site. Fuel-burning equipment always counts. A storage tank or
+    a site counts unless the fuel lines themselves carry per-transaction vehicle evidence (a fleet log printed at a
+    plant, a card statement mailed to a building)."""
+
+    evidence = stationary_evidence(parser_output)
+    if any(kind == "equipment" for kind, _ in evidence):
+        return True
+    return bool(evidence) and not has_mobile_structure(parser_output)
+
+
+def stationary_signal_words(parser_output: dict) -> list[str]:
+    return sorted({words for _, words in stationary_evidence(parser_output)})
+
+
+def has_decisive_mobile_cue(parser_output: dict) -> bool:
+    """A cue that is vehicle context on its own (a fuel card, an odometer, a forklift, "vehicle fueling"), read where
+    the fuel is used: not in a party's name or address, a payment sentence ("fuel card accepted") or a negation."""
+
+    for kind, text in _segments(_corpus_text(parser_output)):
+        if kind == PARTY or _is_party_shaped(text) or _PAYMENT_BOILERPLATE.search(text):
+            continue
+        if any(not _NEGATION.search(text[:m.start()]) for m in DECISIVE_MOBILE_CUES.finditer(text)):
+            return True
+    return False
+
+
+def may_switch_to_mobile(parser_output: dict) -> bool:
+    """A document typed otherwise may be read as mobile only with vehicle evidence (per-line structure or a decisive
+    cue in context) and no stationary signal."""
+
+    if has_stationary_signal(parser_output):
+        return False
+    return has_mobile_structure(parser_output) or has_decisive_mobile_cue(parser_output) or (
+        MobileCombustionExtractor().has_retail_fills(parser_output))
 
 
 def fuel_use_cues(parser_output: dict) -> tuple[list[str], list[str]]:
@@ -180,6 +432,8 @@ EXTRA_COLUMNS: dict[str, tuple[str, ...]] = {
     "vehicle": ("unit #", "unit no", "unit number", "unit", "vehicle", "vehicle #", "vehicle id", "veh #", "asset",
                 "asset #", "asset id", "equipment", "truck #", "truck"),
     "card": ("card", "card #", "card no", "card number", "card last 4"),
+    # a periodic fuel log (no card) names the facility of each line in a column of its own
+    "facility": ("facility", "facility name"),
     # location and transaction are matched before merchant: "site city" / "merchant city" / "site address" are
     # a place, not the merchant's name, and a header is claimed by the first group that names it
     "location": ("site city", "site location", "site address", "site state", "merchant city", "merchant location",
@@ -383,7 +637,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     # each transaction (and its city) is where the fuel was dispensed, and each masked card is its own field; both
     # are kept per transaction and feed no number. False reads the station as the merchant and the card as the account.
     CARD_STATEMENT_AS_ISSUER = True
+    SKIP_QUANTITYLESS_DATED_ROWS = True  # oil / parts lines on a fuel-card statement carry no quantity
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
+    SUMS_METERS = False
     PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
     TWO_COLUMN_CSV = False  # a two-column CSV is read for stationary fuel only (a receipt read must not be preempted)
     INLINE_TOTAL_QUANTITY = False  # ... or "TOTAL 1,273.1 THERMS" inside a line of a statement
@@ -396,13 +652,155 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     UNIT_HEADERS = ("uom", "unit of measure", "u/m")
     EXTRA_COLUMNS = EXTRA_COLUMNS
     QTY_EXCLUDE = StationaryCombustionExtractor.QTY_EXCLUDE + ("odometer", "miles", "mpg", "km", "ppg", "/gal",
-                                                               "price/", "per gal", "per litre", "per liter")
+                                                               "price/", "per gal", "per litre", "per liter", "cylinder size", "capacity",
+                                                               "tank size")
     ALL_LABELS = _BASE_LABELS + tuple(
         label
         for group in (MERCHANT_LABELS + LOCATION_LABELS + VEHICLE_LABELS + TRANSACTION_ID_LABELS + DATE_LABELS
                       + CARD_LABELS + QUANTITY_LABELS + FUEL_LABELS)
         for label in group
     )
+
+    def _date_order_texts(self, rows: Sequence[Row]) -> list[str]:
+        """On a card statement the transaction dates decide the order, not the dates in the header prose (a due date
+        can be printed month-first on a statement whose lines are day-first)."""
+
+        lines = [c.text for r in rows if len(r.cells) >= 4 for c in r.cells[:1]
+                 if re.fullmatch(r"\d{1,2}/\d{1,2}(?:/\d{2,4})?", c.text.strip())]
+        return lines or super()._date_order_texts(rows)
+
+    _SHORT_DATE = re.compile(r"^(\d{1,2})/(\d{1,2})(?![\d/.\-])")
+
+    def _rows(self, parser_output: dict) -> list[Row]:
+        return self._with_statement_years(super()._rows(parser_output))
+
+    @staticmethod
+    def _statement_span(rows: Sequence[Row]) -> tuple[date, date] | None:
+        """The period a statement covers, from its header: the first line holding two full dates ("Billing period
+        04/01/2025 - 06/30/2025", "Cycle 01/20/25 to 02/19/25"), else one year back from a lone statement date."""
+
+        for row in rows[:40]:
+            if any(MobileCombustionExtractor._SHORT_DATE.match(c.text) for c in row.cells):
+                break  # the transactions start: the header is above
+            found = parse_dates(row.text)
+            if len(found) >= 2:
+                first, last = sorted(date.fromisoformat(d) for d in found[:2])
+                return first, last
+        for row in rows[:40]:
+            if re.search(r"statement date|closing date|date of statement|as of", row.text, re.IGNORECASE):
+                found = parse_dates(row.text)
+                if found:
+                    end = date.fromisoformat(found[0])
+                    return end - timedelta(days=366), end
+        return None
+
+    def _with_statement_years(self, rows: list[Row]) -> list[Row]:
+        """A transaction list that prints dates without a year ("01/24") gets the year the statement's own period
+        gives it, so the line is a dated purchase like any other. Nothing changes without such a period."""
+
+        short = [c for row in rows for c in row.cells if self._SHORT_DATE.match(c.text)]
+        if not short:
+            return rows
+        span = self._statement_span(rows)
+        if span is None:
+            return rows
+        first, last = span
+        day_first = any(int(m.group(1)) > 12 >= int(m.group(2)) for c in short if (m := self._SHORT_DATE.match(c.text))) \
+            and not any(int(m.group(2)) > 12 >= int(m.group(1)) for c in short if (m := self._SHORT_DATE.match(c.text)))
+        for cell in short:
+            match = self._SHORT_DATE.match(cell.text)
+            if match is None:
+                continue
+            month, day = (int(match.group(2)), int(match.group(1))) if day_first else (int(match.group(1)), int(match.group(2)))
+            options: list[date] = []
+            for year in range(first.year, last.year + 1):
+                try:
+                    options.append(date(year, month, day))
+                except ValueError:
+                    continue
+            if not options:
+                continue
+            chosen = min(options, key=lambda d: 0 if first <= d <= last else min(abs((d - first).days), abs((d - last).days)))
+            if not first - timedelta(days=45) <= chosen <= last + timedelta(days=45):
+                continue  # a month the statement cannot hold: not a date of this statement
+            cell.text = f"{month:02d}/{day:02d}/{chosen.year}" + cell.text[match.end():]
+        return rows
+
+    # A card section's banner on a statement grouped by card: "CARD ****4470 ACME FOODS LLC UNIT V-204 DRIVER H. Lee"
+    _CARD_BANNER = re.compile(
+        r"^(?:card|cardholder)\s*(?:no\.?|number|#)?\s*(?P<card>[*xX\u2022#]*\s*\d[\d*xX\u2022 -]{2,})"
+        r"(?:\s+(?P<holder>.+?))?\s*$", re.IGNORECASE)
+    _BANNER_VEHICLE = re.compile(r"\b(?:unit|vehicle|veh|asset|truck)\s*(?:no\.?|#)?\s*[:#]?\s*([A-Za-z0-9][\w-]*\d[\w-]*)",
+                                 re.IGNORECASE)
+    _BANNER_HOLDER_END = re.compile(r"\s+(?:unit|vehicle|veh|asset|truck|driver|plate)\b", re.IGNORECASE)
+
+    def _statement_customers(self, rows: Sequence[Row]) -> list[str]:
+        """The company the statement is addressed to: a company name in the header block (not the issuer on the
+        first line), before any transaction or card section."""
+
+        names: list[str] = []
+        for row in rows[1:14]:
+            if self._CARD_BANNER.match(row.cells[0].text) or any(self._SHORT_DATE.match(c.text) for c in row.cells):
+                break
+            for cell in row.cells:
+                text = cell.text.strip()
+                words = set(re.sub(r"[\W_]+", " ", text.casefold()).split())
+                if (words & _LEGAL_SUFFIXES and not words & _ISSUER_WORDS and len(text) < 80 and not re.search(r"\d{3,}|@|www\.|\$|:", text)
+                        and self._looks_like_org_name(text)):
+                    names.append(text)
+        return names
+
+    def _read_card_sections(
+        self, rows: Sequence[Row], records: list[UsageRecord]
+    ) -> tuple[list[UsageRecord], list[tuple[str, str]], list[tuple[str, str]]]:
+        """Lines of a statement grouped by card take the vehicle their section banner names. The lines of a card whose
+        holder is clearly another company are left out (with a note) only when the statement has a clear customer
+        identity AND at least one of its cards positively matches it (so the identity is confirmed by the statement
+        itself); a holder that merely differs is kept and flagged for a check. Returns (kept lines, left out
+        (card, holder), to check (card, holder))."""
+
+        if not records:
+            return records, [], []
+        banner_of: dict[int, Row | None] = {}
+        current: Row | None = None
+        for row in rows:
+            if len(row.cells) == 1 and self._CARD_BANNER.match(row.cells[0].text.strip()):
+                current = row
+            banner_of[row.index] = current
+        if current is None:
+            return records, [], []
+        customers = self._statement_customers(rows)
+        holders: list[tuple[UsageRecord, Row | None, str, str, str]] = []  # record, banner, card, holder, verdict
+        for record in records:
+            line = record.quantity.row
+            banner = banner_of.get(line.index) if line is not None else None
+            match = self._CARD_BANNER.match(banner.cells[0].text.strip()) if banner is not None else None
+            if match is None or banner is None:
+                holders.append((record, None, "", "", "unknown"))
+                continue
+            holder = self._BANNER_HOLDER_END.split((match.group("holder") or "").strip())[0].strip()
+            words = set(re.sub(r"[\W_]+", " ", holder.casefold()).split())
+            verdict = "unknown"
+            if customers and words & _LEGAL_SUFFIXES:
+                verdict = "own" if _is_customer(holder, customers) else "other"
+            holders.append((record, banner, masked_card(match.group("card")) or "", holder, verdict))
+        confirmed = any(v == "own" for *_, v in holders)
+        kept: list[UsageRecord] = []
+        left_out: dict[str, str] = {}
+        to_check: dict[str, str] = {}
+        for record, banner, card, holder, verdict in holders:
+            if verdict == "other":
+                if confirmed:
+                    left_out.setdefault(card, holder)
+                    continue
+                to_check.setdefault(card, holder)
+            if banner is not None:
+                vehicle = self._BANNER_VEHICLE.search(banner.cells[0].text)
+                if vehicle is not None and "vehicle" not in record.extra:
+                    record.extra["vehicle"] = Located(vehicle.group(1), [banner.cells[0]], banner, CONF_TABLE,
+                                                      context=banner.cells[0].text)
+            kept.append(record)
+        return kept, sorted(left_out.items()), sorted(to_check.items())
 
     def _fuel(self, text: str) -> tuple[str, str] | None:
         hit = normalize_mobile_fuel(text)
@@ -433,6 +831,80 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             return False
         return super().confirms(parser_output)
 
+    _PER_LINE_VEHICLE_HEADER = re.compile(r"\bodometer\b|\bodo\b|\bdriver\b|\bplate\b|\bmiles\b|\bmileage\b", re.I)
+    # A column that names vehicles. "Unit", "Asset" or "Equipment" alone can hold tanks ("AST-1", "1", "2") and is
+    # not vehicle evidence by itself.
+    _VEHICLE_HEADER = re.compile(r"\b(?:vehicles?|veh|trucks?|tractors?|plates?|fleet|card|odometer|odo|driver)\b", re.I)
+    _TANK_NAME = re.compile(r"\btanks?\b|\bast\b|^ast-?\d|\bday\s+tank", re.I)
+
+    def _usage_records(self, rows: list[Row]) -> list[UsageRecord]:
+        token = _DAY_FIRST.set(slash_dates_are_day_first(self._date_order_texts(rows)))
+        try:
+            records = self._quantity_records(rows)
+            records, _, _ = self._read_card_sections(rows, records)
+        finally:
+            _DAY_FIRST.reset(token)
+        return records
+
+    @staticmethod
+    def _header_above(rows: Sequence[Row], records: Sequence[UsageRecord]) -> Row | None:
+        lines = [r.quantity.row for r in records if r.quantity.row is not None]
+        if not lines:
+            return None
+        first = min(line.index for line in lines)
+        return next((rows[i] for i in range(first - 1, max(-1, first - 4), -1) if len(rows[i].cells) >= 3), None)
+
+    def has_per_line_vehicle_evidence(self, parser_output: dict) -> bool:
+        """Two or more fuel lines that each carry a card, or a vehicle (not a tank's name) under a column that names
+        vehicles, or that sit under an odometer, driver or plate column."""
+
+        rows = self._rows(parser_output)
+        records = self._usage_records(rows)
+        if len(records) < 2:
+            return self._vehicle_table_in_text(rows)
+        if sum(1 for r in records if r.extra.get("card")) >= 2:
+            return True
+        header = self._header_above(rows, records)
+        header_text = " ".join(c.text for c in header.cells) if header is not None else ""
+        if self._PER_LINE_VEHICLE_HEADER.search(header_text):
+            return True
+        vehicles = [v for r in records if (v := r.extra.get("vehicle")) is not None and not self._TANK_NAME.search(v.raw)]
+        if len(vehicles) >= 2 and (self._VEHICLE_HEADER.search(header_text) or any(
+                self._VEHICLE_HEADER.search(v.context or "") for v in vehicles)):
+            return True
+        return self._vehicle_table_in_text(rows)
+
+    def has_retail_fills(self, parser_output: dict) -> bool:
+        """Dated fills at two or more named places (merchant or location columns)."""
+
+        rows = self._rows(parser_output)
+        records = self._usage_records(rows)
+        sites = {_norm(located.raw) for r in records for key in ("merchant", "location")
+                 if (located := r.extra.get(key)) is not None and r.start is not None}
+        return len(sites) >= 2
+
+    _VEHICLE_COLUMN = re.compile(r"\b(?:vehicle|veh|card|odometer|odo|driver|plate|truck)\b", re.I)
+    _QUANTITY_COLUMN = re.compile(r"\b(?:gallons?|gal|litres?|liters?|qty|quantity|volume)\b", re.I)
+    _DATED_LINE = re.compile(r"^\s*\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b")
+
+    def _vehicle_table_in_text(self, rows: Sequence[Row]) -> bool:
+        """The same structure when the table's columns ran together into one line of text: a header naming a date, a
+        vehicle / card / odometer / driver column and a quantity, with two or more dated lines under it."""
+
+        for position, row in enumerate(rows):
+            text = row.text
+            if not (re.search(r"\bdate\b", text, re.I) and self._QUANTITY_COLUMN.search(text)
+                    and self._VEHICLE_COLUMN.search(text)):
+                continue
+            dated = 0
+            for line in rows[position + 1:position + 60]:
+                if not self._DATED_LINE.match(line.text):
+                    break
+                dated += 1
+            if dated >= 2:
+                return True
+        return False
+
     # ---------------------------------------------------------------------------------
     def _extract(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                  document_id: str) -> ExtractionOutcome:
@@ -443,7 +915,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 "while OCR is off, or an empty file). Upload a text-based PDF or enable OCR.",
             })
         doc_fuel = self._document_fuel(rows)
-        records = self._quantity_records(rows)
+        records, subtotal_notes = self._quantity_records_and_notes(rows)
+        records, skipped_cards, checked_cards = self._read_card_sections(rows, records)
         unit_hint = self._document_unit(rows)
         units = {fuel_units.find_unit(r.unit_raw or (unit_hint.raw if unit_hint else "")) for r in records}
         if records and units <= ELECTRIC_UNITS:
@@ -488,9 +961,10 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         }
         doc_date = self._find_labeled(rows, DATE_LABELS, accept=lambda v: parse_date(v) is not None)
         if doc_date is None:
-            doc_date = self._document_period(rows)[0]
+            doc_date = self._date_in_text_line(rows) or self._document_period(rows)[0]
 
         candidates: list[dict] = []
+        undated_notes: list[str] = []
         record_list: list[UsageRecord | None] = list(records) if records else [None]
         multi = len(record_list) > 1
         for index, record in enumerate(record_list, start=1):
@@ -502,6 +976,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             record_candidates: list[dict] = []
             for target in targets:
                 field_id = str(target.get("field_id") or "")
+                if field_id in ("facility_name", "service_period_start", "service_period_end") and not (
+                        self._has_facility(record) if field_id == "facility_name" else self._has_period(record, values)):
+                    continue  # optional: only where the table prints a facility column, or a month or period column
                 if field_id == "card_number" and not (
                         self.CARD_STATEMENT_AS_ISSUER and record is not None and "card" in record.extra
                         and document.get("issuer") is not None):
@@ -514,6 +991,16 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 for candidate in record_candidates:
                     candidate["display_label"] = f"{candidate['display_label']} ({label})"
                     candidate["source_reference"]["record_key"] = record_key
+            undated = record.extra.get("undated_line") if record is not None else None
+            if undated is not None:
+                # a line with a quantity and no date under a total line was not read as a purchase: the record next to it
+                # is flagged so a person looks, and the line is named in the notes
+                for candidate in record_candidates:
+                    if candidate["field_name"] == "activity_quantity" and UNDATED_LINE not in candidate["validation_flags"]:
+                        candidate["validation_flags"] = [*candidate["validation_flags"], UNDATED_LINE]
+                undated_notes.append(f"Check: an undated line with a quantity ({mask_card_numbers(undated.raw)}) follows a "
+                                     f"total line next to record {index}. It is not read as a purchase; check whether it "
+                                     "belongs to that fuelling.")
             candidates.extend(record_candidates)
         for candidate in candidates:  # never keep full card numbers anywhere
             candidate["raw_value"] = mask_card_numbers(candidate["raw_value"])
@@ -523,7 +1010,12 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             for key in ("text_snippet", "context"):
                 if key in ref:
                     ref[key] = mask_card_numbers(ref.get(key))
-        return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0)
+        notes = [f"Left out the lines of card {card}: it is held by {holder}, not by this account's customer."
+                 for card, holder in skipped_cards]
+        notes += [f"Check: card {card} is held by {holder}, which differs from this account's customer. Its lines are kept."
+                  for card, holder in checked_cards]
+        notes += subtotal_notes + undated_notes
+        return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
     # ---------------------------------------------------------------------------------
     def _mobile_candidate(self, target: dict, field_id: str, record: UsageRecord | None, values: dict[str, Any],
@@ -531,7 +1023,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                           fuel_loc: Located, document_id: str, evidence_id: str, record_key: str | None,
                           record_index: int | None, parser_output: dict) -> dict:
         args = (document_id, evidence_id, record_key, record_index)
-        if field_id in ("activity_quantity", "activity_unit"):
+        if field_id in ("activity_quantity", "activity_unit", "service_period_start", "service_period_end"):
             return self._record_candidate(target, values, *args, parser_output)
         if field_id == "transaction_date":
             hit = values.get("service_period_start")
@@ -543,12 +1035,17 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             if normalized_fuel is None:
                 return self._missing(target, *args)
             flags = []
+            fuel_value = normalized_fuel[0]
+            if fuel_value == "diesel" and normalized_fuel[1] is not None and normalized_fuel[1] < 100:
+                # A biodiesel blend (B5, B20) is not plain diesel, and the emission factors have no blend category
+                # (only "Biodiesel (100%)"): the fuel is left for the reviewer to choose; the blend share is kept.
+                fuel_value = biodiesel_blend_fuel(normalized_fuel[1])
             allowed = (target.get("normalization") or {}).get("allowed_values") or []
-            if allowed and normalized_fuel[0] not in allowed:
+            if allowed and fuel_value not in allowed:
                 flags.append("value_not_in_allowed_values")
             if normalized_fuel[1] is not None and normalized_fuel[1] < 100:
                 flags.append("biofuel_blend")
-            return self._candidate(target, fuel_loc, fuel_loc.raw, normalized_fuel[0], None, *args, parser_output,
+            return self._candidate(target, fuel_loc, fuel_loc.raw, fuel_value, None, *args, parser_output,
                                    flags)
         if field_id == "biofuel_blend_pct":
             return self._blend_candidate(target, record, normalized_fuel, fuel_loc, document, *args, parser_output)
@@ -556,7 +1053,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             return self._candidate_for_text(target, document.get("statement_date"), *args, parser_output, field_id)
         column = {"merchant_or_supplier": "merchant", "fueling_location": "location",
                   "vehicle_or_equipment_id": "vehicle", "transaction_id": "transaction",
-                  "account_number": "card", "card_number": "card"}.get(field_id)
+                  "account_number": "card", "card_number": "card", "facility_name": "facility"}.get(field_id)
         if column is None:
             return self._missing(target, *args, ["unsupported_extraction_method"])
         located = record.extra.get(column) if record is not None else None
@@ -588,6 +1085,28 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         candidate = self._candidate_for_text(target, located, *args, parser_output, field_id)
         candidate["validation_flags"].extend(masked)
         return candidate
+
+    @staticmethod
+    def _has_facility(record: UsageRecord | None) -> bool:
+        """A facility column on a periodic fuel log: lines of a fuel by month or date, with no card and no vehicle of
+        their own. Never on a card statement ("facility" can be a station or a unit there), and never on a fleet log by
+        vehicle, where it is the truck's home base and the fuel is counted by vehicle, not by facility: a wrong
+        facility is worse than none."""
+
+        return (record is not None and "facility" in record.extra
+                and "card" not in record.extra and "vehicle" not in record.extra)
+
+    @staticmethod
+    def _has_period(record: UsageRecord | None, values: dict[str, Any]) -> bool:
+        """The line's own dates cover a month or a period (a month or period column, a date range in its row), not one
+        day: its two dates differ. A period the document's header prints for every line is not the line's own. The
+        transaction date is still read, as before: the mobile calculation counts a record by it."""
+
+        if record is None or record.start is None or record.end is None:
+            return False
+        start, end = values.get("service_period_start"), values.get("service_period_end")
+        # entirely inside one calendar month, so it can never disagree with how the transaction date counts
+        return bool(start and end and start[1] != end[1] and start[1][:7] == end[1][:7])
 
     @staticmethod
     def _blend_text(text: str) -> dict[str, Any] | None:
@@ -696,6 +1215,44 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         return Located(f"{merchant.raw}, {place.raw}", [*merchant.cells, *place.cells], merchant.row,
                        min(merchant.confidence, place.confidence), context=merchant.context)
 
+    # Delivery, transaction, ship and service dates are the date of the fuel; a due, statement, print or invoice date,
+    # or a terms line, is not.
+    _DATE_WORD = re.compile(
+        r"(?<![A-Za-z])(?P<label>(?:delivery|delivered|transaction|ticket|ship(?:ping|ped)?|service|sale|fill|fuel(?:ing)?)"
+        r"\s+date|date\s+(?:delivered|shipped)|(?<!due )(?<!print )(?<!statement )(?<!invoice )(?<!order )date)\b"
+        r"\s*[:#]?\s*",
+        re.IGNORECASE,
+    )
+
+    _NOT_THE_FUEL_DATE = re.compile(r"\b(?:due|payment|print(?:ed)?|statement|invoice|order|terms?)\s*[:#-]?\s*$", re.I)
+
+    def _date_in_text_line(self, rows: Sequence[Row]) -> Located | None:
+        """A date printed after a delivery / transaction / ship / service DATE inside a line of plain text ("TKT#
+        SR0304-7712 DATE 03/04/2025 TERMINAL Boise Rack"). A bare DATE counts only when the line holds no due, terms
+        or statement wording; a due-date-only ticket gives no date (the record is held, as with any undated one)."""
+
+        found: list[tuple[int, Located]] = []
+        for row in rows[:30]:
+            for position, cell in enumerate(row.cells):
+                low = cell.text.lower()
+                for match in self._DATE_WORD.finditer(cell.text):
+                    hit = parse_date(cell.text[match.end():])
+                    if hit is None or hit[1] != 0:
+                        continue
+                    specific = " " in match.group("label").strip()
+                    if not specific and re.search(r"\bdue\b|\bterms?\b|\bnet \d+|statement|invoice|print", low):
+                        continue
+                    if not specific:
+                        # "DUE" and "DATE 04/03/2025" in two cells: the word before the bare DATE decides
+                        before = cell.text[:match.start()]
+                        if not before.strip() and position > 0:
+                            before = row.cells[position - 1].text
+                        if self._NOT_THE_FUEL_DATE.search(before):
+                            continue
+                    located = Located(cell.text[match.end():][:hit[2]], [cell], row, CONF_DOCUMENT_SCAN, context=cell.text)
+                    found.append((0 if specific else 1, located))
+        return min(found, key=lambda f: f[0])[1] if found else None
+
     def _issuer(self, rows: Sequence[Row]) -> Located | None:
         """The organisation at the top of a laid-out card statement: the largest text near the top of page 1 (a
         guess at the first line of plain text is not enough to say who issued a card)."""
@@ -754,7 +1311,12 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         return bool(re.search(r"\d", token)) and parse_date(value) is None and not value.startswith("$")
 
     def _quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
-        records = super()._quantity_records(rows) or self._receipt_records(rows)
+        return self._quantity_records_and_notes(rows)[0]
+
+    def _quantity_records_and_notes(self, rows: Sequence[Row]) -> tuple[list[UsageRecord], list[str]]:
+        records = super()._quantity_records(rows)
+        records = self._one_record_per_delivery(rows, records) if records else (
+            self._receipt_records(rows) or self._delivery_line_records(rows))
         for record in records:
             # A "Unit" column holding GAL / L is a unit of measure, not a vehicle.
             vehicle = record.extra.get("vehicle")
@@ -762,6 +1324,307 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 del record.extra["vehicle"]
                 if record.unit_raw is None:
                     record.unit_raw, record.unit_located = vehicle.raw, vehicle
+        return self._without_subtotal_rows(records)
+
+    # --- subtotal rows and undated lines ------------------------------------------------------------------------
+    # A dated line that only restates the transactions above it ("03/31/25  Daily total  410.2") is not a purchase:
+    # counted, it would double the day. It is found by what it says (a daily, weekly or sub total label) and by what it
+    # is (its quantity is the sum of the same day's lines, and it names no vehicle, card or station while they do).
+    # A label that is only a total: "Daily total", "Week ending 03/28 total", "Week 13 total", "Monthly sub total",
+    # "Card total", "****4470 Total", a bare "Total" or "Subtotal".
+    _SUBTOTAL_LABEL = re.compile(
+        r"^(?:[\w*#./-]*\d[\w*#./-]*\s+)?"
+        r"(?:(?:daily|day|weekly|week|wk|monthly|month|date|card|vehicle|unit)(?:\s+(?:ending|of|no|number))?"
+        r"(?:\s+[\w*#./-]*\d[\w*#./-]*)?\s+)?"
+        r"(?:sub-?\s?)?totals?$")
+    # "Total for 03/31/25", "Total by card": a total of what follows. "Total for Less Fuel" names a station.
+    _SUBTOTAL_OF = re.compile(r"^(?:sub-?\s?)?totals?\s+(?:for|by)(?:\s+(?P<what>.*))?$")
+    _SUBTOTAL_OF_PLAIN = re.compile(r"^(?:(?:the|each|per)\s+)*(?:date|day|week|month|card|vehicle|unit|product|fuel)?$")
+    _IDENTITY_COLUMNS = ("vehicle", "card", "merchant", "location", "transaction")
+    _SUM_TOLERANCE = 0.0005
+
+    @staticmethod
+    def _label_text(text: str) -> str:
+        return re.sub(r"\s+", " ", re.sub(r"[:;,#*]+", " ", _blank_dates(_norm(text)))).strip(" -")
+
+    _STRONG_START = re.compile(r"^(?:daily|day|weekly|week|wk|monthly|month|date)\b")
+
+    @classmethod
+    def _label_kind(cls, label: str, row: Row, cell: Any, quantity_cells: set[int]) -> str | None:
+        """"strong" for a label that is only a total of a day, week, month, card or sub total (a purchase never reads
+        so); "conditional" for a bare "Total", or a total behind a number ("76 Total", "Card 4470 Total"): a station
+        or a vehicle can be called so; "of" for "Total for / by <name>"."""
+
+        of = cls._SUBTOTAL_OF.match(label)
+        if of is not None:
+            return "strong" if cls._SUBTOTAL_OF_PLAIN.match((of.group("what") or "").strip()) else "of"
+        if cls._SUBTOTAL_LABEL.match(label) is None:
+            return None
+        if re.fullmatch(r"totals?", label) is not None:
+            return "conditional"
+        if re.fullmatch(r"sub-?\s?totals?", label) is not None or cls._STRONG_START.match(label) or not re.search(r"\d", label):
+            return "strong"
+        return "conditional"
+
+    @classmethod
+    def _total_labels(cls, record: UsageRecord) -> list[tuple[str, Any]]:
+        row = record.quantity.row
+        if row is None:
+            return []
+        quantity_cells = {id(c) for c in record.quantity.cells}
+        found = []
+        for cell in row.cells:
+            label = cls._label_text(cell.text)
+            if id(cell) in quantity_cells or not label or len(label.split()) > 6:
+                continue
+            kind = cls._label_kind(label, row, cell, quantity_cells)
+            if kind is not None:
+                found.append((kind, cell))
+        return found
+
+    @classmethod
+    def _is_subtotal_label_row(cls, record: UsageRecord) -> bool:
+        """A dated line with a total label in one of its cells. A label that is only a total of a day, week, month,
+        card or sub total drops the line even when it repeats the vehicle and card. A bare "Total", a total behind a
+        number, and "Total for / by" followed by a name drop it only when the line names no card or vehicle of its own
+        and every other cell is a number or a date (a station or a vehicle called Total, "76 Total", is a purchase);
+        with a card or vehicle of its own it needs the sum (``_is_conditional_total``)."""
+
+        row = record.quantity.row
+        if row is None:
+            return False
+        quantity_cells = {id(c) for c in record.quantity.cells}
+        own_identity = "card" in record.extra or "vehicle" in record.extra
+        for kind, cell in cls._total_labels(record):
+            if kind == "strong":
+                return True
+            if not own_identity and all(
+                    other is cell or id(other) in quantity_cells or not _blank_dates(other.text).strip(" -/")
+                    or parse_number(_blank_dates(other.text)) is not None for other in row.cells):
+                return True
+        return False
+
+    @classmethod
+    def _is_conditional_total(cls, record: UsageRecord) -> bool:
+        """A line with a conditional total label and a card or vehicle of its own: a subtotal only if its quantity is
+        the sum of the lines above it."""
+
+        return ("card" in record.extra or "vehicle" in record.extra) and any(
+            kind != "strong" for kind, _ in cls._total_labels(record))
+
+    @staticmethod
+    def _sums_the_lines_above(records: Sequence[UsageRecord], position: int, dropped: set[int]) -> bool:
+        """The quantity of ``records[position]`` is the sum of the kept lines right above it (two or more, back to some
+        line) or of the lines above it that carry its own card."""
+
+        total = parse_number(records[position].quantity.raw)
+        above = [r for r in records[:position] if id(r) not in dropped]
+        if total is None:
+            return False
+        card = records[position].extra.get("card")
+        pools = [above[-k:] for k in range(2, len(above) + 1)]
+        if card is not None:
+            same = [r for r in above if (c := r.extra.get("card")) is not None and _norm(c.raw) == _norm(card.raw)]
+            pools.append(same if len(same) >= 2 else [])
+        for pool in pools:
+            quantities = [parse_number(r.quantity.raw) for r in pool]
+            if pool and all(q is not None for q in quantities):
+                value = math.fsum(q[0] for q in quantities if q is not None)
+                if value > 0 and abs(total[0] - value) <= max(MobileCombustionExtractor._SUM_TOLERANCE * value, 0.01):
+                    return True
+        return False
+
+    def _sums_the_days_lines(self, records: Sequence[UsageRecord], dropped: set[int]) -> set[int]:
+        """The lines that are the sum of the other lines of their own date: the first or last line of the day's run,
+        two or more lines to sum, one unit, and no vehicle, card or station of their own while those lines have one
+        (a table with no such column at all is judged by the sum and the position alone)."""
+
+        days: dict[str, list[int]] = {}
+        for position, record in enumerate(records):
+            if id(record) not in dropped and record.start is not None:
+                days.setdefault(_norm(record.start.raw), []).append(position)
+        found: set[int] = set()
+        for positions in days.values():
+            if len(positions) < 3 or positions[-1] - positions[0] + 1 != len(positions):
+                continue  # fewer than two lines and their sum, or another day's lines between them
+            for position in (positions[-1], positions[0]):
+                record = records[position]
+                others = [records[q] for q in positions if q != position]
+                quantities = [parse_number(r.quantity.raw) for r in (record, *others)]
+                if any(q is None for q in quantities) or len({_norm(r.unit_raw or "") for r in (record, *others)}) != 1:
+                    continue
+                values = [q[0] for q in quantities if q is not None]
+                same_fuel = [v for r, v in zip(others, values[1:]) if r.fuel is not None and record.fuel is not None
+                             and _norm(r.fuel.raw) == _norm(record.fuel.raw)]
+                if not any(abs(values[0] - total) <= max(self._SUM_TOLERANCE * total, 0.01)
+                           for total in (math.fsum(values[1:]), math.fsum(same_fuel)) if total > 0):
+                    continue
+                if any(key in record.extra for key in self._IDENTITY_COLUMNS) and any(
+                        key in r.extra for r in others for key in self._IDENTITY_COLUMNS):
+                    continue  # it names a vehicle or card of its own: a purchase that happens to equal the others' sum
+                if not any(key in r.extra for r in (record, *others) for key in self._IDENTITY_COLUMNS) and (
+                        record.fuel is not None):
+                    continue  # no identity column at all: a line that names a product is a fill, whatever its sum
+                found.add(id(record))
+                break
+        return found
+
+    def _without_subtotal_rows(self, records: list[UsageRecord]) -> tuple[list[UsageRecord], list[str]]:
+        """The records without their subtotal lines, and a note for each line left out."""
+
+        dropped = {id(r) for r in records if self._is_subtotal_label_row(r)}
+        dropped |= self._sums_the_days_lines(records, dropped)
+        dropped |= {id(r) for p, r in enumerate(records) if id(r) not in dropped and self._is_conditional_total(r)
+                    and self._sums_the_lines_above(records, p, dropped)}
+        if not dropped:
+            return records, []
+        kept = [r for r in records if id(r) not in dropped]
+        notes: list[str] = []
+        for position, record in enumerate(records):
+            if id(record) not in dropped:
+                continue
+            line = " ".join(mask_card_numbers(record.quantity.row.text if record.quantity.row else record.quantity.raw).split())
+            notes.append(f"Left out a subtotal line ({line}): it restates the transactions around it, so it is not another "
+                         "purchase.")
+            carried = record.extra.get("undated_line")
+            if carried is not None:  # an undated line noted on it goes to the nearest line kept
+                nearest = next((r for r in reversed(records[:position]) if id(r) not in dropped),
+                               next((r for r in records[position:] if id(r) not in dropped), None))
+                if nearest is not None:
+                    self._note_undated_line(nearest, carried)
+        return kept, notes
+
+    @staticmethod
+    def _note_undated_line(record: UsageRecord, line: Located) -> None:
+        held = record.extra.get("undated_line")
+        if held is None:
+            record.extra["undated_line"] = line
+        elif line.raw not in held.raw:
+            record.extra["undated_line"] = replace(held, raw=f"{held.raw} | {line.raw}", cells=[*held.cells, *line.cells])
+
+    def _table_records_core(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
+        records = super()._table_records_core(rows, header_row, columns)
+        records = self._with_table_facility(header_row, columns, records)
+        return self._with_undated_lines_noted(rows, header_row, columns, records)
+
+    _FACILITY_HEADERS = ("facility", "facility name")
+
+    def _with_table_facility(self, header_row: Row, columns: dict[str, int],
+                             records: list[UsageRecord]) -> list[UsageRecord]:
+        """The facility column is kept only for a table with no vehicle and no card column (a periodic fuel log), whatever
+        a row's own cells hold, and only when its header is exactly "Facility" or "Facility name" ("Facility
+        (supplier)" is not one)."""
+
+        index = columns.get("facility")
+        if index is None:
+            return records
+        header = _norm(header_row.cells[index].text).strip(" :#") if index < len(header_row.cells) else ""
+        if header not in self._FACILITY_HEADERS or "vehicle" in columns or "card" in columns:
+            for record in records:
+                record.extra.pop("facility", None)
+        return records
+
+    def _with_undated_lines_noted(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int],
+                                  records: list[UsageRecord]) -> list[UsageRecord]:
+        """A line with a quantity and no date under a total line, inside a table that goes on with dated lines, is not
+        read as a purchase (it may be the continuation of one, or a second fuel line of it). It is never dropped
+        without a trace: it is noted on the nearest purchase above it (else below), and that record is flagged."""
+
+        lines = [r.quantity.row.index for r in records if r.quantity.row is not None]
+        if not lines or "quantity" not in columns:
+            return records
+        header_cells = header_row.cells
+        read = set(lines)
+        after_total = False
+        for row in rows[header_row.index + 1:max(lines)]:
+            if row.index in read or row.page != header_row.page:
+                continue
+            assigned = self._assign_columns(row, header_cells)
+            date_cells = [assigned[columns[k]] for k in ("date", "start", "end", "range", "label_period")
+                          if k in columns and columns[k] in assigned]
+            first = _norm(row.cells[0].text)
+            dated = any(parse_date(c.text) for c in row.cells)
+            if self._total_label_at(row, date_cells) is not None or (
+                    not dated and any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS)):
+                after_total = True
+                continue
+            if dated:
+                after_total = False
+                continue
+            quantity = assigned.get(columns["quantity"])
+            if not after_total or quantity is None or parse_number(quantity.text) is None:
+                continue
+            product = assigned.get(columns["product"]) if "product" in columns else None
+            unit = assigned.get(columns["unit"]) if "unit" in columns else None
+            if (product is not None and self._fuel(product.text) is None) or (
+                    unit is not None and self._canonical_unit(unit.text) is None):
+                continue  # oil, parts, a rental: not a fuel quantity
+            above = [r for r in records if r.quantity.row is not None and r.quantity.row.index < row.index]
+            below = [r for r in records if r.quantity.row is not None and r.quantity.row.index > row.index]
+            owner = max(above, key=lambda r: r.quantity.row.index if r.quantity.row else -1) if above else (
+                min(below, key=lambda r: r.quantity.row.index if r.quantity.row else 0) if below else None)
+            if owner is not None:
+                self._note_undated_line(owner, Located(" ".join(row.text.split()), [quantity], row, CONF_TABLE,
+                                                       context=row.text))
+        return records
+
+    _COMPARTMENT_HEADER = re.compile(r"^(?:comp(?:artment)?s?|cmpt|cmp|compt)\.?(?:\s*(?:no|#))?$", re.IGNORECASE)
+
+    def _one_record_per_delivery(self, rows: Sequence[Row], records: list[UsageRecord]) -> list[UsageRecord]:
+        """A delivery loaded in compartments ("Comp. | Product | Gross gal | Net gal", one line each, then a total)
+        is one delivery: the table's own total replaces the compartments when it equals their sum and the product is
+        the same. Anything else is kept as read."""
+
+        first, last = records[0].quantity.row, records[-1].quantity.row
+        if len(records) < 2 or first is None or last is None or first.index < 1:
+            return records
+        header = rows[first.index - 1]
+        if not header.cells or not self._COMPARTMENT_HEADER.match(header.cells[0].text.strip()):
+            return records
+        if len({_norm(r.fuel.raw) if r.fuel else "" for r in records}) != 1:
+            return records
+        if last.index + 1 >= len(rows):
+            return records
+        total_row = rows[last.index + 1]
+        if not re.match(r"^total", _norm(total_row.cells[0].text)):
+            return records
+        parsed = [parse_number(r.quantity.raw) for r in records]
+        if not all(parsed):
+            return records
+        wanted = math.fsum(p[0] for p in parsed if p)
+        for cell in total_row.cells[1:]:
+            hit = parse_number(cell.text)
+            if hit is not None and abs(hit[0] - wanted) <= max(0.0005 * wanted, 0.01):
+                head = records[0]
+                return [replace(head, quantity=Located(hit[1], [cell], total_row, CONF_TABLE, context=total_row.text),
+                                extra=dict(head.extra))]
+        return records
+
+    # "ULSD #2   5,485 gal   3.5520   19,482.72": a billed fuel line whose quantity times price is its amount
+    _DELIVERY_LINE_RE = re.compile(
+        r"(?P<qty>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?P<unit>gallons?|gals?|litres?|liters?|ltrs?)\s+"
+        r"\$?(?P<price>\d+\.\d+)\s+\$?(?P<amount>\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s*$", re.IGNORECASE)
+
+    def _delivery_line_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """Bulk delivery tickets printed as plain text: one record per billed fuel line (quantity, unit, price,
+        amount). A line that is not a fuel (a fee) or whose figures do not multiply out is not read."""
+
+        records: list[UsageRecord] = []
+        for row in rows:
+            line = row.text
+            match = self._DELIVERY_LINE_RE.search(line)
+            if match is None or NON_FUEL_PATTERNS.search(line):
+                continue
+            label = line[:match.start()].strip()
+            qty, price, amount = (float(match.group(g).replace(",", "")) for g in ("qty", "price", "amount"))
+            if self._fuel(label) is None or abs(qty * price - amount) > max(0.005 * amount, 0.02):
+                continue
+            # the cell that holds the quantity (a whole line when the ticket is plain text)
+            cell = next((c for c in row.cells if match.group("qty") in c.text), row.cells[0])
+            records.append(UsageRecord(
+                quantity=Located(match.group("qty").replace(",", ""), [cell], row, CONF_TABLE, context=line),
+                unit_raw=match.group("unit"), unit_located=None, hint=None,
+                fuel=Located(label, [row.cells[0]], row, CONF_TABLE)))
         return records
 
     def _receipt_records(self, rows: Sequence[Row]) -> list[UsageRecord]:

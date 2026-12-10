@@ -37,6 +37,7 @@ from backend.app.domain import fuel_units
 from backend.app.services.stationary_combustion_extractor import (
     ACCOUNT_LABELS,
     RANGE_PERIOD_LABELS,
+    Cell,
     Row,
     _norm,
     parse_date,
@@ -99,6 +100,74 @@ def _labelled_period(row: Row) -> tuple[str, tuple[str, str]] | None:
                     return label, (dates[0], dates[1])
                 break
     return None
+
+
+# A period printed as a table, not on a labelled line: "Meter | From | To | Days | Usage" over
+# "GM-7731904 | 01/01/2025 | 01/31/2025 | 31 | 3,964 therm". Only plain start and end headings count (not the
+# read dates of a meter), and only the first data row under the header: a usage-history table lists many periods
+# under one heading and does not start a statement per line.
+_TABLE_PERIOD_LABEL = "from/to table"
+_TABLE_START_HEADS = frozenset({"from", "from date", "start", "start date", "service from", "period start",
+                                "billing period start", "bill start", "bill start date", "service start"})
+_TABLE_END_HEADS = frozenset({"to", "to date", "end", "end date", "service to", "period end", "billing period end",
+                              "bill end", "bill end date", "through", "service end"})
+_TABLE_DATA_REACH = 2  # the data row is the next one (a blank gap row aside)
+
+
+def _cell_date(text: str) -> str | None:
+    """The ISO date when the cell holds nothing but a date."""
+
+    found = parse_date(text)
+    if found is None or found[1] != 0 or text[found[2]:].strip(" ,"):
+        return None
+    return found[0]
+
+
+def _same_column(header: Row, at: int, data: Row) -> Cell | None:
+    """The cell of ``data`` that sits under the ``at``-th cell of ``header``: by position on the page when both
+    are laid out, else by index when both rows have the same number of cells."""
+
+    cell = header.cells[at]
+    if cell.box is not None:
+        centre = cell.left + (cell.right - cell.left) / 2
+        under = [c for c in data.cells if c.box is not None and c.left - 0.01 <= centre <= c.right + 0.01]
+        if len(under) == 1:
+            return under[0]
+        if under or any(c.box is not None for c in data.cells):
+            return None
+    return data.cells[at] if len(data.cells) == len(header.cells) else None
+
+
+def _table_period(rows: Sequence[Row], at: int) -> tuple[str, str] | None:
+    """(start, end) when ``rows[at]`` is a data row whose From and To cells (under such headings in the row above)
+    hold the two ends of a period."""
+
+    header = rows[at - 1] if at > 0 else None
+    row = rows[at]
+    if header is None or header.page != row.page or len(header.cells) < 2:
+        return None
+    heads = [_norm(c.text).strip(" :") for c in header.cells]
+    starts = [i for i, h in enumerate(heads) if h in _TABLE_START_HEADS]
+    ends = [i for i, h in enumerate(heads) if h in _TABLE_END_HEADS]
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+        return None
+    first, last = _same_column(header, starts[0], row), _same_column(header, ends[0], row)
+    if first is None or last is None:
+        return None
+    start, end = _cell_date(first.text), _cell_date(last.text)
+    if start is None or end is None or end < start:
+        return None
+    return start, end
+
+
+def _period_line(rows: Sequence[Row], at: int) -> tuple[str, tuple[str, str]] | None:
+    """The period a row states: a labelled period line, else the first data row of a From/To table."""
+
+    found = _labelled_period(rows[at])
+    if found is not None:
+        return found
+    table = _table_period(rows, at)
+    return (_TABLE_PERIOD_LABEL, table) if table is not None else None
 
 
 def statement_period(row: Row) -> tuple[str, str] | None:
@@ -181,6 +250,18 @@ def _same_statement(first: tuple[str, str], other: tuple[str, str]) -> bool:
     return overlap >= SAME_STATEMENT_OVERLAP_DAYS or abs((start_a - start_b).days) <= SAME_STATEMENT_START_DAYS
 
 
+def _fills_a_gap(period: tuple[str, str], others: list[tuple[str, str]]) -> bool:
+    """Whether ``period`` follows one of ``others`` and is followed by another, with no gap between them."""
+
+    try:
+        start, end = _days(period[0]), _days(period[1])
+        after = any(0 <= (start - _days(o[1])).days <= 1 for o in others)
+        before = any(0 <= (_days(o[0]) - end).days <= 1 for o in others)
+    except ValueError:
+        return False
+    return after and before
+
+
 def _runs_backward(previous: tuple[str, str], period: tuple[str, str]) -> bool:
     """True when a statement's period starts before the previous statement's: statements are in time order,
     while a restated or earlier period points back (a newest-first bundle is read whole and flagged)."""
@@ -201,17 +282,31 @@ def _title_text(row: Row) -> str | None:
     return None
 
 
+_NOT_AN_ACCOUNT_RE = re.compile(
+    r"\b(?:po|p\.o\.?|box|suite|ste|street|st|avenue|ave|road|rd|drive|dr|invoice|statement|inv)\b|,")
+
+
+def _account_like(value: str) -> bool:
+    """A value under an account heading is an account number: it has a digit, and is no address, PO box or invoice."""
+
+    return bool(re.search(r"\d", value)) and _NOT_AN_ACCOUNT_RE.search(value.lower()) is None
+
+
 def _accounts(rows: Sequence[Row]) -> set[str]:
     """The account numbers a run of rows states ("Account Number: 4471-20983-6")."""
 
     labels = {label for group in ACCOUNT_LABELS for label in group}
     found: set[str] = set()
-    for row in rows:
+    for position, row in enumerate(rows):
         for at, cell in enumerate(row.cells):
             text = _norm(cell.text).rstrip(":").strip()
             value = None
             if text in labels:
                 value = " ".join(c.text for c in row.cells[at + 1: at + 2])
+                if not re.search(r"\d", value) and position + 1 < len(rows):
+                    # "ACCOUNT NUMBER | STATEMENT # | ..." over "31-770912 | 7091225010 | ...": the value is under its heading
+                    under = _same_column(row, at, rows[position + 1]) if rows[position + 1].page == row.page else None
+                    value = under.text if under is not None and _account_like(under.text) else value
             else:
                 for label in labels:
                     if _norm(cell.text).startswith(label + ":"):
@@ -222,19 +317,24 @@ def _accounts(rows: Sequence[Row]) -> set[str]:
     return found
 
 
+# A figure on its own ("1,000", "5,130"), not a part of an identifier ("GGE-61-0047712" is an account, not gasoline gallons).
+_STANDALONE_NUMBER = re.compile(r"(?<![\w-])\d[\d,]*(?:\.\d+)?(?![\w-])")
+
+
 def _has_usage_table_row(row: Row) -> bool:
     """A table row with a figure and its unit ("WEC-1  Total kWh  1,000  2,000  1,000 kWh")."""
 
     return len(row.cells) >= 3 and any(
-        re.search(r"\d", cell.text) and fuel_units.find_unit(cell.text) is not None for cell in row.cells)
+        _STANDALONE_NUMBER.search(cell.text) and fuel_units.find_unit(cell.text) is not None for cell in row.cells)
 
 
 def _split_invoices(rows: Sequence[Row]) -> Split:
     """The rows cut into one list per statement, or ``Split(None)`` (with a note when the file looks like
     several statements but could not be cut cleanly)."""
 
-    infos = [(at, found, _restating_heading(rows, at)) for at, row in enumerate(rows)
-             if (found := _labelled_period(row)) is not None]
+    # a From/To table's own heading row ("Meter | From | To | Previous | Usage") is not a restating heading above it
+    infos = [(at, found, _restating_heading(rows, at - 1 if found[0] == _TABLE_PERIOD_LABEL else at))
+             for at in range(len(rows)) if (found := _period_line(rows, at)) is not None]
     real = _statement_headings(rows, infos)
     labelled = [(at, found) for at, found, restating in infos if restating is None or restating[0] in real]
     left_out = {found[1] for _, found, restating in infos if restating is not None and restating[0] not in real}
@@ -242,9 +342,32 @@ def _split_invoices(rows: Sequence[Row]) -> Split:
         return Split(None, SPLIT_NOTE if left_out else None)  # every period line was taken for a restatement
     counts: dict[str, int] = {}
     for _, (name, _) in labelled:
-        counts[name] = counts.get(name, 0) + 1
-    label = max(counts, key=lambda name: (counts[name], -_PERIOD_LABELS.index(name)))
-    periods = [(at, period) for at, (name, period) in labelled if name == label]
+        if name != _TABLE_PERIOD_LABEL:
+            counts[name] = counts.get(name, 0) + 1
+    table = [(at, period) for at, (name, period) in labelled if name == _TABLE_PERIOD_LABEL]
+    if counts:
+        label = max(counts, key=lambda name: (counts[name], -_PERIOD_LABELS.index(name)))
+        periods = [(at, period) for at, (name, period) in labelled if name == label]
+    else:
+        periods = []
+    # A From/To table is the weakest way a statement prints its period: its periods count where no labelled period
+    # already states the same statement (a bundle whose statements word it differently)
+    periods = sorted([*periods, *((at, period) for at, period in table
+                                  if not any(_same_statement(other, period) for _, other in periods))])
+    if table:
+        # A period under a heading that only might restate ("Account Summary", a word no real restatement needs) is
+        # a statement's own when it fills the gap between two statements that the table states: it ends the day
+        # before the next one starts and starts the day after the previous one ended.
+        weak = [(at, found[1]) for at, found, restating in infos
+                if restating is not None and restating[0] not in real and not restating[1]]
+        for at, period in weak:
+            if period not in {p for _, p in periods} and _fills_a_gap(period, [p for _, p in periods]):
+                periods = sorted([*periods, (at, period)])
+                left_out = left_out - {period}
+    if table and left_out - {period for _, period in periods}:
+        # a period line was taken for a restatement and no statement states it: with a table's periods only, a
+        # statement the cut cannot see would be run into its neighbour and lost
+        return Split(None, SPLIT_NOTE)
 
     # where each new statement's period line sits (a period the current statement already states is not new)
     def page_accounts(at: int) -> set[str]:
@@ -309,12 +432,44 @@ _ACCOUNT_SUMMARY_RE = re.compile(r"^(?:your |the )?statements? of accounts?$")
 _INVOICE_NUMBER_RE = re.compile(r"\binvoice\s*(?:no\.?|number|#)?\s*[:#]?\s*([a-z0-9][a-z0-9-]{2,})", re.IGNORECASE)
 
 
+# A date column that names another date than a period's end ("Statement date", "Payment due"): two dates under such
+# headings are the bill's own dates, not a period.
+_OTHER_DATE_HEAD_RE = re.compile(
+    r"\b(?:due|statement|invoice|bill|issue|issued|mail|mailed|print|printed|posted|payment|paid|read|reading|"
+    r"disconnect|cutoff|cut-off)\b")
+
+
+def _head_over(header: Row, data: Row, cell: Cell) -> str | None:
+    """The text of the cell of ``header`` over ``cell`` of ``data``: by position on the page when laid out, else by
+    index when both rows have the same number of cells."""
+
+    if cell.box is not None:
+        centre = cell.left + (cell.right - cell.left) / 2
+        over = [h for h in header.cells if h.box is not None and h.left - 0.01 <= centre <= h.right + 0.01]
+        return _norm(over[0].text) if len(over) == 1 else None
+    if len(header.cells) == len(data.cells):
+        return _norm(header.cells[data.cells.index(cell)].text)
+    return None
+
+
+def _is_other_dates(header: Row | None, row: Row) -> bool:
+    """Whether the dates of ``row`` sit under headings that name other dates (Statement date, Payment due)."""
+
+    if header is None or header.page != row.page:
+        return False
+    dated = [c for c in row.cells if parse_date(c.text) is not None]
+    heads = [h for c in dated if (h := _head_over(header, row, c)) is not None]
+    return any(_OTHER_DATE_HEAD_RE.search(h) for h in heads)
+
+
 def _page_ranges(page_rows: Sequence[Row]) -> set[tuple[str, str]]:
     """The billing periods (two dates in one cell or one row) a page prints."""
 
     found: set[tuple[str, str]] = set()
-    for row in page_rows:
+    for at, row in enumerate(page_rows):
         for cell in [*row.cells, None]:
+            if cell is None and _is_other_dates(page_rows[at - 1] if at else None, row):
+                continue
             dates = parse_dates(cell.text if cell is not None else row.text)
             if len(dates) >= 2:
                 found.add((dates[0], dates[1]))

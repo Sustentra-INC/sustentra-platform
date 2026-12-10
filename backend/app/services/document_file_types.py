@@ -24,6 +24,8 @@ _MAGIC: tuple[tuple[bytes, str], ...] = (
 # Download-only types, by extension (never rendered inline).
 _DOWNLOAD_BY_EXTENSION = {
     ".csv": "text/csv",
+    ".tsv": "text/tab-separated-values",
+    ".tab": "text/tab-separated-values",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".xls": "application/vnd.ms-excel",
 }

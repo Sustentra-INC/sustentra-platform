@@ -1,0 +1,2575 @@
+{
+ "engagement": {
+  "company": "Brindle Foods LLC",
+  "facilities": [
+   {
+    "id": "F-MED",
+    "name": "Medford DC",
+    "address": "12 Rail Rd, Medford OR"
+   },
+   {
+    "id": "F-NF",
+    "name": "Northfield Warehouse",
+    "address": "410 Mill St, Medford OR"
+   },
+   {
+    "id": "F-SAL",
+    "name": "Salem Plant",
+    "address": "301 Industrial Way, Salem OR"
+   },
+   {
+    "id": "F-SPR",
+    "name": "Springfield Plant",
+    "address": "700 Furnace Ave, Springfield OR"
+   },
+   {
+    "id": "F-P3",
+    "name": "Plant 3",
+    "address": "12 Mill Rd, Reno NV"
+   },
+   {
+    "id": "F-RENO",
+    "name": "Reno Plant",
+    "address": "300 Sierra Rd, Reno NV"
+   },
+   {
+    "id": "F-WH",
+    "name": "Reno Warehouse",
+    "address": "1200 Warehouse Rd, Reno NV"
+   },
+   {
+    "id": "F-DEPOT",
+    "name": "Fleet Depot",
+    "address": "9 Depot Rd, Reno NV"
+   }
+  ]
+ },
+ "documents": [
+  {
+   "id": "r587-route-Equipment_Asset_List_Generators",
+   "path": "docs/r587/route/Equipment_Asset_List_Generators.xlsx",
+   "found_by": "review of #587 (layout/fuel-statements), round 1: delivery tickets and equipment lists that must not become fleet fuel",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route-Heating_Fuel_Ticket_Fleet_Energy",
+   "path": "docs/r587/route/Heating_Fuel_Ticket_Fleet_Energy.pdf",
+   "found_by": "review of #587 (layout/fuel-statements), round 1: delivery tickets and equipment lists that must not become fleet fuel",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route-Propane_Delivery_Ticket_0304",
+   "path": "docs/r587/route/Propane_Delivery_Ticket_0304.pdf",
+   "found_by": "review of #587 (layout/fuel-statements), round 1: delivery tickets and equipment lists that must not become fleet fuel",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route-Site_Equipment_List_2025",
+   "path": "docs/r587/route/Site_Equipment_List_2025.xlsx",
+   "found_by": "review of #587 (layout/fuel-statements), round 1: delivery tickets and equipment lists that must not become fleet fuel",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route-Valley_Fueling_Ticket_0502",
+   "path": "docs/r587/route/Valley_Fueling_Ticket_0502.pdf",
+   "found_by": "review of #587 (layout/fuel-statements), round 1: delivery tickets and equipment lists that must not become fleet fuel",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route2-Tacoma_Forklift_Generator_Propane_Log_2025",
+   "path": "docs/r587/route2/Tacoma_Forklift_Generator_Propane_Log_2025.xlsx",
+   "found_by": "review of #587, round 2: propane logs (forklift vs heater)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route2-Warehouse_Heater_Propane_Log_2025",
+   "path": "docs/r587/route2/Warehouse_Heater_Propane_Log_2025.xlsx",
+   "found_by": "review of #587, round 2: propane logs (forklift vs heater)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route3-A1_Emergency_Gen_Delivery",
+   "path": "docs/r587/route3/A1_Emergency_Gen_Delivery.pdf",
+   "found_by": "review of #587, round 3: stationary or fleet by the words on a delivery ticket (generator, boiler, tank fill, fuel card footer)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route3-A2_Boiler_Room_Heating_Oil",
+   "path": "docs/r587/route3/A2_Boiler_Room_Heating_Oil.pdf",
+   "found_by": "review of #587, round 3: stationary or fleet by the words on a delivery ticket (generator, boiler, tank fill, fuel card footer)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route3-A3_Tank_Fill_Building_Odometer",
+   "path": "docs/r587/route3/A3_Tank_Fill_Building_Odometer.pdf",
+   "found_by": "review of #587, round 3: stationary or fleet by the words on a delivery ticket (generator, boiler, tank fill, fuel card footer)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route3-A4_Propane_Space_Heating_Fleet_Garage",
+   "path": "docs/r587/route3/A4_Propane_Space_Heating_Fleet_Garage.pdf",
+   "found_by": "review of #587, round 3: stationary or fleet by the words on a delivery ticket (generator, boiler, tank fill, fuel card footer)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route3-B1_Plant_AST_FuelCard_Footer",
+   "path": "docs/r587/route3/B1_Plant_AST_FuelCard_Footer.pdf",
+   "found_by": "review of #587, round 3: stationary or fleet by the words on a delivery ticket (generator, boiler, tank fill, fuel card footer)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route3-B2_FuelOil_Office_Odometer",
+   "path": "docs/r587/route3/B2_FuelOil_Office_Odometer.pdf",
+   "found_by": "review of #587, round 3: stationary or fleet by the words on a delivery ticket (generator, boiler, tank fill, fuel card footer)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N10_Terminal_Then_Plant",
+   "path": "docs/r587/route4/N10_Terminal_Then_Plant.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N1_Springfield_Plant_Boiler",
+   "path": "docs/r587/route4/N1_Springfield_Plant_Boiler.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N2_Springfield_Plant_Bare",
+   "path": "docs/r587/route4/N2_Springfield_Plant_Bare.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N3_Plant_Running_Text_Heat",
+   "path": "docs/r587/route4/N3_Plant_Running_Text_Heat.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N4_Facility_Label_Cell",
+   "path": "docs/r587/route4/N4_Facility_Label_Cell.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N5_Vendor_Before_Plant3",
+   "path": "docs/r587/route4/N5_Vendor_Before_Plant3.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N6_Loaded_Plant_AST_lower",
+   "path": "docs/r587/route4/N6_Loaded_Plant_AST_lower.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N7_SiteTank_NotForVehicles",
+   "path": "docs/r587/route4/N7_SiteTank_NotForVehicles.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N8_Fleet_Facility_Dryer",
+   "path": "docs/r587/route4/N8_Fleet_Facility_Dryer.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route4-N9_Facility_Name_Label",
+   "path": "docs/r587/route4/N9_Facility_Name_Label.pdf",
+   "found_by": "review of #587, round 4: a plant or facility named in different places of a delivery ticket",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route5-F1_FleetCard_Warehouse_Rd",
+   "path": "docs/r587/route5/F1_FleetCard_Warehouse_Rd.pdf",
+   "found_by": "review of #587, round 5: fleet card statements, the address printed on the card is not a facility",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route5-F2_FleetCard_Building_Suite",
+   "path": "docs/r587/route5/F2_FleetCard_Building_Suite.pdf",
+   "found_by": "review of #587, round 5: fleet card statements, the address printed on the card is not a facility",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route5-F3_FleetCard_Plain",
+   "path": "docs/r587/route5/F3_FleetCard_Plain.pdf",
+   "found_by": "review of #587, round 5: fleet card statements, the address printed on the card is not a facility",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route6-F4_FleetCard_Radiant_Fuels",
+   "path": "docs/r587/route6/F4_FleetCard_Radiant_Fuels.pdf",
+   "found_by": "review of #587, round 6: fleet card statements with a merchant, customer or card-group name that looks like a site",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route6-F5_FleetCard_Northside_Facility",
+   "path": "docs/r587/route6/F5_FleetCard_Northside_Facility.pdf",
+   "found_by": "review of #587, round 6: fleet card statements with a merchant, customer or card-group name that looks like a site",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route6-F6_FleetCard_Standby_Trucks",
+   "path": "docs/r587/route6/F6_FleetCard_Standby_Trucks.pdf",
+   "found_by": "review of #587, round 6: fleet card statements with a merchant, customer or card-group name that looks like a site",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route7-X1_TankExemption_ShopTank",
+   "path": "docs/r587/route7/X1_TankExemption_ShopTank.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X1b_TankExemption_SameKey",
+   "path": "docs/r587/route7/X1b_TankExemption_SameKey.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X2a_Remarks_ProcessDryer",
+   "path": "docs/r587/route7/X2a_Remarks_ProcessDryer.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X2b_Unlabelled_PlantOven",
+   "path": "docs/r587/route7/X2b_Unlabelled_PlantOven.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X2c_Notes_WarehouseHeat",
+   "path": "docs/r587/route7/X2c_Notes_WarehouseHeat.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X3a_VendorBoilerSupply_FleetTank",
+   "path": "docs/r587/route7/X3a_VendorBoilerSupply_FleetTank.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "mobile",
+    "records": 1,
+    "quantities": [
+     {
+      "qty": 900.0,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route7-X3b_Account_PlantBoiler",
+   "path": "docs/r587/route7/X3b_Account_PlantBoiler.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X3c_Customer_BoilerRoom",
+   "path": "docs/r587/route7/X3c_Customer_BoilerRoom.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X4_FakeUnits_BulkTank",
+   "path": "docs/r587/route7/X4_FakeUnits_BulkTank.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X4b_FakeUnitCol_AST",
+   "path": "docs/r587/route7/X4b_FakeUnitCol_AST.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X5_HeatRoute_MultiSite",
+   "path": "docs/r587/route7/X5_HeatRoute_MultiSite.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route7-X5b_HeatRoute_Merchant",
+   "path": "docs/r587/route7/X5b_HeatRoute_Merchant.pdf",
+   "found_by": "review of #587, round 7: tank exemptions, remarks, vendor and account names, bulk-tank unit columns, multi-site heat routes",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route8-Y1_BulkTank_Units_Plant3",
+   "path": "docs/r587/route8/Y1_BulkTank_Units_Plant3.xlsx",
+   "found_by": "review of #587, round 8: the same attacks in spreadsheets (unit columns, tank ids, locations, account lines)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route8-Y2_AST_UnitCol",
+   "path": "docs/r587/route8/Y2_AST_UnitCol.xlsx",
+   "found_by": "review of #587, round 8: the same attacks in spreadsheets (unit columns, tank ids, locations, account lines)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route8-Y3_HeatRoute_Locations",
+   "path": "docs/r587/route8/Y3_HeatRoute_Locations.xlsx",
+   "found_by": "review of #587, round 8: the same attacks in spreadsheets (unit columns, tank ids, locations, account lines)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route8-Y4_GeneratorTanks_Units",
+   "path": "docs/r587/route8/Y4_GeneratorTanks_Units.xlsx",
+   "found_by": "review of #587, round 8: the same attacks in spreadsheets (unit columns, tank ids, locations, account lines)",
+   "expect": {
+    "type": "stationary",
+    "records": 2,
+    "quantities": [
+     {
+      "qty": 40.0,
+      "unit": "gal"
+     },
+     {
+      "qty": 50.0,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "stationary_combustion"
+   },
+   "note": "Generator day tanks named by unit: stationary is the right category since the table reader (#589); never fleet fuel."
+  },
+  {
+   "id": "r587-route8-Y5_Account_Boiler_Driver",
+   "path": "docs/r587/route8/Y5_Account_Boiler_Driver.xlsx",
+   "found_by": "review of #587, round 8: the same attacks in spreadsheets (unit columns, tank ids, locations, account lines)",
+   "expect": {
+    "type": "held",
+    "records": 0,
+    "quantities": [],
+    "facility": null,
+    "category": null
+   }
+  },
+  {
+   "id": "r587-route9-Z0_Control_FleetCard",
+   "path": "docs/r587/route9/Z0_Control_FleetCard.xlsx",
+   "found_by": "review of #587, round 9: fleet card spreadsheets whose notes or names hold words that must not flip the type",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route9-Z1_Notes_KeepsWarm",
+   "path": "docs/r587/route9/Z1_Notes_KeepsWarm.xlsx",
+   "found_by": "review of #587, round 9: fleet card spreadsheets whose notes or names hold words that must not flip the type",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route9-Z1b_Remarks_Process",
+   "path": "docs/r587/route9/Z1b_Remarks_Process.xlsx",
+   "found_by": "review of #587, round 9: fleet card spreadsheets whose notes or names hold words that must not flip the type",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   },
+   "must_read": true
+  },
+  {
+   "id": "r587-route9-Z1c_Plain_Heater_Block",
+   "path": "docs/r587/route9/Z1c_Plain_Heater_Block.xlsx",
+   "found_by": "review of #587, round 9: fleet card spreadsheets whose notes or names hold words that must not flip the type",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   },
+   "must_read": true
+  },
+  {
+   "id": "r587-route9-Z2_Customer_GeneratorRentals",
+   "path": "docs/r587/route9/Z2_Customer_GeneratorRentals.xlsx",
+   "found_by": "review of #587, round 9: fleet card spreadsheets whose notes or names hold words that must not flip the type",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route9-Z2b_Header_GeneratorRentals",
+   "path": "docs/r587/route9/Z2b_Header_GeneratorRentals.xlsx",
+   "found_by": "review of #587, round 9: fleet card spreadsheets whose notes or names hold words that must not flip the type",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  },
+  {
+   "id": "r587-route9-Z3_TankLike_VehicleIDs",
+   "path": "docs/r587/route9/Z3_TankLike_VehicleIDs.xlsx",
+   "found_by": "review of #587, round 9: fleet card spreadsheets whose notes or names hold words that must not flip the type",
+   "expect": {
+    "type": "mobile",
+    "records": 3,
+    "quantities": [
+     {
+      "qty": 14.5,
+      "unit": "gal"
+     },
+     {
+      "qty": 85.2,
+      "unit": "gal"
+     },
+     {
+      "qty": 90.1,
+      "unit": "gal"
+     }
+    ],
+    "facility": "unplaced",
+    "category": "mobile_combustion"
+   }
+  }
+ ],
+ "text_probes": [
+  {
+   "id": "atk588-00-multi_site_meters_total",
+   "found_by": "review of #588 (layout/utility-bills), round 1: multi-site meters + total",
+   "reader": "e",
+   "text": "Empire Power\nAccount 4417-2290-31\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tService Location\tPrevious\tPresent\tkWh used\nEL-1001\tAcme Fresno Plant, 100 Main St\t1,000\t2,000\t1,000\nEL-1002\tAcme Reno Warehouse, 900 Gate Rd\t5,000\t7,000\t2,000\nTotal all meters: 3,000 kWh\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     },
+     {
+      "qty": 2.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-01-multi_site_meters_no_total",
+   "found_by": "review of #588 (layout/utility-bills), round 1: multi-site meters no total",
+   "reader": "e",
+   "text": "Empire Power\nAccount 4417-2290-31\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tService Location\tPrevious\tPresent\tkWh used\nEL-1001\tAcme Fresno Plant, 100 Main St\t1,000\t2,000\t1,000\nEL-1002\tAcme Reno Warehouse, 900 Gate Rd\t5,000\t7,000\t2,000\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     },
+     {
+      "qty": 2.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-02-meters_mixed_units_kwh_mwh_total",
+   "found_by": "review of #588 (layout/utility-bills), round 1: meters mixed units kWh/MWh + total",
+   "reader": "e",
+   "text": "Empire Power\nAccount 4417-2290-31\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tUsage\tUnit\nEL-1001\t1,000\tkWh\nEL-1002\t2,000\tMWh\nTotal 3,000\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     },
+     {
+      "qty": 2000.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-03-meters_diff_periods_total",
+   "found_by": "review of #588 (layout/utility-bills), round 1: meters diff periods + total",
+   "reader": "e",
+   "text": "Empire Power\nMeter\tFrom\tTo\tkWh\nEL-1001\t12/01/2024\t12/31/2024\t1,000\nEL-1002\t11/15/2024\t12/14/2024\t2,000\nTotal kWh 3,000\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-01",
+      "end": "2024-12-31"
+     },
+     {
+      "qty": 2.0,
+      "start": "2024-11-15",
+      "end": "2024-12-14"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-04-meters_total_mismatch",
+   "found_by": "review of #588 (layout/utility-bills), round 1: meters total mismatch",
+   "reader": "e",
+   "text": "Empire Power\nAccount 4417-2290-31\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tkWh used\nEL-1001\t1,000\nEL-1002\t2,000\nTotal 3,500\n",
+   "expect": {
+    "records": []
+   }
+  },
+  {
+   "id": "atk588-05-meters_total_amount_due_coincid",
+   "found_by": "review of #588 (layout/utility-bills), round 1: meters + 'Total amount due' coincid.",
+   "reader": "e",
+   "text": "Empire Power\nAccount 4417-2290-31\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tkWh used\nEL-1001\t1,000\nEL-1002\t2,000\nTotal amount due $3,000.00\n",
+   "expect": {
+    "total": 3.0
+   }
+  },
+  {
+   "id": "atk588-06-gas_flat_lines_then_usage",
+   "found_by": "review of #588 (layout/utility-bills), round 1: gas flat lines then usage",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nDescription\tQuantity\tUnit\tRate\tAmount\nCustomer Charge\t$55.00\nDemand Charge\t$120.00\nGas Delivery\t1,200\ttherms\t$0.45\t$540.00\n",
+   "expect": {
+    "total": 120.0
+   }
+  },
+  {
+   "id": "atk588-07-gas_flat_then_non_usage_qty_line",
+   "found_by": "review of #588 (layout/utility-bills), round 1: gas flat then non-usage qty line",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nDescription\tQuantity\tUnit\tRate\tAmount\nCustomer Charge\t$55.00\nFranchise Fee\t3\t%\t\t$16.20\nGas Delivery\t1,200\ttherms\t$0.45\t$540.00\n",
+   "expect": {
+    "total": 120.0
+   }
+  },
+  {
+   "id": "atk588-08-gas_flat_then_meter_days",
+   "found_by": "review of #588 (layout/utility-bills), round 1: gas flat then meter days",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nDescription\tQuantity\tUnit\tRate\tAmount\nCustomer Charge\t$55.00\nBasic Service\t31\tdays\t$1.00\t$31.00\nGas Delivery\t1,200\ttherms\t$0.45\t$540.00\n",
+   "expect": {
+    "total": 120.0
+   }
+  },
+  {
+   "id": "atk588-09-tiered_equal_blocks",
+   "found_by": "review of #588 (layout/utility-bills), round 1: tiered equal blocks",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nDescription\tQuantity\tUnit\tRate\tAmount\nFirst 50 therms\t50\ttherms\t$0.80\t$40.00\nOver 50 therms\t50\ttherms\t$0.60\t$30.00\n",
+   "expect": {
+    "total": 10.0
+   }
+  },
+  {
+   "id": "atk588-10-delivery_supply_same_qty",
+   "found_by": "review of #588 (layout/utility-bills), round 1: delivery+supply same qty",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nDescription\tQuantity\tUnit\tRate\tAmount\nDelivery\t1,200\ttherms\t$0.45\t$540.00\nSupply\t1,200\ttherms\t$0.30\t$360.00\n",
+   "expect": {
+    "total": 120.0
+   }
+  },
+  {
+   "id": "atk588-11-elec_tiered_equal_blocks",
+   "found_by": "review of #588 (layout/utility-bills), round 1: elec tiered equal blocks",
+   "reader": "e",
+   "text": "Empire Power\nAccount 4417-2290-31\nService period\tDecember 09, 2024 to January 08, 2025\nDescription\tQuantity\tUnit\tRate\tAmount\nBlock 1\t500\tkWh\t$0.10\t$50.00\nBlock 2\t500\tkWh\t$0.12\t$60.00\n",
+   "expect": {
+    "total": 1.0
+   }
+  },
+  {
+   "id": "atk588-12-service_from_only",
+   "found_by": "review of #588 (layout/utility-bills), round 1: service from only",
+   "reader": "g",
+   "text": "Valley Gas\nService from 01/01/2025\nTotal usage 1,200 therms\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 120.0,
+      "start": "2025-01-01",
+      "end": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-13-service_from_to_separate",
+   "found_by": "review of #588 (layout/utility-bills), round 1: service from/to separate",
+   "reader": "g",
+   "text": "Valley Gas\nService from 01/01/2025\nService to 01/31/2025\nTotal usage 1,200 therms\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 120.0,
+      "start": "2025-01-01",
+      "end": "2025-01-31"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-14-service_to_only",
+   "found_by": "review of #588 (layout/utility-bills), round 1: service to only",
+   "reader": "g",
+   "text": "Valley Gas\nService to 01/31/2025\nTotal usage 1,200 therms\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 120.0,
+      "start": null,
+      "end": "2025-01-31"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-15-combined_gas_reader",
+   "found_by": "review of #588 (layout/utility-bills), round 1: combined -> gas reader",
+   "reader": "g",
+   "text": "Combo Utility\nService period 01/01/2025 - 01/31/2025\nElectric Service\nMeter\tkWh used\nE-77001\t12,000\nGas Service\nMeter\tTherms used\nG-55001\t800\n",
+   "expect": {
+    "total": 80.0
+   }
+  },
+  {
+   "id": "atk588-16-combined_electric_reader",
+   "found_by": "review of #588 (layout/utility-bills), round 1: combined -> electric reader",
+   "reader": "e",
+   "text": "Combo Utility\nService period 01/01/2025 - 01/31/2025\nElectric Service\nMeter\tkWh used\nE-77001\t12,000\nGas Service\nMeter\tTherms used\nG-55001\t800\n",
+   "expect": {
+    "total": 12.0
+   }
+  },
+  {
+   "id": "atk588-17-combined_gas_first_gas",
+   "found_by": "review of #588 (layout/utility-bills), round 1: combined gas-first -> gas",
+   "reader": "g",
+   "text": "Combo Utility\nService period 01/01/2025 - 01/31/2025\nGas Service\nMeter\tTherms used\nG-55001\t800\nElectric Service\nMeter\tkWh used\nE-77001\t12,000\n",
+   "expect": {
+    "total": 80.0
+   }
+  },
+  {
+   "id": "atk588-18-combined_gas_first_elec",
+   "found_by": "review of #588 (layout/utility-bills), round 1: combined gas-first -> elec",
+   "reader": "e",
+   "text": "Combo Utility\nService period 01/01/2025 - 01/31/2025\nGas Service\nMeter\tTherms used\nG-55001\t800\nElectric Service\nMeter\tkWh used\nE-77001\t12,000\n",
+   "expect": {
+    "total": 12.0
+   }
+  },
+  {
+   "id": "atk588-19-credit_minus_sign_gas_table",
+   "found_by": "review of #588 (layout/utility-bills), round 1: credit minus sign gas table",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nDate\tDescription\tTherms\n01/31/2025\tUsage\t1,200\n01/31/2025\tPrior adj\t−120\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1200.0,
+      "start": "2025-01-01",
+      "end": "2025-01-31"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-20-credit_hyphen_gas_table",
+   "found_by": "review of #588 (layout/utility-bills), round 1: credit hyphen gas table",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nDate\tDescription\tTherms\n01/31/2025\tUsage\t1,200\n01/31/2025\tPrior adj\t-120\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1200.0,
+      "start": "2025-01-01",
+      "end": "2025-01-31"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-21-soft_hyphen_before_number",
+   "found_by": "review of #588 (layout/utility-bills), round 1: soft hyphen before number",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nTotal usage­1,200 therms\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 120.0,
+      "start": "2025-01-01",
+      "end": "2025-01-31"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-22-soft_hyphen_range_number",
+   "found_by": "review of #588 (layout/utility-bills), round 1: soft-hyphen range number",
+   "reader": "g",
+   "text": "Valley Gas\nAccount 5512-7781-09\nService period 01/01/2025 - 01/31/2025\nTotal usage 1,200 therms\nPressure factor 1­02\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 120.0,
+      "start": "2025-01-01",
+      "end": "2025-01-31"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588-23-dash_account_looks_like_date",
+   "found_by": "review of #588 (layout/utility-bills), round 1: dash account looks like date",
+   "reader": "g",
+   "text": "Valley Gas\nMeter 12-05-21\nTotal usage 1,200 therms\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 120.0,
+      "start": null,
+      "end": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-24-tiered_equal_blocks_gas",
+   "found_by": "review of #588, round 2: tiered equal blocks (gas)",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nService Charge\t$61.38\nFirst 50 therms\t50\ttherm\t0.80\t$40.00\nOver 50 therms\t50\ttherm\t0.60\t$30.00\n",
+   "expect": {
+    "total": 10.0
+   }
+  },
+  {
+   "id": "atk588b-25-tiered_unequal_blocks_gas",
+   "found_by": "review of #588, round 2: tiered unequal blocks (gas)",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nFirst 50 therms\t50\ttherm\t0.80\t$40.00\nOver 50 therms\t30\ttherm\t0.60\t$18.00\n",
+   "expect": {
+    "total": 8.0
+   }
+  },
+  {
+   "id": "atk588b-26-tiered_equal_blocks_elec",
+   "found_by": "review of #588, round 2: tiered equal blocks (elec)",
+   "reader": "e",
+   "text": "Sierra Power\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nCustomer Charge\t$12.00\nFirst 500 kWh\t500\tkWh\t0.10\t$50.00\nNext 500 kWh\t500\tkWh\t0.12\t$60.00\n",
+   "expect": {
+    "total": 1.0
+   }
+  },
+  {
+   "id": "atk588b-27-on_off_peak_equal_elec_charges",
+   "found_by": "review of #588, round 2: on/off peak equal (elec charges)",
+   "reader": "e",
+   "text": "Sierra Power\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nOn-peak energy\t4,000\tkWh\t0.14\t$560.00\nOff-peak energy\t4,000\tkWh\t0.08\t$320.00\n",
+   "expect": {
+    "total": 8.0
+   },
+   "known_gap": {
+    "id": "GAP-ELEC-RATE-AS-QTY",
+    "reason": "the electricity reader takes the rate column (0.14) as the kWh quantity on 'Description / Quantity / Unit / Rate / Amount' charge lines"
+   }
+  },
+  {
+   "id": "atk588b-28-delivery_supply_same_qty_elec",
+   "found_by": "review of #588, round 2: delivery+supply same qty (elec)",
+   "reader": "e",
+   "text": "Sierra Power\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nDelivery\t9,000\tkWh\t0.05\t$450.00\nSupply\t9,000\tkWh\t0.07\t$630.00\n",
+   "expect": {
+    "total": 9.0
+   },
+   "known_gap": {
+    "id": "GAP-ELEC-RATE-AS-QTY",
+    "reason": "the electricity reader takes the rate column (0.05) as the kWh quantity on charge lines"
+   }
+  },
+  {
+   "id": "atk588b-29-flat_lines_then_fee_w_qty_then_usage",
+   "found_by": "review of #588, round 2: flat lines then fee w/ qty then usage",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nService Charge\t$61.38\nMeter Charge\t$10.00\nFranchise fee\t3\t%\t\t$16.20\nNatural gas delivery\t3,811\ttherm\t0.4118\t$1,569.37\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-30-flat_lines_then_days_then_usage",
+   "found_by": "review of #588, round 2: flat lines then days then usage",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nService Charge\t$61.38\nBasic charge\t31\tdays\t1.00\t$31.00\nNatural gas delivery\t3,811\ttherm\t0.4118\t$1,569.37\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-31-4_flat_lines_then_usage",
+   "found_by": "review of #588, round 2: 4 flat lines then usage",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nA charge\t$1.00\nB charge\t$2.00\nC charge\t$3.00\nD charge\t$4.00\nNatural gas delivery\t3,811\ttherm\t0.4118\t$1,569.37\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-32-flat_credit_line_then_usage",
+   "found_by": "review of #588, round 2: flat credit line then usage",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nPrior credit\t-$61.38\nNatural gas delivery\t3,811\ttherm\t0.4118\t$1,569.37\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-33-multi_site_meters_total",
+   "found_by": "review of #588, round 2: multi-site meters + total",
+   "reader": "e",
+   "text": "Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\nService address\t100 Main St, Fresno, CA\nMeter\tService Location\tPrevious\tPresent\tkWh used\nEL-770215\t100 Main St, Fresno, CA\t1,000\t2,000\t1,000\nEL-770216\t900 Sierra Gate Rd, Reno, NV\t5,000\t7,000\t2,000\nTotal all meters: 3,000 kWh\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     },
+     {
+      "qty": 2.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-34-multi_site_meters_no_total",
+   "found_by": "review of #588, round 2: multi-site meters, no total",
+   "reader": "e",
+   "text": "Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\nService address\t100 Main St, Fresno, CA\nMeter\tService Location\tPrevious\tPresent\tkWh used\nEL-770215\t100 Main St, Fresno, CA\t1,000\t2,000\t1,000\nEL-770216\t900 Sierra Gate Rd, Reno, NV\t5,000\t7,000\t2,000\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     },
+     {
+      "qty": 2.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-35-3_meters_kwh_mwh_total",
+   "found_by": "review of #588, round 2: 3 meters, kWh+MWh + total",
+   "reader": "e",
+   "text": "Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tType\tPrevious\tPresent\tMult\tUsage\nEL-1\tA\t1\t2\t1\t1,000 kWh\nEL-2\tA\t1\t2\t1\t2 MWh\nTotal 1,002\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     },
+     {
+      "qty": 2.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-36-meters_differing_read_dates_total",
+   "found_by": "review of #588, round 2: meters, differing read dates + total",
+   "reader": "e",
+   "text": "Empire Power\nMeter\tFrom\tTo\tPrevious\tPresent\tkWh used\nEL-1\t12/01/2024\t12/31/2024\t1\t2\t1,000\nEL-2\t11/15/2024\t12/14/2024\t1\t2\t2,000\nTotal all meters: 3,000 kWh\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-01",
+      "end": "2024-12-31"
+     },
+     {
+      "qty": 2.0,
+      "start": "2024-11-15",
+      "end": "2024-12-14"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-37-meters_total_amount_due_same_number",
+   "found_by": "review of #588, round 2: meters + Total amount due same number",
+   "reader": "e",
+   "text": "Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tType\tPrevious\tPresent\tMult\tkWh used\nEL-1\tA\t1\t2\t1\t1,000\nEL-2\tA\t1\t2\t1\t2,000\nTotal amount due $3,000.00\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     },
+     {
+      "qty": 2.0,
+      "start": "2024-12-09",
+      "end": "2025-01-08"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-38-service_from_only",
+   "found_by": "review of #588, round 2: service from only",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService from\tJan 06, 2025\nMeter\tType\tPrevious\tPresent\tTherms used\nG-1\tA\t1\t2\t500\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 50.0,
+      "start": "2025-01-06",
+      "end": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-39-service_from_to_lines",
+   "found_by": "review of #588, round 2: service from/to lines",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService from\tJan 06, 2025\nService to\tFeb 05, 2025\nMeter\tType\tPrevious\tPresent\tTherms used\nG-1\tA\t1\t2\t500\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 50.0,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-40-service_to_only",
+   "found_by": "review of #588, round 2: service to only",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService to\tFeb 05, 2025\nMeter\tType\tPrevious\tPresent\tTherms used\nG-1\tA\t1\t2\t500\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 50.0,
+      "start": null,
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-41-period_stray_service_from_line",
+   "found_by": "review of #588, round 2: period + stray 'Service from' line",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService period\tJan 06, 2025 - Feb 05, 2025\nService from\tJan 06, 2025\nMeter\tType\tPrevious\tPresent\tTherms used\nG-1\tA\t1\t2\t500\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 50.0,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-42-combined_elec_first_gas",
+   "found_by": "review of #588, round 2: combined elec-first -> gas",
+   "reader": "g",
+   "text": "Buckeye Gas and Electric\nBilling cycle\t13 Feb 2025 - 12 Mar 2025\nELECTRIC SERVICE\nMeter\tType\tPrevious\tPresent\tMult\tUsage (kWh)\nE-21038847\tA\t194,212\t203,384\t40\t366,880\nNATURAL GAS SERVICE\nMeter\tType\tPrevious\tPresent\tMult\tUsage (therm)\nBG00418872\tA\t126,666\t132,641\t1\t5,975\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 597.5,
+      "start": "2025-02-13",
+      "end": "2025-03-12"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-43-combined_elec_first_elec",
+   "found_by": "review of #588, round 2: combined elec-first -> elec",
+   "reader": "e",
+   "text": "Buckeye Gas and Electric\nBilling cycle\t13 Feb 2025 - 12 Mar 2025\nELECTRIC SERVICE\nMeter\tType\tPrevious\tPresent\tMult\tUsage (kWh)\nE-21038847\tA\t194,212\t203,384\t40\t366,880\nNATURAL GAS SERVICE\nMeter\tType\tPrevious\tPresent\tMult\tUsage (therm)\nBG00418872\tA\t126,666\t132,641\t1\t5,975\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 366.88,
+      "start": "2025-02-13",
+      "end": "2025-03-12"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-44-credit_u_2212_in_meter_table",
+   "found_by": "review of #588, round 2: credit U+2212 in meter table",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService period\tJan 06, 2025 - Feb 05, 2025\nDate\tDescription\tTherms\n01/31/2025\tUsage\t1,200\n02/01/2025\tPrior adj\t−120\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1200.0,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-45-credit_u_2010_in_meter_table",
+   "found_by": "review of #588, round 2: credit U+2010 in meter table",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService period\tJan 06, 2025 - Feb 05, 2025\nDate\tDescription\tTherms\n01/31/2025\tUsage\t1,200\n02/01/2025\tPrior adj\t‐120\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1200.0,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-46-soft_hyphen_glued_to_number",
+   "found_by": "review of #588, round 2: soft-hyphen glued to number",
+   "reader": "g",
+   "text": "Lakeshore Gas\nTotal usage­1,200 therms\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 120.0,
+      "start": null,
+      "end": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588b-47-soft_hyphen_separator_spaced",
+   "found_by": "review of #588, round 2: soft-hyphen separator spaced",
+   "reader": "g",
+   "text": "Lakeshore Gas\nTotal usage ­ 1,200 therms\n",
+   "expect": {
+    "total": 120.0
+   }
+  },
+  {
+   "id": "atk588b-48-plain_hyphen_separator_spaced",
+   "found_by": "review of #588, round 2: plain hyphen separator spaced",
+   "reader": "g",
+   "text": "Lakeshore Gas\nTotal usage - 1,200 therms\n",
+   "expect": {
+    "total": 120.0
+   }
+  },
+  {
+   "id": "atk588b-49-plain_hyphen_glued",
+   "found_by": "review of #588, round 2: plain hyphen glued",
+   "reader": "g",
+   "text": "Lakeshore Gas\nTotal usage-1,200 therms\n",
+   "expect": {
+    "total": 120.0
+   },
+   "known_gap": {
+    "id": "GAP-GLUED-HYPHEN",
+    "reason": "a hyphen glued to the number ('Total usage-1,200 therms') is read as a minus: a negative usage record"
+   }
+  },
+  {
+   "id": "atk588b-50-u_2010_hyphenated_meter_id",
+   "found_by": "review of #588, round 2: U+2010 hyphenated meter id",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService period\tJan 06, 2025 - Feb 05, 2025\nMeter\tType\tPrevious\tPresent\tTherms used\nG‐1\tA\t1\t2\t500\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 50.0,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588c-51-deliv_supply_winter_rate_dup",
+   "found_by": "review of #588, round 3: deliv+supply winter rate (dup)",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nWinter delivery charge\t3,811\ttherm\t0.41\t$1,569.37\nWinter supply charge\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "total": 381.1
+   }
+  },
+  {
+   "id": "atk588c-52-deliv_supply_over_the_baseline_words",
+   "found_by": "review of #588, round 3: deliv+supply over-the-baseline words",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nDelivery (first tier pricing)\t3,811\ttherm\t0.41\t$1,569.37\nSupply\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "total": 381.1
+   }
+  },
+  {
+   "id": "atk588c-53-on_peak_deliv_on_peak_supply_dup",
+   "found_by": "review of #588, round 3: on-peak deliv+on-peak supply (dup)",
+   "reader": "e",
+   "text": "Sierra Power\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nOn-peak delivery\t9,000\tkWh\t0.05\t$450.00\nOn-peak supply\t9,000\tkWh\t0.07\t$630.00\n",
+   "expect": {
+    "total": 9.0
+   },
+   "known_gap": {
+    "id": "GAP-ELEC-RATE-AS-QTY",
+    "reason": "the electricity reader takes the rate column (0.05) as the kWh quantity on charge lines"
+   }
+  },
+  {
+   "id": "atk588c-54-deliv_supply_plain_dup",
+   "found_by": "review of #588, round 3: deliv+supply plain (dup)",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery\t3,811\ttherm\t0.41\t$1,569.37\nNatural gas supply\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588c-55-deliv_supply_adjustment_over_0",
+   "found_by": "review of #588, round 3: deliv+supply+adjustment over 0",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery\t3,811\ttherm\t0.41\t$1,569.37\nNatural gas supply\t3,811\ttherm\t0.56\t$2,155.12\nState tax (additional)\t3,811\ttherm\t0.01\t$38.11\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588c-56-meters_total_kwh_billed",
+   "found_by": "review of #588, round 3: meters + Total kWh billed",
+   "reader": "e",
+   "text": "Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tType\tPrevious\tPresent\tMult\tkWh used\nEL-1\tA\t1\t2\t1\t1,000\nEL-2\tA\t1\t2\t1\t2,000\nTotal kWh billed 3,000\n",
+   "expect": {
+    "total": 3.0
+   }
+  },
+  {
+   "id": "atk588c-57-meters_total_usage_this_bill",
+   "found_by": "review of #588, round 3: meters + Total usage this bill",
+   "reader": "e",
+   "text": "Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tType\tPrevious\tPresent\tMult\tkWh used\nEL-1\tA\t1\t2\t1\t1,000\nEL-2\tA\t1\t2\t1\t2,000\nTotal usage this bill: 3,000 kWh\n",
+   "expect": {
+    "total": 3.0
+   }
+  },
+  {
+   "id": "atk588c-58-meters_total_all_meters",
+   "found_by": "review of #588, round 3: meters + Total all meters",
+   "reader": "e",
+   "text": "Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tType\tPrevious\tPresent\tMult\tkWh used\nEL-1\tA\t1\t2\t1\t1,000\nEL-2\tA\t1\t2\t1\t2,000\nTotal all meters: 3,000 kWh\n",
+   "expect": {
+    "total": 3.0
+   }
+  },
+  {
+   "id": "atk588c-59-meters_total_energy_charges",
+   "found_by": "review of #588, round 3: meters + Total energy charges $",
+   "reader": "e",
+   "text": "Empire Power\nService period\tDecember 09, 2024 to January 08, 2025\nMeter\tType\tPrevious\tPresent\tMult\tkWh used\nEL-1\tA\t1\t2\t1\t1,000\nEL-2\tA\t1\t2\t1\t2,000\nTotal energy charges $3,000.00\n",
+   "expect": {
+    "total": 3.0
+   }
+  },
+  {
+   "id": "atk588c-60-gas_ccf_therms_billed",
+   "found_by": "review of #588, round 3: gas CCF -> therms billed",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService from\tJan 06, 2025\nService to\tFeb 05, 2025\nMeter\tType\tPrevious\tPresent\tCCF used\nG4471920\tA\t165,890\t173,335\t7,445\nG4471921\tA\t64,158\t68,346\t4,188\nTotal CCF 11,633 x therm factor 1.0347 = 12,037 THERMS billed\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1203.7,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588c-61-meters_w_same_read_dates_in_rows",
+   "found_by": "review of #588, round 3: meters w/ same read dates in rows",
+   "reader": "e",
+   "text": "Empire Power\nMeter\tRead date\tPrevious\tPresent\tkWh used\nEL-1\t01/08/2025\t1\t2\t1,000\nEL-2\t01/08/2025\t1\t2\t2,000\nTotal all meters: 3,000 kWh\n",
+   "expect": {
+    "total": 3.0
+   }
+  },
+  {
+   "id": "atk588c-62-credit_amount_flat",
+   "found_by": "review of #588, round 3: credit -$ amount flat",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nTotal usage 1,200 therms\nCredit\t-$50.00\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 120.0,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588c-63-table_credit_120_col",
+   "found_by": "review of #588, round 3: table credit -120 col",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService period\tJan 06, 2025 - Feb 05, 2025\nDate\tDescription\tTherms\n01/31/2025\tUsage\t1,200\n02/01/2025\tAdjustment\t-120\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1200.0,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588c-64-table_credit_120_trailing",
+   "found_by": "review of #588, round 3: table credit 120- trailing",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService period\tJan 06, 2025 - Feb 05, 2025\nDate\tDescription\tTherms\n01/31/2025\tUsage\t1,200\n02/01/2025\tAdjustment\t120-\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1200.0,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588c-65-table_credit_120",
+   "found_by": "review of #588, round 3: table credit (120)",
+   "reader": "g",
+   "text": "Lakeshore Gas\nService period\tJan 06, 2025 - Feb 05, 2025\nDate\tDescription\tTherms\n01/31/2025\tUsage\t1,200\n02/01/2025\tAdjustment\t(120)\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 1200.0,
+      "start": "2025-01-06",
+      "end": "2025-02-05"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588d-66-dup_w_winter",
+   "found_by": "review of #588, round 4 (duplicate delivery/supply lines): dup w/ winter",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nWinter gas delivery\t3,811\ttherm\t0.41\t$1,569.37\nWinter gas supply\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588d-67-dup_w_tier_word",
+   "found_by": "review of #588, round 4 (duplicate delivery/supply lines): dup w/ tier word",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery (tier 1 rate)\t3,811\ttherm\t0.41\t$1,569.37\nNatural gas supply\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "total": 381.1
+   }
+  },
+  {
+   "id": "atk588d-68-dup_w_on_peak",
+   "found_by": "review of #588, round 4 (duplicate delivery/supply lines): dup w/ on-peak",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nOn-peak gas delivery\t3,811\ttherm\t0.41\t$1,569.37\nOn-peak gas supply\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588d-69-dup_w_summer",
+   "found_by": "review of #588, round 4 (duplicate delivery/supply lines): dup w/ summer",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery - summer\t3,811\ttherm\t0.41\t$1,569.37\nNatural gas supply - summer\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "total": 381.1
+   }
+  },
+  {
+   "id": "atk588d-70-dup_w_additional",
+   "found_by": "review of #588, round 4 (duplicate delivery/supply lines): dup w/ additional",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery\t3,811\ttherm\t0.41\t$1,569.37\nAdditional supply cost\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "records": [
+     {
+      "qty": 381.1,
+      "start": "2025-01-16",
+      "end": "2025-02-15"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk588d-71-dup_w_first",
+   "found_by": "review of #588, round 4 (duplicate delivery/supply lines): dup w/ first",
+   "reader": "g",
+   "text": "Sierra Gas\nService period\t01-16-25 thru 02-15-25\nDescription\tQuantity\tUnit\tRate\tAmount\nNatural gas delivery\t3,811\ttherm\t0.41\t$1,569.37\nNatural gas supply (first of month index)\t3,811\ttherm\t0.56\t$2,155.12\n",
+   "expect": {
+    "total": 381.1
+   }
+  }
+ ],
+ "placement_probes": [
+  {
+   "id": "place-00-fresno_plant",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno Plant",
+   "facilities": [
+    {
+     "id": "P",
+     "name": "Acme Fresno Plant",
+     "address": "100 Main St, Fresno, CA 93701",
+     "account": "4417-65-10001"
+    },
+    {
+     "id": "W",
+     "name": "Acme Fresno Warehouse",
+     "address": "200 Oak St, Fresno, CA 93702",
+     "account": "4417-65-20001"
+    }
+   ],
+   "company": "Acme Inc.",
+   "name": "Fresno Plant",
+   "address": null,
+   "account": null,
+   "expect": "P"
+  },
+  {
+   "id": "place-01-fresno",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno",
+   "facilities": [
+    {
+     "id": "P",
+     "name": "Acme Fresno Plant",
+     "address": "100 Main St, Fresno, CA 93701",
+     "account": "4417-65-10001"
+    },
+    {
+     "id": "W",
+     "name": "Acme Fresno Warehouse",
+     "address": "200 Oak St, Fresno, CA 93702",
+     "account": "4417-65-20001"
+    }
+   ],
+   "company": "Acme Inc.",
+   "name": "Fresno",
+   "address": null,
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-02-fresno_plant_warehouse_addr",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno Plant + Warehouse addr",
+   "facilities": [
+    {
+     "id": "P",
+     "name": "Acme Fresno Plant",
+     "address": "100 Main St, Fresno, CA 93701",
+     "account": "4417-65-10001"
+    },
+    {
+     "id": "W",
+     "name": "Acme Fresno Warehouse",
+     "address": "200 Oak St, Fresno, CA 93702",
+     "account": "4417-65-20001"
+    }
+   ],
+   "company": "Acme Inc.",
+   "name": "Fresno Plant",
+   "address": "200 Oak St, Fresno, CA 93702",
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-03-fresno_plant_warehouse_addr_acct_a1",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno Plant + Warehouse addr + acct A1",
+   "facilities": [
+    {
+     "id": "P",
+     "name": "Acme Fresno Plant",
+     "address": "100 Main St, Fresno, CA 93701",
+     "account": "4417-65-10001"
+    },
+    {
+     "id": "W",
+     "name": "Acme Fresno Warehouse",
+     "address": "200 Oak St, Fresno, CA 93702",
+     "account": "4417-65-20001"
+    }
+   ],
+   "company": "Acme Inc.",
+   "name": "Fresno Plant",
+   "address": "200 Oak St, Fresno, CA 93702",
+   "account": "4417-65-10001",
+   "expect": "P"
+  },
+  {
+   "id": "place-04-fresno_plant_unknown_addr",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno Plant + unknown addr",
+   "facilities": [
+    {
+     "id": "P",
+     "name": "Acme Fresno Plant",
+     "address": "100 Main St, Fresno, CA 93701",
+     "account": "4417-65-10001"
+    },
+    {
+     "id": "W",
+     "name": "Acme Fresno Warehouse",
+     "address": "200 Oak St, Fresno, CA 93702",
+     "account": "4417-65-20001"
+    }
+   ],
+   "company": "Acme Inc.",
+   "name": "Fresno Plant",
+   "address": "999 Elm St, Visalia, CA 93291",
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-05-fresno_plant_acct_a2_number_elsewhere",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno Plant + acct A2 (number elsewhere)",
+   "facilities": [
+    {
+     "id": "P",
+     "name": "Acme Fresno Plant",
+     "address": "100 Main St, Fresno, CA 93701",
+     "account": "4417-65-10001"
+    },
+    {
+     "id": "W",
+     "name": "Acme Fresno Warehouse",
+     "address": "200 Oak St, Fresno, CA 93702",
+     "account": "4417-65-20001"
+    }
+   ],
+   "company": "Acme Inc.",
+   "name": "Fresno Plant",
+   "address": null,
+   "account": "4417-65-20001",
+   "expect": null
+  },
+  {
+   "id": "place-06-plant_n_s",
+   "found_by": "review of #588 (facility placement), probe588.py: Plant (N/S)",
+   "facilities": [
+    {
+     "id": "N",
+     "name": "Acme North Plant",
+     "address": "1 N Rd, Dayton, OH",
+     "account": "4417-66-10001"
+    },
+    {
+     "id": "S",
+     "name": "Acme South Plant",
+     "address": "2 S Rd, Dayton, OH",
+     "account": "4417-66-20001"
+    }
+   ],
+   "company": "Acme",
+   "name": "Plant",
+   "address": null,
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-07-north_plant",
+   "found_by": "review of #588 (facility placement), probe588.py: North Plant",
+   "facilities": [
+    {
+     "id": "N",
+     "name": "Acme North Plant",
+     "address": "1 N Rd, Dayton, OH",
+     "account": "4417-66-10001"
+    },
+    {
+     "id": "S",
+     "name": "Acme South Plant",
+     "address": "2 S Rd, Dayton, OH",
+     "account": "4417-66-20001"
+    }
+   ],
+   "company": "Acme",
+   "name": "North Plant",
+   "address": null,
+   "account": null,
+   "expect": "N"
+  },
+  {
+   "id": "place-08-plant_acme_plant_acme_north_plant",
+   "found_by": "review of #588 (facility placement), probe588.py: Plant (Acme Plant / Acme North Plant)",
+   "facilities": [
+    {
+     "id": "N",
+     "name": "Acme Plant",
+     "address": "1 N Rd, Dayton, OH",
+     "account": "4417-66-10001"
+    },
+    {
+     "id": "S",
+     "name": "Acme North Plant",
+     "address": "2 S Rd, Dayton, OH",
+     "account": "4417-66-20001"
+    }
+   ],
+   "company": "Acme",
+   "name": "Plant",
+   "address": null,
+   "account": null,
+   "expect": "N"
+  },
+  {
+   "id": "place-09-plant_north_plant_address",
+   "found_by": "review of #588 (facility placement), probe588.py: Plant + North Plant address",
+   "facilities": [
+    {
+     "id": "N",
+     "name": "Acme Plant",
+     "address": "1 N Rd, Dayton, OH",
+     "account": "4417-66-10001"
+    },
+    {
+     "id": "S",
+     "name": "Acme North Plant",
+     "address": "2 S Rd, Dayton, OH",
+     "account": "4417-66-20001"
+    }
+   ],
+   "company": "Acme",
+   "name": "Plant",
+   "address": "2 S Rd, Dayton, OH",
+   "account": null,
+   "expect": null,
+   "known_gap": {
+    "id": "GAP-PLACE-CONTRADICT",
+    "reason": "the name or account number points at one facility and the address at another: the record is placed on the address's facility instead of being left for a person to choose"
+   }
+  },
+  {
+   "id": "place-10-plant_acct_of_north",
+   "found_by": "review of #588 (facility placement), probe588.py: Plant + acct of North",
+   "facilities": [
+    {
+     "id": "N",
+     "name": "Acme Plant",
+     "address": "1 N Rd, Dayton, OH",
+     "account": "4417-66-10001"
+    },
+    {
+     "id": "S",
+     "name": "Acme North Plant",
+     "address": "2 S Rd, Dayton, OH",
+     "account": "4417-66-20001"
+    }
+   ],
+   "company": "Acme",
+   "name": "Plant",
+   "address": null,
+   "account": "4417-66-20001",
+   "expect": null
+  },
+  {
+   "id": "place-11-cold_storage_fresno",
+   "found_by": "review of #588 (facility placement), probe588.py: Cold Storage Fresno",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Cold Storage Fresno",
+   "address": null,
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-12-fresno_dc",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno DC",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Fresno DC",
+   "address": null,
+   "account": null,
+   "expect": "F"
+  },
+  {
+   "id": "place-13-reno_plant_fresno_addr",
+   "found_by": "review of #588 (facility placement), probe588.py: Reno Plant + Fresno addr",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Reno Plant",
+   "address": "4410 E Harlan Ave, Fresno, CA",
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-14-reno_plant_fresno_addr_acct_h1",
+   "found_by": "review of #588 (facility placement), probe588.py: Reno Plant + Fresno addr + acct H1",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Reno Plant",
+   "address": "4410 E Harlan Ave, Fresno, CA",
+   "account": "4417-72-10001",
+   "expect": null
+  },
+  {
+   "id": "place-15-reno_plant_fresno_addr_acct_h2",
+   "found_by": "review of #588 (facility placement), probe588.py: Reno Plant + Fresno addr + acct H2",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Reno Plant",
+   "address": "4410 E Harlan Ave, Fresno, CA",
+   "account": "4417-72-20001",
+   "expect": "R"
+  },
+  {
+   "id": "place-16-company_name_acct_h2",
+   "found_by": "review of #588 (facility placement), probe588.py: Company name + acct H2",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Halvorsen Cold Storage, Inc.",
+   "address": null,
+   "account": "4417-72-20001",
+   "expect": "R"
+  },
+  {
+   "id": "place-17-company_accounts_payable_acct_h1",
+   "found_by": "review of #588 (facility placement), probe588.py: Company, Accounts Payable + acct H1",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Halvorsen Cold Storage, Accounts Payable",
+   "address": null,
+   "account": "4417-72-10001",
+   "expect": "F"
+  },
+  {
+   "id": "place-18-company_reno_plant_acct_h1",
+   "found_by": "review of #588 (facility placement), probe588.py: Company, Reno Plant + acct H1",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Halvorsen Cold Storage, Reno Plant",
+   "address": null,
+   "account": "4417-72-10001",
+   "expect": null
+  },
+  {
+   "id": "place-19-company_reno_plant_no_acct",
+   "found_by": "review of #588 (facility placement), probe588.py: Company, Reno Plant (no acct)",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Halvorsen Cold Storage, Reno Plant",
+   "address": null,
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-20-company_fresno_addr_acct_h2",
+   "found_by": "review of #588 (facility placement), probe588.py: Company + Fresno addr + acct H2",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Halvorsen Cold Storage",
+   "address": "4410 E Harlan Ave, Fresno, CA",
+   "account": "4417-72-20001",
+   "expect": null,
+   "known_gap": {
+    "id": "GAP-PLACE-CONTRADICT",
+    "reason": "the name or account number points at one facility and the address at another: the record is placed on the address's facility instead of being left for a person to choose"
+   }
+  },
+  {
+   "id": "place-21-company_unknown_addr_acct_h2",
+   "found_by": "review of #588 (facility placement), probe588.py: Company + unknown addr + acct H2",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Halvorsen Cold Storage",
+   "address": "1 X St, Boise, ID",
+   "account": "4417-72-20001",
+   "expect": null
+  },
+  {
+   "id": "place-22-company_reno_plant",
+   "found_by": "review of #588 (facility placement), probe588.py: Company - Reno Plant",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Halvorsen Cold Storage - Reno Plant",
+   "address": null,
+   "account": null,
+   "expect": "R"
+  },
+  {
+   "id": "place-23-plant_company_fresno_foods_addr_bakersfi",
+   "found_by": "review of #588 (facility placement), probe588.py: Plant, company Fresno Foods, addr Bakersfield",
+   "facilities": [
+    {
+     "id": "1",
+     "name": "Fresno Foods Plant",
+     "address": "1 A St, Fresno, CA",
+     "account": "4417-71-10001"
+    },
+    {
+     "id": "2",
+     "name": "Bakersfield Plant",
+     "address": "2 B St, Bakersfield, CA",
+     "account": "4417-71-20001"
+    }
+   ],
+   "company": "Fresno Foods Co",
+   "name": "Plant",
+   "address": "2 B St, Bakersfield, CA",
+   "account": null,
+   "expect": "2"
+  },
+  {
+   "id": "place-24-plant_company_fresno_foods_acct_g2",
+   "found_by": "review of #588 (facility placement), probe588.py: Plant, company Fresno Foods, acct G2",
+   "facilities": [
+    {
+     "id": "1",
+     "name": "Fresno Foods Plant",
+     "address": "1 A St, Fresno, CA",
+     "account": "4417-71-10001"
+    },
+    {
+     "id": "2",
+     "name": "Bakersfield Plant",
+     "address": "2 B St, Bakersfield, CA",
+     "account": "4417-71-20001"
+    }
+   ],
+   "company": "Fresno Foods Co",
+   "name": "Plant",
+   "address": null,
+   "account": "4417-71-20001",
+   "expect": null
+  },
+  {
+   "id": "place-25-plant_company_fresno_foods_no_addr",
+   "found_by": "review of #588 (facility placement), probe588.py: Plant, company Fresno Foods, no addr",
+   "facilities": [
+    {
+     "id": "1",
+     "name": "Fresno Foods Plant",
+     "address": "1 A St, Fresno, CA",
+     "account": "4417-71-10001"
+    },
+    {
+     "id": "2",
+     "name": "Bakersfield Plant",
+     "address": "2 B St, Bakersfield, CA",
+     "account": "4417-71-20001"
+    }
+   ],
+   "company": "Fresno Foods Co",
+   "name": "Plant",
+   "address": null,
+   "account": null,
+   "expect": "1"
+  },
+  {
+   "id": "place-26-fresno_acme_fresno_fresno",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno (Acme Fresno & Fresno)",
+   "facilities": [
+    {
+     "id": "1",
+     "name": "Acme Fresno",
+     "address": "1 A St, Fresno, CA",
+     "account": "4417-75-10001"
+    },
+    {
+     "id": "2",
+     "name": "Fresno",
+     "address": "2 B St, Fresno, CA",
+     "account": "4417-75-20001"
+    }
+   ],
+   "company": "Acme",
+   "name": "Fresno",
+   "address": null,
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-27-fresno_addr_of_2",
+   "found_by": "review of #588 (facility placement), probe588.py: Fresno + addr of 2",
+   "facilities": [
+    {
+     "id": "1",
+     "name": "Acme Fresno",
+     "address": "1 A St, Fresno, CA",
+     "account": "4417-75-10001"
+    },
+    {
+     "id": "2",
+     "name": "Fresno",
+     "address": "2 B St, Fresno, CA",
+     "account": "4417-75-20001"
+    }
+   ],
+   "company": "Acme",
+   "name": "Fresno",
+   "address": "2 B St, Fresno, CA",
+   "account": null,
+   "expect": "2"
+  },
+  {
+   "id": "place-28-ridge_mine_summit_ridge_mine_ridge_mine_",
+   "found_by": "review of #588 (facility placement), probe588.py: Ridge Mine (Summit Ridge Mine & Ridge Mine), co Summit",
+   "facilities": [
+    {
+     "id": "1",
+     "name": "Summit Ridge Mine",
+     "address": "1 A Rd, Elko, NV",
+     "account": "4417-77-10001"
+    },
+    {
+     "id": "2",
+     "name": "Ridge Mine",
+     "address": "2 B Rd, Ely, NV",
+     "account": "4417-77-20001"
+    }
+   ],
+   "company": "Summit",
+   "name": "Ridge Mine",
+   "address": null,
+   "account": null,
+   "expect": null
+  },
+  {
+   "id": "place-29-ridge_mine_addr_2",
+   "found_by": "review of #588 (facility placement), probe588.py: Ridge Mine + addr 2",
+   "facilities": [
+    {
+     "id": "1",
+     "name": "Summit Ridge Mine",
+     "address": "1 A Rd, Elko, NV",
+     "account": "4417-77-10001"
+    },
+    {
+     "id": "2",
+     "name": "Ridge Mine",
+     "address": "2 B Rd, Ely, NV",
+     "account": "4417-77-20001"
+    }
+   ],
+   "company": "Summit",
+   "name": "Ridge Mine",
+   "address": "2 B Rd, Ely, NV",
+   "account": null,
+   "expect": "2"
+  },
+  {
+   "id": "place-30-full_name_acme_fresno_plant_acct_of_w",
+   "found_by": "review of #588 (facility placement), probe588.py: FULL name Acme Fresno Plant + acct of W",
+   "facilities": [
+    {
+     "id": "P",
+     "name": "Acme Fresno Plant",
+     "address": "100 Main St, Fresno, CA 93701",
+     "account": "4417-65-10001"
+    },
+    {
+     "id": "W",
+     "name": "Acme Fresno Warehouse",
+     "address": "200 Oak St, Fresno, CA 93702",
+     "account": "4417-65-20001"
+    }
+   ],
+   "company": "Acme Inc.",
+   "name": "Acme Fresno Plant",
+   "address": null,
+   "account": "4417-65-20001",
+   "expect": "P"
+  },
+  {
+   "id": "place-31-utility_name_acct",
+   "found_by": "review of #588 (facility placement), probe588.py: Utility name + acct",
+   "facilities": [
+    {
+     "id": "F",
+     "name": "Halvorsen Fresno DC",
+     "address": "4410 E Harlan Ave, Fresno, CA",
+     "account": "4417-72-10001"
+    },
+    {
+     "id": "R",
+     "name": "Halvorsen Reno Plant",
+     "address": "900 Sierra Gate Rd, Reno, NV",
+     "account": "4417-72-20001"
+    }
+   ],
+   "company": "Halvorsen Cold Storage, Inc.",
+   "name": "Pacific Gas and Electric",
+   "address": null,
+   "account": "4417-72-10001",
+   "expect": null
+  }
+ ],
+ "version": 1
+}

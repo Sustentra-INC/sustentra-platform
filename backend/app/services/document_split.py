@@ -300,3 +300,93 @@ def children_message(children: Sequence[Mapping[str, Any]]) -> str:
                     if isinstance(c.get("parent_pages"), Mapping))
     parts = ", ".join(pages_text(a, b) for a, b in ranges)
     return f"This file holds {len(ranges)} documents, each added on its own: {parts}."
+
+
+# --- one spreadsheet, CSV or Word table that holds two kinds of evidence ----------------------------------------------
+TABLE_KEY_PREFIX = "table:"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_TABLE_PARTS = 6
+
+
+@dataclass(frozen=True)
+class TablePart:
+    """One kind of evidence taken out of a table file: the type it is read as, the file of its own (a workbook holding
+    only its columns and rows) and how many readings it holds."""
+
+    type_id: str
+    file_name: str
+    content: bytes
+    records: int
+
+    @property
+    def key(self) -> str:
+        return table_part_key(self.type_id)
+
+
+def table_part_key(type_id: str) -> str:
+    """What makes a part this file's part for this type: the store refuses a second part with the same key, so a re-read
+    or two reads at once never make one twice."""
+
+    return f"{TABLE_KEY_PREFIX}{type_id}"
+
+
+_TABLE_FILE = re.compile(r"\.(?:xlsx|xlsm|xls|csv|tsv|tab|txt|docx|doc)$", re.IGNORECASE)
+
+
+def is_table_file(file_name: Any) -> bool:
+    """Whether a file name is that of a spreadsheet, delimited text or Word file (the files a table can be cut from)."""
+
+    return bool(_TABLE_FILE.search(str(file_name or "")))
+
+
+def is_table_part(document: Mapping[str, Any]) -> bool:
+    return str(document.get("parent_attachment_key") or "").startswith(TABLE_KEY_PREFIX)
+
+
+def table_part_bytes(sheets: Sequence[Any]) -> bytes:
+    """The workbook of a part: one sheet per table (``name``, ``rows`` of text, numbers and ``None``). Every text cell is written
+    as text, never as a formula; numbers stay numbers."""
+
+    import io
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.remove(book.active)
+    for sheet in sheets:
+        target = book.create_sheet(sheet.name)
+        for row in sheet.rows:
+            target.append(list(row))
+        for line in target.iter_rows():
+            for cell in line:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"  # text stays text: a client's "=1+1" or "@x" is never a live formula
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def table_part_file_name(parent_name: str, label: str) -> str:
+    """``<original name>_<what it holds>.xlsx``: the parent's own name without its extension, in the characters the file
+    store keeps as they are."""
+
+    stem = re.sub(r"\.(?:xlsx|xlsm|xls|csv|tsv|tab|txt|docx|doc)$", "", str(parent_name or "document"), flags=re.IGNORECASE)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._ ") or "document"
+    word = re.sub(r"[^A-Za-z0-9]+", "_", label).strip("_").lower() or "part"
+    return f"{stem}_{word}.xlsx"
+
+
+def table_message(parts: Sequence[TablePart], names: Callable[[str], str]) -> str:
+    """The parent's plain sentence: what the file held and what each part is. Type names, never type ids."""
+
+    listed = ", ".join(f"{names(p.type_id)} ({p.records} readings)" if p.records != 1 else f"{names(p.type_id)} (1 reading)"
+                       for p in parts)
+    return (f"This file holds {len(parts)} kinds of evidence, each added as a document of its own and read on its own: "
+            f"{listed}.")
+
+
+def table_children_message(children: Sequence[Mapping[str, Any]]) -> str:
+    """The same sentence from the parts that already exist (their readings are not counted again)."""
+
+    count = len(children)
+    return f"This file holds {count} kinds of evidence, each added as a document of its own and read on its own."

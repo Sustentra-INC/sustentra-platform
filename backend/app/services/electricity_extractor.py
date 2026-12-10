@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from backend.app.domain import fuel_units
@@ -35,6 +36,8 @@ from backend.app.services.stationary_combustion_extractor import (
 )
 from backend.app.services.stationary_combustion_extractor import (
     CONF_LETTERHEAD,
+    CONF_NEXT_CELL,
+    CONF_SAME_CELL,
     DOCUMENT_FIELDS,
     DOCUMENT_TITLE_WORDS,
     ELECTRIC_UNITS,
@@ -77,6 +80,27 @@ QUANTITY_LABELS: tuple[tuple[str, ...], ...] = (
 )
 
 
+# A labelled total-usage line: "Total usage this period: 272,759 kWh", "Electricity used for the billing period:
+# 41,200 kWh", "Net consumption (kWh): 9,100". The label is a usage word, optionally led by total / net / billed and
+# followed by a "this ... period" phrase; anything else in the label (last year, average, peak, demand, a month)
+# is not this bill's usage, and the value must carry its own kWh or MWh unit.
+_USAGE_LABEL = (
+    r"(?:(?:total|net|billed|metered|current)\s+)?(?:(?:electric(?:ity)?|energy)\s+)?"
+    r"(?:usage|use|used|consumption|consumed)"
+    r"(?:\s+(?:this|for\s+the|for\s+this|during\s+the|during\s+this|in\s+the|in\s+this)\s+"
+    r"(?:(?:billing|service|statement|usage|read|reading)\s+)?(?:period|cycle))?"
+    r"(?:\s*\(\s*(?:kwh|mwh)\s*\))?")
+_USAGE_VALUE = r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?P<unit>kwh|mwh)(?![a-z0-9])"
+_TOTAL_USAGE_LINE = re.compile(rf"^{_USAGE_LABEL}\s*[:=]\s*{_USAGE_VALUE}", re.IGNORECASE)
+_TOTAL_USAGE_LABEL_ONLY = re.compile(rf"^{_USAGE_LABEL}\s*:?\s*$", re.IGNORECASE)
+_TOTAL_USAGE_VALUE_ONLY = re.compile(rf"^{_USAGE_VALUE}$", re.IGNORECASE)
+
+
+# A heading that names a service: the total-usage line under one that is not electricity is not this reader's.
+_ELECTRIC_HEADING_RE = re.compile(r"\b(?:electric|electricity|electrical|power)\b")
+_OTHER_SERVICE_HEADING_RE = re.compile(
+    r"\b(?:natural gas|gas|propane|water|sewer|sewage|wastewater|steam|chilled|heating oil|fuel oil|oil|fuel|diesel)\b")
+
 # Words that name an electric utility in a plain-text letterhead ("Riverside Electric Utility",
 # "Valley Power and Light", "Southern California Edison", "Pedernales Electric Cooperative").
 _SENTENCE = re.compile(r"^\s*(?:your|thank|please|this|here|we|you)\b|\b(?:is|are|was|were)\b", re.IGNORECASE)
@@ -85,6 +109,32 @@ _UTILITY_NAME_RE = re.compile(
     r"|cooperative|co-op|authority)\b",
     re.I,
 )
+
+
+_NET_LINE_RE = re.compile(r"^net\s+(?:[a-z]+\s+)?(?:usage|use|used|consumption|energy|kwh|mwh)\b")
+
+
+def _is_net_line(row: Row) -> bool:
+    """A "Net usage: 9,000 kWh" line: a figure after a label that begins with "net"."""
+
+    return len(row.cells) <= 3 and any(_NET_LINE_RE.match(_norm(c.text)) for c in row.cells[:1]) \
+        and any(re.search(r"\d", c.text) for c in row.cells)
+
+
+_OTHER_PERIOD_RE = re.compile(
+    r"\b(?:last|prior|previous|history|annual|average|avg|year|years|12[- ]month|twelve[- ]month|to date|ytd)\b")
+
+
+def _about_another_period(rows: Sequence[Row], position: int) -> bool:
+    """A usage line right under a heading about another period ("Your last 12 months", "Usage history")."""
+
+    page = rows[position].page
+    for above in range(position - 1, max(position - 3, -1), -1):
+        if rows[above].page != page:
+            break
+        if _OTHER_PERIOD_RE.search(_norm(rows[above].text)):
+            return True
+    return False
 
 
 def detect_electricity(text: str) -> tuple[str, str] | None:
@@ -211,6 +261,81 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 return Located(name, [row.cells[0]], row, CONF_LETTERHEAD - 0.05, context=text)
         return None
 
+    def _quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """Scope 2 counts the energy drawn from the grid: a "kWh used / delivered" figure is preferred to a "Net usage"
+        line (net of on-site generation), whichever comes first. A bill with only a net figure is read and flagged."""
+
+        net_rows = [row for row in rows if _is_net_line(row)]
+        if not net_rows:
+            return self._gross_quantity_records(rows)
+        # the net lines left blank (the rows keep their positions: the readers address rows by index)
+        blanked = [replace(row, cells=[]) if any(row is n for n in net_rows) else row for row in rows]
+        records = self._gross_quantity_records(blanked)
+        if self._table_fits(records):
+            return records
+        records = self._gross_quantity_records(rows)
+        for record in records:
+            if any(record.quantity.row is n for n in net_rows):
+                record.net_generation = True
+        return records
+
+    def _gross_quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """The usual reads, then (when none of them found a kWh or MWh line) the labelled total-usage line: a file that
+        also holds a gas or water statement has a usage table in another unit, which the table read returns first
+        and which would otherwise hide this statement's own total."""
+
+        records = super()._quantity_records(rows)
+        if self._table_fits(records):
+            return records
+        return self._total_usage_line(rows) or records
+
+    def _labeled_quantity_records(self, rows: Sequence[Row],
+                                  label_groups: tuple[tuple[str, ...], ...] | None = None) -> list[UsageRecord]:
+        return (self._total_usage_line(rows) if label_groups is None else []) or super()._labeled_quantity_records(
+            rows, label_groups)
+
+    def _in_electric_section(self, rows: Sequence[Row], position: int) -> bool:
+        """False when the nearest service heading above the row on its page names another service (gas, water, steam,
+        fuel) and not electricity: a gas statement billed in kWh is not purchased electricity."""
+
+        page = rows[position].page
+        for above in range(position, -1, -1):
+            if rows[above].page != page:
+                break
+            for cell in reversed(rows[above].cells):
+                text = _norm(cell.text)
+                if not text or len(text.split()) > 8 or re.search(r"\d", text):
+                    continue
+                if _ELECTRIC_HEADING_RE.search(text):
+                    return True
+                if _OTHER_SERVICE_HEADING_RE.search(text):
+                    return False
+        return True
+
+    def _total_usage_line(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """The bill's labelled total-usage line (see ``_TOTAL_USAGE_LINE``): the first one, as the labelled read
+        takes the first. The figure is in the same cell, or in the cell beside a label that stands alone."""
+
+        for position, row in enumerate(rows):
+            if row.hidden or not self._in_electric_section(rows, position) or _about_another_period(rows, position):
+                continue
+            for at, cell in enumerate(row.cells):
+                text = " ".join(cell.text.split())
+                match = _TOTAL_USAGE_LINE.match(text)
+                confidence = CONF_SAME_CELL
+                value_cell = cell
+                if match is None and _TOTAL_USAGE_LABEL_ONLY.match(text) and at + 1 < len(row.cells):
+                    value_cell = row.cells[at + 1]
+                    match = _TOTAL_USAGE_VALUE_ONLY.match(" ".join(value_cell.text.split()))
+                    confidence = CONF_NEXT_CELL
+                if match is None:
+                    continue
+                num, unit = match.group("num"), match.group("unit")
+                quantity = Located(num, [value_cell], row, confidence, label_cell=cell, context=row.text)
+                unit_located = Located(unit, [value_cell], row, confidence)
+                return [UsageRecord(quantity=quantity, unit_raw=unit, unit_located=unit_located, hint=None)]
+        return []
+
     def _record_unit(self, record: UsageRecord, unit_hint: Located | None) -> str | None:
         unit_text = record.unit_raw or (unit_hint.raw if unit_hint else None)
         if not unit_text:
@@ -245,6 +370,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 "message": "No electricity quantity in kWh or MWh was found, so this is not purchased-"
                 "electricity evidence (for example a gas, fuel or water bill).",
             })
+        if (other := self._other_service_note(rows)) is not None:
+            notes.append(other)
         outcome = self._statement_bundle(rows, parser_output, targets, evidence_id, document_id, unit_hint,
                                          doc_energy, notes)
         if outcome is None:
@@ -253,13 +380,24 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             outcome.notes.extend(notes)
         return outcome
 
+    OTHER_SERVICE = "natural gas or fuel"
+
+    def _table_fits(self, records: Sequence[UsageRecord]) -> bool:
+        return any(self._record_unit(r, None) in ELECTRIC_UNITS for r in records)
+
+    def _has_other_service(self, rows: Sequence[Row]) -> bool:
+        gas = StationaryCombustionExtractor()
+        return (gas._document_fuel(rows) is not None
+                and any(gas._find_unit(r.unit_raw or "") not in ELECTRIC_UNITS for r in gas._quantity_records(rows)))
+
     # --- the readings of one statement (hooks the thermal extractor overrides) ---------------------------
     def _part_records(self, rows: Sequence[Row], unit_hint: Located | None) -> tuple[list[UsageRecord], list[str]]:
         """The metered usage lines of ``rows`` in kWh or MWh, with a note for anything the reviewer should
         check. A time-of-use table lists on-peak and off-peak lines beside the total."""
 
         records = [r for r in self._quantity_records(rows) if self._record_unit(r, unit_hint) in ELECTRIC_UNITS]
-        return self._collapse_time_of_use(records, rows, unit_hint)
+        records, notes = self._collapse_time_of_use(records, rows, unit_hint)
+        return self._bill_total_of_meters(records, rows), notes
 
     def _part_energy(self, rows: Sequence[Row]) -> Located | None:
         return self._document_fuel(rows)
@@ -399,7 +537,10 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                             and record.extra.get("address") is not None:
                         header = None  # the customer is not a site: a meter with its own address is placed by it
                     if field_id == "facility_name":
-                        own = None  # an electricity table has no site column of its own
+                        # an electricity table has no site column of its own; a table read by its layout names the place
+                        # (a place from a column of the row wins; one from a title or a tab never replaces a header that matched)
+                        own = record.extra.get("site") or (
+                            record.extra.get("layout_site") if header is None or header.last_resort else None)
                     candidate = self._candidate_for_text(
                         target, own or header, document_id, evidence_id, record_key, record_index, parser_output,
                         field_id)

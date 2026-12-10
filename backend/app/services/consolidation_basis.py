@@ -9,13 +9,16 @@ Per facility, in this order:
    "Entities and facilities in the boundary" table). A facility is matched to its entity by name: the entity's
    ``facilities`` list names it, as Setup does (case and spacing aside).
    * Equity Share: the entity's ``equity_share_pct``.
-   * Financial Control or Operational Control: 100 when the entity is ``included`` (Yes), 0 when it is not (No). A
-     facility at 0 is *outside the boundary*: its lines are kept, marked, and counted nowhere.
-2. **Fallback.** Only when no approach is confirmed at all: the share typed in Setup
-   (``settings.recalculation.consolidated_shares``), 100 when none was typed, labelled ``setup``.
+   * Financial Control: the entity's ``financial_control`` when it is a number from 0 to 100 (the % the company
+     discloses for it, a joint venture's share); otherwise 100 when the entity is ``included`` (Yes), 0 when it is
+     not (No). An entity listed outside the boundary (No) that also discloses a % contradicts itself: unmapped.
+   * Operational Control: 100 when the entity is ``included`` (Yes), 0 when it is not (No).
+   A facility at 0 is *outside the boundary*: its lines are kept, marked, and counted nowhere.
+2. **Default.** Only when no approach is confirmed at all: 100, labelled ``default``. The share typed in Setup
+   (``settings.recalculation.consolidated_shares``, deprecated, still accepted on input) is no longer read.
 
 With an approach confirmed, a facility that does not map to exactly one entity (a near-miss name, two matches, none, or
-an entity that does not state what the approach needs) is **unmapped**: never Setup's share, never 100. Its line has no
+an entity that does not state what the approach needs) is **unmapped**: never 100. Its line has no
 share-adjusted figure, counts 0 in the totals, and an open item (``consolidated_share_unmapped``) says so until a
 reviewer maps the facility to an entity (``consolidation_mapping``: add-only decisions, which win over the name).
 
@@ -38,7 +41,6 @@ KIND = "methodology"
 APPROACH_FIELD = "consolidation_approach"
 ENTITY_PREFIX = "entity:"
 ATTACHED = "methodology_consolidation"  # the key the engagement dict carries the basis under
-SETUP_FIELD = "settings.recalculation.consolidated_shares"
 EQUITY, FINANCIAL, OPERATIONAL = CONSOLIDATION_APPROACHES
 
 # Why the confirmed approach could not decide a facility (the source then says ``setup`` and why).
@@ -46,6 +48,8 @@ NOT_IN_ANY_ENTITY = "facility_in_no_entity"
 IN_SEVERAL_ENTITIES = "facility_in_several_entities"
 NO_EQUITY_SHARE = "entity_has_no_equity_share"
 NOT_INCLUDED_CONFIRMED = "entity_inclusion_not_stated"
+FINANCIAL_CONTROL_OUT_OF_RANGE = "entity_financial_control_not_0_to_100"
+OUTSIDE_BUT_PCT_DISCLOSED = "entity_outside_boundary_but_financial_control_disclosed"
 
 
 @dataclass(frozen=True)
@@ -71,7 +75,7 @@ def _confirmed(record: Mapping[str, Any] | None) -> Any | None:
 
 def basis_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
     """The confirmed approach and the confirmed entity rows of Methodology review, or None when no approach has been
-    confirmed (then every share is Setup's)."""
+    confirmed (then every share is 100)."""
 
     approach = _confirmed(records.get(APPROACH_FIELD))
     if approach not in CONSOLIDATION_APPROACHES:
@@ -88,6 +92,7 @@ def basis_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, An
             "field_id": str(key), "name": str(value.get("name") or ""),
             "facilities": [str(f) for f in value.get("facilities") or [] if isinstance(f, str)],
             "equity_share_pct": value.get("equity_share_pct"), "included": value.get("included"),
+            "financial_control": value.get("financial_control"),
         })
     return {"approach": approach, "entities": entities}
 
@@ -120,11 +125,10 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
-def setup_share(setup_pct: float | None) -> Share:
-    """The share typed in Setup (100 when none was): the fallback when no approach is confirmed."""
+def default_share() -> Share:
+    """100: the share while no approach is confirmed. (The share typed in Setup is deprecated and not read.)"""
 
-    source: dict[str, Any] = {"kind": "setup", "field": SETUP_FIELD, "entered": setup_pct is not None}
-    return Share(100.0 if setup_pct is None else float(setup_pct), source)
+    return Share(100.0, {"kind": "default", "field": APPROACH_FIELD})
 
 
 def _unmapped(approach: str, why: str, candidates: list[dict[str, Any]]) -> Share:
@@ -133,14 +137,12 @@ def _unmapped(approach: str, why: str, candidates: list[dict[str, Any]]) -> Shar
                  unmapped=True)
 
 
-def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, setup_pct: float | None,
-            facility_id: str | None = None) -> Share:
-    """One facility's share: its entity's under the confirmed approach, else Setup's only when no approach is
-    confirmed. ``setup_pct`` is the number typed in Setup for it (None: none typed). A reviewer's mapping of the
-    facility to an entity (``basis["mapping"]``, by ``facility_id``) wins over the name."""
+def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, facility_id: str | None = None) -> Share:
+    """One facility's share: its entity's under the confirmed approach, else 100 when no approach is confirmed. A
+    reviewer's mapping of the facility to an entity (``basis["mapping"]``, by ``facility_id``) wins over the name."""
 
     if not basis:
-        return setup_share(setup_pct)
+        return default_share()
     approach = str(basis["approach"])
     entities = basis["entities"]
     mapped = (basis.get("mapping") or {}).get(facility_id) if facility_id else None
@@ -160,9 +162,17 @@ def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, setup_pc
         if pct is None:
             return _unmapped(approach, NO_EQUITY_SHARE, [entity])
     else:  # financial or operational control: the entity is in the boundary (100) or it is not (0)
-        included, field_ = entity["included"], "included"
-        if included not in ("Yes", "No"):
-            return _unmapped(approach, NOT_INCLUDED_CONFIRMED, [entity])
-        pct = 100.0 if included == "Yes" else 0.0
+        jv = _number(entity.get("financial_control")) if approach == FINANCIAL else None
+        if jv is not None:  # Financial Control: the joint venture % the company discloses for the entity
+            if not 0.0 <= jv <= 100.0:
+                return _unmapped(approach, FINANCIAL_CONTROL_OUT_OF_RANGE, [entity])
+            if entity.get("included") == "No" and jv > 0:  # out of scope yet a % above 0: a contradiction, never a guess
+                return _unmapped(approach, OUTSIDE_BUT_PCT_DISCLOSED, [entity])
+            pct, field_ = jv, "financial_control"
+        else:
+            included, field_ = entity["included"], "included"
+            if included not in ("Yes", "No"):
+                return _unmapped(approach, NOT_INCLUDED_CONFIRMED, [entity])
+            pct = 100.0 if included == "Yes" else 0.0
     return Share(pct, {"kind": "methodology", "field": APPROACH_FIELD, "approach": approach, "entity": entity["name"],
                        "entity_field": entity["field_id"], "basis": field_, "matched_by": by}, excluded=pct == 0.0)

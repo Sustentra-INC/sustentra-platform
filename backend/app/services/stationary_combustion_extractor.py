@@ -23,6 +23,7 @@ e.g. a water bill that has meters, CCF and a billing period).
 from __future__ import annotations
 
 import copy
+import logging
 import math
 import re
 from collections import Counter
@@ -36,6 +37,8 @@ from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_alternate as alternate_bill
 from backend.app.services import bill_notes
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
+
+_LOG = logging.getLogger("sustentra.stationary_extractor")
 
 CANONICAL_TYPE_ID = "CT-S1-FUELQTY"
 
@@ -96,12 +99,44 @@ _PLANNED_OR_ESTIMATED_HEADER = re.compile(r"\b(?:budget\w*|ordered|planned|forec
 FUEL_COLUMN_NOT_FOUND = "fuel_column_not_found"  # side-by-side fuel columns, none names this row's fuel; not informational
 SUMMED_TIME_OF_USE = "summed_time_of_use"  # no total column: the quantity is the sum of the time-of-use columns; not informational
 ESTIMATED_QUANTITY = "estimated_quantity"  # the table's quantity header says estimated: a person checks
+NET_QUANTITY = "net_of_generation_quantity"  # electricity: only a net usage line was read; on-site generation may be netted off: a person checks
 PLANNED_QUANTITY = "planned_quantity"  # a 3+ column table's quantity header says budget/ordered/planned/forecast: not informational
 HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
 FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
-MAX_SHEETS_READ = 50  # sheets of one workbook read as parts of their own (the parser's cell caps already span all)
+_IDENTIFYING_COLUMNS = frozenset({"date", "start", "end", "range", "label_period", "id", "meter"})
+# A line that prices a block of the usage (tiers, time-of-use periods): its quantity is a part of the usage, never a repeat.
+_BLOCK_LINE = re.compile(r"\b(?:first|next|over|above|under|up to|additional|remaining|thereafter|tier|block|step|"
+                         r"(?:on|off|mid|part|super)[- ]?peak|shoulder|summer|winter)\b")
+_BLOCK_NAME = re.compile(_BLOCK_LINE.pattern[:-2] + r"(?:\s+(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?))?\b")
+
+
+def _block_names(record: "UsageRecord") -> frozenset[str]:
+    """The blocks a charges line's own words name ("first 50", "next 1,000", "tier 2", "summer"), as written; empty when
+    it names none. The quantity's own cell is never read (its digits are not a block's number), and a year is not one."""
+
+    row = record.quantity.row
+    if row is None:
+        return frozenset()
+    names: set[str] = set()
+    for cell in row.cells:
+        if any(cell is q for q in record.quantity.cells) or not re.search(r"[a-z]", _norm(cell.text)):
+            continue
+        for m in _BLOCK_NAME.finditer(_norm(cell.text)):
+            number = m.group("n")
+            year = number is not None and re.fullmatch(r"(?:19|20)\d{2}", number) is not None
+            text = m.group(0)[: m.start("n") - m.start()] if year else m.group(0)
+            names.add(" ".join(text.split()))
+    return frozenset(names)
+
+
+# A statement's own title: "Natural Gas Statement", "Your Propane Service Bill" (a few words, no figures).
+_SERVICE_TITLE = re.compile(r"^(?:your |monthly |annual )?[a-z][a-z ]{2,30} (?:service )?(?:statement|bill|invoice)$")
+_MONEY_TOTAL = re.compile(r"[$\u20ac\u00a3]|\b(?:amount|due|balance|charges?|bill|pay|payment|cost)\b", re.IGNORECASE)
+_CHARGE_HEADER = re.compile(r"\b(?:rate|amount|price|charges?)\b")
+_LEADING_FLAT_LINES = 3 # flat charge lines (label and amount only) a charges table may list before its first usage line
+MAX_SHEETS_READ = 50 # sheets of one workbook read as parts of their own (the parser's cell caps already span all)
 
 # Confidence by how a value was located (then capped by the parser's own confidence).
 CONF_SAME_CELL = 0.92
@@ -154,6 +189,10 @@ SERVICE_BLOCK_HEADINGS = ("service for", "service to", "service site", "service 
 # under it are the site's name and address, and the bill-to column beside it is never read as the site.
 SERVICE_ADDRESS_HEADINGS = ("service address", "service location", "service at", "premises", "premises address",
                             "service premises address")
+SERVICE_POINT_LABELS: tuple[tuple[str, ...], ...] = (
+    ("service point", "point of service", "meter location", "service point address"),
+)
+_BRACKETED_STREET = re.compile(r"\((\d+[\w/-]*\s+[^()]{3,})\)")  # "(875 LYELL AVE, ROCHESTER NY)"
 _STREET_LINE_RE = re.compile(r"^\d+[\w/-]*\s+\S")
 _POSTAL_LINE_RE = re.compile(r"(?:^\d{4,6}\s+\S|\d{4,6}(?:-\d{4})?\s*$)")  # "Tacoma, WA 98421" or "8001 Zürich"
 _BLOCK_LINES = 6
@@ -472,6 +511,9 @@ _CSV_BLOCK_PREFIX = "csv_parser-"
 _DATE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2})"),
     re.compile(r"(?P<m>\d{1,2})/(?P<d>\d{1,2})/(?P<y>\d{4}|\d{2})(?!\d)"),
+    # 02-17-25 / 02-17-2025 - dashes between month, day and year, read like the slash form (month first unless the
+    # document is day-first or the first number cannot be a month)
+    re.compile(r"(?<![\d-])(?P<us>)(?P<m>\d{1,2})-(?P<d>\d{1,2})-(?P<y>\d{4}|\d{2})(?![\d-])"),
     re.compile(rf"(?P<mon>{_MONTH_RE})\.?\s+(?P<d>\d{{1,2}}),?\s+(?P<y>\d{{4}})", re.IGNORECASE),
     re.compile(rf"(?P<d>\d{{1,2}})[\s-](?P<mon>{_MONTH_RE})\.?[\s-],?(?P<y>\d{{4}}|\d{{2}})(?!\d)", re.IGNORECASE),
     # 14.03.2026 - dotted dates are day-first wherever they are used
@@ -487,7 +529,7 @@ _SHORT_RANGE_RE = re.compile(
     rf"(?<![\w])(?P<m1>{_MONTH_RE})\.?\s+(?P<d1>\d{{1,2}})\s*[-\u2013\u2014]\s*"
     rf"(?:(?P<m2>{_MONTH_RE})\.?\s+)?(?P<d2>\d{{1,2}}),?\s+(?P<y>\d{{4}})(?!\d)", re.IGNORECASE)
 _NUMBER_RE = re.compile(
-    r"(?P<open>\()?(?P<sign>-)?(?<![\w.,])"
+    r"(?P<open>\()?(?:(?<![A-Za-z0-9])(?P<sign>-))?(?<![\w.,])"
     r"(?P<num>\d{1,3}(?:[,.]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
     r"(?!\d)(?P<close>\))?(?P<trail>-(?![\w\d])|\s?CR\b)?"
 )
@@ -603,6 +645,7 @@ class Row:
     sheet: str | None = None  # the worksheet a spreadsheet row is on (None for every other source)
     sheet_row: int | None = None  # its row number on that sheet (a blank row is a gap between two numbers)
     hidden: bool = False  # a spreadsheet row the sheet hides (or a filter hides): the client did not see it
+    delimiter: str | None = None  # a CSV/TSV row: the file's field separator when it is not a comma
 
     @property
     def text(self) -> str:
@@ -651,6 +694,8 @@ class UsageRecord:
     planned: bool = False  # a 3+ column table whose quantity header says budget/ordered/planned/forecast: read, flagged
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
+    layout_wide: bool = False  # read by table_layout from a table with several quantity columns, or a pivot or long format
+    net_generation: bool = False  # read from a "Net usage" line only: energy net of on-site generation, flagged
 
 
 @dataclass
@@ -893,6 +938,17 @@ def _norm(text: str) -> str:
     return " ".join(str(text).lower().replace("–", "-").replace("—", "-").split())
 
 
+_HYPHEN_LOOKALIKES = str.maketrans({"­": "-", "‐": "-", "‑": "-", "−": "-"})
+
+
+def _plain_hyphens(text: str) -> str:
+    """Soft hyphens, non-breaking hyphens and the minus sign are how many PDFs draw the hyphen in an account number, a
+    date range or a negative amount ("13 Feb 2025 <soft hyphen> 12 Mar 2025"). Every rule reads them as the plain hyphen."""
+
+    # a soft hyphen between a lower-case word and a figure ("usage<shy>1,200") is a gap, not a minus sign
+    return re.sub("(?<=[a-z])\u00ad(?=\\d)", " ", text).translate(_HYPHEN_LOOKALIKES)
+
+
 # =========================================================================================
 # Value parsing helpers
 # =========================================================================================
@@ -920,7 +976,7 @@ def parse_date(text: str, day_first: bool | None = None) -> tuple[str, int, int]
                     year += 2000
                 if parts.get("mon"):
                     month, day = _MONTHS[parts["mon"].lower().rstrip(".")], int(parts.get("d") or 1)
-                elif "/" in match.group(0):
+                elif "/" in match.group(0) or parts.get("us") is not None:
                     first, second = int(parts["m"]), int(parts["d"])
                     month, day = (second, first) if day_first or first > 12 else (first, second)
                 else:
@@ -1066,6 +1122,7 @@ class StationaryCombustionExtractor:
     # natural gas reader reads it: the others look for other units and layouts, and a number above a unit word
     # is too weak a sign for them.
     HEADLINE_QUANTITY = True
+    SUMS_METERS = True  # a bill of several meters that prints its total is read as that total (utility bills only)
     # Quarters and months listed one per row are this document's quantities only for the stationary fuel reader, and
     # only when the document states no quantity or period of its own (see ``_reads_period_rows``).
     PERIOD_ROWS = True
@@ -1088,6 +1145,26 @@ class StationaryCombustionExtractor:
     # Whether a unit that cannot be the fuel's (therms on diesel, gallons on natural gas) is flagged / refused. Only the
     # combusted fuels of this extractor have that rule; electricity, thermal energy, mobile fuel and refrigerant do not.
     CHECKS_UNIT_FIT: bool = True
+    # Whether a data table is also read by its layout (table_layout.py). Refrigerant service records are not: their periods
+    # and amounts (added, recovered, charge) are the refrigerant reader's own.
+    USES_LAYOUT: bool = True
+
+    def _dates_day_first(self, rows: Sequence[Row]) -> bool:
+        """Day-first or month-first for the document's slash and dash dates: what its dates show (a day over 12), else
+        day-first for a semicolon-delimited file (the European convention, with its decimal comma) unless a date shows
+        month-first. Never guessed month-first for a file written the European way."""
+
+        texts = self._date_order_texts(rows)
+        if slash_dates_are_day_first(texts):
+            return True
+        if not any(r.delimiter == ";" for r in rows):
+            return False
+        return not any(int(m.group(2)) > 12 >= int(m.group(1)) for t in texts for m in _SLASH_DATE_RE.finditer(t))
+
+    def _date_order_texts(self, rows: Sequence[Row]) -> list[str]:
+        """The cells whose slash dates settle day-first or month-first for the document (all of them here)."""
+
+        return [c.text for r in rows for c in r.cells]
 
     def handles(self, targets: Sequence[dict]) -> bool:
         return bool(targets) and all(t.get("canonical_type_id") == self.CANONICAL_TYPE_ID for t in targets)
@@ -1103,7 +1180,7 @@ class StationaryCombustionExtractor:
         electricity is Scope 2)."""
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first([c.text for r in rows for c in r.cells]))
+        token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
             if self._document_fuel(rows) is None and not self._is_fuelless_run_log(rows):
                 return False
@@ -1124,7 +1201,9 @@ class StationaryCombustionExtractor:
 
         keyed = [" ".join(t.lower().replace("_", " ").split()) for t in texts]
         for index, text in enumerate(keyed):
-            if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(text):
+            # "Fuel added after run (gal)" is an added-fuel column; a bare "after" or "before" is a level column
+            plain = re.sub(r"\b(?:added|refill(?:ed)?|filled)\s+(?:after|following|at the end of|at end of)\b", " ", text)
+            if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(plain):
                 return index
         return None
 
@@ -1167,7 +1246,7 @@ class StationaryCombustionExtractor:
             raise ValueError("parser_output must include a non-empty 'document_id'.")
 
         rows = self._rows(parser_output)
-        token = _DAY_FIRST.set(slash_dates_are_day_first([c.text for r in rows for c in r.cells]))
+        token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
             outcome = self._extract(rows, parser_output, targets, evidence_id, document_id)
             hidden = [str(n) for n in parser_output.get("hidden_sheets") or []]
@@ -1363,6 +1442,8 @@ class StationaryCombustionExtractor:
         unit_hint = self._document_unit(rows)
         records, more_notes = self._part_records(rows, unit_hint)
         notes.extend(more_notes)
+        if records and (other := self._other_service_note(rows)) is not None:
+            notes.append(other)
 
         units = {self._find_unit(r.unit_raw or (unit_hint.raw if unit_hint else "")) for r in records}
         if records and units <= ELECTRIC_UNITS and any("electric" in _norm(r.text) for r in rows):
@@ -1385,6 +1466,12 @@ class StationaryCombustionExtractor:
             inherited = self._inherited_values(rows, [part for part, *_ in parts])
             by_sheet = bool(parts[0][0]) and parts[0][0][0].sheet is not None
             for part, part_hint, part_records, more in parts:
+                if self.SUMS_METERS and part_records and all(
+                        self._find_unit(r.unit_raw or (part_hint.raw if part_hint else "")) in ELECTRIC_UNITS
+                        for r in part_records):
+                    part_notes.append("A statement of electricity in this file is not read as fuel: add it as its own "
+                                      "document so that it is counted as purchased electricity.")
+                    continue  # another service's statement of a bundle (electricity) is not this reader's
                 candidates.extend(self._statement_candidates(
                     part, parser_output, targets, evidence_id, document_id, self._part_energy(part) or doc_fuel,
                     list(part_records), part_hint, first_index=first_index, multi=True,
@@ -1408,7 +1495,130 @@ class StationaryCombustionExtractor:
             records = self._headline_quantity_records(rows)
         if not records and self.INLINE_TOTAL_QUANTITY:  # the weakest read, so it runs only when nothing else found one
             records = self._inline_total_records(rows, energy)
-        return records, []
+        return self._bill_total_of_meters(records, rows), []
+
+    OTHER_SERVICE = "electricity"  # what the other service of a combined bill is, from this reader's side
+
+    def _other_service_note(self, rows: Sequence[Row]) -> str | None:
+        """A combined gas and electric bill is read as the one type the file was classified as; the other service is
+        another document type and is not read from it. Said, so that it is not missed in silence."""
+
+        if not self.SUMS_METERS or not self._has_other_service(rows):
+            return None
+        return (f"This file also holds another service ({self.OTHER_SERVICE}: a second usage table in another unit). "
+                "Only this file's own type is read here: add the other service as a document of its own, for example "
+                "its page on its own, so that it is counted too.")
+
+    def _has_other_service(self, rows: Sequence[Row]) -> bool:
+        from backend.app.services.electricity_extractor import ElectricityExtractor  # it imports this module
+
+        electric = ElectricityExtractor()
+        return any(electric._record_unit(r, None) in ELECTRIC_UNITS for r in electric._quantity_records(rows))
+
+    # --- one bill of several meters: the bill's own total, not a record per meter ------------------------------
+    _METER_TOTAL_RE = re.compile(
+        r"\btotal\b(?:[^\d\n]{0,40}?)(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", re.IGNORECASE)
+    _BILLED_AS_RE = re.compile(
+        r"=\s*(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?P<unit>[A-Za-z][A-Za-z0-9]{1,9})\b"
+        r"(?:\s+(?:billed|delivered|used|consumed))?", re.IGNORECASE)
+    _TOTAL_REACH = 4  # rows under a meter table in which its total is looked for
+
+    def _bill_total_of_meters(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
+        """A bill whose usage table lists several meters, and which prints the total of them right under the table
+        ("Total all meters: 471,340 kWh", "Total kWh 268,260", "Total CCF 11,633 x therm factor = 12,037 THERMS
+        billed"), is one reading: the bill's total. The total is taken only when it equals the meters' sum
+        (so it is the sum of exactly the lines read), and the unit the bill prices by wins when it prints one
+        ("= 12,037 THERMS billed"). Anything else (no total, a total that does not add up, one meter) is left
+        as it was read, one record per line."""
+
+        if not self.SUMS_METERS or len(records) < 2:
+            return records
+        by_table: dict[str, list[UsageRecord]] = {}
+        for record in records:
+            by_table.setdefault((record.quantity.context or "").split(" | ", 1)[0], []).append(record)
+        out: list[UsageRecord] = []
+        for table in by_table.values():
+            if not self._one_place_and_period(table):
+                out.extend(table)  # meters at different sites or on different periods are not one bill's reading
+                continue
+            table = self._without_read_total(table, out)
+            meters = {_norm(r.hint) for r in table if r.hint and r.hint_kind == "meter" and r.hint.strip()}
+            total = self._printed_meter_total(table, rows) if len(table) >= 2 and len(meters) == len(table) else None
+            out.extend([total] if total is not None else table)
+        order = {id(r): i for i, r in enumerate(records)}
+        return sorted(out, key=lambda r: order.get(id(r), len(records)))
+
+    def _one_place_and_period(self, table: list[UsageRecord]) -> bool:
+        """Whether the meter lines of a table all say the same place and the same dates (a line that says none says the
+        bill's). A street address or a date on a meter's own line that differs from another's means the meters are
+        not one reading."""
+
+        def trait(record: UsageRecord) -> tuple[frozenset[str], tuple[str, ...]]:
+            row = record.quantity.row
+            texts = [c.text for c in row.cells if c not in record.quantity.cells] if row is not None else []
+            places = {_name_key(t) for t in texts if _STREET_LINE_RE.match(t) and not self._find_unit(t)}
+            if (extra := record.extra.get("address")) is not None:
+                places.add(_name_key(extra.raw))
+            dates = tuple(d for t in texts for d in parse_dates(t))
+            if record.start is not None and record.end is not None:
+                dates = (*dates, *parse_dates(record.start.raw), *parse_dates(record.end.raw))
+            return frozenset(places), dates
+
+        meters = [r for r in table if r.hint and r.hint_kind == "meter"]
+        return len({trait(r) for r in meters}) <= 1
+
+    def _without_read_total(self, table: list[UsageRecord], out: list[UsageRecord]) -> list[UsageRecord]:
+        """The table reader may have read the bill's total line itself as a last record ("Billing demand 1,058 kW |
+        Total 509,560 kWh"): a line labelled total whose figure is the sum of the meters above it. It is then the one
+        reading and the meters are dropped; the table is returned unchanged when it is not so."""
+
+        if len(table) < 3:
+            return table
+        *lines, last = table
+        cell = last.quantity.cells[0] if last.quantity.cells else None
+        if cell is None or re.match(r"\s*total\b", cell.text, re.IGNORECASE) is None:
+            return table
+        numbers = [parse_number(r.quantity.raw) for r in lines]
+        total = parse_number(last.quantity.raw)
+        units = {self._find_unit(r.unit_raw) for r in lines if r.unit_raw}
+        if (not all(numbers) or total is None or len(units) != 1 or None in units
+                or not all(r.hint and r.hint_kind == "meter" for r in lines)):
+            return table
+        wanted = math.fsum(n[0] for n in numbers if n)
+        if abs(total[0] - wanted) > SUMMARY_TOLERANCE * wanted:
+            return table
+        out.append(replace(last, unit_raw=lines[0].unit_raw, unit_located=lines[0].unit_located, hint=None,
+                           hint_kind=None, start=lines[0].start, end=lines[0].end, fuel=lines[0].fuel))
+        return []
+
+    def _printed_meter_total(self, table: list[UsageRecord], rows: Sequence[Row]) -> UsageRecord | None:
+        units = {self._find_unit(r.unit_raw) if r.unit_raw else None for r in table}
+        numbers = [parse_number(r.quantity.raw) for r in table]
+        last_row = max((r.quantity.row.index for r in table if r.quantity.row is not None), default=None)
+        if len(units) != 1 or None in units or not all(numbers) or last_row is None:
+            return None
+        wanted = math.fsum(n[0] for n in numbers if n)
+        page = table[-1].quantity.row.page if table[-1].quantity.row is not None else None
+        for row in rows[last_row + 1:last_row + 1 + self._TOTAL_REACH]:
+            if row.page != page:
+                break
+            for cell in row.cells:
+                found = self._METER_TOTAL_RE.search(cell.text)
+                if found is not None and _MONEY_TOTAL.search(cell.text[found.start():found.start("num")]):
+                    continue  # "Total amount due $3,000.00" is money, not usage
+                if found is None or abs(float(found.group("num").replace(",", "")) - wanted) > SUMMARY_TOLERANCE * wanted:
+                    continue
+                number, unit_raw, unit_cell = found.group("num"), table[0].unit_raw, table[0].unit_located
+                billed = self._BILLED_AS_RE.search(cell.text, found.end())
+                if billed is not None and (billed_unit := self._canonical_unit(billed.group("unit"))) is not None \
+                        and billed_unit != self._canonical_unit(unit_raw or ""):
+                    number, unit_raw = billed.group("num"), billed.group("unit")
+                    unit_cell = Located(billed.group("unit"), [cell], row, CONF_TABLE)
+                quantity = Located(number, [cell], row, CONF_TABLE, context=f"{table[0].quantity.context or ''}")
+                quantity.context = f"{(table[0].quantity.context or '').split(' | ', 1)[0]} | {row.text}"
+                return UsageRecord(quantity=quantity, unit_raw=unit_raw, unit_located=unit_cell, hint=None,
+                                   start=table[0].start, end=table[0].end, fuel=table[0].fuel)
+        return None
 
     def _inherited_values(self, rows: Sequence[Row], parts: Sequence[Sequence[Row]]) -> dict[str, Located | None]:
         """What a statement of a bundle that does not name its own takes from the bundle: its facility, address,
@@ -1480,8 +1690,8 @@ class StationaryCombustionExtractor:
             if row is None:
                 continue
             found = self._document_period([row])
-            if found[0] is not None or found[1] is not None:
-                return found
+            if found[0] is not None and found[1] is not None:
+                return found  # one end of a period (a "Service from" line on its own) is not the period of the page
         return document_period
 
     def _total_check_candidate(self, record: UsageRecord, document_id: str, evidence_id: str,
@@ -1541,7 +1751,10 @@ class StationaryCombustionExtractor:
             return None, None
         found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] = []
         unread = 0
+        repeats = self._repeating_sheets(rows)
         for name in names:
+            if name in repeats:  # a consolidated sheet restates the others: counted once, on their own sheets
+                continue
             part = [replace(row, index=n) for n, row in enumerate(r for r in rows if r.sheet == name)]
             part_hint = self._document_unit(part) or unit_hint
             records, more = self._part_records(part, part_hint)
@@ -1559,6 +1772,17 @@ class StationaryCombustionExtractor:
         if note:
             found[0][3].append(note)
         return found, None
+
+    @staticmethod
+    def _repeating_sheets(rows: Sequence[Row]) -> set[str]:
+        """Sheets that only repeat other sheets of the workbook (see table_layout.rollup_sheets)."""
+
+        from backend.app.services import table_layout  # it imports this module
+
+        try:
+            return table_layout.rollup_sheets(table_layout.layout_tables(rows))
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, AttributeError):
+            return set()
 
     _SUMMARY_TAB = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|yearly|grand|all|combined|consolidated|company|portfolio)\b", re.IGNORECASE)
 
@@ -1847,7 +2071,7 @@ class StationaryCombustionExtractor:
         for block in parser_output.get("text_blocks", []) or []:
             if not isinstance(block, dict):
                 continue
-            text = str(block.get("text") or "")
+            text = _plain_hyphens(str(block.get("text") or ""))
             position = sheet_positions.get(str(block.get("source_reference_id") or ""))
             if position is not None:
                 # A spreadsheet cell: one visual row per sheet row, columns by letter.
@@ -1875,7 +2099,7 @@ class StationaryCombustionExtractor:
             for page in parser_output.get("pages", []) or []:
                 if not isinstance(page, dict):
                     continue
-                for line in str(page.get("text") or "").splitlines():
+                for line in _plain_hyphens(str(page.get("text") or "")).splitlines():
                     if line.strip():
                         order += 1
                         cells.append(Cell(line.strip(), page.get("page_number"), None, None, None, None, order))
@@ -1894,6 +2118,7 @@ class StationaryCombustionExtractor:
                 current.cells.append(cell)
             else:
                 rows.append(Row(cells=[cell], page=cell.page))
+        rows = self._split_stacked_lines(rows)
         for row in rows:
             row.cells.sort(key=lambda c: c.left)
         # Lines without geometry: split columns on runs of 2+ spaces, tabs or pipes. A CSV row
@@ -1913,6 +2138,7 @@ class StationaryCombustionExtractor:
                             column=i if is_csv else None, part=i) for i, p in parts] or [cell],
                 page=cell.page,
                 sheet_row=int(csv_row.group(1)) if csv_row else None,
+                delimiter=parser_output.get("delimiter") if is_csv else None,
             ))
         hidden_rows = self._hidden_row_ranges(parser_output)
         for (sheet_name, row_number), sheet_cells in sheet_rows.items():
@@ -1924,6 +2150,31 @@ class StationaryCombustionExtractor:
         for index, row in enumerate(rows):
             row.index = index
         return rows
+
+    @staticmethod
+    def _split_stacked_lines(rows: list[Row]) -> list[Row]:
+        """Two lines printed a hair apart (a banner over a table header) can fall in one visual row. Cells of one
+        line never overlap sideways, so a cell that overlaps another and sits higher is a line of its own."""
+
+        result: list[Row] = []
+        for row in rows:
+            boxed = [c for c in row.cells if c.box and c.box["width"] > 0]
+            upper: list[Cell] = []
+            if len(boxed) > 1:
+                for cell in boxed:
+                    for other in boxed:
+                        if other is cell or other.box is None or cell.box is None:
+                            continue
+                        overlap = min(cell.right, other.right) - max(cell.left, other.left)
+                        if (overlap > 0.5 * min(cell.box["width"], other.box["width"])
+                                and cell.box["top"] < other.box["top"]):
+                            upper.append(cell)
+                            break
+            if upper and len(upper) < len(row.cells):
+                result.append(Row(cells=upper, page=row.page))
+                row.cells = [c for c in row.cells if not any(c is u for u in upper)]
+            result.append(row)
+        return result
 
     @staticmethod
     def _hidden_row_ranges(parser_output: dict) -> dict[str, list[tuple[int, int]]]:
@@ -2489,9 +2740,24 @@ class StationaryCombustionExtractor:
         under_heading = self._service_address_block(rows)
         if under_heading is not None and under_heading[1] is not None:
             return under_heading[1]
-        return self._find_labeled(rows, ADDRESS_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
-                                  accept_bare=lambda v: bool(re.match(r"\d+\s+\S", v)), inline=True,
-                                  inline_gap=True) or self._service_block(rows)[1]
+        return (self._find_labeled(rows, ADDRESS_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
+                                   accept_bare=lambda v: bool(re.match(r"\d+\s+\S", v)), inline=True,
+                                   inline_gap=True) or self._service_block(rows)[1]
+                or self._point_address(rows))
+
+    def _point_address(self, rows: Sequence[Row]) -> Located | None:
+        """The street address a service point line carries in brackets: "SERVICE POINT: STEAM METER ST-12-A
+        (875 LYELL AVE, ROCHESTER NY)". The last read tried, so a labelled address always wins."""
+
+        found = self._find_labeled(rows, SERVICE_POINT_LABELS, accept=lambda v: _BRACKETED_STREET.search(v) is not None,
+                                   inline=True, inline_gap=False)
+        if found is None:
+            return None
+        match = _BRACKETED_STREET.search(found.raw)
+        if match is None:
+            return None
+        return Located(match.group(1).strip(), found.cells, found.row, found.confidence - 0.05,
+                       label_cell=found.label_cell, context=found.context)
 
     def _account(self, rows: Sequence[Row]) -> Located | None:
         # An account is read from a labelled field, never from an email's subject line or its prose.
@@ -2873,11 +3139,54 @@ class StationaryCombustionExtractor:
     # =================================================================================
     # Fuel
     # =================================================================================
+    _QUANTITY_UNIT = re.compile(r"(?:^|[\s:=])\d[\d,.]*\s*([^\W\d_]+)$")
+
+    def _units_by_page(self, rows: Sequence[Row]) -> dict[int | None, set[str]]:
+        """The units a page's cells state, by page: a unit on its own or after a figure ("therm", "500 gal")."""
+
+        found: dict[int | None, set[str]] = {}
+        for row in rows:
+            for cell in row.cells:
+                text = cell.text.strip()
+                match = self._QUANTITY_UNIT.search(text)
+                word = match.group(1) if match else text
+                if len(word.split()) == 1 and not fuel_units.is_ambiguous_in_text(word) \
+                        and (unit := self._canonical_unit(word)) is not None:
+                    found.setdefault(row.page, set()).add(unit)
+        return found
+
+    def _titled_fuel(self, rows: Sequence[Row]) -> Located | None:
+        """The fuel a statement's own title names ("Natural Gas Statement", "Propane Delivery Statement"), which the
+        supplier's name ("Gas & Propane Co.") does not decide. It counts only when the title names the fuel specifically
+        (a bare "Gas" does not: propane is gas too), every unit on the pages agrees with that fuel (therm, CCF, MMBtu
+        for natural gas; never gallons or litres), every page that states a quantity has such a title and all the titles
+        name the one fuel: one page's title is never applied to another statement's lines."""
+
+        titles: list[tuple[Row, Cell, str]] = []
+        for row in rows:
+            for cell in row.cells:
+                text = _norm(cell.text)
+                named = self._fuel(cell.text) if _SERVICE_TITLE.match(text) else None
+                if named is not None and (named[0] != "natural_gas" or "natural gas" in text):
+                    titles.append((row, cell, named[0]))
+        if not titles or len({fuel for _, _, fuel in titles}) != 1:
+            return None
+        units = self._units_by_page(rows)
+        title_fuel = titles[0][2]
+        if not units or not all(self._unit_fits_fuel(unit, title_fuel) for found in units.values() for unit in found):
+            return None
+        if not set(units) <= {row.page for row, _, _ in titles}:
+            return None
+        row, cell, _ = titles[0]
+        return Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN)
+
     def _document_fuel(self, rows: Sequence[Row]) -> Located | None:
         labeled = self._find_labeled(rows, self.FUEL_LABEL_GROUPS, accept=lambda v: self._fuel(v) is not None,
                                      accept_bare=lambda v: self._fuel(v) is not None)
         if labeled is not None:
             return labeled
+        if (titled := self._titled_fuel(rows)) is not None:
+            return titled
         for row in rows:
             for cell in row.cells:
                 if self._fuel(cell.text) is not None:
@@ -2952,14 +3261,22 @@ class StationaryCombustionExtractor:
         # two-column summary above the detail must not replace it.
         two = self.TWO_COLUMN_USAGE and not any(
             len(r.cells) >= 3 and self._usage_header(r) is not None for r in rows)
+        first: list[UsageRecord] = []
         for row in rows:
             header = self._usage_header(row, two_columns=two, csv_two_columns=csv_two_columns)
             if header is None or (csv_two_columns and "label_period" in header):
                 continue  # a CSV table of months or quarters stays with the period-row read (and its history rule)
             records = self._table_records(rows, row, header)
-            if records:
+            if records and self._table_fits(records):
                 return records
-        return []
+            first = first or records
+        return first  # no table is this reader's own kind: the first one read, as before
+
+    def _table_fits(self, records: Sequence[UsageRecord]) -> bool:
+        """Whether a usage table is this reader's kind of service. A bill that holds a gas table and an electric one
+        (a combined bill) is read for its own kind: the first table is not always the one."""
+
+        return any(not (u := self._find_unit(r.unit_raw or "")) or u not in ELECTRIC_UNITS for r in records)
 
     def _usage_header(self, row: Row, two_columns: bool = False,
                       csv_two_columns: bool = False) -> dict[str, int] | None:
@@ -3173,6 +3490,9 @@ class StationaryCombustionExtractor:
             return None
         return Located(found, [cell], above, CONF_TABLE)  # the unit actually found, so the fuel-fit check judges it
 
+    # A transaction list (fuel card) holds dated lines with no quantity; the stationary reader stops at one.
+    SKIP_QUANTITYLESS_DATED_ROWS = False
+
     def _table_records(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         records = self._table_records_core(rows, header_row, columns)
         # Side-by-side quantity columns that name different fuel families ("Diesel gallons | Propane gallons"): each row
@@ -3243,6 +3563,16 @@ class StationaryCombustionExtractor:
             return at
         return None
 
+    @staticmethod
+    def _flat_charge_line(row: Row) -> bool:
+        """A charge line with a label and a money amount only (no quantity, no rate): "Customer Charge  $55.00"."""
+
+        if len(row.cells) != 2:
+            return False
+        label, amount = row.cells
+        return (re.search(r"[A-Za-z]", label.text) is not None
+                and re.fullmatch(r"[-(]?[$€£]\s?[\d,]+(?:\.\d+)?\)?", amount.text.strip()) is not None)
+
     def _table_records_core(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         header_cells = header_row.cells
         header_text = header_cells[columns["quantity"]].text
@@ -3258,6 +3588,7 @@ class StationaryCombustionExtractor:
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
+        leading_skips = 0
         after_total = False
         skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
@@ -3273,6 +3604,8 @@ class StationaryCombustionExtractor:
             if row.page != current_page or (
                 row.cells[0].box and header_cells[0].box
                 and row.top - last_top > 4 * max(header_cells[0].height, 1e-6)
+                # the line just above is this table's own header repeated (a section's header): not a page break
+                and not [_norm(c.text) for c in rows[row.index - 1].cells] == header_texts
             ):
                 # The table may continue under a repeated header (next page, or after a page footer).
                 repeat = next(
@@ -3323,6 +3656,9 @@ class StationaryCombustionExtractor:
             if (run_log and any(first == w or first.startswith(w + " ") for w in _CARRIED_ROW_PHRASES)
                     and not any(parse_date(c.text) for c in row.cells)):
                 continue
+            if not records and leading_skips < _LEADING_FLAT_LINES and self._flat_charge_line(row):
+                leading_skips += 1  # "Demand Charge ... $3,950.00": a flat charge listed before the first usage line
+                continue
             qty_cell = assigned.get(columns["quantity"])
             number = parse_number(qty_cell.text) if qty_cell is not None else None
             qty_cells = [qty_cell] if qty_cell is not None else []
@@ -3353,6 +3689,9 @@ class StationaryCombustionExtractor:
                 qty_cells = [c for c in parts if c is not None and c.text.strip() not in _BLANK_PART]
                 qty_cell = qty_cells[0]
             if qty_cell is None or number is None:
+                if (self.SKIP_QUANTITYLESS_DATED_ROWS and records and dated
+                        and self._dated_rows_follow(rows, position, header_cells, columns)):
+                    continue  # a dated purchase with no quantity (oil, parts) inside a transaction list
                 break  # a usage table's data starts right under its header
             last_top = row.top
             unit_cell = assigned.get(columns["unit"]) if "unit" in columns else None
@@ -3420,6 +3759,27 @@ class StationaryCombustionExtractor:
             records.append(record)
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
+        if (len(records) >= 2 and not _IDENTIFYING_COLUMNS & columns.keys()
+                and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)):
+            # A charges table (description, quantity, unit, rate, amount) with no date, period or id column prices one
+            # usage on several lines (delivery, supply, tax): the same quantity again is the same usage, not another.
+            # The exception is a block of the usage priced on its own line ("First 50 therms 50", "Over 50 therms 50"):
+            # a repeat is kept only when its own line names a block (tier, season, peak period) that differs from the
+            # block of the line it repeats. Two lines of the same block, or a block word elsewhere in the table, do not
+            # keep it ("Delivery - summer 3,811" and "Supply - summer 3,811" are one usage).
+            seen_quantities: dict[tuple[float, str], list[frozenset[str]]] = {}
+            kept = []
+            for record in records:
+                parsed_quantity = parse_number(record.quantity.raw)
+                repeat_key = (parsed_quantity[0] if parsed_quantity else math.nan, _norm(record.unit_raw or ""))
+                blocks = _block_names(record)
+                if parsed_quantity is not None and repeat_key in seen_quantities:
+                    if not blocks or any(blocks == earlier or not earlier for earlier in seen_quantities[repeat_key]):
+                        continue
+                if parsed_quantity is not None:
+                    seen_quantities.setdefault(repeat_key, []).append(blocks)
+                kept.append(record)
+            records = kept
         if len(records) >= 3:
             # An unlabelled total: the last line has no date and no identifier, every line above it has one, and its
             # quantity is the sum of them. It restates them, so it is not a record. (A table whose lines carry no
@@ -3650,7 +4010,27 @@ class StationaryCombustionExtractor:
         if (not records and self.TWO_COLUMN_CSV and self.TWO_COLUMN_USAGE
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
+        laid_out = self._layout_records(rows) if self.USES_LAYOUT else []
+        if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
+                         or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
+                             and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them
+            return laid_out
         return records
+
+    @staticmethod
+    def _layout_records(rows: Sequence[Row]) -> list[UsageRecord]:
+        """The records of the data tables of a spreadsheet, CSV or Word document read by their layout (table_layout.py):
+        a header over several rows, units on a row of their own, months down and sites across, a pivot, a long format.
+        Used when the reads above find nothing, or fewer than a table with several quantity columns (or a pivot, or a long format)
+        holds, which they read one column of; never for a laid-out page."""
+
+        from backend.app.services import table_layout  # it imports this module
+
+        try:
+            return table_layout.layout_records(rows)
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, AttributeError):
+            _LOG.warning("table_layout_failed", exc_info=True)  # a table that cannot be read is read as before, never a halt
+            return []
 
     # --- quarters and months listed one per row: "Q1  25,200", or inline "Q1 25,200; Q2 26,400" ---------------
     PERIOD_ROWS_FLAG = "period_rows_not_read"
@@ -4432,6 +4812,9 @@ class StationaryCombustionExtractor:
             if (record.summed_tou and candidate.get("field_name") == "activity_quantity"
                     and SUMMED_TIME_OF_USE not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], SUMMED_TIME_OF_USE]
+            if (record.net_generation and candidate.get("field_name") == "activity_quantity"
+                    and NET_QUANTITY not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], NET_QUANTITY]
             if (record.planned and candidate.get("field_name") == "activity_quantity"
                     and PLANNED_QUANTITY not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], PLANNED_QUANTITY]

@@ -91,3 +91,25 @@ def test_a_reviewed_ai_suggestion_is_in_its_decision_bucket_not_in_the_suggested
     assert summary["Values accepted or corrected by a reviewer"] == 1
     assert summary["Values rejected by a reviewer"] == 1
     assert summary["Values not reviewed yet"] == 3                              # the other three, not the suggestion
+
+
+def test_boundary_approach_is_the_one_accepted_on_methodology_review_not_the_one_typed_in_setup() -> None:
+    store = FakeStore()
+    store.add_document("GAS-OK", "CT-S1-FUELQTY", [_gas(1000)])
+    service = _service(store)
+    register = service.evidence_register("ENG-1", _own)
+
+    def approach(accepted: str | None, setup: str | None) -> Any:
+        engagement = _engagement()
+        engagement["settings"] = {**engagement["settings"], "boundaryApproach": setup}
+        if accepted:
+            engagement["methodology_consolidation"] = {"approach": accepted, "entities": []}
+        result = service.recalculate(engagement, _own, {})
+        book = load_workbook(io.BytesIO(build_workbook(
+            engagement={"name": "E", "settings": engagement["settings"]}, recalculation=result, register=register,
+            items=[], exported_by="x")))
+        return dict(book["Summary"].iter_rows(min_row=2, values_only=True))["Boundary approach"]
+
+    assert approach("Financial Control", "Equity Share") == "Financial Control"
+    assert approach(None, "Equity Share") == "Not accepted yet"  # Setup's answer is not printed
+    assert approach(None, None) == "Not accepted yet"

@@ -74,7 +74,7 @@ describe("upload: files no parser can read", () => {
     expect(UPLOAD_PICKER_ACCEPT).toBe(`${UPLOAD_ACCEPT},.zip`);
     // The same formats the refusal names: PDF, Word, Excel, CSV, text, email, and PNG, JPG or TIFF.
     expect(UPLOAD_ACCEPT.split(",")).toEqual([
-      ".pdf", ".doc", ".docx", ".xlsx", ".xlsm", ".xls", ".csv", ".txt", ".md", ".markdown", ".eml", ".msg", ".png",
+      ".pdf", ".doc", ".docx", ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".tab", ".txt", ".md", ".markdown", ".eml", ".msg", ".png",
       ".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif",
     ]);
   });

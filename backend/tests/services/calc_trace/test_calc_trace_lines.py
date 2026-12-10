@@ -11,7 +11,12 @@ import jsonschema
 import pytest
 
 from backend.app.services.calc_trace import ops
-from backend.tests.services.calc_trace.panel_shape_snapshot import be11k_usual, without_g2_step1, without_new
+from backend.tests.services.calc_trace.panel_shape_snapshot import (
+    be11k_usual,
+    without_g2_step1,
+    without_new,
+    without_typed_share_echo,
+)
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, run, scenarios
 from backend.tests.services.test_calculation_lines import ELEC_KC, GAS_KC
 from backend.tests.services.test_calculation_lines import _elec as _elec_record
@@ -75,7 +80,7 @@ def _settled(value: Any) -> Any:
 
 
 def _digest(response: dict) -> str:
-    settled = _settled(without_g2_step1(response))
+    settled = _settled(without_typed_share_echo(without_g2_step1(response)))
     return hashlib.sha256(json.dumps(settled, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
@@ -85,7 +90,8 @@ def test_the_default_response_is_byte_identical_to_before_traces_existed(name: s
     The default recalculation response, with nothing stripped, hashes the same, every total included."""
 
     # BE-11b changed only the "share" entry (Kansas City at 60%: its category totals are now share-adjusted, worked by
-    # hand in test_share_totals); every other scenario is unchanged.
+    # hand in test_share_totals); every other scenario is unchanged. MVP-437: the "share" digest is re-stated once, as the 60%
+    # is now an accepted Equity Share approach (Setup's typed shares are no longer read), which words the share source differently.
     response = scenarios(with_traces=False)[name]
     assert "trace" not in json.dumps(response)
     assert _digest(response) == BEFORE[name]["sha256"]

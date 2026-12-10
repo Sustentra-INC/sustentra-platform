@@ -678,12 +678,12 @@ def test_contradicted_classification_halts_when_the_other_type_cannot_read_it(tm
     assert "reads as mobile" in run["halt_reason"]["message"] and "vehicle" in run["halt_reason"]["message"]
 
 
-def test_confident_classification_with_both_cues_is_kept(tmp_path):
+def test_confident_mobile_classification_with_a_stationary_signal_is_held_never_guessed(tmp_path):
     classified = {"status": "classified", "primary_canonical_type_id": "CT-S1-MOBFUEL", "primary_variant_id": "VR-1",
                   "confidence": 0.85, "threshold": 0.8, "candidate_matches": []}
     text = FLEET_DIESEL + "Also delivered to the standby generator\n"
     run = _run_with(tmp_path, text, classified)["pipeline_run"]
-    assert run["canonical_type_id"] == "CT-S1-MOBFUEL" and run["halt_reason"] is None
+    assert run["canonical_type_id"] is None and run["halt_reason"]["code"] == "unsupported_document"
 
 
 def test_multi_type_candidate_uses_the_primary_types_layout_extractor(tmp_path):

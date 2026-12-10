@@ -36,7 +36,7 @@ class MappingBody(BaseModel):
 
 def _state(basis: dict[str, Any] | None, facility: dict[str, Any]) -> dict[str, Any]:
     facility_id = facility_anchor_id(facility)
-    share = consolidation_basis.resolve(basis, facility.get("name"), None, facility_id)
+    share = consolidation_basis.resolve(basis, facility.get("name"), facility_id)
     out: dict[str, Any] = {"facility_id": facility_id, "name": facility.get("name"),
                            "share_pct": None if share.unmapped else share.pct, "source": share.source}
     if share.unmapped:
