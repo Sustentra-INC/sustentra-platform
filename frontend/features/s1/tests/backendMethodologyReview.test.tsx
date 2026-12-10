@@ -1163,6 +1163,16 @@ describe("the summary of the read and the tables", () => {
     expect(document.body.textContent).not.toMatch(/Claude|claude/);
   });
 
+  it("says Waiting for Accept, as a chip, where an edit is waiting, never \"not found\"", async () => {
+    const data = summaryFixture() as { fields: { field_id: string; decision: unknown }[] };
+    data.fields.find((f) => f.field_id === "reporting_period")!.decision = { status: "edited", edited: true, value: { start: "2025-01-01", end: "2025-12-31" }, by, at: "2026-11-02T10:00:00Z" };
+    await open(vi.fn(), data);
+    const s = screen.getByRole("region", { name: "Summary of the read" });
+    expect(s.textContent).toContain("Reporting period: Waiting for Accept.");
+    expect(s.textContent).not.toContain("Reporting period: not found");
+    expect(within(s).getByText("Waiting for Accept").className).toContain("s1-mr-chip");
+  });
+
   it("shows the waiting count once, in the header, not in the summary", async () => {
     await open(vi.fn(), summaryFixture());
     expect(screen.getByText("4 waiting for review")).toBeTruthy();
