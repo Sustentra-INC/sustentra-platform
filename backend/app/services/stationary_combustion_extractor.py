@@ -3669,7 +3669,9 @@ class StationaryCombustionExtractor:
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
         laid_out = self._layout_records(rows)
-        if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))):
+        if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
+                         or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
+                             and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them
             return laid_out
         return records
 

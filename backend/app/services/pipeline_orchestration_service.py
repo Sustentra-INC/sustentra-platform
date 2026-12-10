@@ -115,6 +115,7 @@ AI_ROUTING_STATUSES = {"unclassified", "low_confidence"}
 FUEL_CONTENT_CHECK_FLOOR = 0.4
 FUEL_TYPE_IDS = {FUELQTY_TYPE_ID, MOBFUEL_TYPE_ID}
 # A company's own GHG summary says tonnes of CO2e or scopes; a workbook that does is not read for its layout.
+_VEHICLE_WORDS = re.compile(r"\b(?:vehicles?|odometer|drivers?|vin|license plate|fuel ?cards?|fleet)\b", re.IGNORECASE)
 _GHG_SUMMARY_WORDS = re.compile(r"\bscope\s*[123]\b|\bt?co2\s?-?e\b|\btonnes?\b.{0,12}\bco2|\bmtco2", re.IGNORECASE)
 # Types read by a layout-aware extractor. Those extractors take one type's targets, so a
 # multi-type candidate gets its primary type's targets only: mixing in a runner-up type's
@@ -1041,8 +1042,11 @@ class PipelineOrchestrationService:
             chosen = ELEC_TYPE_ID
             extractor: Any = ElectricityExtractor()
         else:
+            # A table of monthly or dated quantities is a stationary fuel record (it has a service period) unless it
+            # names vehicles, odometers, drivers or fuel cards: equipment named in passing ("forklift cylinders") is not enough.
             mobile, stationary = fuel_use_cues(parser_output)
-            chosen = MOBFUEL_TYPE_ID if mobile and not stationary else FUELQTY_TYPE_ID
+            vehicle = bool(_VEHICLE_WORDS.search("\n".join(texts)))
+            chosen = MOBFUEL_TYPE_ID if mobile and not stationary and vehicle else FUELQTY_TYPE_ID
             extractor = MobileCombustionExtractor() if chosen == MOBFUEL_TYPE_ID else StationaryCombustionExtractor()
         return chosen if extractor.confirms(parser_output) else None
 

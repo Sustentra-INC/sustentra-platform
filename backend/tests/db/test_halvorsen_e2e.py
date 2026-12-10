@@ -15,8 +15,7 @@ Two worlds are read from the one build:
   (duplicates, periods, units) are then checked on their own, whatever placement does.
 
 Known defects are marked ``xfail(strict=True)``, each with the id of its fix: when the fix lands the test flips to
-XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``N2``, ``N3`` and
-``B7b`` are gaps this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
+XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``B7b`` (the e-mail's CSV attachment was not typed) landed in #589. ``N2`` and ``N3`` are gaps this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
 twice: fleet log and fuel card, refrigerant log and work order) is a gap too: the key counts them once, the product
 flags the pair for a reviewer (Q-003) but does not net it out, so it is strict like the others. A bill crossing the
 year end is pro-rated (14 of 31 days, #582) and asserted.
@@ -75,8 +74,6 @@ MISMATCH = "EDGE_usage_total_mismatch_BoiseDepot_Gas_2025-01.pdf"
 BOISE_CSV = "BoiseDepot_Electricity_kWh_2025.csv"
 
 # --- the known defects, one reason each ------------------------------------------------------------------------
-B7 = ("B7b: the e-mail is split and its CSV attachment becomes a document of its own, but the rules do not type it "
-      "(it halts unsupported_document, no records), so its 12 propane months are not read")
 N3 = ("N3: no fix in flight: the 3rd bill of the bundled PDF (June) is read with no facility although its page prints the "
       "SERVICE ADDRESS, so its 218 MMBtu are counted on no facility")
 N2 = "N2: no fix in flight: the Boise CSV names no facility in its content (only its file name says Boise), so it is unplaced"
@@ -273,14 +270,13 @@ def test_the_email_is_split_and_counts_nothing_itself(world: dict[str, Any]) -> 
     assert world["reads"][EMAIL]["result"].get("items", []) == []
 
 
-@pytest.mark.xfail(strict=True, reason=B7)
 def test_the_email_attachment_is_typed_as_a_fuel_quantity(world: dict[str, Any]) -> None:
     """Propane for forklifts: a fuel quantity (stationary or mobile, the key says both)."""
 
     assert world["reads"][PROPANE_CSV]["result"].get("canonical_type_id") in (GAS, MOBILE)
 
 
-READ_DEFECTS = {EMAIL: B7}
+READ_DEFECTS: dict[str, str] = {}
 
 
 def _read_marks(name: str) -> list[Any]:
@@ -416,8 +412,6 @@ for _name, _row in FILES.items():
 
 
 def _placement_marks(name: str) -> list[Any]:
-    if name == EMAIL:
-        return [xfail(B7)]
     if name == BOISE_CSV:
         return [xfail(N2)]
     return []
@@ -434,7 +428,7 @@ def test_document_is_placed_on_its_facility(world: dict[str, Any], name: str) ->
     assert _placed_on(world, name) == PLACED[name]
 
 
-@pytest.mark.xfail(strict=True, reason=reasons(B7, N2))
+@pytest.mark.xfail(strict=True, reason=N2)
 def test_no_bill_is_left_in_a_general_folder_with_no_facility(world: dict[str, Any]) -> None:
     """The headline failure: all the gas and electricity bills filed on no facility."""
 
