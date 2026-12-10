@@ -251,16 +251,6 @@ def test_a_log_that_never_names_a_fuel_is_not_read_as_diesel(targets: list[dict]
     assert _halt(targets, "Driver odometer log\nDate  Vehicle  Odometer  Gallons\n03/04/2025  V-1  1000  12.0\n03/05/2025  V-2  2000  14.0\n") is not None
 
 
-def test_a_line_with_no_fuel_of_its_own_in_a_mixed_log_is_left_to_a_reviewer(targets: list[dict], tmp_path: Path) -> None:
-    records = _sheet_read(targets, tmp_path, [
-        ["Date", "Vehicle", "Odometer", "Fuel", "Gallons"],
-        ["2025-03-04", "V-1", 1000, "Unleaded", 12.0], ["2025-03-05", "V-2", 2000, None, 14.0],
-        ["2025-03-06", "V-3", 3000, "Diesel", 14.0]])
-
-    assert _column(records, "fuel_type") == ["gasoline", None, "diesel"]
-    assert _column(records, "activity_quantity") == [12, 14, 14]
-
-
 def test_a_blank_fuel_cell_in_a_log_of_one_fuel_keeps_that_fuel(targets: list[dict], tmp_path: Path) -> None:
     records = _sheet_read(targets, tmp_path, [
         ["Date", "Vehicle", "Odometer", "Fuel", "Gallons"],
@@ -276,11 +266,19 @@ def test_a_note_about_another_fuel_does_not_turn_a_gasoline_log_to_diesel(target
     assert _column(_read(targets, text), "fuel_type") == ["gasoline", "gasoline"]
 
 
-def test_a_log_with_two_fuels_named_in_free_text_and_no_line_fuel_is_left_to_a_reviewer(targets: list[dict]) -> None:
-    text = ("Vehicle fuel log (gasoline pickups, diesel box truck)\nDate  Vehicle  Odometer  Gallons  Cost\n"
+def test_the_fuel_a_table_header_names_beats_a_fuel_named_earlier_in_the_text(targets: list[dict]) -> None:
+    text = ("Fleet notes: the diesel box truck is logged on the yard sheet\nVehicle fuel log - sales pickups\n"
+            "Date  Vehicle  Odometer  Gasoline (gal)  Cost\n03/04/2025  V-1  1000  12.0  41.99\n03/05/2025  V-2  2000  14.0  45.99\n")
+
+    assert _column(_read(targets, text), "fuel_type") == ["gasoline", "gasoline"]
+
+
+@pytest.mark.parametrize("note", ["No diesel on this sheet", "Not diesel: these are pickups", "Excluding diesel trucks"])
+def test_a_fuel_named_only_to_leave_it_out_is_not_the_logs_fuel(targets: list[dict], note: str) -> None:
+    text = (f"{note}\nVehicle fuel log - sales pickups\nDate  Vehicle  Odometer  Unleaded gal  Cost\n"
             "03/04/2025  V-1  1000  12.0  41.99\n03/05/2025  V-2  2000  14.0  45.99\n")
 
-    assert _column(_read(targets, text), "fuel_type") == [None, None]
+    assert _column(_read(targets, text), "fuel_type") == ["gasoline", "gasoline"]
 
 
 # --- 4. the exact biodiesel blend ---------------------------------------------------------------------------------------
@@ -386,3 +384,11 @@ def test_a_line_with_a_price_and_an_amount_only_is_not_a_fuel_record(targets: li
     quantities = _column(_read(targets, text), "activity_quantity")
 
     assert 3.5 not in quantities and 97 not in quantities
+
+
+def test_a_driver_named_may_beside_a_small_number_is_not_a_date(targets: list[dict]) -> None:
+    text = (HEADER + "Date  Driver  Gallons  Card  Vehicle  Product  Price  Amount\n"
+            "03/04  Ann  50.5  ****1111  T-12  Diesel  3.50  176.75\n"
+            "03/09  May  12  ****1111  T-13  Diesel  3.50  42.00\n")
+
+    assert _column(_read(targets, text), "activity_quantity") == [50.5, 12]

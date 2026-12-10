@@ -544,6 +544,8 @@ def normalize_mobile_fuel(text: str) -> tuple[str, int | float | None, str] | No
     return hit[0], blend["blend_pct"], hit[2]
 
 
+# "no diesel", "excluding the diesel trucks": a fuel the text names only to leave it out
+_RULED_OUT = re.compile(r"\b(?:no|not|never|except|excluding|without|other\s+than)\s+(?:\w+\s+){0,2}$")
 _BLEND_NOT_STATED = re.compile(
     r"(?:\bup\s*to|\bmax(?:imum)?|\bapproved|\bcompatible|\bcapable|\brated|\bsuitable|\ballowed|\blimit(?:ed)?|"
     r"\bok(?:ay)?\s+for|\bwarranty|\bto|\bupto)\W*$")
@@ -752,8 +754,12 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             found = (f"{text} {following}", 2)
         if found is None:
             return None
-        named = self._NAMED_SHORT_DATE.match(found[0])  # a date with no year: the statement's period gives it one
-        return found if parse_date(found[0]) is not None or (named is not None and named.end() == len(found[0])) else None
+        if parse_date(found[0]) is not None:
+            return found
+        # a date with no year: the statement's period gives it one. Only at the start of the line (a driver named May
+        # beside a gallons cell of 12 is not a date)
+        named = self._NAMED_SHORT_DATE.match(found[0])
+        return found if position == 0 and named is not None and named.end() == len(found[0]) else None
 
     def _merge_split_dates(self, rows: list[Row]) -> list[Row]:
         """A date a line prints across cells ("04" | "Mar", "Mar" | "04" | "2025", "03/04" | "2025", or a Month | Day
@@ -977,12 +983,22 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                                      accept_bare=lambda v: self._fuel(v) is not None)
         if labeled is not None:
             return labeled
-        # Free-text scan: a bare code like "B12" (a bus or a bay) is not a fuel here.
+        # Free-text scan: a bare code like "B12" (a bus or a bay) is not a fuel here. A fuel named only to be ruled out
+        # ("no diesel", "excluding diesel trucks") is not the document's. Where the document names several, the one a
+        # table's own header names ("Gasoline (gal)") is the table's fuel; otherwise the first, as before.
+        first: Located | None = None
         for row in rows:
+            header = len(row.cells) >= 3 and any(self._quantity_header_score(_norm(c.text)) > 0 for c in row.cells)
             for cell in row.cells:
-                if not re.fullmatch(r"[be]\d{1,2}", _norm(cell.text)) and self._fuel(cell.text) is not None:
-                    return Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN)
-        return None
+                low = _norm(cell.text)
+                named = self._fuel(cell.text)
+                if re.fullmatch(r"[be]\d{1,2}", low) or named is None or _RULED_OUT.search(low[:max(low.find(named[1]), 0)]):
+                    continue
+                located = Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN)
+                if header and self._quantity_header_score(low) > 0:
+                    return located
+                first = first or located
+        return first
 
     def confirms(self, parser_output: dict) -> bool:
         """Content check: a mobile fuel, a quantity in a fuel unit, and a vehicle/fleet cue."""
@@ -1180,8 +1196,6 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         multi = len(record_list) > 1
         # A line with no date of its own on a statement takes the statement's billing cycle, flagged.
         cycle = self._statement_cycle(rows) if (multi or any("card" in r.extra for r in records)) else None
-        line_fuels = {hit[0] for r in records if r.fuel is not None and (hit := normalize_mobile_fuel(r.fuel.raw))}
-        scanned_fuels = self._fuels_named(rows)
         cycle_records: list[int] = []
         for index, record in enumerate(record_list, start=1):
             from_cycle = cycle is not None and record is not None and record.start is None and record.end is None
@@ -1189,9 +1203,6 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             values = self._record_values(record, period, doc_fuel, unit_hint, rows)
             fuel_loc = record.fuel if record and record.fuel else doc_fuel
             normalized_fuel = normalize_mobile_fuel(fuel_loc.raw)
-            if (record is None or record.fuel is None) and normalized_fuel is not None and (
-                    len(line_fuels) > 1 or (doc_fuel.confidence <= CONF_DOCUMENT_SCAN and len(scanned_fuels) > 1)):
-                normalized_fuel = None  # no fuel of its own, and the document names several: a reviewer chooses
             type_fuel = self._blend_named_fuel(normalized_fuel, fuel_loc, record, document)
             record_index = index if multi else None
             record_key = self._mobile_record_key(index, record, values) if multi else None
@@ -1400,24 +1411,6 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         if not first_date <= last_date or (last_date - first_date).days > 400:
             return None
         return pair[0], pair[1], first_date, last_date
-
-    def _fuels_named(self, rows: Sequence[Row]) -> set[str]:
-        """The fuels the document's cells name anywhere (a bare "B12" code is a bus or a bay, not a fuel)."""
-
-        named: set[str] = set()
-        for row in rows:
-            for cell in row.cells:
-                low = _norm(cell.text)
-                if re.fullmatch(r"[be]\d{1,2}", low) or NON_FUEL_PATTERNS.search(cell.text):
-                    continue
-                for pattern, fuel in _MOBILE_FUEL_RE:  # every fuel one cell names ("gasoline pickups, a diesel truck")
-                    if (match := pattern.search(low)) is not None and not pattern.pattern.startswith("^"):
-                        named.add(fuel)
-                        low = low[:match.start()] + " " + low[match.end():]
-                hit = normalize_mobile_fuel(cell.text)
-                if hit is not None:
-                    named.add(hit[0])
-        return named
 
     def _blend_named_fuel(self, normalized: tuple[str, int | float | None, str] | None, fuel_loc: Located,
                           record: UsageRecord | None, document: dict[str, Located | None],
