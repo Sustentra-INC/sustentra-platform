@@ -192,6 +192,22 @@ class S1Table:
             if also is not None:
                 also(connection)
 
+    def patch(self, key: str, fields: dict[str, Any]) -> bool:
+        """Set only ``fields`` on the row whose ``unique`` column is ``key``, in one statement (the row's own record is merged,
+        the filter columns that are named are set with it, nothing else is written back). ``False`` when there is no such row."""
+
+        if not self._unique:
+            raise ValueError(f"{self._name} has no unique column to patch by")
+        columns = [name for name in fields if name in self._columns and name != self._unique]
+        sets = "".join(f"{name} = :{name}, " for name in columns)
+        statement = (f"UPDATE {self._name} SET {sets}record = record || CAST(:patch AS jsonb), updated_at = now() "
+                     f"WHERE {self._unique} = :key")
+        params: dict[str, Any] = {name: _column_value(fields[name]) for name in columns}
+        params["patch"] = json.dumps(fields, ensure_ascii=False)
+        params["key"] = key
+        with self._transaction() as connection:
+            return bool(connection.execute(text(statement), params).rowcount)
+
     @contextmanager
     def locked(self, key: str):  # noqa: ANN201 - a context manager yielding the Connection
         """One transaction holding the advisory lock ``key`` to its end. Read with ``select_on`` and write with
@@ -312,7 +328,9 @@ class S1Table:
 
         if self._name != "s1_documents":
             raise ValueError(f"{self._name} has no exact copies")
-        statement = text("SELECT document_id, exact_duplicate_of FROM s1_documents "
+        statement = text("SELECT document_id, CASE WHEN record->>'split_retired' = 'true' "
+                         "THEN 'retired:' || exact_duplicate_of ELSE exact_duplicate_of END AS exact_duplicate_of "
+                         "FROM s1_documents "
                          "WHERE engagement_id = :engagement_id AND exact_duplicate_of IS NOT NULL ORDER BY seq")
         with self._transaction() as connection:
             return {row.document_id: row.exact_duplicate_of
