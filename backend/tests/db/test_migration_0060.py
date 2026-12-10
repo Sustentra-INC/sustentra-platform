@@ -54,6 +54,7 @@ def run(sql: str, *args: Any) -> list[Any]:
 
 
 def _wipe() -> None:
+    run("DELETE FROM engagement_signoffs WHERE org_id = ANY($1)", [ORG, ORG_B])
     run("DELETE FROM workpaper_items WHERE org_id = ANY($1)", [ORG, ORG_B])
     run("DELETE FROM engagements WHERE org_id = ANY($1)", [ORG, ORG_B])
     run("DELETE FROM organizations WHERE id = ANY($1)", [ORG, ORG_B])
@@ -98,7 +99,7 @@ def _seed_rows() -> None:
     _put(ENG, ORG, "methodology", "category:scope1:process", {"field_id": "x", "decision": _decision("pending", None)})
     _put(ENG, ORG, "methodology", "category:scope1:fugitive", {"field_id": "x", "decision": _decision("rejected", None, reason="r")})
     _put(ENG, ORG, "methodology", "category:scope1:stationary", {"field_id": "x", "suggestion": {"value": "Yes"}, "decision": None})
-    _put(ENG, ORG, "methodology", "__meta__", {"prefill_ran_at": "2026-12-01"})  # no decision at all
+    _put(ENG, ORG, "methodology", "meta:state", {"prefill_ran_at": "2026-12-01"})  # no decision at all
     _put(ENG, ORG, "ask", "ask-1", {"decision": _decision("edited", "line decision of another kind")})
 
 
@@ -116,7 +117,7 @@ def test_edited_methodology_decisions_become_accepted_with_the_marker_and_nothin
     assert _payload(ENG, "methodology", "category:scope1:process")["decision"] == _decision("pending", None)
     assert _payload(ENG, "methodology", "category:scope1:fugitive")["decision"] == _decision("rejected", None, reason="r")
     assert _payload(ENG, "methodology", "category:scope1:stationary")["decision"] is None
-    assert "decision" not in _payload(ENG, "methodology", "__meta__")
+    assert "decision" not in _payload(ENG, "methodology", "meta:state")
     assert _payload(ENG, "ask", "ask-1")["decision"]["status"] == "edited"  # not a Methodology item: untouched
 
 
@@ -133,3 +134,91 @@ def test_the_migration_is_safe_to_run_again_and_goes_down_and_back(seeded: None)
     assert _payload(ENG, "ask", "ask-1")["decision"]["status"] == "edited"
     assert alembic("upgrade", NEW).returncode == 0
     assert _payload(ENG, "methodology", "exclusion:inventory")["decision"]["status"] == "accepted"
+
+
+# --- sign-offs stay valid ---------------------------------------------------------------------------------------------
+
+async def _app_fingerprint(engagement: uuid.UUID) -> dict[str, str]:
+    """The fingerprint exactly as the app computes it for a sign-off (signoff_service._BASIS)."""
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from backend.app.services import signoff_service
+
+    engine = create_async_engine((ADMIN_URL or "").replace("postgresql://", "postgresql+asyncpg://"))
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("SELECT set_config('app.is_provider', 'true', true)"))
+            row = (await conn.execute(signoff_service._BASIS, {"eid": engagement, "meta": signoff_service.META_KEY})).mappings().one()
+            return dict(row)
+    finally:
+        await engine.dispose()
+
+
+def _methodology_part(engagement: uuid.UUID) -> str:
+    return asyncio.run(_app_fingerprint(engagement))["methodology"]
+
+
+def _sign(engagement: uuid.UUID, org: uuid.UUID, target: str, seq: int, methodology: str) -> None:
+    run("INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, role, seq_no, name, "
+        "initials, basis) VALUES ($1, $2, 'page', $3, 'signed', 'reviewer', $4, 'Ann', 'AA', $5::jsonb)",
+        org, engagement, target, seq, json.dumps({"methodology": methodology, "values": "0:0"}))
+
+
+def _basis(engagement: uuid.UUID, target: str) -> dict[str, Any]:
+    row = run("SELECT basis FROM engagement_signoffs WHERE engagement_id = $1 AND target_key = $2", engagement, target)[0]
+    return json.loads(row["basis"]) if isinstance(row["basis"], str) else row["basis"]
+
+
+def test_a_current_sign_off_stays_current_and_a_stale_one_stays_stale(seeded: None) -> None:
+    assert alembic("downgrade", OLD).returncode == 0
+    _seed_rows()
+    before = _methodology_part(ENG)
+    _sign(ENG, ORG, "methodology_review", 1, before)  # signed at today's methodology: current
+    _sign(ENG, ORG, "verification", 1, "3:stale-before-the-migration")  # already stale for a real reason
+    other_before = _methodology_part(ENG_B)
+    _sign(ENG_B, ORG_B, "methodology_review", 1, other_before)
+    assert alembic("upgrade", NEW).returncode == 0
+    after = _methodology_part(ENG)
+    assert after != before  # the rewrite does change the fingerprint ...
+    assert _basis(ENG, "methodology_review")["methodology"] == after  # ... so the current sign-off follows it
+    assert _basis(ENG, "methodology_review")["values"] == "0:0"  # the other parts are untouched
+    assert _basis(ENG, "verification")["methodology"] == "3:stale-before-the-migration"  # a stale one stays stale
+    assert _methodology_part(ENG_B) != other_before
+    assert _basis(ENG_B, "methodology_review")["methodology"] == _methodology_part(ENG_B)
+    # a real change after the migration still moves the fingerprint
+    run("UPDATE workpaper_items SET payload = jsonb_set(payload, '{decision,value}', '\"2030\"') "
+        "WHERE engagement_id = $1 AND item_key = 'exclusion:inventory'", ENG)
+    assert _methodology_part(ENG) != _basis(ENG, "methodology_review")["methodology"]
+    run("UPDATE workpaper_items SET payload = jsonb_set(payload, '{decision,value}', '\"2023\"') "
+        "WHERE engagement_id = $1 AND item_key = 'exclusion:inventory'", ENG)
+    down = alembic("downgrade", OLD)
+    assert down.returncode == 0, down.stderr
+    assert _basis(ENG, "methodology_review")["methodology"] == before  # and back again on the way down
+    assert _basis(ENG, "verification")["methodology"] == "3:stale-before-the-migration"
+
+
+def test_an_engagement_with_no_edited_field_keeps_its_sign_off_untouched(seeded: None) -> None:
+    assert alembic("downgrade", OLD).returncode == 0
+    _put(ENG, ORG, "methodology", "category:scope1:mobile", {"field_id": "x", "decision": _decision("accepted", "Yes")})
+    part = _methodology_part(ENG)
+    _sign(ENG, ORG, "methodology_review", 1, part)
+    assert alembic("upgrade", NEW).returncode == 0
+    assert _basis(ENG, "methodology_review")["methodology"] == part == _methodology_part(ENG)
+
+
+def test_the_migrations_fingerprint_is_the_apps(seeded: None) -> None:
+    """The copy in the migration must equal signoff_service._BASIS, or a rebased sign-off would read stale."""
+
+    import importlib.util
+
+    path = BACKEND / "migrations" / "versions" / "0060_methodology_edit_reaccept.py"
+    spec = importlib.util.spec_from_file_location("m0060", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert alembic("downgrade", OLD).returncode == 0
+    _seed_rows()
+    ours = run("SELECT (" + module._FINGERPRINT.format(eid="$1::uuid") + ") AS fp", ENG)[0]["fp"]
+    assert ours == _methodology_part(ENG)

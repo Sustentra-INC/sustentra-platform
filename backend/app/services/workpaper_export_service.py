@@ -521,7 +521,9 @@ def _method_row(item: Mapping[str, Any]) -> tuple[int, list[Any]] | None:
     group_order = {key: i for i, (key, _label) in enumerate(methodology_review.GROUPS)}
     rank = group_order.get(field["group"], len(group_order)) * 100_000 + order.get(field_id, 50_000)
     reason = (decision or {}).get("reason")
-    return rank, [field["group_label"], field["label"], answer, status.capitalize(),
+    shown_status = "Accepted (edited)" if status == methodology_review.ACCEPTED and (decision or {}).get("edited") is True \
+        else status.capitalize()  # a re-accepted edit keeps its marker in the workpaper
+    return rank, [field["group_label"], field["label"], answer, shown_status,
                   reason if isinstance(reason, str) and reason.strip() else None, quote, document, page,
                   name or None, at or None]
 

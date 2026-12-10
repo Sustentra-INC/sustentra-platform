@@ -136,10 +136,10 @@ def test_covered_scopes_use_only_an_accepted_value(status: str, expected: list[s
     assert m.covered_scopes(records) == expected
 
 
-def _answer(status: str) -> Any:
+def _answer(status: str, **more: Any) -> Any:
     field_id = "exclusion:inventory"
     payload = {"field_id": field_id, "suggestion": None, "history": [],
-               "decision": {"status": status, "value": "2023", "by": WHO, "at": "2026-12-09T09:00:00.000Z"}}
+               "decision": {"status": status, "value": "2023", "by": WHO, "at": "2026-12-09T09:00:00.000Z", **more}}
     return workpaper_export_service._method_row({"item_key": field_id, "payload": payload})
 
 
@@ -149,3 +149,10 @@ def test_the_workpaper_shows_an_accepted_answer_but_labels_an_edited_one_as_wait
     assert accepted[1][2] == "2023" and accepted[1][3] == "Accepted"
     assert edited[1][2] == "Edited, waiting to be accepted: 2023" and edited[1][3] == "Edited"
 
+
+
+def test_the_workpaper_marks_a_re_accepted_edit_as_accepted_edited() -> None:
+    row = _answer("accepted", edited=True)
+    assert row is not None and row[1][2] == "2023" and row[1][3] == "Accepted (edited)"
+    plain = _answer("accepted")
+    assert plain is not None and plain[1][3] == "Accepted"
