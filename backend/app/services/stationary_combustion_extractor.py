@@ -3635,30 +3635,6 @@ class StationaryCombustionExtractor:
                 result.append(alternatives[target].get(record.quantity.row.index, record))
         return result
 
-    def _month_of(self, text: str) -> tuple[int, int] | None:
-        """(year or 0, month) of a row label that is a month ("2025-04-01", "Apr 2025", "April"), else None."""
-
-        label = " ".join(text.split())
-        if (hit := parse_date(label)) is not None:
-            return int(hit[0][:4]), int(hit[0][5:7])
-        if (month := self._MONTH_LABEL.match(label)) is not None:
-            return (int(month.group("y")) if month.group("y") else 0), _MONTHS[month.group("m").lower().rstrip(".")]
-        return None
-
-    def _months_continue(self, rows: Sequence[Row], position: int, last: UsageRecord) -> bool:
-        """Whether the row right after a quarter's total line is a later month than the last month read: the monthly series
-        goes on after the subtotal. Anything else (a history table of earlier months, a summary) ends the table as before."""
-
-        before = self._month_of(last.quantity.row.cells[0].text) if last.quantity.row is not None and last.quantity.row.cells else None
-        if position >= len(rows) or before is None or not rows[position].cells:
-            return False
-        after = self._month_of(rows[position].cells[0].text)
-        if after is None:
-            return False
-        if before[0] and after[0]:
-            return after > before
-        return after[1] > before[1]
-
     def _dated_rows_follow(self, rows: Sequence[Row], position: int, header_cells: Sequence[Cell],
                            columns: dict[str, int]) -> bool:
         """Whether a later line of this table has a date and a quantity of its own: a real transaction. Only a
@@ -3759,9 +3735,6 @@ class StationaryCombustionExtractor:
             date_cells = [assigned[columns[k]] for k in ("date", "start", "end", "range", "label_period")
                           if k in columns and columns[k] in assigned]
             total_at = self._total_label_at(row, date_cells)
-            if records and any(QUARTER_TOTAL_RE.match(" ".join(c.text.split())) for c in row.cells[:2]) \
-                    and self._months_continue(rows, position, records[-1]):
-                continue  # "Q1 total" inside a table of months restates them: skipped, and the months after it are read
             dated = any(parse_date(c.text) for c in row.cells)
             words_first = None if dated else next(
                 (w for w in _TOTAL_ROW_WORDS if first == w or first.startswith(w + " ")), None)

@@ -1037,7 +1037,11 @@
     "facility": "unplaced",
     "category": "stationary_combustion"
    },
-   "note": "'Q1 total' / 'Q2 subtotal' lines are not records, and the months after Q1 are read."
+   "note": "'Q1 total' / 'Q2 subtotal' lines are not records, and the months after Q1 are read.",
+   "known_gap": {
+    "id": "TABLE-AFTER-QTOTAL",
+    "reason": "TABLE-AFTER-QTOTAL: deferred (the months after a 'Q1 total' line are not read, as on staging; the total line is never a record)"
+   }
   },
   {
    "id": "dec10-Forklift_And_Boiler_Propane_Columns",
