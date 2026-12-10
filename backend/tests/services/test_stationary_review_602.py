@@ -190,7 +190,7 @@ def test_a_product_line_that_names_steam_counts(cell: str) -> None:
     assert names_purchased_thermal_product(cell)
 
 
-@pytest.mark.parametrize("cell", ["5 Steam Plant Rd, Fresno CA", "Steam Plant Rd", "Downtown District Energy Inc", "Supplier: Downtown District Energy",
+@pytest.mark.parametrize("cell", ["5 Steam Plant Rd, Fresno CA", "Steam Plant Rd", "Downtown District Energy Inc", "Supplier: Downtown District Energy Inc",
                                   "Service Address: 9 District Energy Way", "ACME Steam Co.", "Remit to: District Heating LLC"])
 def test_an_address_or_a_company_never_does(cell: str) -> None:
     assert not names_purchased_thermal_product(cell)
@@ -198,7 +198,7 @@ def test_an_address_or_a_company_never_does(cell: str) -> None:
 
 @pytest.mark.parametrize("header", ["Valley Gas Co", "Steam Plant Rd Gas Co", "Downtown District Energy Inc"])
 def test_a_therms_bill_with_a_steam_address_or_vendor_still_reads(header: str) -> None:
-    text = (f"{header}\nAccount Number: 8812-001\nService Address: 5 Steam Plant Rd, Fresno CA\nSupplier: Downtown District Energy\n"
+    text = (f"{header}\nAccount Number: 8812-001\nService Address: 5 Steam Plant Rd, Fresno CA\nSupplier: Downtown District Energy Inc\n"
             "Billing Period: 01/05/2025 - 02/04/2025\nUsage 412 therms\n")
     assert [r["quantity"] for r in read_text(text)] == [41.2]
 

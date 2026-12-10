@@ -32,7 +32,7 @@ def test_a_street_or_company_word_elsewhere_on_a_steam_line_excuses_nothing(line
 
 
 @pytest.mark.parametrize("line", ["5 Steam Plant Rd, Fresno CA", "Steam Plant Rd", "Downtown District Energy Inc", "ACME Steam Co.",
-                                  "Supplier: Downtown District Energy", "Remit to: District Heating LLC"])
+                                  "Supplier: Downtown District Energy Inc", "Remit to: District Heating LLC"])
 def test_a_steam_word_inside_the_name_of_a_street_or_company_is_excused(line: str) -> None:
     assert not names_purchased_thermal_product(line)
     assert [r["quantity"] for r in read_text(GAS_HEAD + f"{line}\nUsage 412 therms\n")] == [41.2]
