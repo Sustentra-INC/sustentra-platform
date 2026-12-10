@@ -431,6 +431,7 @@ def emission_factor_sources() -> list[dict[str, Any]]:
             "supplies": list(entry["supplies"]),
             "files": [dict(f) for f in entry["files"]],
             "default": entry["id"] == DEFAULT_SOURCE_ID,
+            "edition": entry["short_citation"],  # deprecated: the Year column is dropped; removed once the frontend has
         }
         if entry["available"]:  # what the loaded values say about themselves (as before, minus the edition)
             ref = emission_factor_source(entry["id"])

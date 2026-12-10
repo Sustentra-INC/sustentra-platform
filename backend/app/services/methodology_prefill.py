@@ -2362,12 +2362,24 @@ def verify(output: PrefillOutput, documents: Sequence[PrefillDocument], *, model
     return kept, dropped
 
 
+def _factor_words(value: dict[str, Any]) -> str:
+    """A factor row's words as the company gave them: the database, with an ``edition`` stored beside it (a row from
+    before the Year column was dropped) joined on unless the database holds it already, so a stored row and a read
+    that joins the year read the same."""
+
+    database = norm(str(value.get("database") or ""))
+    edition = norm(str(value.get("edition") or ""))
+    return f"{database} {edition}".strip() if edition and edition not in database else database
+
+
 def same_row_value(group: str, a: Any, b: Any) -> bool:
     """Whether two row values name the same entity or the same factor source."""
 
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
-    keys = ("name",) if group == "entities" else ("set", "horizon", "applies_to") if group == "gwp" else ("database", "edition")
+    if group.startswith("factor"):
+        return _factor_words(a) == _factor_words(b)
+    keys = ("name",) if group == "entities" else ("set", "horizon", "applies_to")
     return all(norm(str(a.get(k) or "")) == norm(str(b.get(k) or "")) for k in keys)
 
 

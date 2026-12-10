@@ -809,8 +809,29 @@ def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor:
     """Save the reviewer's value. It is ``edited``, which waits for Accept: it reaches no calculation and no
     Verification page until accepted again (``edited: true`` stays on the decision after that)."""
 
+    value = _carry_edition(record, field, value)
     return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now,
                                                 extra={"edited": True}))
+
+
+def _carry_edition(record: Mapping[str, Any], field: Mapping[str, Any], value: Any) -> Any:
+    """The Year column is gone, so a client no longer sends ``edition``. A factor row decided earlier with an edition
+    keeps its year when it is saved again without one: the stored edition is carried into the value (it is then joined
+    to the words by ``validate_value``), when that is what keeps the row naming its source. The year is not carried
+    onto words that name a source by themselves ("DESNZ"), nor where it would make no source of them."""
+
+    if field.get("kind") != "factor" or not isinstance(value, dict) or "edition" in value:
+        return value
+    stored = (record.get("decision") or {}).get("value")
+    edition = stored.get("edition") if isinstance(stored, dict) else None
+    database = value.get("database")
+    if not isinstance(edition, str) or not edition.strip() or not isinstance(database, str):
+        return value
+    from backend.app.services import ef_source  # late: ef_source imports the loader, not this module
+
+    if ef_source.normalise(database) is None and ef_source.normalise(database, edition) is not None:
+        return {**value, "edition": edition}
+    return value
 
 
 def reject(record: Mapping[str, Any], field: Mapping[str, Any], reason: Any, actor: Actor,

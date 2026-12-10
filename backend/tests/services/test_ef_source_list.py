@@ -67,9 +67,9 @@ def test_only_the_hub_is_available_and_the_rest_list_the_tables_they_will_supply
         assert catalog[source_id]["data_file"] is None  # nothing loaded yet
 
 
-def test_the_list_payload_has_no_edition_and_marks_availability() -> None:
+def test_the_list_payload_keeps_a_deprecated_year_and_marks_availability() -> None:
     listed = {s["id"]: s for s in loader.emission_factor_sources()}
-    assert not any("edition" in s for s in listed.values())
+    assert {k: v["edition"] for k, v in listed.items()} == {HUB25: "2025", GREEN_E: "2025", EGRID: "2023", DESNZ: "2026"}
     assert listed[EGRID]["available"] is False and "source_sha256" not in listed[EGRID]
     assert listed[HUB25]["available"] is True and listed[HUB25]["stationary_fuel_count"] == 63
 
@@ -234,14 +234,101 @@ def test_an_engagement_on_retired_hub_2024_keeps_its_hub_2024_numbers() -> None:
                for prefix in ef_source.ROW_PREFIX.values()}
     response = _recalculate(ef_source.choice_from_records(records))
     used = response["ef_sources_used"]["scopes"]["scope2_location"]
-    assert [u["id"] for u in used] == [HUB24] and not any("edition" in u for u in used)
+    assert [u["id"] for u in used] == [HUB24] and [u["edition"] for u in used] == ["2024"]  # deprecated, not empty
     # the retired source is still named in the line options so its label can be shown
     assert HUB24 in [o["id"] for o in response["ef_sources"]["options"]]
     assert _figures(response) != _figures(_recalculate(None))  # Hub 2024's own electricity rates, as before
 
 
-def test_the_response_lists_sources_without_an_edition() -> None:
+def test_the_response_lists_sources_with_a_deprecated_year_that_prints_cleanly() -> None:
     response = _recalculate(None)
     options = response["ef_sources"]["options"]
-    assert options == [{"id": HUB25, "label": NAMES[HUB25]}]
-    assert response["ef_sources_used"]["scopes"]["scope1"] in ([], [{"id": HUB25, "label": NAMES[HUB25]}])
+    assert options == [{"id": HUB25, "label": NAMES[HUB25], "edition": "2025"}]  # never "": the client prints (edition)
+    assert all(o["edition"] for o in options)
+
+
+# --- review of #603 ---------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("database, edition, expected", [
+    # a mention of a family that is not loaded yet beside a loaded one must not change the mapping
+    ("EPA GHG Emission Factors Hub 2024; Green-e residual mix", "", HUB24),
+    ("EPA Hub 2024, DEFRA for UK sites", "", HUB24),
+    ("40 CFR 98 Subpart C; DEFRA", "", CFR),
+    ("EPA GHG Emission Factors Hub", "2025 (eGRID2023 subregions, DESNZ for UK)", None),  # two years: as before
+    ("EPA Hub 2025, eGRID", "", HUB25),
+    ("Hub 2025 and 40 CFR 98", "", None),  # two loaded sources are still ambiguous
+    ("Green-e and DESNZ", "", None),  # two unloaded, none loaded
+])
+def test_only_a_loaded_source_can_make_text_ambiguous(database: str, edition: str, expected: str | None) -> None:
+    assert ef_source.normalise(database, edition) == expected
+    assert ef_source.names_several(database, edition) is (expected is None and database in (
+        "Hub 2025 and 40 CFR 98", "Green-e and DESNZ"))
+
+
+def test_the_scope_is_named_by_its_first_accepted_loaded_row_as_before() -> None:
+    # staging: Subpart C first, so Scope 2 has no electricity table and is not calculated (open item), never moved to Hub 2024
+    records = {"factor:scope2:a": row({"database": "40 CFR Part 98 Subpart C"}),
+               "factor:scope2:b": row({"database": "EPA Hub 2024"})}
+    chosen = ef_source.scope_choice(records, "s2")
+    assert chosen["source_id"] == CFR and chosen["row"] == "factor:scope2:a" and chosen["other_source_ids"] == [HUB24]
+    first_hub = ef_source.scope_choice({"factor:scope1:a": row({"database": "EPA Hub 2024"}),
+                                        "factor:scope1:b": row({"database": "40 CFR Part 98 Subpart C"})}, "s1")
+    assert first_hub["source_id"] == HUB24
+    response = _recalculate(ef_source.choice_from_records(records))
+    assert response["categories"].get("purchased_electricity_location_based") is None
+    assert any(n["kind"] == "scope2_ef_source" for n in response["needs_input"])
+
+
+def test_saving_a_row_without_an_edition_keeps_the_year_the_row_was_decided_with() -> None:
+    from datetime import UTC, datetime
+
+    from backend.app.services.request_service import Actor
+
+    field = m.row_field("factor:scope1:abcd1234")
+    assert field is not None
+    actor = Actor(user_id="u1", name="Ada Admin", login="ada@acme.test")
+    now = datetime(2026, 12, 10, 9, 30, tzinfo=UTC)
+    # a row decided before the Year column was dropped, then saved again by a client that sends no edition
+    row0 = m.new_row("factor:scope1:abcd1234", actor, now)
+    decided = m.edit(row0, field, {"database": "EPA Hub", "edition": "2024"}, actor, now)  # stored: "EPA Hub 2024"
+    legacy = {**decided, "decision": {**decided["decision"], "value": {"database": "EPA Hub", "edition": "2024"}}}
+    saved = m.edit(legacy, field, {"database": "EPA Hub", "source_id": HUB24}, actor, now)
+    assert saved["decision"]["value"] == {"database": "EPA Hub 2024", "source_id": HUB24}
+    assert ef_source.normalise(saved["decision"]["value"]["database"]) == HUB24
+    record = {"decision": {"status": "accepted", "value": {"database": "EPA Hub", "edition": "2024"}},
+              "history": [], "value_history": []}
+    carried = m._carry_edition(record, field, {"database": "EPA Hub"})
+    assert carried == {"database": "EPA Hub", "edition": "2024"}
+    assert m.validate_value(field, carried) == {"database": "EPA Hub 2024"}  # still Hub 2024
+    reworded = m._carry_edition(record, field, {"database": "EPA GHG Emission Factors Hub", "source_id": HUB24})
+    assert ef_source.normalise(m.validate_value(field, reworded)["database"]) == HUB24
+    # words that name a source by themselves, or that no year would make a source of, do not take the old year
+    assert m._carry_edition(record, field, {"database": "DESNZ"}) == {"database": "DESNZ"}
+    assert m._carry_edition(record, field, {"database": "Our own factors"}) == {"database": "Our own factors"}
+    assert m._carry_edition(record, field, {"database": "EPA Hub", "edition": ""}) == {"database": "EPA Hub", "edition": ""}
+    assert m._carry_edition({"decision": None}, field, {"database": "EPA Hub"}) == {"database": "EPA Hub"}
+
+
+def test_a_stored_row_and_a_read_that_joins_the_year_are_the_same_row() -> None:
+    from backend.app.services import methodology_prefill as mp
+
+    stored = {"database": "U.S. EPA GHG Emission Factors Hub", "edition": "2024"}
+    joined = {"database": "U.S. EPA GHG Emission Factors Hub 2024"}
+    assert mp.same_row_value("factor:scope1", stored, joined) and mp.same_row_value("factor:scope1", joined, stored)
+    assert not mp.same_row_value("factor:scope1", stored, {"database": "U.S. EPA GHG Emission Factors Hub 2023"})
+    assert mp.same_source("factor:scope1", stored, {"database": "U.S. EPA GHG Emission Factors Hub 2023"})
+
+
+def test_an_accepted_source_that_is_not_loaded_is_an_open_item_and_flags_the_line() -> None:
+    only = ef_source.choice_from_records({"factor:scope2:a": row({"database": "eGRID2023"})})
+    items = ef_source.not_loaded_items(only)
+    assert [i["message"] for i in items] == [
+        "eGRID2023 is not loaded yet, so 2025 GHG Emission Factors Hub is used for Scope 2."]
+    assert ef_source.line_flag(only["s2"]["flag"], only["s2"]["origin"]) == ef_source.NOT_LOADED_FLAG
+    # an available source after an unloaded one is used, and the line still says the first was not loaded
+    after = ef_source.choice_from_records({"factor:scope1:a": row({"database": "eGRID2023"}),
+                                           "factor:scope1:b": row({"database": "EPA Hub 2024"})})
+    assert after["s1"]["source_id"] == HUB24 and after["s1"]["origin"] == "methodology"
+    assert ef_source.line_flag(after["s1"]["flag"], after["s1"]["origin"]) == ef_source.NOT_LOADED_FLAG
+    response = _recalculate(only)
+    assert response["ef_sources"]["open_items"][0]["kind"] == "ef_source_not_loaded"
+    assert ef_source.not_loaded_items(ef_source.default_choice()) == []

@@ -86,9 +86,14 @@ EGRID, GREEN_E, UK_GOV = "egrid_2023", "green_e_residual_mix_2025", "desnz_ghg_c
 _ONE_EDITION = {EGRID: {"2023"}, GREEN_E: {"2025", "2023"}, UK_GOV: {"2026"}}
 
 
+_FAMILY_SOURCE = {"egrid": EGRID, "green_e": GREEN_E, "uk": UK_GOV}  # the families that have one source each
+
+
 def _families(text: str) -> set[str]:
-    """Which families of source the text names: ``cfr``, ``hub``, ``egrid``, ``green_e``, ``uk``. An eGRID mention beside
-    the Hub or Green-e is not another source (both describe themselves by it)."""
+    """Which families of source the text names, for the mapping: ``cfr``, ``hub``, ``egrid``, ``green_e``, ``uk``. Only a
+    source whose values are loaded can make text ambiguous: a mention of a family that is not loaded yet beside a
+    loaded one is ignored, so text that mapped before still maps the same. An eGRID mention beside the Hub or Green-e
+    is not another source (both describe themselves by it)."""
 
     found = set()
     if _CFR.search(text):
@@ -101,7 +106,8 @@ def _families(text: str) -> set[str]:
         found.add("uk")
     if _EGRID.search(text) and not found & {"hub", "green_e"}:
         found.add("egrid")
-    return found
+    loaded = {f for f in found if f not in _FAMILY_SOURCE or is_available(_FAMILY_SOURCE[f])}
+    return loaded or found
 
 
 def names_several(database: Any, edition: Any = None) -> bool:
@@ -171,7 +177,7 @@ def line_flag(flag: str | None, origin: str) -> str | None:
     """The code a line and its trace carry when the scope's source is no confirmed Methodology decision."""
 
     if origin == "methodology":
-        return None
+        return NOT_LOADED_FLAG if flag == NOT_LOADED else None
     return {AMBIGUOUS: AMBIGUOUS_FLAG, NOT_LOADED: NOT_LOADED_FLAG}.get(str(flag), UNCONFIRMED_FLAG)
 
 
@@ -235,14 +241,30 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
         out.update(row=mapped[0][0], text=mapped[0][2] or None, unmapped_text=unmapped, not_loaded=not_loaded)
         return out
     tables = {t: _source_for_table(usable, t) for t in SCOPE_TABLES[scope]}
-    lead = tables[LEAD_TABLE[scope]]
-    first_id, _, words = next(m for m in usable if m[1] == lead)
+    # The calculation reads the scope's first accepted usable source, exactly as before the list existed: ``tables``
+    # says which accepted source supplies each table (the calculation moves per table when a second source loads).
+    first_id, lead, words = usable[0]
     others = [s for s in dict.fromkeys(m[1] for m in usable) if s != lead]
     flag = NOT_LOADED if not_loaded and mapped[0][1] in not_loaded else (SEVERAL if others else None)
     return {"scope": scope, "source_id": lead, "origin": "methodology", "flag": flag,
             "row": first_id, "label": label_of(lead), "text": words or None, "other_source_ids": others,
             "unmapped_text": unmapped, "not_loaded": not_loaded,
             "tables": {t: {"source_id": src, "origin": "methodology", "flag": None} for t, src in tables.items()}}
+
+
+def not_loaded_items(choice: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The open items for sources a scope accepted that are listed but not loaded yet: one per scope and source, in plain
+    words. The calculation never reads such a source; it says which source it uses for the scope instead."""
+
+    out = []
+    for scope, found in choice.items():
+        for source_id in found.get("not_loaded") or []:
+            name = source_catalog()[source_id]["name"] if source_id in source_catalog() else str(source_id)
+            used = label_of(str(found.get("source_id")))
+            out.append({"kind": "ef_source_not_loaded", "key": f"ef_source_not_loaded:{scope}:{source_id}",
+                        "scope": scope, "ef_source": source_id, "used": found.get("source_id"),
+                        "message": f"{name} is not loaded yet, so {used} is used for {SCOPE_LABEL.get(scope, scope)}."})
+    return out
 
 
 def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:

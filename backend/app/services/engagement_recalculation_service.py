@@ -1167,8 +1167,10 @@ class EngagementRecalculationService:
             # BE-11e: the emission factor source of each scope (Methodology review; the default says why), and the
             # sources a line can be moved to
             "ef_sources": {"scopes": ef_choice, "options": [
-                {"id": s, "label": ef_source.label_of(s)}
-                for s in self._ef_source_options(ef_choice)], "default": DEFAULT_SOURCE_ID},
+                {"id": s, "label": ef_source.label_of(s), "edition": ef_source.SHORT_EDITION.get(s, "")}  # edition: deprecated
+                for s in self._ef_source_options(ef_choice)], "default": DEFAULT_SOURCE_ID,
+                # an accepted source that is listed but not loaded yet, in plain words (never used for a number)
+                "open_items": ef_source.not_loaded_items(ef_choice)},
             # R-3: the sources the numbers were actually calculated on, per scope and per category
             "ef_sources_used": ef_sources_used.build(categories, stationary_source_ids, {
                 name: self._scope2_source_id for names in ef_sources_used.SCOPE_CATEGORIES.values()
