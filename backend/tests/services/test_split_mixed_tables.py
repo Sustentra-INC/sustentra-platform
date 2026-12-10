@@ -144,8 +144,11 @@ def test_a_sheet_with_electricity_and_gas_side_by_side_becomes_two_documents_eac
         assert [r["service_period_start"] for r in records] == [f"2025-{m:02d}-01" for m in range(1, 7)]
         assert [r["service_period_end"] for r in records] == ["2025-01-31", "2025-02-28", "2025-03-31", "2025-04-30",
                                                               "2025-05-31", "2025-06-30"]
-        # the title's place is a weak claim (0.5): the whole file does not assign it at 0.7 or more, so no part names it
-        assert {r["facility_name"] for r in records} == {None}
+        pass
+    # the title's place is a weak claim (0.5). The electricity part carries it as the whole file reads it (as weak); the gas
+    # records the whole file never read get none, because the whole file does not assign that place at 0.7 or more
+    assert {r["facility_name"] for r in electricity} == {"Tamarack Brewery"}
+    assert {r["facility_name"] for r in gas} == {None}
     assert {r["fuel_type"] for r in gas} == {"natural_gas"}
 
 
@@ -301,16 +304,20 @@ def test_a_weak_place_from_a_tab_or_a_title_is_never_a_facility_in_a_part(plant:
         header = [str(c.value) for sheet in openpyxl.load_workbook(stored) for row in sheet.iter_rows() for c in row]
         facilities = {str(r.get("facility_name")).lower() for r in plant.records(child["document_id"]) if r.get("facility_name")}
         assert "Facility" not in header  # a weak tab or title name (0.4 / 0.5) is never a Facility column
-        assert facilities == set()  # and no part reader names a place for these files
         assert facilities <= parent_facilities(plant, parent)  # never a place the file as it stands does not assign
+        # a part names a place only where the whole file, read as that very type, names it for the same records
+        kind = plant.run_of(child["document_id"])["canonical_type_id"]
+        stored_parent = plant.uploads.storage_service.resolve_storage_uri(parent["storage_uri"])
+        whole = plant.pipeline._parser_service.parse_document(file_path=str(stored_parent), document_id="p",  # noqa: SLF001
+                                                              processing_run_id="r", mime_type=XLSX, org_id=None)
+        assert facilities <= {r[4] for r in plant.pipeline._reading_of(whole, kind) or [] if r[4]}  # noqa: SLF001
 
 
 def parent_facilities(plant: Plant, parent: dict) -> set[str]:
     stored = plant.uploads.storage_service.resolve_storage_uri(parent["storage_uri"])
     output = plant.pipeline._parser_service.parse_document(file_path=str(stored), document_id="p", processing_run_id="r",  # noqa: SLF001
                                                           mime_type=XLSX, org_id=None)
-    kinds = {s for t in ("CT-S2-ELEC", "CT-S1-FUELQTY") for s in plant.pipeline._facilities_read(output, t)}  # noqa: SLF001
-    return kinds
+    return {r[4] for t in ("CT-S2-ELEC", "CT-S1-FUELQTY") for r in plant.pipeline._reading_of(output, t) or [] if r[4]}  # noqa: SLF001
 
 
 # --- never split: the file is read as it is today ----------------------------------------------------------------------

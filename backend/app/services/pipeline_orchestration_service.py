@@ -1608,8 +1608,13 @@ class PipelineOrchestrationService:
             if parent_type is None:  # as an upload of the whole file is typed: electricity when it holds at least as many readings
                 kinds = [self._layout_reading_kind(r) for r in reader._layout_records(rows)]
                 parent_type = ELEC_TYPE_ID if kinds.count(KIND_ELECTRICITY) >= kinds.count(KIND_FUEL) else FUELQTY_TYPE_ID
-            parent_sites = self._facilities_read(parser_output, str(parent_type))
-            found = table_layout.split_by_kind(rows, kind_of, parent_sites)
+            parent_read = self._reading_of(parser_output, str(parent_type)) or []
+            parent_sites = {r[4] for r in parent_read if r[4] and r[5] >= STRONG_PLACE}  # places assigned surely (0.7 or more)
+            # Each part is cut two ways: the periods written as a start and an end (every reader reads them the same), or the
+            # table as it was (its own layout read, which is how a weak place, a title's or a tab's, is carried at the very
+            # confidence the whole file gives it). The first that reads back exactly as the whole file reads is used.
+            found = table_layout.split_by_kind(rows, kind_of, normalize=True)
+            as_was = table_layout.split_by_kind(rows, kind_of, normalize=False)
             if len(found) < 2:
                 return None
             folded = unicodedata.normalize("NFKC", "\n".join(
@@ -1623,11 +1628,19 @@ class PipelineOrchestrationService:
                 type_id = types.get(kind)
                 if type_id is None:
                     continue  # the fuel's use is not told: no part, as a single table of it is not typed either
-                content = ds.table_part_bytes(part.sheets)
                 name = ds.table_part_file_name(file_name or "", f"part {number}")
-                if not self._table_part_reads_as(content, name, type_id, part.expected, document_id, classify, parent_sites):
+                chosen = None
+                for candidate in (part, as_was.get(kind)):
+                    if candidate is None:
+                        continue
+                    content = ds.table_part_bytes(candidate.sheets)
+                    if self._table_part_reads_as(content, name, type_id, candidate.expected, document_id, classify, parent_sites,
+                                                 parent_read if type_id == parent_type else None):
+                        chosen = ds.TablePart(type_id, name, content, len(candidate.expected))
+                        break
+                if chosen is None:
                     return None  # one part that does not read back as cut: the file is read whole, not half split
-                parts.append(ds.TablePart(type_id, name, content, len(part.expected)))
+                parts.append(chosen)
             if len(parts) < 2 or len(parts) > ds.MAX_TABLE_PARTS:
                 return None
             return sorted(parts, key=lambda p: p.type_id)
@@ -1645,22 +1658,39 @@ class PipelineOrchestrationService:
             row.text for row in rows if not any(_digit_cell(c.text) for c in row.cells) and _is_heading(row.text)))
         return bool(_GHG_SUMMARY_WORDS.search(headings) or _GHG_STRONG_WORDS.search(folded))
 
-    def _facilities_read(self, output: dict, type_id: str) -> set[str]:
-        """The facility names the reader of ``type_id`` (rules only) gives from a document: what the file as it stands assigns,
-        when it is read as that type."""
+    def _reading_of(self, output: dict, type_id: str) -> list[tuple] | None:
+        """What the reader of ``type_id`` (rules only, nothing paid) reads from a document, one tuple per record: period start
+        and end, quantity, unit, facility (lower-case, "" for none), the facility's confidence and the repeated-rows flag.
+        ``None`` when the read halts."""
 
-        sites: set[str] = set()
         targets = self._get_target_service().get_targets_for_canonical_type(type_id, include_optional=True)
         result = self._extraction_service.extract(
-            {"parser_output": output, "extraction_targets": targets, "evidence_id": "table-split-parent"})
+            {"parser_output": output, "extraction_targets": targets, "evidence_id": "table-split-check"})
+        if result.get("halt_reason"):
+            return None
+        groups: dict[Any, dict[str, Any]] = {}
         for item in result.get("items") or []:
-            if (item.get("field_name") == "facility_name" and item.get("normalized_value")
-                    and float(item.get("confidence") or 0) >= STRONG_PLACE):  # a weak place (tab, title) is not assigned
-                sites.add(" ".join(str(item["normalized_value"]).split()).lower())
-        return sites
+            groups.setdefault(item.get("record_index"), {})[str(item.get("field_name"))] = item
+
+        def value(fields: dict[str, Any], name: str) -> Any:
+            item = fields.get(name)
+            return item.get("normalized_value") if item else None
+
+        def flagged(fields: dict[str, Any]) -> bool:
+            return any("possible_double_count" in (i.get("validation_flags") or []) for i in fields.values())
+
+        def confidence(fields: dict[str, Any]) -> float:
+            item = fields.get("facility_name")
+            return float(item.get("confidence") or 0) if item and item.get("normalized_value") else 0.0
+
+        return [(str(value(f, "service_period_start") or ""), str(value(f, "service_period_end") or ""),
+                 value(f, "activity_quantity"), value(f, "activity_unit"),
+                 " ".join(str(value(f, "facility_name") or "").split()).lower(), confidence(f), flagged(f))
+                for f in groups.values()]
 
     def _table_part_reads_as(self, content: bytes, name: str, type_id: str, expected: list, document_id: str,
-                             classify: Callable[[dict, str | None], dict], parent_sites: set[str]) -> bool:
+                             classify: Callable[[dict, str | None], dict], parent_sites: set[str],
+                             parent_read: list[tuple] | None) -> bool:
         """Whether a part, written out and read again as an upload is, is typed as ``type_id`` by the rules (the type the
         classifier is confident of, or the one a content check confirms: never a guess, never untyped) and its type's reader
         reads exactly ``expected`` from it."""
@@ -1682,52 +1712,48 @@ class PipelineOrchestrationService:
             typed = (self._fuel_content_confirmed(result, output) or self._electricity_content_confirmed(result, output)
                      or self._refrigerant_content_confirmed(result, output) or self._thermal_content_confirmed(result, output)
                      or self._layout_content_confirmed(result, output))
-        return typed == type_id and self._extracts_as_cut(type_id, output, expected, parent_sites)
+        return typed == type_id and self._extracts_as_cut(type_id, output, expected, parent_sites, parent_read)
 
-    def _extracts_as_cut(self, type_id: str, output: dict, expected: list, parent_sites: set[str]) -> bool:
+    def _extracts_as_cut(self, type_id: str, output: dict, expected: list, parent_sites: set[str],
+                         parent_read: list[tuple] | None) -> bool:
         """Whether the type's own reader (rules only, nothing paid) reads exactly ``expected`` from a part: one record for each,
-        with its period, its quantity (in the unit the reader gives), its repeated-rows flag and its facility, no more and no
-        fewer. A facility a column or header named must come back as it was. A place only a title or tab gave is a weak
-        claim: it may come back only if the file as it stands assigns that same place (``parent_sites``), else the part must
-        name none; a part never names a place the whole file did not. This is the read the part will get, whichever of the readers of the file gets to it."""
+        with its period, its quantity (in the unit the reader gives) and its repeated-rows flag, no more and no fewer, and a
+        facility that is never higher or different than the whole file's own read gives that record.
 
-        targets = self._get_target_service().get_targets_for_canonical_type(type_id, include_optional=True)
-        result = self._extraction_service.extract(
-            {"parser_output": output, "extraction_targets": targets, "evidence_id": "table-split-check"})
-        if result.get("halt_reason"):
-            return False
-        groups: dict[Any, dict[str, Any]] = {}
-        for item in result.get("items") or []:
-            groups.setdefault(item.get("record_index"), {})[str(item.get("field_name"))] = item
+        ``parent_read`` is the whole file read as its own type (given only for the part of that type): a record it reads must
+        come back with the very same facility AND confidence (a weak 0.4 or 0.5 stays weak, none stays none). A record the whole
+        file never read (the other kind) gets a facility only when a column named it, or when the whole file assigns that place
+        at 0.7 or more (``parent_sites``); else none."""
 
-        def value(fields: dict[str, Any], name: str) -> Any:
-            item = fields.get(name)
-            return item.get("normalized_value") if item else None
-
-        def flagged(fields: dict[str, Any]) -> bool:
-            return any("possible_double_count" in (i.get("validation_flags") or []) for i in fields.values())
-
-        got = [(str(value(f, "service_period_start") or ""), str(value(f, "service_period_end") or ""),
-                value(f, "activity_quantity"), value(f, "activity_unit"),
-                " ".join(str(value(f, "facility_name") or "").split()).lower(), flagged(f))
-               for f in groups.values()]
-        if len(got) != len(expected):
+        got = self._reading_of(output, type_id)
+        if got is None or len(got) != len(expected):
             return False
         unused = list(got)
+        parent_unused = list(parent_read or [])
         for start, end, quantity, unit, strong, weak, repeated in expected:
-            allowed = {strong} if strong else ({"", weak} if weak and weak in parent_sites else {""})
+            matched = False
             for candidate in unused:
-                if (candidate[0] != start or candidate[1] != end or candidate[4] not in allowed or candidate[5] != repeated
+                if (candidate[0] != start or candidate[1] != end or candidate[6] != repeated
                         or not isinstance(candidate[2], (int, float))):
                     continue
                 try:
                     wanted = fuel_units.convert(quantity, unit, str(candidate[3]))
                 except (ValueError, KeyError, TypeError):
                     return False
-                if abs(wanted - candidate[2]) <= 1e-6 * max(1.0, abs(wanted)):
-                    unused.remove(candidate)
-                    break
-            else:
+                if abs(wanted - candidate[2]) > 1e-6 * max(1.0, abs(wanted)):
+                    continue
+                theirs = next((p for p in parent_unused if p[0] == start and p[1] == end and isinstance(p[2], (int, float))
+                               and abs(fuel_units.convert(quantity, unit, str(p[3])) - p[2]) <= 1e-6 * max(1.0, abs(p[2]))), None)
+                if theirs is not None:
+                    if candidate[4] != theirs[4] or abs(candidate[5] - theirs[5]) > 1e-9:
+                        continue
+                    parent_unused.remove(theirs)
+                elif candidate[4] not in ({strong} if strong else ({"", weak} if weak and weak in parent_sites else {""})):
+                    continue
+                unused.remove(candidate)
+                matched = True
+                break
+            if not matched:
                 return False
         return not unused
 

@@ -997,16 +997,17 @@ def _row_periods(table: _Table, picks: list[tuple[int, int, UsageRecord]]) -> di
 
 
 def _part_sheet(table: _Table, picks: list[tuple[int, int, UsageRecord]], taken: set[str],
-                assigned: frozenset[str] | set[str]) -> PartSheet | None:
+                normalize: bool) -> PartSheet | None:
     """The rows and columns of ``table`` that one kind of evidence reads: its quantity cells (``picks``: data row, column,
     reading), the columns that say where and what (facility, unit, stream) and the header rows over them, whatever merged cell
     they sat under. The period is written as a start and an end the table's own reading gave (a month label or a date cell
-    that stands for a month would be read as a day by a reader that does not read the layout). The title lines above the table
-    go with it, and a place only the tab's name gave is written as a line."""
+    that stands for a month would be read as a day by a reader that does not read the layout); with ``normalize`` off the
+    period columns are kept as they were. The title lines above the table go with it, and a place only the tab's name gave is
+    written as a line."""
 
     columns = table.columns
     quantity_keys = {key for _, key, _ in picks}
-    periods = _row_periods(table, picks)
+    periods = _row_periods(table, picks) if normalize else None
     kept_roles = ("facility", "unit", "stream") if periods is not None else ("facility", "period", "start", "end", "unit", "stream")
     levels_count = len(table.header_rows)
     rows_kept = sorted({row for row, _, _ in picks})
@@ -1025,16 +1026,8 @@ def _part_sheet(table: _Table, picks: list[tuple[int, int, UsageRecord]], taken:
     for row in table.above:
         if len(row.cells) == 1:
             out.append([row.cells[0].text])
-    # A place that only a title line or the tab's name gave stays what it was, a weak claim: the title lines go with the part and
-    # a tab's place is one line of its own. It is written as a Facility column (a reader takes that for a strong claim) only when
-    # the file as it stands already gets that very place from its own reader (``assigned``, lower-case): the part then names no
-    # place the file did not.
-    weak = {r.extra["layout_site"].raw for _, _, r in picks if "layout_site" in r.extra and "site" not in r.extra}
-    if (not any(c.role == "facility" for c in columns.values()) and len(weak) == 1
-            and all("layout_site" in r.extra and "site" not in r.extra for _, _, r in picks)
-            and " ".join(next(iter(weak)).split()).lower() in assigned):
-        named = next(iter(weak))
-        out_columns.insert(0, _OutColumn([""] * (levels_count - 1) + ["Facility"], "Facility", True, {i: named for i in rows_kept}))
+    # A place only a title line or the tab's name gave stays a weak claim: the title lines go with the part and a tab's place is
+    # one line of its own. It is never written as a Facility column, which every reader takes for a strong claim.
     if (not any(c.role == "facility" for c in columns.values()) and _title_facility(table, table.sheet) is None
             and (place := _sheet_place(table.sheet))):
         out.append([place])
@@ -1054,7 +1047,7 @@ def _part_sheet(table: _Table, picks: list[tuple[int, int, UsageRecord]], taken:
 
 
 def split_by_kind(rows: Sequence[Row], kind_of: Callable[[UsageRecord], str | None],
-                  assigned: frozenset[str] | set[str] = frozenset()) -> dict[str, KindPart]:
+                  normalize: bool = True) -> dict[str, KindPart]:
     """The data tables of a grid-like document cut into one part per kind of evidence (``kind_of`` names a reading's kind, or
     ``None`` for one that is no evidence of any kind we read: that reading goes into no part). A quantity cell belongs to one
     part only, so nothing is counted in two parts; totals and columns that are no usage are in none. Empty when the document
@@ -1073,7 +1066,7 @@ def split_by_kind(rows: Sequence[Row], kind_of: Callable[[UsageRecord], str | No
                 by_kind.setdefault(kind, []).append(position)
         for kind, positions in by_kind.items():
             sheet = _part_sheet(table, [(*table.sources[p], table.records[p]) for p in sorted(positions)],
-                                taken.setdefault(kind, set()), assigned)
+                                taken.setdefault(kind, set()), normalize)
             if sheet is None:
                 continue
             part = parts.setdefault(kind, KindPart(kind))
