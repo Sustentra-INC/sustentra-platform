@@ -245,6 +245,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 "message": "No electricity quantity in kWh or MWh was found, so this is not purchased-"
                 "electricity evidence (for example a gas, fuel or water bill).",
             })
+        if (other := self._other_service_note(rows)) is not None:
+            notes.append(other)
         outcome = self._statement_bundle(rows, parser_output, targets, evidence_id, document_id, unit_hint,
                                          doc_energy, notes)
         if outcome is None:
@@ -253,13 +255,24 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             outcome.notes.extend(notes)
         return outcome
 
+    OTHER_SERVICE = "natural gas or fuel"
+
+    def _table_fits(self, records: Sequence[UsageRecord]) -> bool:
+        return any(self._record_unit(r, None) in ELECTRIC_UNITS for r in records)
+
+    def _has_other_service(self, rows: Sequence[Row]) -> bool:
+        gas = StationaryCombustionExtractor()
+        return (gas._document_fuel(rows) is not None
+                and any(gas._find_unit(r.unit_raw or "") not in ELECTRIC_UNITS for r in gas._quantity_records(rows)))
+
     # --- the readings of one statement (hooks the thermal extractor overrides) ---------------------------
     def _part_records(self, rows: Sequence[Row], unit_hint: Located | None) -> tuple[list[UsageRecord], list[str]]:
         """The metered usage lines of ``rows`` in kWh or MWh, with a note for anything the reviewer should
         check. A time-of-use table lists on-peak and off-peak lines beside the total."""
 
         records = [r for r in self._quantity_records(rows) if self._record_unit(r, unit_hint) in ELECTRIC_UNITS]
-        return self._collapse_time_of_use(records, rows, unit_hint)
+        records, notes = self._collapse_time_of_use(records, rows, unit_hint)
+        return self._bill_total_of_meters(records, rows), notes
 
     def _part_energy(self, rows: Sequence[Row]) -> Located | None:
         return self._document_fuel(rows)

@@ -15,7 +15,7 @@ Two worlds are read from the one build:
   (duplicates, periods, units) are then checked on their own, whatever placement does.
 
 Known defects are marked ``xfail(strict=True)``, each with the id of its fix: when the fix lands the test flips to
-XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``N2``, ``N3`` and
+XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``N2`` and
 ``B7b`` are gaps this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
 twice: fleet log and fuel card, refrigerant log and work order) is a gap too: the key counts them once, the product
 flags the pair for a reviewer (Q-003) but does not net it out, so it is strict like the others. A bill crossing the
@@ -77,8 +77,6 @@ BOISE_CSV = "BoiseDepot_Electricity_kWh_2025.csv"
 # --- the known defects, one reason each ------------------------------------------------------------------------
 B7 = ("B7b: the e-mail is split and its CSV attachment becomes a document of its own, but the rules do not type it "
       "(it halts unsupported_document, no records), so its 12 propane months are not read")
-N3 = ("N3: no fix in flight: the 3rd bill of the bundled PDF (June) is read with no facility although its page prints the "
-      "SERVICE ADDRESS, so its 218 MMBtu are counted on no facility")
 N2 = "N2: no fix in flight: the Boise CSV names no facility in its content (only its file name says Boise), so it is unplaced"
 JULY_PAIR = ("FresnoDC_Gas_2025-07.pdf", "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf")  # byte-identical (B6): the one uploaded second is set aside
 OVERLAP = ("OVERLAP, no fix yet: the same events appear in two documents (fleet log and fuel card, refrigerant log and "
@@ -505,7 +503,7 @@ def _pipeline_marks(case_id: str) -> list[Any]:
     """Why a line total cannot match in the pipeline as it ships."""
 
     why = {
-        "gas-F-BOISE": N3, "electricity-F-BOISE": N2,
+        "electricity-F-BOISE": N2,
     }.get(case_id)
     if why:
         return [xfail(why)]
@@ -651,7 +649,7 @@ def test_the_refrigerant_log_and_the_work_order_overlap_is_reported(world: dict[
 
 
 # --- the whole result --------------------------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, reason=reasons(N2, N3))
+@pytest.mark.xfail(strict=True, reason=reasons(N2))
 def test_every_accepted_record_reaches_a_total(world: dict[str, Any]) -> None:
     """Nothing accepted sits in a bucket that no total reads."""
 

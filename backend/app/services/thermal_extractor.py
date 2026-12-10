@@ -212,6 +212,9 @@ class ThermalExtractor(ElectricityExtractor):
     PRODUCT_HEADERS = _PRODUCT_HEADERS + ("service", "service type", "energy type")
     ALL_LABELS = _BASE_LABELS + tuple(label for group in (ENERGY_TYPE_LABELS + QUANTITY_LABELS) for label in group)
 
+    def _table_fits(self, records: Sequence[UsageRecord]) -> bool:
+        return True  # its own table reader (``_usage_tables``) judges every table
+
     # --- units: the district energy units are known here only ------------------------
     def _find_unit(self, text: str | None) -> str | None:
         return fuel_units.find_unit(text, thermal=True)
