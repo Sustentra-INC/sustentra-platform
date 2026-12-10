@@ -404,6 +404,31 @@ def test_a_reading_no_kind_takes_goes_into_no_part() -> None:
 
 
 # --- the sentence and the names ---------------------------------------------------------------------------------------
+def test_a_file_that_is_not_cut_is_not_even_looked_up(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    real = plant.uploads.list_children
+    monkeypatch.setattr(plant.uploads, "list_children", lambda i: (seen.append(i), real(i))[1])
+    data = workbook({"Sheet1": [["Month", "North (kWh)", "South (kWh)"], *[[m, 1000 + i, 2000 + i] for i, m in enumerate(MONTHS)]]})
+    parent = plant.upload(data, "electricity_only.xlsx", XLSX)
+    plant.read(parent)
+    assert seen == []
+
+
+def test_a_file_whose_parts_exist_is_never_read_whole_again_even_if_it_would_not_be_cut_now(
+        plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = mixed_sheet(plant)
+    plant.read(parent)
+    before = [c["document_id"] for c in plant.children(parent)]
+    monkeypatch.setattr(plant.pipeline, "plan_table_split", lambda **kw: None)
+    finished, _ = plant.read(parent)
+    assert finished.status == "completed"
+    assert [c["document_id"] for c in plant.children(parent)] == before
+    run = plant.run_of(parent["document_id"])
+    assert run["halt_reason"]["code"] == ds.HALT_SPLIT
+    assert run["halt_reason"]["message"] == "This file holds 2 kinds of evidence, each added as a document of its own and read on its own."
+    assert plant.items(parent["document_id"]) == []
+
+
 def test_part_file_names_are_plain_and_never_say_a_kind() -> None:
     assert ds.table_part_file_name("Brewery log 2025.xlsx", "part 1") == "Brewery_log_2025_part_1.xlsx"
     assert ds.table_part_file_name("energy;long.csv", "part 2") == "energy_long_part_2.xlsx"

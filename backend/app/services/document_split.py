@@ -330,6 +330,15 @@ def table_part_key(type_id: str) -> str:
     return f"{TABLE_KEY_PREFIX}{type_id}"
 
 
+_TABLE_FILE = re.compile(r"\.(?:xlsx|xlsm|xls|csv|tsv|tab|txt|docx|doc)$", re.IGNORECASE)
+
+
+def is_table_file(file_name: Any) -> bool:
+    """Whether a file name is that of a spreadsheet, delimited text or Word file (the files a table can be cut from)."""
+
+    return bool(_TABLE_FILE.search(str(file_name or "")))
+
+
 def is_table_part(document: Mapping[str, Any]) -> bool:
     return str(document.get("parent_attachment_key") or "").startswith(TABLE_KEY_PREFIX)
 

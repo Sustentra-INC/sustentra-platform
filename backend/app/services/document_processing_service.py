@@ -325,14 +325,16 @@ class DocumentProcessingService:
 
         if document.get("parent_document_id") and (split.is_table_part(document) or not document.get("parent_attachment_key")):
             return None  # only an e-mail's attachment may itself be split
-        lister = getattr(self._uploads, "list_children", None)
-        existing = [c for c in (lister(str(document["document_id"])) if lister is not None else []) if split.is_table_part(c)]
         planner = getattr(self._pipeline, "plan_table_split", None)
         parts = None
         if planner is not None and not params.canonical_type_id_override:
             parts = planner(local_file_path=str(path), document_id=str(document["document_id"]),
                             engagement_id=str(document["engagement_id"]), org_id=run.org_id,
                             mime_type=document.get("mime_type"), file_name=document.get("file_name"))
+        if not parts and not (document.get("split_parts") and split.is_table_file(document.get("file_name"))):
+            return None  # not a table that holds two kinds, and never split: no look-up at all
+        lister = getattr(self._uploads, "list_children", None)
+        existing = [c for c in (lister(str(document["document_id"])) if lister is not None else []) if split.is_table_part(c)]
         if not parts and not existing:
             return None
         if parts:
