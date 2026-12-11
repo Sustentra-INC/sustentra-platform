@@ -28,6 +28,7 @@ const WORDS: Record<string, string> = {
   format_mismatch: "unexpected format",
   value_not_in_allowed_values: "unexpected value",
   negative_quantity: "negative quantity",
+  sign_ambiguous: "The sign of this figure is unclear on the document. Check whether it is usage or a credit.",
   period_start_after_end: "period dates out of order",
   amount_not_a_number: "amount not a number",
   card_number_masked: "card number, not an account",

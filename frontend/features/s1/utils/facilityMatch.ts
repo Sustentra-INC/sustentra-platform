@@ -17,7 +17,7 @@ function fold(text: string): string {
   return text.normalize("NFKC").toLowerCase().replace(/ß/g, "ss").replace(/ς/g, "σ");
 }
 
-function normText(value: string | null | undefined): string {
+export function normText(value: string | null | undefined): string {
   return fold(value ?? "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .split(/\s+/)

@@ -1,6 +1,6 @@
 import { decodeReviewCandidateToken } from "../adapters/fieldAdapter";
 import type { DocumentDecision, EvidenceItem, ExtractedField, FacilityOption } from "../types";
-import { matchFacility, matchFacilityState } from "./facilityMatch";
+import { matchFacility, matchFacilityState, normText } from "./facilityMatch";
 import { matchByIdentifier } from "./facilityNumbers";
 
 /** The backend's document types a reviewer can set (backend mode), and their ids. */
@@ -53,6 +53,7 @@ export interface RecordPlacement {
   ambiguous: boolean;
 }
 
+const squash = (text: string | null | undefined) => (text ?? "").split(/\s+/).filter(Boolean).join(" ");
 const usable = (text: string | null | undefined) => /[\p{L}\p{N}]/u.test((text ?? "").normalize("NFKC"));
 
 /**
@@ -66,6 +67,15 @@ export function placeRecord(rec: RecordFacts, facilities: FacilityOption[], comp
   const state = matchFacilityState(rec.name, rec.address, facilities, company);
   if (state.facility) {
     const byName = matchFacility(rec.name, null, facilities, company) === state.facility;
+    // The backend's place_on_facility (reviewed_evidence.py): an account or meter number listed on another facility
+    // than the one the address (or a name matched only in its short form) found contradicts it, so nobody is placed.
+    // A full facility name still outweighs a number on another facility (the number is provisional).
+    const shortened = byName && normText(rec.name) !== normText(state.facility.name);
+    const elsewhere = matchByIdentifier(rec.account, rec.meter, facilities);
+    if ((!byName || shortened) && elsewhere.facility && elsewhere.facility !== state.facility && !elsewhere.ambiguous) {
+      const basis = byName ? `facility name (${squash(rec.name)})` : `service address (${squash(rec.address)})`;
+      return { ...none, note: `${elsewhere.what} is listed on ${elsewhere.facility.name}, but this bill's ${basis} matches ${state.facility.name}. Choose the facility.` };
+    }
     return { ...none, facility: state.facility, how: byName ? "Facility name in Setup" : "Service address in Setup" };
   }
   if (state.ambiguous) return none; // a name or address that points at several facilities: no number settles it
