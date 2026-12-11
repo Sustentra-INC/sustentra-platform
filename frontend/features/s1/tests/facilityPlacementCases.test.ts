@@ -55,7 +55,8 @@ function fieldsOf(c: Case) {
       });
     }
   });
-  return fieldsFromExtraction({ items, created_at: null } as never, reviews, "CT-S1-FUELQTY");
+  const canonical = c.type === "mobile" ? "CT-S1-MOBFUEL" : c.type === "electricity" ? "CT-S2-ELEC" : "CT-S1-FUELQTY";
+  return fieldsFromExtraction({ items, created_at: null } as never, reviews, canonical);
 }
 
 describe("the Evidence screen places a bill where the backend does (shared cases)", () => {
