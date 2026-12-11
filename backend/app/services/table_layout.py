@@ -41,6 +41,7 @@ from backend.app.services.stationary_combustion_extractor import (
     _not_usage_header,
     _TIME_OF_USE,
     detect_fuel,
+    is_use_count,
     parse_number,
     record_number,
     use_of_header,
@@ -616,6 +617,9 @@ def _read_table(table: _Table) -> None:
     for column in measures:
         if _NOT_USAGE_STRONG.search(column.header.lower()):
             column.role = "skip"
+    for column in measures:
+        if is_use_count(column.header):
+            column.role = "skip"  # "Forklift propane cylinders" beside "Boiler propane (gal)": a count, not a fuel quantity
     measures = [c for c in measures if c.role == "measure"]
     if not measures:
         return
