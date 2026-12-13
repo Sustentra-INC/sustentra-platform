@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDownRight, ArrowUpRight, ChevronRight, X } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { CalcGas, CalcLineGas, CalcLineStatus, CalculationLine, RecalcComparison } from "../api/recalculation";
 import type { RecalculationSettings } from "../types";
@@ -450,6 +450,7 @@ export function CalculationPanels({
   team,
   signedInLogin,
   focusLineKey,
+  onClose,
 }: {
   lines: CalculationLine[];
   /** The recalculation's comparisons: the panel's Reported, Recomputed, Difference and status. */
@@ -463,17 +464,22 @@ export function CalculationPanels({
   signedInLogin?: string;
   /** Opens the line with this key. */
   focusLineKey?: string;
+  /** The ✕ in the header: the caller stops showing the panel. */
+  onClose: () => void;
 }) {
+  const root = useRef<HTMLElement | null>(null);
+  // The row click that opened the panel brings it into view.
+  useEffect(() => {
+    root.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  }, []);
   const own = lines.filter((l) => l.counts_toward === STATIONARY.category);
   const focused = own.find((l) => l.key === focusLineKey);
-  const [open, setOpen] = useState(true);
   const [openLine, setOpenLine] = useState<string | null>(focused?.key ?? null);
   // A new focus key opens the panel and that line: adjusted while rendering, not in an effect.
   const [seenFocus, setSeenFocus] = useState(focusLineKey);
   if (focusLineKey !== seenFocus) {
     setSeenFocus(focusLineKey);
     if (focused) {
-      setOpen(true);
       setOpenLine(focused.key);
     }
   }
@@ -502,28 +508,19 @@ export function CalculationPanels({
   );
 
   return (
-    <section className="s1-cp" aria-label="Calculation by line">
-      <div className={`s1-vw-box s1-cp-cat s1-sp${open ? " is-open" : ""}`}>
-        {open ? (
-          <header className="s1-sp-head">
-            <span className="s1-sp-dot" aria-hidden />
-            <div className="s1-sp-head__text">
-              <h3 className="s1-sp-title">{STATIONARY.title}</h3>
-              {figures}
-            </div>
-            <button className="s1-button s1-button--icon" type="button" aria-label={`Close ${STATIONARY.title}`} onClick={() => setOpen(false)}>
-              <X className="s1-vw-ico" aria-hidden />
-            </button>
-          </header>
-        ) : (
-          <button className="s1-sp-head s1-sp-head--closed" type="button" aria-expanded={false} onClick={() => setOpen(true)}>
-            <ChevronRight className="s1-vw-ico" aria-hidden />
-            <span className="s1-sp-title">{STATIONARY.title}</span>
+    <section ref={root} className="s1-cp" aria-label="Calculation by line">
+      <div className="s1-vw-box s1-cp-cat s1-sp is-open">
+        <header className="s1-sp-head">
+          <span className="s1-sp-dot" aria-hidden />
+          <div className="s1-sp-head__text">
+            <h3 className="s1-sp-title">{STATIONARY.title}</h3>
             {figures}
+          </div>
+          <button className="s1-button s1-button--icon" type="button" aria-label={`Close ${STATIONARY.title}`} onClick={onClose}>
+            <X className="s1-vw-ico" aria-hidden />
           </button>
-        )}
-        {open ? (
-          <div className="s1-vw-scroll">
+        </header>
+        <div className="s1-vw-scroll">
             <table className="s1-vw-table s1-sp-lines">
               <thead>
                 <tr>
@@ -565,8 +562,7 @@ export function CalculationPanels({
                 })}
               </tbody>
             </table>
-          </div>
-        ) : null}
+        </div>
       </div>
     </section>
   );

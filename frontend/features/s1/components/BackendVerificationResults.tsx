@@ -15,7 +15,6 @@ import type { EngagementConfig, RecalculationSettings } from "../types";
 import type { TeamMember } from "../types/engagement";
 import type { VerificationStore } from "../verification/verificationStore";
 import { CalculationPanels } from "./CalculationPanels";
-import { QualityChecksPanel } from "./QualityChecksPanel";
 import { VerificationResults } from "./VerificationResults";
 
 /**
@@ -40,6 +39,9 @@ export function resultsBasis(result: Recalculation): string {
     (open ? ` ${open} ${open === 1 ? "item still needs" : "items still need"} an input or a review.` : "")
   );
 }
+/** The Scope 1 table row that opens the calculation panel. */
+const STATIONARY_ROW = "s1-stationary";
+
 export function BackendVerificationResults({
   engagement,
   store,
@@ -63,6 +65,8 @@ export function BackendVerificationResults({
   const [result, setResult] = useState<Recalculation | null>(null);
   const [reference, setReference] = useState<RecalculationReference | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Only stationary combustion has a calculation panel: its row opens it, and nothing else does.
+  const [panelOpen, setPanelOpen] = useState(Boolean(focusLineKey));
   // Bumped to fetch again (after a save, or "Try again"); also resets the inputs panel.
   const [attempt, setAttempt] = useState(0);
   // The parent passes a fresh callback every render; keep the latest without refetching.
@@ -154,8 +158,9 @@ export function BackendVerificationResults({
       onOpenDocument={onOpenDocument}
       registerFindings
       liveMateriality={result.tolerance_pct / 100}
+      onOpenLine={(id) => id === STATIONARY_ROW && setPanelOpen(true)}
       panels={
-        result.calculation_lines?.length ? (
+        panelOpen && result.calculation_lines?.length ? (
           <CalculationPanels
             lines={result.calculation_lines}
             comparisons={result.comparisons}
@@ -166,14 +171,9 @@ export function BackendVerificationResults({
             team={examinerOptions(engagement)}
             signedInLogin={engagement.signedInLogin}
             focusLineKey={focusLineKey}
+            onClose={() => setPanelOpen(false)}
           />
         ) : null
-      }
-      inputs={
-        <>
-          {/* Folded, its count in the header: the boxes lead the page, as in the demo. */}
-          {result.quality_checks ? <QualityChecksPanel checks={result.quality_checks} initiallyOpen={false} /> : null}
-        </>
       }
     />
   );

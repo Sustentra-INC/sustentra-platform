@@ -64,7 +64,12 @@ function renderScreen(props: Partial<React.ComponentProps<typeof BackendVerifica
 
 const OPEN_LINE = () => screen.getByRole("button", { name: /Kent Cannery/ });
 
+/** A click on the Stationary combustion row of the Scope 1 table opens the panel. */
 async function panelRegion() {
+  if (!screen.queryByRole("region", { name: "Calculation by line" })) {
+    const category = await screen.findByText("Stationary combustion", { selector: ".s1-vw-cat" });
+    fireEvent.click(category.closest("tr")!);
+  }
   return screen.findByRole("region", { name: "Calculation by line" });
 }
 
@@ -98,21 +103,32 @@ describe("the stationary calculation panel in Verification results", () => {
     expect(within(region).queryByText("Total")).toBeNull();
   });
 
-  it("closes from the header's ✕ and opens again from its title", async () => {
+  it("opens only from the Stationary combustion row, with no panel before it is clicked", async () => {
+    renderScreen();
+    await screen.findByText("Stationary combustion", { selector: ".s1-vw-cat" });
+    expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    const region = await panelRegion();
+    expect(within(region).getByRole("heading", { name: "Scope 1 › Stationary combustion" })).toBeTruthy();
+  });
+
+  it("closes from the header's ✕ and opens again from the row", async () => {
     renderScreen();
     const region = await panelRegion();
     fireEvent.click(within(region).getByRole("button", { name: "Close Scope 1 › Stationary combustion" }));
-    expect(within(region).queryByRole("table")).toBeNull();
-    fireEvent.click(within(region).getByRole("button", { name: /Scope 1 › Stationary combustion/ }));
-    expect(within(region).getByRole("table")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+    expect((await panelRegion()).querySelector("table")).toBeTruthy();
   });
 
-  it("opens no panel for mobile combustion or any other category", async () => {
+  it("opens no panel from the mobile, fugitive or other rows, and not the old drawer", async () => {
     renderScreen();
-    const region = await panelRegion();
-    expect(within(region).queryByText(/Mobile combustion/)).toBeNull();
-    expect(within(region).queryByText(/Purchased electricity/)).toBeNull();
-    expect(within(region).queryByText("Diesel trucks")).toBeNull();
+    for (const category of ["Mobile combustion", "Fugitive emissions"]) {
+      const cell = screen.queryByText(category, { selector: ".s1-vw-cat" });
+      if (!cell) continue;
+      fireEvent.click(cell.closest("tr")!);
+      expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+      expect(screen.queryByRole("complementary")).toBeNull();
+    }
   });
 
   it("lays an expanded line out as the design's boxes, in order, with no Evidence or Review column", async () => {
@@ -209,7 +225,7 @@ describe("the stationary calculation panel in Verification results", () => {
 
   it("opens the line a focus key names", async () => {
     renderScreen({ focusLineKey: STATIONARY });
-    const region = await panelRegion();
+    const region = await screen.findByRole("region", { name: "Calculation by line" });
     expect(within(region).getByRole("heading", { name: "Natural gas · Kent Cannery" })).toBeTruthy();
   });
 });

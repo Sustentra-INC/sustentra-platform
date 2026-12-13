@@ -75,6 +75,7 @@ export function VerificationResults({
   registerFindings = false,
   liveMateriality,
   panels,
+  onOpenLine,
 }: {
   rows: VerificationRow[];
   store: VerificationStore;
@@ -103,6 +104,8 @@ export function VerificationResults({
   liveMateriality?: number;
   /** Live results: the per-line calculation panels, under the boxes. */
   panels?: ReactNode;
+  /** Live results: what a click on a box row opens (the line's id); without it a row opens the calculation drawer. */
+  onOpenLine?: (id: string) => void;
 }) {
   const [tab, setTab] = useState<"results" | "findings">("results");
   const [findingFor, setFindingFor] = useState<FindingTarget | null>(null);
@@ -146,6 +149,7 @@ export function VerificationResults({
               onOpenDocument={onOpenDocument}
               onRegisterFinding={registerFindings ? setFindingFor : undefined}
               materiality={liveMateriality}
+              onOpenLine={onOpenLine}
             />
           ) : (
             <ResultsTab

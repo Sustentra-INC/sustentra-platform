@@ -149,6 +149,7 @@ describe("notes on Verification", () => {
     for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"]) {
       expect(screen.getByRole("button", { name: `Add an internal note on ${name}` })).toBeInTheDocument();
     }
+    fireEvent.click((await screen.findByText("Stationary combustion", { selector: ".s1-vw-cat" })).closest("tr")!);
     // An opened line carries a Notes button on each of its boxes and one at its foot.
     const region = screen.getByRole("region", { name: "Calculation by line" });
     fireEvent.click(within(region).getByRole("button", { name: /Kent Cannery/ }));
