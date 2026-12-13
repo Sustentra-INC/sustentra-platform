@@ -171,7 +171,7 @@ function BoxFrame({
   const entries = state.log.filter((e) => e.box === box.id);
   return (
     <div className="s1-mr-box s1-mr-mbox" aria-label={box.title} role="group">
-      {box.id === "base" ? null : <div className="s1-mr-box__title">{box.title}</div>}
+      <div className="s1-mr-box__title">{box.title}</div>
       <div className="s1-mr-mbox__body">{children}</div>
       <div className="s1-mr-mbox__foot">
         <div className="s1-mr-actions">

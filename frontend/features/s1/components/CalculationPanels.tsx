@@ -100,24 +100,24 @@ interface Col {
   result?: boolean;
 }
 
-function EquationTable({ cols, hasCompany }: { cols: Col[]; hasCompany: boolean }) {
+function EquationTable({ cols, hasCompany, wide = false }: { cols: Col[]; hasCompany: boolean; wide?: boolean }) {
   const row = (side: "co" | "re") =>
     cols.map((c, i) => (
       <Fragment key={`${side}${i}`}>
         <td className={`s1-sp-v${c.result ? " is-result" : ""}`}>{side === "co" && !hasCompany ? DASH : side === "co" ? c.company : c.recomputed}</td>
-        {c.op ? <td className="s1-sp-op">{c.op}</td> : null}
+        {c.op === "gap" ? <td className="s1-sp-gap" /> : c.op ? <td className="s1-sp-op">{c.op}</td> : null}
       </Fragment>
     ));
   return (
     <div className="s1-vw-scroll">
-      <table className="s1-sp-eq">
+      <table className={`s1-sp-eq${wide ? " s1-sp-eq--wide" : ""}`}>
         <thead>
           <tr>
             <th className="s1-sp-sidecol" />
             {cols.map((c, i) => (
               <Fragment key={i}>
                 <th className={`s1-sp-h${c.result ? " is-result" : ""}`}>{c.head}</th>
-                {c.op ? <th className="s1-sp-op" /> : null}
+                {c.op === "gap" ? <th className="s1-sp-gap" /> : c.op ? <th className="s1-sp-op" /> : null}
               </Fragment>
             ))}
           </tr>
@@ -306,7 +306,7 @@ function LineDetail({
       company: adjusted(company?.results.mass_t[gas]),
       recomputed: adjusted(line.results.mass_t[gas]),
       // A blank operator cell keeps the two boxed columns apart.
-      op: "\u00a0",
+      op: "gap",
       result: true,
     },
     {
@@ -417,7 +417,7 @@ function LineDetail({
             <div className="s1-sp-gas__head">
               <strong>{GAS_LABEL[gas]}</strong>
             </div>
-            <EquationTable cols={results(gas)} hasCompany={Boolean(company)} />
+            <EquationTable cols={results(gas)} hasCompany={Boolean(company)} wide />
           </div>
         ))}
         <div className="s1-sp-gas">
@@ -431,7 +431,7 @@ function LineDetail({
       </Section>
 
       <div className="s1-sp-foot">
-        <button className={`s1-button s1-sp-accept${accepted ? " is-done" : ""}`} type="button" aria-pressed={accepted} onClick={accept}>
+        <button className={`s1-mr-btn s1-sp-accept${accepted ? " is-done" : ""}`} type="button" aria-pressed={accepted} onClick={accept}>
           Accept
         </button>
         <Notes line={line} part="line" name="Line" />

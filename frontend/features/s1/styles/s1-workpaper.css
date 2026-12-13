@@ -5776,7 +5776,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-mr-stack { display: flex; flex-direction: column; gap: var(--sp-2); }
 .s1-mr-history { margin: 0; padding: 0 0 0 var(--sp-4); font-size: var(--text-sm); color: var(--ink-2); }
 .s1-mr-col-share { width: 14rem; }
-.s1-mr-mbox .s1-mr-actions .s1-notebtn { width: auto; padding-inline: var(--sp-3); gap: var(--sp-1); font-size: var(--text-sm); }
 .s1-sp-lines { table-layout: fixed; width: 100%; }
 .s1-sp-lines > thead > tr > th:nth-child(1) { width: 14%; }
 .s1-sp-lines > thead > tr > th:nth-child(2) { width: 24%; }
@@ -5804,6 +5803,13 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-mr-dbline > .s1-mr-input--year { flex: none; }
 .s1-mr-mbox .s1-mr-ef { table-layout: fixed; }
 .s1-mr-mbox .s1-mr-ef th:first-child { width: 66%; }
-.s1-mr-mbox .s1-mr-actions .s1-notebtn { background: var(--sf-card); border: var(--hairline-width) solid var(--line-strong); border-radius: var(--radius-input); color: var(--brand-ink); font-weight: var(--weight-strong); min-height: 2rem; }
 .s1-mr-btn[aria-pressed="true"].s1-mr-btn--pri { opacity: 1; }
 .s1-mr-btn--pri.is-done { color: var(--state-resolved-fg); background: var(--state-resolved-bg); border-color: var(--state-resolved-line); }
+
+/* Round 4: a Note / Notes button with a word is an .s1-mr-btn, like the buttons beside it. */
+.s1-notebtn--text svg { width: 1rem; height: 1rem; }
+.s1-notebtn--text.has-notes { color: var(--accent); }
+.s1-sp-eq .s1-sp-gap { width: 1rem; padding: 0; background: transparent; border: 0; }
+.s1-sp-eq .s1-sp-re td.s1-sp-gap { background: transparent; }
+.s1-sp-eq--wide th.is-result { width: 15rem; white-space: nowrap; }
+.s1-sp-re td.is-result { border-bottom: var(--hairline-width) solid var(--accent-line); border-end-start-radius: var(--radius-input); border-end-end-radius: var(--radius-input); }
