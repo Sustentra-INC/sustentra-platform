@@ -385,7 +385,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [sampleScript, setSampleScript] = useState<SampleScript | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
-  const DEMO_NODE = "F:facility-kent|T:Electricity bill";
+  const DEMO_NODE = "F:facility-kent|T:Natural gas bill";
 
   function runSampleUpload() {
     if (evidenceItems.some((i) => i.documentId === DEMO_INVOICE_ID)) {
@@ -405,8 +405,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
     step(500, () => setSampleScript((s) => (s ? { ...s, stage: "analyzing", progress: 0.35 } : s)));
     step(1300, () => {
-      patchDoc({ processingState: "ingested", detectedType: "Electricity bill" });
-      setSampleScript((s) => (s ? { ...s, stage: "classified", classified: "Electricity bill · Kent Cannery", progress: 0.55 } : s));
+      patchDoc({ processingState: "ingested", detectedType: "Natural gas bill" });
+      setSampleScript((s) => (s ? { ...s, stage: "classified", classified: "Natural gas bill · Kent Cannery", progress: 0.55 } : s));
     });
     step(1800, () => setSampleScript((s) => (s ? { ...s, found: preparedInvoiceFoundOrder.slice(0, 1), progress: 0.7 } : s)));
     step(2200, () => setSampleScript((s) => (s ? { ...s, found: preparedInvoiceFoundOrder.slice(0, 2), progress: 0.82 } : s)));

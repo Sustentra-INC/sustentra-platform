@@ -7,15 +7,15 @@ import { DEMO_INVOICE_ID, preparedInvoiceClassified, preparedInvoiceEvidence, pr
 
 afterEach(() => setDemoAddedDocuments([], []));
 
-describe("the sample invoice in Supporting documents", () => {
-  it("is filed on Kent Cannery's electricity line once the demo backend is given it", () => {
+describe("the sample gas bill in Supporting documents", () => {
+  it("is filed on Kent Cannery's natural gas line once the demo backend is given it", () => {
     const item = { ...preparedInvoiceEvidence("2026-12-13T10:00:00Z"), ...preparedInvoiceClassified };
     expect(buildRecords(engagementConfig.facilities).records.some((r) => r.documentId === DEMO_INVOICE_ID)).toBe(false);
     setDemoAddedDocuments([item], preparedInvoiceValues);
     const record = buildRecords(engagementConfig.facilities).records.find((r) => r.documentId === DEMO_INVOICE_ID);
-    expect(record?.kind).toBe("electricity");
-    expect(record?.defaultTarget).toContain("purchased_energy");
+    expect(record?.kind).toBe("gas");
+    expect(record?.defaultTarget).toContain("stationary");
     expect(record?.defaultTarget).toContain("facility-kent");
-    expect(record?.quantity).toBe(182400);
+    expect(record?.quantity).toBe(36000);
   });
 });

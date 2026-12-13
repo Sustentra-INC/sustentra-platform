@@ -237,7 +237,8 @@ export function calculate(): Calculated {
     for (const { r, share } of withShare) {
       if (share === 0) excluded.push({ document_id: r.documentId, record: r.fileName, canonical_type_id: typeId(r), period: `${r.start ?? "?"} to ${r.end ?? "?"}`, reason: "outside_reporting_period" });
     }
-    const used = withShare.filter((x) => x.share > 0);
+    // In service-period order, so a bill added later (a month that had none) sits where its month falls.
+    const used = withShare.filter((x) => x.share > 0).sort((a, b) => (a.r.start ?? "").localeCompare(b.r.start ?? ""));
     if (!used.length) continue;
     const facility = model.facilities.find((f) => f.facilityId === ml.facility_id);
     const region = facility ? regionOf(facility.name, facility.address, inputs).region : null;

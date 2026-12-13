@@ -454,13 +454,13 @@ describe("demo documents: the whole document, values highlighted in place", () =
     expect(onPick).toHaveBeenCalledWith(elec.map((v) => v.id));
   });
 
-  it("draws the sample invoice whole too, its emissions basis included", async () => {
+  it("draws the sample gas bill whole like the other Kent gas bills", async () => {
     const { DemoDocument } = await import("../components/demo/DemoDocument");
     const { preparedInvoiceValues } = await import("../fixtures/demo/preparedInvoice");
     render(<DemoDocument values={preparedInvoiceValues} engagement={engagementConfig} selectedId={null} onPick={vi.fn()} onAddValue={vi.fn()} />);
-    expect(screen.getByText("Emissions basis (location-based)")).toBeInTheDocument();
+    expect(screen.getByText("Commercial natural gas statement")).toBeInTheDocument();
     const highlighted = Array.from(document.querySelectorAll(".s1-dd-hl")).map((h) => h.textContent);
-    expect(highlighted).toEqual(["01 Feb 2025 – 28 Feb 2025", "182,400 kWh", "1,240 kW", "0.223 kgCO2e/kWh", "40.68 tCO2e"]);
+    expect(highlighted).toEqual(["01 Jun 2025 – 30 Jun 2025", "36,000 therms"]);
     // Its key and highlight switch, like any other demo document.
     expect(screen.getByRole("button", { name: "Extract" })).toBeInTheDocument();
   });
