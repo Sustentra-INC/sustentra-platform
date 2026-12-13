@@ -17,6 +17,8 @@ interface DropdownProps {
   onChange: (value: string) => void;
   options: DropdownOption[];
   labelId?: string;
+  /** The name for a dropdown with no visible label element to point labelId at. */
+  ariaLabel?: string;
   placeholder?: string;
   searchable?: boolean;
   disabled?: boolean;
@@ -30,6 +32,7 @@ export function Dropdown({
   onChange,
   options,
   labelId,
+  ariaLabel,
   placeholder = "Choose…",
   searchable = false,
   disabled = false,
@@ -191,6 +194,7 @@ export function Dropdown({
         aria-expanded={open}
         aria-controls={panelId}
         aria-labelledby={labelId}
+        aria-label={labelId ? undefined : ariaLabel}
         disabled={disabled}
         onClick={() => (open ? close() : openPanel())}
         onKeyDown={handleTriggerKeyDown}

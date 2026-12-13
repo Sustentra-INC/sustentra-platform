@@ -10,6 +10,7 @@ import type {
   RecalcAwaitingReview, RecalcCategory, RecalcLine, RecalcStep, RollupSourceKey,
 } from "../api/recalculation";
 import type { RecalculationSettings } from "../types/engagement";
+import { reportedRecordKey } from "../utils/reportedRecordKey";
 import { DEFAULT_VEHICLE_GROUP, buildModel, engagementNow, recordsOn, shareInPeriod, type Model, type ModelLine, type ModelRecord } from "./linesModel";
 
 const HUB = "EPA GHG Emission Factors Hub 2025";
@@ -246,7 +247,12 @@ export function calculate(): Calculated {
     const step1 = step1Of(used);
     const step2 = plan.step2(step1.total);
     const own = gasLines(plan.gases(step2), inputs.gwp_set);
-    const companyActivity = activity[ml.key] ?? null;
+    // Company values entered per record (Step 1's "+") replace the line's annual figure with their sum.
+    const entered = used.flatMap(({ r }) => {
+      const value = inputs.settings.reported_records?.[reportedRecordKey(ml.key, r.start, r.end)];
+      return typeof value === "number" ? [value] : [];
+    });
+    const companyActivity: CalcQuantity | null = entered.length ? { quantity: round(entered.reduce((a, b) => a + b, 0), 4), unit: step1.total.unit } : activity[ml.key] ?? null;
     let company: CalculationLine["company"] = null;
     if (companyActivity) {
       const cStep2 = plan.step2(companyActivity);

@@ -36,7 +36,7 @@ export function NoteButton({ target, name, label: text }: { target: NoteTarget; 
     <>
       <button
         type="button"
-        className={`${text ? "s1-mr-btn s1-notebtn--text" : "s1-button s1-button--icon s1-notebtn"}${count ? " has-notes" : ""}`}
+        className={`${text ? "s1-button s1-notebtn--text" : "s1-button s1-button--icon s1-notebtn"}${count ? " has-notes" : ""}`}
         aria-label={`${label} on ${name}`}
         title={label}
         aria-haspopup="dialog"

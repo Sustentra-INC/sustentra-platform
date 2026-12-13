@@ -114,6 +114,8 @@ export interface RecalculationSettings {
   reported_lines?: Record<string, number>;
   /** Calculation line key to the company's annual activity, which the company side is computed from. */
   reported_activity?: Record<string, { quantity: number; unit: string }>;
+  /** Demo only: the company's value for one Step 1 record (key from `reportedRecordKey`), in the record's unit. When a line has any, its company activity is their sum. */
+  reported_records?: Record<string, number>;
   /** Facility id to its consolidated share, 0 to 100 (default 100). */
   consolidated_shares?: Record<string, number>;
 }
