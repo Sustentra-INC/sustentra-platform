@@ -2,22 +2,21 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import { IconBuilding, IconPin, IconPlus, IconTrash } from "./icons";
+import { IconPlus, IconTrash } from "./icons";
 
-import { SHOW_SETUP_DATA_POINTS, SHOW_SETUP_FACILITIES } from "../constants/features";
-import type { ClientContact, EngagementConfig, FacilityOption, TeamMember } from "../types";
+import { SHOW_SETUP_DATA_POINTS } from "../constants/features";
+import type { ClientContact, EngagementConfig, TeamMember } from "../types";
 import type { InScopeField } from "../types/scope";
 import { avatarTone, initials } from "../utils/personAvatar";
 import { DateRangePicker } from "./DateRangePicker";
 import { Dropdown } from "./Dropdown";
 import { InfoTip } from "./InfoTip";
-import { ZipRegionHint } from "./ZipRegionHint";
 
 /**
  * Engagement setup (screen 0), one page. Records what the engagement covers so every later page
  * knows which data points apply: the engagement details, the client contacts (the first one
- * receives the requests), the engagement team, then the facilities and the in-scope data points.
- * Facilities are a hard precondition for Supporting documents; the client contact and the team
+ * receives the requests), the engagement team, then the in-scope data points.
+ * The facility list lives on Methodology review. The client contact and the team
  * are preconditions for Requests. Regulation and methodology are real selectors: nothing
  * downstream assumes SB 253, and no deadlines are derived here.
  *
@@ -57,13 +56,6 @@ const LAYER_LABEL: Record<InScopeField["layer"], string> = {
   scope2: "Scope 2",
 };
 
-let facilitySeq = 0;
-/** A new facility's id: unique within the engagement, stable once saved. */
-function newFacilityId(): string {
-  facilitySeq += 1;
-  return `facility-${Date.now().toString(36)}-${facilitySeq}`;
-}
-
 export function SetupScreen({
   engagement,
   onChange,
@@ -71,9 +63,6 @@ export function SetupScreen({
   onInScopeChange,
   picker,
   backend = false,
-  gridRegions,
-  lookupZip,
-  foundFacilities = [],
 }: {
   engagement: EngagementConfig;
   onChange: (next: EngagementConfig) => void;
@@ -83,12 +72,6 @@ export function SetupScreen({
   picker?: ReactNode;
   /** Live data: only the first client contact is stored by the API for now. */
   backend?: boolean;
-  /** eGRID subregions to pick a facility's grid region from (backend mode). */
-  gridRegions?: { code: string; name: string }[];
-  /** eGRID subregions for a ZIP code (backend mode), to suggest each facility's grid region. */
-  lookupZip?: (zip: string) => Promise<string[]>;
-  /** Facilities named on uploaded bills that match no Setup facility yet. */
-  foundFacilities?: { name: string; address: string | null }[];
 }) {
   const set = (patch: Partial<EngagementConfig>) => onChange({ ...engagement, ...patch });
   // Live data: the rows are the workbook's data points, each with its workbook row.
@@ -106,22 +89,6 @@ export function SetupScreen({
     contactNames.current[focusContact.current]?.focus();
     focusContact.current = null;
   });
-
-  function addFacility(seed?: { name: string; address: string | null }) {
-    const id = newFacilityId();
-    set({
-      facilities: [
-        ...engagement.facilities,
-        { facilityId: id, name: seed?.name ?? "New facility", ...(seed?.address ? { address: seed.address } : {}) },
-      ],
-    });
-  }
-  function patchFacility(facilityId: string, patch: Partial<FacilityOption>) {
-    set({ facilities: engagement.facilities.map((f) => (f.facilityId === facilityId ? { ...f, ...patch } : f)) });
-  }
-  function removeFacility(facilityId: string) {
-    set({ facilities: engagement.facilities.filter((f) => f.facilityId !== facilityId) });
-  }
 
   // The first contact is clientContact, which Requests sends to and the API stores.
   // TODO(backend): store clientContacts, see W-12. Live mode keeps the others in local state only.
@@ -354,97 +321,6 @@ export function SetupScreen({
               </button>
             </div>
           </SetupCard>
-
-          {SHOW_SETUP_FACILITIES ? (
-            <SetupCard
-              title="Facilities"
-              count={engagement.facilities.length}
-              tip="Bills are matched to a facility by its name or street address. The grid region sets the factor for its electricity (Scope 2, location-based)."
-            >
-              <div className="s1-people">
-                {engagement.facilities.length ? (
-                  <div className="s1-fac">
-                    {engagement.facilities.map((f) => (
-                      <div className="s1-fac__row" key={f.facilityId}>
-                        <span aria-hidden="true" className="s1-fac__icon">
-                          <IconBuilding size={18} />
-                        </span>
-                        <input
-                          className="s1-fac__name"
-                          aria-label="Facility name"
-                          value={f.name}
-                          onChange={(e) => patchFacility(f.facilityId, { name: e.target.value })}
-                        />
-                        <div className="s1-fac__address-wrap">
-                          <IconPin size={16} aria-hidden="true" />
-                          <input
-                            className="s1-fac__address"
-                            aria-label="Street address"
-                            placeholder="e.g. 15 State Street, Albany, NY"
-                            value={f.address ?? ""}
-                            onChange={(e) => patchFacility(f.facilityId, { address: e.target.value })}
-                          />
-                        </div>
-                        {gridRegions ? (
-                          <>
-                            <span id={`grl-${f.facilityId}`} className="s1-sr-only">Grid region</span>
-                            <div className="s1-fac__region-wrap">
-                              <Dropdown
-                                value={f.gridRegion ?? ""}
-                                onChange={(v) => patchFacility(f.facilityId, { gridRegion: v || undefined })}
-                                options={[
-                                  { value: "", label: "Not set" },
-                                  ...gridRegions.map((r) => ({ value: r.code, label: `${r.code} · ${r.name}` })),
-                                ]}
-                                placeholder="Not set"
-                                labelId={`grl-${f.facilityId}`}
-                              />
-                            </div>
-                          </>
-                        ) : null}
-                        <RemoveButton label={`Remove ${f.name || "facility"}`} onRemove={() => removeFacility(f.facilityId)} />
-                        {gridRegions && lookupZip ? (
-                          <ZipRegionHint
-                            address={f.address}
-                            region={f.gridRegion}
-                            lookup={lookupZip}
-                            onUse={(code) => patchFacility(f.facilityId, { gridRegion: code })}
-                          />
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-                {foundFacilities.length ? (
-                  <div className="s1-fac__found">
-                    <span className="s1-fac__found-label">Found on uploaded bills</span>
-                    <ul>
-                      {foundFacilities.map((found) => (
-                        <li key={`${found.name}|${found.address ?? ""}`}>
-                          <div className="s1-fac__found-row">
-                            <span>
-                              {found.name}
-                              {found.address ? <span className="s1-muted"> · {found.address}</span> : null}
-                            </span>
-                            <button
-                              className="s1-button s1-button--soft s1-button--compact"
-                              type="button"
-                              onClick={() => addFacility(found)}
-                            >
-                              Add as facility
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                <button className="s1-button s1-button--soft s1-people__add" type="button" onClick={() => addFacility()}>
-                  <IconPlus size={15} aria-hidden="true" /> Add facility
-                </button>
-              </div>
-            </SetupCard>
-          ) : null}
 
           {/* In-scope data points: the workbook's reported data points (live), placeholders (demo) */}
           {SHOW_SETUP_DATA_POINTS ? (

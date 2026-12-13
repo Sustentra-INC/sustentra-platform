@@ -11,9 +11,8 @@ export const SHOW_COVERAGE: boolean = false;
 export const COVERAGE_HIDDEN_ANSWER = "Coverage checks aren't available yet.";
 
 /**
- * SHOW_SETUP_FACILITIES / SHOW_SETUP_DATA_POINTS: the Facilities and In-scope data points cards at
- * the bottom of Engagement setup. Shown for now: facilities are only edited here, and live mode
- * stores the data points set out of scope. false hides the card and nothing else.
+ * SHOW_SETUP_DATA_POINTS: the In-scope data points card at the bottom of Engagement setup. Shown for
+ * now: live mode stores the data points set out of scope. false hides the card and nothing else.
+ * (The facility list moved to Methodology review.)
  */
-export const SHOW_SETUP_FACILITIES: boolean = true;
 export const SHOW_SETUP_DATA_POINTS: boolean = true;

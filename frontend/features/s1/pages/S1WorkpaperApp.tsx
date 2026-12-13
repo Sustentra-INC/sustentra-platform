@@ -23,7 +23,6 @@ import {
   getRecalculation,
   getRecalculationReference,
   inScopeFieldsFrom,
-  lookupEgridZip,
   type DataPointOption,
   type QualityCheck,
 } from "../api/recalculation";
@@ -32,7 +31,6 @@ import {
   BACKEND_TYPE_IDS,
   decisionFromEdit,
   documentFacts,
-  unmatchedFacilities,
 } from "../utils/documentView";
 import { ExtractionReview } from "../components/ExtractionReview";
 import { EvidenceWorkspace, type WorkspaceProblem } from "../components/EvidenceWorkspace";
@@ -114,7 +112,7 @@ import { SignOffContext, type SignOffContextValue } from "../components/SignOff"
 import { NotesContext, type NotesContextValue } from "../components/Notes";
 import { initials as personInitials } from "../utils/personAvatar";
 import { clearDemoFiles, fileBlob } from "../requests/threadFiles";
-import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
+import { resultsViewForLine } from "./lineLinks";
 import { ActivityDrawer } from "../components/ActivityDrawer";
 import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
@@ -232,7 +230,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   useEffect(() => {
     decisionsRef.current = documentDecisions;
   });
-  const [gridRegions, setGridRegions] = useState<{ code: string; name: string }[] | undefined>(undefined);
+  const [, setGridRegions] = useState<{ code: string; name: string }[] | undefined>(undefined);
   const [dataPoints, setDataPoints] = useState<DataPointOption[]>([]);
   const [backendError, setBackendError] = useState<WorkspaceProblem | null>(null);
   // Backend mode: a 401 from the API means the session ended (FE-007).
@@ -1129,10 +1127,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         : null,
     [dataMode, engagement, evidenceView, reviewValuesView, requests.asks, verification.examinations, verification.findings, auditIntents, methodology.log]
   );
-  const foundFacilities = useMemo(
-    () => (dataMode === "backend" ? unmatchedFacilities(facts, engagement.facilities) : []),
-    [dataMode, facts, engagement.facilities]
-  );
 
   if (!mounted) {
     return <div className="s1-signin" aria-hidden />;
@@ -1257,9 +1251,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     })
                 : setInScopeFields
             }
-            gridRegions={dataMode === "backend" ? gridRegions : undefined}
-            lookupZip={dataMode === "backend" ? lookupEgridZip : undefined}
-            foundFacilities={foundFacilities}
           />
         ) : activeView.name === "requests" || activeView.name === "coverage" ? (
           <EvidenceRequests
@@ -1307,7 +1298,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               onError={handleSessionEnded}
               onOpenDocument={openExtraction}
               focusLineKey={activeView.lineKey}
-              onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
             />
           ) : (
             <VerificationResults
