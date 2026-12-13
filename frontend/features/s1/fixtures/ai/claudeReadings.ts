@@ -90,6 +90,7 @@ function gasReadings(values: ReviewValue[]): ClaudeReading[] {
         whatItIs: "Meter number",
         value: number,
         unit: "",
+        docAnchor: "meter-number",
         snippet: `Meter readings · Meter ${number}`,
         record: claude(`read "Meter ${number}"`),
       });

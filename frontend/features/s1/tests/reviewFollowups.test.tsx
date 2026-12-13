@@ -23,7 +23,7 @@ import { readablePeriod } from "../utils/formatPeriod";
 
 describe("the activity log: a request's outcome on a card", () => {
   // The demo's electricity card: one reading, two values (location- and market-based).
-  const card = manufacturerValues.filter((v) => v.documentId === "DOC-tualatin-elec-jan");
+  const card = manufacturerValues.filter((v) => v.documentId === "DOC-tualatin-elec-jan" && !v.docAnchor);
   const at = (minute: number) => `2026-10-22T08:${String(minute).padStart(2, "0")}:00.000Z`;
 
   function closedRequest(state: "resolved" | "withdrawn"): { values: ReviewValue[]; ask: Ask } {

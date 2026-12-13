@@ -3,9 +3,25 @@
 import { Highlighter, X } from "lucide-react";
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import { GAS_METERS } from "../../fixtures/ai/claudeReadings";
 import type { EngagementConfig } from "../../types";
 import type { ReviewValue, ScopePlacement } from "../../types/review";
+import {
+  LETTER_DATE,
+  LETTER_SIGNER,
+  MONTHS,
+  PHOTO_TAKEN,
+  PROPANE_BRAND,
+  TICKET_DATE,
+  TICKET_TECH,
+  billModel,
+  fleetIds,
+  fmt,
+  meterId,
+  num,
+  propaneModel,
+  seed,
+  ticketIds,
+} from "../../utils/demoDocFacts";
 
 /** A figure the reviewer highlighted on the page, to add (or fill in) as a value. */
 export interface HighlightEntry {
@@ -78,7 +94,6 @@ export function DemoDocument({
     if (!el || !scroller) return;
     const box = el.getBoundingClientRect();
     const view = scroller.getBoundingClientRect();
-    if (box.top >= view.top + 40 && box.bottom <= view.bottom - 40) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     scroller.scrollTo({
       top: scroller.scrollTop + (box.top - view.top) - view.height / 2 + box.height / 2,
@@ -164,6 +179,8 @@ export function DemoDocument({
         <FleetCard ctx={ctx} />
       ) : /refrigerant/i.test(first.documentType) ? (
         <ServiceTicket ctx={ctx} />
+      ) : first.documentType === "Other fuel invoice" ? (
+        <PropaneTicket ctx={ctx} />
       ) : first.sourceKind === "image" ? (
         <Photo ctx={ctx} />
       ) : first.sourceKind === "spreadsheet" ? (
@@ -323,33 +340,6 @@ const rest = (ctx: Ctx, used: ReviewValue[]) => ctx.values.filter((v) => !used.i
 
 /* ================================ helpers ================================ */
 
-function seed(text: string): number {
-  let h = 2166136261;
-  for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return Math.abs(h);
-}
-
-function num(text: string | undefined): number | null {
-  if (!text) return null;
-  const n = Number(text.replace(/[^0-9.]/g, ""));
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function periodOf(period: string): { start: string; end: string; days: number; month: number; year: number } {
-  const match = /([A-Z][a-z]{2})\s+(\d{4})/.exec(period);
-  const month = match ? Math.max(0, MONTHS.indexOf(match[1])) : 0;
-  const year = match ? Number(match[2]) : 2025;
-  const days = new Date(year, month + 1, 0).getDate();
-  const name = MONTHS[month];
-  return { start: `01 ${name} ${year}`, end: `${days} ${name} ${year}`, days, month, year };
-}
-
-function fmt(n: number, digits = 0): string {
-  return n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-}
-
 function facilityOf(ctx: Ctx): { name: string; address: string } {
   const id = ctx.values[0].facilityId;
   const facility = ctx.engagement.facilities.find((f) => f.facilityId === id);
@@ -393,33 +383,23 @@ const BRANDS: Record<string, Record<string, string>> = {
 
 function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
   const first = ctx.values[0];
-  const s = seed(first.documentId);
   const facility = facilityOf(ctx);
   const brand = BRANDS[kind][first.facilityId ?? ""] ?? (kind === "electricity" ? "Pacific Grid Electric" : "Northwest Gas Service");
-  const period = periodOf(first.period);
-  const consumption = pick(ctx, /consumed/i);
-  const peak = pick(ctx, /peak demand/i);
-  const periodEnd = pick(ctx, /service period end/i);
-  const billingPeriod = pick(ctx, /billing period/i);
-  const factor = kind === "electricity" ? pick(ctx, /emission factor/i) : [];
-  const emissions = kind === "electricity" ? pick(ctx, /emissions$/i) : [];
+  const unanchored = (re: RegExp) => pick(ctx, re).filter((v) => !v.docAnchor);
+  const consumption = unanchored(/consumed/i);
+  const peak = unanchored(/peak demand/i);
+  const periodEnd = unanchored(/service period end/i);
+  const billingPeriod = unanchored(/billing period/i);
+  const factor = kind === "electricity" ? unanchored(/emission factor/i) : [];
+  const emissions = kind === "electricity" ? unanchored(/emissions$/i) : [];
   // A value keyed to a figure on the page is highlighted there, not listed again.
   const others = rest(ctx, [...consumption, ...peak, ...periodEnd, ...billingPeriod, ...factor, ...emissions]).filter((v) => !v.docAnchor);
   // eGRID subregion by facility: the Pacific Northwest sites are NWPP, Modesto is CAMX.
   const subregion = first.facilityId === "facility-modesto" ? "CAMX" : "NWPP";
-  const unit = kind === "electricity" ? "kWh" : "therms";
-  const qty = num(consumption[0]?.value) ?? (kind === "electricity" ? 380000 + (s % 90000) : 22000 + (s % 9000));
-  const previous = 1_000_000 + (s % 400_000);
-  const rate = kind === "electricity" ? 0.112 : 1.18;
-  const energy = qty * rate;
-  const demandKw = num(peak[0]?.value) ?? Math.round(qty / 410);
-  const demandCharge = kind === "electricity" ? demandKw * 6.25 : 0;
-  const fixed = kind === "electricity" ? 1845.75 : 312.4;
-  const tax = (energy + demandCharge + fixed) * 0.031;
-  const total = energy + demandCharge + fixed + tax;
-  const invoice = `${kind === "electricity" ? "E" : "G"}-${period.year}-${String(period.month + 1).padStart(2, "0")}-${String(s % 90000).padStart(5, "0")}`;
-  const statementDate = `${String(5 + (s % 9)).padStart(2, "0")} ${MONTHS[(period.month + 1) % 12]} ${period.month === 11 ? period.year + 1 : period.year}`;
+  const m = billModel({ documentId: first.documentId, kind, facilityId: first.facilityId ?? null, period: first.period, qty: num(consumption[0]?.value), demandKw: num(peak[0]?.value) });
+  const { period, unit, qty, demandKw, rate } = m;
   const history = Array.from({ length: 12 }, (_, i) => 0.7 + ((seed(`${first.documentId}${i}`) % 40) / 100));
+  const money = (anchor: string, label: string, n: number) => <Fig ctx={ctx} anchor={anchor} label={label}>{`$${fmt(n, 2)}`}</Fig>;
 
   return (
     <>
@@ -430,8 +410,8 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
             <span>{kind === "electricity" ? "Commercial electricity statement" : "Commercial natural gas statement"}</span>
           </div>
           <div className="s1-dd-band__meta">
-            <span>Invoice {invoice}</span>
-            <span>Statement date {statementDate}</span>
+            <span>Invoice <Fig ctx={ctx} anchor="invoice-number" label="Invoice number">{m.invoice}</Fig></span>
+            <span>Statement date <Fig ctx={ctx} anchor="statement-date" label="Statement date">{m.statementDate}</Fig></span>
           </div>
         </header>
         <div className="s1-dd-two">
@@ -439,9 +419,9 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
             <div className="s1-dd-label">Service account</div>
             <div className="s1-dd-big">Cascade Provisions Co.</div>
             <div>{facility.name}</div>
-            <div className="s1-dd-dim">{facility.address}</div>
+            <div className="s1-dd-dim"><Fig ctx={ctx} anchor="service-address" label="Service address">{facility.address}</Fig></div>
             <div className="s1-dd-dim">
-              Account {String(4400000 + (s % 99999))} · Rate {kind === "electricity" ? "E-19 Commercial" : "G-NR1 Large commercial"}
+              Account <Fig ctx={ctx} anchor="account-number" label="Account number">{m.account}</Fig> · Rate {kind === "electricity" ? "E-19 Commercial" : "G-NR1 Large commercial"}
             </div>
           </div>
           <div className="s1-dd-right">
@@ -453,7 +433,7 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
                 </Hl>
               ) : (
                 <>
-                  {period.start} –{" "}
+                  <Fig ctx={ctx} anchor="service-period-start" label="Service period start date">{period.start}</Fig> –{" "}
                   {periodEnd.length ? <Hl ctx={ctx} vs={periodEnd}>{isMissing(periodEnd[0]) ? "not printed" : periodEnd[0].value}</Hl> : <Fig ctx={ctx} anchor="service-period-end" label="Service period end date">{period.end}</Fig>}
                 </>
               )}
@@ -462,13 +442,13 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
           </div>
         </div>
 
-        <h4 className="s1-dd-h">Meter readings · Meter {kind === "electricity" || !GAS_METERS[first.facilityId ?? ""] ? `${kind === "electricity" ? "E" : "G"}${String(s % 9000).padStart(4, "0")}` : GAS_METERS[first.facilityId ?? ""]}</h4>
-        <Row label={<>Previous read (<Fig ctx={ctx} anchor="previous-read-date" label="Service period start date">{period.start}</Fig>)</>}>
-          <Fig ctx={ctx} anchor="previous-read" label="Previous meter read">{fmt(previous)} {kind === "electricity" ? "kWh" : "ccf"}</Fig>
+        <h4 className="s1-dd-h">Meter readings · Meter <Fig ctx={ctx} anchor="meter-number" label="Meter number">{m.meter}</Fig></h4>
+        <Row label={<>Previous read (<Fig ctx={ctx} anchor="previous-read-date" label="Previous read date">{period.start}</Fig>)</>}>
+          <Fig ctx={ctx} anchor="previous-read" label="Previous meter read">{fmt(m.previous)} {m.readUnit}</Fig>
         </Row>
-        <Row label={<>Current read (<Fig ctx={ctx} anchor="current-read-date" label="Service period end date">{period.end}</Fig>)</>}>
+        <Row label={<>Current read (<Fig ctx={ctx} anchor="current-read-date" label={periodEnd.some(isMissing) ? "Service period end date" : "Current read date"}>{period.end}</Fig>)</>}>
           <Fig ctx={ctx} anchor="current-read" label="Current meter read">
-            {fmt(previous + (kind === "electricity" ? qty : qty * 0.97))} {kind === "electricity" ? "kWh" : "ccf"}
+            {fmt(m.current)} {m.readUnit}
           </Fig>
         </Row>
         <Row label="Multiplier"><Fig ctx={ctx} anchor="multiplier" label="Meter multiplier">1.000</Fig></Row>
@@ -511,18 +491,14 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
 
         <h4 className="s1-dd-h">Charges</h4>
         <Row label={`${kind === "electricity" ? "Energy" : "Gas supply"} (${fmt(qty)} ${unit} × $${rate.toFixed(3)})`}>
-          <Fig ctx={ctx} anchor="energy-charge" label={kind === "electricity" ? "Energy charge" : "Gas supply charge"}>{`$${fmt(energy, 2)}`}</Fig>
+          {money("energy-charge", kind === "electricity" ? "Energy charge" : "Gas supply charge", m.energy)}
         </Row>
         {kind === "electricity" ? (
-          <Row label={`Demand (${fmt(demandKw)} kW × $6.25)`}>
-            <Fig ctx={ctx} anchor="demand-charge" label="Demand charge">{`$${fmt(demandCharge, 2)}`}</Fig>
-          </Row>
+          <Row label={`Demand (${fmt(demandKw)} kW × $6.25)`}>{money("demand-charge", "Demand charge", m.demandCharge)}</Row>
         ) : null}
-        <Row label="Basic service charge"><Fig ctx={ctx} anchor="basic-charge" label="Basic service charge">{`$${fmt(fixed, 2)}`}</Fig></Row>
-        <Row label="State and local taxes"><Fig ctx={ctx} anchor="taxes" label="Taxes">{`$${fmt(tax, 2)}`}</Fig></Row>
-        <Row label="Amount due" strong>
-          <Fig ctx={ctx} anchor="amount-due" label="Amount due">{`$${fmt(total, 2)}`}</Fig>
-        </Row>
+        <Row label="Basic service charge">{money("basic-charge", "Basic service charge", m.fixed)}</Row>
+        <Row label="State and local taxes">{money("taxes", "Taxes", m.tax)}</Row>
+        <Row label="Amount due" strong>{money("amount-due", "Amount due", m.total)}</Row>
       </Page>
 
       <Page n={2} of={2}>
@@ -547,11 +523,11 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
           <div>
             <div className="s1-dd-label">Remittance</div>
             <div>{brand}</div>
-            <div className="s1-dd-dim">Account {String(4400000 + (s % 99999))}</div>
+            <div className="s1-dd-dim">Account {m.account}</div>
           </div>
           <div className="s1-dd-right">
             <div className="s1-dd-label">Amount due</div>
-            <div className="s1-dd-big">${fmt(total, 2)}</div>
+            <div className="s1-dd-big">${fmt(m.total, 2)}</div>
           </div>
         </div>
       </Page>
@@ -563,14 +539,14 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
 
 function FleetCard({ ctx }: { ctx: Ctx }) {
   const first = ctx.values[0];
-  const s = seed(first.documentId);
   const facility = facilityOf(ctx);
   const figure = (anchor: string, fallback: string) => ctx.values.find((v) => v.docAnchor === anchor) ?? { value: fallback, unit: "" };
   const text = (anchor: string, label: string, fallback: string) => {
     const v = figure(anchor, fallback);
     return <Fig ctx={ctx} anchor={anchor} label={label}>{`${v.value}${v.unit ? ` ${v.unit}` : ""}`}</Fig>;
   };
-  const known = new Set(["fuel-purchased", "vehicle-type", "model-year", "distance", "odometer-change"]);
+  const ids = fleetIds(first.documentId);
+  const known = new Set(["fuel-purchased", "vehicle-type", "model-year", "distance", "odometer-change", "statement-number", "card-number", "card-address", "statement-period", "transactions-total"]);
   const others = ctx.values.filter((v) => !known.has(v.docAnchor ?? ""));
   const fuel = num(figure("fuel-purchased", "1,800").value) ?? 1800;
   const detail = ctx.values.some((v) => v.ai?.disagrees) ? ctx.values.find((v) => v.ai?.disagrees)!.ai!.disagrees!.value : fmt(fuel);
@@ -583,8 +559,8 @@ function FleetCard({ ctx }: { ctx: Ctx }) {
             <span>Fleet fuel card · quarterly statement</span>
           </div>
           <div className="s1-dd-band__meta">
-            <span>Statement FC-{String(s % 90000).padStart(5, "0")}</span>
-            <span>{first.period}</span>
+            <span>Statement <Fig ctx={ctx} anchor="statement-number" label="Statement number">{ids.statement}</Fig></span>
+            <span><Fig ctx={ctx} anchor="statement-period" label="Statement period">{first.period}</Fig></span>
           </div>
         </header>
         <div className="s1-dd-two">
@@ -592,11 +568,11 @@ function FleetCard({ ctx }: { ctx: Ctx }) {
             <div className="s1-dd-label">Card holder</div>
             <div className="s1-dd-big">Cascade Provisions Co.</div>
             <div>{facility.name}</div>
-            <div className="s1-dd-dim">{facility.address}</div>
+            <div className="s1-dd-dim"><Fig ctx={ctx} anchor="card-address" label="Card holder address">{facility.address}</Fig></div>
           </div>
           <div className="s1-dd-right">
             <div className="s1-dd-label">Card</div>
-            <div className="s1-dd-big">•••• {String(1000 + (s % 9000))}</div>
+            <div className="s1-dd-big"><Fig ctx={ctx} anchor="card-number" label="Card number">{ids.card}</Fig></div>
           </div>
         </div>
         <h4 className="s1-dd-h">Vehicle on this card</h4>
@@ -625,11 +601,11 @@ function FleetCard({ ctx }: { ctx: Ctx }) {
 
 function ServiceTicket({ ctx }: { ctx: Ctx }) {
   const first = ctx.values[0];
-  const s = seed(first.documentId);
   const facility = facilityOf(ctx);
-  const added = pick(ctx, /added/i);
-  const recovered = pick(ctx, /recovered/i);
-  const others = rest(ctx, [...added, ...recovered]);
+  const ids = ticketIds(first.documentId);
+  const added = pick(ctx, /added/i).filter((v) => !v.docAnchor);
+  const recovered = pick(ctx, /recovered/i).filter((v) => !v.docAnchor);
+  const others = rest(ctx, [...added, ...recovered]).filter((v) => !v.docAnchor);
   return (
     <Page n={1} of={1}>
       <header className="s1-dd-band s1-dd-band--service">
@@ -638,20 +614,20 @@ function ServiceTicket({ ctx }: { ctx: Ctx }) {
           <span>Commercial refrigeration · service ticket</span>
         </div>
         <div className="s1-dd-band__meta">
-          <span>Ticket CRS-{String(s % 90000).padStart(5, "0")}</span>
-          <span>Service date 14 Nov 2025</span>
+          <span>Ticket <Fig ctx={ctx} anchor="ticket-number" label="Ticket number">{ids.ticket}</Fig></span>
+          <span>Service date <Fig ctx={ctx} anchor="service-date" label="Service date">{TICKET_DATE}</Fig></span>
         </div>
       </header>
       <div className="s1-dd-two">
         <div>
           <div className="s1-dd-label">Site</div>
           <div className="s1-dd-big">Cascade Provisions Co. · {facility.name}</div>
-          <div className="s1-dd-dim">{facility.address}</div>
+          <div className="s1-dd-dim"><Fig ctx={ctx} anchor="service-address" label="Service address">{facility.address}</Fig></div>
         </div>
         <div className="s1-dd-right">
           <div className="s1-dd-label">Technician</div>
-          <div>J. Alvarez · EPA 608 Type II</div>
-          <div className="s1-dd-dim">Cert. 608-{String(s % 900000).padStart(6, "0")}</div>
+          <div><Fig ctx={ctx} anchor="technician" label="Technician">{TICKET_TECH}</Fig> · EPA 608 Type II</div>
+          <div className="s1-dd-dim">Cert. <Fig ctx={ctx} anchor="technician-cert" label="Technician certificate number">{ids.cert}</Fig></div>
         </div>
       </div>
       <h4 className="s1-dd-h">Refrigerant handled</h4>
@@ -695,37 +671,91 @@ function ServiceTicket({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/* ============================ propane delivery ticket ============================ */
+
+function PropaneTicket({ ctx }: { ctx: Ctx }) {
+  const first = ctx.values[0];
+  const facility = facilityOf(ctx);
+  const delivered = pick(ctx, /fuel delivered/i).filter((v) => !v.docAnchor);
+  const fuelType = pick(ctx, /fuel type/i).filter((v) => !v.docAnchor);
+  const others = rest(ctx, [...delivered, ...fuelType]).filter((v) => !v.docAnchor);
+  const m = propaneModel(first.documentId, first.period, num(delivered[0]?.value));
+  return (
+    <Page n={1} of={1}>
+      <header className="s1-dd-band s1-dd-band--service">
+        <div>
+          <strong>{PROPANE_BRAND}</strong>
+          <span>Bulk propane · delivery ticket</span>
+        </div>
+        <div className="s1-dd-band__meta">
+          <span>Ticket <Fig ctx={ctx} anchor="ticket-number" label="Delivery ticket number">{m.ticket}</Fig></span>
+          <span>Delivered <Fig ctx={ctx} anchor="delivery-date" label="Delivery date">{m.date}</Fig></span>
+        </div>
+      </header>
+      <div className="s1-dd-two">
+        <div>
+          <div className="s1-dd-label">Delivered to</div>
+          <div className="s1-dd-big">Cascade Provisions Co. · {facility.name}</div>
+          <div className="s1-dd-dim"><Fig ctx={ctx} anchor="service-address" label="Delivery address">{facility.address}</Fig></div>
+        </div>
+        <div className="s1-dd-right">
+          <div className="s1-dd-label">Account</div>
+          <div className="s1-dd-big"><Fig ctx={ctx} anchor="account-number" label="Account number">{m.account}</Fig></div>
+        </div>
+      </div>
+      <h4 className="s1-dd-h">Delivery</h4>
+      <Row label="Fuel">
+        {fuelType.length ? <Hl ctx={ctx} vs={fuelType} /> : <Fig ctx={ctx} anchor="fuel-type" label="Fuel type">Propane</Fig>}
+      </Row>
+      <Row label="Gallons delivered" strong>
+        {delivered.length ? <Hl ctx={ctx} vs={delivered} /> : <Fig ctx={ctx} anchor="fuel-delivered" label="Fuel delivered">{`${fmt(m.gal)} gal`}</Fig>}
+      </Row>
+      <Row label="Price per gallon"><Fig ctx={ctx} anchor="price-per-gallon" label="Price per gallon">{`$${fmt(m.price, 3)}`}</Fig></Row>
+      {others.map((v) => (
+        <Row key={v.id} label={v.whatItIs}>
+          <Hl ctx={ctx} vs={[v]} />
+        </Row>
+      ))}
+      <Row label="Amount due" strong><Fig ctx={ctx} anchor="amount-due" label="Amount due">{`$${fmt(m.total, 2)}`}</Fig></Row>
+      <div className="s1-dd-sign">
+        <span>Driver signature on file</span>
+        <span>Customer: D. Whitfield</span>
+      </div>
+    </Page>
+  );
+}
+
 /* ================================== photo ================================== */
 
 function Photo({ ctx }: { ctx: Ctx }) {
   const first = ctx.values[0];
-  const s = seed(first.documentId);
   const meter = first.documentType === "Meter reading or meter photo";
+  const reads = ctx.values.filter((v) => !v.docAnchor);
   return (
     <section className="s1-dd-photo" aria-label="Photo">
       <div className="s1-dd-photo__meta">
         <span>{first.filename}</span>
-        <span>4032 × 3024 · taken 31 Dec 2025, 07:42</span>
+        <span>4032 × 3024 · taken <Fig ctx={ctx} anchor="photo-taken" label="Photo taken">{PHOTO_TAKEN}</Fig></span>
       </div>
       <div className={`s1-dd-photo__frame${meter ? "" : " s1-dd-photo__frame--note"}`}>
         {meter ? (
           <div className="s1-dd-meter">
             <div className="s1-dd-meter__brand">ELSTER A3 · kWh</div>
             <div className="s1-dd-meter__lcd">
-              {ctx.values.map((v) => (
+              {reads.map((v) => (
                 <Hl key={v.id} ctx={ctx} vs={[v]}>
                   {v.value}
                 </Hl>
               ))}
             </div>
-            <div className="s1-dd-meter__id">Meter E{String(s % 9000).padStart(4, "0")} · CL200 · 240 V</div>
+            <div className="s1-dd-meter__id">Meter <Fig ctx={ctx} anchor="meter-id" label="Meter number">{meterId(first.documentId)}</Fig> · CL200 · 240 V</div>
           </div>
         ) : (
           <div className="s1-dd-note">
             <div>Gas meter — basement</div>
             <div>
               read{" "}
-              {ctx.values.map((v) => (
+              {reads.map((v) => (
                 <Hl key={v.id} ctx={ctx} vs={[v]}>
                   {v.value}
                 </Hl>
@@ -844,7 +874,7 @@ function Sheet({ ctx }: { ctx: Ctx }) {
                   return (
                     <td key={c}>
                       {vs.length ? (
-                        <Hl ctx={ctx} vs={vs}>{vs[0].value}</Hl>
+                        <Hl ctx={ctx} vs={vs}>{(r > 0 && row[ci]) || vs[0].value}</Hl>
                       ) : row[ci] && r > 0 ? (
                         <Fig ctx={ctx} anchor={`${c}${r + 1}`} label={layout.rows[r][0] || `Cell ${c}${r + 1}`}>{row[ci]}</Fig>
                       ) : (
@@ -877,7 +907,7 @@ function Letter({ ctx }: { ctx: Ctx }) {
         This statement sets out the organizational boundary used for Cascade Provisions Co.&rsquo;s greenhouse gas
         inventory for the year ended 31 December 2025, prepared under the GHG Protocol Corporate Standard.
       </p>
-      {ctx.values.map((v) => (
+      {ctx.values.filter((v) => !v.docAnchor).map((v) => (
         <p key={v.id} className="s1-dd-p">
           <Hl ctx={ctx} vs={[v]}>
             {(v.snippet ?? v.value).replace(/^[“"]|[”"]$/g, "")}
@@ -889,8 +919,8 @@ function Letter({ ctx }: { ctx: Ctx }) {
         by the company. Leased office space in Portland is excluded as immaterial (below 0.5% of estimated emissions).
       </p>
       <div className="s1-dd-sign">
-        <span>Dana Whitfield, Director of Sustainability</span>
-        <span>18 Feb 2026</span>
+        <span><Fig ctx={ctx} anchor="letter-signer" label="Signed by">{LETTER_SIGNER}</Fig>, Director of Sustainability</span>
+        <span><Fig ctx={ctx} anchor="letter-date" label="Statement date">{LETTER_DATE}</Fig></span>
       </div>
     </Page>
   );
@@ -899,8 +929,8 @@ function Letter({ ctx }: { ctx: Ctx }) {
 /* =============================== factor list =============================== */
 
 function FactorList({ ctx }: { ctx: Ctx }) {
-  const grid = pick(ctx, /grid/i);
-  const others = rest(ctx, grid);
+  const grid = pick(ctx, /grid/i).filter((v) => !v.docAnchor);
+  const others = rest(ctx, grid).filter((v) => !v.docAnchor);
   const rows: [string, string, string, ReviewValue[]][] = [
     ["Natural gas", "53.06 kg CO₂/MMBtu", "EPA Emission Factors Hub 2025, Table 1", []],
     ["Propane", "62.87 kg CO₂/MMBtu", "EPA Emission Factors Hub 2025, Table 1", []],

@@ -59,7 +59,7 @@ describe("extraction review: a value added to requests", () => {
     // Only the label changes: the value is in the "requested" state, its ask not yet sent.
     const ask = view.live.store!.asks[0];
     expect(ask.state).toBe("not_yet_sent");
-    const reading = view.live.values.filter((v) => v.documentId === "DOC-modesto-elec-nov");
+    const reading = view.live.values.filter((v) => v.documentId === "DOC-modesto-elec-nov" && !v.docAnchor);
     expect(reading.map((v) => v.reviewState)).toEqual(["requested", "requested"]);
     expect(reading[0].record.at(-1)).toMatchObject({ actor: "Thanishque", action: "added to requests", askId: ask.id });
 

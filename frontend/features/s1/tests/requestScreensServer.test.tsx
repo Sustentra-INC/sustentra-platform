@@ -809,7 +809,7 @@ describe("Extraction review waits for the server", () => {
       live,
       chip: () => card().querySelector(".s1-xr-badge")?.textContent,
       lines: () => Array.from(card().querySelectorAll(".s1-xr-rec__act")).map((n) => n.textContent),
-      states: () => live.values.filter((v) => v.documentId === documentId).map((v) => v.reviewState),
+      states: () => live.values.filter((v) => v.documentId === documentId && !v.docAnchor).map((v) => v.reviewState),
       stateOf: (valueId: string) => live.values.find((v) => v.id === valueId)!.reviewState,
       cards: () => Array.from(container.querySelectorAll<HTMLElement>(".s1-xr-card")),
       selected: card,
