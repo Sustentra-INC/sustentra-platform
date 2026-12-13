@@ -222,7 +222,12 @@ export function setShare(state: MethodologyState, id: string, value: number, who
   if (!row || !validShare(row, approach, value) || row.shares[approach] === value) return state;
   const facilities = state.facilities.map((f) =>
     f.id === id
-      ? { ...f, shares: { ...f.shares, [approach]: value }, original: { ...f.original, [approach]: f.original[approach] ?? f.shares[approach] } }
+      ? {
+          ...f,
+          shares: { ...f.shares, [approach]: value },
+          original: { ...f.original, [approach]: f.original[approach] ?? f.shares[approach] },
+          edits: [...(f.edits ?? []), { kind: "share" as const, approach, from: f.shares[approach] }],
+        }
       : f
   );
   return logged(unaccept({ ...state, facilities }, "facilities"), who, "facilities", `changed the ${approach} share of ${row.name} from ${row.shares[approach]}% to ${value}%`);
@@ -231,33 +236,26 @@ export function setShare(state: MethodologyState, id: string, value: number, who
 export function setFacilityName(state: MethodologyState, id: string, name: string, who: Who): MethodologyState {
   const row = state.facilities.find((f) => f.id === id);
   if (!row || row.name === name) return state;
-  const facilities = state.facilities.map((f) => (f.id === id ? { ...f, name, prevNames: [...(f.prevNames ?? []), f.name] } : f));
+  const facilities = state.facilities.map((f) => (f.id === id ? { ...f, name, edits: [...(f.edits ?? []), { kind: "name" as const, from: f.name }] } : f));
   return logged(unaccept({ ...state, facilities }, "facilities"), who, "facilities", `renamed facility ${row.name} to ${name}`);
 }
 
-/** A facility row has something to revert: a share the verifier set under this approach, or a new name. */
-export function canRevertFacility(row: FacilityRow, approach: BoundaryApproach): boolean {
-  return row.original[approach] !== undefined || (row.prevNames?.length ?? 0) > 0;
+/** A facility row has something to revert: any edit the verifier made to it. */
+export function canRevertFacility(row: FacilityRow): boolean {
+  return (row.edits?.length ?? 0) > 0;
 }
 
-/** Revert on a facility row: its share under this approach if the verifier changed it, else its name. */
+/** Revert on a facility row: its last edit, back to the value it replaced. */
 export function revertFacility(state: MethodologyState, id: string, who: Who): MethodologyState {
-  const approach = currentApproach(state);
   const row = state.facilities.find((f) => f.id === id);
-  if (!row || !canRevertFacility(row, approach)) return state;
-  const restoreShare = row.original[approach] !== undefined;
+  const last = row?.edits?.[row.edits.length - 1];
+  if (!row || !last) return state;
   const facilities = state.facilities.map((f) => {
     if (f.id !== id) return f;
-    if (restoreShare) {
-      const original = { ...f.original };
-      const back = original[approach] as number;
-      delete original[approach];
-      return { ...f, shares: { ...f.shares, [approach]: back }, original };
-    }
-    const names = f.prevNames ?? [];
-    return { ...f, name: names[names.length - 1], prevNames: names.slice(0, -1) };
+    const edits = (f.edits ?? []).slice(0, -1);
+    return last.kind === "share" ? { ...f, shares: { ...f.shares, [last.approach]: last.from }, edits } : { ...f, name: last.from, edits };
   });
-  const what = restoreShare ? `reverted the ${approach} share of ${row.name}` : `reverted the name of ${row.name}`;
+  const what = last.kind === "share" ? `reverted the ${last.approach} share of ${row.name}` : `reverted the name of ${row.name}`;
   return logged(unaccept({ ...state, facilities }, "facilities"), who, "facilities", what);
 }
 

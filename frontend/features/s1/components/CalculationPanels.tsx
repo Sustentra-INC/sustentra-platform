@@ -305,6 +305,8 @@ function LineDetail({
       head: "Mass (mt) (share-adjusted)",
       company: adjusted(company?.results.mass_t[gas]),
       recomputed: adjusted(line.results.mass_t[gas]),
+      // A blank operator cell keeps the two boxed columns apart.
+      op: "\u00a0",
       result: true,
     },
     {

@@ -411,7 +411,10 @@ function CalculationLines({ state, onChange, who }: { state: MethodologyState; o
       <Line label="Process-specific calculations, including tools or models used" revert={<RevertButton label="process-specific calculations" disabled={!canRevert(state, "calc:process")} onClick={() => onChange((s) => revertValue(s, "calc:process", who(), "the process-specific calculations"))} />}>
         <div className="s1-mr-stack">
           <BlurInput multiline rows={3} label="Process-specific calculations" placeholder="Not detected" value={str(process.text)} onCommit={(v) => setProcess("text", v)} />
-          <BlurInput label="Process-specific calculations weblink" value={str(process.link)} onCommit={(v) => setProcess("link", v)} />
+          <label className="s1-mr-part">
+            <span className="s1-mr-label">Weblink</span>
+            <BlurInput label="Process-specific calculations weblink" value={str(process.link)} onCommit={(v) => setProcess("link", v)} />
+          </label>
         </div>
       </Line>
       {lineVisible(state, "calc:estimation") ? <TextLine id="calc:estimation" label="Estimation method for missing data" {...common} /> : null}
@@ -457,6 +460,7 @@ function FacilityTable({ state, onChange, who }: { state: MethodologyState; onCh
           <tr>
             <th>Facility</th>
             <th className="s1-mr-col-share">Share ({approach})</th>
+            <th aria-hidden />
             <th aria-hidden />
           </tr>
         </thead>
@@ -504,7 +508,7 @@ function FacilityTable({ state, onChange, who }: { state: MethodologyState; onCh
                 <td>
                   <RevertButton
                     label={`facility ${row.name || "new facility"}`}
-                    disabled={!canRevertFacility(row, approach)}
+                    disabled={!canRevertFacility(row)}
                     onClick={() => onChange((s) => revertFacility(s, row.id, who()))}
                   />
                 </td>

@@ -210,6 +210,15 @@ describe("Methodology review: facilities in the boundary", () => {
     fireEvent.blur(name);
     fireEvent.click(revert("Kent No. 2"));
     expect(latest.facilities[1].name).toBe("Kent Cannery");
+    // Revert goes back one edit at a time: 100 -> 80 -> 60, Revert gives 80.
+    fireEvent.change(within(box(T.approach)).getByRole("combobox"), { target: { value: "Equity Share" } });
+    const input = within(box(T.facilities)).getByRole("spinbutton", { name: /for Modesto Bottling$/ });
+    fireEvent.change(input, { target: { value: "80" } });
+    fireEvent.blur(input);
+    fireEvent.change(input, { target: { value: "60" } });
+    fireEvent.blur(input);
+    fireEvent.click(revert("Modesto Bottling"));
+    expect((input as HTMLInputElement).value).toBe("80");
   });
 
   it("edits a facility's name and adds a facility", () => {
