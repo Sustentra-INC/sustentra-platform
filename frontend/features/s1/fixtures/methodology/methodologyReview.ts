@@ -107,7 +107,7 @@ export function initialMethodologyReview(): MethodologyState {
     },
     gwp: [{ id: "gwp-a", report: "IPCC Fifth Assessment Report (AR5)", horizon: "100-year", issue: null, prev: [] }],
     boxes: {},
-    present: { acquisitions: false, leased: false, "calc:estimation": false, "calc:sources": true, "base:restatement": false },
+    present: { instruments: true, acquisitions: false, leased: false, "calc:estimation": false, "calc:sources": true, "base:restatement": false },
     log: [],
   };
 }

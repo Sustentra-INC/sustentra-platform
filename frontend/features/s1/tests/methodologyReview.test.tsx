@@ -160,6 +160,7 @@ describe("Methodology review: facilities in the boundary", () => {
     const input = facilities.getByRole("spinbutton", { name: /for Stockton Cold Storage JV$/ }) as HTMLInputElement;
     expect(input.value).toBe("50");
     fireEvent.change(input, { target: { value: "40" } });
+    fireEvent.blur(input);
     expect(latest.facilities.find((f) => f.id === "f-stockton")?.shares["Equity Share"]).toBe(40);
   });
 
@@ -182,6 +183,33 @@ describe("Methodology review: facilities in the boundary", () => {
     expect(facilities.queryByText(/Changed from/)).toBeNull();
     expect(facilities.getByRole("button", { name: "Accepted" })).toBeTruthy();
     expect(facilities.getByText("Corrected from 100%")).toBeTruthy();
+  });
+
+  it("reverting the approach brings the shares back and clears Changed from", () => {
+    render(<Harness />);
+    fireEvent.change(within(box(T.approach)).getByRole("combobox"), { target: { value: "Equity Share" } });
+    expect(within(box(T.facilities)).getByText("Changed from 0%")).toBeTruthy();
+    fireEvent.click(within(box(T.approach)).getByRole("button", { name: /^Revert/ }));
+    expect(within(box(T.facilities)).getByText("Share (Operational Control)")).toBeTruthy();
+    expect(share("Stockton Cold Storage JV").value).toBe("0");
+    expect(within(box(T.facilities)).getByText("Changed from 50%")).toBeTruthy();
+    // Going Equity -> Operational -> back leaves the facility labelled with what it was.
+    expect(latest.values.approach).toBe("Operational Control");
+  });
+
+  it("gives every facility row a Revert for its share and its name", () => {
+    render(<Harness />);
+    const revert = (name: string) => within(box(T.facilities)).getByRole("button", { name: `Revert facility ${name}` }) as HTMLButtonElement;
+    expect(revert("Kent Cannery").disabled).toBe(true);
+    fireEvent.change(share("Kent Cannery"), { target: { value: "0" } });
+    expect(revert("Kent Cannery").disabled).toBe(false);
+    fireEvent.click(revert("Kent Cannery"));
+    expect(share("Kent Cannery").value).toBe("100");
+    const name = within(box(T.facilities)).getAllByRole("textbox", { name: "Facility" })[1];
+    fireEvent.change(name, { target: { value: "Kent No. 2" } });
+    fireEvent.blur(name);
+    fireEvent.click(revert("Kent No. 2"));
+    expect(latest.facilities[1].name).toBe("Kent Cannery");
   });
 
   it("edits a facility's name and adds a facility", () => {
@@ -238,7 +266,9 @@ describe("Methodology review: emission factors and GWP", () => {
     expect(ef2.getAllByText("Mismatch")).toHaveLength(2);
     expect(ef2.getAllByRole("button", { name: "Resolve" })).toHaveLength(2);
     expect(within(box(T.ef1)).queryByRole("button", { name: "Resolve" })).toBeNull();
-    expect(box(T.ef2).className).toContain("has-issue");
+    // Only the row is red, not the whole box.
+    expect(ef2.getAllByRole("row").filter((r) => r.className.includes("is-flagged"))).toHaveLength(2);
+    expect(box(T.ef2).className).not.toContain("has-issue");
   });
 
   it("keeps Accept unavailable while a line has an issue, and available once each is resolved", () => {
@@ -246,7 +276,7 @@ describe("Methodology review: emission factors and GWP", () => {
     const accept = () => within(box(T.ef2)).getByRole("button", { name: "Accept" }) as HTMLButtonElement;
     expect(accept().disabled).toBe(true);
     for (const resolve of within(box(T.ef2)).getAllByRole("button", { name: "Resolve" })) fireEvent.click(resolve);
-    expect(box(T.ef2).className).not.toContain("has-issue");
+    expect(within(box(T.ef2)).getAllByRole("row").filter((r) => r.className.includes("is-flagged"))).toHaveLength(0);
     expect(accept().disabled).toBe(false);
   });
 

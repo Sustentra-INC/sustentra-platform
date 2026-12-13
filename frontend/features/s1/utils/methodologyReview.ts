@@ -87,8 +87,9 @@ export function boxVisible(state: MethodologyState, id: string): boolean {
     case "location":
       return scopes.includes("Scope 2 location-based");
     case "market":
-    case "instruments":
       return scopes.includes("Scope 2 market-based");
+    case "instruments":
+      return scopes.includes("Scope 2 market-based") && (Boolean(state.present.instruments) || nonEmpty(state.values.instruments));
     default:
       return true;
   }
@@ -190,17 +191,29 @@ export function validShare(row: FacilityRow, approach: BoundaryApproach, value: 
   return allowed ? allowed.includes(value) : value >= 0 && value <= 100;
 }
 
+/** The shares as they stand after moving from one approach to another: each one that differs says what it was. */
+function withChangedFrom(facilities: FacilityRow[], from: BoundaryApproach, to: BoundaryApproach): FacilityRow[] {
+  return facilities.map((f) => ({ ...f, changedFrom: f.shares[from] !== f.shares[to] ? f.shares[from] : null }));
+}
+
 export function setApproach(state: MethodologyState, value: BoundaryApproach, who: Who): MethodologyState {
   const from = currentApproach(state);
   if (value === from) return state;
-  const facilities = state.facilities.map((f) => {
-    const before = f.shares[from];
-    const after = f.shares[value];
-    return { ...f, changedFrom: before !== after ? before : null };
-  });
+  const facilities = withChangedFrom(state.facilities, from, value);
   const next = setValue({ ...state, facilities }, "approach", value, who, "the organizational boundary approach");
   // The approach changes the facility list: it needs accepting again.
   return unaccept({ ...next, facilities }, "facilities");
+}
+
+/** Revert on the approach: back to the previous one, and the facility list follows it. */
+export function revertApproach(state: MethodologyState, who: Who): MethodologyState {
+  const earlier = state.previous.approach ?? [];
+  if (!earlier.length) return state;
+  const from = currentApproach(state);
+  const to = earlier[earlier.length - 1] as BoundaryApproach;
+  const reverted = revertValue(state, "approach", who, "the organizational boundary approach");
+  const facilities = withChangedFrom(reverted.facilities, from, to);
+  return unaccept({ ...reverted, facilities }, "facilities");
 }
 
 export function setShare(state: MethodologyState, id: string, value: number, who: Who): MethodologyState {
@@ -218,8 +231,34 @@ export function setShare(state: MethodologyState, id: string, value: number, who
 export function setFacilityName(state: MethodologyState, id: string, name: string, who: Who): MethodologyState {
   const row = state.facilities.find((f) => f.id === id);
   if (!row || row.name === name) return state;
-  const facilities = state.facilities.map((f) => (f.id === id ? { ...f, name } : f));
+  const facilities = state.facilities.map((f) => (f.id === id ? { ...f, name, prevNames: [...(f.prevNames ?? []), f.name] } : f));
   return logged(unaccept({ ...state, facilities }, "facilities"), who, "facilities", `renamed facility ${row.name} to ${name}`);
+}
+
+/** A facility row has something to revert: a share the verifier set under this approach, or a new name. */
+export function canRevertFacility(row: FacilityRow, approach: BoundaryApproach): boolean {
+  return row.original[approach] !== undefined || (row.prevNames?.length ?? 0) > 0;
+}
+
+/** Revert on a facility row: its share under this approach if the verifier changed it, else its name. */
+export function revertFacility(state: MethodologyState, id: string, who: Who): MethodologyState {
+  const approach = currentApproach(state);
+  const row = state.facilities.find((f) => f.id === id);
+  if (!row || !canRevertFacility(row, approach)) return state;
+  const restoreShare = row.original[approach] !== undefined;
+  const facilities = state.facilities.map((f) => {
+    if (f.id !== id) return f;
+    if (restoreShare) {
+      const original = { ...f.original };
+      const back = original[approach] as number;
+      delete original[approach];
+      return { ...f, shares: { ...f.shares, [approach]: back }, original };
+    }
+    const names = f.prevNames ?? [];
+    return { ...f, name: names[names.length - 1], prevNames: names.slice(0, -1) };
+  });
+  const what = restoreShare ? `reverted the ${approach} share of ${row.name}` : `reverted the name of ${row.name}`;
+  return logged(unaccept({ ...state, facilities }, "facilities"), who, "facilities", what);
 }
 
 let facilitySeq = 0;

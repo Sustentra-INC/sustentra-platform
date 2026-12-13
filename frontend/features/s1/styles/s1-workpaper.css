@@ -5712,7 +5712,7 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-sp-head--closed { align-items: center; justify-content: flex-start; width: 100%; font: inherit; text-align: left; color: var(--ink); background: var(--sf-card); border: 0; cursor: pointer; }
 .s1-sp-title { margin: 0; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); }
 .s1-sp-figs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.s1-sp-lines td, .s1-sp-lines th { padding: var(--sp-2) var(--sp-4); }
+.s1-sp-lines > thead > tr > th, .s1-sp-lines > tbody > tr > td { padding: var(--sp-2) var(--sp-4); }
 .s1-sp-tag { display: inline-block; padding: 0 var(--sp-2); font-size: var(--text-sm); color: var(--ink-2); background: var(--sf-inset); border-radius: var(--radius-chip); }
 .s1-sp-chev { transition: transform 120ms ease; }
 .s1-vw-rowbtn[aria-expanded="true"] .s1-sp-chev { transform: rotate(90deg); }
@@ -5754,7 +5754,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 
 /* Methodology review boxes (Claire's sheet, 13 Dec 2026). */
 .s1-mr-mbox { background: var(--sf-card); }
-.s1-mr-mbox.has-issue { border-color: var(--state-blocking-line); background: color-mix(in srgb, var(--state-blocking-bg) 45%, var(--sf-card)); }
 .s1-mr-mbox__body { display: flex; flex-direction: column; padding: var(--sp-2) var(--sp-4); }
 .s1-mr-mbox__foot { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-top: var(--border-hairline); }
 .s1-mr-mbox .s1-mr-box__foot { padding-inline: 0; }
@@ -5779,11 +5778,32 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-mr-col-share { width: 14rem; }
 .s1-mr-mbox .s1-mr-actions .s1-notebtn { width: auto; padding-inline: var(--sp-3); gap: var(--sp-1); font-size: var(--text-sm); }
 .s1-sp-lines { table-layout: fixed; width: 100%; }
-.s1-sp-lines th:nth-child(1) { width: 14%; }
-.s1-sp-lines th:nth-child(2) { width: 24%; }
-.s1-sp-lines th:nth-child(3), .s1-sp-lines th:nth-child(4) { width: 15%; }
+.s1-sp-lines > thead > tr > th:nth-child(1) { width: 14%; }
+.s1-sp-lines > thead > tr > th:nth-child(2) { width: 24%; }
+.s1-sp-lines > thead > tr > th:nth-child(3), .s1-sp-lines > thead > tr > th:nth-child(4) { width: 15%; }
 .s1-sp-lines .s1-vw-delta, .s1-sp-lines .s1-muted { white-space: normal; }
 .s1-sp-lines .s1-vw-rowbtn { text-align: left; }
 .s1-sp-detail { min-width: 0; }
 .s1-mr-mbox .s1-mr-select { min-width: 9.5rem; }
 .s1-sp-eq th { text-transform: none; letter-spacing: normal; font-weight: var(--weight-regular); }
+
+/* Round 1 fixes. */
+.s1-sp-head__text { flex: 1 1 auto; min-width: 0; }
+.s1-sp-dot { flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--sf-inset); }
+.s1-sp-head { align-items: center; justify-content: flex-start; }
+.s1-sp-head > .s1-button { margin-inline-start: auto; }
+.s1-sp-eq { table-layout: fixed; min-width: 44rem; }
+.s1-sp-eq .s1-sp-sidecol, .s1-sp-eq .s1-sp-side { width: 7rem; }
+.s1-sp-eq .s1-sp-op { width: 1.75rem; }
+.s1-sp-eq th { overflow-wrap: anywhere; }
+.s1-sp-t1 .s1-sp-plus { width: 2.5rem; text-align: right; color: var(--ink-3); }
+.s1-mr-mbox .s1-mr-select { min-width: 11rem; max-width: none; }
+.s1-mr-mbox .s1-mr-select--share { min-width: 5rem; width: 5rem; }
+.s1-mr-dbline { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-2); }
+.s1-mr-dbline > .s1-mr-input { min-width: 0; flex: 1 1 auto; }
+.s1-mr-dbline > .s1-mr-input--year { flex: none; }
+.s1-mr-mbox .s1-mr-ef { table-layout: fixed; }
+.s1-mr-mbox .s1-mr-ef th:first-child { width: 66%; }
+.s1-mr-mbox .s1-mr-actions .s1-notebtn { background: var(--sf-card); border: var(--hairline-width) solid var(--line-strong); border-radius: var(--radius-input); color: var(--brand-ink); font-weight: var(--weight-strong); min-height: 2rem; }
+.s1-mr-btn[aria-pressed="true"].s1-mr-btn--pri { opacity: 1; }
+.s1-mr-btn--pri.is-done { color: var(--state-resolved-fg); background: var(--state-resolved-bg); border-color: var(--state-resolved-line); }

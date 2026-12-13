@@ -76,7 +76,9 @@ describe("the stationary calculation panel in Verification results", () => {
     // The header takes its figures from the live results line, not a sum made here.
     expect(region.textContent).toContain("1,250.0");
     expect(region.textContent).toContain("1,274.7");
-    expect(region.textContent).toContain("+24.7 · within tolerance");
+    expect(region.textContent).toContain("+24.7");
+    // The design shows figures only: no status words, no percentages.
+    expect(region.textContent).not.toMatch(/tolerance|inputs incomplete|Not compared/);
     expect(within(region).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Fuel",
       "Facility · unit",
@@ -89,7 +91,8 @@ describe("the stationary calculation panel in Verification results", () => {
     expect(row.textContent).toContain("Metered bills");
     expect(row.textContent).toContain("3,300.0");
     expect(row.textContent).toContain("3,452.4");
-    expect(row.textContent).toContain("+152.4 (+4.6%) · above tolerance");
+    expect(row.textContent).toContain("+152.4");
+    expect(row.textContent).not.toContain("%");
     // No Examined column and no Total row: neither is in the design.
     expect(row.textContent).not.toContain("Not examined");
     expect(within(region).queryByText("Total")).toBeNull();
@@ -138,7 +141,7 @@ describe("the stationary calculation panel in Verification results", () => {
     expect(within(region).getByRole("button", { name: "Accept" })).toBeTruthy();
   });
 
-  it("shows one block per gas with an equation choice, and the equation's own column", async () => {
+  it("shows one block per gas with an equation choice that offers only Eq1 as selectable", async () => {
     renderScreen();
     const region = await panelRegion();
     fireEvent.click(OPEN_LINE());
@@ -147,14 +150,28 @@ describe("the stationary calculation panel in Verification results", () => {
     expect(within(step3).getByRole("combobox", { name: "GWP set" })).toBeTruthy();
     expect(within(step3).getByText("Options: Eq1, Eq2, Eq3")).toBeTruthy();
     expect(within(step3).getAllByText("Options: Eq1, Eq2")).toHaveLength(2);
-    expect(within(step3).queryByText("Heat content (HHV)")).toBeNull();
-    const equations = within(step3).getAllByRole("combobox", { name: "Equation" });
+    const equations = within(step3).getAllByRole("combobox", { name: "Equation" }) as HTMLSelectElement[];
     expect(equations).toHaveLength(3);
-    fireEvent.change(equations[0], { target: { value: "Eq2" } });
-    expect(within(step3).getByText("Heat content (HHV)")).toBeTruthy();
-    fireEvent.change(equations[2], { target: { value: "Eq3" } });
-    expect(within(step3).getByText("Carbon content (CC)")).toBeTruthy();
-    expect(within(step3).getAllByText("44/12").length).toBeGreaterThan(0);
+    for (const select of equations) {
+      expect(select.value).toBe("Eq1");
+      const options = Array.from(select.options);
+      expect(options[0].textContent).toBe("Eq1 · Fuel × EF");
+      expect(options[0].disabled).toBe(false);
+      expect(options.slice(1).every((o) => o.disabled)).toBe(true);
+    }
+    // The panel never shows an equation the demo cannot calculate.
+    expect(within(step3).queryByText("Heat content (HHV)")).toBeNull();
+    expect(within(step3).queryByText("Carbon content (CC)")).toBeNull();
+  });
+
+  it("has no empty trailing cell after the last boxed column", async () => {
+    renderScreen();
+    const region = await panelRegion();
+    fireEvent.click(OPEN_LINE());
+    const step2 = within(region).getByRole("heading", { name: "Step 2 · Conversion" }).closest("section")!;
+    const cells = Array.from(step2.querySelectorAll("tr")).find((r) => r.textContent?.startsWith("Company"))!.querySelectorAll("td");
+    expect(cells.length).toBeGreaterThan(1);
+    expect(cells[cells.length - 1].textContent).not.toBe("");
   });
 
   it("shows Results per gas, share-adjusted, and the total for the facility, fuel and scope", async () => {

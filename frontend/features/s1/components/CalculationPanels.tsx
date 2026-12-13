@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownRight, ArrowUpRight, Check, ChevronRight, X } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronRight, X } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
 import type { CalcGas, CalcLineGas, CalcLineStatus, CalculationLine, RecalcComparison } from "../api/recalculation";
@@ -53,13 +53,6 @@ function dataSource(fuel: string): string {
   return /natural gas/i.test(fuel) ? "Metered bills" : "Deliveries";
 }
 
-/** The word that goes with a status, so colour is never the only signal. */
-const STATUS_WORD: Record<CalcLineStatus, string> = {
-  above: "above tolerance",
-  within: "within tolerance",
-  not_reported: "not reported",
-};
-
 function comparisonStatus(c: RecalcComparison | undefined): CalcLineStatus | null {
   if (!c) return null;
   if (c.status === "exceeds_tolerance") return "above";
@@ -68,45 +61,18 @@ function comparisonStatus(c: RecalcComparison | undefined): CalcLineStatus | nul
   return null;
 }
 
-function percentText(value: number): string {
-  const text = `${Math.abs(value).toFixed(1)}%`;
-  return value === 0 ? text : `${value > 0 ? "+" : "−"}${text}`;
-}
-
-/** A difference with its status word: red above tolerance, amber within, always with the word. */
-function DiffChip({
-  value,
-  status,
-  pct,
-  incomplete,
-}: {
-  value: number | null;
-  status: CalcLineStatus | null;
-  pct?: number | null;
-  incomplete?: boolean;
-}) {
-  const open = incomplete ? " · inputs incomplete" : "";
-  if (value === null) {
-    return (
-      <span className="s1-muted">
-        {status ? STATUS_WORD[status] : "Not compared"}
-        {open}
-      </span>
-    );
-  }
+/** A difference as the design shows it: the figure only. The arrow and colour carry the direction and the backend's verdict. */
+function DiffChip({ value, status }: { value: number | null; status: CalcLineStatus | null }) {
+  if (value === null) return <span>{DASH}</span>;
   const Arrow = value > 0 ? ArrowUpRight : ArrowDownRight;
-  const word = `${status ? ` · ${STATUS_WORD[status]}` : ""}${open}`;
   const quiet = !differs(value);
   return (
     <span className={`s1-vw-delta${quiet ? " s1-vw-delta--zero" : status === "above" ? "" : " s1-vw-delta--below"}`}>
       {quiet ? null : <Arrow className="s1-vw-ico" aria-hidden />}
       {quiet ? "0" : formatSignedGasTonnes(value)}
-      {pct !== null && pct !== undefined && !quiet ? ` (${percentText(pct)})` : ""}
-      {word}
     </span>
   );
 }
-
 
 const DASH = "—";
 const Missing = () => <span className="s1-sp-missing">not reported</span>;
@@ -132,26 +98,26 @@ interface Col {
   op?: string;
   /** A boxed result column. */
   result?: boolean;
-  tone?: "heat";
 }
 
 function EquationTable({ cols, hasCompany }: { cols: Col[]; hasCompany: boolean }) {
-  const cell = (c: Col, node: ReactNode, side: "co" | "re", i: number) => (
-    <Fragment key={`${side}${i}`}>
-      <td className={`s1-sp-v${c.result ? " is-result" : ""}${c.tone ? ` is-${c.tone}` : ""}`}>{node}</td>
-      <td className="s1-sp-op">{c.op ?? ""}</td>
-    </Fragment>
-  );
+  const row = (side: "co" | "re") =>
+    cols.map((c, i) => (
+      <Fragment key={`${side}${i}`}>
+        <td className={`s1-sp-v${c.result ? " is-result" : ""}`}>{side === "co" && !hasCompany ? DASH : side === "co" ? c.company : c.recomputed}</td>
+        {c.op ? <td className="s1-sp-op">{c.op}</td> : null}
+      </Fragment>
+    ));
   return (
     <div className="s1-vw-scroll">
       <table className="s1-sp-eq">
         <thead>
           <tr>
-            <th />
+            <th className="s1-sp-sidecol" />
             {cols.map((c, i) => (
               <Fragment key={i}>
-                <th className={`s1-sp-h${c.result ? " is-result" : ""}${c.tone ? ` is-${c.tone}` : ""}`}>{c.head}</th>
-                <th className="s1-sp-op" />
+                <th className={`s1-sp-h${c.result ? " is-result" : ""}`}>{c.head}</th>
+                {c.op ? <th className="s1-sp-op" /> : null}
               </Fragment>
             ))}
           </tr>
@@ -159,11 +125,11 @@ function EquationTable({ cols, hasCompany }: { cols: Col[]; hasCompany: boolean 
         <tbody>
           <tr>
             <td className="s1-sp-side">Company</td>
-            {cols.map((c, i) => cell(c, hasCompany ? c.company : <Missing />, "co", i))}
+            {row("co")}
           </tr>
           <tr className="s1-sp-re">
             <td className="s1-sp-side">Recomputed</td>
-            {cols.map((c, i) => cell(c, c.recomputed, "re", i))}
+            {row("re")}
           </tr>
         </tbody>
       </table>
@@ -179,13 +145,13 @@ function ConversionSelect({ label, factor }: { label: string; factor: number }) 
   );
 }
 
-function Pick({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange?: (v: string) => void }) {
+function Pick({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string; disabled?: boolean }[]; onChange?: (v: string) => void }) {
   return (
     <label className="s1-sp-pick">
       <span className="s1-sp-pick__label">{label}</span>
       <select className="s1-sp-select" value={value} disabled={!onChange} onChange={(e) => onChange?.(e.target.value)}>
         {options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} disabled={o.disabled}>
             {o.label}
           </option>
         ))}
@@ -211,7 +177,6 @@ function Step3({
   gwpError: string | null;
   onGwp: (value: string) => void;
 }) {
-  const [equation, setEquation] = useState<Record<CalcGas, string>>({ CH4: "Eq1", N2O: "Eq1", CO2: "Eq1" });
   const theirs = (gas: CalcGas): CalcLineGas | undefined => line.company?.step3.gases.find((g) => g.gas === gas);
   const mine = (gas: CalcGas): CalcLineGas | undefined => line.step3.gases.find((g) => g.gas === gas);
   return (
@@ -233,7 +198,6 @@ function Step3({
       {GAS_ORDER.map((gas) => {
         const g = mine(gas);
         const c = theirs(gas);
-        const eq = equation[gas];
         const sub = GAS_LABEL[gas];
         const val = (x: CalcLineGas | undefined, pick: (x: CalcLineGas) => string) => (x ? pick(x) : DASH);
         const activity: Col = {
@@ -253,48 +217,27 @@ function Step3({
           { head: "GWP", company: val(c, (x) => qty(x.gwp.value)), recomputed: val(g, (x) => qty(x.gwp.value)), op: "=" },
           { head: `${sub} (mtCO₂e)`, company: val(c, (x) => formatGasTonnes(x.co2e_t)), recomputed: val(g, (x) => formatGasTonnes(x.co2e_t)), result: true },
         ];
-        // Only Eq1 is calculated by the system; Eq2 and Eq3 show their columns with no values.
-        const cols: Col[] =
-          eq === "Eq2"
-            ? [
-                { ...activity },
-                { head: "Heat content (HHV)", company: DASH, recomputed: DASH, op: "×", tone: "heat" },
-                { head: "Emission factor", company: DASH, recomputed: DASH, op: "×" },
-                { ...unit, head: "Unit conversion", company: DASH, recomputed: unit.recomputed },
-                { ...tail[0], company: DASH, recomputed: DASH },
-                { ...tail[1], company: DASH, recomputed: DASH },
-                { ...tail[2], company: DASH, recomputed: DASH },
-              ]
-            : eq === "Eq3"
-              ? [
-                  { ...activity },
-                  { head: "Carbon content (CC)", company: DASH, recomputed: DASH, op: "×" },
-                  { head: "44/12", company: <strong>44/12</strong>, recomputed: <strong>44/12</strong>, op: "×" },
-                  { ...unit, company: DASH },
-                  { ...tail[0], company: DASH, recomputed: DASH },
-                  { ...tail[1], company: DASH, recomputed: DASH },
-                  { ...tail[2], company: DASH, recomputed: DASH },
-                ]
-              : [
-                  activity,
-                  {
-                    head: "Emission factor",
-                    company: val(c, (x) => `${qty(x.ef.value)} ${x.ef.unit}`),
-                    recomputed: val(g, (x) => `${qty(x.ef.value)} ${x.ef.unit}`),
-                    op: "×",
-                  },
-                  unit,
-                  ...tail,
-                ];
+        const cols: Col[] = [
+          activity,
+          {
+            head: "Emission factor",
+            company: val(c, (x) => `${qty(x.ef.value)} ${x.ef.unit}`),
+            recomputed: val(g, (x) => `${qty(x.ef.value)} ${x.ef.unit}`),
+            op: "×",
+          },
+          unit,
+          ...tail,
+        ];
         return (
           <div key={gas} className="s1-sp-gas">
             <div className="s1-sp-gas__head">
               <strong>{sub}</strong>
               <Pick
                 label="Equation"
-                value={eq}
-                options={EQUATION_OPTIONS[gas].map((v) => ({ value: v, label: EQUATIONS[v] }))}
-                onChange={(v) => setEquation((cur) => ({ ...cur, [gas]: v }))}
+                value="Eq1"
+                // The demo has no heat or carbon content data: only Eq1 can be calculated.
+                options={EQUATION_OPTIONS[gas].map((v) => ({ value: v, label: EQUATIONS[v], disabled: v !== "Eq1" }))}
+                onChange={() => {}}
               />
               <span className="s1-sp-gas__opts">Options: {EQUATION_OPTIONS[gas].join(", ")}</span>
             </div>
@@ -331,7 +274,6 @@ function LineDetail({
   const share = line.consolidated_share_pct / 100;
   const total = line.step1.total;
   const step2 = line.step2;
-  const mixed = line.step1.rows.some((r) => r.unit !== total.unit);
 
   async function changeGwp(value: string) {
     setGwpBusy(true);
@@ -409,7 +351,6 @@ function LineDetail({
                 <th aria-hidden />
                 <th>Company values</th>
                 <th>Recomputed (accepted values)</th>
-                {mixed ? <th>In {total.unit}</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -425,14 +366,13 @@ function LineDetail({
                     <Missing />
                   </td>
                   <td className="s1-sp-shade">{r.quantity === null ? DASH : `${qty(r.counted_quantity)} ${r.unit}`}</td>
-                  {mixed ? <td className="s1-sp-shade">{r.counted_in_base === null ? DASH : `${qty(r.counted_in_base)} ${total.unit}`}</td> : null}
                 </tr>
               ))}
               <tr className="s1-sp-t1__total">
                 <td>Total</td>
-                <td className="s1-sp-op">=</td>
+                <td className="s1-sp-plus">=</td>
                 <td>{company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : <Missing />}</td>
-                <td className="s1-sp-shade is-result" colSpan={mixed ? 2 : 1}>
+                <td className="s1-sp-shade is-result">
                   {qty(total.quantity)} {total.unit}
                 </td>
               </tr>
@@ -490,7 +430,6 @@ function LineDetail({
 
       <div className="s1-sp-foot">
         <button className={`s1-button s1-sp-accept${accepted ? " is-done" : ""}`} type="button" aria-pressed={accepted} onClick={accept}>
-          {accepted ? <Check className="s1-vw-ico" aria-hidden /> : null}
           Accept
         </button>
         <Notes line={line} part="line" name="Line" />
@@ -555,7 +494,7 @@ export function CalculationPanels({
       </span>
       <span>
         <span className="s1-muted">Difference </span>
-        <DiffChip value={difference} status={status} incomplete={head?.inputs_incomplete} />
+        <DiffChip value={difference} status={status} />
       </span>
     </span>
   );
@@ -565,7 +504,8 @@ export function CalculationPanels({
       <div className={`s1-vw-box s1-cp-cat s1-sp${open ? " is-open" : ""}`}>
         {open ? (
           <header className="s1-sp-head">
-            <div>
+            <span className="s1-sp-dot" aria-hidden />
+            <div className="s1-sp-head__text">
               <h3 className="s1-sp-title">{STATIONARY.title}</h3>
               {figures}
             </div>
@@ -608,7 +548,7 @@ export function CalculationPanels({
                         <td className="s1-vw-num">{line.reported_total_co2e_t === null ? DASH : formatGasTonnes(line.reported_total_co2e_t)}</td>
                         <td className="s1-vw-num">{formatGasTonnes(line.results.total_co2e_t)}</td>
                         <td className="s1-vw-num">
-                          <DiffChip value={line.difference_t} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />
+                          <DiffChip value={line.difference_t} status={line.status} />
                         </td>
                       </tr>
                       {isOpen ? (

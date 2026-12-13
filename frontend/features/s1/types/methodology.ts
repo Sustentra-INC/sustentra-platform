@@ -36,6 +36,8 @@ export interface FacilityRow {
   changedFrom: number | null;
   /** What the share was before the verifier edited it, per approach. */
   original: Partial<Record<BoundaryApproach, number>>;
+  /** Earlier names, newest last, for Revert. */
+  prevNames?: string[];
   /** Added by the verifier. */
   added?: boolean;
 }

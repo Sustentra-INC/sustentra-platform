@@ -31,6 +31,7 @@ import {
   boxStatus,
   boxVisible,
   canRevert,
+  canRevertFacility,
   correctedFrom,
   currentApproach,
   editFactor,
@@ -39,6 +40,8 @@ import {
   markRequested,
   resolveFactor,
   resolveGwp,
+  revertApproach,
+  revertFacility,
   revertFactor,
   revertGwp,
   revertValue,
@@ -50,7 +53,6 @@ import {
   type Section,
 } from "../utils/methodologyReview";
 import { AddToRequestsModal } from "./AddToRequestsModal";
-import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
 
 /**
@@ -97,9 +99,6 @@ export function MethodologyReview({
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
           <h1>Methodology review</h1>
-          <InfoTip label="Methodology review">
-            The boundary and methods the client&rsquo;s GHG report states. Accept or correct each box; every change is recorded.
-          </InfoTip>
         </div>
       </header>
 
@@ -171,8 +170,8 @@ function BoxFrame({
   const source = BOX_SOURCES[box.id];
   const entries = state.log.filter((e) => e.box === box.id);
   return (
-    <div className={`s1-mr-box s1-mr-mbox${issue ? " has-issue" : ""}`} aria-label={box.title} role="group">
-      <div className="s1-mr-box__title">{box.title}</div>
+    <div className="s1-mr-box s1-mr-mbox" aria-label={box.title} role="group">
+      {box.id === "base" ? null : <div className="s1-mr-box__title">{box.title}</div>}
       <div className="s1-mr-mbox__body">{children}</div>
       <div className="s1-mr-mbox__foot">
         <div className="s1-mr-actions">
@@ -187,11 +186,11 @@ function BoxFrame({
             History
           </button>
           <button
-            className="s1-mr-btn s1-mr-btn--pri"
+            className={`s1-mr-btn s1-mr-btn--pri${status.accepted ? " is-done" : ""}`}
             type="button"
-            disabled={issue || status.accepted}
+            disabled={issue}
             aria-pressed={status.accepted}
-            onClick={() => onChange((s) => acceptBox(s, box.id, who()))}
+            onClick={() => !status.accepted && onChange((s) => acceptBox(s, box.id, who()))}
           >
             {status.accepted ? "Accepted" : "Accept"}
           </button>
@@ -221,7 +220,7 @@ function RevertButton({ label, disabled, onClick }: { label: string; disabled: b
 /* ================================ lines ================================ */
 
 /** A free-text line, edited in place; the change is kept when the field is left. */
-function TextLine({ id, label, state, onChange, who, rows = 3, single = false }: { id: string; label: string; state: MethodologyState; onChange: Update; who: Who; rows?: number; single?: boolean }) {
+function TextLine({ id, label, state, onChange, who, rows = 3, single = false, showLabel = true }: { id: string; label: string; state: MethodologyState; onChange: Update; who: Who; rows?: number; single?: boolean; showLabel?: boolean }) {
   const value = str(state.values[id]);
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
@@ -230,7 +229,7 @@ function TextLine({ id, label, state, onChange, who, rows = 3, single = false }:
   };
   const shown = draft ?? value;
   return (
-    <Line label={label} revert={<RevertButton label={label} disabled={!canRevert(state, id)} onClick={() => onChange((s) => revertValue(s, id, who(), label))} />}>
+    <Line label={label} showLabel={showLabel} revert={<RevertButton label={label} disabled={!canRevert(state, id)} onClick={() => onChange((s) => revertValue(s, id, who(), label))} />}>
       {single ? (
         <input className="s1-mr-input" aria-label={label} placeholder="Not detected" value={shown} onChange={(e) => setDraft(e.target.value)} onBlur={commit} />
       ) : (
@@ -275,7 +274,7 @@ function BoxBody({ box, state, onChange, who }: { box: BoxDef; state: Methodolog
         <Line
           label="Organizational boundary approach"
           showLabel={false}
-          revert={<RevertButton label="organizational boundary approach" disabled={!canRevert(state, "approach")} onClick={() => onChange((s) => revertValue(s, "approach", who(), "the organizational boundary approach"))} />}
+          revert={<RevertButton label="organizational boundary approach" disabled={!canRevert(state, "approach")} onClick={() => onChange((s) => revertApproach(s, who()))} />}
         >
           <select
             className="s1-select s1-mr-select s1-mr-select--wide"
@@ -295,10 +294,10 @@ function BoxBody({ box, state, onChange, who }: { box: BoxDef; state: Methodolog
     case "facilities":
       return <FacilityTable {...common} />;
     case "excluded":
-      return <TextLine id="excluded" label={box.title} {...common} />;
+      return <TextLine id="excluded" label={box.title} showLabel={false} {...common} />;
     case "acquisitions":
     case "leased":
-      return <TextLine id={box.id} label={box.title} {...common} />;
+      return <TextLine id={box.id} label={box.title} showLabel={false} {...common} />;
     case "gases":
       return (
         <>
@@ -316,7 +315,7 @@ function BoxBody({ box, state, onChange, who }: { box: BoxDef; state: Methodolog
     case "market":
       return <YesNoLines prefix="mkt" names={PURCHASED} {...common} />;
     case "instruments":
-      return <TextLine id="instruments" label={box.title} {...common} />;
+      return <TextLine id="instruments" label={box.title} showLabel={false} {...common} />;
     case "biogenic":
       return <YesNoLines prefix="bio" names={["Direct Biogenic", "Indirect Biogenic"]} {...common} />;
     case "exclusions":
@@ -411,8 +410,8 @@ function CalculationLines({ state, onChange, who }: { state: MethodologyState; o
       <TextLine id="calc:approach" label="Calculation approach" rows={4} {...common} />
       <Line label="Process-specific calculations, including tools or models used" revert={<RevertButton label="process-specific calculations" disabled={!canRevert(state, "calc:process")} onClick={() => onChange((s) => revertValue(s, "calc:process", who(), "the process-specific calculations"))} />}>
         <div className="s1-mr-stack">
-          <textarea className="s1-mr-input" rows={3} aria-label="Process-specific calculations" placeholder="Not detected" value={str(process.text)} onChange={(e) => setProcess("text", e.target.value)} />
-          <input className="s1-mr-input" aria-label="Process-specific calculations weblink" placeholder="Weblink" value={str(process.link)} onChange={(e) => setProcess("link", e.target.value)} />
+          <BlurInput multiline rows={3} label="Process-specific calculations" placeholder="Not detected" value={str(process.text)} onCommit={(v) => setProcess("text", v)} />
+          <BlurInput label="Process-specific calculations weblink" value={str(process.link)} onCommit={(v) => setProcess("link", v)} />
         </div>
       </Line>
       {lineVisible(state, "calc:estimation") ? <TextLine id="calc:estimation" label="Estimation method for missing data" {...common} /> : null}
@@ -437,7 +436,7 @@ function CalculationLines({ state, onChange, who }: { state: MethodologyState; o
               ))}
             </div>
             {selected.includes("Other") ? (
-              <input className="s1-mr-input" aria-label="Other source records" value={str(sources.other)} onChange={(e) => setSources({ selected, other: e.target.value })} />
+              <BlurInput label="Other source records" value={str(sources.other)} onCommit={(v) => setSources({ selected, other: v })} />
             ) : null}
           </div>
         </Line>
@@ -487,14 +486,12 @@ function FacilityTable({ state, onChange, who }: { state: MethodologyState; onCh
                         ))}
                       </select>
                     ) : (
-                      <input
-                        className="s1-mr-input s1-mr-input--pct"
-                        type="number"
-                        min={0}
-                        max={100}
-                        aria-label={`Share (${approach}) for ${row.name || "new facility"}`}
-                        value={share}
-                        onChange={(e) => e.target.value !== "" && onChange((s) => setShare(s, row.id, Number(e.target.value), who()))}
+                      <BlurInput
+                        number
+                        className="s1-mr-input--pct"
+                        label={`Share (${approach}) for ${row.name || "new facility"}`}
+                        value={String(share)}
+                        onCommit={(v) => v !== "" && onChange((s) => setShare(s, row.id, Number(v), who()))}
                       />
                     )}
                     %
@@ -503,6 +500,13 @@ function FacilityTable({ state, onChange, who }: { state: MethodologyState; onCh
                 <td>
                   {row.changedFrom !== null && !accepted ? <span className="s1-mr-chip s1-mr-chip--corrected">Changed from {row.changedFrom}%</span> : null}
                   {corrected !== null ? <span className="s1-mr-chip s1-mr-chip--corrected">Corrected from {corrected}%</span> : null}
+                </td>
+                <td>
+                  <RevertButton
+                    label={`facility ${row.name || "new facility"}`}
+                    disabled={!canRevertFacility(row, approach)}
+                    onClick={() => onChange((s) => revertFacility(s, row.id, who()))}
+                  />
                 </td>
               </tr>
             );
@@ -515,6 +519,39 @@ function FacilityTable({ state, onChange, who }: { state: MethodologyState; onCh
         </button>
       </div>
     </div>
+  );
+}
+
+/** An input that keeps its text while typing and hands it over when the field is left, so one edit is one history entry. */
+function BlurInput({
+  value,
+  onCommit,
+  label,
+  placeholder,
+  multiline = false,
+  rows = 3,
+  number = false,
+  className = "",
+}: {
+  value: string;
+  onCommit: (value: string) => void;
+  label: string;
+  placeholder?: string;
+  multiline?: boolean;
+  rows?: number;
+  number?: boolean;
+  className?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const done = () => {
+    if (draft !== null && draft !== value) onCommit(draft);
+    setDraft(null);
+  };
+  const shared = { className: `s1-mr-input ${className}`.trim(), "aria-label": label, placeholder, value: draft ?? value, onBlur: done };
+  return multiline ? (
+    <textarea {...shared} rows={rows} onChange={(e) => setDraft(e.target.value)} />
+  ) : (
+    <input {...shared} type={number ? "number" : "text"} {...(number ? { min: 0, max: 100 } : {})} onChange={(e) => setDraft(e.target.value)} />
   );
 }
 
@@ -539,7 +576,7 @@ function FacilityName({ value, onCommit }: { value: string; onCommit: (name: str
 function FactorList({ scope, state, onChange, who }: { scope: FactorScope; state: MethodologyState; onChange: Update; who: Who }) {
   return (
     <div className="s1-mr-scroll">
-      <table className="s1-mr-table s1-mr-factors">
+      <table className="s1-mr-table s1-mr-factors s1-mr-ef">
         <thead>
           <tr>
             <th>Database</th>
@@ -572,7 +609,7 @@ function FactorLine({ row, scope, onChange, who }: { row: FactorRow; scope: Fact
   return (
     <tr className={row.issue ? "is-flagged" : undefined}>
       <td>
-        <div className="s1-mr-inline">
+        <div className="s1-mr-dbline">
           <input className="s1-mr-input" aria-label="Database" value={shown.database} onChange={(e) => setDraft({ database: e.target.value, year: shown.year })} onBlur={commit} />
           <input className="s1-mr-input s1-mr-input--year" aria-label="Year" value={shown.year} onChange={(e) => setDraft({ database: shown.database, year: e.target.value })} onBlur={commit} />
         </div>
