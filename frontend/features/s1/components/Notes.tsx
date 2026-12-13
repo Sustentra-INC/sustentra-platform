@@ -25,7 +25,7 @@ export interface NotesContextValue {
 export const NotesContext = createContext<NotesContextValue | null>(null);
 
 /** The note icon: muted with "Add an internal note", accent with a count once there are notes. */
-export function NoteButton({ target, name }: { target: NoteTarget; name: string }) {
+export function NoteButton({ target, name, label: text }: { target: NoteTarget; name: string; /** A word beside the icon, where a design shows one. */ label?: string }) {
   const notes = useContext(NotesContext);
   // The open popover's anchor: this button.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -48,6 +48,7 @@ export function NoteButton({ target, name }: { target: NoteTarget; name: string 
         }}
       >
         <IconNote size={16} aria-hidden />
+        {text}
         {count ? <CountBadge>{count}</CountBadge> : null}
       </button>
       {anchor ? (

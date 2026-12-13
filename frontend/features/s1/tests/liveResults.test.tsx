@@ -755,10 +755,10 @@ function renderScreen(engagement: EngagementConfig = ENGAGEMENT) {
 }
 
 describe("Verification results in backend mode", () => {
-  it("renders the demo's boxes from the live recalculation, with inputs and data quality checks above them", async () => {
+  it("renders the demo's boxes from the live recalculation, with data quality checks above them and no inputs box", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    expect(screen.getByRole("region", { name: "Recalculation inputs" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
     expect(screen.getByRole("region", { name: "Data quality checks" })).toBeTruthy();
     // The legacy table and its Results / Findings switch are gone.
     expect(screen.queryByRole("button", { name: /Findings/ })).toBeNull();

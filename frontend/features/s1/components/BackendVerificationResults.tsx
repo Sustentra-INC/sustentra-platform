@@ -16,7 +16,6 @@ import type { TeamMember } from "../types/engagement";
 import type { VerificationStore } from "../verification/verificationStore";
 import { CalculationPanels } from "./CalculationPanels";
 import { QualityChecksPanel } from "./QualityChecksPanel";
-import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
 
 /**
@@ -48,7 +47,6 @@ export function BackendVerificationResults({
   onError,
   onOpenDocument,
   focusLineKey,
-  onOpenEvidence,
 }: {
   engagement: EngagementConfig;
   store: VerificationStore;
@@ -60,15 +58,11 @@ export function BackendVerificationResults({
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   /** Opens the calculation panel holding this line key, with the line expanded (Evidence links here). */
   focusLineKey?: string;
-  /** Shows "Open in Evidence" on each line; called with the line key. */
-  onOpenEvidence?: (lineKey: string) => void;
 }) {
   const engagementId = engagement.engagementId;
   const [result, setResult] = useState<Recalculation | null>(null);
   const [reference, setReference] = useState<RecalculationReference | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
   // Bumped to fetch again (after a save, or "Try again"); also resets the inputs panel.
   const [attempt, setAttempt] = useState(0);
   // The parent passes a fresh callback every render; keep the latest without refetching.
@@ -98,9 +92,7 @@ export function BackendVerificationResults({
   }, [engagementId, attempt]);
 
   /** Saves and refetches. Resolves to the error message, or null when saved (or the session ended). */
-  async function save(next: RecalculationSettings, { quiet = false }: { quiet?: boolean } = {}): Promise<string | null> {
-    setSaving(true);
-    setSaveError(null);
+  async function save(next: RecalculationSettings): Promise<string | null> {
     try {
       await onSaveInputs(next);
       setAttempt((n) => n + 1);
@@ -108,10 +100,7 @@ export function BackendVerificationResults({
     } catch (error) {
       if (onErrorRef.current(error)) return null;
       const message = `Not saved. ${userFacingApiError(error)}`;
-      if (!quiet) setSaveError(message);
       return message;
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -169,18 +158,14 @@ export function BackendVerificationResults({
         result.calculation_lines?.length ? (
           <CalculationPanels
             lines={result.calculation_lines}
-            unplaced={result.calculation_unplaced}
-            inputs={result.calculation_line_inputs}
             comparisons={result.comparisons}
             gwpSet={result.gwp_set}
             settings={engagement.recalculation ?? {}}
-            onSave={(next) => save(next, { quiet: true })}
+            onSave={(next) => save(next)}
             store={store}
             team={examinerOptions(engagement)}
             signedInLogin={engagement.signedInLogin}
-            onOpenDocument={onOpenDocument}
             focusLineKey={focusLineKey}
-            onOpenEvidence={onOpenEvidence}
           />
         ) : null
       }
@@ -188,15 +173,6 @@ export function BackendVerificationResults({
         <>
           {/* Folded, its count in the header: the boxes lead the page, as in the demo. */}
           {result.quality_checks ? <QualityChecksPanel checks={result.quality_checks} initiallyOpen={false} /> : null}
-          <RecalculationInputs
-            key={`${engagementId}:${attempt}`}
-            result={result}
-            reference={reference}
-            settings={engagement.recalculation ?? {}}
-            saving={saving}
-            error={saveError}
-            onSave={(next) => void save(next)}
-          />
         </>
       }
     />

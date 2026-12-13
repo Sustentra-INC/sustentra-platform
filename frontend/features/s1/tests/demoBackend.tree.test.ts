@@ -172,13 +172,14 @@ describe("the staging screens over the demo backend", () => {
     expect(screen.getAllByText(/Activity quantity: fuel quantity combusted/).length).toBeGreaterThan(0);
   });
 
-  it("renders the calculation panels, inputs and data quality checks", async () => {
+  it("renders the stationary calculation panel and data quality checks, with no inputs box and no other panel", async () => {
     const store = renderHook(() => useVerificationStore()).result;
     render(createElement(BackendVerificationResults, { engagement: engagementConfig, store: store.current, onSaveInputs: async () => {}, onError: () => false }));
     expect(await screen.findByRole("region", { name: "Calculation by line" })).toBeTruthy();
     expect(screen.getByText(/Scope 1 › Stationary combustion/)).toBeTruthy();
-    expect(screen.getByText(/Scope 1 › Mobile combustion/)).toBeTruthy();
-    expect(screen.getByText(/Scope 2 › Purchased electricity/)).toBeTruthy();
+    expect(screen.queryByText(/Scope 1 › Mobile combustion/)).toBeNull();
+    expect(screen.queryByText(/Scope 2 › Purchased electricity/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
     expect(screen.getByRole("region", { name: "Data quality checks" })).toBeTruthy();
     expect(screen.getAllByText(/Kent Cannery/).length).toBeGreaterThan(0);
   });

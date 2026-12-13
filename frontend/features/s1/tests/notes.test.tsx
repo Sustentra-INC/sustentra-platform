@@ -146,11 +146,13 @@ describe("notes on Verification", () => {
       </WithNotes>
     );
     const scope1 = await screen.findByRole("button", { name: "Add an internal note on Scope 1" });
-    for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂", "Scope 1 › Stationary combustion"]) {
+    for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"]) {
       expect(screen.getByRole("button", { name: `Add an internal note on ${name}` })).toBeInTheDocument();
     }
-    // The first panel is open: one icon per calculation line.
+    // An opened line carries a Notes button on each of its boxes and one at its foot.
     const region = screen.getByRole("region", { name: "Calculation by line" });
+    fireEvent.click(within(region).getByRole("button", { name: /Kent Cannery/ }));
+    expect(within(region).getAllByRole("button", { name: /^Add an internal note on Natural gas · Kent Cannery/ })).toHaveLength(6);
     const lineIcons = within(region).getAllByRole("button", { name: /^Add an internal note on (?!Scope)/ });
     expect(lineIcons.length).toBeGreaterThan(0);
 
