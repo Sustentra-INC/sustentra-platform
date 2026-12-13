@@ -218,10 +218,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // saved decisions per document, laid over the machine's view of the evidence.
   const [workspaceFields, setWorkspaceFields] = useState<ExtractedField[]>([]);
   const [documentDecisions, setDocumentDecisions] = useState<Record<string, DocumentDecision>>({});
-  // Demo: the documents saved from Requests (W-07) reach the demo backend's Supporting documents
+  // Demo: the documents saved from Requests (W-07), and the sample invoice, reach the demo backend's Supporting documents
   // tree with their values as the app holds them. Set while rendering, before any screen asks for the tree.
   if (dataMode === "fixture") {
-    const fromRequests = evidenceItems.filter((d) => d.fromRequestId);
+    const fromRequests = evidenceItems.filter((d) => d.fromRequestId || d.documentId === DEMO_INVOICE_ID);
     const ids = new Set(fromRequests.map((d) => d.documentId));
     setDemoAddedDocuments(fromRequests, reviewValues.filter((v) => ids.has(v.documentId)));
     // Every value as the app holds it: the tree's % accepted follows each Accept (W-13).
