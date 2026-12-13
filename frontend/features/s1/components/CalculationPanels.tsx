@@ -351,7 +351,7 @@ function LineDetail({
   const [draft, setDraft] = useState("");
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
-  const anyEntered = line.step1.rows.some((r) => entered[reportedRecordKey(line.key, r.period_start, r.period_end)] !== undefined);
+  const allEntered = line.step1.rows.length > 0 && line.step1.rows.every((r) => entered[reportedRecordKey(line.key, r.period_start, r.period_end)] !== undefined);
 
   async function changeGwp(value: string) {
     setGwpBusy(true);
@@ -519,7 +519,7 @@ function LineDetail({
                 <td>{company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : <Missing />}</td>
                 <td className="s1-sp-shade is-result">
                   {qty(total.quantity)} {total.unit}
-                  {anyEntered && company ? <Diff company={company.activity.quantity} recomputed={total.quantity} format={qty} /> : null}
+                  {allEntered && company ? <Diff company={company.activity.quantity} recomputed={total.quantity} format={qty} /> : null}
                 </td>
               </tr>
             </tbody>

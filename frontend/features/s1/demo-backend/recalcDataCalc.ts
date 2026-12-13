@@ -247,12 +247,12 @@ export function calculate(): Calculated {
     const step1 = step1Of(used);
     const step2 = plan.step2(step1.total);
     const own = gasLines(plan.gases(step2), inputs.gwp_set);
-    // Company values entered per record (Step 1's "+") replace the line's annual figure with their sum.
+    // Company values entered per record (Step 1's "+") only compare record by record, until every record has one: then their sum is the company's activity.
     const entered = used.flatMap(({ r }) => {
       const value = inputs.settings.reported_records?.[reportedRecordKey(ml.key, r.start, r.end)];
       return typeof value === "number" ? [value] : [];
     });
-    const companyActivity: CalcQuantity | null = entered.length ? { quantity: round(entered.reduce((a, b) => a + b, 0), 4), unit: step1.total.unit } : activity[ml.key] ?? null;
+    const companyActivity: CalcQuantity | null = entered.length === used.length ? { quantity: round(entered.reduce((a, b) => a + b, 0), 4), unit: step1.total.unit } : activity[ml.key] ?? null;
     let company: CalculationLine["company"] = null;
     if (companyActivity) {
       const cStep2 = plan.step2(companyActivity);
