@@ -118,7 +118,8 @@ import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
 import { MethodologyReview } from "../components/MethodologyReview";
-import { emptyMethodologyReview, methodologyStated } from "../fixtures/methodology/methodologyReview";
+import { emptyMethodologyReview } from "../fixtures/methodology/methodologyReview";
+import { usableMethodology } from "../utils/methodologyReview";
 import type { MethodologyState } from "../types/methodology";
 
 type ActiveView =
@@ -329,7 +330,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     persisted?.inScopeFields ?? (dataMode === "fixture" ? inScopeFieldPlaceholders : [])
   );
   // Methodology review (demo): the verifier's acceptances and changes to the stated methodology.
-  const [methodology, setMethodology] = useState<MethodologyState>(() => persisted?.methodology ?? emptyMethodologyReview());
+  const [methodology, setMethodology] = useState<MethodologyState>(() => usableMethodology(persisted?.methodology) ?? emptyMethodologyReview());
   // Backend mode: the methodology decisions' history, for the activity log.
   const [methodologyActivity, setMethodologyActivity] = useState<{ at: string; who: string; what: string }[]>([]);
 
@@ -1274,7 +1275,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             serverRecordsActor={dataMode === "backend"}
           />
         ) : activeView.name === "methodology" ? (
-          STAGING_SCREENS ? (
+          dataMode === "backend" ? (
             <BackendMethodologyReview
               engagementId={engagement.engagementId}
               onOpenDocument={openExtraction}
@@ -1283,10 +1284,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             />
           ) : (
             <MethodologyReview
-              stated={methodologyStated}
-              review={methodology}
+              state={methodology}
               onChange={setMethodology}
               verifier={engagement.engagementTeam?.find((m) => m.login === engagement.signedInLogin)?.name ?? DEMO_ACTOR ?? "Verifier"}
+              onOpenDocument={openExtraction}
+              engagement={engagementForUser}
+              onSaveAsk={requests.saveAsk}
             />
           )
         ) : activeView.name === "results" ? (
