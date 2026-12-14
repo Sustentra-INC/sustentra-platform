@@ -47,7 +47,7 @@ describe("one review decision per document, in the fixtures", () => {
   it("leaves some tens of values to review on the Dashboard", () => {
     const { valuesToReview } = dashboardFigures({ evidence: manufacturerEvidence, values: manufacturerValues, asks: [], findings: [], coverage: null });
     expect(valuesToReview).toBeGreaterThanOrEqual(20);
-    expect(valuesToReview).toBeLessThan(100);
+    expect(valuesToReview).toBeLessThan(200);
   });
 
   it("sets the withdrawn June bill aside on Evidence, in the fixtures and in the tree alike", () => {

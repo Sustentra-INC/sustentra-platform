@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { render, renderHook, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -172,14 +172,18 @@ describe("the staging screens over the demo backend", () => {
     expect(screen.getAllByText(/Activity quantity: fuel quantity combusted/).length).toBeGreaterThan(0);
   });
 
-  it("renders the calculation panels, inputs and data quality checks", async () => {
+  it("shows no calculation panel until the stationary row is clicked, and no data quality bar or inputs box", async () => {
     const store = renderHook(() => useVerificationStore()).result;
     render(createElement(BackendVerificationResults, { engagement: engagementConfig, store: store.current, onSaveInputs: async () => {}, onError: () => false }));
+    const category = await screen.findByText("Stationary combustion", { selector: ".s1-vw-cat" });
+    expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
+    fireEvent.click(category.closest("tr")!);
     expect(await screen.findByRole("region", { name: "Calculation by line" })).toBeTruthy();
-    expect(screen.getByText(/Scope 1 › Stationary combustion/)).toBeTruthy();
-    expect(screen.getByText(/Scope 1 › Mobile combustion/)).toBeTruthy();
-    expect(screen.getByText(/Scope 2 › Purchased electricity/)).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Data quality checks" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Scope 1 › Stationary combustion" })).toBeTruthy();
+    expect(screen.queryByText(/Scope 1 › Mobile combustion/)).toBeNull();
+    expect(screen.queryByText(/Scope 2 › Purchased electricity/)).toBeNull();
     expect(screen.getAllByText(/Kent Cannery/).length).toBeGreaterThan(0);
   });
 });

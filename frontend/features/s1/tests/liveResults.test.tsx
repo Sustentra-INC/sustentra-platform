@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import postcss from "postcss";
 import { describe, expect, it, vi } from "vitest";
 
@@ -12,7 +12,6 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
   api: vi.fn((path: string) => Promise.resolve(responses.byPath[path])),
 }));
 
-import { api } from "../../../lib/api";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
 import type { Recalculation, RecalculationReference } from "../api/recalculation";
 import { BackendVerificationResults, examinerOptions, resultsBasis } from "../components/BackendVerificationResults";
@@ -25,8 +24,7 @@ import { verificationLines } from "../fixtures/verification/resultsDataset";
 import type { EngagementConfig } from "../types";
 import type { EvidenceSource, ResultLine } from "../types/verificationResults";
 import { liveStatementFigures } from "../utils/outputStatement";
-import { buildResultBoxes, examinationKey, lineRecomputed, testedExaminationKeys } from "../utils/verificationTable";
-import { useWorkpaperSync } from "../verification/useWorkpaperSync";
+import { buildResultBoxes, lineRecomputed, testedExaminationKeys } from "../utils/verificationTable";
 import { useVerificationStore } from "../verification/verificationStore";
 import liveExample from "./fixtures/recalculationLive.json";
 import probeExample from "./fixtures/recalculationCompareProbes.json";
@@ -370,30 +368,19 @@ describe("the calculation panel on live data", () => {
     expect(text(facilityA.steps[0].how)).toBe("electricity (MWh) x (1 - coverage %): electricity 1,200 MWh; coverage 30%");
   });
 
-  it("opens the card with its steps, the system's cause and the records behind an amount", async () => {
+  it("a click on a Scope 1 row opens Claire's stationary panel only, and never the old drawer", async () => {
     responses.byPath["/engagements/ENG-1/recalculation"] = LIVE;
     responses.byPath["/reference/recalculation"] = REFERENCE;
     const store = renderHook(() => useVerificationStore()).result;
-    const opened: string[] = [];
-    render(
-      <BackendVerificationResults
-        engagement={ENGAGEMENT}
-        store={store.current}
-        onSaveInputs={async () => {}}
-        onError={() => false}
-        onOpenDocument={(id) => opened.push(id)}
-      />
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Natural Gas" }));
-    const panel = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
-    expect(within(panel).getByText("Checked by system")).toBeTruthy();
-    expect(within(panel).getByText(/only the client's totals are entered/)).toBeTruthy();
-    // The CO₂, CH₄ and N₂O steps each read the same fuel energy.
-    fireEvent.click(within(panel).getAllByRole("button", { name: "24,000 mmBtu" })[0]);
-    const source = within(panel).getByRole("region", { name: "Source" });
-    expect(within(source).getByText("3 reviewed records")).toBeTruthy();
-    fireEvent.click(within(source).getByRole("button", { name: "GAS-FEB.pdf" }));
-    expect(opened).toEqual(["GAS-FEB"]);
+    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Diesel Fuel" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Natural Gas" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    for (const old of ["Checked by system", "All facilities", /Record examination/, /Register finding/, /only the client's totals/]) {
+      expect(screen.queryByText(old)).toBeNull();
+    }
   });
 });
 
@@ -742,7 +729,6 @@ const ENGAGEMENT: EngagementConfig = {
   signedInName: "Dana",
 };
 
-const NOOP = () => {};
 
 function renderScreen(engagement: EngagementConfig = ENGAGEMENT) {
   responses.byPath["/engagements/ENG-1/recalculation"] = LIVE;
@@ -755,11 +741,11 @@ function renderScreen(engagement: EngagementConfig = ENGAGEMENT) {
 }
 
 describe("Verification results in backend mode", () => {
-  it("renders the demo's boxes from the live recalculation, with inputs and data quality checks above them", async () => {
+  it("renders the demo's boxes from the live recalculation, with no data quality bar and no inputs box", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    expect(screen.getByRole("region", { name: "Recalculation inputs" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Data quality checks" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
     // The legacy table and its Results / Findings switch are gone.
     expect(screen.queryByRole("button", { name: /Findings/ })).toBeNull();
 
@@ -777,64 +763,6 @@ describe("Verification results in backend mode", () => {
     const market = within(boxes).getByRole("button", { name: /^Scope 2, market-based/ });
     expect(market.textContent).toContain("+8.9% · above materiality");
     expect(within(boxes).getByRole("button", { name: /^By gas/ }).textContent).toContain("1 of 21 reported values entered");
-  });
-
-  it("opens the calculation panel on a row and records the signed-in person as examiner", async () => {
-    const { store } = renderScreen();
-    fireEvent.click(await screen.findByRole("button", { name: "Natural Gas" }));
-    const panel = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
-    expect(within(panel).getByText("All facilities")).toBeTruthy();
-    fireEvent.click(within(panel).getByRole("button", { name: /Record examination/ }));
-    // No team in Setup: the signed-in person is the examiner, already chosen.
-    expect(within(panel).getByRole("button", { name: /Dana/, pressed: true })).toBeTruthy();
-    act(() => {
-      fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
-    });
-    expect(store.current.examinations[examinationKey("s1-stationary", "natural-gas")]).toMatchObject({
-      examinedBy: "Dana",
-      examinedByLogin: "dana@verifier.test",
-    });
-  });
-
-  it("registers a finding on a line from its calculation card, as Output and the Excel export list them", async () => {
-    const { store } = renderScreen();
-    fireEvent.click(await screen.findByRole("button", { name: "Diesel Fuel" }));
-    const panel = screen.getByRole("complementary", { name: "Scope 1 · Diesel Fuel" });
-    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
-    const dialog = screen.getByRole("dialog", { name: "Register finding" });
-    expect(within(dialog).getByText("Scope 1 · Mobile combustion · Diesel Fuel")).toBeTruthy();
-    fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), {
-      target: { value: "Fleet CH₄ and N₂O are left out: no vehicle groups." },
-    });
-    fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "Incomplete inputs" } });
-    act(() => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" }));
-    });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(store.current.findings).toEqual([
-      expect.objectContaining({
-        dataPointId: "vr:s1-mobile",
-        dataPointLabel: "Scope 1 · Mobile combustion · Diesel Fuel",
-        sentence: "Fleet CH₄ and N₂O are left out: no vehicle groups.",
-        cause: "Incomplete inputs",
-        status: "Open",
-      }),
-    ]);
-    // The workpaper sync saves it to the backend as a finding item, like every finding.
-    responses.byPath["/engagements/ENG-1/workpaper-items"] = { items: [] };
-    const findings = store.current.findings;
-    renderHook(() =>
-      useWorkpaperSync({
-        enabled: true, engagementId: "ENG-1", findings, examinations: {}, documents: {},
-        replaceAsks: NOOP, replaceVerification: NOOP, replaceDocuments: NOOP, onError: NOOP,
-      })
-    );
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith(
-        `/engagements/ENG-1/workpaper-items/finding/${findings[0].id}`,
-        expect.objectContaining({ method: "PUT", body: { payload: expect.objectContaining({ dataPointId: "vr:s1-mobile" }) } })
-      )
-    );
   });
 
   it("says in the page's ⓘ that a difference is material above the tolerance, as the backend judges it", () => {

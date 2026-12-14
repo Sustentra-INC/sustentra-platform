@@ -2,15 +2,13 @@ import type { EvidenceItem } from "../../types/evidence";
 import type { ReviewValue } from "../../types/review";
 
 /**
- * The one prepared document for the demo: an electricity invoice for Cascade
- * Provisions (Kent Cannery, Feb 2025). It is drawn whole like every other demo
- * document (DemoDocument), each value highlighted on its figure.
+ * The one prepared document for the demo: Kent Cannery's natural gas bill for June 2025, the
+ * month with no bill (the first one was withdrawn and the client re-issued it). It is drawn
+ * whole like every other gas bill (DemoDocument), each value highlighted on its figure.
  */
 
 export const DEMO_INVOICE_ID = "DOC-DEMO-INVOICE";
-export const DEMO_INVOICE_FILENAME = "kent_electricity_feb_2025.pdf";
-
-const reviewer = { id: "client-cascade", name: "Cascade Provisions", actorType: "preparer" as const };
+export const DEMO_INVOICE_FILENAME = "kent_gas_jun_2025_reissued.pdf";
 
 export function preparedInvoiceEvidence(now: string): EvidenceItem {
   return {
@@ -34,8 +32,8 @@ export function preparedInvoiceEvidence(now: string): EvidenceItem {
     periodState: "unresolved",
     periodStart: null,
     periodEnd: null,
-    fieldsExpected: 6,
-    fieldsExpectedDisplay: 6,
+    fieldsExpected: 2,
+    fieldsExpectedDisplay: 2,
     fieldsExtracted: 0,
     documentProperties: [],
     relationships: [],
@@ -48,113 +46,60 @@ export function preparedInvoiceEvidence(now: string): EvidenceItem {
   };
 }
 
-/** What the classifier "resolves" the invoice to, once analysis finishes. */
+/** What the classifier "resolves" the bill to, once analysis finishes. */
 export const preparedInvoiceClassified: Partial<EvidenceItem> = {
   processingState: "extracted",
-  detectedType: "Electricity bill",
+  detectedType: "Natural gas bill",
   facilityState: "resolved",
   facilityId: "facility-kent",
   facilityName: "Kent Cannery",
   periodState: "resolved",
-  periodStart: "2025-02-01",
-  periodEnd: "2025-02-28",
-  fieldsExtracted: 6,
+  periodStart: "2025-06-01",
+  periodEnd: "2025-06-30",
+  fieldsExtracted: 2,
 };
 
 function machine(value: string): ReviewValue["record"] {
-  return [{ kind: "machine", actor: "System", at: "2025-03-08T09:00:00Z", action: "read", reason: `${value} · from the invoice` }];
+  return [{ kind: "machine", actor: "System", at: "2025-09-10T08:00:00Z", action: "read", reason: `${value} · from the bill` }];
 }
 
 const base = {
   documentId: DEMO_INVOICE_ID,
   filename: DEMO_INVOICE_FILENAME,
-  documentType: "Electricity bill",
+  documentType: "Natural gas bill",
   facilityId: "facility-kent",
-  period: "Feb 2025",
+  period: "Jun 2025",
   reviewState: "to_review" as const,
   sourceKind: "pdf" as const,
   page: 1,
-  pageCount: 1,
+  pageCount: 2,
 };
 
-/**
- * The extracted values, each mapped to a highlighted figure on the invoice, in
- * the order the scripted beat reveals them. A compliance analyst reads more than
- * the kWh: the period, both Scope-2 bases, peak demand, the emission factor and
- * the derived emissions all get their own card and their own highlight.
- */
+/** The extracted values, each mapped to a highlighted figure on the bill, in the order the scripted beat reveals them. */
 export const preparedInvoiceValues: ReviewValue[] = [
   {
     ...base,
-    id: "DV-elec-loc",
-    whatItIs: "Electricity consumed",
-    scope: "scope2_location",
-    value: "182,400",
-    unit: "kWh",
-    methodologyFieldId: "MF-PLH-electricity-consumed-scope2_location",
-    record: machine("182,400 kWh"),
-    span: null,
+    id: "DV-gas-jun",
+    whatItIs: "Natural gas consumed",
+    scope: "scope1",
+    value: "36,000",
+    unit: "therms",
+    methodologyFieldId: "MF-PLH-natural-gas-consumed",
+    record: machine("36,000 therms"),
+    span: { page: 1, x: 0.6, y: 0.5, w: 0.28, h: 0.05 },
     requestPreselect: "clarify",
   },
   {
     ...base,
-    id: "DV-elec-mkt",
-    whatItIs: "Electricity consumed",
-    scope: "scope2_market",
-    value: "182,400",
-    unit: "kWh",
-    methodologyFieldId: "MF-PLH-electricity-consumed-scope2_market",
-    record: machine("182,400 kWh"),
-    span: null,
-    requestPreselect: "clarify",
-  },
-  {
-    ...base,
-    id: "DV-demand",
-    whatItIs: "Peak demand",
-    scope: "not_placed",
-    value: "1,240",
-    unit: "kW",
-    record: machine("1,240 kW"),
-    span: null,
-  },
-  {
-    ...base,
-    id: "DV-period",
+    id: "DV-gas-jun-period",
     whatItIs: "Billing period",
     scope: "general",
-    value: "01 Feb – 28 Feb 2025",
+    value: "01 Jun – 30 Jun 2025",
     unit: "",
-    record: machine("01 Feb – 28 Feb 2025"),
-    span: null,
-  },
-  {
-    ...base,
-    id: "DV-factor",
-    whatItIs: "Emission factor (location-based)",
-    scope: "scope2_location",
-    value: "0.223",
-    unit: "kgCO2e/kWh",
-    record: machine("0.223 kgCO2e/kWh"),
-    span: null,
-    requestPreselect: "confirm_or_restate",
-  },
-  {
-    ...base,
-    id: "DV-emissions",
-    whatItIs: "Location-based emissions",
-    scope: "scope2_location",
-    value: "40.68",
-    unit: "tCO2e",
-    record: machine("40.68 tCO2e"),
+    record: machine("01 Jun – 30 Jun 2025"),
     span: null,
   },
 ];
 
 /** Short labels for the scripted "values appearing" ticker. */
-export const preparedInvoiceFoundOrder = [
-  "Electricity consumed · 182,400 kWh",
-  "Peak demand · 1,240 kW",
-  "Emission factor · 0.223 kgCO2e/kWh",
-  "Location-based emissions · 40.68 tCO2e",
-];
+export const preparedInvoiceFoundOrder = ["Billing period · 01 Jun – 30 Jun 2025", "Natural gas consumed · 36,000 therms"];

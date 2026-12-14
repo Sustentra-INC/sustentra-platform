@@ -3,6 +3,21 @@ import type { SourceRef } from "../../types/verificationResults";
 import { claudeReadings } from "../ai/claudeReadings";
 import { manufacturerEvidence } from "../evidence/manufacturerEvidence";
 import { verificationLines } from "../verification/resultsDataset";
+import { engagementConfig } from "../engagementConfig";
+import {
+  FACTOR_ROWS,
+  LETTER_FACTS,
+  WORKBOOK_CELLS,
+  billFacts,
+  billModel,
+  fleetFacts,
+  num,
+  photoFacts,
+  propaneFacts,
+  propaneModel,
+  ticketFacts,
+  type Fact,
+} from "../../utils/demoDocFacts";
 import { PROPANE_BY_DOC, fleetQuarter } from "./demoQuantities";
 import { applyReviewDecisions } from "./reviewDecisions";
 
@@ -132,6 +147,8 @@ const BILL_READS = (() => {
     for (const facility of line.facilities ?? []) for (const step of facility.steps) [...step.how, step.reported, step.recomputed].forEach((c) => take(c?.source));
   return reads;
 })();
+
+const isMissingValue = (v: ReviewValue) => Boolean(v.missing) || v.value === "not found";
 
 const MONTH_NAME = (m: string) => m.charAt(0).toUpperCase() + m.slice(1);
 
@@ -372,7 +389,7 @@ for (const doc of manufacturerEvidence) {
       values.push(rv({ ...common, period, whatItIs: "Fuel purchased", scope: "scope1", value: gal, unit: "gal", docAnchor: "fuel-purchased", snippet: `Fuel purchased (statement summary) ${gal} gal` }));
     } else if (!own.some((v) => !v.ai)) {
       // Every value on this statement is Claude's note: the statement's own period is what the rules read.
-      values.push(rv({ ...common, period, whatItIs: "Statement period", scope: "not_placed", value: `Q${q} 2025`, unit: "", snippet: `Statement period Q${q} 2025` }));
+      values.push(rv({ ...common, period, whatItIs: "Statement period", scope: "not_placed", value: `Q${q} 2025`, unit: "", docAnchor: "statement-period", snippet: `Statement period Q${q} 2025` }));
     }
   }
   if (doc.detectedType === "Other fuel invoice" && code && PROPANE_BY_DOC[doc.filename] !== undefined) {
@@ -386,6 +403,72 @@ for (const doc of manufacturerEvidence) {
   if (doc.documentId === "DOC-WRONGYEAR" && !own.length) {
     values.push(rv({ ...common, period: "Dec 2024", whatItIs: "Electricity consumed", scope: "scope2_location", value: (590_000).toLocaleString(), unit: "kWh", span: { page: 1, x: 0.58, y: 0.42, w: 0.3, h: 0.05 } }));
   }
+}
+
+// Every figure a drawn document prints that the reading takes gets its own value, so each
+// highlight on the page has a card on the right (the page and the cards share demoDocFacts).
+// These stay "to review" like every other reading, and none is placed in a scope.
+{
+  const byDoc = new Map<string, ReviewValue[]>();
+  for (const v of values) byDoc.set(v.documentId, [...(byDoc.get(v.documentId) ?? []), v]);
+  const added: ReviewValue[] = [];
+  for (const own of byDoc.values()) {
+    const first = own[0];
+    const has = (what: string) => own.some((v) => v.whatItIs === what);
+    const hasAnchor = (anchor: string) => own.some((v) => v.docAnchor === anchor);
+    const find = (re: RegExp) => own.find((v) => re.test(v.whatItIs) && !v.docAnchor);
+    const facility = engagementConfig.facilities.find((f) => f.facilityId === first.facilityId);
+    const address = facility?.address ?? "Corporate office";
+    const base = {
+      documentId: first.documentId,
+      filename: first.filename,
+      documentType: first.documentType,
+      facilityId: first.facilityId,
+      period: first.period,
+      scope: "not_placed" as ScopePlacement,
+      sourceKind: first.sourceKind,
+      entityLevel: first.entityLevel,
+      withdrawn: first.withdrawn,
+      withdrawnReason: first.withdrawnReason,
+    };
+    const take = (facts: Fact[], pageCount: number) => {
+      for (const fact of facts) {
+        if (hasAnchor(fact.anchor) || has(fact.whatItIs)) continue;
+        const text = `${fact.value}${fact.unit ? ` ${fact.unit}` : ""}`;
+        added.push(rv({ ...base, whatItIs: fact.whatItIs, value: fact.value, unit: fact.unit, docAnchor: fact.anchor, page: fact.page, pageCount, span: null, snippet: `${fact.whatItIs} ${text}` }));
+      }
+    };
+    if (first.documentType === "Electricity bill" || first.documentType === "Natural gas bill") {
+      const kind = first.documentType === "Electricity bill" ? "electricity" : "gas";
+      const model = billModel({ documentId: first.documentId, kind, facilityId: first.facilityId ?? null, period: first.period, qty: num(find(/consumed/i)?.value), demandKw: num(find(/peak demand/i)?.value) });
+      // A bill that does not print its end date has no end-of-period read to highlight either.
+      const noEnd = own.some((v) => /service period end/i.test(v.whatItIs) && isMissingValue(v));
+      take(billFacts(model, address).filter((f) => !(noEnd && (f.anchor === "service-period-end" || f.anchor === "current-read-date"))), 2);
+    } else if (first.documentType === "Fleet fuel statement") {
+      const fuel = find(/fuel purchased/i);
+      take(fleetFacts(first.documentId, first.period, address, fuel?.ai?.disagrees?.value ?? fuel?.value ?? "1,800", has), 2);
+    } else if (/refrigerant/i.test(first.documentType)) {
+      take(ticketFacts(first.documentId, address, own.some((v) => /recovered/i.test(v.whatItIs) && !v.docAnchor)), 1);
+    } else if (first.documentType === "Other fuel invoice") {
+      const gal = find(/fuel delivered/i);
+      const model = propaneModel(first.documentId, first.period, num(gal?.value));
+      take(propaneFacts(model, address, has("Fuel type")), 1);
+    } else if (first.documentType === "Meter reading or meter photo") {
+      take(photoFacts(first.documentId), 1);
+    } else if (first.documentType === "Inventory workbook") {
+      for (const c of WORKBOOK_CELLS) {
+        if (own.some((v) => v.cell === c.cell)) continue;
+        added.push(rv({ ...base, section: c.section, whatItIs: c.whatItIs, value: c.value, unit: c.unit, sourceKind: "spreadsheet", sheet: "Inventory", cell: c.cell, span: null, snippet: `${c.whatItIs} ${c.value}${c.unit ? ` ${c.unit}` : ""}` }));
+      }
+    } else if (first.documentType === "Emission factor source list") {
+      for (const r of FACTOR_ROWS) {
+        added.push(rv({ ...base, whatItIs: r.whatItIs, value: r.value, unit: r.unit, docAnchor: `factor-${r.source}`, page: 1, pageCount: 1, span: null, snippet: `${r.whatItIs} ${r.value}${r.unit ? ` ${r.unit}` : ""}` }));
+      }
+    } else if (first.documentType === "Organizational boundary statement") {
+      take(LETTER_FACTS, 1);
+    }
+  }
+  values.push(...added);
 }
 
 // A withdrawn document's values stay on it, greyed (the reason is the Evidence row's note).

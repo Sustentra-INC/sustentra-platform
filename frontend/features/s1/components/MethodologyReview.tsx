@@ -1,834 +1,666 @@
 "use client";
 
-import { ChevronRight, TextAlignJustify, Pencil, Plus, SquareDashed } from "lucide-react";
-import { Fragment, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { Undo2 } from "lucide-react";
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 
+import { BOX_SOURCES } from "../fixtures/methodology/methodologyReview";
+import type { EngagementConfig } from "../types";
 import {
   BOUNDARY_APPROACHES,
-  INCLUSIONS,
+  GAS_STATUSES,
+  GASES,
+  GWP_HORIZONS,
+  GWP_REPORTS,
+  SCOPES,
+  SOURCE_RECORD_OPTIONS,
   type BoundaryApproach,
   type FactorRow,
   type FactorScope,
-  type Inclusion,
-  type MethodologyStated,
+  type GasStatus,
+  type MValue,
   type MethodologyState,
-  type StatedCategory,
-  type StatedText,
 } from "../types/methodology";
+import type { AskDraft } from "../requests/requestsStore";
 import {
-  acceptEntity,
+  BOXES,
+  acceptBox,
+  addFacility,
   addFactor,
+  allowedShares,
+  boxHasIssue,
+  boxStatus,
+  boxVisible,
+  canRevert,
+  canRevertFacility,
+  correctedFrom,
   currentApproach,
-  currentGwp,
-  currentText,
-  entityView,
-  factorFlagCount,
-  factorRows,
-  gwpFlag,
-  inclusionLabel,
-  isYesNo,
-  removeFactor,
+  editFactor,
+  editGwp,
+  lineVisible,
+  markRequested,
+  resolveFactor,
+  resolveGwp,
   revertApproach,
-  revertCategory,
+  revertFacility,
   revertFactor,
   revertGwp,
-  revertText,
-  saveFactor,
-  saveGwp,
-  saveText,
+  revertValue,
   setApproach,
-  setCategory,
-  setEntityValue,
+  setFacilityName,
+  setShare,
+  setValue,
+  type BoxDef,
+  type Section,
 } from "../utils/methodologyReview";
-import { InfoTip } from "./InfoTip";
+import { AddToRequestsModal } from "./AddToRequestsModal";
+import { Dropdown } from "./Dropdown";
+import { IconBuilding, IconCalendar, IconChecklist } from "./icons";
+import { NoteButton } from "./Notes";
 
 /**
- * Methodology review: the client's stated inventory boundary and methods, for the
- * verifier to accept or correct. Every group folds from its header; a change shows one
- * line under it (who, when, Revert) and goes to the activity log.
+ * Methodology review, built to Claire's sheet (13 Dec 2026): Inventory Boundary, Methods, then
+ * Base year and recalculation. Every box has Source, Add to request, Note, History and Accept;
+ * every line has Revert; every field is edited in place. Nothing is shown that the sheet does not name.
  */
 
-const GWP_SETS = ["IPCC Fourth Assessment Report (AR4)", "IPCC Fifth Assessment Report (AR5)", "IPCC Sixth Assessment Report (AR6)"];
-const GWP_HORIZONS = ["100-year", "20-year"];
-
-/** What each "Identified by" means, on hover. */
-const IDENTIFIED_BY: Record<string, string> = {
-  "Stated by company": "Named in the company's GHG report.",
-  "Matched by system": "The factors in the company's workbook match this database.",
-  "Stated by company, confirmed by system match": "Named in the GHG report, and the workbook's factors match it.",
-  "Provided by company": "From a document the company provided.",
-};
-
-type GroupKey = "s1" | "s2" | "bio" | "exc" | "ef" | "gwp" | "calc";
-
 type Update = Dispatch<SetStateAction<MethodologyState>>;
+type Who = () => { by: string; at: string };
+
+const SECTIONS: { id: Section; title: string; icon: ReactNode; tone: string }[] = [
+  { id: "boundary", title: "Inventory Boundary", icon: <IconBuilding />, tone: "boundary" },
+  { id: "methods", title: "Methods", icon: <IconChecklist />, tone: "methods" },
+  { id: "base", title: "Base year and recalculation", icon: <IconCalendar />, tone: "boundary" },
+];
+
+const str = (v: MValue | undefined): string => (typeof v === "string" ? v : "");
+const parts = (v: MValue | undefined): Record<string, string | string[]> => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 
 export function MethodologyReview({
-  stated,
-  review,
+  state,
   onChange,
   verifier,
+  onOpenDocument,
+  engagement,
+  onSaveAsk,
 }: {
-  stated: MethodologyStated;
-  review: MethodologyState;
+  state: MethodologyState;
   onChange: Update;
   /** The signed-in verifier, named on each change. */
   verifier: string;
+  /** Opens the document a box was read from. */
+  onOpenDocument?: (documentId: string) => void;
+  engagement?: EngagementConfig;
+  /** Saves an Add to request as a request not yet sent. */
+  onSaveAsk?: (draft: AskDraft) => unknown;
 }) {
-  const [closed, setClosed] = useState<Set<GroupKey>>(() => new Set());
-  const who = () => ({ by: verifier, at: new Date().toISOString() });
-  const group = (key: GroupKey) => ({
-    open: !closed.has(key),
-    onToggle: () =>
-      setClosed((cur) => {
-        const next = new Set(cur);
-        if (next.has(key)) next.delete(key);
-        else next.add(key);
-        return next;
-      }),
-  });
-  const rows = factorRows(stated, review);
-  const efFlags = factorFlagCount(rows);
-  const gwp = currentGwp(stated, review);
+  const who: Who = () => ({ by: verifier, at: new Date().toISOString() });
+  const [requesting, setRequesting] = useState<BoxDef | null>(null);
 
   return (
     <section className="s1-content s1-mr">
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
           <h1>Methodology review</h1>
-          <InfoTip label="Methodology review">
-            The boundary and methods the client&rsquo;s GHG report states. Accept or correct each one; every change is recorded.
-          </InfoTip>
         </div>
       </header>
 
-      <section className="s1-mr-card" aria-labelledby="s1-mr-boundary">
-        <div className="s1-mr-card__head">
-          <span className="s1-mr-card__icon s1-mr-card__icon--boundary">
-            <SquareDashed aria-hidden />
-          </span>
-          <h2 id="s1-mr-boundary" className="s1-mr-card__title">
-            Inventory Boundary
-          </h2>
-        </div>
-        <div className="s1-mr-card__body">
-          <div className="s1-mr-lead">
-            <TextField
-              field={stated.reportingPeriod}
-              review={review}
-              single
-              onSave={(draft) => onChange((s) => saveText(s, stated.reportingPeriod, draft, who()))}
-              onRevert={() => onChange((s) => revertText(s, stated.reportingPeriod, who()))}
-            />
-            <Boundary stated={stated} review={review} onChange={onChange} who={who} />
+      {SECTIONS.map((section) => (
+        <section key={section.id} className="s1-mr-card" aria-labelledby={`s1-mr-${section.id}`}>
+          <div className="s1-mr-card__head">
+            <span className={`s1-mr-card__icon s1-mr-card__icon--${section.tone}`}>{section.icon}</span>
+            <h2 id={`s1-mr-${section.id}`} className="s1-mr-card__title">
+              {section.title}
+            </h2>
           </div>
+          <div className="s1-mr-card__body">
+            {BOXES.filter((b) => b.section === section.id && boxVisible(state, b.id)).map((box) => (
+              <BoxFrame key={box.id} box={box} state={state} onChange={onChange} who={who} onOpenDocument={onOpenDocument} onRequest={() => setRequesting(box)}>
+                <BoxBody box={box} state={state} onChange={onChange} who={who} />
+              </BoxFrame>
+            ))}
+          </div>
+        </section>
+      ))}
 
-          <Group title="Scope 1 emission categories" {...group("s1")}>
-            <CategoryTable
-              heading="Category"
-              categories={stated.categories.scope1}
-              review={review}
-              labelOf={(c) => `Scope 1 ${c.name}`}
-              onChange={onChange}
-              who={who}
-            />
-          </Group>
-
-          <Group title="Scope 2 emission categories" {...group("s2")}>
-            <div className="s1-mr-split">
-              <CategoryTable
-                heading="Location-Based"
-                categories={stated.categories.location}
-                review={review}
-                labelOf={(c) => `Location-based ${c.name}`}
-                onChange={onChange}
-                who={who}
-                stacked
-              />
-              <CategoryTable
-                heading="Market-Based"
-                categories={stated.categories.market}
-                review={review}
-                labelOf={(c) => `Market-based ${c.name}`}
-                onChange={onChange}
-                who={who}
-                stacked
-              />
-            </div>
-          </Group>
-
-          <Group title="Biogenic emissions" {...group("bio")}>
-            <CategoryTable
-              heading="Type"
-              categories={stated.categories.biogenic}
-              review={review}
-              labelOf={(c) => c.name}
-              onChange={onChange}
-              who={who}
-            />
-          </Group>
-
-          <Group title="Exclusions" {...group("exc")}>
-            <TextRows fields={stated.exclusions} review={review} onChange={onChange} who={who} />
-          </Group>
-        </div>
-      </section>
-
-      <section className="s1-mr-card" aria-labelledby="s1-mr-methods">
-        <div className="s1-mr-card__head">
-          <span className="s1-mr-card__icon s1-mr-card__icon--methods">
-            <TextAlignJustify aria-hidden />
-          </span>
-          <h2 id="s1-mr-methods" className="s1-mr-card__title">
-            Methods
-          </h2>
-        </div>
-        <div className="s1-mr-card__body">
-          <Group title="Emission factors source" flags={efFlags} {...group("ef")}>
-            <div className="s1-mr-boxes">
-              {(["scope1", "scope2"] as const).map((scope) => (
-                <FactorBox key={scope} scope={scope} rows={rows[scope]} stated={stated} onChange={onChange} who={who} />
-              ))}
-            </div>
-          </Group>
-
-          <Group title="GWP factors source" flags={gwpFlag(gwp.horizon) ? 1 : 0} {...group("gwp")}>
-            <GwpTable stated={stated} review={review} onChange={onChange} who={who} />
-          </Group>
-
-          <Group title="Calculation methodology" {...group("calc")}>
-            <TextRows fields={stated.calculation} review={review} onChange={onChange} who={who} rows={4} />
-          </Group>
-        </div>
-      </section>
+      {requesting && engagement && onSaveAsk ? (
+        <AddToRequestsModal
+          target={{
+            origin: "data_point",
+            fieldKey: `methodology:${requesting.id}`,
+            itemLabel: requesting.title,
+            facilityName: null,
+            period: null,
+            headerLine: `Methodology review · ${requesting.title}`,
+            defaultType: "clarify",
+            prefill: "",
+          }}
+          engagement={engagement}
+          onCancel={() => setRequesting(null)}
+          onAdd={async (draft) => {
+            await onSaveAsk(draft);
+            onChange((s) => markRequested(s, requesting.id, who()));
+            setRequesting(null);
+          }}
+        />
+      ) : null}
     </section>
   );
 }
 
-type Who = () => { by: string; at: string };
+/* ================================ the box ================================ */
 
-/* ================================ building blocks ================================ */
-
-/** A group that folds from its header; the header shows only its open flags. */
-function Group({
-  title,
-  flags = 0,
-  open,
-  onToggle,
+function BoxFrame({
+  box,
+  state,
+  onChange,
+  who,
+  onOpenDocument,
+  onRequest,
   children,
 }: {
-  title: string;
-  flags?: number;
-  open: boolean;
-  onToggle: () => void;
+  box: BoxDef;
+  state: MethodologyState;
+  onChange: Update;
+  who: Who;
+  onOpenDocument?: (documentId: string) => void;
+  onRequest: () => void;
   children: ReactNode;
 }) {
+  const [history, setHistory] = useState(false);
+  const status = boxStatus(state, box.id);
+  const issue = boxHasIssue(state, box.id);
+  const source = BOX_SOURCES[box.id];
+  const entries = state.log.filter((e) => e.box === box.id);
   return (
-    <div className={`s1-mr-group${open ? " is-open" : ""}`}>
-      <button className="s1-mr-group__head" type="button" aria-expanded={open} onClick={onToggle}>
-        <ChevronRight className="s1-mr-chev" aria-hidden />
-        <span className="s1-mr-group__title">{title}</span>
-        {flags > 0 ? <span className="s1-mr-flag">{flags === 1 ? "1 flag" : `${flags} flags`}</span> : null}
-      </button>
-      {open ? <div className="s1-mr-group__body">{children}</div> : null}
-    </div>
-  );
-}
-
-/** The one line under a changed value: who changed it, when, and Revert. */
-function Adjusted({ by, at, original, onRevert }: { by: string; at: string; original: string; onRevert: () => void }) {
-  return (
-    <div className="s1-mr-adjusted">
-      <span>
-        <Pencil className="s1-mr-ico" aria-hidden /> Adjusted by verifier {by} · {formatWhen(at)}
-      </span>
-      <button className="s1-mr-link" type="button" onClick={onRevert} title={`Revert to: ${original}`}>
-        Revert
-      </button>
-    </div>
-  );
-}
-
-function Identified({ by, tip }: { by: string; tip?: string }) {
-  return (
-    <span className="s1-mr-by" title={tip ?? IDENTIFIED_BY[by]}>
-      {by}
-    </span>
-  );
-}
-
-function shorten(text: string): string {
-  if (!text) return "Not detected";
-  return text.length > 90 ? `${text.slice(0, 90)}…` : text;
-}
-
-/* ================================ inventory boundary ================================ */
-
-function Boundary({ stated, review, onChange, who }: { stated: MethodologyStated; review: MethodologyState; onChange: Update; who: Who }) {
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const approach = currentApproach(stated, review);
-  const views = stated.entities.map((entity) => ({ entity, view: entityView(entity, approach, review) }));
-  const reviewed = views.filter((v) => v.view.reviewed).length;
-  const toggle = (id: string) =>
-    setExpanded((cur) => {
-      const next = new Set(cur);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-
-  return (
-    <div className="s1-mr-field">
-      <label className="s1-mr-label" htmlFor="s1-mr-approach">
-        Organizational boundary approach
-      </label>
-      <select
-        id="s1-mr-approach"
-        className="s1-select s1-mr-select s1-mr-select--wide"
-        value={approach}
-        onChange={(e) => onChange((s) => setApproach(s, stated, e.target.value as BoundaryApproach, who()))}
-      >
-        {BOUNDARY_APPROACHES.map((a) => (
-          <option key={a} value={a}>
-            {a}
-          </option>
-        ))}
-      </select>
-      {review.approach ? (
-        <Adjusted
-          by={review.approach.by}
-          at={review.approach.at}
-          original={stated.approach}
-          onRevert={() => onChange((s) => revertApproach(s, stated, who()))}
-        />
-      ) : null}
-
-      <div className="s1-mr-scroll">
-        <table className="s1-mr-table s1-mr-entities">
-          <thead>
-            <tr>
-              <th>Entity</th>
-              <th className="s1-mr-col-value">{inclusionLabel(approach)}</th>
-              <th className="s1-mr-col-review">
-                Review · {reviewed} of {views.length}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {views.map(({ entity, view }) => {
-              const open = expanded.has(entity.id);
-              return (
-                <Fragment key={entity.id}>
-                  <tr>
-                    <td>
-                      <button className="s1-mr-entity" type="button" aria-expanded={open} onClick={() => toggle(entity.id)}>
-                        <ChevronRight className="s1-mr-chev" aria-hidden />
-                        {entity.name}
-                        <span className="s1-mr-muted">
-                          · {entity.facilities.length} {entity.facilities.length === 1 ? "facility" : "facilities"}
-                        </span>
-                      </button>
-                      {view.note ? <div className="s1-mr-note">{view.note}</div> : null}
-                    </td>
-                    <td>
-                      {isYesNo(approach) ? (
-                        <select
-                          className="s1-select s1-mr-select"
-                          value={view.value}
-                          aria-label={`Included: ${entity.name}`}
-                          onChange={(e) => onChange((s) => setEntityValue(s, view, e.target.value))}
-                        >
-                          <option value="Yes">Yes</option>
-                          <option value="No">No</option>
-                        </select>
-                      ) : (
-                        <span className="s1-mr-pct">
-                          <input
-                            className="s1-mr-input s1-mr-input--pct"
-                            type="number"
-                            min={0}
-                            max={100}
-                            value={view.value}
-                            aria-label={`${inclusionLabel(approach)} for ${entity.name}`}
-                            onChange={(e) => onChange((s) => setEntityValue(s, view, e.target.value))}
-                          />
-                          %
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {!view.reviewed ? (
-                        <button
-                          className="s1-mr-accept"
-                          type="button"
-                          onClick={() => onChange((s) => acceptEntity(s, entity, view, approach, who()))}
-                        >
-                          Accept
-                        </button>
-                      ) : view.corrected ? (
-                        <span className="s1-mr-chip s1-mr-chip--corrected">Corrected from {view.originalLabel}</span>
-                      ) : (
-                        <span className="s1-mr-chip s1-mr-chip--accepted">Accepted</span>
-                      )}
-                    </td>
-                  </tr>
-                  {open
-                    ? entity.facilities.map((facility) => (
-                        <tr key={facility} className="s1-mr-sub">
-                          <td>{facility}</td>
-                          <td className="s1-mr-muted">Inherits {view.inherits}</td>
-                          <td />
-                        </tr>
-                      ))
-                    : null}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
+    <div className="s1-mr-box s1-mr-mbox" aria-label={box.title} role="group">
+      <div className="s1-mr-box__title">{box.title}</div>
+      <div className="s1-mr-mbox__body">{children}</div>
+      <div className="s1-mr-mbox__foot">
+        <div className="s1-mr-actions">
+          <button className="s1-button" type="button" disabled={!source || !onOpenDocument} onClick={() => source && onOpenDocument?.(source.documentId)}>
+            Source
+          </button>
+          <button className="s1-button" type="button" onClick={onRequest} aria-pressed={status.requested}>
+            Add to request
+          </button>
+          <NoteButton target={{ screen: "methodology", key: `box:${box.id}` }} name={box.title} label="Note" />
+          <button className="s1-button" type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
+            History
+          </button>
+          <button
+            className={`s1-button s1-button--pri${status.accepted ? " is-done" : ""}`}
+            type="button"
+            disabled={issue}
+            aria-pressed={status.accepted}
+            onClick={() => !status.accepted && onChange((s) => acceptBox(s, box.id, who()))}
+          >
+            {status.accepted ? "Accepted" : "Accept"}
+          </button>
+        </div>
+        {history ? (
+          <ul className="s1-mr-history" aria-label={`History of ${box.title}`}>
+            {entries.map((e, i) => (
+              <li key={i}>
+                {e.who} · {formatWhen(e.at)} · {e.what}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
     </div>
   );
 }
 
-function CategoryTable({
-  heading,
-  categories,
-  review,
-  labelOf,
-  onChange,
-  who,
-  stacked = false,
-}: {
-  heading: string;
-  categories: StatedCategory[];
-  review: MethodologyState;
-  labelOf: (category: StatedCategory) => string;
-  onChange: Update;
-  who: Who;
-  /** Scope 2's two columns: the adjusted line goes under the row, not beside it. */
-  stacked?: boolean;
-}) {
+function RevertButton({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <button className="s1-mr-icon" type="button" aria-label={`Revert ${label}`} title="Revert" disabled={disabled} onClick={onClick}>
+      <Undo2 aria-hidden />
+    </button>
+  );
+}
+
+/* ================================ lines ================================ */
+
+/** A free-text line, edited in place; the change is kept when the field is left. */
+function TextLine({ id, label, state, onChange, who, rows = 3, single = false, short = false, showLabel = true }: { id: string; label: string; state: MethodologyState; onChange: Update; who: Who; rows?: number; single?: boolean; short?: boolean; showLabel?: boolean }) {
+  const value = str(state.values[id]);
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft !== value) onChange((s) => setValue(s, id, draft, who(), label));
+    setDraft(null);
+  };
+  const shown = draft ?? value;
+  return (
+    <Line label={label} showLabel={showLabel} revert={<RevertButton label={label} disabled={!canRevert(state, id)} onClick={() => onChange((s) => revertValue(s, id, who(), label))} />}>
+      {single ? (
+        <input className={`s1-mr-input${short ? " s1-mr-input--short" : ""}`} aria-label={label} placeholder="Not detected" value={shown} onChange={(e) => setDraft(e.target.value)} onBlur={commit} />
+      ) : (
+        <textarea className="s1-mr-input" aria-label={label} placeholder="Not detected" rows={rows} value={shown} onChange={(e) => setDraft(e.target.value)} onBlur={commit} />
+      )}
+    </Line>
+  );
+}
+
+function Line({ label, revert, children, showLabel = true }: { label: string; revert: ReactNode; children: ReactNode; showLabel?: boolean }) {
+  return (
+    <div className="s1-mr-line">
+      {showLabel ? <div className="s1-mr-line__label">{label}</div> : null}
+      <div className="s1-mr-line__value">{children}</div>
+      <div className="s1-mr-line__revert">{revert}</div>
+    </div>
+  );
+}
+
+function ChoiceLine({ id, label, options, state, onChange, who }: { id: string; label: string; options: readonly string[]; state: MethodologyState; onChange: Update; who: Who }) {
+  return (
+    <Line label={label} revert={<RevertButton label={label} disabled={!canRevert(state, id)} onClick={() => onChange((s) => revertValue(s, id, who(), label))} />}>
+      <div className="s1-mr-dd">
+        <Dropdown ariaLabel={label} value={str(state.values[id])} onChange={(v) => onChange((s) => setValue(s, id, v, who(), label))} options={options.map((o) => ({ value: o, label: o }))} />
+      </div>
+    </Line>
+  );
+}
+
+function BoxBody({ box, state, onChange, who }: { box: BoxDef; state: MethodologyState; onChange: Update; who: Who }) {
+  const common = { state, onChange, who };
+  switch (box.id) {
+    case "period":
+      return <PeriodLine {...common} />;
+    case "approach": {
+      const approach = currentApproach(state);
+      return (
+        <Line
+          label="Organizational boundary approach"
+          showLabel={false}
+          revert={<RevertButton label="organizational boundary approach" disabled={!canRevert(state, "approach")} onClick={() => onChange((s) => revertApproach(s, who()))} />}
+        >
+          <div className="s1-mr-dd s1-mr-dd--wide">
+            <Dropdown
+              ariaLabel="Organizational boundary approach"
+              value={approach}
+              onChange={(v) => onChange((s) => setApproach(s, v as BoundaryApproach, who()))}
+              options={BOUNDARY_APPROACHES.map((a) => ({ value: a, label: a }))}
+            />
+          </div>
+        </Line>
+      );
+    }
+    case "facilities":
+      return <FacilityTable {...common} />;
+    case "excluded":
+      return <TextLine id="excluded" label={box.title} showLabel={false} {...common} />;
+    case "acquisitions":
+    case "leased":
+      return <TextLine id={box.id} label={box.title} showLabel={false} {...common} />;
+    case "gases":
+      return (
+        <>
+          {GASES.map((gas) => (
+            <ChoiceLine key={gas} id={`gas:${gas}`} label={gas} options={GAS_STATUSES satisfies readonly GasStatus[]} {...common} />
+          ))}
+        </>
+      );
+    case "scopes":
+      return <ScopesLine {...common} />;
+    case "scope1":
+      return <YesNoLines prefix="s1" names={["Stationary Combustion", "Mobile Combustion", "Process Emissions", "Fugitive Emissions"]} {...common} />;
+    case "location":
+      return <YesNoLines prefix="loc" names={PURCHASED} {...common} />;
+    case "market":
+      return <YesNoLines prefix="mkt" names={PURCHASED} {...common} />;
+    case "instruments":
+      return <TextLine id="instruments" label={box.title} showLabel={false} {...common} />;
+    case "biogenic":
+      return <YesNoLines prefix="bio" names={["Direct Biogenic", "Indirect Biogenic"]} {...common} />;
+    case "exclusions":
+      return (
+        <>
+          <TextLine id="excl:inventory" label="Facilities, operations and/or emissions sources excluded from this inventory" {...common} />
+          <TextLine id="excl:materiality" label="Sources excluded based on the materiality threshold" {...common} />
+        </>
+      );
+    case "ef1":
+      return <FactorList scope="scope1" {...common} />;
+    case "ef2":
+      return <FactorList scope="scope2" {...common} />;
+    case "gwp":
+      return <GwpList {...common} />;
+    case "calc":
+      return <CalculationLines {...common} />;
+    case "base":
+      return (
+        <>
+          <TextLine id="base:year" label="Base year" single short {...common} />
+          <TextLine id="base:policy" label="Recalculation policy" {...common} />
+          {lineVisible(state, "base:restatement") ? <TextLine id="base:restatement" label="Restatement disclosed, with reason" {...common} /> : null}
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
+const PURCHASED = ["Purchased Electricity", "Purchased Heating", "Purchased Steam", "Purchased Cooling"];
+
+function YesNoLines({ prefix, names, state, onChange, who }: { prefix: string; names: string[]; state: MethodologyState; onChange: Update; who: Who }) {
+  return (
+    <>
+      {names.map((name) => (
+        <ChoiceLine key={name} id={`${prefix}:${name}`} label={name} options={["Yes", "No"]} state={state} onChange={onChange} who={who} />
+      ))}
+    </>
+  );
+}
+
+function PeriodLine({ state, onChange, who }: { state: MethodologyState; onChange: Update; who: Who }) {
+  const p = parts(state.values.period);
+  const set = (key: "start" | "end", value: string) => onChange((s) => setValue(s, "period", { ...parts(s.values.period), [key]: value } as MValue, who(), "the reporting period"));
+  return (
+    <Line label="Reporting period" showLabel={false} revert={<RevertButton label="reporting period" disabled={!canRevert(state, "period")} onClick={() => onChange((s) => revertValue(s, "period", who(), "the reporting period"))} />}>
+      <div className="s1-mr-inline">
+        <label className="s1-mr-part">
+          <span className="s1-mr-label">Start date</span>
+          <input className="s1-mr-input s1-mr-input--date" type="date" value={str(p.start)} onChange={(e) => set("start", e.target.value)} />
+        </label>
+        <label className="s1-mr-part">
+          <span className="s1-mr-label">End date</span>
+          <input className="s1-mr-input s1-mr-input--date" type="date" value={str(p.end)} onChange={(e) => set("end", e.target.value)} />
+        </label>
+      </div>
+    </Line>
+  );
+}
+
+function ScopesLine({ state, onChange, who }: { state: MethodologyState; onChange: Update; who: Who }) {
+  const selected = Array.isArray(state.values.scopes) ? state.values.scopes : [];
+  const toggle = (scope: string) => {
+    const next = selected.includes(scope) ? selected.filter((s) => s !== scope) : SCOPES.filter((s) => s === scope || selected.includes(s));
+    onChange((s) => setValue(s, "scopes", next, who(), "the scopes covered"));
+  };
+  return (
+    <Line label="Scopes covered" showLabel={false} revert={<RevertButton label="scopes covered" disabled={!canRevert(state, "scopes")} onClick={() => onChange((s) => revertValue(s, "scopes", who(), "the scopes covered"))} />}>
+      <div className="s1-mr-checks">
+        {SCOPES.map((scope) => (
+          <label key={scope} className="s1-mr-check">
+            <input type="checkbox" checked={selected.includes(scope)} onChange={() => toggle(scope)} />
+            {scope}
+          </label>
+        ))}
+      </div>
+    </Line>
+  );
+}
+
+function CalculationLines({ state, onChange, who }: { state: MethodologyState; onChange: Update; who: Who }) {
+  const common = { state, onChange, who };
+  const process = parts(state.values["calc:process"]);
+  const sources = parts(state.values["calc:sources"]);
+  const selected = Array.isArray(sources.selected) ? sources.selected : [];
+  const setProcess = (key: "text" | "link", value: string) =>
+    onChange((s) => setValue(s, "calc:process", { text: str(parts(s.values["calc:process"]).text), link: str(parts(s.values["calc:process"]).link), [key]: value }, who(), "the process-specific calculations"));
+  const setSources = (next: { selected: string[]; other: string }) => onChange((s) => setValue(s, "calc:sources", next, who(), "the source records"));
+  return (
+    <>
+      <TextLine id="calc:approach" label="Calculation approach" rows={4} {...common} />
+      <Line label="Process-specific calculations, including tools or models used" revert={<RevertButton label="process-specific calculations" disabled={!canRevert(state, "calc:process")} onClick={() => onChange((s) => revertValue(s, "calc:process", who(), "the process-specific calculations"))} />}>
+        <div className="s1-mr-stack">
+          <BlurInput multiline rows={3} label="Process-specific calculations" placeholder="Not detected" value={str(process.text)} onCommit={(v) => setProcess("text", v)} />
+          <label className="s1-mr-part">
+            <span className="s1-mr-label">Weblink</span>
+            <BlurInput label="Process-specific calculations weblink" value={str(process.link)} onCommit={(v) => setProcess("link", v)} />
+          </label>
+        </div>
+      </Line>
+      {lineVisible(state, "calc:estimation") ? <TextLine id="calc:estimation" label="Estimation method for missing data" {...common} /> : null}
+      {lineVisible(state, "calc:sources") ? (
+        <Line label="Source records" revert={<RevertButton label="source records" disabled={!canRevert(state, "calc:sources")} onClick={() => onChange((s) => revertValue(s, "calc:sources", who(), "the source records"))} />}>
+          <div className="s1-mr-stack">
+            <div className="s1-mr-checks">
+              {SOURCE_RECORD_OPTIONS.map((option) => (
+                <label key={option} className="s1-mr-check">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(option)}
+                    onChange={() =>
+                      setSources({
+                        selected: selected.includes(option) ? selected.filter((o) => o !== option) : SOURCE_RECORD_OPTIONS.filter((o) => o === option || selected.includes(o)),
+                        other: str(sources.other),
+                      })
+                    }
+                  />
+                  {option}
+                </label>
+              ))}
+            </div>
+            {selected.includes("Other") ? (
+              <BlurInput label="Other source records" value={str(sources.other)} onCommit={(v) => setSources({ selected, other: v })} />
+            ) : null}
+          </div>
+        </Line>
+      ) : null}
+    </>
+  );
+}
+
+/* ============================ facilities in the boundary ============================ */
+
+function FacilityTable({ state, onChange, who }: { state: MethodologyState; onChange: Update; who: Who }) {
+  const approach = currentApproach(state);
+  const accepted = boxStatus(state, "facilities").accepted;
   return (
     <div className="s1-mr-scroll">
-      <table className={`s1-mr-table s1-mr-cats${stacked ? " s1-mr-cats--stacked" : ""}`}>
+      <table className="s1-mr-table s1-mr-facilities">
         <thead>
           <tr>
-            <th>{heading}</th>
-            <th className="s1-mr-col-incl">Included</th>
-            {stacked ? null : <th aria-hidden />}
+            <th>Facility</th>
+            <th className="s1-mr-col-share">Share ({approach})</th>
+            <th aria-hidden />
+            <th aria-hidden />
           </tr>
         </thead>
         <tbody>
-          {categories.map((category) => {
-            const edit = review.categories[category.id];
-            const value = edit?.value ?? category.value;
-            const label = labelOf(category);
-            const adjusted = edit ? (
-              <Adjusted
-                by={edit.by}
-                at={edit.at}
-                original={category.value}
-                onRevert={() => onChange((s) => revertCategory(s, category, label, who()))}
-              />
-            ) : null;
+          {state.facilities.map((row) => {
+            const allowed = allowedShares(row, approach);
+            const share = row.shares[approach];
+            const corrected = accepted ? correctedFrom(row, approach) : null;
             return (
-              <Fragment key={category.id}>
-                <tr className={stacked && edit ? "has-adjusted" : undefined}>
-                  <td>{category.name}</td>
-                  <td>
-                    <select
-                      className="s1-select s1-mr-select"
-                      value={value}
-                      aria-label={`${stacked ? `${heading}, included` : "Included"}: ${category.name}`}
-                      onChange={(e) => onChange((s) => setCategory(s, category, label, e.target.value as Inclusion, who()))}
-                    >
-                      {INCLUSIONS.map((option) => (
-                        <option key={option} value={option}>
-                          {option}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  {stacked ? null : <td>{adjusted}</td>}
-                </tr>
-                {stacked && adjusted ? (
-                  <tr className="s1-mr-adjusted-row">
-                    <td colSpan={2}>{adjusted}</td>
-                  </tr>
-                ) : null}
-              </Fragment>
+              <tr key={row.id}>
+                <td>
+                  <FacilityName value={row.name} onCommit={(name) => onChange((s) => setFacilityName(s, row.id, name, who()))} />
+                </td>
+                <td>
+                  <span className="s1-mr-pct">
+                    {allowed ? (
+                      <div className="s1-mr-dd s1-mr-dd--share">
+                        <Dropdown
+                          ariaLabel={`Share (${approach}) for ${row.name || "new facility"}`}
+                          value={String(share)}
+                          onChange={(v) => onChange((s) => setShare(s, row.id, Number(v), who()))}
+                          options={allowed.map((n) => ({ value: String(n), label: String(n) }))}
+                        />
+                      </div>
+                    ) : (
+                      <BlurInput
+                        number
+                        className="s1-mr-input--pct"
+                        label={`Share (${approach}) for ${row.name || "new facility"}`}
+                        value={String(share)}
+                        onCommit={(v) => v !== "" && onChange((s) => setShare(s, row.id, Number(v), who()))}
+                      />
+                    )}
+                    %
+                  </span>
+                </td>
+                <td>
+                  {row.changedFrom !== null && !accepted ? <span className="s1-mr-chip s1-mr-chip--corrected">Changed from {row.changedFrom}%</span> : null}
+                  {corrected !== null ? <span className="s1-mr-chip s1-mr-chip--corrected">Corrected from {corrected}%</span> : null}
+                </td>
+                <td>
+                  <RevertButton
+                    label={`facility ${row.name || "new facility"}`}
+                    disabled={!canRevertFacility(row)}
+                    onClick={() => onChange((s) => revertFacility(s, row.id, who()))}
+                  />
+                </td>
+              </tr>
             );
           })}
         </tbody>
       </table>
+      <div className="s1-mr-box__foot">
+        <button className="s1-button" type="button" onClick={() => onChange((s) => addFacility(s, who()))}>
+          + Add facility
+        </button>
+      </div>
     </div>
   );
 }
 
-/* ================================== text fields ================================== */
-
-function TextRows({
-  fields,
-  review,
-  onChange,
-  who,
+/** An input that keeps its text while typing and hands it over when the field is left, so one edit is one history entry. */
+function BlurInput({
+  value,
+  onCommit,
+  label,
+  placeholder,
+  multiline = false,
   rows = 3,
+  number = false,
+  className = "",
 }: {
-  fields: StatedText[];
-  review: MethodologyState;
-  onChange: Update;
-  who: Who;
+  value: string;
+  onCommit: (value: string) => void;
+  label: string;
+  placeholder?: string;
+  multiline?: boolean;
   rows?: number;
-}) {
-  return (
-    <div className="s1-mr-texts">
-      {fields.map((field) => (
-        <div key={field.id} className="s1-mr-textrow">
-          <div className="s1-mr-textrow__label">{field.label}</div>
-          <TextField
-            field={field}
-            review={review}
-            rows={rows}
-            onSave={(draft) => onChange((s) => saveText(s, field, draft, who()))}
-            onRevert={() => onChange((s) => revertText(s, field, who()))}
-          />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** A stated text: Edit opens it, Save or Cancel closes it. */
-function TextField({
-  field,
-  review,
-  single = false,
-  rows = 3,
-  onSave,
-  onRevert,
-}: {
-  field: StatedText;
-  review: MethodologyState;
-  /** The reporting period: a label above, a one-line input. */
-  single?: boolean;
-  rows?: number;
-  onSave: (draft: string) => void;
-  onRevert: () => void;
+  number?: boolean;
+  className?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const edit = review.texts[field.id];
-  const value = currentText(field, review);
-  const close = () => setDraft(null);
-
-  const view =
-    draft === null ? (
-      <div className={single ? "s1-mr-inline" : "s1-mr-textview"}>
-        <div className={single ? "s1-mr-value" : "s1-mr-textview__value"}>
-          {value ? <span>{value}</span> : <span className="s1-mr-none">Not detected</span>}
-          {field.source && !edit ? (
-            <>
-              {" "}
-              <span className="s1-mr-cite">{field.source}</span>
-            </>
-          ) : null}
-        </div>
-        <button className="s1-mr-btn" type="button" aria-label={`Edit ${field.label.toLowerCase()}`} onClick={() => setDraft(value)}>
-          Edit
-        </button>
-      </div>
-    ) : (
-      <div className={single ? "s1-mr-inline" : "s1-mr-editor"}>
-        {single ? (
-          <input className="s1-mr-input s1-mr-input--period" value={draft} aria-label={field.label} onChange={(e) => setDraft(e.target.value)} />
-        ) : (
-          <textarea className="s1-mr-input" rows={rows} value={draft} aria-label={field.label} onChange={(e) => setDraft(e.target.value)} />
-        )}
-        <div className="s1-mr-actions">
-          <button
-            className="s1-mr-btn s1-mr-btn--pri"
-            type="button"
-            onClick={() => {
-              onSave(draft);
-              close();
-            }}
-          >
-            Save
-          </button>
-          <button className="s1-mr-btn" type="button" onClick={close}>
-            Cancel
-          </button>
-        </div>
-      </div>
-    );
-
-  return (
-    <div className="s1-mr-field">
-      {single ? <div className="s1-mr-label">{field.label}</div> : null}
-      {view}
-      {edit && draft === null ? <Adjusted by={edit.by} at={edit.at} original={shorten(field.value)} onRevert={onRevert} /> : null}
-    </div>
+  const done = () => {
+    if (draft !== null && draft !== value) onCommit(draft);
+    setDraft(null);
+  };
+  const shared = { className: `s1-mr-input ${className}`.trim(), "aria-label": label, placeholder, value: draft ?? value, onBlur: done };
+  return multiline ? (
+    <textarea {...shared} rows={rows} onChange={(e) => setDraft(e.target.value)} />
+  ) : (
+    <input {...shared} type={number ? "number" : "text"} {...(number ? { min: 0, max: 100 } : {})} onChange={(e) => setDraft(e.target.value)} />
   );
 }
 
-/* ================================ emission factors ================================ */
-
-const SCOPE_TITLE: Record<FactorScope, string> = { scope1: "Scope 1", scope2: "Scope 2" };
-
-function FactorBox({
-  scope,
-  rows,
-  stated,
-  onChange,
-  who,
-}: {
-  scope: FactorScope;
-  rows: FactorRow[];
-  stated: MethodologyStated;
-  onChange: Update;
-  who: Who;
-}) {
-  const [drafts, setDrafts] = useState<Record<string, { database: string; edition: string }>>({});
-  const [adding, setAdding] = useState<{ database: string; edition: string } | null>(null);
-  const draftFor = (id: string, next: { database: string; edition: string } | null) =>
-    setDrafts((cur) => {
-      const copy = { ...cur };
-      if (next) copy[id] = next;
-      else delete copy[id];
-      return copy;
-    });
-
+function FacilityName({ value, onCommit }: { value: string; onCommit: (name: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
   return (
-    <div className="s1-mr-box">
-      <div className="s1-mr-box__title">{SCOPE_TITLE[scope]}</div>
-      <div className="s1-mr-scroll">
-        <table className="s1-mr-table s1-mr-factors">
-          <thead>
-            <tr>
-              <th>Database</th>
-              <th className="s1-mr-col-edition">Edition</th>
-              <th>Identified by</th>
-              <th className="s1-mr-col-flag">Flag</th>
-              <th className="s1-mr-col-actions" aria-label="Actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows
-              .filter((row) => !row.hidden)
-              .map((row) => {
-                const draft = drafts[row.id];
-                if (draft) {
-                  return (
-                    <FactorEditor
-                      key={row.id}
-                      draft={draft}
-                      onDraft={(next) => draftFor(row.id, next)}
-                      onSave={() => {
-                        onChange((s) => saveFactor(s, stated, scope, row.id, draft, who()));
-                        draftFor(row.id, null);
-                      }}
-                      onCancel={() => draftFor(row.id, null)}
-                    />
-                  );
-                }
-                const tip = row.original
-                  ? `Set by verifier ${row.by} · ${formatWhen(row.at ?? "")}. Original: ${row.original.database} · ${row.original.edition} · ${row.original.identifiedBy}`
-                  : row.added
-                    ? `Added by verifier ${row.by} · ${formatWhen(row.at ?? "")}`
-                    : undefined;
-                return (
-                  <tr key={row.id} className={row.flag ? "is-flagged" : undefined}>
-                    <td>{row.database}</td>
-                    <td>{row.edition}</td>
-                    <td>
-                      <Identified by={row.identifiedBy} tip={tip} />
-                    </td>
-                    <td>{row.flag ? <span className="s1-mr-flag">{row.flag}</span> : null}</td>
-                    <td>
-                      <div className="s1-mr-actions">
-                        <button
-                          className="s1-mr-btn"
-                          type="button"
-                          aria-label={`Edit ${row.database}${row.edition ? ` ${row.edition}` : ""}`}
-                          onClick={() => draftFor(row.id, { database: row.database, edition: row.edition })}
-                        >
-                          Edit
-                        </button>
-                        {row.original ? (
-                          <button className="s1-mr-link" type="button" onClick={() => onChange((s) => revertFactor(s, stated, scope, row.id, who()))}>
-                            Revert
-                          </button>
-                        ) : null}
-                        {row.added ? (
-                          <button className="s1-mr-link" type="button" onClick={() => onChange((s) => removeFactor(s, stated, scope, row.id, who()))}>
-                            Remove
-                          </button>
-                        ) : null}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            {adding ? (
-              <FactorEditor
-                draft={adding}
-                onDraft={setAdding}
-                onSave={() => {
-                  onChange((s) => addFactor(s, stated, scope, adding, who()));
-                  setAdding(null);
-                }}
-                onCancel={() => setAdding(null)}
-              />
-            ) : null}
-          </tbody>
-        </table>
-      </div>
+    <input
+      className="s1-mr-input"
+      aria-label="Facility"
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft !== null && draft !== value) onCommit(draft);
+        setDraft(null);
+      }}
+    />
+  );
+}
+
+/* ============================ emission factors and GWP ============================ */
+
+function FactorList({ scope, state, onChange, who }: { scope: FactorScope; state: MethodologyState; onChange: Update; who: Who }) {
+  return (
+    <div className="s1-mr-scroll">
+      <table className="s1-mr-table s1-mr-factors s1-mr-ef">
+        <thead>
+          <tr>
+            <th>Database</th>
+            <th className="s1-mr-col-flag">Issue</th>
+            <th aria-hidden />
+          </tr>
+        </thead>
+        <tbody>
+          {state.factors[scope].map((row) => (
+            <FactorLine key={row.id} row={row} scope={scope} state={state} onChange={onChange} who={who} />
+          ))}
+        </tbody>
+      </table>
       <div className="s1-mr-box__foot">
-        <button className="s1-mr-btn" type="button" onClick={() => setAdding({ database: "", edition: "" })} disabled={Boolean(adding)}>
-          <Plus className="s1-mr-ico" aria-hidden /> Add source
+        <button className="s1-button" type="button" onClick={() => onChange((s) => addFactor(s, scope, who()))}>
+          + Add source
         </button>
       </div>
     </div>
   );
 }
 
-function FactorEditor({
-  draft,
-  onDraft,
-  onSave,
-  onCancel,
-}: {
-  draft: { database: string; edition: string };
-  onDraft: (next: { database: string; edition: string }) => void;
-  onSave: () => void;
-  onCancel: () => void;
-}) {
+function FactorLine({ row, scope, onChange, who }: { row: FactorRow; scope: FactorScope; state: MethodologyState; onChange: Update; who: Who }) {
+  const [draft, setDraft] = useState<{ database: string; year: string } | null>(null);
+  const shown = draft ?? row;
+  const commit = () => {
+    if (draft && (draft.database !== row.database || draft.year !== row.year)) onChange((s) => editFactor(s, scope, row.id, draft, who()));
+    setDraft(null);
+  };
   return (
-    <tr className="s1-mr-editrow">
+    <tr className={row.issue ? "is-flagged" : undefined}>
       <td>
-        <input
-          className="s1-mr-input"
-          value={draft.database}
-          placeholder="EPA eGRID"
-          aria-label="Database"
-          onChange={(e) => onDraft({ ...draft, database: e.target.value })}
-        />
+        <div className="s1-mr-dbline">
+          <input className="s1-mr-input" aria-label="Database" value={shown.database} onChange={(e) => setDraft({ database: e.target.value, year: shown.year })} onBlur={commit} />
+          <input className="s1-mr-input s1-mr-input--year" aria-label="Year" value={shown.year} onChange={(e) => setDraft({ database: shown.database, year: e.target.value })} onBlur={commit} />
+        </div>
       </td>
-      <td>
-        <input
-          className="s1-mr-input"
-          value={draft.edition}
-          placeholder="eGRID2023"
-          aria-label="Edition"
-          onChange={(e) => onDraft({ ...draft, edition: e.target.value })}
-        />
-      </td>
-      <td className="s1-mr-muted">Set by verifier on save</td>
-      <td />
+      <td>{row.issue ? <span className="s1-mr-flag">{row.issue}</span> : null}</td>
       <td>
         <div className="s1-mr-actions">
-          <button className="s1-mr-btn s1-mr-btn--pri" type="button" disabled={!draft.database.trim()} onClick={onSave}>
-            Save
-          </button>
-          <button className="s1-mr-btn" type="button" onClick={onCancel}>
-            Cancel
-          </button>
+          {row.issue ? (
+            <button className="s1-button" type="button" onClick={() => onChange((s) => resolveFactor(s, scope, row.id, who()))}>
+              Resolve
+            </button>
+          ) : null}
+          <RevertButton label={`${row.database || "source"} ${row.year}`.trim()} disabled={row.prev.length === 0} onClick={() => onChange((s) => revertFactor(s, scope, row.id, who()))} />
         </div>
       </td>
     </tr>
   );
 }
 
-/* ====================================== GWP ====================================== */
-
-function GwpTable({ stated, review, onChange, who }: { stated: MethodologyStated; review: MethodologyState; onChange: Update; who: Who }) {
-  const [draft, setDraft] = useState<{ set: string; horizon: string } | null>(null);
-  const gwp = currentGwp(stated, review);
-  const flag = gwpFlag(gwp.horizon);
-  const tip = review.gwp
-    ? `Set by verifier ${review.gwp.by} · ${formatWhen(review.gwp.at)}. Original: ${stated.gwp.set} · ${stated.gwp.horizon} · ${stated.gwp.identifiedBy}`
-    : undefined;
-
+function GwpList({ state, onChange, who }: { state: MethodologyState; onChange: Update; who: Who }) {
   return (
     <div className="s1-mr-scroll">
       <table className="s1-mr-table s1-mr-factors s1-mr-gwp">
         <thead>
           <tr>
-            <th>GWP set</th>
-            <th className="s1-mr-col-edition">Time horizon</th>
-            <th>Identified by</th>
-            <th className="s1-mr-col-flag">Flag</th>
-            <th className="s1-mr-col-actions" aria-label="Actions" />
+            <th>Assessment report</th>
+            <th>Time horizon</th>
+            <th className="s1-mr-col-flag">Issue</th>
+            <th aria-hidden />
           </tr>
         </thead>
         <tbody>
-          {draft ? (
-            <tr className="s1-mr-editrow">
+          {state.gwp.map((row) => (
+            <tr key={row.id} className={row.issue ? "is-flagged" : undefined}>
               <td>
-                <select className="s1-select s1-mr-select s1-mr-select--fill" value={draft.set} aria-label="GWP set" onChange={(e) => setDraft({ ...draft, set: e.target.value })}>
-                  {GWP_SETS.map((set) => (
-                    <option key={set} value={set}>
-                      {set}
-                    </option>
-                  ))}
-                </select>
-              </td>
-              <td>
-                <select
-                  className="s1-select s1-mr-select s1-mr-select--fill"
-                  value={draft.horizon}
-                  aria-label="Time horizon"
-                  onChange={(e) => setDraft({ ...draft, horizon: e.target.value })}
-                >
-                  {GWP_HORIZONS.map((horizon) => (
-                    <option key={horizon} value={horizon}>
-                      {horizon}
-                    </option>
-                  ))}
-                </select>
-              </td>
-              <td className="s1-mr-muted">Set by verifier on save</td>
-              <td />
-              <td>
-                <div className="s1-mr-actions">
-                  <button
-                    className="s1-mr-btn s1-mr-btn--pri"
-                    type="button"
-                    onClick={() => {
-                      onChange((s) => saveGwp(s, stated, draft, who()));
-                      setDraft(null);
-                    }}
-                  >
-                    Save
-                  </button>
-                  <button className="s1-mr-btn" type="button" onClick={() => setDraft(null)}>
-                    Cancel
-                  </button>
+                <div className="s1-mr-dd s1-mr-dd--gwp">
+                  <Dropdown ariaLabel="Assessment report" value={row.report} onChange={(v) => onChange((s) => editGwp(s, row.id, { report: v }, who()))} options={GWP_REPORTS.map((r) => ({ value: r, label: r }))} />
                 </div>
               </td>
-            </tr>
-          ) : (
-            <tr className={flag ? "is-flagged" : undefined}>
-              <td>{gwp.set}</td>
-              <td>{gwp.horizon}</td>
               <td>
-                <Identified by={gwp.identifiedBy} tip={tip} />
+                <div className="s1-mr-dd s1-mr-dd--horizon">
+                  <Dropdown ariaLabel="Time horizon" value={row.horizon} onChange={(v) => onChange((s) => editGwp(s, row.id, { horizon: v }, who()))} options={GWP_HORIZONS.map((h) => ({ value: h, label: h }))} />
+                </div>
               </td>
-              <td>{flag ? <span className="s1-mr-flag">{flag}</span> : null}</td>
+              <td>{row.issue ? <span className="s1-mr-flag">{row.issue}</span> : null}</td>
               <td>
                 <div className="s1-mr-actions">
-                  <button className="s1-mr-btn" type="button" aria-label="Edit GWP set" onClick={() => setDraft({ set: gwp.set, horizon: gwp.horizon })}>
-                    Edit
-                  </button>
-                  {review.gwp ? (
-                    <button className="s1-mr-link" type="button" onClick={() => onChange((s) => revertGwp(s, stated, who()))}>
-                      Revert
+                  {row.issue ? (
+                    <button className="s1-button" type="button" onClick={() => onChange((s) => resolveGwp(s, row.id, who()))}>
+                      Resolve
                     </button>
                   ) : null}
+                  <RevertButton label="GWP source" disabled={row.prev.length === 0} onClick={() => onChange((s) => revertGwp(s, row.id, who()))} />
                 </div>
               </td>
             </tr>
-          )}
+          ))}
         </tbody>
       </table>
     </div>

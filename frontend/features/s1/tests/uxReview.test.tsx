@@ -263,7 +263,7 @@ describe("extraction review: one card per reading", () => {
     const { ExtractionReview } = await import("../components/ExtractionReview");
     const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
     const { useState } = await import("react");
-    const elec = manufacturerValues.filter((v) => v.documentId === "DOC-modesto-elec-nov");
+    const elec = manufacturerValues.filter((v) => v.documentId === "DOC-modesto-elec-nov" && !v.docAnchor);
     expect(elec.map((v) => v.scope).sort()).toEqual(["scope2_location", "scope2_market"]);
     let latest = manufacturerValues;
     function Harness() {
@@ -287,9 +287,9 @@ describe("extraction review: one card per reading", () => {
     expect(card()[0].textContent).toContain("Scope 2 · location- and market-based");
 
     fireEvent.click(within(card()[0]).getByRole("button", { name: "Accept" }));
-    expect(latest.filter((v) => v.documentId === "DOC-modesto-elec-nov").map((v) => v.reviewState)).toEqual(["accepted", "accepted"]);
-    // Nothing else of this document is open, so the review moves on to the next open one.
-    expect(card()).toHaveLength(0);
+    expect(latest.filter((v) => v.documentId === "DOC-modesto-elec-nov" && !v.docAnchor).map((v) => v.reviewState)).toEqual(["accepted", "accepted"]);
+    // The two values were one card: it is accepted as one, and the review stays on this document's next open card.
+    expect(card()[0]).toHaveClass("s1-xr-card--accepted");
   });
 });
 
@@ -441,7 +441,7 @@ describe("demo documents: the whole document, values highlighted in place", () =
   it("draws a bill whole, marks each value read and each value not found, and picks values from the page", async () => {
     const { DemoDocument } = await import("../components/demo/DemoDocument");
     const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
-    const elec = manufacturerValues.filter((v) => v.documentId === "DOC-modesto-elec-nov");
+    const elec = manufacturerValues.filter((v) => v.documentId === "DOC-modesto-elec-nov" && !v.docAnchor);
     const onPick = vi.fn();
     render(<DemoDocument values={elec} engagement={engagementConfig} selectedId={elec[0].id} onPick={onPick} />);
 
@@ -454,13 +454,13 @@ describe("demo documents: the whole document, values highlighted in place", () =
     expect(onPick).toHaveBeenCalledWith(elec.map((v) => v.id));
   });
 
-  it("draws the sample invoice whole too, its emissions basis included", async () => {
+  it("draws the sample gas bill whole like the other Kent gas bills", async () => {
     const { DemoDocument } = await import("../components/demo/DemoDocument");
     const { preparedInvoiceValues } = await import("../fixtures/demo/preparedInvoice");
     render(<DemoDocument values={preparedInvoiceValues} engagement={engagementConfig} selectedId={null} onPick={vi.fn()} onAddValue={vi.fn()} />);
-    expect(screen.getByText("Emissions basis (location-based)")).toBeInTheDocument();
+    expect(screen.getByText("Commercial natural gas statement")).toBeInTheDocument();
     const highlighted = Array.from(document.querySelectorAll(".s1-dd-hl")).map((h) => h.textContent);
-    expect(highlighted).toEqual(["01 Feb 2025 – 28 Feb 2025", "182,400 kWh", "1,240 kW", "0.223 kgCO2e/kWh", "40.68 tCO2e"]);
+    expect(highlighted).toEqual(["01 Jun 2025 – 30 Jun 2025", "36,000 therms"]);
     // Its key and highlight switch, like any other demo document.
     expect(screen.getByRole("button", { name: "Extract" })).toBeInTheDocument();
   });
@@ -468,7 +468,7 @@ describe("demo documents: the whole document, values highlighted in place", () =
   it("marks a value the reading could not find where it belongs", async () => {
     const { DemoDocument } = await import("../components/demo/DemoDocument");
     const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
-    const partial = manufacturerValues.filter((v) => v.documentId === "DOC-PARTIAL");
+    const partial = manufacturerValues.filter((v) => v.documentId === "DOC-PARTIAL" && !v.docAnchor);
     render(<DemoDocument values={partial} engagement={engagementConfig} selectedId={null} onPick={vi.fn()} />);
     expect(screen.getByRole("button", { name: /Service period end date, not found/ })).toHaveClass("s1-dd-hl--missing");
     expect(screen.getByText("1 not found")).toBeInTheDocument();
@@ -507,7 +507,7 @@ describe("highlight a figure the reading missed", () => {
   it("turns the page's other figures into targets and adds the one clicked, pre-filled from the page", async () => {
     const { DemoDocument } = await import("../components/demo/DemoDocument");
     const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
-    const gas = manufacturerValues.filter((v) => v.documentId === "DOC-tualatin-gas-jan");
+    const gas = manufacturerValues.filter((v) => v.documentId === "DOC-tualatin-gas-jan" && !v.docAnchor);
     const onAddValue = vi.fn();
     const { container } = render(
       <DemoDocument values={gas} engagement={engagementConfig} selectedId={null} onPick={vi.fn()} onAddValue={onAddValue} />
@@ -526,7 +526,7 @@ describe("highlight a figure the reading missed", () => {
   it("fills in a value the reading could not find when the figure is named like it", async () => {
     const { DemoDocument } = await import("../components/demo/DemoDocument");
     const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
-    const partial = manufacturerValues.filter((v) => v.documentId === "DOC-PARTIAL");
+    const partial = manufacturerValues.filter((v) => v.documentId === "DOC-PARTIAL" && !v.docAnchor);
     const onAddValue = vi.fn();
     const { container } = render(
       <DemoDocument values={partial} engagement={engagementConfig} selectedId={null} onPick={vi.fn()} onAddValue={onAddValue} />

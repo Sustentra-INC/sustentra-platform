@@ -102,6 +102,7 @@ export function VerificationWorkspace({
   onOpenDocument,
   onRegisterFinding,
   materiality,
+  onOpenLine,
 }: {
   lines: ResultLine[];
   store: VerificationStore;
@@ -121,6 +122,8 @@ export function VerificationWorkspace({
    * above it (strictly, as the backend), amber at or below it; the demo reds every difference.
    */
   materiality?: number;
+  /** When given, a row opens nothing here: the caller decides what a click on a line opens. */
+  onOpenLine?: (id: string) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [source, setSource] = useState<SourceRef | null>(null);
@@ -143,6 +146,7 @@ export function VerificationWorkspace({
   const selectedMaterial = selectedBox && selectedRow ? rowIsMaterial(selectedRow, materiality, materialBase(selectedBox)) : undefined;
 
   const select = (id: string) => {
+    if (onOpenLine) return onOpenLine(id);
     const line = lines.find((l) => l.id === id);
     if (line) setOpenBoxes((cur) => (cur.has(line.box) ? cur : new Set(cur).add(line.box)));
     if (id === selectedId) return;

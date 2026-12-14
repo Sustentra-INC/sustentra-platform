@@ -16,7 +16,6 @@ import type { EngagementConfig } from "../types";
 import { examinationKey } from "../utils/verificationTable";
 import { useVerificationStore } from "../verification/verificationStore";
 import calcLines from "./fixtures/calculationLines.json";
-import unplacedExample from "./fixtures/calculationUnplaced.json";
 import liveExample from "./fixtures/recalculationLive.json";
 
 /*
@@ -26,9 +25,8 @@ import liveExample from "./fixtures/recalculationLive.json";
  */
 const LINES = calcLines as unknown as CalculationLine[];
 const STATIONARY = "s1:stationary:natural-gas:fac-kc01";
-const ELECTRICITY = "s2:purchased_energy:electricity:fac-kc01";
 
-const RESULT = { ...(liveExample as unknown as Recalculation), engagement_id: "ENG-1", calculation_lines: LINES, ...unplacedExample } as unknown as Recalculation;
+const RESULT = { ...(liveExample as unknown as Recalculation), engagement_id: "ENG-1", calculation_lines: LINES } as unknown as Recalculation;
 const REFERENCE: RecalculationReference = {
   dataset: "EPA GHG Emission Factors Hub 2025",
   gwp_sets: ["AR4", "AR5", "AR6"],
@@ -64,350 +62,170 @@ function renderScreen(props: Partial<React.ComponentProps<typeof BackendVerifica
   return { store, view };
 }
 
-async function panel(name: RegExp) {
-  const region = await screen.findByRole("region", { name: "Calculation by line" });
-  return within(region).getByRole("button", { name });
+const OPEN_LINE = () => screen.getByRole("button", { name: /Kent Cannery/ });
+
+/** A click on the Stationary combustion row of the Scope 1 table opens the panel. */
+async function panelRegion() {
+  if (!screen.queryByRole("region", { name: "Calculation by line" })) {
+    const category = await screen.findByText("Stationary combustion", { selector: ".s1-vw-cat" });
+    fireEvent.click(category.closest("tr")!);
+  }
+  return screen.findByRole("region", { name: "Calculation by line" });
 }
 
-describe("calculation panels in Verification results", () => {
-  it("renders the stationary panel from the response: header, lines table and total", async () => {
+describe("the stationary calculation panel in Verification results", () => {
+  it("has the header, the lines table and the close button of Claire's design", async () => {
     renderScreen();
-    const head = await panel(/Scope 1 › Stationary combustion/);
+    const region = await panelRegion();
+    expect(within(region).getByRole("heading", { name: "Scope 1 › Stationary combustion" })).toBeTruthy();
     // The header takes its figures from the live results line, not a sum made here.
-    expect(head.textContent).toContain("1,250.0");
-    expect(head.textContent).toContain("1,274.7");
-    expect(head.textContent).toContain("+24.7 · within tolerance");
-    const region = screen.getByRole("region", { name: "Calculation by line" });
-    const row = within(region).getByRole("button", { name: "Kent Cannery · MMBtu" }).closest("tr")!;
+    expect(region.textContent).toContain("1,250.0");
+    expect(region.textContent).toContain("1,274.7");
+    expect(region.textContent).toContain("+24.7");
+    // The design shows figures only: no status words, no percentages.
+    expect(region.textContent).not.toMatch(/tolerance|inputs incomplete|Not compared/);
+    expect(within(region).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Fuel",
+      "Facility · unit",
+      "Reported (mtCO₂e)",
+      "Recomputed (mtCO₂e)",
+      "Difference",
+    ]);
+    const row = OPEN_LINE().closest("tr")!;
     expect(row.textContent).toContain("Natural gas");
-    expect(row.textContent).toContain("100%");
+    expect(row.textContent).toContain("Metered bills");
     expect(row.textContent).toContain("3,300.0");
     expect(row.textContent).toContain("3,452.4");
-    expect(row.textContent).toContain("+152.4 (+4.6%) · above tolerance");
-    expect(row.textContent).toContain("Not examined");
-    expect(within(region).getByText("Total").closest("tr")).toBeTruthy();
+    expect(row.textContent).toContain("+152.4");
+    expect(row.textContent).not.toContain("%");
+    // No Examined column and no Total row: neither is in the design.
+    expect(row.textContent).not.toContain("Not examined");
+    expect(within(region).queryByText("Total")).toBeNull();
   });
 
-  it("shows each step's numbers exactly as the response gives them, one step at a time", async () => {
+  it("opens only from the Stationary combustion row, with no panel before it is clicked", async () => {
     renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
-    expect(screen.getByText("Energy content × per-MMBtu factor (Eq. 1)")).toBeTruthy();
-
-    // Step 1: periods, evidence and the total; the company side is its annual figure.
-    let tab = screen.getByRole("tabpanel");
-    expect(within(tab).getByText("2025-01-01 to 2025-01-31")).toBeTruthy();
-    // Evidence codes do not exist yet: the file name is the evidence.
-    expect(within(tab).queryByText(/EV-/)).toBeNull();
-    expect(within(tab).getByText("Edited by reviewer")).toBeTruthy();
-    expect(within(tab).getByText("650,000 therms")).toBeTruthy();
-
-    // Step 2: therms → MMBtu at 0.1 for the company, ×1 for the evidence.
-    fireEvent.click(screen.getByRole("tab", { name: /Step 2/ }));
-    tab = screen.getByRole("tabpanel");
-    const company = within(tab).getByText("Company").closest("tr")!;
-    expect(company.textContent).toContain("therms → MMBtu");
-    expect(company.textContent).toContain("×0.1");
-    expect(within(tab).getByText("Recomputed").closest("tr")!.textContent).toContain("×1");
-
-    // Step 3: one row per gas, mass and CO₂e as given.
-    fireEvent.click(screen.getByRole("tab", { name: /Step 3/ }));
-    tab = screen.getByRole("tabpanel");
-    const co2 = within(tab).getAllByText(/^CO₂/)[0].closest("tr")!;
-    expect(co2.textContent).toContain("65,000 MMBtu");
-    expect(co2.textContent).toContain("53.06 kg CO₂/MMBtu");
-    expect(co2.textContent).toContain("×0.001");
-    expect(co2.textContent).toContain("3,448.9");
-    // Two rows per gas, Company then Recomputed, in the one table.
-    expect(within(tab).getAllByRole("row").map((r) => r.textContent).filter((x) => /Company|Recomputed/.test(x ?? ""))).toHaveLength(6);
-
-    // Results: sum, share and total.
-    fireEvent.click(screen.getByRole("tab", { name: "Results" }));
-    tab = screen.getByRole("tabpanel");
-    expect(within(tab).getByText("Total CO₂e (t)").closest("tr")!.textContent).toContain("3,452.4");
-    expect(within(tab).getByText("× Consolidated share").closest("tr")!.textContent).toContain("100%");
+    await screen.findByText("Stationary combustion", { selector: ".s1-vw-cat" });
+    expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    const region = await panelRegion();
+    expect(within(region).getByRole("heading", { name: "Scope 1 › Stationary combustion" })).toBeTruthy();
   });
 
-  it("opens a factor's source in a popover and a document row at its value", async () => {
-    const opened: [string, string | undefined][] = [];
-    renderScreen({ onOpenDocument: (id, valueId) => opened.push([id, valueId]) });
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
-    fireEvent.click(within(screen.getByRole("tabpanel")).getByRole("button", { name: "GAS-JAN.pdf" }));
-    expect(opened).toEqual([["GAS-JAN", "cand-jan"]]);
+  it("closes from the header's ✕ and opens again from the row", async () => {
+    renderScreen();
+    const region = await panelRegion();
+    fireEvent.click(within(region).getByRole("button", { name: "Close Scope 1 › Stationary combustion" }));
+    expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+    expect((await panelRegion()).querySelector("table")).toBeTruthy();
+  });
 
-    fireEvent.click(screen.getByRole("tab", { name: /Step 3/ }));
-    fireEvent.click(within(screen.getByRole("tabpanel")).getAllByRole("button", { name: "53.06 kg CO₂/MMBtu" })[0]);
-    expect(screen.getByText("Source: EPA GHG Emission Factors Hub 2025, Table 1")).toBeTruthy();
+  it("opens no panel from the mobile, fugitive or other rows, and not the old drawer", async () => {
+    renderScreen();
+    for (const category of ["Mobile combustion", "Fugitive emissions"]) {
+      const cell = screen.queryByText(category, { selector: ".s1-vw-cat" });
+      if (!cell) continue;
+      fireEvent.click(cell.closest("tr")!);
+      expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+      expect(screen.queryByRole("complementary")).toBeNull();
+    }
+  });
+
+  it("lays an expanded line out as the design's boxes, in order, with no Evidence or Review column", async () => {
+    renderScreen();
+    const region = await panelRegion();
+    fireEvent.click(OPEN_LINE());
+    expect(within(region).getByRole("heading", { name: "Natural gas · Kent Cannery" })).toBeTruthy();
+    expect(within(region).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+      "Calculation method",
+      "Step 1 · Activity data",
+      "Step 2 · Conversion",
+      "Step 3 · Emissions by gas",
+      "Results",
+    ]);
+    expect(within(region).getByText("EPA stationary combustion guidance (2023)")).toBeTruthy();
+    const step1 = within(region).getByRole("heading", { name: "Step 1 · Activity data" }).closest("section")!;
+    expect(within(step1).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Record", "Company values", "Recomputed (accepted values)"]);
+    expect(within(step1).getByText("2025-01-01 to 2025-01-31")).toBeTruthy();
+    expect(within(step1).getAllByText("not reported").length).toBeGreaterThan(0);
+    expect(within(step1).getByRole("row", { name: /Total/ }).textContent).toContain("650,000 therms");
+    // Step 2: Company and Recomputed, activity × conversion = converted.
+    const step2 = within(region).getByRole("heading", { name: "Step 2 · Conversion" }).closest("section")!;
+    expect(within(step2).getByText("Company").closest("tr")!.textContent).toContain("×0.1");
+    expect(within(step2).getByRole("combobox", { name: "Unit conversion" })).toBeTruthy();
+    // Notes on each section, and Accept with Notes at the foot.
+    expect(within(region).getByRole("button", { name: "Accept" })).toBeTruthy();
+  });
+
+  it("shows one block per gas with an equation choice that offers only Eq1 as selectable", async () => {
+    renderScreen();
+    const region = await panelRegion();
+    fireEvent.click(OPEN_LINE());
+    const step3 = within(region).getByRole("heading", { name: "Step 3 · Emissions by gas" }).closest("section")!;
+    expect(within(step3).getByRole("combobox", { name: "Emission factor source" })).toBeTruthy();
+    expect(within(step3).getByRole("combobox", { name: "GWP set" })).toBeTruthy();
+    expect(within(step3).getByText("Options: Eq1, Eq2, Eq3")).toBeTruthy();
+    expect(within(step3).getAllByText("Options: Eq1, Eq2")).toHaveLength(2);
+    const equations = within(step3).getAllByRole("combobox", { name: "Equation" }) as HTMLSelectElement[];
+    expect(equations).toHaveLength(3);
+    for (const select of equations) {
+      expect(select.value).toBe("Eq1");
+      const options = Array.from(select.options);
+      expect(options[0].textContent).toBe("Eq1 · Fuel × EF");
+      expect(options[0].disabled).toBe(false);
+      expect(options.slice(1).every((o) => o.disabled)).toBe(true);
+    }
+    // The panel never shows an equation the demo cannot calculate.
+    expect(within(step3).queryByText("Heat content (HHV)")).toBeNull();
+    expect(within(step3).queryByText("Carbon content (CC)")).toBeNull();
+  });
+
+  it("has no empty trailing cell after the last boxed column", async () => {
+    renderScreen();
+    const region = await panelRegion();
+    fireEvent.click(OPEN_LINE());
+    const step2 = within(region).getByRole("heading", { name: "Step 2 · Conversion" }).closest("section")!;
+    const cells = Array.from(step2.querySelectorAll("tr")).find((r) => r.textContent?.startsWith("Company"))!.querySelectorAll("td");
+    expect(cells.length).toBeGreaterThan(1);
+    expect(cells[cells.length - 1].textContent).not.toBe("");
+  });
+
+  it("shows Results per gas, share-adjusted, and the total for the facility, fuel and scope", async () => {
+    renderScreen();
+    const region = await panelRegion();
+    fireEvent.click(OPEN_LINE());
+    const results = within(region).getByRole("heading", { name: "Results" }).closest("section")!;
+    expect(within(results).getByText("Total mtCO₂e of Kent Cannery / Natural gas / Scope 1")).toBeTruthy();
+    expect(within(results).getByText("Total (mtCO₂e)")).toBeTruthy();
+    expect(within(results).getAllByText("Consolidated share").length).toBe(3);
+    expect(results.textContent).toContain("3,452.4");
   });
 
   it("saves a GWP set change through the existing save path and refetches", async () => {
     const saved: unknown[] = [];
     renderScreen({ onSaveInputs: async (next) => void saved.push(next) });
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
-    fireEvent.click(screen.getByRole("tab", { name: /Step 3/ }));
+    const region = await panelRegion();
+    fireEvent.click(OPEN_LINE());
     const before = recalcCalls();
-    fireEvent.change(within(screen.getByRole("tabpanel")).getByRole("combobox", { name: "GWP set" }), { target: { value: "AR6" } });
+    fireEvent.change(within(region).getByRole("combobox", { name: "GWP set" }), { target: { value: "AR6" } });
     await waitFor(() => expect(saved).toEqual([expect.objectContaining({ gwp_set: "AR6" })]));
     await waitFor(() => expect(recalcCalls()).toBe(before + 1));
   });
 
-  it("saves company figures for the line, and says in words what is wrong", async () => {
-    const saved: Record<string, unknown>[] = [];
-    renderScreen({ onSaveInputs: async (next) => void saved.push(next as Record<string, unknown>) });
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit company figures" }));
-    const form = screen.getByRole("group", { name: "Company figures · Kent Cannery" });
-
-    fireEvent.change(within(form).getByLabelText("Company total (t CO₂e)"), { target: { value: "abc" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Save company figures" }));
-    expect(within(form).getByRole("alert").textContent).toContain("Enter the company's total as a number");
-    expect(saved).toEqual([]);
-
-    fireEvent.change(within(form).getByLabelText("Company total (t CO₂e)"), { target: { value: "3,300" } });
-    fireEvent.change(within(form).getByLabelText("Company annual activity"), { target: { value: "650000" } });
-    // The unit is a pick list of the units for the line's dimension.
-    const units = within(within(form).getByLabelText("Activity unit")).getAllByRole("option").map((o) => o.textContent);
-    expect(units).toEqual(["therm", "MMBtu", "Dth", "ccf", "Mcf", "scf"]);
-    fireEvent.change(within(form).getByLabelText("Activity unit"), { target: { value: "therm" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Save company figures" }));
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0]).toMatchObject({
-      reported_lines: { [STATIONARY]: 3300 },
-      reported_activity: { [STATIONARY]: { quantity: 650000, unit: "therm" } },
-    });
-  });
-
-  it("records examinations and notes against the line key", async () => {
+  it("Accept records the examination against the line key, and a second click takes it back", async () => {
     const { store, view } = renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Record examination" }));
-    fireEvent.click(screen.getByRole("button", { name: /Dana/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    // The store lives in the test's hook: read it back by the line's key.
+    const region = await panelRegion();
+    fireEvent.click(OPEN_LINE());
+    fireEvent.click(within(region).getByRole("button", { name: "Accept" }));
     expect(store.current.examinations[examinationKey("calc", STATIONARY)]?.examinedBy).toBe("Dana");
-    view.rerender(
-      <BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />
-    );
-    expect(screen.getByText("Examined by Dana")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Add notes" }));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Bills match the meter." } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(store.current.examinations[examinationKey("calc", STATIONARY)]?.notes?.[0]?.text).toBe("Bills match the meter.");
+    view.rerender(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
+    fireEvent.click(within(await panelRegion()).getByRole("button", { name: "Accept" }));
+    expect(store.current.examinations[examinationKey("calc", STATIONARY)]?.examinedBy).toBeUndefined();
   });
 
-  it("shows a mobile group's distance rows for CH₄ and N₂O", async () => {
-    renderScreen();
-    fireEvent.click(await panel(/Scope 1 › Mobile combustion/));
-    fireEvent.click(screen.getByRole("button", { name: "Diesel trucks · gal" }));
-    fireEvent.click(screen.getByRole("tab", { name: /Step 3/ }));
-    const tab = screen.getByRole("tabpanel");
-    expect(within(tab).getAllByText(/90,000 mi/)).toHaveLength(2);
-    expect(within(tab).getAllByText(/12,000 gal/)).toHaveLength(1);
-    // No company side entered: the Results tab says so.
-    fireEvent.click(screen.getByRole("tab", { name: "Results" }));
-    expect(within(screen.getByRole("tabpanel")).getAllByText("Not entered").length).toBeGreaterThan(0);
-  });
-
-  it("renders an electricity line with its consolidated share", async () => {
-    renderScreen();
-    fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
-    const row = screen.getByRole("button", { name: "Kent Cannery · MWh" }).closest("tr")!;
-    expect(row.textContent).toContain("60%");
-    expect(row.textContent).toContain("218.8");
-    expect(row.textContent).toContain("+3.8 (+1.8%) · within tolerance");
-    expect(screen.getAllByText("Consolidated share").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Results" }));
-    expect(within(screen.getByRole("tabpanel")).getByText("× Consolidated share").closest("tr")!.textContent).toContain("60%");
-  });
-
-  it("opens Verification focused on a line key, and offers Open in Evidence when wired", async () => {
-    const opened: string[] = [];
-    renderScreen({ focusLineKey: ELECTRICITY, onOpenEvidence: (key) => opened.push(key) });
-    // The electricity panel is open with its line expanded, with no click.
-    const row = await screen.findByRole("button", { name: "Kent Cannery · MWh" });
-    expect(row.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Open in Supporting documents" }));
-    expect(opened).toEqual([ELECTRICITY]);
-  });
-
-  it("keeps the company form open with the error when the save fails", async () => {
-    renderScreen({
-      onSaveInputs: async () => {
-        throw new Error("boom");
-      },
-    });
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit company figures" }));
-    const form = screen.getByRole("group", { name: "Company figures · Kent Cannery" });
-    fireEvent.change(within(form).getByLabelText("Company total (t CO₂e)"), { target: { value: "3300" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Save company figures" }));
-    expect((await within(form).findByRole("alert")).textContent).toContain("Not saved.");
-    expect(screen.getByRole("group", { name: "Company figures · Kent Cannery" })).toBeTruthy();
-  });
-
-  it("shows the mobile distance as an input with its source, and the implied fuel economy as a check", async () => {
-    renderScreen();
-    fireEvent.click(await panel(/Scope 1 › Mobile combustion/));
-    fireEvent.click(screen.getByRole("button", { name: "Diesel trucks · gal" }));
-    fireEvent.click(screen.getByRole("tab", { name: /Step 2/ }));
-    const tab = screen.getByRole("tabpanel");
-    const row = within(tab).getByText("Distance (input)").closest("tr")!;
-    expect(row.textContent).toContain("90,000 mi");
-    fireEvent.click(within(row).getByRole("button", { name: "Entered" }));
-    expect(screen.getByText(/Vehicle group distance entered under Recalculation inputs/)).toBeTruthy();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByText(/Vehicle group distance entered/)).toBeNull();
-    expect(within(tab).getByText("Implied fuel economy (reasonableness check)").closest("tr")!.textContent).toContain("7.5 mi/gal");
-    expect(within(tab).queryByText(/Recomputed, distance/)).toBeNull();
-  });
-
-  it("hides the implied fuel economy and the distance when the backend gives none", async () => {
-    const lines = LINES.map((l) => (l.key.startsWith("s1:mobile") ? { ...l, step2: { ...l.step2, distance: null, implied_fuel_economy: null } } : l));
-    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: lines };
-    responses.byPath["/reference/recalculation"] = REFERENCE;
-    const store = renderHook(() => useVerificationStore()).result;
-    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    fireEvent.click(await panel(/Scope 1 › Mobile combustion/));
-    fireEvent.click(screen.getByRole("button", { name: "Diesel trucks · gal" }));
-    fireEvent.click(screen.getByRole("tab", { name: /Step 2/ }));
-    const tab = screen.getByRole("tabpanel");
-    expect(within(tab).queryByText(/Implied fuel economy/)).toBeNull();
-    expect(within(tab).queryByText("Distance (input)")).toBeNull();
-  });
-
-  it("keeps a biogenic line inside the panel it counts toward, with its CO₂ labelled", async () => {
-    renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    const region = screen.getByRole("region", { name: "Calculation by line" });
-    expect(within(region).getByText("Biogenic CO₂, reported separately")).toBeTruthy();
-    fireEvent.click(within(region).getByRole("button", { name: "Biomass boiler · MMBtu" }));
-    // A line with no file name shows its document id; a flag it knows is a sentence.
-    expect(within(screen.getByRole("tabpanel")).getByText("WOOD-JAN")).toBeTruthy();
-    expect(screen.getByText(/CO₂ is biogenic and is reported separately/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: /Step 3/ }));
-    const co2 = within(screen.getByRole("tabpanel")).getAllByText(/^CO₂/)[0].closest("tr")!;
-    expect(co2.textContent).toContain("46.9");
-    expect(co2.textContent).toContain("biogenic CO₂ (reported separately)");
-    fireEvent.click(screen.getByRole("tab", { name: "Results" }));
-    expect(within(screen.getByRole("tabpanel")).getByText("Biogenic CO₂ (t), reported separately")).toBeTruthy();
-  });
-
-  it("lists records on no line per panel, with each reason in plain words", async () => {
-    renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    const region = screen.getByRole("region", { name: "Calculation by line" });
-    expect(within(region).queryByText(/No facility in Engagement setup matches it/)).toBeNull();
-    fireEvent.click(within(region).getByRole("button", { name: "Not on a calculation line · 1" }));
-    const row = within(region).getByText("Old boiler house").closest("tr")!;
-    expect(row.textContent).toContain("No facility in Engagement setup matches it.");
-    expect(row.textContent).toContain("12.5");
-    // The mobile panel has its own: a fuel two vehicle groups use.
-    fireEvent.click(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ }));
-    fireEvent.click(within(region).getByRole("button", { name: "Not on a calculation line · 1" }));
-    expect(within(region).getByText(/Two or more vehicle groups use this fuel/)).toBeTruthy();
-    // The shared-fuel reason already says why: the no-group flag is not repeated beside it.
-    expect(within(region).queryByText(/No usable vehicle group/)).toBeNull();
-  });
-
-  it("warns by the company form about figures and shares that match nothing, and says why a line is incomplete", async () => {
-    renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    const row = screen.getByRole("button", { name: "Kent Cannery · MMBtu" }).closest("tr")!;
-    expect(row.textContent).toContain("inputs incomplete");
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
-    // A code the page has no sentence for is not shown; a known one is.
-    expect(screen.queryByText(/mystery_code/)).toBeNull();
-    expect(screen.getByText(/converted to the factor/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Edit company figures" }));
-    const form = screen.getByRole("group", { name: "Company figures · Kent Cannery" });
-    expect(within(form).getByText(/company total is entered for "s1:stationary:natural-gas:fac-gone"/)).toBeTruthy();
-    expect(within(form).getByText(/consolidated share is set for facility "fac-missing"/)).toBeTruthy();
-  });
-
-  it("says each status in words, taken from the backend and not worked out here", async () => {
-    // A line the backend calls within tolerance stays within, however large its difference looks.
-    const lines = LINES.map((l) => (l.key === STATIONARY ? { ...l, status: "within" as const } : l));
-    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: lines };
-    responses.byPath["/reference/recalculation"] = REFERENCE;
-    const store = renderHook(() => useVerificationStore()).result;
-    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
+  it("opens the line a focus key names", async () => {
+    renderScreen({ focusLineKey: STATIONARY });
     const region = await screen.findByRole("region", { name: "Calculation by line" });
-    const row = within(region).getByRole("button", { name: "Kent Cannery · MMBtu" }).closest("tr")!;
-    expect(row.textContent).toContain("within tolerance");
-    expect(row.textContent).not.toContain("above tolerance");
-    fireEvent.click(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ }));
-    expect(within(region).getByRole("button", { name: "Diesel trucks · gal" }).closest("tr")!.textContent).toContain("not reported");
-  });
-
-  it("still renders the boxes, gas panel and finding registration beside the panels", async () => {
-    renderScreen();
-    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    expect(within(boxes).getByRole("button", { name: /^Scope 1/ })).toBeTruthy();
-    expect(within(boxes).getByRole("button", { name: /By gas/ })).toBeTruthy();
-    fireEvent.click(within(boxes).getByRole("button", { name: "Natural Gas" }));
-    const card = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
-    expect(within(card).getByRole("button", { name: "Register finding" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Calculation by line" })).toBeTruthy();
-  });
-
-  it("says Not convertible for a record whose unit can't be converted, and copes with no candidate id", async () => {
-    const lines = LINES.map((l) =>
-      l.key === STATIONARY
-        ? {
-            ...l,
-            step1: {
-              ...l.step1,
-              rows: l.step1.rows.map((r, i) => (i === 1 ? { ...r, unit: "widgets", candidate_id: null, counted_in_base: null } : r)),
-            },
-          }
-        : l
-    );
-    const opened: [string, string | undefined][] = [];
-    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: lines };
-    responses.byPath["/reference/recalculation"] = REFERENCE;
-    const store = renderHook(() => useVerificationStore()).result;
-    render(
-      <BackendVerificationResults
-        engagement={ENGAGEMENT}
-        store={store.current}
-        onSaveInputs={async () => {}}
-        onError={() => false}
-        onOpenDocument={(id, valueId) => opened.push([id, valueId])}
-      />
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Kent Cannery · MMBtu" }));
-    const tab = screen.getByRole("tabpanel");
-    expect(within(tab).getByText("Not convertible")).toBeTruthy();
-    fireEvent.click(within(tab).getByRole("button", { name: "GAS-FEB.pdf" }));
-    expect(opened).toEqual([["GAS-FEB", undefined]]);
-  });
-
-  it("notes that totals are after consolidated share only where a share is below 100%, and marks a header's open inputs", async () => {
-    const comparisons = RESULT.comparisons.map((c) => (c.key === "stationary_combustion_total" ? { ...c, inputs_incomplete: true } : c));
-    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, comparisons };
-    responses.byPath["/reference/recalculation"] = REFERENCE;
-    const store = renderHook(() => useVerificationStore()).result;
-    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    const head = await panel(/Scope 1 › Stationary combustion/);
-    expect(head.textContent).toContain("inputs incomplete");
-    expect(screen.queryByText(/Totals shown after consolidated share/)).toBeNull();
-    fireEvent.click(within(screen.getByRole("region", { name: "Calculation by line" })).getByRole("button", { name: /Scope 2 › Purchased electricity/ }));
-    expect(screen.getByText(/Totals shown after consolidated share; the category total reconciles before share\./)).toBeTruthy();
-  });
-
-  it("leaves the page as it was when the response carries no calculation lines", async () => {
-    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: undefined };
-    responses.byPath["/reference/recalculation"] = REFERENCE;
-    const store = renderHook(() => useVerificationStore()).result;
-    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    await screen.findByRole("region", { name: "Reported vs recomputed" });
-    expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+    expect(within(region).getByRole("heading", { name: "Natural gas · Kent Cannery" })).toBeTruthy();
   });
 });

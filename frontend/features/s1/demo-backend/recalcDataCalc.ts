@@ -10,6 +10,7 @@ import type {
   RecalcAwaitingReview, RecalcCategory, RecalcLine, RecalcStep, RollupSourceKey,
 } from "../api/recalculation";
 import type { RecalculationSettings } from "../types/engagement";
+import { reportedRecordKey } from "../utils/reportedRecordKey";
 import { DEFAULT_VEHICLE_GROUP, buildModel, engagementNow, recordsOn, shareInPeriod, type Model, type ModelLine, type ModelRecord } from "./linesModel";
 
 const HUB = "EPA GHG Emission Factors Hub 2025";
@@ -236,7 +237,8 @@ export function calculate(): Calculated {
     for (const { r, share } of withShare) {
       if (share === 0) excluded.push({ document_id: r.documentId, record: r.fileName, canonical_type_id: typeId(r), period: `${r.start ?? "?"} to ${r.end ?? "?"}`, reason: "outside_reporting_period" });
     }
-    const used = withShare.filter((x) => x.share > 0);
+    // In service-period order, so a bill added later (a month that had none) sits where its month falls.
+    const used = withShare.filter((x) => x.share > 0).sort((a, b) => (a.r.start ?? "").localeCompare(b.r.start ?? ""));
     if (!used.length) continue;
     const facility = model.facilities.find((f) => f.facilityId === ml.facility_id);
     const region = facility ? regionOf(facility.name, facility.address, inputs).region : null;
@@ -246,7 +248,12 @@ export function calculate(): Calculated {
     const step1 = step1Of(used);
     const step2 = plan.step2(step1.total);
     const own = gasLines(plan.gases(step2), inputs.gwp_set);
-    const companyActivity = activity[ml.key] ?? null;
+    // Company values entered per record (Step 1's "+") only compare record by record, until every record has one: then their sum is the company's activity.
+    const entered = used.flatMap(({ r }) => {
+      const value = inputs.settings.reported_records?.[reportedRecordKey(ml.key, r.start, r.end)];
+      return typeof value === "number" ? [value] : [];
+    });
+    const companyActivity: CalcQuantity | null = entered.length === used.length ? { quantity: round(entered.reduce((a, b) => a + b, 0), 4), unit: step1.total.unit } : activity[ml.key] ?? null;
     let company: CalculationLine["company"] = null;
     if (companyActivity) {
       const cStep2 = plan.step2(companyActivity);

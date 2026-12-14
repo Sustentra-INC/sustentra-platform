@@ -1,234 +1,326 @@
 /* @vitest-environment jsdom */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MethodologyReview } from "../components/MethodologyReview";
-import { S1Chrome } from "../components/S1Chrome";
-import { engagementConfig } from "../fixtures/engagementConfig";
-import { emptyMethodologyReview, methodologyStated } from "../fixtures/methodology/methodologyReview";
+import { initialMethodologyReview } from "../fixtures/methodology/methodologyReview";
 import type { MethodologyState } from "../types/methodology";
-import { engagementActivity } from "../utils/engagementActivity";
+import { boxVisible, setApproach, setShare } from "../utils/methodologyReview";
 
-let latest: MethodologyState = emptyMethodologyReview();
-function record(review: MethodologyState) {
-  latest = review;
+let latest: MethodologyState = initialMethodologyReview();
+
+function Harness({ start = initialMethodologyReview(), onOpenDocument }: { start?: MethodologyState; onOpenDocument?: (id: string) => void }) {
+  const [state, setState] = useState<MethodologyState>(start);
+  useEffect(() => {
+    latest = state;
+  }, [state]);
+  return <MethodologyReview state={state} onChange={setState} verifier="M. Osei" onOpenDocument={onOpenDocument} />;
 }
 
-function Harness() {
-  const [review, setReview] = useState<MethodologyState>(emptyMethodologyReview);
-  useEffect(() => record(review), [review]);
-  return <MethodologyReview stated={methodologyStated} review={review} onChange={setReview} verifier="M. Osei" />;
-}
+/** The shared Dropdown is a button that opens a listbox: read, list and choose through it. */
+const dropdowns = (scope: ReturnType<typeof within>): HTMLElement[] => scope.getAllByRole("button").filter((b: HTMLElement) => b.getAttribute("aria-haspopup") === "listbox");
+const ddText = (el: HTMLElement) => el.textContent;
+const ddOptions = (el: HTMLElement) => {
+  fireEvent.click(el);
+  const labels = screen.getAllByRole("option").map((o) => o.textContent);
+  fireEvent.keyDown(el, { key: "Escape" });
+  return labels;
+};
+const choose = (el: HTMLElement, label: string) => {
+  fireEvent.click(el);
+  fireEvent.click(screen.getByRole("option", { name: label }));
+};
+const approachDd = () => within(box(T.approach)).getByRole("button", { name: "Organizational boundary approach" });
 
-const groupHead = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
-const entityRow = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) }).closest("tr") as HTMLElement;
+const box = (title: string) => screen.getByRole("group", { name: title });
+const maybeBox = (title: string) => screen.queryByRole("group", { name: title });
+const T = {
+  period: "Reporting period",
+  approach: "Organizational boundary approach",
+  facilities: "Facilities in the organizational boundary",
+  excluded: "Regions or specific facilities excluded from organizational boundary",
+  acquisitions: "Acquisitions and divestitures",
+  leased: "Treatment of leased space",
+  gases: "Gases covered, and gases declared absent",
+  scopes: "Scopes covered",
+  s1: "Scope 1 categories included in reporting boundary",
+  loc: "Scope 2 Location-Based categories included in reporting boundary",
+  mkt: "Scope 2 Market-Based categories included in reporting boundary",
+  instruments: "Scope 2 instrument types (market-based)",
+  bio: "Biogenic emissions included in reporting boundary",
+  exclusions: "Exclusions",
+  ef1: "Emission factors source: Scope 1",
+  ef2: "Emission factors source: Scope 2",
+  gwp: "GWP source",
+  calc: "Calculation methodology",
+};
 
-describe("Methodology review", () => {
-  it("folds each group from its header, which shows only a red flag count", () => {
+describe("Methodology review: the sheet's layout", () => {
+  it("has the three sections in the sheet's order, and the boxes under each", () => {
     render(<Harness />);
-    const factors = groupHead("Emission factors source");
-    expect(factors.textContent).toBe("Emission factors source1 flag");
-    expect(groupHead("Scope 1 emission categories").textContent).toBe("Scope 1 emission categories");
-
-    const s1 = groupHead("Scope 1 emission categories");
-    expect(s1.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("combobox", { name: "Included: Stationary Combustion" })).toBeTruthy();
-    fireEvent.click(s1);
-    expect(s1.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("combobox", { name: "Included: Stationary Combustion" })).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Inventory Boundary", "Methods", "Base year and recalculation"]);
+    const order = screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"));
+    expect(order).toEqual([
+      T.period, T.approach, T.facilities, T.excluded, T.gases, T.scopes, T.s1, T.loc, T.mkt, T.instruments, T.bio, T.exclusions,
+      T.ef1, T.ef2, T.gwp, T.calc, "Base year and recalculation",
+    ]);
   });
 
-  it("switches the boundary approach: Yes/No under operational control, a share otherwise", () => {
+  it("drops what the sheet does not have: entities, per-row Accept and Edit, Identified by, status columns, Add value", () => {
     render(<Harness />);
-    const approach = screen.getByRole("combobox", { name: "Organizational boundary approach" }) as HTMLSelectElement;
-    expect(approach.value).toBe("Operational Control");
-    const entityHeads = () => Array.from(document.querySelectorAll(".s1-mr-entities th")).map((th) => th.textContent);
-    expect(entityHeads()).toEqual(["Entity", "Included", "Review · 0 of 3"]);
-    expect((screen.getByRole("combobox", { name: "Included: Stockton Cold Storage JV" }) as HTMLSelectElement).value).toBe("No");
-    expect(within(entityRow("Stockton Cold Storage JV")).getByText("Not operated by Cascade Provisions")).toBeTruthy();
+    expect(screen.queryByText("Entity")).toBeNull();
+    expect(screen.queryByText(/Identified by/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add value/ })).toBeNull();
+    expect(screen.queryByText("Flag")).toBeNull();
+    // Accept is per box: one for each, none per row.
+    expect(screen.getAllByRole("button", { name: "Accept" })).toHaveLength(screen.getAllByRole("group").length);
+  });
 
-    fireEvent.change(approach, { target: { value: "Equity Share" } });
-    expect(entityHeads()[1]).toBe("Equity share");
-    expect((screen.getByRole("spinbutton", { name: "Equity share for Stockton Cold Storage JV" }) as HTMLInputElement).value).toBe("50");
-    expect(screen.getByText(/^Adjusted by verifier M\. Osei · /)).toBeTruthy();
+  it("gives every box Source, Add to request, History and Accept, and every line a Revert icon", () => {
+    render(<Harness />);
+    for (const title of Object.values(T).filter((t) => t !== T.acquisitions && t !== T.leased)) {
+      const b = within(box(title));
+      for (const name of ["Source", "Add to request", "History", "Accept"]) expect(b.getByRole("button", { name })).toBeTruthy();
+    }
+    expect(within(box(T.s1)).getAllByRole("button", { name: /^Revert/ })).toHaveLength(4);
+    expect(within(box(T.gases)).getAllByRole("button", { name: /^Revert/ })).toHaveLength(7);
+  });
 
-    fireEvent.change(approach, { target: { value: "Financial Control" } });
-    expect(entityHeads()[1]).toBe("Consolidated share");
-    expect(screen.getByText("Joint financial control: equity share applies")).toBeTruthy();
+  it("opens the document a box was read from with Source", () => {
+    const open = vi.fn();
+    render(<Harness onOpenDocument={open} />);
+    fireEvent.click(within(box(T.approach)).getByRole("button", { name: "Source" }));
+    expect(open).toHaveBeenCalledWith(expect.any(String));
+  });
+});
 
-    const revert = screen.getByRole("button", { name: "Revert" });
-    expect(revert.getAttribute("title")).toBe("Revert to: Operational Control");
+describe("Methodology review: what shows, and when", () => {
+  it("shows Not detected for a must-appear row the documents are silent on", () => {
+    render(<Harness />);
+    expect(within(box("Base year and recalculation")).getByLabelText("Base year")).toHaveProperty("placeholder", "Not detected");
+    expect(within(box(T.exclusions)).getByLabelText("Sources excluded based on the materiality threshold")).toHaveProperty("placeholder", "Not detected");
+  });
+
+  it("hides the only-if-a-value rows when there is none, and shows them when there is", () => {
+    const { unmount } = render(<Harness />);
+    for (const t of [T.acquisitions, T.leased]) expect(maybeBox(t)).toBeNull();
+    expect(screen.queryByLabelText("Estimation method for missing data")).toBeNull();
+    expect(screen.queryByLabelText("Restatement disclosed, with reason")).toBeNull();
+    expect(within(box(T.calc)).getByText("Source records")).toBeTruthy();
+    unmount();
+
+    const start = initialMethodologyReview();
+    start.values.acquisitions = "Acquired Modesto Bottling in 2024.";
+    start.values["base:restatement"] = "2023 restated for a corrected factor.";
+    start.values["calc:estimation"] = "Prior-month average.";
+    start.values["calc:sources"] = { selected: [], other: "" };
+    start.present["calc:sources"] = false;
+    render(<Harness start={start} />);
+    expect(maybeBox(T.acquisitions)).toBeTruthy();
+    expect(screen.getByLabelText("Restatement disclosed, with reason")).toBeTruthy();
+    expect(screen.getByLabelText("Estimation method for missing data")).toBeTruthy();
+    expect(screen.queryByText("Source records")).toBeNull();
+  });
+
+  it("shows a scope's category box only while that scope is selected", () => {
+    render(<Harness />);
+    const scopes = within(box(T.scopes));
+    fireEvent.click(scopes.getByRole("checkbox", { name: "Scope 1" }));
+    expect(maybeBox(T.s1)).toBeNull();
+    fireEvent.click(scopes.getByRole("checkbox", { name: "Scope 2 location-based" }));
+    expect(maybeBox(T.loc)).toBeNull();
+    expect(maybeBox(T.mkt)).toBeTruthy();
+    fireEvent.click(scopes.getByRole("checkbox", { name: "Scope 2 market-based" }));
+    expect(maybeBox(T.mkt)).toBeNull();
+    // The instrument types follow the market-based number.
+    expect(maybeBox(T.instruments)).toBeNull();
+    fireEvent.click(scopes.getByRole("checkbox", { name: "Scope 1" }));
+    expect(maybeBox(T.s1)).toBeTruthy();
+    expect(boxVisible(latest, "market")).toBe(false);
+  });
+
+  it("lists one line per gas with its status, and Yes/No per category", () => {
+    render(<Harness />);
+    const gases = within(box(T.gases));
+    expect(dropdowns(gases)).toHaveLength(7);
+    expect(ddOptions(dropdowns(gases)[0])).toEqual(["Included", "Declared absent", "Not mentioned"]);
+    expect(dropdowns(within(box(T.bio)))).toHaveLength(2);
+    expect(dropdowns(within(box(T.loc)))).toHaveLength(4);
+  });
+});
+
+describe("Methodology review: facilities in the boundary", () => {
+  const share = (name: string) => within(box(T.facilities)).getByRole("button", { name: new RegExp(`for ${name}$`) });
+
+  it("names the approach in the Share header, and Stockton's share is 0 under Operational Control", () => {
+    render(<Harness />);
+    expect(within(box(T.facilities)).getByText("Share (Operational Control)")).toBeTruthy();
+    expect(ddText(share("Stockton Cold Storage JV"))).toBe("0");
+    expect(ddText(share("Kent Cannery"))).toBe("100");
+  });
+
+  it("follows the approach: Financial Control allows the JV's percent, Equity Share is a number from 0 to 100", () => {
+    render(<Harness />);
+    choose(approachDd(), "Financial Control");
+    const facilities = within(box(T.facilities));
+    expect(facilities.getByText("Share (Financial Control)")).toBeTruthy();
+    expect(ddText(share("Stockton Cold Storage JV"))).toBe("50");
+    expect(ddOptions(share("Stockton Cold Storage JV"))).toEqual(["0", "50", "100"]);
+    expect(ddOptions(share("Kent Cannery"))).toEqual(["0", "100"]);
+    // Only the share that changed says so.
+    expect(facilities.getAllByText("Changed from 0%")).toHaveLength(1);
+    choose(approachDd(), "Equity Share");
+    const input = facilities.getByRole("spinbutton", { name: /for Stockton Cold Storage JV$/ }) as HTMLInputElement;
+    expect(input.value).toBe("50");
+    fireEvent.change(input, { target: { value: "40" } });
+    fireEvent.blur(input);
+    expect(latest.facilities.find((f) => f.id === "f-stockton")?.shares["Equity Share"]).toBe(40);
+  });
+
+  it("refuses a share the approach does not allow", () => {
+    const s = initialMethodologyReview();
+    const who = { by: "M. Osei", at: "2026-12-13T10:00:00Z" };
+    expect(setShare(s, "f-kent", 60, who)).toBe(s);
+    expect(setShare(s, "f-kent", 0, who).facilities.find((f) => f.id === "f-kent")?.shares["Operational Control"]).toBe(0);
+    const equity = setApproach(s, "Equity Share", who);
+    expect(setShare(equity, "f-kent", 120, who)).toBe(equity);
+  });
+
+  it("shows Changed from until the list is accepted, then Accepted and Corrected from for an edited share", () => {
+    render(<Harness />);
+    choose(approachDd(), "Financial Control");
+    expect(within(box(T.facilities)).getByText("Changed from 0%")).toBeTruthy();
+    choose(share("Kent Cannery"), "0");
+    fireEvent.click(within(box(T.facilities)).getByRole("button", { name: "Accept" }));
+    const facilities = within(box(T.facilities));
+    expect(facilities.queryByText(/Changed from/)).toBeNull();
+    expect(facilities.getByRole("button", { name: "Accepted" })).toBeTruthy();
+    expect(facilities.getByText("Corrected from 100%")).toBeTruthy();
+  });
+
+  it("reverting the approach brings the shares back and clears Changed from", () => {
+    render(<Harness />);
+    choose(approachDd(), "Equity Share");
+    expect(within(box(T.facilities)).getByText("Changed from 0%")).toBeTruthy();
+    fireEvent.click(within(box(T.approach)).getByRole("button", { name: /^Revert/ }));
+    expect(within(box(T.facilities)).getByText("Share (Operational Control)")).toBeTruthy();
+    expect(ddText(share("Stockton Cold Storage JV"))).toBe("0");
+    expect(within(box(T.facilities)).getByText("Changed from 50%")).toBeTruthy();
+    // Going Equity -> Operational -> back leaves the facility labelled with what it was.
+    expect(latest.values.approach).toBe("Operational Control");
+  });
+
+  it("gives every facility row a Revert for its share and its name", () => {
+    render(<Harness />);
+    const revert = (name: string) => within(box(T.facilities)).getByRole("button", { name: `Revert facility ${name}` }) as HTMLButtonElement;
+    expect(revert("Kent Cannery").disabled).toBe(true);
+    choose(share("Kent Cannery"), "0");
+    expect(revert("Kent Cannery").disabled).toBe(false);
+    fireEvent.click(revert("Kent Cannery"));
+    expect(ddText(share("Kent Cannery"))).toBe("100");
+    const name = within(box(T.facilities)).getAllByRole("textbox", { name: "Facility" })[1];
+    fireEvent.change(name, { target: { value: "Kent No. 2" } });
+    fireEvent.blur(name);
+    fireEvent.click(revert("Kent No. 2"));
+    expect(latest.facilities[1].name).toBe("Kent Cannery");
+    // Revert goes back one edit at a time: 100 -> 80 -> 60, Revert gives 80.
+    choose(approachDd(), "Equity Share");
+    const input = within(box(T.facilities)).getByRole("spinbutton", { name: /for Modesto Bottling$/ });
+    fireEvent.change(input, { target: { value: "80" } });
+    fireEvent.blur(input);
+    fireEvent.change(input, { target: { value: "60" } });
+    fireEvent.blur(input);
+    fireEvent.click(revert("Modesto Bottling"));
+    expect((input as HTMLInputElement).value).toBe("80");
+  });
+
+  it("edits a facility's name and adds a facility", () => {
+    render(<Harness />);
+    const names = within(box(T.facilities)).getAllByRole("textbox", { name: "Facility" });
+    fireEvent.change(names[1], { target: { value: "Kent Cannery No. 2" } });
+    fireEvent.blur(names[1]);
+    expect(latest.facilities[1].name).toBe("Kent Cannery No. 2");
+    fireEvent.click(within(box(T.facilities)).getByRole("button", { name: "+ Add facility" }));
+    expect(latest.facilities).toHaveLength(5);
+  });
+});
+
+describe("Methodology review: accepting, editing, reverting", () => {
+  it("an edit after Accept clears the acceptance, and History records it with name and time", () => {
+    render(<Harness />);
+    const exclusions = () => within(box(T.excluded));
+    fireEvent.click(exclusions().getByRole("button", { name: "Accept" }));
+    expect(exclusions().getByRole("button", { name: "Accepted" })).toBeTruthy();
+    const text = exclusions().getByLabelText(T.excluded);
+    fireEvent.change(text, { target: { value: "Stockton and Tualatin." } });
+    fireEvent.blur(text);
+    expect(exclusions().getByRole("button", { name: "Accept" })).toBeTruthy();
+    fireEvent.click(exclusions().getByRole("button", { name: "History" }));
+    const items = exclusions().getAllByRole("listitem").map((li) => li.textContent);
+    expect(items[0]).toMatch(/^M\. Osei · .* · accepted /);
+    expect(items[1]).toMatch(/^M\. Osei · .* · changed /);
+  });
+
+  it("Revert returns a line to its previous value", () => {
+    render(<Harness />);
+    const stationary = within(box(T.s1)).getByRole("button", { name: "Stationary Combustion" });
+    const revert = within(box(T.s1)).getByRole("button", { name: "Revert Stationary Combustion" });
+    expect((revert as HTMLButtonElement).disabled).toBe(true);
+    choose(stationary, "No");
+    expect(ddText(stationary)).toBe("No");
     fireEvent.click(revert);
-    expect(approach.value).toBe("Operational Control");
-    expect(screen.queryByText(/^Adjusted by verifier/)).toBeNull();
+    expect(ddText(stationary)).toBe("Yes");
   });
 
-  it("accepts an entity, shows a correction, and resets it when the value changes again", () => {
+  it("Add to request is on every box and the reporting period edits in place", () => {
     render(<Harness />);
-    expect(screen.getByRole("columnheader", { name: "Review · 0 of 3" })).toBeTruthy();
-
-    fireEvent.click(within(entityRow("Cascade Provisions Co.")).getByRole("button", { name: "Accept" }));
-    expect(within(entityRow("Cascade Provisions Co.")).getByText("Accepted")).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Review · 1 of 3" })).toBeTruthy();
-
-    const stockton = screen.getByRole("combobox", { name: "Included: Stockton Cold Storage JV" });
-    fireEvent.change(stockton, { target: { value: "Yes" } });
-    fireEvent.click(within(entityRow("Stockton Cold Storage JV")).getByRole("button", { name: "Accept" }));
-    expect(within(entityRow("Stockton Cold Storage JV")).getByText("Corrected from No")).toBeTruthy();
-
-    // Changing the value again sends the row back to Accept.
-    fireEvent.change(stockton, { target: { value: "No" } });
-    expect(within(entityRow("Stockton Cold Storage JV")).getByRole("button", { name: "Accept" })).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Review · 1 of 3" })).toBeTruthy();
-
-    // An entity opens to its facilities, each inheriting the entity's share.
-    fireEvent.click(screen.getByRole("button", { name: /^Cascade Provisions Co\./ }));
-    const kent = screen.getByText("Kent Cannery").closest("tr") as HTMLElement;
-    expect(within(kent).getByText("Inherits 100%")).toBeTruthy();
-    expect(screen.getByText("Modesto Bottling")).toBeTruthy();
-
-    expect(latest.log.map((l) => l.what)).toEqual([
-      "accepted Cascade Provisions Co. (Included: Yes)",
-      "corrected Stockton Cold Storage JV from No to Yes",
-    ]);
+    const period = within(box(T.period));
+    fireEvent.change(period.getByLabelText("End date"), { target: { value: "2025-11-30" } });
+    expect(latest.values.period).toEqual({ start: "2025-01-01", end: "2025-11-30" });
   });
+});
 
-  it("marks a changed category with who and when, and reverts it", () => {
+describe("Methodology review: emission factors and GWP", () => {
+  it("shows Database and Issue, with an issue row in a red box and Resolve on it", () => {
     render(<Harness />);
-    const process = screen.getByRole("combobox", { name: "Included: Process Emissions" }) as HTMLSelectElement;
-    fireEvent.change(process, { target: { value: "Yes" } });
-    const row = process.closest("tr") as HTMLElement;
-    expect(within(row).getByText(/^Adjusted by verifier M\. Osei · /)).toBeTruthy();
-    fireEvent.click(within(row).getByRole("button", { name: "Revert" }));
-    expect(process.value).toBe("Not detected");
-    expect(within(row).queryByText(/Adjusted/)).toBeNull();
-
-    // Scope 2: the line goes under the row.
-    const cooling = screen.getByRole("combobox", { name: "Market-Based, included: Purchased Cooling" });
-    fireEvent.change(cooling, { target: { value: "No" } });
-    expect((cooling.closest("tr")!.nextElementSibling as HTMLElement).textContent?.trim()).toMatch(/^Adjusted by verifier M\. Osei · .*Revert$/);
+    const ef2 = within(box(T.ef2));
+    expect(ef2.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue"]);
+    expect(ef2.getAllByText("Mismatch")).toHaveLength(2);
+    expect(ef2.getAllByRole("button", { name: "Resolve" })).toHaveLength(2);
+    expect(within(box(T.ef1)).queryByRole("button", { name: "Resolve" })).toBeNull();
+    // Only the row is red, not the whole box.
+    expect(ef2.getAllByRole("row").filter((r) => r.className.includes("is-flagged"))).toHaveLength(2);
+    expect(box(T.ef2).className).not.toContain("has-issue");
   });
 
-  it("edits a stated text through Edit, then Save or Cancel, and drops its citation once changed", () => {
+  it("keeps Accept unavailable while a line has an issue, and available once each is resolved", () => {
     render(<Harness />);
-    const row = screen.getByText("Excluded from this inventory").closest(".s1-mr-textrow") as HTMLElement;
-    expect(within(row).getByText("GHG Report p. 5")).toBeTruthy();
-
-    fireEvent.click(within(row).getByRole("button", { name: "Edit excluded from this inventory" }));
-    fireEvent.change(within(row).getByRole("textbox"), { target: { value: "Nothing else" } });
-    fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
-    expect(within(row).queryByText("Nothing else")).toBeNull();
-
-    fireEvent.click(within(row).getByRole("button", { name: "Edit excluded from this inventory" }));
-    fireEvent.change(within(row).getByRole("textbox"), { target: { value: "Backup diesel generators at Tualatin Plant." } });
-    fireEvent.click(within(row).getByRole("button", { name: "Save" }));
-    expect(within(row).getByText("Backup diesel generators at Tualatin Plant.")).toBeTruthy();
-    expect(within(row).queryByText("GHG Report p. 5")).toBeNull();
-    expect(within(row).getByText(/^Adjusted by verifier M\. Osei · /)).toBeTruthy();
-
-    fireEvent.click(within(row).getByRole("button", { name: "Revert" }));
-    expect(within(row).getByText("GHG Report p. 5")).toBeTruthy();
-
-    // The reporting period edits the same way, on one line.
-    fireEvent.click(screen.getByRole("button", { name: "Edit reporting period" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Reporting period" }), { target: { value: "2025-01-01 to 2025-06-30" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(screen.getByText("2025-01-01 to 2025-06-30")).toBeTruthy();
+    const accept = () => within(box(T.ef2)).getByRole("button", { name: "Accept" }) as HTMLButtonElement;
+    expect(accept().disabled).toBe(true);
+    for (const resolve of within(box(T.ef2)).getAllByRole("button", { name: "Resolve" })) fireEvent.click(resolve);
+    expect(within(box(T.ef2)).getAllByRole("row").filter((r) => r.className.includes("is-flagged"))).toHaveLength(0);
+    expect(accept().disabled).toBe(false);
   });
 
-  it("resolves the eGRID mismatch by saving either row: the other hides and the flag clears", () => {
+  it("adds an empty row with + Add source under each scope's list", () => {
     render(<Harness />);
-    const stated = screen.getByText("eGRID2023").closest("tr") as HTMLElement;
-    expect(within(stated).getByText("Mismatch")).toBeTruthy();
-
-    fireEvent.click(within(screen.getByText("eGRID2021").closest("tr") as HTMLElement).getByRole("button", { name: "Edit EPA eGRID eGRID2021" }));
-    const editor = screen.getByRole("textbox", { name: "Edition" }).closest("tr") as HTMLElement;
-    expect(within(editor).getByText("Set by verifier on save")).toBeTruthy();
-    fireEvent.change(within(editor).getByRole("textbox", { name: "Edition" }), { target: { value: "eGRID2023" } });
-    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
-
-    expect(screen.queryByText("eGRID2021")).toBeNull();
-    expect(screen.getAllByText("eGRID2023")).toHaveLength(1);
-    const set = screen.getByText("eGRID2023").closest("tr") as HTMLElement;
-    expect(within(set).getByText("Set by verifier")).toBeTruthy();
-    expect(within(set).queryByText("Mismatch")).toBeNull();
-    expect(groupHead("Emission factors source").textContent).toBe("Emission factors source");
-    expect(screen.queryByText(/^Adjusted by verifier/)).toBeNull();
-
-    // Revert restores the stated row and the mismatch it resolved.
-    fireEvent.click(within(set).getByRole("button", { name: "Revert" }));
-    expect(screen.getByText("eGRID2021")).toBeTruthy();
-    expect(screen.getAllByText("Mismatch")).toHaveLength(2);
-    expect(groupHead("Emission factors source").textContent).toBe("Emission factors source1 flag");
+    expect(within(box(T.ef1)).getAllByRole("textbox", { name: "Database" })).toHaveLength(1);
+    fireEvent.click(within(box(T.ef1)).getByRole("button", { name: "+ Add source" }));
+    const rows = within(box(T.ef1)).getAllByRole("textbox", { name: "Database" }) as HTMLInputElement[];
+    expect(rows).toHaveLength(2);
+    expect(rows[1].value).toBe("");
+    expect(within(box(T.ef2)).getAllByRole("textbox", { name: "Database" })).toHaveLength(4);
   });
 
-  it("adds a source the verifier sets, and removes it", () => {
+  it("lists the assessment report and time horizon from the sheet's options", () => {
     render(<Harness />);
-    const scope1 = screen.getAllByRole("button", { name: /Add source/ })[0];
-    fireEvent.click(scope1);
-    const editor = screen.getByRole("textbox", { name: "Database" }).closest("tr") as HTMLElement;
-    expect(within(editor).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
-    fireEvent.change(within(editor).getByRole("textbox", { name: "Database" }), { target: { value: "DEFRA conversion factors" } });
-    fireEvent.change(within(editor).getByRole("textbox", { name: "Edition" }), { target: { value: "2025" } });
-    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
-    const added = screen.getByText("DEFRA conversion factors").closest("tr") as HTMLElement;
-    expect(within(added).getByText("Set by verifier")).toBeTruthy();
-    fireEvent.click(within(added).getByRole("button", { name: "Remove" }));
-    expect(screen.queryByText("DEFRA conversion factors")).toBeNull();
-  });
-
-  it("edits the GWP set and time horizon; a horizon other than 100-year is flagged", () => {
-    render(<Harness />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit GWP set" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "GWP set" }), { target: { value: "IPCC Sixth Assessment Report (AR6)" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Time horizon" }), { target: { value: "20-year" } });
-    fireEvent.click(within(screen.getByRole("combobox", { name: "Time horizon" }).closest("tr") as HTMLElement).getByRole("button", { name: "Save" }));
-
-    const row = screen.getByText("IPCC Sixth Assessment Report (AR6)").closest("tr") as HTMLElement;
-    expect(within(row).getByText("Set by verifier")).toBeTruthy();
-    expect(within(row).getByText("Not 100-year")).toBeTruthy();
-    expect(groupHead("GWP factors source").textContent).toBe("GWP factors source1 flag");
-
-    fireEvent.click(within(row).getByRole("button", { name: "Revert" }));
-    expect(screen.getByText("IPCC Fifth Assessment Report (AR5)")).toBeTruthy();
-    expect(groupHead("GWP factors source").textContent).toBe("GWP factors source");
-  });
-
-  it("writes every change to the activity log", () => {
-    render(<Harness />);
-    fireEvent.change(screen.getByRole("combobox", { name: "Organizational boundary approach" }), { target: { value: "Equity Share" } });
-    const entries = engagementActivity({ evidence: [], values: [], asks: [], findings: [], methodology: latest.log });
-    expect(entries).toEqual([
-      expect.objectContaining({
-        who: "M. Osei",
-        what: "changed the boundary approach from Operational Control to Equity Share",
-        kind: "methodology",
-      }),
-    ]);
-  });
-
-  it("sits in the sidebar between Supporting documents and Verification, on the demo only", () => {
-    const nav = () =>
-      within(screen.getByRole("navigation", { name: "Primary" }))
-        .getAllByRole("button")
-        .map((b) => b.textContent);
-    const { rerender } = render(
-      <S1Chrome engagement={engagementConfig}>
-        <div />
-      </S1Chrome>
-    );
-    const order = nav();
-    expect(order.slice(order.indexOf("Supporting documents"), order.indexOf("Supporting documents") + 3)).toEqual([
-      "Supporting documents",
-      "Methodology review",
-      "Verification",
-    ]);
-    rerender(
-      <S1Chrome engagement={engagementConfig} hiddenNav={["methodology"]}>
-        <div />
-      </S1Chrome>
-    );
-    expect(nav()).not.toContain("Methodology review");
+    const gwp = within(box(T.gwp));
+    expect(gwp.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Assessment report", "Time horizon", "Issue"]);
+    const horizon = gwp.getByRole("button", { name: "Time horizon" });
+    expect(ddOptions(horizon)).toEqual(["20-year", "100-year", "500-year"]);
+    choose(horizon, "20-year");
+    expect(latest.gwp[0].horizon).toBe("20-year");
   });
 });

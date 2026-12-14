@@ -23,7 +23,6 @@ import {
   getRecalculation,
   getRecalculationReference,
   inScopeFieldsFrom,
-  lookupEgridZip,
   type DataPointOption,
   type QualityCheck,
 } from "../api/recalculation";
@@ -32,7 +31,6 @@ import {
   BACKEND_TYPE_IDS,
   decisionFromEdit,
   documentFacts,
-  unmatchedFacilities,
 } from "../utils/documentView";
 import { ExtractionReview } from "../components/ExtractionReview";
 import { EvidenceWorkspace, type WorkspaceProblem } from "../components/EvidenceWorkspace";
@@ -114,13 +112,14 @@ import { SignOffContext, type SignOffContextValue } from "../components/SignOff"
 import { NotesContext, type NotesContextValue } from "../components/Notes";
 import { initials as personInitials } from "../utils/personAvatar";
 import { clearDemoFiles, fileBlob } from "../requests/threadFiles";
-import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
+import { resultsViewForLine } from "./lineLinks";
 import { ActivityDrawer } from "../components/ActivityDrawer";
 import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
 import { MethodologyReview } from "../components/MethodologyReview";
-import { emptyMethodologyReview, methodologyStated } from "../fixtures/methodology/methodologyReview";
+import { emptyMethodologyReview } from "../fixtures/methodology/methodologyReview";
+import { usableMethodology } from "../utils/methodologyReview";
 import type { MethodologyState } from "../types/methodology";
 
 type ActiveView =
@@ -219,10 +218,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // saved decisions per document, laid over the machine's view of the evidence.
   const [workspaceFields, setWorkspaceFields] = useState<ExtractedField[]>([]);
   const [documentDecisions, setDocumentDecisions] = useState<Record<string, DocumentDecision>>({});
-  // Demo: the documents saved from Requests (W-07) reach the demo backend's Supporting documents
+  // Demo: the documents saved from Requests (W-07), and the sample invoice, reach the demo backend's Supporting documents
   // tree with their values as the app holds them. Set while rendering, before any screen asks for the tree.
   if (dataMode === "fixture") {
-    const fromRequests = evidenceItems.filter((d) => d.fromRequestId);
+    const fromRequests = evidenceItems.filter((d) => d.fromRequestId || d.documentId === DEMO_INVOICE_ID);
     const ids = new Set(fromRequests.map((d) => d.documentId));
     setDemoAddedDocuments(fromRequests, reviewValues.filter((v) => ids.has(v.documentId)));
     // Every value as the app holds it: the tree's % accepted follows each Accept (W-13).
@@ -232,7 +231,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   useEffect(() => {
     decisionsRef.current = documentDecisions;
   });
-  const [gridRegions, setGridRegions] = useState<{ code: string; name: string }[] | undefined>(undefined);
+  const [, setGridRegions] = useState<{ code: string; name: string }[] | undefined>(undefined);
   const [dataPoints, setDataPoints] = useState<DataPointOption[]>([]);
   const [backendError, setBackendError] = useState<WorkspaceProblem | null>(null);
   // Backend mode: a 401 from the API means the session ended (FE-007).
@@ -331,7 +330,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     persisted?.inScopeFields ?? (dataMode === "fixture" ? inScopeFieldPlaceholders : [])
   );
   // Methodology review (demo): the verifier's acceptances and changes to the stated methodology.
-  const [methodology, setMethodology] = useState<MethodologyState>(() => persisted?.methodology ?? emptyMethodologyReview());
+  const [methodology, setMethodology] = useState<MethodologyState>(() => usableMethodology(persisted?.methodology) ?? emptyMethodologyReview());
   // Backend mode: the methodology decisions' history, for the activity log.
   const [methodologyActivity, setMethodologyActivity] = useState<{ at: string; who: string; what: string }[]>([]);
 
@@ -386,7 +385,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [sampleScript, setSampleScript] = useState<SampleScript | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
-  const DEMO_NODE = "F:facility-kent|T:Electricity bill";
+  const DEMO_NODE = "F:facility-kent|T:Natural gas bill";
 
   function runSampleUpload() {
     if (evidenceItems.some((i) => i.documentId === DEMO_INVOICE_ID)) {
@@ -406,8 +405,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
     step(500, () => setSampleScript((s) => (s ? { ...s, stage: "analyzing", progress: 0.35 } : s)));
     step(1300, () => {
-      patchDoc({ processingState: "ingested", detectedType: "Electricity bill" });
-      setSampleScript((s) => (s ? { ...s, stage: "classified", classified: "Electricity bill · Kent Cannery", progress: 0.55 } : s));
+      patchDoc({ processingState: "ingested", detectedType: "Natural gas bill" });
+      setSampleScript((s) => (s ? { ...s, stage: "classified", classified: "Natural gas bill · Kent Cannery", progress: 0.55 } : s));
     });
     step(1800, () => setSampleScript((s) => (s ? { ...s, found: preparedInvoiceFoundOrder.slice(0, 1), progress: 0.7 } : s)));
     step(2200, () => setSampleScript((s) => (s ? { ...s, found: preparedInvoiceFoundOrder.slice(0, 2), progress: 0.82 } : s)));
@@ -1129,10 +1128,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         : null,
     [dataMode, engagement, evidenceView, reviewValuesView, requests.asks, verification.examinations, verification.findings, auditIntents, methodology.log]
   );
-  const foundFacilities = useMemo(
-    () => (dataMode === "backend" ? unmatchedFacilities(facts, engagement.facilities) : []),
-    [dataMode, facts, engagement.facilities]
-  );
 
   if (!mounted) {
     return <div className="s1-signin" aria-hidden />;
@@ -1257,9 +1252,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     })
                 : setInScopeFields
             }
-            gridRegions={dataMode === "backend" ? gridRegions : undefined}
-            lookupZip={dataMode === "backend" ? lookupEgridZip : undefined}
-            foundFacilities={foundFacilities}
           />
         ) : activeView.name === "requests" || activeView.name === "coverage" ? (
           <EvidenceRequests
@@ -1283,7 +1275,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             serverRecordsActor={dataMode === "backend"}
           />
         ) : activeView.name === "methodology" ? (
-          STAGING_SCREENS ? (
+          dataMode === "backend" ? (
             <BackendMethodologyReview
               engagementId={engagement.engagementId}
               onOpenDocument={openExtraction}
@@ -1292,10 +1284,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             />
           ) : (
             <MethodologyReview
-              stated={methodologyStated}
-              review={methodology}
+              state={methodology}
               onChange={setMethodology}
               verifier={engagement.engagementTeam?.find((m) => m.login === engagement.signedInLogin)?.name ?? DEMO_ACTOR ?? "Verifier"}
+              onOpenDocument={openExtraction}
+              engagement={engagementForUser}
+              onSaveAsk={requests.saveAsk}
             />
           )
         ) : activeView.name === "results" ? (
@@ -1307,7 +1301,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               onError={handleSessionEnded}
               onOpenDocument={openExtraction}
               focusLineKey={activeView.lineKey}
-              onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
             />
           ) : (
             <VerificationResults
