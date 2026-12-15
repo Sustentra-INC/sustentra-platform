@@ -17,3 +17,11 @@ export const COVERAGE_HIDDEN_ANSWER = "Coverage checks aren't available yet.";
  */
 export const SHOW_SETUP_FACILITIES: boolean = true;
 export const SHOW_SETUP_DATA_POINTS: boolean = true;
+
+/**
+ * SHOW_RECALCULATION_INPUTS_BOX: the whole Recalculation inputs box, its data quality list and the "not counted" notice at
+ * the top of Verification. Off: Claire never designed it. The five inputs with no other screen (EPA fuel choice, renewable
+ * energy certificates, a reported total, steam heat content, refrigerant GWP) show as one compact line by the row that
+ * needs them. true brings the box back as it was.
+ */
+export const SHOW_RECALCULATION_INPUTS_BOX: boolean = false;

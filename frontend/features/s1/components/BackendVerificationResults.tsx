@@ -25,17 +25,17 @@ import {
 } from "../api/recalculation";
 import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig, RecalculationSettings } from "../types";
-import type { Finding } from "../types/verification";
 import type { VerificationStore } from "../verification/verificationStore";
 import { CalculationPanels, panelIds } from "./CalculationPanels";
 import { QualityChecksPanel } from "./QualityChecksPanel";
+import { SHOW_RECALCULATION_INPUTS_BOX } from "../constants/features";
+import { neededInputRows } from "./NeededInputs";
 import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
 
 /** The Results rows whose drawer shows the per-line calculation panel (row id to panel id). */
 const DRAWER_PANELS: Record<string, string> = {
   "s1-stationary": "stationary",
-  "s1-mobile": "mobile",
   "s2l-electricity": "purchased_energy:electricity",
 };
 
@@ -58,7 +58,6 @@ export function BackendVerificationResults({
   engagement,
   store,
   onSaveInputs,
-  onSaveFinding,
   onError,
   onOpenDocument,
   focusLineKey,
@@ -75,8 +74,6 @@ export function BackendVerificationResults({
   store: VerificationStore;
   /** Saves settings.recalculation on the engagement; rejects with the API error. */
   onSaveInputs: (next: RecalculationSettings) => Promise<void>;
-  /** Saves a just-registered finding; resolves once the server has it, rejects (error already shown) when not. */
-  onSaveFinding?: (finding: Finding) => Promise<void>;
   /** True when the error was handled (e.g. the session ended). */
   onError: (error: unknown) => boolean;
   /** Opens a reviewed record's document (Extraction review) from the Source pane. */
@@ -208,11 +205,6 @@ export function BackendVerificationResults({
   return (
     <>
       <VerificationSaveProblem problem={saveProblem} />
-      {(result.gwp_info ?? []).map((line) => (
-        <p key={line} className="s1-muted">
-          {line}
-        </p>
-      ))}
       {result.gwp_blocked ? (
         <p className="s1-vw-red" role="alert">
           {result.gwp_blocked}
@@ -225,8 +217,6 @@ export function BackendVerificationResults({
       gasRows={live.gasRows}
       basis={resultsBasis(result)}
       onOpenDocument={onOpenDocument}
-      registerFindings
-      onSaveFinding={onSaveFinding}
       liveMateriality={result.tolerance_pct / 100}
       lineDetail={(line) => {
         const only = DRAWER_PANELS[line.id];
@@ -250,7 +240,11 @@ export function BackendVerificationResults({
           </>
         ) : null
       }
+      // `save` reads a ref only when a field is saved, never while rendering.
+      // eslint-disable-next-line react-hooks/refs
+      rowExtras={SHOW_RECALCULATION_INPUTS_BOX ? undefined : neededInputRows({ result, reference, settings: engagement.recalculation ?? {}, lines: live.lines, save: (next) => save(next, { quiet: true }) })}
       inputs={
+        SHOW_RECALCULATION_INPUTS_BOX ? (
         <>
           {uncountedMessage(result.uncounted_values) ? (
             <div className="s1-vr-status s1-vr-uncounted" role="status">
@@ -310,6 +304,7 @@ export function BackendVerificationResults({
             onOpenDocument={onOpenDocument ? (documentId) => onOpenDocument(documentId) : undefined}
           />
         </>
+        ) : undefined
       }
     />
     </>
