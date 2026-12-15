@@ -2176,17 +2176,23 @@ html, body { margin: 0; padding: 0; }
 .s1-vw-rowbtn:focus-visible, .s1-vw-input:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 
 /* The calculation panel: slides in from the right over the boxes; Esc or × closes */
-.s1-vw-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; width: min(84rem, calc(100vw - var(--rail-width))); overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4); background: var(--sf-page); border-left: var(--border-strong); transition: transform 280ms var(--vw-ease-drawer), opacity 200ms var(--ease-out); }
+.s1-vw-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; --vw-panel-max: calc(100vw - var(--rail-width)); width: min(var(--vw-panel-w, 84rem), var(--vw-panel-max)); max-width: var(--vw-panel-max); display: flex; flex-direction: column; container-type: inline-size; background: var(--sf-page); border-left: var(--border-strong); transition: transform 280ms var(--vw-ease-drawer), opacity 200ms var(--ease-out); }
+.s1-vw-panel.is-maximized { width: var(--vw-panel-max); }
+/* The panel's content scrolls (down only) inside it, so the drag handle on its left edge stays put. */
+.s1-vw-panel__scroll { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4); }
 @starting-style { .s1-vw-panel { transform: translateX(100%); opacity: 0.6; } }
 .s1-vw-panel__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
-@media (min-width: 90rem) {
+/* Source sits beside the calculation when the panel is wide enough (not the page: the panel can be pulled narrower), and folds when it is maximized. */
+@container (min-width: 64rem) {
   .s1-vw-panel__grid { grid-template-columns: minmax(0, 1.4fr) minmax(18rem, 0.6fr); }
   .s1-vw-pane--source { position: sticky; top: 0; max-height: calc(100vh - 2 * var(--sp-4)); overflow-y: auto; }
+  .s1-vw-panel.is-maximized .s1-vw-panel__grid { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 48rem) { .s1-vw-panel { width: 100vw; } }
+.s1-vw-panel.is-maximized .s1-vw-pane--source { display: none; }
+@media (max-width: 48rem) { .s1-vw-panel { --vw-panel-max: 100vw; width: 100vw; } .s1-vw-resizer, .s1-vw-maximize { display: none; } }
 /* The panel is border-box so its padding never pushes it past the viewport, and on a tablet it sits beside the icon rail. */
-.s1-vw-panel { box-sizing: border-box; max-width: 100vw; }
-@media (min-width: 48rem) and (max-width: 64rem) { .s1-vw-panel { width: calc(100vw - 4.25rem); } }
+.s1-vw-panel { box-sizing: border-box; }
+@media (min-width: 48rem) and (max-width: 64rem) { .s1-vw-panel { --vw-panel-max: calc(100vw - 4.25rem); } }
 .s1-vw-pane { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-card); }
 .s1-vw-calc { display: flex; flex-direction: column; gap: var(--sp-3); }
 .s1-vw-calc__head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); padding-bottom: var(--sp-3); border-bottom: var(--border-hairline); }
@@ -5140,3 +5146,62 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-ni__input { width: 9rem; }
 .s1-ni__error { color: var(--state-blocking-fg); }
 .s1-qc-row { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); font-weight: var(--weight-regular); }
+
+/* ================= Verification calculation panel: resizable drawer, tables that fit it ================= */
+/* The drag handle on the drawer's left edge (Left / Right arrows resize it too). */
+.s1-vw-resizer { position: absolute; z-index: 1; top: 0; bottom: 0; left: calc(-1 * var(--sp-2)); width: var(--sp-3); cursor: col-resize; touch-action: none; }
+.s1-vw-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--sp-2) - var(--hairline-width) * 1.5); width: var(--sp-1); background: transparent; border-radius: var(--r-pill); transition: background-color 120ms var(--ease-out); }
+.s1-vw-resizer:hover::after, .s1-vw-resizer.is-dragging::after { background: var(--accent-line); }
+.s1-vw-resizer:focus-visible { outline: none; }
+.s1-vw-resizer:focus-visible::after { background: var(--accent); }
+.s1-vw-calc__tools { display: inline-flex; align-items: center; gap: var(--sp-2); }
+
+/* Step blocks: a table never makes the drawer scroll sideways. It shrinks and wraps; one that still cannot fit scrolls inside its own block with the first column fixed. */
+.s1-cp-scroll { container-type: inline-size; }
+.s1-cp-detail { position: sticky; left: 0; width: 100cqw; min-width: 0; box-sizing: border-box; white-space: normal; text-align: left; }
+.s1-sp-detail, .s1-sp-sec, .s1-sp-sec__body { min-width: 0; max-width: 100%; }
+.s1-vw-scroll { max-width: 100%; }
+.s1-sp-sec__head { flex-wrap: wrap; }
+.s1-sp-sec__title { flex: 0 0 auto; }
+.s1-sp-sec__aside { flex: 0 1 auto; min-width: 0; margin-inline-start: auto; justify-content: flex-start; gap: var(--sp-1) var(--sp-3); }
+.s1-sp-pick { flex-wrap: wrap; min-width: 0; gap: var(--sp-1) var(--sp-2); overflow-wrap: anywhere; }
+.s1-sp-eq { table-layout: auto; min-width: 0; }
+.s1-sp-eq .s1-sp-sidecol, .s1-sp-eq .s1-sp-side { width: auto; min-width: 5.5rem; }
+.s1-sp-eq--wide th.is-result { width: auto; white-space: normal; }
+.s1-sp-eq th { overflow-wrap: normal; text-align: right; }
+.s1-sp-eq th.s1-sp-sidecol { text-align: left; }
+.s1-sp-eq td.s1-sp-v { overflow-wrap: normal; text-align: right; }
+.s1-sp-eq td.s1-sp-v .s1-cp-src { text-align: right; overflow-wrap: normal; }
+.s1-sp-eq td.s1-sp-v .s1-cp-diff { display: block; }
+.s1-sp-eq .s1-sp-op { padding-inline: var(--sp-1); }
+.s1-sp-eq .s1-cp-actioncell { flex-wrap: nowrap; }
+.s1-sp-t1 { table-layout: auto; }
+.s1-sp-t1 th { overflow-wrap: normal; }
+.s1-sp-t1 td { overflow-wrap: anywhere; }
+.s1-sp-t1 td.s1-sp-shade, .s1-sp-t1 th:last-child { text-align: right; }
+.s1-sp-t1 td.s1-sp-shade .s1-cp-diff { display: block; }
+.s1-sp-eq .s1-sp-side, .s1-sp-eq th.s1-sp-sidecol { position: sticky; left: 0; z-index: 1; background: var(--sf-card); }
+.s1-sp-eq .s1-sp-re .s1-sp-side { background: var(--sf-sunken); }
+.s1-sp-t1 td:first-child, .s1-sp-t1 th:first-child { position: sticky; left: 0; z-index: 1; background: var(--sf-card); }
+.s1-sp-t1 .s1-sp-re td:first-child { background: var(--sf-sunken); }
+
+/* The other categories' step tables (Mobile combustion, Fugitive, Electricity, Steam) and the Edit company figures form. */
+.s1-cp-ops td.s1-vw-num, .s1-cp-ops--long td.s1-vw-num, .s1-cp-ops td.s1-cp-out, .s1-cp-ops--long td.s1-cp-out { min-width: 0; }
+.s1-cp-ops td:first-child { width: auto; min-width: 5.5rem; }
+.s1-cp-ops td.s1-vw-num, .s1-cp-ops td.s1-cp-out { white-space: normal; overflow-wrap: normal; text-align: right; }
+.s1-cp-ops th.s1-vw-num { white-space: normal; overflow-wrap: normal; }
+.s1-cp-ops td:first-child, .s1-cp-ops th:first-child { position: sticky; left: 0; z-index: 1; background: var(--sf-card); }
+.s1-cp-ops tr.s1-cp-rec td:first-child { background: var(--sf-page); }
+.s1-cp-grid td.s1-vw-num, .s1-cp-grid th.s1-vw-num { white-space: normal; overflow-wrap: normal; }
+.s1-cp-grid .s1-cp-wrap { overflow-wrap: anywhere; }
+.s1-cp-fields { min-width: 0; max-width: 100%; }
+.s1-cp-reason, .s1-cp-valuefield { max-width: 100%; min-width: 0; }
+.s1-cp-reason input, .s1-cp-fields input, .s1-cp-valuefield input { min-width: 0; max-width: 100%; }
+.s1-sp-eq th, .s1-sp-eq td { padding-inline: var(--sp-1); }
+.s1-sp-eq .s1-sp-op { width: 1rem; padding-inline: 0; }
+.s1-sp-eq .s1-sp-side, .s1-sp-eq th.s1-sp-sidecol { padding-inline-start: var(--sp-2); }
+.s1-sp-sec__body { padding-inline: var(--sp-3); }
+.s1-sp-sec__head { padding-inline: var(--sp-3); }
+.s1-cp-detail { padding-inline: var(--sp-3); }
+.s1-sp-detail { padding-inline: var(--sp-2); }
+.s1-sp-eq .s1-sp-sidecol, .s1-sp-eq .s1-sp-side { min-width: 0; }
