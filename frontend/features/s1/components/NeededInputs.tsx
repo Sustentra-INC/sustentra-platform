@@ -34,7 +34,7 @@ function Line({ children, error }: { children: ReactNode; error: string | null }
   );
 }
 
-function FuelLine({ ask, settings, save }: { ask: RecalcNeedsInput; settings: RecalculationSettings; save: Save }) {
+function FuelLine({ ask, settings, save, readOnly }: { ask: RecalcNeedsInput; settings: RecalculationSettings; save: Save; readOnly: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -43,7 +43,7 @@ function FuelLine({ ask, settings, save }: { ask: RecalcNeedsInput; settings: Re
       <Dropdown
         ariaLabel={ask.message ?? "Choose the EPA fuel"}
         value=""
-        disabled={busy}
+        disabled={busy || readOnly}
         onChange={async (fuel) => {
           if (!fuel) return;
           setBusy(true);
@@ -57,7 +57,7 @@ function FuelLine({ ask, settings, save }: { ask: RecalcNeedsInput; settings: Re
 }
 
 /** A fuel choice already saved: still shown by its row, to change or clear. */
-function SavedFuelLine({ fuelKey, fuel, options, settings, save }: { fuelKey: string; fuel: string; options: string[]; settings: RecalculationSettings; save: Save }) {
+function SavedFuelLine({ fuelKey, fuel, options, settings, save, readOnly }: { fuelKey: string; fuel: string; options: string[]; settings: RecalculationSettings; save: Save; readOnly: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const label = `EPA fuel for ${fuelKey.replace(/^[a-z]+:/, "").replace(/_/g, " ")}`;
@@ -72,8 +72,8 @@ function SavedFuelLine({ fuelKey, fuel, options, settings, save }: { fuelKey: st
   return (
     <Line error={error}>
       <span>{label}</span>
-      <Dropdown ariaLabel={label} value={fuel} disabled={busy} onChange={(v) => void write(v)} options={[...new Set([fuel, ...options])].map((o) => ({ value: o, label: o }))} />
-      <button className="s1-linklike" type="button" disabled={busy} onClick={() => void write("")}>
+      <Dropdown ariaLabel={label} value={fuel} disabled={busy || readOnly} onChange={(v) => void write(v)} options={[...new Set([fuel, ...options])].map((o) => ({ value: o, label: o }))} />
+      <button className="s1-linklike" type="button" disabled={busy || readOnly} onClick={() => void write("")}>
         Clear
       </button>
     </Line>
@@ -202,13 +202,13 @@ export function neededInputRows({
   const entryOf = (v: number | { value: number; gwp_set: string }) => (typeof v === "number" ? { value: v, gwp_set: "" } : v);
   const asks = result.needs_input;
 
-  for (const ask of asks) if (ask.kind === "fuel_choice") add((ask.key ?? "").startsWith("mobile") ? "s1-mobile" : "s1-stationary", <FuelLine key={`fuel|${ask.key}`} ask={ask} settings={settings} save={save} />);
+  for (const ask of asks) if (ask.kind === "fuel_choice") add((ask.key ?? "").startsWith("mobile") ? "s1-mobile" : "s1-stationary", <FuelLine key={`fuel|${ask.key}`} ask={ask} settings={settings} save={save} readOnly={readOnly} />);
   // A saved fuel choice stays visible, to change or clear.
   const asked = new Set(asks.filter((a) => a.kind === "fuel_choice").map((a) => a.key));
   for (const [key, fuel] of Object.entries(settings.fuel_choices ?? {})) {
     if (asked.has(key)) continue;
     const mobile = key.startsWith("mobile");
-    add(mobile ? "s1-mobile" : "s1-stationary", <SavedFuelLine key={`fuelsaved|${key}`} fuelKey={key} fuel={fuel} options={(mobile ? reference.mobile_fuels : reference.stationary_fuels) ?? []} settings={settings} save={save} />);
+    add(mobile ? "s1-mobile" : "s1-stationary", <SavedFuelLine key={`fuelsaved|${key}`} fuelKey={key} fuel={fuel} options={(mobile ? reference.mobile_fuels : reference.stationary_fuels) ?? []} settings={settings} save={save} readOnly={readOnly} />);
   }
 
   // Refrigerant GWP: asked, or saved under the set the refrigerants use (another set's entries stay as entered).

@@ -398,6 +398,18 @@ describe("calculation panels in Verification results", () => {
     );
   });
 
+  it("files a finding raised on a panel's line under that panel's own data point", async () => {
+    const { store } = renderScreen();
+    fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
+    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Register finding" }));
+    const dialog = screen.getByRole("dialog", { name: "Register finding" });
+    fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), { target: { value: "The meter read is missing." } });
+    fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "Missing activity data" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" }));
+    expect(store.current.findings).toEqual([expect.objectContaining({ dataPointId: "vr:s2l-electricity", dataPointLabel: "Scope 2, location-based · Electricity" })]);
+  });
+
   it("opens the stationary panel in the drawer from its row, with figures only", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });

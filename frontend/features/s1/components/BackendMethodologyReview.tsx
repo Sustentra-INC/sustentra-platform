@@ -635,6 +635,19 @@ export function FieldRow({
   // With a suggestion showing, "Not decided yet" would only repeat it.
   const showEmpty = !(suggestion && pendingStatus);
 
+  // Parts of the documents disagree: the reviewer sees it beside the value, in the summary document's list layout only.
+  const conflictNote =
+    suggestion && !suggestion.evidence?.length && suggestion.conflicting && suggestion.conflict_note ? (
+      <span className="s1-mr-muted" data-testid="mr-conflict">
+        The documents disagree: {suggestion.conflict_note}. Check both before you accept.
+      </span>
+    ) : null;
+  // Entries the read found but could not keep: said beside the value in the summary document's list layout only.
+  const omittedNote = suggestion?.entries_omitted ? (
+    <span className="s1-mr-muted">
+      {suggestion.entries_omitted} more {suggestion.entries_omitted === 1 ? "entry was" : "entries were"} found but not shown: their quotes were too long to keep.
+    </span>
+  ) : null;
   const sourceLines = suggestion && !isKnownOrigin(suggestion.origin) ? (
     suggestion.evidence?.length ? (
       <div className="s1-mb-sources">
@@ -654,6 +667,7 @@ export function FieldRow({
             {quoteNote?.(index) ? <span className="s1-mb-notlocated">{quoteNote(index)}</span> : null}
           </div>
         ))}
+        {layout === "list" ? omittedNote : null}
       </div>
     ) : (
       <div className="s1-mb-srcline">
@@ -668,6 +682,7 @@ export function FieldRow({
           }
         />
         {quoteNote?.(null) ? <span className="s1-mb-notlocated">{quoteNote(null)}</span> : null}
+        {layout === "list" ? conflictNote : null}
       </div>
     )
   ) : null;
@@ -1071,6 +1086,7 @@ export function FieldRow({
           {def.value_note && !entitiesNamed && current && !isKnownOrigin(suggestion?.origin) ? <span className="s1-mr-muted">{def.value_note}</span> : null}
           {statusChip}
           {decidedBy}
+          {status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null}
         </div>
         {suggestion ? (
           <div className="s1-mb-suggest">

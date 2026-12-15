@@ -35,11 +35,29 @@ import { neededInputRows } from "./NeededInputs";
 import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
 
+/** The Results row and crumb a finding raised on a calculation line belongs to (the line's own category). */
+function findingPlace(line: CalculationLine): { rowId: string; crumb: string } {
+  switch (line.counts_toward) {
+    case "stationary":
+      return { rowId: "s1-stationary", crumb: "Scope 1 · Stationary combustion" };
+    case "mobile":
+      return { rowId: "s1-mobile", crumb: "Scope 1 · Mobile combustion" };
+    case "fugitive":
+      return { rowId: "s1-fugitive", crumb: "Scope 1 · Fugitive emissions" };
+    case "steam":
+      return { rowId: "s2l-steam", crumb: "Scope 2, location-based" };
+    default:
+      return { rowId: `s2l-${line.level2.trim().toLowerCase()}`, crumb: "Scope 2, location-based" };
+  }
+}
+
 /** The Results row a data quality finding's category belongs to. */
 function rowOfCategory(category: string): string | null {
   if (category.startsWith("stationary")) return "s1-stationary";
   if (category.startsWith("mobile")) return "s1-mobile";
   if (category.startsWith("fugitive")) return "s1-fugitive";
+  if (category.startsWith("process")) return "s1-process";
+  if (category.startsWith("agricultural")) return "s1-agricultural";
   const energy = /^purchased_(electricity|steam|heating|cooling)/.exec(category);
   return energy ? `s2l-${energy[1]}` : null;
 }
@@ -269,7 +287,7 @@ export function BackendVerificationResults({
             only={only}
             totals={{ reported, recomputed, difference: reported === null || recomputed === null ? null : recomputed - reported }}
             {...calculationProps}
-            onRegisterFinding={tools.registerFinding ? () => tools.registerFinding?.() : undefined}
+            onRegisterFinding={only === "stationary" && tools.registerFinding ? () => tools.registerFinding?.() : undefined}
           />
         );
       }}
@@ -280,13 +298,14 @@ export function BackendVerificationResults({
               <CalculationPanels
                 {...calculationProps}
                 focusLineKey={focusLineKey}
-                onRegisterFinding={(l) =>
+                onRegisterFinding={(l) => {
+                  const where = findingPlace(l);
                   tools.registerFinding({
-                    dataPointId: "vr:s1-stationary",
-                    label: `Scope 1 · Stationary combustion · ${l.level2}`,
+                    dataPointId: `vr:${where.rowId}`,
+                    label: `${where.crumb} · ${l.level2}`,
                     delta: l.difference_t === null ? null : `${formatSignedTonnes(l.difference_t)} tCO₂e`,
-                  })
-                }
+                  });
+                }}
               />
             ) : null}
             <LockedLines lines={lockedLines} />

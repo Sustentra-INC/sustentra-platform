@@ -10,7 +10,6 @@ import {
   BookOpen,
   Check,
   ChevronRight,
-  CircleCheck,
   ClipboardCheck,
   FileSpreadsheet,
   FileText,
@@ -21,7 +20,6 @@ import {
   Info,
   Leaf,
   Receipt,
-  TriangleAlert,
   X,
   Zap,
   type LucideIcon,
@@ -1089,17 +1087,7 @@ function CalculationCard({
   const key = examinationKey(line.id, facility.facilityId);
   const title = `${facility.facility} · ${line.activity}`;
   const difference = facilityDifference(line, facility);
-  const different = differs(difference);
   const consolidated = consolidatedStep(line, facility);
-  // Live results: with no reported value to differ from, the cause is a note or something to review.
-  const CauseIcon = facility.causeTone
-    ? facility.causeTone === "review"
-      ? TriangleAlert
-      : Info
-    : different
-      ? TriangleAlert
-      : CircleCheck;
-
   return (
     <div className="s1-vw-card">
       <h3 className="s1-vw-card__title">{title}</h3>
@@ -1177,12 +1165,6 @@ function CalculationCard({
       ) : null}
     </div>
   );
-}
-
-function causeClass(facility: FacilityResult, different: boolean): string {
-  if (facility.causeTone === "review") return " s1-vw-cause--differs";
-  if (facility.causeTone === "note") return " s1-vw-cause--note";
-  return different ? " s1-vw-cause--differs" : " s1-vw-cause--agrees";
 }
 
 export function RecordExamination({
