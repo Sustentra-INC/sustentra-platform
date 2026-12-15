@@ -398,6 +398,60 @@ describe("calculation panels in Verification results", () => {
     );
   });
 
+  it("renders the stationary panel from the response: header, lines and total", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    renderScreen();
+    const head = await panel(/Scope 1 › Stationary combustion/);
+    // The header carries the panel's reported, recomputed and difference totals, as the response gives them.
+    for (const figure of ["1,250.0", "1,274.7", "+24.7"]) expect(head.textContent).toContain(figure);
+    const region = screen.getByRole("region", { name: "Calculation by line" });
+    const row = within(region).getByRole("button", { name: "Kent Cannery · MMBtu" }).closest("tr")!;
+    for (const figure of ["Natural gas", "3,300.0", "3,452.4", "+152.4"]) expect(row.textContent).toContain(figure);
+    // Opening the line shows its own total.
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    expect(within(block("Step 1 · Activity data")).getByText("Total").closest("tr")!.textContent).toContain("650,000");
+    expect(block("Results").textContent).toContain("3,452.44");
+  });
+
+  it("lays a line out as Claire's steps, with the numbers as the response gives them", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    renderScreen();
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    const names = ["Calculation method", "Step 1 · Activity data", "Step 2 · Conversion", "Step 3 · Emissions by gas", "Results"];
+    const regions = names.map((n) => block(n));
+    // In Claire's order, top to bottom.
+    regions.slice(1).forEach((r, i) => expect(regions[i].compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+    expect(block("Step 1 · Activity data").textContent).toContain("650,000");
+    expect(block("Results").textContent).toContain("3,452.44");
+  });
+
+  it("names the GWP set chosen in Methodology review in Step 3, with no picker of its own", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    renderScreen();
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    const step3 = block("Step 3 · Emissions by gas");
+    expect(step3.textContent).toMatch(/GWP set\s*AR5/);
+    expect(within(step3).queryByRole("button", { name: /GWP set/ })).toBeNull();
+  });
+
+  it("opens a row and records the examination through Accept, with no Record examination button", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    const { store } = renderScreen();
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Record examination" })).toBeNull();
+    expect(store.current.examinations["vr:calc:" + STATIONARY]).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
+    expect(store.current.examinations["vr:calc:" + STATIONARY]).toMatchObject({ examinationState: "examined_no_exceptions" });
+    expect(store.current.examinations["vr:calc:" + STATIONARY].examinedBy).toBeUndefined(); // the server says who
+  });
+
   it("files a finding raised on a panel's line under that panel's own data point", async () => {
     const { store } = renderScreen();
     fireEvent.click(await panel(/Scope 2 › Purchased electricity/));

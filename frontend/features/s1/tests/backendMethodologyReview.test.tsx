@@ -645,6 +645,20 @@ describe("Add to request on a box", () => {
   };
   const head = (label: string) => screen.getByRole("button", { name: `Add to request: ${label}` }).closest(".s1-mb-boxactions") as HTMLElement;
 
+  it("opens the Add to requests window for the box and raises a methodology request on its request key", async () => {
+    const { onSaveAsk } = await mount([]);
+    fireEvent.click(screen.getByRole("button", { name: "Add to request: Organizational boundary" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Add to requests" })).toBeTruthy();
+    expect(within(dialog).getByText("Organizational boundary")).toBeTruthy(); // the Item line
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests$/ }));
+    await waitFor(() => expect(onSaveAsk).toHaveBeenCalledTimes(1));
+    const draft = (onSaveAsk.mock.calls[0] as unknown as [AskDraft])[0];
+    expect(draft).toMatchObject({ origin: "methodology_row", fieldKey: "box:boundary", itemLabel: "Organizational boundary", type: "clarify", period: "FY 2025" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+
 
   it("shows a 'Requested · <date>' chip instead of the button once the box has an open request, and links to the requests", async () => {
     const { onSaveAsk, onOpenRequests } = await mount([ask()]);

@@ -768,6 +768,47 @@ describe("Verification results in backend mode", () => {
     expect(rows.filter((t) => t.endsWith("Partial")).length).toBeGreaterThan(0);
   });
 
+  it("registers a finding on a line from its calculation card, as Output and the Excel export list them", async () => {
+    const { store } = renderScreen();
+    fireEvent.click(await screen.findByRole("button", { name: "Diesel Fuel" }));
+    const panel = screen.getByRole("complementary", { name: "Scope 1 · Diesel Fuel" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
+    const dialog = screen.getByRole("dialog", { name: "Register finding" });
+    expect(within(dialog).getByText("Scope 1 · Mobile combustion · Diesel Fuel")).toBeTruthy();
+    fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), {
+      target: { value: "Fleet CH₄ and N₂O are left out: no vehicle groups." },
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "Incomplete inputs" } });
+    act(() => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" }));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(store.current.findings).toEqual([
+      expect.objectContaining({
+        dataPointId: "vr:s1-mobile",
+        dataPointLabel: "Scope 1 · Mobile combustion · Diesel Fuel",
+        sentence: "Fleet CH₄ and N₂O are left out: no vehicle groups.",
+        cause: "Incomplete inputs",
+        status: "Open",
+      }),
+    ]);
+    // The workpaper sync saves it to the backend as a finding item, like every finding.
+    responses.byPath["/engagements/ENG-1/workpaper-items"] = { items: [] };
+    const findings = store.current.findings;
+    renderHook(() =>
+      useWorkpaperSync({
+        enabled: true, engagementId: "ENG-1", findings, examinations: {}, documents: {},
+        replaceAsks: NOOP, replaceVerification: NOOP, replaceDocuments: NOOP, onError: NOOP,
+      })
+    );
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        `/engagements/ENG-1/workpaper-items/finding/${findings[0].id}`,
+        expect.objectContaining({ method: "PUT", body: { payload: expect.objectContaining({ dataPointId: "vr:s1-mobile" }) } })
+      )
+    );
+  });
+
   it("keeps a stored examination note through every save: the PUT replaces the item, and nothing writes the note (S-17b)", async () => {
     const key = examinationKey("s1-stationary", "fac-a");
     const legacy = { note: "Agreed the bills.", notes: [{ text: "Ask for the meter photos.", by: "R. Iqbal", at: "2026-02-03T15:20:00.000Z" }] };

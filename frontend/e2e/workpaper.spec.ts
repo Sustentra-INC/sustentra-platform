@@ -63,8 +63,11 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await page.getByLabel("Company name").fill(FACILITY);
     await setReportingPeriod(page, { y: 2024, m: 1, d: 1 }, { y: 2024, m: 12, d: 31 });
-    // Engagement setup is one page (W-03): the Facilities card is below the details, no tab to open.
-    await page.getByRole("button", { name: "Add facility" }).click();
+    // Facilities are not on Engagement setup: they are listed in Methodology review, in the Organizational boundary
+    // box ("Facilities in the organizational boundary"). Setup keeps autosaving the company and period meanwhile.
+    await page.getByRole("button", { name: "Methodology review", exact: true }).click();
+    const boundary = page.getByRole("region", { name: "Organizational boundary" });
+    await boundary.getByRole("button", { name: "Add facility" }).click();
     // Setup autosaves after typing stops. The "Saved" label can already be showing from the company/period save, so it
     // cannot tell us the facility landed. Wait for the PATCH that carries the facility's address to succeed instead
     // (registered before the typing, so it cannot be missed).
@@ -72,11 +75,11 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
       (res) => res.request().method() === "PATCH" && /\/engagements\/[^/?]+$/.test(new URL(res.url()).pathname) && (res.request().postData() ?? "").includes(ADDRESS),
       { timeout: 30_000 }
     );
-    await page.getByLabel("Facility name").fill(FACILITY);
-    await page.getByLabel("Street address").fill(ADDRESS);
+    await boundary.getByLabel("Facility name").fill(FACILITY);
+    await boundary.getByLabel("Street address").fill(ADDRESS);
     expect((await facilitySaved).ok(), "the save that carries the facility succeeded").toBe(true);
-    // The page then settles on Saved for that save (not an earlier one).
-    await expect(page.getByRole("status", { name: "Setup save state" }).filter({ hasText: "Saved" })).toBeVisible();
+    // The facilities list then settles on Saved for that save (not an earlier one).
+    await expect(boundary.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
   });
 
   await test.step("upload the bill and wait until it is read", async () => {

@@ -186,6 +186,43 @@ describe("Methodology review after the staging cleanup", () => {
     expect(screen.getByRole("textbox", { name: "Value: Recalculation policy" })).toBeTruthy();
   });
 
+  const withDecision = (fieldId: string, decision: Record<string, unknown> | null) => {
+    const d = fixture() as { fields: { field_id: string; decision: unknown }[] };
+    d.fields.find((f) => f.field_id === fieldId)!.decision = decision;
+    return d;
+  };
+  const editedYear = { status: "edited", edited: true, value: 2019, by, at: "2026-11-02T10:00:00Z" };
+  const line = (box: string, label: string) => within(card(box)).getByText(label).closest("tbody") as HTMLElement;
+
+  it("shows an edited value as waiting for Accept, with the edited marker", async () => {
+    await open(withDecision("base_year:year", editedYear));
+    const r = line("Base year and recalculation", "Base year");
+    expect(within(r).getByRole("img", { name: "Edited" }).getAttribute("title")).toMatch(/^Edited by M\. Osei/); // not "Accepted by": it is not in force yet
+    expect(within(r).getByRole("button", { name: "Revert: Base year" })).toBeEnabled();
+  });
+
+  it("Accept on an edited value calls the box's accept endpoint, and the reloaded value shows Accepted with the edited marker kept", async () => {
+    mock.answers[`POST ${BASE}/boxes/base_year/accept`] = { box: "base_year", label: "Base year and recalculation", accepted: ["base_year:year"], skipped: [], fields: [] };
+    await open(withDecision("base_year:year", editedYear));
+    mock.data = withDecision("base_year:year", { ...editedYear, status: "accepted" });
+    fireEvent.click(within(card("Base year and recalculation")).getByRole("button", { name: "Accept: Base year and recalculation" }));
+    await waitFor(() => expect(calls()).toContainEqual([`${BASE}/boxes/base_year/accept`, expect.objectContaining({ method: "POST" })]));
+    await waitFor(() => expect(within(line("Base year and recalculation", "Base year")).getByRole("img", { name: "Edited" }).getAttribute("title")).toMatch(/^Edited · Accepted by M\. Osei/));
+  });
+
+  it("decides a line by box Accept, an in-place edit and Revert, with no per-line Accept, Edit or Reject buttons", async () => {
+    await open();
+    const r = line("Gases covered", "CO₂");
+    expect(within(r).queryByRole("button", { name: /^Accept: / })).toBeNull();
+    expect(within(r).queryByRole("button", { name: /^Reject: / })).toBeNull();
+    expect(within(card("Gases covered")).getByRole("button", { name: "Accept: Gases covered" })).toBeEnabled(); // box Accept
+    fireEvent.click(within(card("Gases covered")).getByRole("button", { name: "Choose: Gas: CO2" })); // in-place edit
+    fireEvent.click(await screen.findByRole("option", { name: "Declared absent" }));
+    await waitFor(() => expect(calls()).toContainEqual([`${BASE}/gas%3Aco2/edit`, expect.objectContaining({ method: "POST" })]));
+    fireEvent.click(within(r).getByRole("button", { name: "Revert: Gas: CO2" })); // Revert
+    await waitFor(() => expect(calls().some(([path]) => String(path) === `${BASE}/gas%3Aco2/revert`)).toBe(true));
+  });
+
   it("keeps the facility list in the boundary box, every field editable, with its save state", async () => {
     const onChange = vi.fn();
     const save = { state: "error", savedAt: null, problems: { facilities: "the server refused the address." }, message: null, onSaveNow: vi.fn(), canRetry: false } as never;
