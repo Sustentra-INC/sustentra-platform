@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
-import { SetupScreen } from "../components/SetupScreen";
+import { FacilitiesEditor } from "../components/FacilitiesEditor";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, FacilityOption } from "../types/engagement";
 import {
@@ -118,8 +118,7 @@ describe("facility numbers: matching", () => {
 function Harness({ initial }: { initial: FacilityOption[] }) {
   const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities: initial });
   return (
-    <SetupScreen engagement={engagement} onChange={(patch) => setEngagement((e) => ({ ...e, ...patch }))}
-      inScopeFields={[]} onInScopeChange={() => {}} />
+    <FacilitiesEditor engagement={engagement} onChange={(next) => setEngagement(next)} />
   );
 }
 
@@ -127,7 +126,7 @@ function paste(input: HTMLElement, text: string) {
   fireEvent.paste(input, { clipboardData: { getData: () => text } });
 }
 
-describe("Setup: account numbers on a facility", () => {
+describe("Facility list: account numbers on a facility", () => {
   it("takes a pasted list as chips, and removes one", () => {
     renderSetup(<Harness initial={[KC]} />);
     paste(screen.getByLabelText("Add account number"), "4417-2290-31, 55 0012;\nZürich-№ 7");

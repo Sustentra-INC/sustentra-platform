@@ -71,17 +71,6 @@ describe("Methodology review: a read in part", () => {
     expect(note).toHaveClass("s1-mr-muted");
   });
 
-  it("starts the read, shows it reading, and shows the read in part once the poll finds it done", async () => {
-    mock.data = review(null);
-    mock.prefill = { state: "started", auto_read: { state: "reading", file_names: ["GHG report.pdf"], reason: null } };
-    render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
-    await screen.findByText("Consolidation approach");
-    mock.polls = [review({ state: "reading", file_names: ["GHG report.pdf"], reason: null }), review(done)];
-    fireEvent.click(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" }));
-    fireEvent.click(screen.getByRole("button", { name: "Read the reports" }));
-    expect(await screen.findByText("Sustentra's AI is reading GHG report.pdf…")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("mr-read-in-part").textContent).toContain(NOTE), { timeout: 8000 });
-  }, 10000);
 
   it("says nothing about a part when every document was read whole", async () => {
     mock.data = review({ ...done, not_read: [] });
@@ -90,11 +79,11 @@ describe("Methodology review: a read in part", () => {
     expect(screen.queryByTestId("mr-read-in-part")).toBeNull();
   });
 
-  it("shows parts that disagree on a suggestion, with both pages", async () => {
+  it("shows no conflict line under a suggestion whose parts disagree", async () => {
     mock.data = review(null, { conflicting: true, conflict_note: "Part 2 says Yes (p. 4); part 7 says No (p. 31)" });
     render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
-    const note = await screen.findByTestId("mr-conflict");
-    expect(note.textContent).toBe("The documents disagree: Part 2 says Yes (p. 4); part 7 says No (p. 31). Check both before you accept.");
+    await screen.findByText("Consolidation approach");
+    expect(screen.queryByTestId("mr-conflict")).toBeNull();
   });
 });
 

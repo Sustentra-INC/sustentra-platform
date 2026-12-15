@@ -284,7 +284,7 @@ export function buildRecords(facilities: FacilityOption[]): Built {
       meter: utility && facilityId && doc.documentId !== "DOC-PARTIAL" ? (kind === "gas" ? GAS_METERS[facilityId] : ELEC_METER[code]) ?? null : null,
       address: utility ? address(facilityId) : null,
       processingStatus: doc.processingState, detectedType: type,
-      matchedBy: placed?.facility ? placed.how ?? "" : doc.documentId === "DOC-PARTIAL" ? "Service address in Setup" : "Facility name in Setup",
+      matchedBy: placed?.facility ? placed.how ?? "" : doc.documentId === "DOC-PARTIAL" ? "Service address in Methodology review" : "Facility name in Methodology review",
       facilityNote: placed?.note ?? null,
       flags: [],
     });
@@ -355,9 +355,9 @@ export function newLineProblem(engagement: EngagementConfig, lines: EvidenceLine
     if (e.anchor_kind === "company" && e.category !== "contractual") {
       return "Only contractual instruments can apply to the whole company.";
     }
-    if (e.anchor_kind === "facility" && !facilities.length) return "Add a facility in Engagement setup first, then add the line.";
+    if (e.anchor_kind === "facility" && !facilities.length) return "Add a facility in Methodology review first, then add the line.";
     if (e.anchor_kind === "facility" && !facilityIds.has(e.anchor_id)) {
-      return "That facility isn't in Engagement setup. Pick a facility from the list, or add it in Engagement setup first.";
+      return "That facility isn't in Methodology review. Pick a facility from the list, or add it in Methodology review first.";
     }
     if (e.anchor_kind === "vehicle_group" && !groupIds.has(e.anchor_id)) {
       return "That vehicle group isn't in Engagement setup. Pick one from the list, or add it in Engagement setup first.";

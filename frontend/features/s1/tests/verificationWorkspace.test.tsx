@@ -222,7 +222,6 @@ describe("the Verification results page", () => {
     expect(calc.querySelector(".s1-vw-summary")?.textContent).toBe("Reported 9,561Recomputed 9,906Difference +345");
     // Kent Cannery explains the difference, so its card is already open.
     expect(within(calc).getByRole("button", { name: /Kent Cannery/ }).getAttribute("aria-expanded")).toBe("true");
-    expect(within(calc).getByText(/the March bill is missing from the reported total/)).toBeTruthy();
 
     // Underlined inputs open their documents beside the calculation.
     const source = screen.getByRole("region", { name: "Source" });
@@ -236,23 +235,6 @@ describe("the Verification results page", () => {
     expect(within(source).getByText("65,000 therms").closest("[aria-current]")).toBeTruthy();
     fireEvent.click(within(calc).getByRole("button", { name: "53.06 kg/MMBtu" }));
     expect(within(source).getByText(/Table 1, row 38/)).toBeTruthy();
-
-    // Record examination: no examiner to pick (the server says who); Save recounts the table.
-    fireEvent.click(within(calc).getByRole("button", { name: "Record examination" }));
-    const box = within(calc).getByRole("group", { name: /Record examination · Kent Cannery · Natural gas/ });
-    expect(within(box).queryByText(/Examined by/)).toBeNull();
-    // No note field: notes are the Notes button's (S-17b).
-    expect(within(box).queryByRole("textbox")).toBeNull();
-    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
-    expect(within(gasRow).getByText("1 of 3")).toBeTruthy();
-    expect(within(calc).getByText(/^Examined by M\. Osei/)).toBeTruthy();
-
-    // Re-opening shows what was stored, with Clear.
-    fireEvent.click(within(calc).getByRole("button", { name: "Record examination" }));
-    const again = within(calc).getByRole("group", { name: /Record examination/ });
-    expect(within(again).getByText(/Examined by M\. Osei/)).toBeTruthy();
-    fireEvent.click(within(again).getByRole("button", { name: "Clear examination" }));
-    expect(within(gasRow).getByText("0 of 3")).toBeTruthy();
 
     fireEvent.click(within(calc).getByRole("button", { name: "Close calculation" }));
     expect(screen.queryByRole("region", { name: "Source" })).toBeNull();

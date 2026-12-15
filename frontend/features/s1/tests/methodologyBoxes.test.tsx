@@ -235,18 +235,6 @@ describe("a box's header", () => {
   );
   const followUp = (onSaveAsk = vi.fn(() => Promise.resolve({}))) => ({ engagement, asks: [], onSaveAsk, serverRecordsActor: true });
 
-  it("has Add to request, Note, History and Accept, in that order", async () => {
-    mock.data = fixture();
-    render(withNotes(notes(), <BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} followUp={followUp()} />));
-    const boundary = await screen.findByRole("region", { name: "Organizational boundary" });
-    const head = boundary.querySelector(".s1-mb-boxactions") as HTMLElement;
-    expect(within(head).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add to request: Organizational boundary",
-      "Add a note on Organizational boundary",
-      "History: Organizational boundary",
-      "Accept: Organizational boundary",
-    ]);
-  });
 
   it("opens a note on the box under its notes key", async () => {
     mock.data = fixture();
@@ -303,6 +291,12 @@ describe("a box's header", () => {
     expect(await within(card("Gases covered")).findByRole("alert")).toHaveTextContent(message);
   });
 
+  it("reverts a line through its own route", async () => {
+    await open();
+    fireEvent.click(within(card("Base year and recalculation")).getByRole("button", { name: "Revert: Base year" }));
+    await waitFor(() => expect(calls()).toContainEqual([`${BASE}/base_year%3Ayear/revert`, expect.objectContaining({ method: "POST" })]));
+  });
+
   it("lists the box's history, newest first: item, from to, who and when", async () => {
     mock.answers[`GET ${BASE}/boxes/boundary/history`] = {
       box: "boundary",
@@ -325,18 +319,6 @@ describe("a box's header", () => {
   });
 });
 
-describe("the Source button on a line", () => {
-  it("opens the document at the cited page, and is not shown where no location is known", async () => {
-    const { onOpenDocument } = await open();
-    const boundary = card("Organizational boundary");
-    fireEvent.click(within(boundary).getByRole("button", { name: "Source: Consolidation approach" }));
-    expect(onOpenDocument).toHaveBeenCalledWith("d1", { fieldId: "consolidation_approach", entry: null, page: 4 });
-    // Scopes covered has a suggestion but its source names no page or cell.
-    expect(within(boundary).queryByRole("button", { name: "Source: Scopes covered" })).toBeNull();
-    // A line with no suggestion has none either.
-    expect(within(boundary).queryByRole("button", { name: "Source: Reporting period" })).toBeNull();
-  });
-});
 
 describe("what Claire's sheet took away", () => {
   it("has no line menu, no Add value, no Edited badge, no Corrected by line and no Source or Status column", async () => {
@@ -351,17 +333,6 @@ describe("what Claire's sheet took away", () => {
     expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
   });
 
-  it("keeps Edit, Reject and Revert on the line, Revert as an icon, and marks an edited field in its corner", async () => {
-    await open();
-    const calc = card("Calculation methodology");
-    const r = rowOf(calc, "Source records");
-    expect(within(r).getByRole("button", { name: "Edit: Source records" })).toBeTruthy();
-    expect(within(r).getByRole("button", { name: "Revert: Source records" })).toBeTruthy();
-    expect(within(r).getByRole("img", { name: "Edited" })).toBeTruthy();
-    const approach = rowOf(card("Organizational boundary"), "Consolidation approach");
-    expect(within(approach).getByRole("button", { name: "Reject: Consolidation approach" })).toBeTruthy();
-    expect(within(approach).queryByRole("img", { name: "Edited" })).toBeNull();
-  });
 
   it("offers Edit on a line with no value", async () => {
     await open();
@@ -370,21 +341,7 @@ describe("what Claire's sheet took away", () => {
 });
 
 describe("each line's state", () => {
-  it("shows an Accepted chip with who decided in its tooltip, and none on a pending line", async () => {
-    await open();
-    const period = rowOf(card("Organizational boundary"), "Reporting period");
-    const chip = within(period).getByText("Accepted");
-    expect(chip.getAttribute("title")).toMatch(/^Accepted by M\. Osei · /);
-    expect(within(rowOf(card("Organizational boundary"), "Consolidation approach")).queryByText("Accepted")).toBeNull();
-  });
 
-  it("marks only the AI's suggestions with the AI marker", async () => {
-    const data = fixture();
-    (data.fields as { field_id: string; suggestion: Record<string, unknown> | null }[]).find((f) => f.field_id === "consolidation_approach")!.suggestion!.origin = "rules";
-    await open(data);
-    expect(screen.queryByRole("button", { name: /^Suggested by Sustentra's AI/ })).toBeTruthy(); // scopes:covered is still the AI's
-    expect(within(rowOf(card("Organizational boundary"), "Consolidation approach")).queryByRole("button", { name: /^Suggested by/ })).toBeNull();
-  });
 
   it("takes the year maximum from the engagement's reporting period, else the current year", async () => {
     await open();

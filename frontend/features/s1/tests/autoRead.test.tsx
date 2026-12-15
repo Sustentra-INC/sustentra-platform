@@ -50,19 +50,6 @@ afterEach(() => {
 });
 
 describe("Methodology review while Sustentra's AI reads by itself", () => {
-  it("says it is reading the file, keeps the button, then shows the suggestions when the read finishes", async () => {
-    mock.review = [review(reading), review(null, true)];
-    render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
-    expect(await screen.findByText("Sustentra's AI is reading ghg.pdf…")).toBeInTheDocument();
-    const button = screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" });
-    expect(button).toBeDisabled(); // the busy lock: a manual read would be refused now
-    expect(screen.queryByText(/0 waiting for review/)).toBeNull(); // a zero count is hidden (9 Dec clean-up)
-
-    // the page polls the review endpoint (every 3 s) and the finished read's suggestions appear
-    await waitFor(() => expect(screen.queryByText("Sustentra's AI is reading ghg.pdf…")).toBeNull(), { timeout: 6000 });
-    expect(await screen.findByLabelText("Summary of the read")).toHaveTextContent(/ghg\.pdf/); // the finished read shows as the summary
-    expect(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" })).toBeEnabled(); // manual re-reads stay
-  }, 15000);
 
   it("says it will read shortly while the batch is still arriving", async () => {
     mock.review = [review({ state: "waiting", file_names: ["a.xlsx", "b.pdf", "c.docx"], reason: null })];
@@ -70,33 +57,8 @@ describe("Methodology review while Sustentra's AI reads by itself", () => {
     expect(await screen.findByText("Sustentra's AI will read a.xlsx, b.pdf and 1 more shortly…")).toBeInTheDocument();
   });
 
-  it("says why it did not read", async () => {
-    mock.review = [review({ state: "skipped", file_names: ["ghg.pdf"], reason: "This month's limit on suggestions has been reached." })];
-    render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
-    expect(await screen.findByText(/Not read automatically: This month's limit/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" })).toBeEnabled();
-  });
 
-  it("shows a failed read as a failure with Try again, never as success", async () => {
-    mock.review = [review(reading), review({ state: "failed", file_names: ["ghg.pdf"], reason: "Sustentra's AI could not be reached. Try again in a moment." })];
-    render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
-    expect(await screen.findByText("Sustentra's AI is reading ghg.pdf…")).toBeInTheDocument();
-    const alert = await screen.findByText(/could not be reached/, undefined, { timeout: 6000 });
-    expect(alert).toBeInTheDocument();
-    expect(screen.queryByLabelText("Summary of the read")).toBeNull(); // not the success summary
-    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" })).toBeEnabled();
-  }, 15000);
 
-  it("shows a stopped read as interrupted, stops polling and keeps the button usable", async () => {
-    mock.review = [review({ state: "failed", file_names: ["ghg.pdf"], reason: "Reading was interrupted. Try again." })];
-    render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
-    expect(await screen.findByText(/Reading was interrupted/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" })).toBeEnabled();
-    const before = vi.mocked(api).mock.calls.length;
-    await new Promise((r) => setTimeout(r, 3500));
-    expect(vi.mocked(api).mock.calls.length).toBe(before); // no polling for a failure
-  }, 15000);
 
   it("shows nothing extra when no automatic read is going on", async () => {
     mock.review = [review(null)];

@@ -289,7 +289,7 @@ const REFERENCE: Record<string, string> = {
       : "They are raised from a document or a value, sent together in one message, and resolved by ") +
     "hand when the answer arrives. Sending emails the message to the client contacts chosen in To.",
   sustentra_workflow:
-    "The Sustentra workflow: Engagement setup (engagement, facilities, scope, materiality) → Supporting documents (upload, documents read and " +
+    "The Sustentra workflow: Engagement setup (engagement, scope, materiality) → Methodology review (facilities, methods) → Supporting documents (upload, documents read and " +
     "typed) → Extraction review (accept or correct each value against its document) → Requests (" +
     (SHOW_COVERAGE ? "what can be checked, what to ask for" : "what to ask the client for") +
     ") → Verification (reported vs recomputed, each difference explained, rows examined) " +

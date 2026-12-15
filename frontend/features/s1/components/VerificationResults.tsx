@@ -29,7 +29,10 @@ export function VerificationResults({
   liveMateriality,
   panels,
   lineDetail,
+  rowExtras,
 }: {
+  /** A compact line under a row's name (an input or open flag that row needs), by row id. */
+  rowExtras?: Record<string, ReactNode>;
   store: VerificationStore;
   /** Shown above the results table, e.g. the recalculation inputs. */
   inputs?: ReactNode;
@@ -53,9 +56,9 @@ export function VerificationResults({
   /** Live results: the materiality tolerance as a fraction (0.05), for the % material colours. */
   liveMateriality?: number;
   /** Live results: the per-line calculation panels, under the boxes. */
-  panels?: ReactNode;
+  panels?: ReactNode | ((tools: { registerFinding: (target: FindingTarget) => void }) => ReactNode);
   /** Live results: what a row's drawer shows in place of its facility table, or null to keep the table. */
-  lineDetail?: (line: ResultLine) => ReactNode | null;
+  lineDetail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
 }) {
   const [findingFor, setFindingFor] = useState<FindingTarget | null>(null);
   const { show: flash, toast } = useToast();
@@ -83,8 +86,9 @@ export function VerificationResults({
         onRegisterFinding={registerFindings ? setFindingFor : undefined}
         materiality={liveMateriality}
         detail={lineDetail}
+        rowExtras={rowExtras}
       />
-      {panels}
+      {typeof panels === "function" ? panels({ registerFinding: setFindingFor }) : panels}
 
       {findingFor ? (
         <RegisterFindingModal

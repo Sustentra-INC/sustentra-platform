@@ -66,7 +66,7 @@ export function placeRecord(rec: RecordFacts, facilities: FacilityOption[], comp
   const state = matchFacilityState(rec.name, rec.address, facilities, company);
   if (state.facility) {
     const byName = matchFacility(rec.name, null, facilities, company) === state.facility;
-    return { ...none, facility: state.facility, how: byName ? "Facility name in Setup" : "Service address in Setup" };
+    return { ...none, facility: state.facility, how: byName ? "Facility name in Methodology review" : "Service address in Methodology review" };
   }
   if (state.ambiguous) return none; // a name or address that points at several facilities: no number settles it
   const byNumber = matchByIdentifier(rec.account, rec.meter, facilities);
