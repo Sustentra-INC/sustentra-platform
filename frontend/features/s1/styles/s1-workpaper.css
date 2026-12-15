@@ -3059,6 +3059,7 @@ html, body { margin: 0; padding: 0; }
 /* Setup's sections in one fieldset, so a read-only view disables every field at once. */
 .s1-setup-fields { display: contents; margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 .s1-setup-readonly { margin: 0; }
+.s1-fac-set { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 .s1-people .s1-people__note { margin: var(--sp-half) 0 0; font-size: var(--text-base); color: var(--ink-3); }
 .s1-setup-card__col-left .s1-points-chip { align-self: flex-start; white-space: nowrap; }
 .s1-team-avatar--lg { width: var(--setup-avatar); height: var(--setup-avatar); font-size: var(--text-base); }
@@ -4239,6 +4240,8 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-mb-actionscell { white-space: nowrap; text-align: right; }
 .s1-mb-actionscell .s1-mr-actions { flex-wrap: nowrap; justify-content: flex-end; }
 .s1-mb-source { white-space: nowrap; }
+.s1-mb-valuebtn { display: inline; color: var(--ink); text-decoration: none; }
+.s1-mb-valuebtn:hover:not(:disabled) { color: var(--brand-ink); text-decoration: underline; }
 .s1-mb-groupbody { container-type: inline-size; }
 /* Narrow content area: the source drops under the value instead of being squeezed. */
 @container (max-width: 56rem) {
@@ -5053,6 +5056,7 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 /* Methodology review, box by box: the header's buttons, the box's history, the marker on an edited field. */
 .s1-mb-boxhead { justify-content: space-between; }
 .s1-mb-boxactions { justify-content: flex-end; }
+.s1-mb-boxfoot { display: flex; justify-content: flex-end; padding: var(--sp-3) var(--sp-5); border-top: var(--border-hairline); }
 .s1-mb-boxnotice { margin: var(--sp-3) var(--sp-5) 0; }
 .s1-mb-history { padding: var(--sp-3) var(--sp-5) 0; }
 .s1-mb-history table { width: 100%; text-align: left; }

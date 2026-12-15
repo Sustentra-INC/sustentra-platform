@@ -15,11 +15,9 @@ import {
   skippedOfError,
   editField,
   getMethodologyReview,
-  prefillMethodology,
   autoReadActive,
   rejectField,
   removeRow,
-  revealField,
   pageOf,
   revertField,
   explanationOf,
@@ -34,7 +32,6 @@ import {
   type MethodologySuggestion,
   type MethodologyReviewData,
   type MethodologyValue,
-  type PrefillResult,
 } from "../api/methodologyReview";
 import type { EngagementConfig } from "../types";
 import type { Ask } from "../types/requests";
@@ -42,13 +39,13 @@ import type { MaybePromise } from "../requests/maybePromise";
 import { andThen } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
 import { dropReasonWords, itemLabel, valueText } from "../utils/methodologyText";
-import { MethodologySummary, needsAccept, waitingForReview } from "./MethodologySummary";
 import { IconRetry } from "./icons";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { AiExplainPopover } from "./AiExplainPopover";
-import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
+import { FacilitiesEditor } from "./FacilitiesEditor";
+import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 
 /**
@@ -93,19 +90,10 @@ export function suggestedBy(origin: string | undefined): string {
 /** A value made from what the engagement already knows (Setup, or the supporting documents), not read by the AI or the rules. */
 const isKnownOrigin = (origin: string | undefined) => origin === "setup" || origin === "evidence";
 
-/** Something is on the line: a suggestion, or a decision that holds a value or a verdict (a rejected line counts). */
-function hasAnyValue(record: MethodologyRecord | undefined): boolean {
-  if (!record) return false;
-  if (record.suggestion) return true;
-  const d = record.decision;
-  return Boolean(d && (d.status !== "pending" || (d.value !== null && d.value !== undefined && d.value !== "" && !(Array.isArray(d.value) && d.value.length === 0))));
-}
-
 export const GWP_ASSUMED = "100-year (assumed — not stated)";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
 const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:scope1": "Add source", "factor:scope2": "Add source", gwp: "Add GWP set" };
-const ADD_ROW_HOME = ["entities", "factor:scope1", "factor:scope2", "gwp"];
 /** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box of each section. */
 const SECTION_OF: Record<string, string> = {
   boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
@@ -114,6 +102,8 @@ const SECTION_OF: Record<string, string> = {
 };
 /** In the boundary box the entity rows come before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
 const BOUNDARY_TAIL_START = "exclusion:boundary";
+/** The one-sentence stand-in the server keeps where the facility list now sits. */
+const BOUNDARY_SENTENCE = "boundary:entities";
 /** The smallest year the Base year box takes (the server's 422 says the same). */
 const YEAR_MIN = 1990;
 
@@ -718,7 +708,8 @@ export function FieldRow({
       </span>
     ) : null;
   // A value the reviewer typed, waiting for Accept, carries no "AI" mark: it is the reviewer's edit.
-  const marker = waiting ? null : suggestion && suggestion.origin === "ai" ? (
+  // On the Methodology page a line carries no AI mark and no "From ..." line: only its value and its actions.
+  const marker = layout !== "list" || waiting ? null : suggestion && suggestion.origin === "ai" ? (
     <AiExplainPopover
       label={<span className="s1-mb-aimark" title={`Suggested by ${suggestedBy(suggestion.origin)}`} aria-label={`Suggested by ${suggestedBy(suggestion.origin)}`}>AI</span>}
       className="s1-mb-aibtn"
@@ -755,8 +746,26 @@ export function FieldRow({
         <ProvenanceLabel source="system" read />
       ) : null
     ) : null;
-  const actions =
+  const lineActions =
     mode === "view" ? (
+      <span className="s1-mr-actions s1-mb-actions">
+        {/* Revert shows on every line; it has nothing to return to until the line is decided or edited. */}
+        <button type="button" className="s1-button s1-button--icon" disabled={busy || pendingStatus} aria-label={`Revert: ${def.label}`} title="Revert" onClick={() => finish(() => revertField(engagementId, def.fieldId))}>
+          <IconRetry size={16} aria-hidden />
+        </button>
+        {record.userAdded ? (
+          <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Remove row: ${def.label}`} onClick={() => finish(() => removeRow(engagementId, def.fieldId))}>
+            Remove row
+          </button>
+        ) : null}
+        {/* Notes already filed on this line stay reachable here. */}
+        <span className="s1-mb-notes">
+          <NoteButton target={{ type: "methodology_field", key: def.fieldId }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} />
+        </span>
+      </span>
+    ) : null;
+  const actions =
+    layout !== "list" ? lineActions : mode === "view" ? (
       <span className="s1-mr-actions s1-mb-actions">
         {layout !== "list" ? lineState : null}
         {where && layout !== "list" ? (
@@ -872,10 +881,11 @@ export function FieldRow({
   const rawChosen = current || (suggestion && typeof suggestion.value === "string" ? suggestion.value : "");
   const chosen = rawChosen === "Not detected" ? "" : rawChosen;
   // An empty answer shows nothing; the gas lines read "Not mentioned", which is one of their own answers.
-  const blankLabel = def.group === "gases" ? "Not mentioned" : "";
+  const blankLabel = def.group === "gases" ? "Not mentioned" : layout !== "list" && def.required !== false ? "Not detected" : "";
   const pick = (value: string) => {
     if (!value || value === current) return;
     // The suggestion's own value is an Accept; any other choice is an Edit. Both go to the existing endpoints.
+    if (layout !== "list" && pendingStatus && suggestion && suggestion.value === value) return;
     if (pendingStatus && suggestion && suggestion.value === value) finish(() => acceptField(engagementId, def.fieldId));
     else finish(() => editField(engagementId, def.fieldId, value));
   };
@@ -896,8 +906,15 @@ export function FieldRow({
   const shown = decided ? decision?.value : suggestion?.value;
   const parts = isObjectValue(shown) ? shown : {};
   const str = (v: MethodologyValue | undefined) => (typeof v === "string" ? v : "");
-  const emptyText = def.group === "gases" && status !== "rejected" ? "Not mentioned" : emptyWords(status);
+  // A must-appear row with nothing on it reads "Not detected"; an optional one is hidden by the server until it has a value.
+  const emptyText = status === "rejected" ? emptyWords(status) : def.group === "gases" ? "Not mentioned" : def.required === false ? "" : "Not detected";
   const rejectedWhy = status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null;
+  // In place: the value itself opens its editor (no Edit button on the line).
+  const editable = (node: ReactNode, part?: string) => (
+    <button type="button" className="s1-linklike s1-mb-valuebtn" disabled={busy} aria-label={part ? `Edit ${part}: ${def.label}` : `Edit: ${def.label}`} onClick={() => setMode("edit")}>
+      {node}
+    </button>
+  );
   const bodyProps = { className: "s1-mb-tbody", "data-status": status, "data-field-id": def.fieldId, "data-selected": selected || undefined, onClick: onSelect };
   const editRow = (cols: number) => (mode !== "view" ? <tr className="s1-mr-editrow"><td colSpan={cols}>{editor}</td></tr> : null);
 
@@ -920,8 +937,7 @@ export function FieldRow({
       const next = typed.trim();
       if (next && next !== name) saveEntity({ name: next });
     };
-    const facilities = Array.isArray(parts.facilities) ? parts.facilities.length : 0;
-    const controlQuoted = valueText((parts.control_quoted ?? parts.operational_control) as MethodologyValue);
+    const facilityNames = Array.isArray(parts.facilities) ? parts.facilities.filter((f): f is string => typeof f === "string") : [];
     const equity = typeof parts.equity_share_pct === "number" ? `${parts.equity_share_pct}%` : "";
     return (
       <tbody {...bodyProps}>
@@ -945,8 +961,6 @@ export function FieldRow({
                 }
               }}
             />
-            {facilities ? <span className="s1-mr-muted"> · {facilities} {facilities === 1 ? "facility" : "facilities"}</span> : null} {marker}
-            {rejectedWhy}
             {skipNote}
           </th>
           <td className="s1-mb-valuecell">
@@ -964,15 +978,32 @@ export function FieldRow({
                 ]}
               />
             </span>
-            {controlQuoted ? <div className="s1-mr-muted">operational control (as quoted): {controlQuoted}</div> : null}
           </td>
-          <td className="s1-mb-valuecell">{equity}</td>
+          <td className="s1-mb-valuecell">
+            <input
+              key={facilityNames.join(",")}
+              className="s1-input"
+              aria-label={`Facilities: ${def.label}`}
+              placeholder="Facilities"
+              maxLength={LIST_MAX_ITEMS * LIST_ITEM_MAX}
+              disabled={busy || !name}
+              defaultValue={facilityNames.join(", ")}
+              onBlur={(e) => {
+                const names = e.target.value.split(",").map((x) => x.trim()).filter(Boolean);
+                if (names.join(",") !== facilityNames.join(",") && names.length <= LIST_MAX_ITEMS && names.every((n) => n.length <= LIST_ITEM_MAX)) saveEntity({ facilities: names });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+            />
+          </td>
+          <td className="s1-mb-valuecell">{editable(equity || <span className="s1-mr-none">Share</span>)}</td>
           <td className="s1-mb-actionscell">
             {editedMark}
             {actions}
           </td>
         </tr>
-        {editRow(4)}
+        {editRow(5)}
       </tbody>
     );
   }
@@ -984,11 +1015,11 @@ export function FieldRow({
         <tr>
           <th scope="row" className="s1-mb-item">
             <span className="s1-sr-only">{def.label}</span>
-            {database ? database : <span className="s1-mr-none">New source</span>} {marker}
+            {editable(database ? database : <span className="s1-mr-none">{record.userAdded ? "New source" : emptyText}</span>)}
             {rejectedWhy}
             {skipNote}
           </th>
-          <td className="s1-mb-valuecell">{str(parts.edition)}</td>
+          <td className="s1-mb-valuecell">{editable(str(parts.edition) || <span className="s1-mr-none">Edition</span>, "edition")}</td>
           <td className="s1-mb-actionscell">
             {editedMark}
             {actions}
@@ -1008,11 +1039,11 @@ export function FieldRow({
         <tr>
           <th scope="row" className="s1-mb-item">
             <span className="s1-sr-only">{def.label}</span>
-            {hasSet ? def.allowedLabels?.set?.[set] ?? set : <span className="s1-mr-none">{oldText ? `Recorded as: ${oldText}` : emptyText}</span>} {marker}
+            {editable(hasSet ? def.allowedLabels?.set?.[set] ?? set : <span className="s1-mr-none">{oldText ? `Recorded as: ${oldText}` : emptyText || "Choose"}</span>)}
             {rejectedWhy}
             {skipNote}
           </th>
-          <td className="s1-mb-valuecell">{hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : null}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
+          <td className="s1-mb-valuecell">{editable(hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
           <td className="s1-mb-actionscell">
             {editedMark}
             {actions}
@@ -1032,8 +1063,7 @@ export function FieldRow({
             {itemLabel(def)}
           </th>
           <td className="s1-mb-valuecell">
-            {selectNode ? valueCell : <ClampText>{valueCell}</ClampText>} {marker}
-            {def.value_note && !entitiesNamed && (current || suggestion) && !isKnownOrigin(suggestion?.origin) ? <span className="s1-mr-muted"> {def.value_note}</span> : null}
+            {selectNode ? valueCell : editable(<ClampText>{valueCell}</ClampText>)}
             {conflictNote}
             {omittedNote}
             {rejectedWhy}
@@ -1134,31 +1164,37 @@ export function BackendMethodologyReview({
   onError,
   onActivity,
   followUp,
+  facilities,
 }: {
   engagementId: string;
   onOpenDocument: (documentId: string, at?: SourceAt) => void;
   onError?: (error: unknown) => boolean;
   onActivity?: (entries: { at: string; who: string; what: string }[]) => void;
+  /** The facility list, edited here (the "Facilities in the organizational boundary" box): the engagement and how it changes. */
+  facilities?: {
+    engagement: EngagementConfig;
+    onChange: (next: EngagementConfig) => void;
+    gridRegions?: { code: string; name: string }[];
+    lookupZip?: (zip: string) => Promise<string[]>;
+    foundFacilities?: { name: string; address: string | null }[];
+    readOnly?: boolean;
+    /** Whether the facility edits are saved, and why not: the same line Engagement setup showed. */
+    save?: SetupSaveInfo;
+  };
   /** Present on pages that can raise client requests: adds "Mark for client follow-up" to every row. */
   followUp?: FollowUpSupport;
 }) {
   // The sign-offs on this page: read again after a decision that can make one stale.
   const signOffs = useContext(SignOffContext);
   const [requestForBox, setRequestForBox] = useState<MethodologyBox | null>(null);
-  const [added, setAdded] = useState<string | null>(null);
   const [data, setData] = useState<MethodologyReviewData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [prefilling, setPrefilling] = useState(false);
-  const [show, setShow] = useState<"all" | "review">("all");
   // What the last whole-box Accept said, by box: the server's sentence when nothing could be accepted, and why each row was left.
   const [boxResults, setBoxResults] = useState<Record<string, { message: string | null; skipped: BoxSkipped[] }>>({});
   const [historyOf, setHistoryOf] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<string>>(new Set());
-  const prefillRunning = useRef(false);
-  const [result, setResult] = useState<PrefillResult | null>(null);
   // Sustentra's AI reading the summary documents by itself after an upload (the backend's marker, polled while it lasts).
   const autoActive = autoReadActive(data?.autoRead);
 
@@ -1240,32 +1276,6 @@ export function BackendMethodologyReview({
     }
   }
 
-  async function runPrefill() {
-    if (prefillRunning.current) return;
-    prefillRunning.current = true;
-    setConfirming(false);
-    setPrefilling(true);
-    setBusy(true);
-    setNotice(null);
-    try {
-      const answer = await prefillMethodology(engagementId);
-      // The read runs on the background reader: the page shows its marker and polls it to the end.
-      if (answer.state === "started" || answer.state === "joined") {
-        setResult(null);
-        if (answer.auto_read) setData((current) => (current ? { ...current, autoRead: answer.auto_read } : current));
-      } else {
-        setResult(answer);
-      }
-      await load();
-    } catch (error) {
-      if (!onError?.(error)) setNotice(userFacingApiError(error));
-    } finally {
-      prefillRunning.current = false;
-      setPrefilling(false);
-      setBusy(false);
-    }
-  }
-
   useEffect(() => {
     if (!autoActive) return;
     const timer = setInterval(() => void load(), AUTO_READ_POLL_MS);
@@ -1291,15 +1301,12 @@ export function BackendMethodologyReview({
           const rank = (d: CatalogField) => (box.fieldIds.includes(d.fieldId) ? box.fieldIds.indexOf(d.fieldId) : box.fieldIds.length);
           const ordered = box.fieldIds.length ? [...all].sort((x, y) => rank(x) - rank(y)) : all;
           // "Needs review": a suggestion still waiting for the reviewer, or an edit waiting for Accept.
-          const defs = show === "review" ? ordered.filter((d) => needsAccept(records.get(d.fieldId)!)) : ordered;
+          const defs = ordered;
           return { box, defs };
         })
         .filter((v) => v.defs.length > 0),
-    [boxList, data, records, show]
+    [boxList, data, records]
   );
-
-  // Optional rows with nothing on them stay off the page until "Add an item" brings one on.
-  const hiddenOptional = (data?.catalog ?? []).filter((d) => records.get(d.fieldId)?.shown === false);
 
   if (!data) {
     return (
@@ -1309,31 +1316,9 @@ export function BackendMethodologyReview({
     );
   }
 
-  const aiOff = aiStatusWords(data.ai);
   // A read that stopped before the end of a document says so, with its reason: from the finished read's marker
   // (the button's read and the automatic one), or a read answered at once.
-  const readInPart = (
-    result?.documents_read ?? (!autoActive && data.autoRead?.state === "done" ? data.autoRead.not_read ?? [] : [])
-  ).filter((d) => d.note);
-  const spendLine = spendWords(data.ai);
-  // An entity row counts once it has a name: the reviewer's decision, or Claude's suggestion while still undecided.
-  const entitiesNamed = data.catalog.some((d) => {
-    if (d.kind !== "entity") return false;
-    const r = records.get(d.fieldId);
-    const v = r?.decision && r.decision.status !== "pending" ? r.decision.value : r?.suggestion?.value;
-    return v !== null && typeof v === "object" && !Array.isArray(v) && typeof v.name === "string" && v.name.trim() !== "";
-  });
-  const pending = waitingForReview(data);
-  // A chip in the summary: drop the filter and bring the row into view.
-  function jump(fieldId: string) {
-    setShow("all");
-    const def = data?.catalog.find((d) => d.fieldId === fieldId);
-    if (def) setFolded((f) => new Set([...f].filter((b) => b !== (def.box ?? def.group))));
-    window.setTimeout(() => {
-      const el = Array.from(document.querySelectorAll("[data-field-id]")).find((e) => e.getAttribute("data-field-id") === fieldId);
-      el?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    }, 0);
-  }
+  const readInPart = (!autoActive && data.autoRead?.state === "done" ? data.autoRead.not_read ?? [] : []).filter((d) => d.note);
   // A year field goes up to the year the reporting period ends.
   const periodEnd = (() => {
     // The engagement's reporting period, as the backend checks it; the current year when it has none.
@@ -1350,7 +1335,7 @@ export function BackendMethodologyReview({
       def={def}
       record={records.get(def.fieldId)!}
       busy={busy}
-      entitiesNamed={entitiesNamed}
+      entitiesNamed={false}
       followUp={followUp}
       maxYear={periodEnd}
       skipReason={skipped.get(def.fieldId)}
@@ -1406,24 +1391,40 @@ export function BackendMethodologyReview({
   function renderBody(box: string, defs: CatalogField[], skipped: Map<string, string>): ReactNode {
     const kind = (k: string) => defs.filter((d) => d.kind === k);
     const plain = defs.filter((d) => !["entity", "factor", "gwp"].includes(d.kind));
-    const review = show === "review";
+    const review = false;
     if (box === "boundary") {
+      // The sheet's order: period, approach, the facility list, then the rest. The old entity rows and the one-sentence
+      // stand-in for the facility list are not drawn: the facility list replaces them.
       const split = plain.findIndex((d) => d.fieldId === BOUNDARY_TAIL_START);
-      const head = split < 0 ? plain : plain.slice(0, split);
+      const head = (split < 0 ? plain : plain.slice(0, split)).filter((d) => d.fieldId !== BOUNDARY_SENTENCE);
       const tail = split < 0 ? [] : plain.slice(split);
       const entities = kind("entity");
       const addEntity = addButton("entities");
       return (
         <>
           {genericTable(box, head, skipped)}
+          {facilities
+            ? block(
+                "Facilities in the organizational boundary",
+                <SaveStatus info={facilities.save} section="facilities" />,
+                <FacilitiesEditor
+                  engagement={facilities.engagement}
+                  onChange={facilities.onChange}
+                  gridRegions={facilities.gridRegions}
+                  lookupZip={facilities.lookupZip}
+                  foundFacilities={facilities.foundFacilities}
+                  readOnly={facilities.readOnly}
+                />
+              )
+            : null}
           {entities.length || (addEntity && !review)
             ? block(
                 "Entities",
                 addEntity,
                 tableOf(
-                  ["Name", "Included", "Equity %", entities.length ? `Review · ${entities.filter((d) => records.get(d.fieldId)?.decision?.status === "accepted").length} of ${entities.length}` : "Actions"],
+                  ["Name", "Included", "Facilities", "Equity %", "Actions"],
                   entities.map((d) => rowFor(d, "entity", skipped)),
-                  ["s1-mb-col-name", "s1-mb-col-value", "s1-mb-col-pct", "s1-mb-col-actions"]
+                  ["s1-mb-col-name", "s1-mb-col-value", "s1-mb-col-value", "s1-mb-col-pct", "s1-mb-col-actions"]
                 )
               )
             : null}
@@ -1463,51 +1464,11 @@ export function BackendMethodologyReview({
   return (
     <section className="s1-content s1-mb">
       <header className="s1-mb-top">
-        <h2 className="s1-mr-card__title">
-          Methodology review
-          <InfoTip label="Methodology review">
-            Sustentra&apos;s AI reads the client&apos;s reports and suggests what they state, each with a quote. Nothing counts until you accept or edit it.
-          </InfoTip>
-        </h2>
-        {pending > 0 ? <span className="s1-mr-muted">{pending} waiting for review</span> : null}
-        <span className="s1-mr-show">
-          <span className="s1-mr-muted" aria-hidden>
-            Show:
-          </span>
-          {/* The shared segmented control (the Activity drawer's filter). */}
-          <span className="s1-ws-factabs s1-ws-factabs--seg" role="group" aria-label="Show">
-            {(["all", "review"] as const).map((key) => (
-              <button key={key} type="button" className={`s1-ws-factab${show === key ? " is-on" : ""}`} aria-pressed={show === key} onClick={() => setShow(key)}>
-                {key === "all" ? "All" : "Needs review"}
-              </button>
-            ))}
-          </span>
-        </span>
+        <h2 className="s1-mr-card__title">Methodology review</h2>
         <span className="s1-mr-actions">
-          <button type="button" className="s1-button s1-button--pri" disabled={busy || prefilling || data.autoRead?.state === "reading" || aiOff !== null} onClick={() => setConfirming(true)}>
-            {prefilling ? "Reading the reports…" : "Read the client's reports with Sustentra's AI"}
-          </button>
-          {aiOff ? <span className="s1-mb-ai">{aiOff}</span> : null}
-          {spendLine ? <span className="s1-mr-muted">{spendLine}</span> : null}
           <SignOffControl target={{ type: "page", key: "methodology_review" }} name="Methodology review" />
         </span>
       </header>
-
-      {confirming ? (
-        <div className="s1-mb-confirm" role="alertdialog" aria-label="Read the client's reports">
-          <p>
-            Sustentra&apos;s AI will read this engagement&apos;s report documents (the GHG inventory report, boundary statement and methodology documents, every page of each) and suggest values with quotes. Suggestions need your review before they count. It reads in the background: you can leave this page, and it says if a document could only be read in part.
-          </p>
-          <span className="s1-mr-actions">
-            <button type="button" className="s1-button s1-button--pri" disabled={prefilling} onClick={() => void runPrefill()}>
-              Read the reports
-            </button>
-            <button type="button" className="s1-button" onClick={() => setConfirming(false)}>
-              Cancel
-            </button>
-          </span>
-        </div>
-      ) : null}
 
       {autoActive && data.autoRead ? (
         <p className="s1-mb-result" role="status">
@@ -1518,15 +1479,7 @@ export function BackendMethodologyReview({
       ) : null}
       {!autoActive && data.autoRead?.state === "failed" ? (
         <p className="s1-mb-notice" role="alert">
-          {data.autoRead.reason ?? "Sustentra's AI could not read the documents."}{" "}
-          <button type="button" className="s1-button" disabled={busy || prefilling || aiOff !== null} onClick={() => void runPrefill()}>
-            Try again
-          </button>
-        </p>
-      ) : null}
-      {!autoActive && data.autoRead?.state === "skipped" && data.autoRead.reason ? (
-        <p className="s1-mb-ai" role="status">
-          Not read automatically: {data.autoRead.reason}
+          {data.autoRead.reason ?? "Sustentra's AI could not read the documents."}
         </p>
       ) : null}
       {readInPart.length ? (
@@ -1534,45 +1487,12 @@ export function BackendMethodologyReview({
           {readInPart.map((d) => `${d.file_name}: ${d.note}`).join(" ")}
         </p>
       ) : null}
-      {result?.reused ? (
-        <p className="s1-mb-result" role="status">
-          Already read by Sustentra&apos;s AI{result.read_at ? ` on ${requestedOn(result.read_at)}` : ""}. Nothing changed since, so it was not read again.
-        </p>
-      ) : null}
-      {/* A finished read shows as the summary below (MethodologySummary), built from the stored suggestions. */}
 
       {notice ? (
         <p className="s1-mb-notice" role="alert">
           {notice}
         </p>
       ) : null}
-
-      <MethodologySummary engagementId={engagementId} data={data} result={result} onOpenDocument={onOpenDocument} onJump={jump} />
-
-      {data.rowGroups.some((g) => !ADD_ROW_HOME.includes(g)) ? (
-        <span className="s1-mr-actions">
-          {data.rowGroups.filter((g) => !ADD_ROW_HOME.includes(g)).map((rowGroup) => (
-            <button key={rowGroup} type="button" className="s1-button s1-button--compact" disabled={busy} onClick={() => void act(() => addRow(engagementId, rowGroup))}>
-              {ADD_ROW_LABEL[rowGroup] ?? "Add row"}
-            </button>
-          ))}
-        </span>
-      ) : null}
-
-      {hiddenOptional.length ? (
-        <Dropdown
-          ariaLabel="Add an item"
-          disabled={busy}
-          value=""
-          placeholder="Add an item"
-          onChange={(fieldId) => {
-            if (fieldId) void act(() => revealField(engagementId, fieldId));
-          }}
-          options={hiddenOptional.map((d) => ({ value: d.fieldId, label: d.label }))}
-        />
-      ) : null}
-
-      {show === "review" && boxViews.length === 0 ? <p className="s1-mr-muted">Nothing is waiting for review.</p> : null}
 
       {boxViews.map(({ box, defs }, index) => {
         const section = SECTION_OF[box.box];
@@ -1581,7 +1501,13 @@ export function BackendMethodologyReview({
         const skipped = new Map((result?.skipped ?? []).map((x) => [x.fieldId, x.reason]));
         const asked = followUp ? openFollowUp(followUp.asks, box.requestKey) : undefined;
         const historyOpen = historyOf === box.box;
-        const open = show === "review" || !folded.has(box.box);
+        // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
+        const sources = defs.flatMap((d) => {
+          const r = records.get(d.fieldId);
+          const t = r?.suggestion ? sourceTarget(r.suggestion, d.fieldId) : null;
+          return t ? [{ def: d, ...t }] : [];
+        });
+        const open = !folded.has(box.box);
         return (
           <Fragment key={box.box}>
           {newSection ? <h2 className="s1-mb-section">{section}</h2> : null}
@@ -1605,7 +1531,37 @@ export function BackendMethodologyReview({
                   {box.label}
                 </button>
               </h2>
+            </div>
+            {result?.message ? (
+              <p className="s1-mb-notice s1-mb-boxnotice" role="alert">
+                {result.message}
+              </p>
+            ) : null}
+            {historyOpen ? <BoxHistory engagementId={engagementId} box={box} refreshKey={data} /> : null}
+            {open ? (
+              <div className="s1-mr-card__body">
+                {renderBody(box.box, defs, skipped)}
+              </div>
+            ) : null}
+            {/* The sheet's "buttons below": a box's actions sit under its lines. */}
+            <div className="s1-mb-boxfoot">
               <span className="s1-mr-actions s1-mb-boxactions">
+                {sources.length === 1 ? (
+                  <button type="button" className="s1-button s1-button--compact" aria-label={`Source: ${box.label}`} title={`${sources[0].fileName}, ${sources[0].place}`} onClick={() => onOpenDocument(sources[0].documentId, sources[0].at)}>
+                    Source
+                  </button>
+                ) : sources.length > 1 ? (
+                  <Dropdown
+                    ariaLabel={`Source: ${box.label}`}
+                    value=""
+                    placeholder="Source"
+                    onChange={(fieldId) => {
+                      const hit = sources.find((x) => x.def.fieldId === fieldId);
+                      if (hit) onOpenDocument(hit.documentId, hit.at);
+                    }}
+                    options={sources.map((x) => ({ value: x.def.fieldId, label: `${itemLabel(x.def)} · ${x.place}` }))}
+                  />
+                ) : null}
                 {followUp ? (
                   asked ? (
                     <>
@@ -1631,19 +1587,6 @@ export function BackendMethodologyReview({
                 </button>
               </span>
             </div>
-            {result?.message ? (
-              <p className="s1-mb-notice s1-mb-boxnotice" role="alert">
-                {result.message}
-              </p>
-            ) : null}
-            {historyOpen ? <BoxHistory engagementId={engagementId} box={box} refreshKey={data} /> : null}
-            {open ? (
-              <div className="s1-mr-card__body">
-                {/* One quiet line when nothing in the box has a value; the rows stay, each with its Edit. */}
-                {defs.every((d) => !hasAnyValue(records.get(d.fieldId))) ? <p className="s1-mr-muted s1-mb-nothing">Nothing found yet.</p> : null}
-                {renderBody(box.box, defs, skipped)}
-              </div>
-            ) : null}
           </section>
           </Fragment>
         );
@@ -1674,12 +1617,6 @@ export function BackendMethodologyReview({
         </section>
       ) : null}
 
-      {added ? (
-        <p className="s1-mb-result" role="status">
-          {added}
-        </p>
-      ) : null}
-
       {followUp && requestForBox ? (
         <AddToRequestsModal
           target={boxRequestTarget(requestForBox, followUp.engagement)}
@@ -1689,7 +1626,6 @@ export function BackendMethodologyReview({
           onAdd={(draft) =>
             andThen(followUp.onSaveAsk(draft), () => {
               setRequestForBox(null);
-              setAdded(`${requestForBox.label}: added to requests, not sent yet.`);
             })
           }
         />

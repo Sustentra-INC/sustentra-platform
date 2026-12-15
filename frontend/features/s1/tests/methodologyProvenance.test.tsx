@@ -56,14 +56,6 @@ async function show(data: Rec) {
 }
 
 describe("Methodology review rows", () => {
-  it("a pending AI suggestion carries one small marker, with the words in its tooltip", async () => {
-    await show(review());
-    const marker = screen.getByRole("button", { name: "Suggested by Sustentra's AI" });
-    expect(marker.textContent).toBe("AI");
-    expect(marker.querySelector("[title]")?.getAttribute("title")).toBe("Suggested by Sustentra's AI");
-    expect(screen.queryByText("Read by AI")).toBeNull();
-    expect(screen.queryByText(/Accepted by/)).toBeNull();
-  });
 
   it("a pending rules suggestion carries no AI marker", async () => {
     await show(review({ suggestion: { origin: "rules" } }));
