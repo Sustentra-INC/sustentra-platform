@@ -24,7 +24,8 @@ const BILL = path.join(__dirname, "..", "..", "s1-test-suite", "stationary_combu
 const BILL_NAME = "SC-01_lakeshore_gas_single_meter_therms.pdf";
 const FACILITY = "Harborview Cold Storage LLC";
 const ADDRESS = "210 Dock Street, Erie, PA 16507";
-const LINE = `Natural Gas, ${FACILITY}`;
+// PRO-96: a system line is named by its facility, under a fuel folder named by the fuel.
+const LINE = FACILITY;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -93,7 +94,7 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
 
   await test.step("the bill is filed on the facility's natural gas line", async () => {
     await expect(page.getByText("1 document", { exact: true }).first()).toBeVisible();
-    await page.getByRole("button", { name: LINE, exact: true }).click();
+    await page.getByRole("button", { name: LINE, exact: true }).first().click();
     await page.getByRole("button", { name: BILL_NAME, exact: true }).click();
   });
 
