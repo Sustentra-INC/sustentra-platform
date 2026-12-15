@@ -127,8 +127,8 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
   const dateLabels = new Set(rows.map((r) => r.date.label).filter(Boolean));
   const headerLabel = (c: { key: string; label: string }) => (c.key === "date" && dateLabels.size === 1 ? [...dateLabels][0] : c.label);
   const showDays = columns.some((c) => c.key === "date") && rows.some((r) => formatDays(r.date));
-  // Level 2 names the fuel; a trailing number ("Natural gas 1") is only a counter.
-  const fuelName = line.level2_label.replace(/\s+\d+$/, "").trim() || line.level2_label;
+  // The backend sends Level 2 names without a counter, so the label is shown as it is ("Distillate Fuel Oil No. 2").
+  const fuelName = line.level2_label;
   const crumbs = [SCOPE_LABELS[line.scope] ?? line.scope, CATEGORY_LABELS[line.category] ?? line.category, line.level2_label, line.label];
 
   return (

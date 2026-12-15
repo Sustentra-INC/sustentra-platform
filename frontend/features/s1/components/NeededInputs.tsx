@@ -192,6 +192,27 @@ export function rowsBlockedByInput(result: Recalculation): Set<string> {
 }
 
 /**
+ * How many inputs are still open per Results row: unanswered asks and missing reported totals. Saved choices, typed
+ * totals and the optional certificates line are settled, so they are not counted.
+ */
+export function openInputCounts(result: Recalculation, reference: RecalculationReference, settings: RecalculationSettings, lines: ResultLine[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const bump = (row: string) => (counts[row] = (counts[row] ?? 0) + 1);
+  for (const ask of result.needs_input) {
+    if (ask.kind === "fuel_choice") bump((ask.key ?? "").startsWith("mobile") ? "s1-mobile" : "s1-stationary");
+    else if (ask.kind === "refrigerant_gwp") bump("s1-fugitive");
+    else if (ask.kind === "steam_heat_content") bump("s2l-steam");
+  }
+  for (const line of lines) {
+    const key = reportedKey(line.id);
+    if (!key || line.locked || !line.facilities) continue;
+    if (!reference.reported_data_points.some((p) => p.key === key)) continue;
+    if (lineReported(line) === null && settings.reported?.[key] === undefined) bump(line.id);
+  }
+  return counts;
+}
+
+/**
  * The compact input lines by Results row id. Empty when nothing is needed.
  */
 export function neededInputRows({

@@ -1244,13 +1244,19 @@ describe("the data point review", () => {
     expect(screen.queryByRole("heading", { name: /^Coverage/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Source identifiers" })).toBeNull();
     expect(screen.queryByRole("group", { name: /Coverage by month/ })).toBeNull();
-    // The heading names the fuel: the Level 2 name without a trailing number.
+    // The heading names the fuel: the Level 2 label as it is.
     expect(screen.getByRole("heading", { name: "Accepted values: Natural gas" })).toBeInTheDocument();
     expect(screen.getByText("Activity quantity: fuel quantity combusted")).toBeInTheDocument();
     const history = screen.getByRole("region", { name: "Line history" });
     const [event] = within(history).getAllByRole("listitem");
     expect(event).toHaveTextContent("M. Osei accepted Activity quantity 120 therm from jan.pdf, page 2");
     expect(within(event).getByText("M. Osei").tagName).toBe("STRONG");
+  });
+
+  it("shows the Level 2 label as it is, even when it ends in a number", async () => {
+    mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, line: { ...SCHEDULE.line, level2_label: "Distillate Fuel Oil No. 2" } } };
+    renderSchedule();
+    expect(await screen.findByRole("heading", { name: "Accepted values: Distillate Fuel Oil No. 2" })).toBeInTheDocument();
   });
 
   it("shows accepted values only, with units, MM/DD/YY dates and server day counts; unreviewed and rejected values are absent", async () => {

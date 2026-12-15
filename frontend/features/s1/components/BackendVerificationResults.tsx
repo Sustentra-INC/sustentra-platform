@@ -31,7 +31,7 @@ import type { VerificationStore } from "../verification/verificationStore";
 import { CalculationPanels, panelIds } from "./CalculationPanels";
 import { openFlagChecks, QualityChecksPanel, QualityFlagLines } from "./QualityChecksPanel";
 import { SHOW_RECALCULATION_INPUTS_BOX } from "../constants/features";
-import { neededInputRows, rowsBlockedByInput } from "./NeededInputs";
+import { neededInputRows, openInputCounts, rowsBlockedByInput } from "./NeededInputs";
 import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
 import type { RowExtra } from "./VerificationWorkspace";
@@ -225,7 +225,9 @@ export function BackendVerificationResults({
     const row = rowOfCategory(check.category);
     if (row) (flagRows[row] ??= []).push(check);
   }
-  // Each row's lines sit behind one chip: "N inputs needed" (every input line and every open duplicate flag).
+  // Each row's lines sit behind one chip: "N inputs needed" counts only what is still open (unanswered asks, missing
+  // reported totals, open duplicate flags). With nothing open the chip reads "Inputs", so settled lines stay reachable.
+  const openInputs = SHOW_RECALCULATION_INPUTS_BOX ? {} : openInputCounts(result, reference, engagement.recalculation ?? {}, live.lines);
   const blocked = rowsBlockedByInput(result);
   const rowExtras: Record<string, RowExtra> = {};
   if (!SHOW_RECALCULATION_INPUTS_BOX) {
@@ -233,8 +235,8 @@ export function BackendVerificationResults({
       const group = needed[row];
       const inputLines = isValidElement<{ children?: ReactNode }>(group) ? Children.count(group.props.children) : 0;
       const open = openFlagChecks(flagRows[row] ?? []);
-      const count = inputLines + open.length;
-      if (!count) continue;
+      if (!inputLines && !(flagRows[row] ?? []).length) continue;
+      const count = (openInputs[row] ?? 0) + open.length;
       rowExtras[row] = {
         count,
         blocking: blocked.has(row),

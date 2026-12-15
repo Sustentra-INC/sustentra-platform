@@ -378,10 +378,33 @@ describe("calculation panels in Verification results", () => {
     render(<BackendVerificationResults engagement={engagement} store={store.current} onSaveInputs={async (next) => void saved.push(next as Record<string, unknown>)} onError={() => false} />);
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
     const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    fireEvent.click(within(row).getByRole("button", { name: "1 input needed" }));
+    // The choice is settled: no count, but the fold stays reachable.
+    expect(within(row).queryByText(/needed/)).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Inputs" }));
     fireEvent.click(within(row.nextElementSibling as HTMLElement).getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect((saved[0] as { fuel_choices: object }).fuel_choices).toEqual({});
+  });
+
+  it("a stationary row after its fuel choice is answered shows no needed count", async () => {
+    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, needs_input: [] };
+    responses.byPath["/reference/recalculation"] = REFERENCE;
+    const store = renderHook(() => useVerificationStore()).result;
+    const engagement = { ...ENGAGEMENT, recalculation: { fuel_choices: { "stationary:propane": "Propane" } } };
+    render(<BackendVerificationResults engagement={engagement} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
+    expect(within(row).queryByRole("button", { name: /needed/ })).toBeNull();
+    expect(within(row).getByRole("button", { name: "Inputs" }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("market-based electricity with no certificates entered does not show a permanent input needed", async () => {
+    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, needs_input: [] };
+    responses.byPath["/reference/recalculation"] = REFERENCE;
+    const store = renderHook(() => useVerificationStore()).result;
+    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
+    await screen.findByRole("region", { name: "Reported vs recomputed" });
+    expect(screen.queryByRole("button", { name: /input.* needed/ })).toBeNull();
   });
 
   it("Accept examines the line, so the Examined counts move, and reads Accept", async () => {

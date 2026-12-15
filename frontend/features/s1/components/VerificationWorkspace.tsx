@@ -559,11 +559,19 @@ export function inputsOpenByDefault(extra: RowExtra | undefined, recomputed: num
   return Boolean(extra?.blocking) && recomputed === null;
 }
 
+/** The fold's open state: it starts at the default and follows it when the default changes (an input answered or newly open). */
+function useInputsOpen(byDefault: boolean) {
+  const [state, setState] = useState({ open: byDefault, byDefault });
+  if (state.byDefault !== byDefault) setState({ open: byDefault, byDefault });
+  const open = state.byDefault !== byDefault ? byDefault : state.open;
+  return [open, (update: (o: boolean) => boolean) => setState((s) => ({ ...s, open: update(s.open) }))] as const;
+}
+
 /** The one small chip a row carries for its needed-input lines; the lines open under the row. */
 function InputsChip({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
   return (
     <button
-      className="s1-state s1-state--open s1-vw-inputs-chip"
+      className={`s1-state${count ? " s1-state--open" : ""} s1-vw-inputs-chip`}
       type="button"
       aria-expanded={open}
       onClick={(event) => {
@@ -571,7 +579,7 @@ function InputsChip({ count, open, onToggle }: { count: number; open: boolean; o
         onToggle();
       }}
     >
-      {count} {count === 1 ? "input" : "inputs"} needed
+      {count ? `${count} ${count === 1 ? "input" : "inputs"} needed` : "Inputs"}
       <ChevronRight className={`s1-vw-ico s1-vw-inputs-chip__chev${open ? " is-open" : ""}`} aria-hidden />
     </button>
   );
@@ -742,7 +750,7 @@ function ReportedRow({
 }) {
   const select = () => onSelect(row.key);
   // Open by default only when the category has no figure without the input.
-  const [inputsOpen, setInputsOpen] = useState(inputsOpenByDefault(extra, row.recomputed));
+  const [inputsOpen, setInputsOpen] = useInputsOpen(inputsOpenByDefault(extra, row.recomputed));
   const rowMaterial = rowIsMaterial(row, materiality, base);
   const name = (
     <button className="s1-vw-rowbtn" type="button" aria-pressed={selected} onClick={select}>
@@ -824,7 +832,7 @@ function ReportedRow({
 }
 
 function UnreportedRow({ row, scope1, extra }: { row: ResultRow; scope1: boolean; extra?: RowExtra }) {
-  const [inputsOpen, setInputsOpen] = useState(inputsOpenByDefault(extra, null));
+  const [inputsOpen, setInputsOpen] = useInputsOpen(inputsOpenByDefault(extra, null));
   // Live results: a row with nothing reported and nothing recalculated says why instead.
   if (row.state) {
     return (
