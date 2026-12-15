@@ -14,7 +14,7 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/api")>()),
   api: vi.fn((path: string, options?: { method?: string; body?: unknown }) => {
     mock.calls.push({ path, method: options?.method ?? "GET", body: options?.body });
-    if (path.endsWith("/tasks/assignees")) {
+    if (path.includes("/tasks/assignees")) {
       return mock.failAssignees ? Promise.reject(new Error("x")) : Promise.resolve({ items: mock.assignees });
     }
     if (path.endsWith("/tasks") && options?.method === "POST") {
@@ -147,6 +147,21 @@ describe("Assign to… window", () => {
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Nothing was sent/));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("PRO-60, PRO-71: asks for the people who can open the engagement, and says why when the server still refuses one", async () => {
+    await openDialog();
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("Assign to")).some((o) => /Vivian Reyes/.test(o.label))).toBe(true));
+    expect(mock.calls[0].path).toBe("/orgs/o1/tasks/assignees?engagement_id=E1");
+    choose(screen.getByLabelText("Assign to"), "u-viv");
+
+    mock.createError = new ApiError(422, "assignee_not_member", { detail: "assignee_not_member" }, null);
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Vivian Reyes is not on this engagement's team"));
+
+    mock.createError = new ApiError(422, "That item does not exist in this engagement", null, null);
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/no longer in the engagement/));
   });
 
   it("says when the people could not be loaded", async () => {

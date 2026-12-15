@@ -1,5 +1,9 @@
 # Changelog
 
+## Assign to: the people list is for the engagement (PRO-60, PRO-71, 14 Dec 2026)
+
+No migration, no AI call. `GET /orgs/{org_id}/tasks/assignees` takes an optional `engagement_id` (additive) and then lists only the people `POST /tasks` accepts for that engagement. Before, it listed the whole organization, and choosing a member who was not on the engagement's team failed with `422 assignee_not_member`, which the screen answered with a message that said nothing of why. The screen now asks with the engagement and words that refusal. See [tasks-and-notifications.md](tasks-and-notifications.md).
+
 ## One definition of "a value", so the tree, the document review and Accept all agree (PRO-72, PRO-73, PRO-92, PRO-94, 14 Dec 2026)
 
 No migration, no new route, no AI call. Found on staging by Sky: the Evidence tree said "all accepted" or "120/135 accepted" while the document still offered Accept, or showed nothing left; the review header's numbers did not add up; Accept all took only some values and did not say why.
