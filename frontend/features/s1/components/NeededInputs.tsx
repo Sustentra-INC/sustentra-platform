@@ -178,6 +178,20 @@ function reportedKey(rowId: string): string | null {
 }
 
 /**
+ * The rows whose category has no figure until an input is given: an unanswered fuel choice, refrigerant GWP or steam
+ * heat content. A missing reported total or certificates never block the recalculation.
+ */
+export function rowsBlockedByInput(result: Recalculation): Set<string> {
+  const rows = new Set<string>();
+  for (const ask of result.needs_input) {
+    if (ask.kind === "fuel_choice") rows.add((ask.key ?? "").startsWith("mobile") ? "s1-mobile" : "s1-stationary");
+    else if (ask.kind === "refrigerant_gwp") rows.add("s1-fugitive");
+    else if (ask.kind === "steam_heat_content") rows.add("s2l-steam");
+  }
+  return rows;
+}
+
+/**
  * The compact input lines by Results row id. Empty when nothing is needed.
  */
 export function neededInputRows({

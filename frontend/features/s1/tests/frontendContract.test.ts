@@ -143,7 +143,7 @@ describe("frontend contract checks", () => {
     for (const sel of [".s1-backlink"]) {
       expect(last(sel, "font-weight"), sel).toBe("var(--weight-regular)");
     }
-    for (const sel of [".s1-sch-ids__value", ".s1-sch-ids__n", ".s1-xr-node__count", ".s1-xr-card .s1-xr-val"]) {
+    for (const sel of [".s1-xr-node__count", ".s1-xr-card .s1-xr-val"]) {
       expect(["var(--weight-regular)", "var(--weight-medium)", "var(--weight-strong)", "var(--weight-bold)"], sel).toContain(last(sel, "font-weight"));
     }
     expect(last(".s1-sch-head__id h1", "font-size")).toBe("var(--text-display)");

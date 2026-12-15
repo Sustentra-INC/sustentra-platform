@@ -3,7 +3,7 @@
 import { isLockedLine, type CalculationLine } from "../api/recalculation";
 import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { IconLock } from "./icons";
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Children, isValidElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SignOffContext } from "./SignOff";
 
 import { formatSignedTonnes, lineRecomputed, lineReported } from "../utils/verificationTable";
@@ -29,11 +29,12 @@ import type { EngagementConfig, RecalculationSettings } from "../types";
 import type { Finding } from "../types/verification";
 import type { VerificationStore } from "../verification/verificationStore";
 import { CalculationPanels, panelIds } from "./CalculationPanels";
-import { QualityChecksPanel, QualityFlagLines } from "./QualityChecksPanel";
+import { openFlagChecks, QualityChecksPanel, QualityFlagLines } from "./QualityChecksPanel";
 import { SHOW_RECALCULATION_INPUTS_BOX } from "../constants/features";
-import { neededInputRows } from "./NeededInputs";
+import { neededInputRows, rowsBlockedByInput } from "./NeededInputs";
 import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
+import type { RowExtra } from "./VerificationWorkspace";
 
 /** The Results row and crumb a finding raised on a calculation line belongs to (the line's own category). */
 function findingPlace(line: CalculationLine): { rowId: string; crumb: string } {
@@ -224,19 +225,32 @@ export function BackendVerificationResults({
     const row = rowOfCategory(check.category);
     if (row) (flagRows[row] ??= []).push(check);
   }
-  const rowExtras: Record<string, ReactNode> = { ...needed };
-  if (!SHOW_RECALCULATION_INPUTS_BOX)
-    for (const [row, checks] of Object.entries(flagRows))
-      rowExtras[row] = (
-        <>
-          {needed[row]}
-          <QualityFlagLines
-            checks={checks}
-            onOpenDocument={onOpenDocument ? (documentId) => onOpenDocument(documentId) : undefined}
-            onResolve={canDecide ? (findingId, resolution, reason) => resolveQualityFinding(engagementId, findingId, resolution, reason).then(() => setDecided((n) => n + 1)) : undefined}
-          />
-        </>
-      );
+  // Each row's lines sit behind one chip: "N inputs needed" (every input line and every open duplicate flag).
+  const blocked = rowsBlockedByInput(result);
+  const rowExtras: Record<string, RowExtra> = {};
+  if (!SHOW_RECALCULATION_INPUTS_BOX) {
+    for (const row of new Set([...Object.keys(needed), ...Object.keys(flagRows)])) {
+      const group = needed[row];
+      const inputLines = isValidElement<{ children?: ReactNode }>(group) ? Children.count(group.props.children) : 0;
+      const open = openFlagChecks(flagRows[row] ?? []);
+      const count = inputLines + open.length;
+      if (!count) continue;
+      rowExtras[row] = {
+        count,
+        blocking: blocked.has(row),
+        node: (
+          <>
+            {group}
+            <QualityFlagLines
+              checks={flagRows[row] ?? []}
+              onOpenDocument={onOpenDocument ? (documentId) => onOpenDocument(documentId) : undefined}
+              onResolve={canDecide ? (findingId, resolution, reason) => resolveQualityFinding(engagementId, findingId, resolution, reason).then(() => setDecided((n) => n + 1)) : undefined}
+            />
+          </>
+        ),
+      };
+    }
+  }
   const calculationProps = {
     engagementId: result.engagement_id,
     lines: openLines,

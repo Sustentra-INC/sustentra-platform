@@ -104,7 +104,7 @@ export function VerificationWorkspace({
   rowExtras,
 }: {
   /** A compact line under a row's name (an input or open flag that row needs). */
-  rowExtras?: Record<string, ReactNode>;
+  rowExtras?: Record<string, RowExtra>;
   /** Live results: what a line's drawer shows in place of its facility table; null keeps the table. */
   detail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
   lines: ResultLine[];
@@ -418,7 +418,7 @@ function BoxPanel({
   materiality,
   rowExtras,
 }: {
-  rowExtras?: Record<string, ReactNode>;
+  rowExtras?: Record<string, RowExtra>;
   box: ResultBox;
   open: boolean;
   onToggle: () => void;
@@ -546,6 +546,46 @@ function BoxPanel({
  * A state the numbers cannot say (live results): its word always, its reason behind the ⓘ.
  * A click on the ⓘ stays here: it never selects the row it sits in.
  */
+/** A row's needed-input lines (inputs, open duplicate flags): how many there are, whether the category cannot be calculated without them, and the lines. */
+export interface RowExtra {
+  count: number;
+  /** An input the recalculation needs before this category has any figure. */
+  blocking: boolean;
+  node: ReactNode;
+}
+
+/** The lines open by themselves only when the category has no figure without the input. */
+export function inputsOpenByDefault(extra: RowExtra | undefined, recomputed: number | null): boolean {
+  return Boolean(extra?.blocking) && recomputed === null;
+}
+
+/** The one small chip a row carries for its needed-input lines; the lines open under the row. */
+function InputsChip({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      className="s1-state s1-state--open s1-vw-inputs-chip"
+      type="button"
+      aria-expanded={open}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+    >
+      {count} {count === 1 ? "input" : "inputs"} needed
+      <ChevronRight className={`s1-vw-ico s1-vw-inputs-chip__chev${open ? " is-open" : ""}`} aria-hidden />
+    </button>
+  );
+}
+
+/** The lines, in place under the row, across the whole table width. */
+function InputsRow({ cols, node }: { cols: number; node: ReactNode }) {
+  return (
+    <tr className="s1-vw-inputs-row">
+      <td colSpan={cols}>{node}</td>
+    </tr>
+  );
+}
+
 function StateChip({ state }: { state: ResultState }) {
   return (
     <span className="s1-vw-state" onClick={(event) => event.stopPropagation()}>
@@ -563,7 +603,7 @@ function BoxTable({
   materiality,
   rowExtras,
 }: {
-  rowExtras?: Record<string, ReactNode>;
+  rowExtras?: Record<string, RowExtra>;
   box: ResultBox;
   /** Whether the totals compare (always in the demo; live, only with both totals and nothing open). */
   compared: boolean;
@@ -690,7 +730,7 @@ function ReportedRow({
   base = 0,
   extra,
 }: {
-  extra?: ReactNode;
+  extra?: RowExtra;
   row: ResultRow;
   scope1: boolean;
   selected: boolean;
@@ -701,6 +741,8 @@ function ReportedRow({
   base?: number;
 }) {
   const select = () => onSelect(row.key);
+  // Open by default only when the category has no figure without the input.
+  const [inputsOpen, setInputsOpen] = useState(inputsOpenByDefault(extra, row.recomputed));
   const rowMaterial = rowIsMaterial(row, materiality, base);
   const name = (
     <button className="s1-vw-rowbtn" type="button" aria-pressed={selected} onClick={select}>
@@ -716,12 +758,13 @@ function ReportedRow({
         {name}
         {row.state ? <StateChip state={row.state} /> : null}
         <ExcludesLockedNote names={row.line?.excludesLocked} />
-        {extra}
+        {extra ? <InputsChip count={extra.count} open={inputsOpen} onToggle={() => setInputsOpen((o) => !o)} /> : null}
       </span>
     ) : (
       name
     );
   return (
+    <>
     <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={select}>
       {scope1 ? (
         <>
@@ -775,20 +818,28 @@ function ReportedRow({
         {row.examined} of {row.facilities}
       </td>
     </tr>
+    {extra && inputsOpen ? <InputsRow cols={scope1 ? 9 : 8} node={extra.node} /> : null}
+    </>
   );
 }
 
-function UnreportedRow({ row, scope1, extra }: { row: ResultRow; scope1: boolean; extra?: ReactNode }) {
+function UnreportedRow({ row, scope1, extra }: { row: ResultRow; scope1: boolean; extra?: RowExtra }) {
+  const [inputsOpen, setInputsOpen] = useState(inputsOpenByDefault(extra, null));
   // Live results: a row with nothing reported and nothing recalculated says why instead.
   if (row.state) {
     return (
-      <tr className="s1-vw-row is-unreported is-stated">
-        {scope1 ? <td className="s1-vw-category">{row.categoryLabel}</td> : <td>{row.activity}</td>}
-        <td colSpan={scope1 ? 8 : 7}>
-          <StateChip state={row.state} />
-          {extra}
-        </td>
-      </tr>
+      <>
+        <tr className="s1-vw-row is-unreported is-stated">
+          {scope1 ? <td className="s1-vw-category">{row.categoryLabel}</td> : <td>{row.activity}</td>}
+          <td colSpan={scope1 ? 8 : 7}>
+            <span className="s1-vw-named">
+              <StateChip state={row.state} />
+              {extra ? <InputsChip count={extra.count} open={inputsOpen} onToggle={() => setInputsOpen((o) => !o)} /> : null}
+            </span>
+          </td>
+        </tr>
+        {extra && inputsOpen ? <InputsRow cols={scope1 ? 9 : 8} node={extra.node} /> : null}
+      </>
     );
   }
   return (

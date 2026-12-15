@@ -2,25 +2,22 @@
 
 import { NoteButton } from "./Notes";
 import { DateMissingDot, RecordQualityFlags } from "./QualityChecksPanel";
-import { cloneElement, Fragment, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { cloneElement, Fragment, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 
 import { useWindowedRows } from "../hooks/useWindowedRows";
 
-import { getLineSchedule, type CoverageStatus, type IdentifierGroup, type LineSchedule, type ScheduleCell, type ScheduleHistoryEntry, type ScheduleRow, type ValueSource } from "../api/evidenceTree";
+import { getLineSchedule, type LineSchedule, type ScheduleCell, type ScheduleHistoryEntry, type ScheduleRow, type ValueSource } from "../api/evidenceTree";
 import { resolveFieldKey } from "../utils/resolveFieldKey";
 import { avatarTone, initials } from "../utils/personAvatar";
 import { ApiError } from "../../../lib/api";
 import { userFacingApiError } from "../api/s1Backend";
-import { AI_VALUE } from "../constants/copy";
 import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ContainerStateSurface } from "./ContainerStateSurface";
-import { IconArrowRight, IconChevronDown, IconChevronRight, IconAiSparkle, IconDocument } from "./icons";
+import { IconArrowRight, IconChevronDown, IconAiSparkle, IconDocument } from "./icons";
 
 /**
- * One calculation line's data point review: what covers each month of the year, which
- * identifiers the documents agree on, the extracted values (read only) and the line's history. Everything is
- * computed by the backend; this only lays it out. Sections stack in a fixed order: header, coverage,
- * source identifiers, accepted values, line history (folded).
+ * One calculation line's data point review: the accepted values (read only) and the line's history. Everything is
+ * computed by the backend; this only lays it out. Sections stack in a fixed order: header, accepted values, line history (folded).
  */
 
 export interface SupportingScheduleProps {
@@ -52,24 +49,6 @@ const CATEGORY_LABELS: Record<string, string> = {
   biogenic: "Biogenic CO₂",
 };
 
-type DisplayStatus = CoverageStatus | "rejected";
-const STATUS_TEXT: Record<DisplayStatus, string> = {
-  rejected: "Rejected",
-  counted: "Counted",
-  counted_in_part: "Counted in part",
-  not_reviewed: "Not reviewed",
-  no_document: "No document",
-};
-/** Count pill per state: shared state chip variant and the words after the number. */
-const STATUS_COUNT: Record<DisplayStatus, { chip: string; text: string }> = {
-  counted: { chip: "active", text: "counted" },
-  counted_in_part: { chip: "partial", text: "in part" },
-  not_reviewed: { chip: "open", text: "not reviewed" },
-  rejected: { chip: "na", text: "rejected" },
-  no_document: { chip: "blocking", text: "no document" },
-};
-const STATUS_ORDER: DisplayStatus[] = ["counted", "counted_in_part", "not_reviewed", "rejected", "no_document"];
-
 export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
   const assign = useAssignTask();
   const [schedule, setSchedule] = useState<LineSchedule | null>(null);
@@ -82,7 +61,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
       .then((next) => {
         if (!live) return;
         // The API and web deploy together: a response without the v2 fields is a failed load, not an empty schedule.
-        if (!Array.isArray(next.rows) || !Array.isArray(next.columns) || !Array.isArray(next.identifier_groups)) {
+        if (!Array.isArray(next.rows) || !Array.isArray(next.columns)) {
           setProblem("The data point review came back incomplete. Try again in a moment.");
           return;
         }
@@ -130,9 +109,9 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
 
   const { line } = schedule;
   const year = reportingYear(schedule.reporting_period);
-  const { columns, identifier_groups: groups } = schedule;
+  const { columns } = schedule;
   // Accepted values only (Claire, C-S1): unreviewed and rejected values do not appear. Documents with values
-  // still waiting are counted in the coverage strip, so nothing disappears silently.
+  // still waiting are noted below, so nothing disappears silently.
   const allRows = schedule.rows;
   // An accepted value whose record still waits on another field is listed too, marked as not counted yet,
   // so an accepted month never reads as missing.
@@ -147,8 +126,9 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
   // The date header follows the documents: one label when they all agree, else the column's own.
   const dateLabels = new Set(rows.map((r) => r.date.label).filter(Boolean));
   const headerLabel = (c: { key: string; label: string }) => (c.key === "date" && dateLabels.size === 1 ? [...dateLabels][0] : c.label);
-  const fileNames = new Map<string, string>([...schedule.values, ...allRows].map((v) => [v.document_id, v.file_name]));
   const showDays = columns.some((c) => c.key === "date") && rows.some((r) => formatDays(r.date));
+  // Level 2 names the fuel; a trailing number ("Natural gas 1") is only a counter.
+  const fuelName = line.level2_label.replace(/\s+\d+$/, "").trim() || line.level2_label;
   const crumbs = [SCOPE_LABELS[line.scope] ?? line.scope, CATEGORY_LABELS[line.category] ?? line.category, line.level2_label, line.label];
 
   return (
@@ -215,39 +195,18 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
         </div>
       </header>
 
-      <CoverageChart
-        coverage={schedule.coverage}
-        rows={allRows}
-        fileNames={fileNames}
-        onOpenDocument={onOpenDocument}
-        notice={
-          waitingDocuments > 0 ? (
-            <p className="s1-sch-waiting" role="status">
-              {plural(waitingDocuments, "document", "documents")} on this line {waitingDocuments === 1 ? "has" : "have"} values not yet reviewed.{" "}
-              <button className="s1-linklike" type="button" onClick={onOpenEvidence ?? onBack}>
-                Review in Supporting documents
-              </button>
-            </p>
-          ) : null
-        }
-      />
-
-      <section className="s1-sch-ids" aria-label="Source identifiers">
-        <h2 id="s1-sch-ids-title">Source identifiers</h2>
-        {groups.length ? (
-          <ul>
-            {groups.map((g) => (
-              <IdentifierItem key={g.label} group={g} onOpenDocument={onOpenDocument} />
-            ))}
-          </ul>
-        ) : (
-          <p className="s1-muted">No identifiers were read from these documents.</p>
-        )}
-      </section>
+      {waitingDocuments > 0 ? (
+        <p className="s1-sch-waiting" role="status">
+          {plural(waitingDocuments, "document", "documents")} on this line {waitingDocuments === 1 ? "has" : "have"} values not yet reviewed.{" "}
+          <button className="s1-linklike" type="button" onClick={onOpenEvidence ?? onBack}>
+            Review in Supporting documents
+          </button>
+        </p>
+      ) : null}
 
       <section className="s1-sch-vals" aria-label="Accepted values">
         <div className="s1-sch-vals__head">
-          <h2 id="s1-sch-vals-title">Accepted values</h2>
+          <h2 id="s1-sch-vals-title">{`Accepted values: ${fuelName}`}</h2>
           {schedule.activity_quantity_note ? <p className="s1-sch-vals__note">{schedule.activity_quantity_note}</p> : null}
         </div>
         {rows.length ? (
@@ -354,20 +313,10 @@ function reportingYear(period: LineSchedule["reporting_period"]): string | null 
   return b && b !== a ? `${a} to ${b}` : a;
 }
 
-function monthName(month: string): string {
-  const d = new Date(`${month}-01T00:00:00`);
-  return Number.isNaN(d.getTime()) ? month : d.toLocaleDateString(undefined, { month: "short", year: "numeric" });
-}
-
 /** MM/DD/YY from an ISO date or timestamp, without a timezone shift. */
 function formatDate(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   return m ? `${m[2]}/${m[3]}/${m[1].slice(2)}` : iso;
-}
-
-function shortMonth(month: string): string {
-  const d = new Date(`${month}-01T00:00:00`);
-  return Number.isNaN(d.getTime()) ? month : d.toLocaleDateString(undefined, { month: "short" });
 }
 
 /** "start – end", or one date when the record has no span. */
@@ -424,37 +373,6 @@ function formatValue(c: ScheduleCell): string {
 function cellText(key: string, r: ScheduleRow): string {
   const cell: ScheduleCell | undefined = key === "activity_quantity" ? r.activity_quantity : r.cells[key];
   return cell ? formatValue(cell) : "";
-}
-
-type CoverageMonth = LineSchedule["coverage"][number];
-
-/** The records read from this month's documents (by date when the record has one). */
-function monthRows(m: CoverageMonth, rows: ScheduleRow[]): ScheduleRow[] {
-  return rows.filter((r) => {
-    if (!m.document_ids.includes(r.document_id)) return false;
-    const a = r.date.start?.slice(0, 7);
-    const b = r.date.end?.slice(0, 7) ?? a;
-    return !a || (a <= m.month && (b ?? a) >= m.month);
-  });
-}
-
-/** A month whose only values were rejected reads "Rejected", not "Not reviewed". */
-function displayStatus(m: CoverageMonth, rows: ScheduleRow[]): DisplayStatus {
-  if (m.status !== "not_reviewed") return m.status;
-  // Every document of the month must have rows in it, and all of them rejected; otherwise the server's status stands.
-  const here = monthRows(m, rows);
-  const allRejected = m.document_ids.length > 0 && m.document_ids.every((id) => {
-    const mine = here.filter((r) => r.document_id === id);
-    return mine.length > 0 && mine.every((r) => r.decision === "rejected");
-  });
-  return allRejected ? "rejected" : m.status;
-}
-
-/** Fields a reviewer rejected on some record of the month, that no record of the month still waits on. Checked per record, not pooled. */
-function decidedFields(m: CoverageMonth, rows: ScheduleRow[]): Set<string> {
-  const here = monthRows(m, rows);
-  const stillWaiting = new Set(here.flatMap((r) => r.waiting_on ?? []));
-  return new Set(here.flatMap((r) => r.rejected_fields ?? []).filter((f) => !stillWaiting.has(f)));
 }
 
 /** A value the reviewer accepted or corrected. An older server sends no decision; then `accepted` decides. */
@@ -552,154 +470,6 @@ function ValueLink({ column, row, text, source, onOpenDocument, children }: { co
   );
 }
 
-/** A month's counted quantity, a computed share of its bills: whole units once it is in the hundreds. */
-function formatQuantity(n: number): string {
-  return n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 3 });
-}
-
-/** Bar height as a share of the tallest bar: a month with no figure gets a stand-in height, a month with no document a full one. */
-function barShare(m: CoverageMonth, max: number): number {
-  if (m.status === "no_document") return 1;
-  if (m.quantity === null || max <= 0) return 0.4;
-  return m.quantity / max;
-}
-
-/** The figure over a bar: the counted quantity, "None" when the month has no document, else nothing
- *  (a month waiting for review has no counted figure; its colour and the counts above say so). */
-function barValue(m: CoverageMonth): string {
-  if (m.quantity !== null) return formatQuantity(m.quantity);
-  return m.status === "no_document" ? "None" : "";
-}
-
-/** Coverage as one bar per month, coloured and patterned by state; a month with one document opens it. */
-function CoverageChart({
-  coverage,
-  rows,
-  fileNames,
-  onOpenDocument,
-  notice,
-}: {
-  coverage: CoverageMonth[];
-  /** Every record on the line: a month whose only values were rejected reads Rejected, and decided fields stop waiting. */
-  rows: ScheduleRow[];
-  fileNames: Map<string, string>;
-  onOpenDocument: (documentId: string) => void;
-  /** The documents still waiting for review, under the head. */
-  notice?: ReactNode;
-}) {
-  const statusOf = (m: CoverageMonth) => displayStatus(m, rows);
-  const waitingOf = (m: CoverageMonth) => (m.waiting_on ?? []).filter((f) => !decidedFields(m, rows).has(f));
-  const max = Math.max(0, ...coverage.map((m) => m.quantity ?? 0));
-  const units = [...new Set(coverage.map((m) => m.unit).filter((u): u is string => Boolean(u)))];
-  const years = new Set(coverage.map((m) => m.month.slice(0, 4)));
-  const label = (m: CoverageMonth) => (years.size > 1 ? monthName(m.month) : shortMonth(m.month));
-  const first = coverage[0];
-  const last = coverage[coverage.length - 1];
-  const range = !first
-    ? ""
-    : years.size > 1
-      ? `${monthName(first.month)} to ${monthName(last.month)}`
-      : first === last
-        ? monthName(first.month)
-        : `${shortMonth(first.month)} to ${shortMonth(last.month)} ${first.month.slice(0, 4)}`;
-  const counts = STATUS_ORDER.map((s) => ({ s, n: coverage.filter((m) => statusOf(m) === s).length })).filter((c) => c.n > 0);
-  const notes = coverage.filter((m) => m.document_ids.length > 1 || waitingOf(m).length || m.flags?.includes("unconverted"));
-  const summary = coverage
-    .map((m) => `${monthName(m.month)}: ${STATUS_TEXT[statusOf(m)]}${m.quantity !== null ? `, ${formatQuantity(m.quantity)}${m.unit ? ` ${m.unit}` : ""}` : ""}`)
-    .join("; ");
-
-  return (
-    <section className="s1-sch-cov" aria-label="Coverage by month">
-      <div className="s1-sch-cov__head">
-        <h2 id="s1-sch-cov-title">
-          Coverage{" "}
-          {coverage.length ? <span className="s1-sch-cov__period">Monthly</span> : null}
-        </h2>
-        {counts.length ? (
-          <ul className="s1-sch-cov__counts" aria-label="Coverage counts">
-            {counts.map(({ s, n }) => (
-              <li key={s} className={`s1-state s1-state--${STATUS_COUNT[s].chip}`}>
-                {n} {STATUS_COUNT[s].text}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
-      <p className="s1-muted s1-sch-cov__basis">Counts accepted values only.</p>
-      {notice}
-      {coverage.length ? (
-        <>
-          <div className="s1-sch-cov__axis">
-            <span>{units.join(" / ")}</span>
-            <span>{range}</span>
-          </div>
-          <div
-            className={`s1-sch-chart${coverage.length < 6 ? " s1-sch-chart--few" : ""}`}
-            role="group"
-            aria-label={`Coverage by month, ${range}. ${summary}.`}
-            style={{ "--cols": coverage.length } as CSSProperties}
-          >
-            {coverage.map((m) => {
-              const status = statusOf(m);
-              const body = (
-                <>
-                  <span className="s1-sch-bar__plot">
-                    {barValue(m) ? <span className="s1-sch-bar__val">{barValue(m)}</span> : null}
-                    <span className="s1-sch-bar__fill" style={{ "--bar": barShare(m, max) } as CSSProperties} />
-                  </span>
-                  <span className="s1-sch-bar__label">{label(m)}</span>
-                </>
-              );
-              const cls = `s1-sch-bar s1-sch-bar--${status}`;
-              return m.document_ids.length === 1 ? (
-                <button
-                  key={m.month}
-                  className={cls}
-                  type="button"
-                  aria-label={`${monthName(m.month)}: ${STATUS_TEXT[status]}. Open the document`}
-                  onClick={() => onOpenDocument(m.document_ids[0])}
-                >
-                  {body}
-                </button>
-              ) : (
-                <div key={m.month} className={cls}>
-                  {body}
-                </div>
-              );
-            })}
-          </div>
-          {notes.length ? (
-            <ul className="s1-sch-cov__notes">
-              {notes.map((m) => (
-                <li key={m.month}>
-                  <span className="s1-sch-cov__note-month">{monthName(m.month)}</span>
-                  {m.flags?.includes("unconverted") ? <span>units differ</span> : null}
-                  {waitingOf(m).length ? <span>Waiting on: {waitingOf(m).join(", ")}</span> : null}
-                  {m.document_ids.length > 1
-                    ? m.document_ids.map((id, i) => (
-                        <button
-                          key={id}
-                          className="s1-linklike"
-                          type="button"
-                          aria-label={`${monthName(m.month)}: open ${fileNames.get(id) ?? `document ${i + 1}`}`}
-                          onClick={() => onOpenDocument(id)}
-                        >
-                          {fileNames.get(id) ?? `Document ${i + 1}`}
-                        </button>
-                      ))
-                    : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </>
-      ) : (
-        <p className="s1-muted">No months to show yet.</p>
-      )}
-    </section>
-  );
-}
-
 /** The line's history, folded by default; each event says who did it, then what, then when. The system's own
  *  events (extraction) get the AI sparkle. */
 function LineHistory({ history, total }: { history: LineSchedule["history"]; total?: number | null }) {
@@ -747,62 +517,6 @@ function LineHistory({ history, total }: { history: LineSchedule["history"]; tot
         )}
       </details>
     </section>
-  );
-}
-
-/** One identifier: "n of N documents"; opens to group the documents by value, with a Not found group. */
-function IdentifierItem({ group, onOpenDocument }: { group: IdentifierGroup; onOpenDocument: (documentId: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const all = group.documents_with === group.documents_total;
-  const summary = group.values.length > 1 ? `${group.values.length} values` : (group.values[0]?.value.trim() || "Not found");
-  const count = (n: number) => `${n} ${n === 1 ? "document" : "documents"}`;
-  const docLink = (d: { document_id: string; file_name: string; read_by_claude?: boolean }) => (
-    <span key={d.document_id}>
-      <button className="s1-linklike" type="button" aria-label={`Open ${d.file_name}`} onClick={() => onOpenDocument(d.document_id)}>
-        {d.file_name}
-      </button>
-      {d.read_by_claude ? <span className="s1-muted"> · {AI_VALUE.readBy}</span> : null}
-    </span>
-  );
-  return (
-    <li className={all ? "" : "is-partial"}>
-      <button className="s1-sch-ids__toggle" type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span className="s1-sch-ids__top">
-          <span className="s1-sch-ids__label">
-            {open ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
-            {group.label}
-          </span>
-          <span className="s1-sch-ids__n">
-            {group.documents_with} of {group.documents_total} {group.documents_total === 1 ? "document" : "documents"}
-          </span>
-        </span>
-        <span className="s1-sch-ids__value" title={summary}>
-          {summary}
-        </span>
-        <span className="s1-sch-ids__bar" aria-hidden>
-          <span style={{ "--share": group.documents_total ? group.documents_with / group.documents_total : 0 } as CSSProperties} />
-        </span>
-      </button>
-      {group.matched_by?.length ? <p className="s1-muted s1-sch-ids__how">Matched by: {group.matched_by.join("; ")}</p> : null}
-      {open ? (
-        <ul className="s1-sch-ids__groups">
-          {group.values.map((v) => (
-            <li key={v.value}>
-              <span className="s1-sch-ids__gname">
-                {v.value.trim() ? v.value : "Not found"} · {count(v.documents.length)}
-              </span>
-              <span className="s1-sch-ids__docs">{v.documents.map(docLink)}</span>
-            </li>
-          ))}
-          {group.not_found.length ? (
-            <li>
-              <span className="s1-sch-ids__gname">Not found · {count(group.not_found.length)}</span>
-              <span className="s1-sch-ids__docs">{group.not_found.map(docLink)}</span>
-            </li>
-          ) : null}
-        </ul>
-      ) : null}
-    </li>
   );
 }
 

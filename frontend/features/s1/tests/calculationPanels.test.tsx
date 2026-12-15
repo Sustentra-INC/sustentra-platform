@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { inputsOpenByDefault } from "../components/VerificationWorkspace";
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -345,12 +346,27 @@ describe("calculation panels in Verification results", () => {
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async (next) => void saved.push(next as Record<string, unknown>)} onError={() => false} />);
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
     const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    expect(row.textContent).toContain("Choose the EPA fuel for 'propane'");
-    choose(within(row).getByLabelText("Choose the EPA fuel for 'propane'"), "Propane");
+    // One small chip per row; the line is closed while the row has a figure, and opens in place under the row.
+    expect(row.textContent).not.toContain("Choose the EPA fuel for 'propane'");
+    const chip = within(row).getByRole("button", { name: "1 input needed" });
+    expect(chip.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(chip);
+    expect(chip.getAttribute("aria-expanded")).toBe("true");
+    const lines = row.nextElementSibling as HTMLElement;
+    expect(lines.textContent).toContain("Choose the EPA fuel for 'propane'");
+    choose(within(lines).getByLabelText("Choose the EPA fuel for 'propane'"), "Propane");
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toMatchObject({ fuel_choices: { "stationary:propane": "Propane" } });
     // The old box is not on the page.
     expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
+  });
+
+  it("opens a row's input lines by themselves only when the category has no figure without the input", () => {
+    const extra = { count: 1, blocking: true, node: null };
+    expect(inputsOpenByDefault(extra, null)).toBe(true);
+    expect(inputsOpenByDefault(extra, 9040)).toBe(false);
+    expect(inputsOpenByDefault({ ...extra, blocking: false }, null)).toBe(false);
+    expect(inputsOpenByDefault(undefined, null)).toBe(false);
   });
 
   it("keeps a saved fuel choice by its row, to change or clear", async () => {
@@ -362,7 +378,8 @@ describe("calculation panels in Verification results", () => {
     render(<BackendVerificationResults engagement={engagement} store={store.current} onSaveInputs={async (next) => void saved.push(next as Record<string, unknown>)} onError={() => false} />);
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
     const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    fireEvent.click(within(row).getByRole("button", { name: "Clear" }));
+    fireEvent.click(within(row).getByRole("button", { name: "1 input needed" }));
+    fireEvent.click(within(row.nextElementSibling as HTMLElement).getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect((saved[0] as { fuel_choices: object }).fuel_choices).toEqual({});
   });
@@ -387,10 +404,13 @@ describe("calculation panels in Verification results", () => {
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
     const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    expect(row.textContent).toContain("Possible duplicate");
+    expect(row.textContent).not.toContain("Possible duplicate");
+    fireEvent.click(within(row).getByRole("button", { name: "1 input needed" }));
+    const lines = row.nextElementSibling as HTMLElement;
+    expect(lines.textContent).toContain("Possible duplicate");
     // The full list is behind the flag; only the row's line shows.
     expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "Separate meters" }));
+    fireEvent.click(within(lines).getByRole("button", { name: "Separate meters" }));
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Two meters at one site." } });
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Separate meters" }));
     await waitFor(() =>
