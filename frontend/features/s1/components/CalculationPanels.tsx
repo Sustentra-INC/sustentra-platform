@@ -129,8 +129,8 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
   moved_to_another_place: "A reviewer filed it somewhere else.",
   fuel_shared_by_vehicle_groups: "Two or more vehicle groups use this fuel, so it can't go on one.",
   no_vehicle_group: "No vehicle group uses this fuel. Add one under Recalculation inputs.",
-  no_facility_match: "No facility in Engagement setup matches it.",
-  identifier_on_two_facilities: "Its account or meter number points at more than one facility in Engagement setup, so it is not placed.",
+  no_facility_match: "No facility in Methodology review matches it.",
+  identifier_on_two_facilities: "Its account or meter number points at more than one facility in Methodology review, so it is not placed.",
   row_names_other_facility: "The whole document was placed on one facility, but this row names another.",
   no_calculation_line: "It has no calculation line.",
 };
@@ -715,7 +715,7 @@ function warnings(inputs: CalcLineInputs | undefined): string[] {
   const what: Record<string, string> = { reported_lines: "company total", reported_activity: "company activity" };
   return [
     ...inputs.unknown_line_keys.map((u) => `A ${what[u.setting] ?? "company figure"} is entered for "${u.key}", which matches no calculation line, so it is not used.`),
-    ...inputs.unknown_facility_ids.map((id) => `A consolidated share is set for facility "${id}", which is not in Engagement setup, so it is not used.`),
+    ...inputs.unknown_facility_ids.map((id) => `A consolidated share is set for facility "${id}", which is not in Methodology review, so it is not used.`),
   ];
 }
 

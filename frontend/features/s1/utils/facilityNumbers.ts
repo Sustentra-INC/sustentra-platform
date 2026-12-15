@@ -22,7 +22,7 @@ export const MAX_NUMBER_LENGTH = 64;
 export const MIN_DIGITS = 4;
 
 /** How a bill placed by its number is described, here and on the backend. */
-export const IDENTIFIER_REASON = "Account or meter number in Setup";
+export const IDENTIFIER_REASON = "Account or meter number in Methodology review";
 
 /** The facility field each kind is stored in, and the words the screen uses for it. */
 export const NUMBER_FIELDS: Record<NumberKind, { key: "accountNumbers" | "meterNumbers"; label: string; singular: string; placeholder: string }> = {

@@ -108,7 +108,7 @@ const ALL_TOOLS: ToolSpec[] = [
       type: "object",
       properties: {
         query: text("Words to match in the file name, type or facility."),
-        facility: text("Facility name, as written in Setup."),
+        facility: text("Facility name, as written in Methodology review."),
         type: text("Document type, e.g. Natural gas bill."),
         status: text("extracted | blocked | extracting | needs_you | withdrawn"),
       },

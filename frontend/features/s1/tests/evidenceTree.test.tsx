@@ -794,7 +794,7 @@ describe("the blocks match the design", () => {
     expect(screen.getByText("Not yet on a calculation line")).toBeInTheDocument();
   });
 
-  const NOTE = /No calculation lines yet\. Add your facilities in Engagement setup and each fuel gets one line per facility\./;
+  const NOTE = /No calculation lines yet\. Add your facilities in Methodology review and each fuel gets one line per facility\./;
   const noFacilities: TreeData = {
     blocks: {
       summary_counts: counts(0, 0, 0),
@@ -1214,7 +1214,7 @@ const SCHEDULE: LineSchedule = {
       not_found: [],
       documents_with: 3,
       documents_total: 3,
-      matched_by: ["Service address in Setup"],
+      matched_by: ["Service address in Methodology review"],
     },
   ],
   history: [entry()],
@@ -1250,7 +1250,7 @@ describe("the data point review", () => {
     expect(screen.getByText("11 of 11 documents")).toBeInTheDocument();
     expect(screen.getByText("2 of 3 documents")).toBeInTheDocument();
     expect(screen.getByText("Activity quantity: fuel quantity combusted")).toBeInTheDocument();
-    expect(screen.getByText("Matched by: Service address in Setup")).toBeInTheDocument();
+    expect(screen.getByText("Matched by: Service address in Methodology review")).toBeInTheDocument();
     const history = screen.getByRole("region", { name: "Line history" });
     const [event] = within(history).getAllByRole("listitem");
     expect(event).toHaveTextContent("M. Osei accepted Activity quantity 120 therm from jan.pdf, page 2");

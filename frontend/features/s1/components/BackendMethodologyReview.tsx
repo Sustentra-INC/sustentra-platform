@@ -17,6 +17,7 @@ import {
   getMethodologyReview,
   autoReadActive,
   rejectField,
+  revealField,
   removeRow,
   pageOf,
   revertField,
@@ -1308,6 +1309,9 @@ export function BackendMethodologyReview({
     [boxList, data, records]
   );
 
+  // Optional rows with nothing on them stay off the page until "Add an item" brings one on.
+  const hiddenOptional = (data?.catalog ?? []).filter((d) => records.get(d.fieldId)?.shown === false);
+
   if (!data) {
     return (
       <section className="s1-content">
@@ -1492,6 +1496,19 @@ export function BackendMethodologyReview({
         <p className="s1-mb-notice" role="alert">
           {notice}
         </p>
+      ) : null}
+
+      {hiddenOptional.length ? (
+        <Dropdown
+          ariaLabel="Add an item"
+          disabled={busy}
+          value=""
+          placeholder="Add an item"
+          onChange={(fieldId) => {
+            if (fieldId) void act(() => revealField(engagementId, fieldId));
+          }}
+          options={hiddenOptional.map((d) => ({ value: d.fieldId, label: d.label }))}
+        />
       ) : null}
 
       {boxViews.map(({ box, defs }, index) => {

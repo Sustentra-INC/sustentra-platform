@@ -369,10 +369,10 @@ describe("calculation panels in Verification results", () => {
     renderScreen();
     await panel(/Scope 1 › Stationary combustion/);
     const region = screen.getByRole("region", { name: "Calculation by line" });
-    expect(within(region).queryByText(/No facility in Engagement setup matches it/)).toBeNull();
+    expect(within(region).queryByText(/No facility in Methodology review matches it/)).toBeNull();
     fireEvent.click(within(region).getByRole("button", { name: "Not on a calculation line · 1" }));
     const row = within(region).getByText("Old boiler house").closest("tr")!;
-    expect(row.textContent).toContain("No facility in Engagement setup matches it.");
+    expect(row.textContent).toContain("No facility in Methodology review matches it.");
     expect(row.textContent).toContain("12.5");
     // The mobile panel has its own: a fuel two vehicle groups use.
     fireEvent.click(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ }));
