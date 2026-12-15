@@ -1326,7 +1326,8 @@ export function BackendMethodologyReview({
           const defs = ordered;
           return { box, defs };
         })
-        .filter((v) => v.defs.length > 0),
+        // "Must appear" boxes always draw: the emission factors box holds only rows, so it has none until one is read or added.
+        .filter((v) => v.defs.length > 0 || v.box.box === "factors"),
     [boxList, data, records]
   );
 
@@ -1462,9 +1463,16 @@ export function BackendMethodologyReview({
       const s2 = kind("factor").filter((d) => !d.fieldId.startsWith("factor:scope1"));
       const factor = (title: string, rows: CatalogField[], rowGroup: string) => {
         const add = addButton(rowGroup);
-        return rows.length || (add && !review)
-          ? block(title, add, tableOf(["Database", "Issue", "Actions"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-fname", "s1-mb-col-issue", "s1-mb-col-actions-sm"]))
-          : null;
+        // Must appear (sheet row 19): an empty list still shows, as "Not detected" with its Add button.
+        return block(
+          title,
+          add,
+          rows.length ? (
+            tableOf(["Database", "Issue", "Actions"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-fname", "s1-mb-col-issue", "s1-mb-col-actions-sm"])
+          ) : (
+            <p className="s1-mr-none s1-mb-emptylist">Not detected</p>
+          )
+        );
       };
       return (
         <>

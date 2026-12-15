@@ -123,6 +123,19 @@ describe("Emission factors source (sheet row 19)", () => {
   });
 });
 
+describe("Emission factors source with no rows", () => {
+  it("still draws the box: Scope 1 and Scope 2 each say Not detected and have + Add source", async () => {
+    const data = fixture() as { fields: { field_id: string }[]; catalog: { field_id: string }[] };
+    data.fields = data.fields.filter((f) => !f.field_id.startsWith("factor:"));
+    data.catalog = data.catalog.filter((d) => !d.field_id.startsWith("factor:"));
+    await open(data);
+    const factors = card("Emission factors source");
+    expect(within(factors).getAllByText("Not detected")).toHaveLength(2);
+    expect(within(factors).getAllByRole("button", { name: /^Add (Scope [12] factor row)$/ })).toHaveLength(2);
+    expect(within(factors).getByRole("button", { name: "Accept: Emission factors source" })).toBeInTheDocument();
+  });
+});
+
 describe("GWP source (sheet row 20)", () => {
   it("has Assessment report, Time horizon and Issue, with the Not 100-year red box and Resolve", async () => {
     await open(fixture({ gwp: NOT_100 }));
