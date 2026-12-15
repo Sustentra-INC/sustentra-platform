@@ -56,6 +56,30 @@ function FuelLine({ ask, settings, save }: { ask: RecalcNeedsInput; settings: Re
   );
 }
 
+/** A fuel choice already saved: still shown by its row, to change or clear. */
+function SavedFuelLine({ fuelKey, fuel, options, settings, save }: { fuelKey: string; fuel: string; options: string[]; settings: RecalculationSettings; save: Save }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const label = `EPA fuel for ${fuelKey.replace(/^[a-z]+:/, "").replace(/_/g, " ")}`;
+  const write = async (next: string) => {
+    setBusy(true);
+    const fuel_choices = { ...(settings.fuel_choices ?? {}) };
+    if (next) fuel_choices[fuelKey] = next;
+    else delete fuel_choices[fuelKey];
+    setError(await save({ ...settings, fuel_choices }));
+    setBusy(false);
+  };
+  return (
+    <Line error={error}>
+      <span>{label}</span>
+      <Dropdown ariaLabel={label} value={fuel} disabled={busy} onChange={(v) => void write(v)} options={[...new Set([fuel, ...options])].map((o) => ({ value: o, label: o }))} />
+      <button className="s1-linklike" type="button" disabled={busy} onClick={() => void write("")}>
+        Clear
+      </button>
+    </Line>
+  );
+}
+
 function NumberLine({ label, placeholder, valid, store, ariaLabel }: { label: string; placeholder: string; valid: (n: number) => boolean; store: (n: number) => Promise<string | null>; ariaLabel: string }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +201,13 @@ export function neededInputRows({
           store={(n) => save({ ...settings, steam_heat_content: { ...(settings.steam_heat_content ?? {}), [key]: n } })}
         />
       );
+  }
+  // A saved fuel choice stays visible, to change or clear.
+  const asked = new Set(result.needs_input.filter((a) => a.kind === "fuel_choice").map((a) => a.key));
+  for (const [key, fuel] of Object.entries(settings.fuel_choices ?? {})) {
+    if (asked.has(key)) continue;
+    const mobile = key.startsWith("mobile");
+    add(mobile ? "s1-mobile" : "s1-stationary", <SavedFuelLine key={`fuelsaved|${key}`} fuelKey={key} fuel={fuel} options={(mobile ? reference.mobile_fuels : reference.stationary_fuels) ?? []} settings={settings} save={save} />);
   }
   // Market-based electricity with no certificates entered equals location-based: the certificates are the input.
   const hasElectricity = lines.some((l) => l.id === "s2m-electricity" && !l.locked && l.facilities);

@@ -1,10 +1,13 @@
 "use client";
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useContext, useState, type ReactNode } from "react";
 
 import { type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation } from "../../api/calcTrace";
 import { NoteButton } from "../Notes";
-import { SignOffControl } from "../SignOff";
+import { signoffKey } from "../../api/signoffs";
+import { isExamined } from "../../types/verification";
+import type { VerificationStore } from "../../verification/verificationStore";
+import { SignOffContext, SignOffControl } from "../SignOff";
 import { ChoicePills } from "./ChoicePills";
 import { InputActions } from "./InputActions";
 import { NotAppliedNote, NotAppliedProvider } from "./NotApplied";
@@ -388,14 +391,64 @@ function Results({ blocks, ctx }: { blocks: TraceBlock[]; ctx: Ctx }) {
 
 /* ------------------------------------------ the panel ------------------------------------------ */
 
+/** Accept examines the line: the examination keys it writes, in the verification store. */
+export interface AcceptProps {
+  keys: string[];
+  store: VerificationStore;
+}
+
+/**
+ * Accept: records the examination (the line's row and the Results box's Examined count) and signs the line off. Once
+ * accepted it shows who and when, and Undo takes the examination back; a signed line keeps its sign-off pill.
+ */
+function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: { type: "calc_line"; key: string }; name: string }) {
+  const sign = useContext(SignOffContext);
+  const [problem, setProblem] = useState<string | null>(null);
+  const examined = accept.keys.every((k) => isExamined(accept.store.examinations[k]));
+  const signed = Boolean(sign?.states.get(signoffKey(target))?.signed);
+  async function run() {
+    setProblem(null);
+    for (const k of accept.keys) accept.store.recordExamination(k);
+    if (sign && !sign.readOnly && !signed) {
+      try {
+        sign.onState(await sign.post(target, "sign"));
+      } catch {
+        setProblem("The examination is recorded, but the sign-off was not saved. Try Accept again.");
+      }
+    }
+  }
+  return (
+    <>
+      {signed ? <SignOffControl target={target} name={name} /> : null}
+      {examined && signed ? null : (
+        <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} onClick={() => void run()}>
+          Accept
+        </button>
+      )}
+      {examined ? (
+        <button className="s1-linklike" type="button" onClick={() => accept.keys.forEach((k) => accept.store.clearExamination(k))}>
+          Undo examination
+        </button>
+      ) : null}
+      {problem ? (
+        <span className="s1-muted" role="alert">
+          {problem}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 export function StationaryTrace({
   trace,
   decisions,
   lineKey,
   name,
   gwpSet,
+  accept,
   onOpenDocument,
 }: {
+  accept: AcceptProps;
   trace: LineTrace;
   decisions?: LineDecisions;
   lineKey: string;
@@ -445,7 +498,7 @@ export function StationaryTrace({
         <Results blocks={blocks} ctx={ctx} />
 
         <div className="s1-sp-foot">
-          <SignOffControl target={{ type: "calc_line", key: lineKey }} name={name} />
+          <AcceptButton accept={accept} target={{ type: "calc_line", key: lineKey }} name={name} />
           <NoteButton target={{ type: "calc_line", key: lineKey }} name={name} />
         </div>
       </div>

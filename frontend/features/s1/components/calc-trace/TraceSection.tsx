@@ -3,7 +3,7 @@
 import { Component, useState, type ReactNode } from "react";
 
 import { TraceActionsProvider, useTraceDecisions } from "./TraceActions";
-import { StationaryTrace } from "./StationaryTrace";
+import { StationaryTrace, type AcceptProps } from "./StationaryTrace";
 import { TracePanel } from "./TracePanel";
 import { useLineTrace } from "./useLineTrace";
 
@@ -39,7 +39,7 @@ export function TraceSection({
   stationary,
 }: {
   /** A stationary line is drawn in Claire's layout; `name` is what its sign-off and notes name. */
-  stationary?: { name: string; gwpSet: string };
+  stationary?: { name: string; gwpSet: string; accept: AcceptProps };
   /** False for a read-only role (provider_admin): no action is drawn; the 403 handling stays as a fallback. */
   canDecide?: boolean;
   engagementId?: string;
@@ -81,7 +81,7 @@ export function TraceSection({
         ) : null}
         <TraceActionsProvider value={engagementId ? { ...actions, canAct: actions.canAct && canDecide } : { ...actions, canAct: false }}>
           {stationary ? (
-            <StationaryTrace trace={state.trace} decisions={state.decisions} lineKey={lineKey} name={stationary.name} gwpSet={stationary.gwpSet} onOpenDocument={onOpenDocument} />
+            <StationaryTrace trace={state.trace} decisions={state.decisions} lineKey={lineKey} name={stationary.name} gwpSet={stationary.gwpSet} accept={stationary.accept} onOpenDocument={onOpenDocument} />
           ) : (
             <TracePanel trace={state.trace} decisions={state.decisions} onOpenDocument={onOpenDocument} />
           )}

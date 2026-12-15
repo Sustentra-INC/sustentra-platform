@@ -133,6 +133,11 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
 
 const qty = formatInputQuantity;
 
+/** The id the Results box gives a fuel row (adapters/recalculationResultsAdapter `slug`). */
+function fuelSlug(text: string): string {
+  return text.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
+}
+
 function factorText(value: number): string {
   return value === 1 ? "×1" : `×${qty(value)}`;
 }
@@ -779,6 +784,7 @@ function LineDetail({
   settings,
   gwpSet,
   onSave,
+  store,
   onOpenDocument,
   onOpenEvidence,
   inputs,
@@ -802,6 +808,8 @@ function LineDetail({
 }) {
   const [box, setBox] = useState<"company" | null>(null);
   const stationary = line.counts_toward === "stationary";
+  // Accept examines the line (its row here) and the Results box's fuel row (the box tables' Examined count).
+  const acceptKeys = [examinationKey("calc", line.key), examinationKey("s1-stationary", fuelSlug(line.level2))];
   const title = stationary ? `${line.level2} · ${line.label}` : `${line.label} · ${line.level2}`;
   const loading = <p className="s1-muted">Loading the calculation…</p>;
 
@@ -816,7 +824,7 @@ function LineDetail({
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
         canDecide={canDecide}
-        stationary={stationary ? { name: title, gwpSet } : undefined}
+        stationary={stationary ? { name: title, gwpSet, accept: { keys: acceptKeys, store } } : undefined}
         fallback={
           stationary ? (
             loading

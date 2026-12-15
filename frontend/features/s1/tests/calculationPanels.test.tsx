@@ -213,6 +213,31 @@ describe("calculation panels in Verification results", () => {
     expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
   });
 
+  it("keeps a saved fuel choice by its row, to change or clear", async () => {
+    const saved: Record<string, unknown>[] = [];
+    responses.byPath["/engagements/ENG-1/recalculation"] = RESULT;
+    responses.byPath["/reference/recalculation"] = REFERENCE;
+    const store = renderHook(() => useVerificationStore()).result;
+    const engagement = { ...ENGAGEMENT, recalculation: { fuel_choices: { "stationary:propane": "Propane" } } };
+    render(<BackendVerificationResults engagement={engagement} store={store.current} onSaveInputs={async (next) => void saved.push(next as Record<string, unknown>)} onError={() => false} />);
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect((saved[0] as { fuel_choices: object }).fuel_choices).toEqual({});
+  });
+
+  it("Accept examines the line, so the Examined counts move, and reads Accept", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    const { store } = renderScreen();
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    fireEvent.click(await screen.findByRole("button", { name: /^Accept / }));
+    expect(screen.queryByRole("button", { name: /Review/ })).toBeNull();
+    expect(store.current.examinations["vr:s1-stationary:natural-gas"]).toMatchObject({ examinationState: "examined_no_exceptions" });
+    expect(store.current.examinations["vr:calc:" + STATIONARY]).toMatchObject({ examinationState: "examined_no_exceptions" });
+  });
+
   it("opens the stationary panel in the drawer from its row, with figures only", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
