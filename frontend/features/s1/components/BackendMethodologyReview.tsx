@@ -21,6 +21,9 @@ import {
   removeRow,
   pageOf,
   revertField,
+  resolveField,
+  openIssue,
+  ISSUE_WORD,
   explanationOf,
   sourceLocation,
   type SourceAt,
@@ -43,6 +46,7 @@ import { dropReasonWords, itemLabel, valueText } from "../utils/methodologyText"
 import { IconRetry } from "./icons";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { AiExplainPopover } from "./AiExplainPopover";
+import { SHOW_METHODOLOGY_BIOGENIC } from "../constants/features";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
 import { FacilitiesEditor } from "./FacilitiesEditor";
@@ -629,7 +633,13 @@ export function FieldRow({
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
   // It stays after the edit is accepted (the server keeps `decision.edited`).
   const wasEdited = waiting || (status === "accepted" && decision?.edited === true);
-  const editedMark = wasEdited ? <span className="s1-mb-edited" role="img" aria-label="Edited" title={waiting ? (decidedTip ?? "Edited") : `Edited · ${decidedTip}`} /> : null;
+  const editedTitle = waiting ? (decidedTip ?? "Edited") : `Edited · ${decidedTip}`;
+  // On the Methodology page the mark is a labelled chip in the line's actions (design standard 7: say who did it, in words);
+  // the document page's side panel keeps its small corner marker.
+  const editedMark = wasEdited && layout === "list" ? <span className="s1-mb-edited" role="img" aria-label="Edited" title={editedTitle} /> : null;
+  const editedChip = wasEdited && layout !== "list" ? <span className="s1-mr-chip s1-mr-chip--corrected" title={editedTitle}>Edited</span> : null;
+  // A line with an open issue (an emission factor or GWP row) shows a red box and a Resolve button.
+  const issue = layout !== "list" ? openIssue(record) : null;
   const skipNote = skipReason ? <span className="s1-mr-muted s1-mb-skip">{skipReason}</span> : null;
   const chip = status === "accepted" ? "accepted" : status === "edited" ? "corrected" : status === "rejected" ? "rejected" : null;
   // With a suggestion showing, "Not decided yet" would only repeat it.
@@ -750,6 +760,12 @@ export function FieldRow({
   const lineActions =
     mode === "view" ? (
       <span className="s1-mr-actions s1-mb-actions">
+        {editedChip}
+        {issue ? (
+          <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Resolve: ${def.label}`} onClick={() => finish(() => resolveField(engagementId, def.fieldId))}>
+            Resolve
+          </button>
+        ) : null}
         {/* Revert shows on every line; it has nothing to return to until the line is decided or edited. */}
         <button type="button" className="s1-button s1-button--icon" disabled={busy || pendingStatus} aria-label={`Revert: ${def.label}`} title="Revert" onClick={() => finish(() => revertField(engagementId, def.fieldId))}>
           <IconRetry size={16} aria-hidden />
@@ -759,12 +775,22 @@ export function FieldRow({
             Remove row
           </button>
         ) : null}
-        {/* Notes already filed on this line stay reachable here. */}
+        {/* Notes are per box (the box's Note button). A line shows its note icon only when notes were already filed on it, so they stay reachable. */}
         <span className="s1-mb-notes">
-          <NoteButton target={{ type: "methodology_field", key: def.fieldId }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} />
+          <NoteButton target={{ type: "methodology_field", key: def.fieldId }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} onlyWithNotes />
         </span>
       </span>
     ) : null;
+  const issueCell = (
+    <td className="s1-mb-valuecell">
+      {issue ? (
+        <span className="s1-mb-issue" role="alert">
+          <span className="s1-mb-issue__word">{ISSUE_WORD[issue.code] ?? "Issue"}</span>
+          <span className="s1-mb-issue__text">{issue.message}</span>
+        </span>
+      ) : null}
+    </td>
+  );
   const actions =
     layout !== "list" ? lineActions : mode === "view" ? (
       <span className="s1-mr-actions s1-mb-actions">
@@ -915,7 +941,7 @@ export function FieldRow({
       {node}
     </button>
   );
-  const bodyProps = { className: "s1-mb-tbody", "data-status": status, "data-field-id": def.fieldId, "data-selected": selected || undefined, onClick: onSelect };
+  const bodyProps = { className: "s1-mb-tbody", "data-issue": issue ? issue.code : undefined, "data-status": status, "data-field-id": def.fieldId, "data-selected": selected || undefined, onClick: onSelect };
   const editRow = (cols: number) => (mode !== "view" ? <tr className="s1-mr-editrow"><td colSpan={cols}>{editor}</td></tr> : null);
 
   if (layout === "entity") {
@@ -1018,7 +1044,7 @@ export function FieldRow({
             {editable(database ? database : <span className="s1-mr-none">{record.userAdded ? "New source" : emptyText}</span>)}
             {skipNote}
           </th>
-          <td className="s1-mb-valuecell">{editable(str(parts.edition) || <span className="s1-mr-none">Edition</span>, "edition")}</td>
+          {issueCell}
           <td className="s1-mb-actionscell">
             {editedMark}
             {actions}
@@ -1042,12 +1068,13 @@ export function FieldRow({
             {skipNote}
           </th>
           <td className="s1-mb-valuecell">{editable(hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
+          {issueCell}
           <td className="s1-mb-actionscell">
             {editedMark}
             {actions}
           </td>
         </tr>
-        {editRow(3)}
+        {editRow(4)}
       </tbody>
     );
   }
@@ -1289,7 +1316,7 @@ export function BackendMethodologyReview({
   const boxViews = useMemo(
     () =>
       boxList
-        .filter((box) => box.shown !== false)
+        .filter((box) => box.shown !== false && (SHOW_METHODOLOGY_BIOGENIC || box.box !== "biogenic"))
         .map((box) => {
           const all = (data?.catalog ?? []).filter((d) => (d.box ?? d.group) === box.box && records.has(d.fieldId) && records.get(d.fieldId)?.shown !== false);
           // The box's fixed fields come in the server's order; rows added or found (entities, factor sources, GWP sets) follow in catalog order.
@@ -1299,7 +1326,8 @@ export function BackendMethodologyReview({
           const defs = ordered;
           return { box, defs };
         })
-        .filter((v) => v.defs.length > 0),
+        // "Must appear" boxes always draw: the emission factors box holds only rows, so it has none until one is read or added.
+        .filter((v) => v.defs.length > 0 || v.box.box === "factors"),
     [boxList, data, records]
   );
 
@@ -1435,9 +1463,16 @@ export function BackendMethodologyReview({
       const s2 = kind("factor").filter((d) => !d.fieldId.startsWith("factor:scope1"));
       const factor = (title: string, rows: CatalogField[], rowGroup: string) => {
         const add = addButton(rowGroup);
-        return rows.length || (add && !review)
-          ? block(title, add, tableOf(["Database", "Edition", "Actions"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-name", "s1-mb-col-value", "s1-mb-col-actions"]))
-          : null;
+        // Must appear (sheet row 19): an empty list still shows, as "Not detected" with its Add button.
+        return block(
+          title,
+          add,
+          rows.length ? (
+            tableOf(["Database", "Issue", "Actions"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-fname", "s1-mb-col-issue", "s1-mb-col-actions-sm"])
+          ) : (
+            <p className="s1-mr-none s1-mb-emptylist">Not detected</p>
+          )
+        );
       };
       return (
         <>
@@ -1451,7 +1486,7 @@ export function BackendMethodologyReview({
       return (
         <>
           {data?.rowGroups.includes("gwp") ? <div className="s1-mb-subhead s1-mb-subhead--end">{addButton("gwp")}</div> : null}
-          {tableOf(["GWP set", "Time horizon", "Actions"], kind("gwp").map((d) => rowFor(d, "gwp", skipped)), ["s1-mb-col-name", "s1-mb-col-value", "s1-mb-col-actions"])}
+          {tableOf(["GWP set", "Time horizon", "Issue", "Actions"], kind("gwp").map((d) => rowFor(d, "gwp", skipped)), ["s1-mb-col-fname", "s1-mb-col-horizon", "s1-mb-col-issue", "s1-mb-col-actions-sm"])}
           {genericTable(box, plain, skipped)}
         </>
       );
@@ -1512,6 +1547,9 @@ export function BackendMethodologyReview({
         const skipped = new Map((result?.skipped ?? []).map((x) => [x.fieldId, x.reason]));
         const asked = followUp ? openFollowUp(followUp.asks, box.requestKey) : undefined;
         const historyOpen = historyOf === box.box;
+        // Accept is unavailable while any line of the box still has an issue (red box).
+        const issueLines = defs.filter((d) => openIssue(records.get(d.fieldId)));
+        const issueNote = issueLines.length ? `Resolve the issue on ${issueLines.map((d) => itemLabel(d)).join(", ")} first.` : undefined;
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
         const sources = defs.flatMap((d) => {
           const r = records.get(d.fieldId);
@@ -1593,7 +1631,7 @@ export function BackendMethodologyReview({
                 <button type="button" className="s1-button s1-button--compact" aria-expanded={historyOpen} aria-label={`History: ${box.label}`} onClick={() => setHistoryOf(historyOpen ? null : box.box)}>
                   History
                 </button>
-                <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Accept: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
+                <button type="button" className="s1-button s1-button--compact" disabled={busy || issueLines.length > 0} title={issueNote} aria-label={`Accept: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
                   Accept
                 </button>
               </span>

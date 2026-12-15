@@ -130,16 +130,19 @@ def _cells_by_row(path: Path, wanted: set[int]) -> dict[int, list]:
 def test_three_sources_are_loadable_by_id() -> None:
     assert emission_factor_source_ids() == ["epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"]
     assert DEFAULT_SOURCE_ID == "epa_ghg_hub_2025"
+    # PRO-7 A1: Hub 2024 and Subpart C are retired: they load by id but the list does not offer them.
     listed = {s["id"]: s for s in emission_factor_sources()}
     assert [s["id"] for s in emission_factor_sources() if s["default"]] == ["epa_ghg_hub_2025"]
+    assert "epa_ghg_hub_2024" not in listed and "epa_40cfr98_subpart_c" not in listed
     assert listed["epa_ghg_hub_2025"]["dataset"] == "EPA GHG Emission Factors Hub 2025"
-    assert listed["epa_ghg_hub_2024"]["dataset"] == "EPA GHG Emission Factors Hub 2024"
-    assert listed["epa_40cfr98_subpart_c"]["dataset"].startswith("EPA 40 CFR Part 98 Subpart C")
-    assert {k: v["stationary_fuel_count"] for k, v in listed.items()} == {
-        "epa_ghg_hub_2025": 63, "epa_ghg_hub_2024": 63, "epa_40cfr98_subpart_c": 58}
+    assert listed["epa_ghg_hub_2025"]["stationary_fuel_count"] == 63
+    assert emission_factor_source("epa_ghg_hub_2024").dataset == "EPA GHG Emission Factors Hub 2024"
+    assert emission_factor_source("epa_40cfr98_subpart_c").dataset.startswith("EPA 40 CFR Part 98 Subpart C")
+    assert len(emission_factor_source("epa_ghg_hub_2024").stationary_fuel_types()) == 63
+    assert len(emission_factor_source("epa_40cfr98_subpart_c").stationary_fuel_types()) == 58
     for source_id, path in (("epa_ghg_hub_2025", HUB_2025_XLSX), ("epa_ghg_hub_2024", HUB_2024_XLSX),
                             ("epa_40cfr98_subpart_c", SUBPART_C_XML)):
-        assert listed[source_id]["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+        assert emission_factor_source(source_id).data["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def test_unknown_source_id_is_a_named_error() -> None:

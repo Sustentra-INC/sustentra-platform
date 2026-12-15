@@ -127,6 +127,11 @@ export function QualityChecksPanel({
  * The open possible duplicates and overlaps of one category row, one compact line each, with the same resolve actions
  * as the full list. A resolved one leaves the line (the full list, behind the flag, still shows how it was closed).
  */
+/** The duplicate and overlap findings still open on a row: the ones QualityFlagLines lists. */
+export function openFlagChecks(checks: QualityCheck[]): QualityCheck[] {
+  return checks.filter((c) => c.id && c.open !== false && !c.resolved && (c.check === "Q-003" || c.check === "Q-004"));
+}
+
 export function QualityFlagLines({
   checks,
   onResolve,
@@ -139,7 +144,7 @@ export function QualityFlagLines({
   const [asking, setAsking] = useState<{ id: string; resolution: Exclude<QualityResolution, "reopen"> } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
-  const open = checks.filter((c) => c.id && c.open !== false && !c.resolved && (c.check === "Q-003" || c.check === "Q-004"));
+  const open = openFlagChecks(checks);
   if (!open.length) return null;
   const send = (id: string, resolution: QualityResolution, reason?: string) => {
     if (!onResolve || busy) return;

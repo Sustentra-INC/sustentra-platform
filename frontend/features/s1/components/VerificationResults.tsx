@@ -9,7 +9,7 @@ import type { GasResultRow, ResultBoxKey, ResultBoxTotal, ResultLine } from "../
 import type { VerificationStore } from "../verification/verificationStore";
 import { useToast } from "./Toast";
 import { SignOffControl } from "./SignOff";
-import { VerificationWorkspace, type FindingTarget } from "./VerificationWorkspace";
+import { VerificationWorkspace, type FindingTarget, type RowExtra } from "./VerificationWorkspace";
 
 /**
  * Verification results (screen 6): the live results' boxes, cards and calculation panels (VerificationWorkspace), with
@@ -32,7 +32,7 @@ export function VerificationResults({
   rowExtras,
 }: {
   /** A compact line under a row's name (an input or open flag that row needs), by row id. */
-  rowExtras?: Record<string, ReactNode>;
+  rowExtras?: Record<string, RowExtra>;
   store: VerificationStore;
   /** Shown above the results table, e.g. the recalculation inputs. */
   inputs?: ReactNode;

@@ -25,3 +25,9 @@ export const SHOW_SETUP_DATA_POINTS: boolean = false;
  * needs them. true brings the box back as it was.
  */
 export const SHOW_RECALCULATION_INPUTS_BOX: boolean = false;
+
+/**
+ * SHOW_METHODOLOGY_BIOGENIC: the Biogenic emissions box on Methodology review. Off: Claire's sheet marks it "delay" (grey,
+ * 14 Dec). The data, its API calls and the Verification biogenic box stay; true brings the box back as it was.
+ */
+export const SHOW_METHODOLOGY_BIOGENIC: boolean = false;

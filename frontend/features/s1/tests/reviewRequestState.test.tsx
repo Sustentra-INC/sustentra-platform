@@ -71,7 +71,7 @@ describe("extraction review: a value added to requests", () => {
     expect(view.chip()).toBe("Request not sent");
     expect(view.lines()).toContain("Thanishque · added to requests");
     expect(view.card().textContent).not.toMatch(/requested from client|Requested/);
-    expect(view.filters().at(-2)).toMatch(/^1Requests$/);
+    expect(view.filters().at(-2)).toMatch(/^2Requests$/);
 
     act(() => {
       view.live.store!.sendAsks([ask.id]);

@@ -65,8 +65,10 @@ export interface NewTask {
 
 const base = (orgId: string) => `/orgs/${encodeURIComponent(orgId)}`;
 
-export function listAssignees(orgId: string): Promise<{ items: Assignee[] }> {
-  return api(`${base(orgId)}/tasks/assignees`);
+/** The people a task can go to; for an engagement, only those who can open it (the server refuses anyone else). */
+export function listAssignees(orgId: string, engagementId?: string | null): Promise<{ items: Assignee[] }> {
+  const query = engagementId ? `?engagement_id=${encodeURIComponent(engagementId)}` : "";
+  return api(`${base(orgId)}/tasks/assignees${query}`);
 }
 
 export function createTask(orgId: string, task: NewTask): Promise<Task> {

@@ -321,13 +321,12 @@ describe("a box's header", () => {
 
 
 describe("what Claire's sheet took away", () => {
-  it("has no line menu, no Add value, no Edited badge, no Corrected by line and no Source or Status column", async () => {
+  it("has no line menu, no Add value, no Corrected by line and no Source or Status column", async () => {
     await open();
     expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
     expect(screen.queryByRole("menuitem")).toBeNull();
     expect(screen.queryByText(/Mark for client follow-up|Assign to/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Add value/ })).toBeNull();
-    expect(screen.queryByText("Edited")).toBeNull();
     expect(screen.queryByText(/Corrected by/)).toBeNull();
     expect(screen.queryByRole("columnheader", { name: "Source" })).toBeNull();
     expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();

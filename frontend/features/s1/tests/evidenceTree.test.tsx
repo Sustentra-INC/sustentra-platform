@@ -1232,7 +1232,7 @@ describe("the data point review", () => {
     mocks.byPath = { [SCHEDULE_PATH]: SCHEDULE };
   });
 
-  it("renders the breadcrumb, title, coverage, identifiers, values and history", async () => {
+  it("renders the breadcrumb, title, accepted values and history, and no coverage or identifiers", async () => {
     renderSchedule();
     expect(await screen.findByRole("heading", { name: "Kent · Natural gas" })).toBeInTheDocument();
     expect(screen.getByText("Data point review")).toBeInTheDocument();
@@ -1240,21 +1240,23 @@ describe("the data point review", () => {
     expect(screen.getByText("Reporting year 2025")).toBeInTheDocument();
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(crumbs).toHaveTextContent("Supporting documents/Scope 1/Stationary combustion/Natural gas/Kent");
-    // Every status has a word, not only a colour: a count pill per state present, and the period type.
-    const counts = screen.getByRole("list", { name: "Coverage counts" });
-    for (const word of ["1 counted", "1 in part", "1 not reviewed", "1 no document"]) expect(within(counts).getByText(word)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Coverage Monthly" })).toBeInTheDocument();
-    const chart = screen.getByRole("group", { name: /^Coverage by month, Jan to Apr 2025\./ });
-    expect(chart).toHaveAccessibleName(expect.stringContaining("Jan 2025: Counted, 120 therm"));
-    expect(chart).toHaveAccessibleName(expect.stringContaining("Apr 2025: No document"));
-    expect(screen.getByText("11 of 11 documents")).toBeInTheDocument();
-    expect(screen.getByText("2 of 3 documents")).toBeInTheDocument();
+    // Claire dropped Coverage and Source identifiers (PRO-64).
+    expect(screen.queryByRole("heading", { name: /^Coverage/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Source identifiers" })).toBeNull();
+    expect(screen.queryByRole("group", { name: /Coverage by month/ })).toBeNull();
+    // The heading names the fuel: the Level 2 label as it is.
+    expect(screen.getByRole("heading", { name: "Accepted values: Natural gas" })).toBeInTheDocument();
     expect(screen.getByText("Activity quantity: fuel quantity combusted")).toBeInTheDocument();
-    expect(screen.getByText("Matched by: Service address in Methodology review")).toBeInTheDocument();
     const history = screen.getByRole("region", { name: "Line history" });
     const [event] = within(history).getAllByRole("listitem");
     expect(event).toHaveTextContent("M. Osei accepted Activity quantity 120 therm from jan.pdf, page 2");
     expect(within(event).getByText("M. Osei").tagName).toBe("STRONG");
+  });
+
+  it("shows the Level 2 label as it is, even when it ends in a number", async () => {
+    mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, line: { ...SCHEDULE.line, level2_label: "Distillate Fuel Oil No. 2" } } };
+    renderSchedule();
+    expect(await screen.findByRole("heading", { name: "Accepted values: Distillate Fuel Oil No. 2" })).toBeInTheDocument();
   });
 
   it("shows accepted values only, with units, MM/DD/YY dates and server day counts; unreviewed and rejected values are absent", async () => {
@@ -1279,7 +1281,7 @@ describe("the data point review", () => {
     expect(within(table).queryByRole("textbox")).toBeNull();
   });
 
-  it("counts the documents still waiting for review in the coverage strip and links to Evidence", async () => {
+  it("counts the documents still waiting for review and links to Evidence", async () => {
     const onOpenEvidence = vi.fn();
     renderSchedule({ onOpenEvidence });
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
@@ -1339,7 +1341,6 @@ describe("the data point review", () => {
             cells: { model_year: { value: 2019 }, heat_content: { value: 1.0312345, unit: "MMBtu/Mcf" }, vehicle_type: { value: "Van" } },
           },
         ],
-        identifier_groups: [{ ...SCHEDULE.identifier_groups[0], values: [{ value: " ", documents: [] }] }],
       },
     };
     renderSchedule();
@@ -1355,47 +1356,6 @@ describe("the data point review", () => {
     expect(row).not.toHaveClass("s1-sch-row--pending");
     expect(within(table).getByRole("columnheader", { name: "Vehicle type" })).not.toHaveClass("s1-num");
     expect(within(table).getByRole("columnheader", { name: "Model year" })).toHaveClass("s1-num");
-    fireEvent.click(screen.getByRole("button", { name: /Account number/ }));
-    expect(screen.getAllByText(/Not found/).length).toBeGreaterThan(0);
-  });
-
-  it("groups an identifier's documents by value, with Not found, and opens each document", async () => {
-    const props = renderSchedule();
-    const toggle = await screen.findByRole("button", { name: /Meter number/ });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("M-8 · 1 document")).toBeInTheDocument();
-    expect(screen.getByText("Not found · 1 document")).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: "Open mar.pdf" })[0]);
-    expect(props.onOpenDocument).toHaveBeenCalledWith("mar");
-  });
-
-  it("keeps an identifier summary on one line, never breaking mid-word, with the full value on hover", async () => {
-    renderSchedule();
-    const toggle = await screen.findByRole("button", { name: /Meter number/ });
-    const value = toggle.querySelector(".s1-sch-ids__value") as HTMLElement;
-    expect(value).toHaveAttribute("title", "2 values");
-    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
-    expect(css).toMatch(/\.s1-sch-ids__value\s*\{[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/);
-    expect(css).not.toMatch(/\.s1-sch-ids__value\s*\{[^}]*overflow-wrap:\s*anywhere/);
-  });
-
-  it("opens a month's document when the month is clicked", async () => {
-    const props = renderSchedule();
-    const month = await screen.findByRole("button", { name: /^Feb 2025: Counted in part/ });
-    fireEvent.click(month);
-    expect(props.onOpenDocument).toHaveBeenCalledWith("feb");
-    expect(screen.queryByRole("button", { name: /^Apr 2025/ })).toBeNull();
-  });
-
-  it("lists every document of a month that has several", async () => {
-    const props = renderSchedule();
-    await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    fireEvent.click(screen.getByRole("button", { name: "Mar 2025: open mar.pdf" }));
-    expect(props.onOpenDocument).toHaveBeenCalledWith("mar");
-    fireEvent.click(screen.getByRole("button", { name: "Mar 2025: open jan.pdf" }));
-    expect(props.onOpenDocument).toHaveBeenCalledWith("jan");
   });
 
   it("opens the extraction review at the value from the document icon", async () => {
@@ -1412,7 +1372,7 @@ describe("the data point review", () => {
     expect(props.onBack).toHaveBeenCalled();
   });
 
-  it("says what a row and a month are waiting on, and disables the calculation link, with the reason, when the line is not calculated", async () => {
+  it("says what a row is waiting on, and disables the calculation link, with the reason, when the line is not calculated", async () => {
     const [first, second, third] = SCHEDULE.rows;
     mocks.byPath = {
       [SCHEDULE_PATH]: {
@@ -1430,7 +1390,6 @@ describe("the data point review", () => {
     };
     const props = renderSchedule();
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    expect(screen.getAllByText("Waiting on: Fuel type")).toHaveLength(1); // the month
     expect(screen.getByText("Not calculated yet: values on this line are waiting for review.")).toBeInTheDocument();
     const link = screen.getByRole("button", { name: "Open calculation line" });
     expect(link).toBeDisabled();
@@ -1458,43 +1417,6 @@ describe("the data point review", () => {
     expect(within(screen.getByRole("table")).getAllByRole("row")[1]).toHaveTextContent("Not counted — Fuel type rejected");
   });
 
-  it("reads Rejected only when every document of the month has rows there and all are rejected", async () => {
-    const [, b, c] = SCHEDULE.rows;
-    mocks.byPath = {
-      [SCHEDULE_PATH]: {
-        ...SCHEDULE,
-        coverage: [{ month: "2025-03", status: "not_reviewed", quantity: null, unit: null, document_ids: ["mar", "feb"] }],
-        // mar is rejected in March; feb's row is dated in February, so it says nothing about March.
-        rows: [{ ...c, decision: "rejected" }, { ...b, decision: "not_reviewed" }],
-      },
-    };
-    renderSchedule();
-    await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    // The chart names each month's state in its accessible name (one bar per month).
-    const chart = within(screen.getByRole("region", { name: "Coverage by month" })).getByRole("group", { name: /^Coverage by month/ });
-    expect(chart).toHaveAccessibleName(expect.stringContaining("Mar 2025: Not reviewed"));
-    expect(chart).not.toHaveAccessibleName(expect.stringContaining("Rejected"));
-  });
-
-  it("keeps Waiting on a field while any document of the month still waits on it", async () => {
-    const [, b, c] = SCHEDULE.rows;
-    mocks.byPath = {
-      [SCHEDULE_PATH]: {
-        ...SCHEDULE,
-        coverage: [{ month: "2025-03", status: "not_reviewed", quantity: null, unit: null, document_ids: ["mar", "feb"], waiting_on: ["Heat content"] }],
-        rows: [
-          { ...c, date: { start: "2025-03-05", end: "2025-03-05", days: 1, label: "Service date" }, decision: "awaiting_other_fields", rejected_fields: ["Heat content"], waiting_on: [] },
-          { ...b, date: { start: "2025-03-01", end: "2025-03-31", days: 31, label: "Service period" }, decision: "awaiting_other_fields", waiting_on: ["Heat content"] },
-        ],
-      },
-    };
-    renderSchedule();
-    await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    // The chart's notes list each month with something to say under the bars.
-    const march = within(screen.getByRole("region", { name: "Coverage by month" })).getByText("Waiting on: Heat content").closest("li") as HTMLElement;
-    expect(march).toHaveTextContent("Mar 2025");
-  });
-
   it("shows a row with a rejected sibling field as not counted, and does not hide its accepted values", async () => {
     const [a, b] = SCHEDULE.rows;
     mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, rows: [a, { ...b, accepted: false, decision: "awaiting_other_fields", rejected_fields: ["Heat content"], waiting_on: [] }] } };
@@ -1507,38 +1429,11 @@ describe("the data point review", () => {
     expect(rows[2]).toHaveTextContent("Not counted — Heat content rejected");
   });
 
-  it("labels coverage as counting accepted values only, reads Rejected for a month with only rejected values, and drops Waiting on for decided fields", async () => {
-    const [, b, c] = SCHEDULE.rows;
-    mocks.byPath = {
-      [SCHEDULE_PATH]: {
-        ...SCHEDULE,
-        coverage: [
-          { month: "2025-02", status: "not_reviewed", quantity: null, unit: null, document_ids: ["feb"], waiting_on: ["Heat content"] },
-          { month: "2025-03", status: "not_reviewed", quantity: null, unit: null, document_ids: ["mar"] },
-        ],
-        rows: [
-          { ...b, decision: "awaiting_other_fields", rejected_fields: ["Heat content"], waiting_on: [] },
-          { ...c, decision: "rejected" },
-        ],
-      },
-    };
-    renderSchedule();
-    await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    const cov = screen.getByRole("region", { name: "Coverage by month" });
-    expect(within(cov).getByText("Counts accepted values only.")).toBeInTheDocument();
-    // The chart names each month's state in its accessible name (one bar per month).
-    const chart = within(cov).getByRole("group", { name: /^Coverage by month/ });
-    expect(chart).toHaveAccessibleName(expect.stringContaining("Mar 2025: Rejected"));
-    expect(chart).not.toHaveAccessibleName(expect.stringContaining("Mar 2025: Not reviewed"));
-    expect(chart).toHaveAccessibleName(expect.stringContaining("Feb 2025: Not reviewed"));
-    expect(within(cov).queryByText(/Waiting on/)).toBeNull();
-  });
-
-  it("keeps the sections in the spec's DOM order: header, coverage, identifiers, values, history", async () => {
+  it("keeps the sections in the spec's DOM order: header, values, history", async () => {
     const { container } = render(<SupportingSchedule engagementId={ENG} lineKey={KENT.key} onBack={vi.fn()} onOpenDocument={vi.fn()} onOpenCalculationLine={vi.fn()} />);
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const order = [...container.querySelectorAll("header.s1-sch-head, section[aria-label], details.s1-sch-history")].map((e) => e.getAttribute("aria-label") ?? e.tagName.toLowerCase());
-    expect(order).toEqual(["header", "Coverage by month", "Source identifiers", "Accepted values", "Line history", "details"]);
+    expect(order).toEqual(["header", "Accepted values", "Line history", "details"]);
     // Siblings, not wrapped in a band: the side-by-side look at wide widths is CSS grid only, so the
     // reading and keyboard order stay the DOM order above.
     expect(container.querySelector(".s1-sch-top")).toBeNull();
@@ -1654,13 +1549,6 @@ describe("the data point review", () => {
     expect(container.querySelector(".s1-sch-head")?.contains(back)).toBe(false);
   });
 
-  it("says '1 of 1 document' in the singular, and 'documents' otherwise", async () => {
-    mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, identifier_groups: [{ ...SCHEDULE.identifier_groups[0], documents_with: 1, documents_total: 1 }, SCHEDULE.identifier_groups[1]] } };
-    renderSchedule();
-    expect(await screen.findByText("1 of 1 document")).toBeInTheDocument();
-    expect(screen.getByText("2 of 3 documents")).toBeInTheDocument();
-  });
-
   it("shows a plain loading line, not placeholder rows, while the schedule loads", () => {
     mocks.byPath = { [SCHEDULE_PATH]: new Promise(() => undefined) as unknown as LineSchedule };
     render(<SupportingSchedule engagementId={ENG} lineKey={KENT.key} onBack={vi.fn()} onOpenDocument={vi.fn()} onOpenCalculationLine={vi.fn()} />);
@@ -1668,12 +1556,10 @@ describe("the data point review", () => {
     expect(screen.queryByText("Loading row")).toBeNull();
   });
 
-  it("styles values at one size and month names in the regular weight", () => {
+  it("styles values at one size", () => {
     const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
     // The restyle sets the quantity itself (its own span) at the body size, whatever the cell's class.
     expect(css).toMatch(/\.s1-sch-values__qty\s*\{[^}]*font-size:\s*var\(--text-md\)/);
-    // Month labels under the coverage bars read in the medium weight by default (states may emphasise theirs).
-    expect(css).toMatch(/\.s1-sch-bar__label\s*\{[^}]*font-weight:\s*var\(--weight-medium\)/);
   });
 
   it("opens each value at its own source: the quantity and every extra column carry their candidate and page", async () => {
@@ -1740,30 +1626,6 @@ describe("the data point review", () => {
     expect(screen.queryByText("(no page recorded, opens at page 1)")).toBeNull();
     fireEvent.click(link);
     expect(props.onOpenDocument).toHaveBeenCalledWith("jan", "candidate:c1");
-  });
-
-  it("labels an identifier Sustentra's AI read, per document, in the expanded view", async () => {
-    mocks.byPath = {
-      [SCHEDULE_PATH]: {
-        ...SCHEDULE,
-        identifier_groups: [
-          {
-            label: "Meter number",
-            values: [
-              { value: "№ 4471-Ж", documents: [{ document_id: "jan", file_name: "Müller Käserei – Zürich.pdf", read_by_claude: true }, { document_id: "feb", file_name: "feb.pdf", read_by_claude: false }] },
-            ],
-            not_found: [],
-            documents_with: 2,
-            documents_total: 2,
-          },
-        ],
-      },
-    };
-    renderSchedule();
-    fireEvent.click(await screen.findByRole("button", { name: /Meter number/ }));
-    const claude = screen.getByRole("button", { name: "Open Müller Käserei – Zürich.pdf" }).parentElement!;
-    expect(claude).toHaveTextContent("Read by Sustentra's AI");
-    expect(screen.getByRole("button", { name: "Open feb.pdf" }).parentElement).not.toHaveTextContent("Read by Sustentra's AI");
   });
 
   it("round-trips a line key with : . - between results and the schedule", async () => {

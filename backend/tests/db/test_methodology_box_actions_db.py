@@ -499,6 +499,8 @@ def test_a_20_year_horizon_is_left_for_a_single_accept_and_one_good_row_still_ac
     row = "gwp:ab12cd34ef56"
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "20-year"}))
     suggest(eid, row, sug({"set": "AR6", "horizon": "100-year"}))
+    assert accept_box(eid, "gwp").status_code == 409  # B1: the open issue stops the box
+    assert act(eid, "gwp", "resolve").status_code == 200
     body = accept_box(eid, "gwp").json()
     assert body["accepted"] == [row] and [(x["field_id"], x["code"]) for x in body["skipped"]] == [("gwp", "needs_single_choice")]
     assert line_total(rows_of(eid))[0] is None
