@@ -431,7 +431,7 @@ def test_the_gwp_set_chosen_in_methodology_drives_the_recalculation_and_the_work
     assert now["gwp_set"] == "AR6" and now["gwp_label"] == "AR6 · 100-year (Methodology review)"
     assert basis() == now["gwp_label"]
 
-    settle(eid, "gwp", {"set": "AR5", "horizon": "500-year"})
+    settle_resolving(eid, "gwp", {"set": "AR5", "horizon": "500-year"})
     blocked = results()
     assert blocked["gwp_label"] == "AR5 500-year — not supported for calculation" and blocked["gwp_blocked"]
     assert call("GET", f"{BASE}/{eid}/export", "a_member").status_code == 409
@@ -479,6 +479,15 @@ def settle(eid: str, field_id: str, value: object) -> None:
     """Edit a field and accept the edit again: only an accepted value counts (Claire, 9 Dec)."""
 
     assert act(eid, field_id, "edit", {"value": value}).status_code == 200
+    assert act(eid, field_id, "accept").status_code == 200
+
+
+def settle_resolving(eid: str, field_id: str, value: object) -> None:
+    """A 20 or 500 year GWP: edit, Resolve its issue, then Accept (B1: Accept is refused while the issue is open)."""
+
+    assert act(eid, field_id, "edit", {"value": value}).status_code == 200
+    assert act(eid, field_id, "accept").status_code == 409
+    assert act(eid, field_id, "resolve").status_code == 200
     assert act(eid, field_id, "accept").status_code == 200
 
 
@@ -630,7 +639,7 @@ def test_reverting_a_reviewer_added_gwp_row_to_blank_leaves_results_on_the_defau
     assert [e["restored"] for e in revert_events()] == ["previous", "empty"]
     # and the fixed field: edit and accept twice, then revert back through every step to pending and the default again
     settle(eid, "gwp", {"set": "AR6", "horizon": "100-year"})
-    settle(eid, "gwp", {"set": "AR4", "horizon": "20-year"})
+    settle_resolving(eid, "gwp", {"set": "AR4", "horizon": "20-year"})
     assert act(eid, "gwp", "revert").status_code == 200 and results()["gwp_label"] == default  # the AR4 edit, waiting
     assert act(eid, "gwp", "revert").status_code == 200 and results()["gwp_set"] == "AR6"
     assert act(eid, "gwp", "revert").status_code == 200 and results()["gwp_label"] == default  # the AR6 edit, waiting
