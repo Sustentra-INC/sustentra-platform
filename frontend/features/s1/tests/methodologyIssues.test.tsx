@@ -1,0 +1,151 @@
+/* @vitest-environment jsdom */
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({ data: null as unknown, answers: {} as Record<string, unknown> }));
+vi.mock("../../../lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/api")>()),
+  api: vi.fn((path: string, options?: { method?: string }) => {
+    const key = `${options?.method ?? "GET"} ${path}`;
+    if (key in mock.answers) return Promise.resolve(mock.answers[key]);
+    return Promise.resolve(options?.method ? {} : mock.data);
+  }),
+}));
+
+import { api } from "../../../lib/api";
+import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
+import { NotesContext, type NotesApi } from "../components/Notes";
+
+/**
+ * Claire's sheet, rows 19 and 20 and the whole-screen features: the Emission factors source and GWP source lists with an
+ * Issue column (red box with the reason), Resolve on a line with an issue, Accept blocked while an issue is open. The
+ * Biogenic box is off (SHOW_METHODOLOGY_BIOGENIC) and a line shows its note icon only when it already has notes.
+ */
+
+const BASE = "/engagements/e1/methodology-review";
+const by = { name: "M. Osei", login: "mosei" };
+const def = { group_label: "x", user_added: false, required: true };
+const box = (id: string, label: string, field_ids: string[], row_groups: string[] = []) => ({ box: id, label, field_ids, row_groups, shown: true, notes_key: id, request_key: `box:${id}` });
+const issue = (code: string, message: string, resolved = false) => ({ code, message, resolved, resolved_by: resolved ? by : null, resolved_at: resolved ? "2026-12-10T10:00:00Z" : null });
+const accepted = (value: unknown) => ({ status: "accepted", value, by, at: "2026-11-02T10:00:00Z" });
+
+function fixture(over: { s1?: unknown; gwp?: unknown } = {}) {
+  return {
+    ai: { enabled: true, reason_code: null, reason: null },
+    groups: [
+      { group: "factors", label: "Emission factors source" },
+      { group: "gwp", label: "GWP factors source" },
+      { group: "biogenic", label: "Biogenic emissions" },
+    ],
+    row_groups: ["factor:scope1", "factor:scope2", "gwp"],
+    boxes: [
+      box("factors", "Emission factors source", [], ["factor:scope1", "factor:scope2"]),
+      box("gwp", "GWP source", ["gwp"], ["gwp"]),
+      box("biogenic", "Biogenic emissions", ["category:biogenic:direct"]),
+    ],
+    unplaced_notes: [],
+    catalog: [
+      { ...def, field_id: "factor:scope1:a", group: "factors", box: "factors", label: "Scope 1 emission factor source", kind: "factor", user_added: false, parts: [{ key: "database", label: "Database", kind: "text" }] },
+      { ...def, field_id: "factor:scope2:a", group: "factors", box: "factors", label: "Scope 2 emission factor source", kind: "factor", parts: [{ key: "database", label: "Database", kind: "text" }] },
+      { ...def, field_id: "gwp", group: "gwp", box: "gwp", label: "GWP set", kind: "gwp", allowed: { set: ["AR4", "AR5", "AR6"], horizon: ["20-year", "100-year", "500-year"] } },
+      { ...def, field_id: "category:biogenic:direct", group: "biogenic", box: "biogenic", label: "Direct biogenic", kind: "enum", allowed: ["Yes", "No", "Not detected"] },
+    ],
+    fields: [
+      { field_id: "factor:scope1:a", suggestion: null, decision: accepted({ database: "2024 GHG Emission Factors Hub" }), history: [], issue: over.s1 ?? null },
+      { field_id: "factor:scope2:a", suggestion: null, decision: accepted({ database: "eGRID2023" }), history: [], issue: null },
+      { field_id: "gwp", suggestion: null, decision: accepted({ set: "AR5", horizon: "20-year" }), history: [], issue: over.gwp ?? null },
+      { field_id: "category:biogenic:direct", suggestion: null, decision: null, history: [] },
+    ],
+  };
+}
+
+const MISMATCH = issue("mismatch", "The company's statement names '2024 GHG Emission Factors Hub', but its own workbook cites '2025 GHG Emission Factors Hub'.");
+const NOT_100 = issue("not_100_year", "The GWP set uses a 20-year time horizon.");
+const card = (label: string) => screen.getByRole("region", { name: label }) as HTMLElement;
+const posts = () => vi.mocked(api).mock.calls.filter(([, o]) => (o as { method?: string } | undefined)?.method === "POST").map(([p]) => p);
+
+const notesApi: NotesApi = { list: vi.fn(() => Promise.resolve({ items: [] })), add: vi.fn(), edit: vi.fn(), remove: vi.fn(), versions: vi.fn() };
+const withNotes = (el: React.ReactElement, counts = new Map<string, number>()) => (
+  <NotesContext.Provider value={{ api: notesApi, counts, me: { userId: "u1", isAdmin: true }, onChanged: vi.fn() }}>{el}</NotesContext.Provider>
+);
+
+async function open(data: unknown, ui: (el: React.ReactElement) => React.ReactElement = (el) => el) {
+  mock.data = data;
+  render(ui(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />));
+  await screen.findByRole("region", { name: "Emission factors source" });
+}
+
+beforeEach(() => {
+  vi.mocked(api).mockClear();
+  mock.answers = {};
+});
+afterEach(cleanup);
+
+describe("Emission factors source (sheet row 19)", () => {
+  it("is a Scope 1 list and a Scope 2 list, Database and Issue, no Year or Edition, each with + Add source", async () => {
+    await open(fixture());
+    const factors = card("Emission factors source");
+    expect(within(factors).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue", "Actions", "Database", "Issue", "Actions"]);
+    expect(within(factors).getByText("2024 GHG Emission Factors Hub")).toBeInTheDocument();
+    expect(within(factors).getByText("eGRID2023")).toBeInTheDocument();
+    expect(within(factors).getAllByRole("button", { name: /^Add (Scope [12] factor row)$/ })).toHaveLength(2);
+    expect(within(factors).queryByText(/Year|Edition/)).toBeNull();
+  });
+
+  it("shows the Mismatch in a red box with its reason, and Resolve clears it through the resolve route", async () => {
+    await open(fixture({ s1: MISMATCH }));
+    const factors = card("Emission factors source");
+    const alert = within(factors).getByRole("alert");
+    expect(alert).toHaveTextContent("Mismatch");
+    expect(alert).toHaveTextContent("its own workbook cites '2025 GHG Emission Factors Hub'");
+    mock.data = fixture({ s1: { ...MISMATCH, resolved: true } });
+    fireEvent.click(within(factors).getByRole("button", { name: "Resolve: Scope 1 emission factor source" }));
+    await waitFor(() => expect(posts()).toContain(`${BASE}/${encodeURIComponent("factor:scope1:a")}/resolve`));
+    await waitFor(() => expect(within(card("Emission factors source")).queryByRole("alert")).toBeNull());
+    expect(within(card("Emission factors source")).queryByRole("button", { name: /^Resolve:/ })).toBeNull();
+  });
+
+  it("blocks the box's Accept while a line has an open issue, and allows it once resolved", async () => {
+    await open(fixture({ s1: MISMATCH }));
+    const accept = within(card("Emission factors source")).getByRole("button", { name: "Accept: Emission factors source" });
+    expect(accept).toBeDisabled();
+    expect(accept.getAttribute("title")).toMatch(/Resolve the issue on .*first/);
+    cleanup();
+    await open(fixture({ s1: { ...MISMATCH, resolved: true } }));
+    expect(within(card("Emission factors source")).getByRole("button", { name: "Accept: Emission factors source" })).toBeEnabled();
+  });
+
+  it("keeps the box footer: Add to request, Note, History and Accept", async () => {
+    await open(fixture(), withNotes);
+    const f = card("Emission factors source");
+    for (const name of ["History: Emission factors source", "Accept: Emission factors source", "Add a note on Emission factors source"]) expect(within(f).getByRole("button", { name })).toBeInTheDocument();
+  });
+});
+
+describe("GWP source (sheet row 20)", () => {
+  it("has Assessment report, Time horizon and Issue, with the Not 100-year red box and Resolve", async () => {
+    await open(fixture({ gwp: NOT_100 }));
+    const gwp = card("GWP source");
+    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["GWP set", "Time horizon", "Issue", "Actions"]);
+    expect(within(gwp).getByRole("alert")).toHaveTextContent("Not 100-year");
+    expect(within(gwp).getByRole("button", { name: "Accept: GWP source" })).toBeDisabled();
+    fireEvent.click(within(gwp).getByRole("button", { name: "Resolve: GWP set" }));
+    await waitFor(() => expect(posts()).toContain(`${BASE}/gwp/resolve`));
+  });
+});
+
+describe("Biogenic box and per-line notes", () => {
+  it("hides the Biogenic emissions box while SHOW_METHODOLOGY_BIOGENIC is false", async () => {
+    await open(fixture());
+    expect(screen.queryByRole("region", { name: "Biogenic emissions" })).toBeNull();
+  });
+
+  it("shows a line's note icon only when it already has notes; a box always has its Note button", async () => {
+    await open(fixture(), (el) => withNotes(el, new Map([["methodology_field|gwp", 2]])));
+    expect(screen.getByRole("button", { name: /2 notes on .*GWP set/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add a note on .*Scope 1 emission factor source/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add a note on .*GWP set/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add a note on Emission factors source" })).toBeInTheDocument();
+  });
+});

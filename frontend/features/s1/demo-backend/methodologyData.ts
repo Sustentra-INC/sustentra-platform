@@ -49,8 +49,8 @@ export const COMPANY_STATED: { fieldId: string; value: SeedValue; group?: string
   { fieldId: "category:scope1:fugitive", value: "Yes" },
   { fieldId: "gwp", value: { set: "AR5", horizon: "100-year" } },
   { fieldId: "exclusion:boundary", value: "Stockton Cold Storage JV (50% equity), which Cascade Provisions does not operate." },
-  { fieldId: "factor:scope1:co0001", group: "factor:scope1", value: { database: "U.S. EPA GHG Emission Factors Hub", edition: "2025" } },
-  { fieldId: "factor:scope2:co0001", group: "factor:scope2", value: { database: "U.S. EPA eGRID", edition: "eGRID2023" } },
+  { fieldId: "factor:scope1:co0001", group: "factor:scope1", value: { database: "2025 GHG Emission Factors Hub" } },
+  { fieldId: "factor:scope2:co0001", group: "factor:scope2", value: { database: "eGRID2023" } },
 ];
 
 export interface ClaudeItem {
@@ -159,7 +159,7 @@ export const CLAUDE_ITEMS: ClaudeItem[] = [
   {
     rowGroup: "factor:scope2",
     rowKey: "egrid21",
-    value: { database: "U.S. EPA eGRID", edition: "eGRID2021" },
+    value: { database: "eGRID2021" },
     quote: "Location-based grid factors are taken from the U.S. EPA eGRID eGRID2021 subregion tables.",
     source: FACTORS_DOC,
     page: "page 2",
@@ -167,7 +167,7 @@ export const CLAUDE_ITEMS: ClaudeItem[] = [
   {
     rowGroup: "factor:scope2",
     rowKey: "ppa",
-    value: { database: "Tualatin Plant Green Power PPA supplier-specific emission rate", edition: "" },
+    value: { database: "Tualatin Plant Green Power PPA supplier-specific emission rate" },
     quote: "Market-based electricity at Tualatin Plant uses the supplier-specific emission rate in the Green Power PPA.",
     source: PPA_DOC,
     page: "page 1",

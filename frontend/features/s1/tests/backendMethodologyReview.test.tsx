@@ -834,7 +834,7 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
       rec("scope2:instruments"),
       rec("entity:e1", { suggestion: sug({ name: "Cascade Provisions Co.", facilities: ["Kent", "Tualatin"], equity_share_pct: 100, included: "Yes" }) }),
       rec("entity:e2"),
-      rec("factor:scope1:f1", { suggestion: sug({ database: "EPA GHG Emission Factors Hub", edition: "2025" }) }),
+      rec("factor:scope1:f1", { suggestion: sug({ database: "EPA GHG Emission Factors Hub" }) }),
       rec("gwp", { suggestion: sug({ set: "AR5", horizon: null }) }),
     ],
   });
@@ -853,15 +853,15 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
 
 
 
-  it("draws emission factor sources as Database | Edition, Scope 1 and Scope 2 apart, each with its Add button; no Identified by or Flag", async () => {
+  it("draws emission factor sources as Database | Issue, Scope 1 and Scope 2 apart, each with its Add button; no Identified by or Flag", async () => {
     await open(vi.fn(), full());
     const factors = screen.getByRole("heading", { name: "Emission factors source" }).closest("section") as HTMLElement;
     const heads = within(factors).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(heads.slice(0, 3)).toEqual(["Database", "Edition", "Actions"]);
+    expect(heads.slice(0, 3)).toEqual(["Database", "Issue", "Actions"]);
     expect(heads).not.toContain("Identified by");
     expect(heads).not.toContain("Flag");
+    expect(heads).not.toContain("Edition");
     expect(within(factors).getByText("EPA GHG Emission Factors Hub")).toBeTruthy();
-    expect(within(factors).getByText("2025")).toBeTruthy();
     expect(within(factors).getAllByRole("button", { name: /^Add (Scope [12] factor row)$/ })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Add GWP set" })).toHaveLength(1);
   });
@@ -869,19 +869,19 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
   it("shows the GWP set and a missing horizon as 100-year, assumed", async () => {
     await open(vi.fn(), full());
     const gwp = screen.getByRole("heading", { name: "GWP factors source" }).closest("section") as HTMLElement;
-    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 3)).toEqual(["GWP set", "Time horizon", "Actions"]);
+    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 4)).toEqual(["GWP set", "Time horizon", "Issue", "Actions"]);
     expect(within(gwp).getByText("IPCC Fifth Assessment Report (AR5)")).toBeTruthy();
     expect(within(gwp).getByText("100-year (assumed — not stated)")).toBeTruthy();
   });
 });
 
 describe("the Status column is gone", () => {
-  it("has no Status column or chip: an edited line carries the corner marker only", async () => {
+  it("has no Status column or chip: an edited line carries the labelled Edited chip", async () => {
     await open();
     const boundary = screen.getByRole("heading", { name: "Organizational boundary" }).closest("section") as HTMLElement;
     expect(within(boundary).getAllByRole("columnheader").map((h) => h.textContent)).not.toContain("Status");
-    expect(within(row("Reporting period")).queryByText("Edited")).toBeNull();
-    expect(within(row("Reporting period")).getByRole("img", { name: "Edited" })).toBeTruthy();
+    expect(within(row("Reporting period")).queryByRole("img", { name: "Edited" })).toBeNull();
+    expect(within(row("Reporting period")).getByText("Edited")).toBeTruthy();
   });
 
   it("gives the long-text expand control an accessible name", async () => {
