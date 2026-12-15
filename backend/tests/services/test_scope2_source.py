@@ -226,7 +226,7 @@ def test_subpart_c_has_no_electricity_factors_so_nothing_is_calculated_and_nothi
     assert response["scope_totals"]["scope2_location"] is None and response["scope_totals"]["scope2_market"] is None
     item = next(n for n in response["needs_input"] if n["kind"] == "scope2_ef_source")
     assert item["category"] == "purchased_electricity" and item["ef_source"] == CFR and item["scope"] == "s2"
-    assert item["reason"] == ef_source.NO_FACTOR and item["options"] == [HUB25, HUB24]
+    assert item["reason"] == ef_source.NO_FACTOR and item["options"] == [HUB25]
     assert "40 CFR Part 98 Subpart C (Tables C-1 and C-2) has no electricity (eGRID subregion) factors" in item["message"]
     assert "Methodology review" in item["message"]
     lines = {ln["key"]: ln for ln in response["calculation_lines"]}
@@ -251,7 +251,7 @@ def test_subpart_c_for_steam_and_heat_reports_the_gap_and_keeps_the_page_up() ->
         steam = next(ln for ln in response["calculation_lines"] if ln["key"] == "s2:purchased_energy:steam:fac-c")
         assert steam["results"] is None and steam["status"] == ef_source.NO_FACTOR
         asked = [n for n in response["needs_input"] if n["kind"] == "scope2_ef_source"]
-        assert asked and all(n["options"] == [HUB25, HUB24] for n in asked)
+        assert asked and all(n["options"] == [HUB25] for n in asked)
 
 
 def test_scope_2_sources_used_follow_the_choice() -> None:
