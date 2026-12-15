@@ -211,6 +211,33 @@ describe("the Verification results page", () => {
     expect(screen.queryByRole("region", { name: "Calculation" })).toBeNull();
   });
 
+  it("resizes the calculation panel by its left edge and the arrow keys, maximizes it, and remembers the width for the session", () => {
+    window.sessionStorage.clear();
+    render(<Harness />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Natural gas" })[0]);
+    const panel = document.querySelector(".s1-vw-panel") as HTMLElement;
+    const handle = screen.getByRole("separator", { name: "Resize calculation panel" });
+    expect(handle.getAttribute("tabindex")).toBe("0");
+
+    // Home goes to the narrowest; the width is a CSS variable on the panel and is kept for the session.
+    handle.focus();
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(panel.style.getPropertyValue("--vw-panel-w")).toBe("480px");
+    expect(window.sessionStorage.getItem("s1.verification.panelWidth")).toBe("480");
+    fireEvent.keyDown(handle, { key: "ArrowLeft" }); // the panel grows to the left
+    expect(panel.style.getPropertyValue("--vw-panel-w")).toBe("504px");
+    fireEvent.keyDown(handle, { key: "ArrowRight", shiftKey: true });
+    expect(panel.style.getPropertyValue("--vw-panel-w")).toBe("480px"); // never below the minimum
+
+    // Maximize and restore, next to the close button; resizing leaves the maximized state.
+    fireEvent.click(screen.getByRole("button", { name: "Maximize calculation" }));
+    expect(panel.classList.contains("is-maximized")).toBe(true);
+    expect(screen.getByRole("button", { name: "Restore calculation size" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Restore calculation size" }));
+    expect(panel.classList.contains("is-maximized")).toBe(false);
+    window.sessionStorage.clear();
+  });
+
   it("opens the differing facility's card and its sources, and records the examination", () => {
     render(<Harness />);
     const gasRow = screen.getByRole("button", { name: "Natural gas" }).closest("tr") as HTMLElement;
