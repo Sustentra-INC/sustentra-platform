@@ -425,7 +425,7 @@ export function buildModel(): Model {
       }
     } else {
       for (const g of groups.filter((x) => x.fuel.toLowerCase() === lv.label.toLowerCase())) {
-        const line = makeLine(lv.category, lv.level2, lv.label, "vehicle_group", g.anchor_id, `${lv.label}, ${g.label}`, false);
+        const line = makeLine(lv.category, lv.level2, lv.label, "vehicle_group", g.anchor_id, g.label, false);
         // The label a vehicle group line carries is the group's, as the recalculation names it.
         system.set(line.key, { ...line, label: g.label });
       }
