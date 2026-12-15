@@ -616,7 +616,9 @@ def test_the_preview_says_exactly_what_the_post_does_and_writes_nothing(env: dic
         env["audit"].events.clear()
     first = client.get(url).json()
     assert first["would_accept"] == 5 and len(first["fields"]) == 5
-    assert {s["reason"] for s in first["skipped"]} == {"awaiting_evidence", "flagged", "ai_reading", "empty"}
+    # a blank account number is no value (nothing there to decide), so it is neither accepted nor left: no "empty"
+    assert {s["reason"] for s in first["skipped"]} == {"awaiting_evidence", "flagged", "ai_reading"}
+    assert first["values"] == first["would_accept"] + len(first["skipped"])  # every value is taken or left, with a reason
 
 
 def test_the_preview_has_the_same_refusals_and_a_reader_may_ask(env: dict[str, Any]) -> None:
