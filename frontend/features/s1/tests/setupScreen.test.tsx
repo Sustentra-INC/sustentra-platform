@@ -13,7 +13,6 @@ import type { InScopeField } from "../types/scope";
 // In-scope data points ships behind a flag; these tests cover it, so they force it on.
 vi.mock("../constants/features", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../constants/features")>()),
-  SHOW_SETUP_FACILITIES: true,
   SHOW_SETUP_DATA_POINTS: true,
 }));
 

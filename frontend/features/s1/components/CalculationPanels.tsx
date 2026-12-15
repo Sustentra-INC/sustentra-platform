@@ -1,13 +1,11 @@
 "use client";
 
-import { ProvenanceLabel } from "./ProvenanceLabel";
 import { DateMissingDot, RecordQualityFlags } from "./QualityChecksPanel";
 import {
   ArrowDownRight,
   ArrowUpRight,
   Check,
   ChevronRight,
-  ClipboardCheck,
   ExternalLink,
   Pencil,
 } from "lucide-react";
@@ -38,7 +36,6 @@ import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
 import { SignOffControl } from "./SignOff";
-import { RecordExamination } from "./VerificationWorkspace";
 
 /**
  * Per-line calculation panels in Verification results (backend mode). One panel per category
@@ -62,7 +59,6 @@ interface PanelDef {
 
 const FIXED_PANELS: PanelDef[] = [
   { id: "stationary", title: "Scope 1 › Stationary combustion", comparisonKey: "stationary_combustion_total", category: "stationary", anchor: "Facility", firstColumn: "Fuel" },
-  { id: "mobile", title: "Scope 1 › Mobile combustion", comparisonKey: "mobile_combustion_total", category: "mobile", anchor: "Vehicle group", firstColumn: "Fuel" },
   { id: "fugitive", title: "Scope 1 › Fugitive › Refrigerants", comparisonKey: "fugitive_total", category: "fugitive", anchor: "Facility", firstColumn: "Refrigerant" },
 ];
 
@@ -137,6 +133,11 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
 
 const qty = formatInputQuantity;
 
+/** The id the Results box gives a fuel row (adapters/recalculationResultsAdapter `slug`). */
+function fuelSlug(text: string): string {
+  return text.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
+}
+
 function factorText(value: number): string {
   return value === 1 ? "×1" : `×${qty(value)}`;
 }
@@ -145,13 +146,6 @@ function period(start: string | null, end: string | null): string {
   if (!start || !end) return start ?? end ?? "No service period";
   return start === end ? start : `${start} to ${end}`;
 }
-
-/** The word that goes with a status, so colour is never the only signal. */
-const STATUS_WORD: Record<CalcLineStatus, string> = {
-  above: "above tolerance",
-  within: "within tolerance",
-  not_reported: "not reported",
-};
 
 function comparisonStatus(c: RecalcComparison | undefined): CalcLineStatus | null {
   if (!c) return null;
@@ -166,30 +160,19 @@ function percentText(value: number): string {
   return value === 0 ? text : `${value > 0 ? "+" : "−"}${text}`;
 }
 
-/** A difference with its status word: red above tolerance, amber within, always with the word. */
+/** A difference as the figure only: its arrow and colour carry the direction and the backend's verdict. */
 function DiffChip({
   value,
   status,
   pct,
-  incomplete,
 }: {
   value: number | null;
   status: CalcLineStatus | null;
   pct?: number | null;
   incomplete?: boolean;
 }) {
-  const open = incomplete ? "inputs incomplete" : "";
-  if (value === null) {
-    return (
-      <span className="s1-muted">
-        {status ? STATUS_WORD[status] : "Not compared"}
-        {open ? ` · ${open}` : ""}
-      </span>
-    );
-  }
+  if (value === null) return <span className="s1-muted">—</span>;
   const Arrow = value > 0 ? ArrowUpRight : ArrowDownRight;
-  // The tolerance word and the open-inputs note go under the number, small and muted.
-  const note = [status ? STATUS_WORD[status] : "", open].filter(Boolean).join(" · ");
   const quiet = !differs(value);
   return (
     <span className="s1-cp-diffcell">
@@ -198,8 +181,6 @@ function DiffChip({
         {quiet ? "0" : formatSignedGasTonnes(value)}
         {pct !== null && pct !== undefined && !quiet ? ` (${percentText(pct)})` : ""}
       </span>
-      {note ? <span className="s1-cp-sr"> · </span> : null}
-      {note ? <span className="s1-muted s1-cp-diffnote">{note}</span> : null}
     </span>
   );
 }
@@ -350,7 +331,7 @@ function MethodBlock({ line }: { line: CalculationLine }) {
   const references = [...new Set(line.step3.gases.map((g) => g.ef.source))];
   const gwpSources = [...new Set(line.step3.gases.map((g) => g.gwp.source))];
   return (
-    <StepBlock title="Calculation method" note={line.method.route}>
+    <StepBlock title="Calculation method">
       <ul className="s1-cp-eqs">
         {equations.map((g) => (
           <li key={g}>
@@ -390,15 +371,13 @@ function Step1Block({
   // Months counted in another unit than the total show their amount in the total's unit too.
   const mixed = line.step1.rows.some((r) => r.unit !== total.unit);
   return (
-    <StepBlock title="Step 1 · Activity data" note="Sum of accepted evidence values for this line">
+    <StepBlock title="Step 1 · Activity data">
       <div className="s1-vw-scroll">
         <table className="s1-vw-steps s1-cp-grid">
           <thead>
             <tr>
-              <th>Period</th>
-              <th>Evidence</th>
-              <th>Review</th>
-              <th className="s1-vw-num">Company-reported</th>
+              <th>Record</th>
+              <th className="s1-vw-num">Company values</th>
               <th className="s1-vw-num s1-cp-rec">Recomputed (accepted values)</th>
               {mixed ? <th className="s1-vw-num">In {total.unit}</th> : null}
             </tr>
@@ -408,18 +387,14 @@ function Step1Block({
               const name = r.file_name ?? r.document_id;
               return (
                 <tr key={`${r.document_id}:${index}`}>
-                  <td>{period(r.period_start, r.period_end)}</td>
                   <td>
                     <SourceNote
-                      label={name}
+                      label={period(r.period_start, r.period_end)}
                       source={{ kind: "document", file: name, documentId: r.document_id, candidateId: r.candidate_id ?? undefined }}
                       onOpen={onOpenDocument ? () => onOpenDocument(r.document_id, r.candidate_id ?? undefined) : undefined}
                     />
                     <DateMissingDot missing={r.date_missing} />
                     <RecordQualityFlags flags={r.quality} onOpenDocument={onOpenDocument} />
-                  </td>
-                  <td>
-                    <ProvenanceLabel source="human" action={r.review === "edited" ? "edited" : "accepted"} />
                   </td>
                   <td className="s1-vw-num">{NOT_AVAILABLE}</td>
                   <td className="s1-vw-num s1-cp-rec">
@@ -441,7 +416,7 @@ function Step1Block({
               );
             })}
             <tr className="s1-vw-steps__total">
-              <td colSpan={3}>Annual activity data</td>
+              <td colSpan={1}>Total</td>
               <td className="s1-vw-num">
                 {line.company ? (
                   <SourceNote label={`${qty(line.company.activity.quantity)} ${line.company.activity.unit}`} source={{ kind: "company" }} />
@@ -482,7 +457,7 @@ function Step2Block({ line }: { line: CalculationLine }) {
   const distance = line.step2.distance;
   const implied = line.step2.implied_fuel_economy;
   return (
-    <StepBlock title="Step 2 · Unit conversion" note="Shared by all three gases">
+    <StepBlock title="Step 2 · Unit conversion">
       <div className="s1-vw-scroll">
         <table className="s1-vw-steps s1-cp-grid">
           <thead>
@@ -564,7 +539,7 @@ function Step3Block({
     </tr>
   );
   return (
-    <StepBlock title="Step 3 · Emissions by gas" note="One equation per gas">
+    <StepBlock title="Step 3 · Emissions by gas">
       <div className="s1-cp-gwp">
         <span>GWP</span>
         <strong>{gwpLabel}</strong>
@@ -626,7 +601,7 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
     </tr>
   );
   return (
-    <StepBlock title="Results" note="Sum of gases × consolidated share">
+    <StepBlock title="Results">
       <div className="s1-vw-scroll">
         <table className="s1-vw-steps s1-cp-grid">
           <thead>
@@ -831,17 +806,17 @@ function LineDetail({
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   onOpenEvidence?: (lineKey: string) => void;
 }) {
-  const [box, setBox] = useState<"examination" | "company" | null>(null);
-  const key = examinationKey("calc", line.key);
-  const examination = store.examinations[key];
-  const examined = isExamined(examination);
-  const title = `${line.label} · ${line.level2}`;
-  const flags = line.flags.map((f) => FLAG_TEXT[f]).filter(Boolean);
+  const [box, setBox] = useState<"company" | null>(null);
+  const stationary = line.counts_toward === "stationary";
+  // Accept examines the line (its row here) and the Results box's fuel row (the box tables' Examined count).
+  const acceptKeys = [examinationKey("calc", line.key), examinationKey("s1-stationary", fuelSlug(line.level2))];
+  const title = stationary ? `${line.level2} · ${line.label}` : `${line.label} · ${line.level2}`;
+  const loading = <p className="s1-muted">Loading the calculation…</p>;
 
   return (
     <div className="s1-cp-detail">
-      <h4 className="s1-cp-line-title">{title}</h4>
-      {flags.length ? <p className="s1-muted s1-cp-flags">{flags.join(" ")}</p> : null}
+      {stationary ? null : <h4 className="s1-cp-line-title">{title}</h4>}
+      {stationary ? <h4 className="s1-sp-line-title">{title}</h4> : null}
       <TraceSection
         engagementId={engagementId}
         lineKey={line.key}
@@ -849,8 +824,11 @@ function LineDetail({
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
         canDecide={canDecide}
+        stationary={stationary ? { name: title, gwpSet, accept: { keys: acceptKeys, store } } : undefined}
         fallback={
-          line.smb ? (
+          stationary ? (
+            loading
+          ) : line.smb ? (
             <>
               <NotAppliedNote entries={line.decisions?.not_applied ?? []} />
               <Step1Block line={line} onOpenDocument={onOpenDocument} />
@@ -868,49 +846,20 @@ function LineDetail({
           )
         }
       />
-      <div className="s1-vw-actions">
-        {examined ? (
-          <>
-            <span className="s1-vw-examined-by">
-              <ProvenanceLabel source="human" action="examined" by={examination?.examinedBy} at={examination?.examinedAt} />
-            </span>
-            <button className="s1-button s1-vw-action" type="button" onClick={() => store.clearExamination(key)}>
-              Undo
+      {stationary ? null : (
+        <div className="s1-vw-actions">
+          <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
+            <Pencil className="s1-vw-ico" aria-hidden />
+            Edit company figures
+          </button>
+          {onOpenEvidence ? (
+            <button className="s1-button s1-vw-action" type="button" onClick={() => onOpenEvidence(line.key)}>
+              <ExternalLink className="s1-vw-ico" aria-hidden />
+              Open in Supporting documents
             </button>
-          </>
-        ) : (
-          <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "examination"} onClick={() => setBox(box === "examination" ? null : "examination")}>
-            <ClipboardCheck className="s1-vw-ico" aria-hidden />
-            Record examination
-          </button>
-        )}
-        <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
-          <Pencil className="s1-vw-ico" aria-hidden />
-          Edit company figures
-        </button>
-        {onOpenEvidence ? (
-          <button className="s1-button s1-vw-action" type="button" onClick={() => onOpenEvidence(line.key)}>
-            <ExternalLink className="s1-vw-ico" aria-hidden />
-            Open in Supporting documents
-          </button>
-        ) : null}
-        <span className="s1-muted s1-cp-hint">Dotted-underlined inputs open their source. Document-backed inputs link to Supporting documents; reference entries show their citation.</span>
-      </div>
-      {box === "examination" ? (
-        <RecordExamination
-          title={title}
-          examination={examined ? examination : undefined}
-          onCancel={() => setBox(null)}
-          onSave={() => {
-            store.recordExamination(key);
-            setBox(null);
-          }}
-          onClear={() => {
-            store.clearExamination(key);
-            setBox(null);
-          }}
-        />
-      ) : null}
+          ) : null}
+        </div>
+      )}
       {box === "company" ? (
         <CompanyForm
           line={line}
@@ -1030,6 +979,9 @@ export function CalculationPanels({
         const recomputed = bare && totals ? totals.recomputed : (head?.recalculated ?? null);
         const difference = bare && totals ? totals.difference : (head?.difference ?? null);
         const open = bare || openPanel === panel.id;
+        // Stationary combustion follows Claire's design: Fuel, Facility · unit, Reported, Recomputed, Difference.
+        const claire = panel.id === "stationary";
+        const cols = claire ? 5 : 8;
         return (
           <div key={panel.id} className={`${bare ? "" : "s1-vw-box "}s1-cp-cat${open ? " is-open" : ""}`}>
             {bare ? null : (
@@ -1079,12 +1031,12 @@ export function CalculationPanels({
                       <tr>
                         <th>{panel.firstColumn}</th>
                         <th>{panel.anchor} · unit</th>
-                        <th className="s1-vw-num">Consolidated share</th>
+                        {claire ? null : <th className="s1-vw-num">Consolidated share</th>}
                         <th className="s1-vw-num">Reported (t CO₂e)</th>
                         <th className="s1-vw-num">Recomputed (t CO₂e)</th>
                         <th className="s1-vw-num">Difference</th>
-                        <th>Examined</th>
-                        <th className="s1-cp-notes-col" aria-label="Notes" />
+                        {claire ? null : <th>Examined</th>}
+                        {claire ? null : <th className="s1-cp-notes-col" aria-label="Notes" />}
                       </tr>
                     </thead>
                     <tbody>
@@ -1094,9 +1046,9 @@ export function CalculationPanels({
                         const examined = isExamined(store.examinations[examinationKey("calc", line.key)]);
                         return (
                           <Fragment key={line.key}>
-                            {firstBiogenic ? (
+                            {firstBiogenic && !claire ? (
                               <tr className="s1-vw-group">
-                                <td colSpan={8}>Biogenic CO₂, reported separately</td>
+                                <td colSpan={cols}>Biogenic CO₂, reported separately</td>
                               </tr>
                             ) : null}
                             <tr className={`s1-vw-row${isOpen ? " is-selected" : ""}`} ref={line.key === focusLineKey ? focusRef : undefined}>
@@ -1106,7 +1058,7 @@ export function CalculationPanels({
                                   {line.label} · {line.step1.total.unit}
                                 </button>
                               </td>
-                              <td className="s1-vw-num">{line.consolidated_share_pct}%</td>
+                              {claire ? null : <td className="s1-vw-num">{line.consolidated_share_pct}%</td>}
                               <td className="s1-vw-num">
                                 {line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t)}
                               </td>
@@ -1116,6 +1068,8 @@ export function CalculationPanels({
                               <td className="s1-vw-num">
                                 <DiffChip value={line.difference_t} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />
                               </td>
+                              {claire ? null : (
+                                <>
                               <td className={`s1-vw-examined${examined ? " is-done" : ""}`}>
                                 {examined ? (
                                   <>
@@ -1130,10 +1084,12 @@ export function CalculationPanels({
                                 <SignOffControl target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} compact />
                                 <NoteButton target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} />
                               </td>
+                                </>
+                              )}
                             </tr>
                             {isOpen ? (
                               <tr className="s1-cp-expanded">
-                                <td colSpan={8}>
+                                <td colSpan={cols}>
                                   <LineDetail
                                     line={line}
                                     settings={settings}
@@ -1153,7 +1109,7 @@ export function CalculationPanels({
                           </Fragment>
                         );
                       })}
-                      {panelUnplaced.length ? (
+                      {panelUnplaced.length && !claire ? (
                         <>
                           <tr className="s1-vw-group">
                             <td colSpan={8}>
@@ -1190,6 +1146,7 @@ export function CalculationPanels({
                             : null}
                         </>
                       ) : null}
+                      {claire ? null : (
                       <tr className="s1-vw-total">
                         <td colSpan={3}>Total</td>
                         <td className="s1-vw-num">{reported === null ? "" : formatGasTonnes(reported)}</td>
@@ -1200,7 +1157,8 @@ export function CalculationPanels({
                         <td />
                         <td />
                       </tr>
-                      {panelLines.some((l) => l.consolidated_share_pct < 100) ? (
+                      )}
+                      {!claire && panelLines.some((l) => l.consolidated_share_pct < 100) ? (
                         <tr>
                           <td colSpan={8} className="s1-muted">
                             Totals shown after consolidated share; the category total reconciles before share.

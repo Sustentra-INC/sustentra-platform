@@ -387,8 +387,8 @@ describe("the calculation panel on live data", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Natural Gas" }));
     const panel = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
-    expect(within(panel).getByText("Checked by system")).toBeTruthy();
-    expect(within(panel).getByText(/only the client's totals are entered/)).toBeTruthy();
+    expect(within(panel).queryByText("Checked by system")).toBeNull();
+    expect(within(panel).queryByText(/only the client's totals are entered/)).toBeNull();
     // The CO₂, CH₄ and N₂O steps each read the same fuel energy.
     fireEvent.click(within(panel).getAllByRole("button", { name: "24,000 mmBtu" })[0]);
     const source = within(panel).getByRole("region", { name: "Source" });
@@ -652,7 +652,6 @@ describe("live calculation cards, Source pane and dialog", () => {
         boxTotals={ODD.boxTotals}
         store={store}
        
-        registerFindings
         onOpenDocument={onOpenDocument}
         liveMateriality={0.05}
       />
@@ -691,71 +690,6 @@ describe("live calculation cards, Source pane and dialog", () => {
     expect(screen.queryByText(/^0\.0$/)).toBeNull();
   });
 
-  it("closes the Register finding dialog on Escape, and the panel behind it only on the next Escape", () => {
-    const { panel } = openElectricity();
-    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
-    expect(screen.getByRole("dialog", { name: "Register finding" })).toBeTruthy();
-    // The mechanism, not just the outcome: the dialog's Escape never reaches the window, where
-    // the panel listens (in a real browser the dialog is gone before a DOM check could see it).
-    const reachedWindow = vi.fn();
-    window.addEventListener("keydown", reachedWindow);
-    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    act(() => {
-      screen.getByPlaceholderText("What is wrong, in plain words").dispatchEvent(escape);
-    });
-    window.removeEventListener("keydown", reachedWindow);
-    expect(reachedWindow).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("complementary", { name: "Scope 2, location-based · Electricity" })).toBeTruthy();
-    act(() => {
-      fireEvent.keyDown(window, { key: "Escape" });
-    });
-    expect(screen.queryByRole("complementary")).toBeNull();
-  });
-
-  it("says \"Finding registered.\" only once the save succeeds: not on Cancel, not while it saves, not when it fails", async () => {
-    let finish: { resolve: () => void; reject: (error: unknown) => void } | null = null;
-    const onSaveFinding = vi.fn(() => new Promise<void>((resolve, reject) => (finish = { resolve, reject })));
-    const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationResults lines={ODD.lines} boxTotals={ODD.boxTotals} store={store} registerFindings onSaveFinding={onSaveFinding} liveMateriality={0.05} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Electricity" }));
-    const panel = screen.getByRole("complementary", { name: "Scope 2, location-based · Electricity" });
-    const register = (sentence: string) => {
-      fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
-      const dialog = screen.getByRole("dialog", { name: "Register finding" });
-      fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), { target: { value: sentence } });
-      fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "Missing activity data" } });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" }));
-    };
-
-    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(onSaveFinding).not.toHaveBeenCalled();
-
-    register("The meter read is missing.");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(onSaveFinding).toHaveBeenCalledWith(expect.objectContaining({ sentence: "The meter read is missing.", dataPointId: expect.any(String) }));
-    expect(screen.queryByText("Finding registered.")).toBeNull(); // still saving
-    await act(async () => finish!.resolve());
-    expect(screen.getByText("Finding registered.").closest("[aria-live]")?.getAttribute("aria-live")).toBe("polite");
-  });
-
-  it("says nothing when the finding's save fails (the app shows its own error)", async () => {
-    const onSaveFinding = vi.fn(() => Promise.reject(new Error("Server error")));
-    const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationResults lines={ODD.lines} boxTotals={ODD.boxTotals} store={store} registerFindings onSaveFinding={onSaveFinding} liveMateriality={0.05} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Electricity" }));
-    const panel = screen.getByRole("complementary", { name: "Scope 2, location-based · Electricity" });
-    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
-    const dialog = screen.getByRole("dialog", { name: "Register finding" });
-    fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), { target: { value: "x" } });
-    fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "y" } });
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" })));
-    expect(onSaveFinding).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Finding registered.")).toBeNull();
-  });
 });
 
 describe("the demo's boxes", () => {
@@ -799,11 +733,12 @@ function renderScreen(engagement: EngagementConfig = ENGAGEMENT) {
 }
 
 describe("Verification results in backend mode", () => {
-  it("renders the demo's boxes from the live recalculation, with inputs and data quality checks above them", async () => {
+  it("renders the demo's boxes from the live recalculation, with no inputs box or data quality list above them", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    expect(screen.getByRole("region", { name: "Recalculation inputs" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Data quality checks" })).toBeTruthy();
+    // The inputs box and the data quality list are off the page (SHOW_RECALCULATION_INPUTS_BOX).
+    expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
     // The legacy table and its Results / Findings switch are gone.
     expect(screen.queryByRole("button", { name: /Findings/ })).toBeNull();
 
@@ -831,63 +766,6 @@ describe("Verification results in backend mode", () => {
     // Natural gas is partial, so Scope 1 CO₂ (reported) reads Incomplete and an unreported Scope 1 gas reads Partial.
     expect(rows[0]).toContain("Incomplete");
     expect(rows.filter((t) => t.endsWith("Partial")).length).toBeGreaterThan(0);
-  });
-
-  it("opens the calculation panel on a row and records the examination, with no examiner to pick", async () => {
-    const { store } = renderScreen();
-    fireEvent.click(await screen.findByRole("button", { name: "Natural Gas" }));
-    const panel = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
-    expect(within(panel).getByText("All facilities")).toBeTruthy();
-    fireEvent.click(within(panel).getByRole("button", { name: /Record examination/ }));
-    // The server says who examined and when: there is no examiner to pick.
-    expect(within(panel).queryByRole("button", { name: /Dana/ })).toBeNull();
-    act(() => {
-      fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
-    });
-    const stored = store.current.examinations[examinationKey("s1-stationary", "natural-gas")];
-    expect(stored).toMatchObject({ examinationState: "examined_no_exceptions" });
-    expect(stored.examinedBy).toBeUndefined();
-  });
-
-  it("registers a finding on a line from its calculation card, as Output and the Excel export list them", async () => {
-    const { store } = renderScreen();
-    fireEvent.click(await screen.findByRole("button", { name: "Diesel Fuel" }));
-    const panel = screen.getByRole("complementary", { name: "Scope 1 · Diesel Fuel" });
-    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
-    const dialog = screen.getByRole("dialog", { name: "Register finding" });
-    expect(within(dialog).getByText("Scope 1 · Mobile combustion · Diesel Fuel")).toBeTruthy();
-    fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), {
-      target: { value: "Fleet CH₄ and N₂O are left out: no vehicle groups." },
-    });
-    fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "Incomplete inputs" } });
-    act(() => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" }));
-    });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(store.current.findings).toEqual([
-      expect.objectContaining({
-        dataPointId: "vr:s1-mobile",
-        dataPointLabel: "Scope 1 · Mobile combustion · Diesel Fuel",
-        sentence: "Fleet CH₄ and N₂O are left out: no vehicle groups.",
-        cause: "Incomplete inputs",
-        status: "Open",
-      }),
-    ]);
-    // The workpaper sync saves it to the backend as a finding item, like every finding.
-    responses.byPath["/engagements/ENG-1/workpaper-items"] = { items: [] };
-    const findings = store.current.findings;
-    renderHook(() =>
-      useWorkpaperSync({
-        enabled: true, engagementId: "ENG-1", findings, examinations: {}, documents: {},
-        replaceAsks: NOOP, replaceVerification: NOOP, replaceDocuments: NOOP, onError: NOOP,
-      })
-    );
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith(
-        `/engagements/ENG-1/workpaper-items/finding/${findings[0].id}`,
-        expect.objectContaining({ method: "PUT", body: { payload: expect.objectContaining({ dataPointId: "vr:s1-mobile" }) } })
-      )
-    );
   });
 
   it("keeps a stored examination note through every save: the PUT replaces the item, and nothing writes the note (S-17b)", async () => {

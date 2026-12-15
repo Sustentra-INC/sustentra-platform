@@ -2,7 +2,6 @@
 
 import { CountedAsZeroNote } from "./CountedAsZeroNote";
 import { ExcludesLockedNote } from "./ExcludesLockedNote";
-import { ProvenanceLabel } from "./ProvenanceLabel";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -10,25 +9,22 @@ import {
   BookOpen,
   Check,
   ChevronRight,
-  CircleCheck,
   ClipboardCheck,
   FileSpreadsheet,
   FileText,
   Files,
-  Flag,
   Flame,
   FlaskConical,
   Info,
   Leaf,
   Receipt,
-  TriangleAlert,
   X,
   Zap,
   type LucideIcon,
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { isExamined as examinedOn, type Examination } from "../types/verification";
+import { isExamined as examinedOn } from "../types/verification";
 import type {
   CalcCell,
   CalcStep,
@@ -77,14 +73,6 @@ const BOX_ICON: Record<ResultBoxKey, LucideIcon> = {
   biogenic: Leaf,
 };
 
-/** What a finding is registered against: its data point, how Output lists it, and the difference to prefill. */
-export interface FindingTarget {
-  dataPointId: string;
-  label: string;
-  /** The magnitude to start from ("+25 tCO₂e (+2.0%)"); null when nothing is compared. */
-  delta: string | null;
-}
-
 const BOX_CRUMB: Record<ResultBoxKey, string> = {
   scope1: "Scope 1",
   scope2_location: "Scope 2, location-based",
@@ -98,10 +86,12 @@ export function VerificationWorkspace({
   boxTotals,
   gasRows,
   onOpenDocument,
-  onRegisterFinding,
   materiality,
   detail,
+  rowExtras,
 }: {
+  /** A compact line shown under a row's name (an input that row needs). */
+  rowExtras?: Record<string, ReactNode>;
   /** Live results: what a line's drawer shows in place of its facility table; null keeps the table. */
   detail?: (line: ResultLine) => ReactNode | null;
   lines: ResultLine[];
@@ -112,8 +102,6 @@ export function VerificationWorkspace({
   gasRows?: GasResultRow[];
   /** Live results: open a reviewed record's document (in Extraction review). */
   onOpenDocument?: (documentId: string) => void;
-  /** Live results: each calculation card offers Register finding for its line. */
-  onRegisterFinding?: (target: FindingTarget) => void;
   /**
    * Live results: the materiality tolerance as a fraction (0.05). A % material turns red only
    * above it (strictly, as the backend), amber at or below it; the demo reds every difference.
@@ -123,8 +111,6 @@ export function VerificationWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [source, setSource] = useState<SourceRef | null>(null);
   const [openBoxes, setOpenBoxes] = useState<Set<ResultBoxKey>>(() => new Set<ResultBoxKey>(["scope1"]));
-  const isExamined = (lineId: string, facilityId: string) =>
-    examinedOn(store.examinations[examinationKey(lineId, facilityId)]);
   const boxes = useMemo(
     () =>
       buildResultBoxes(
@@ -191,6 +177,7 @@ export function VerificationWorkspace({
             selectedId={selectedId}
             onSelect={select}
             materiality={materiality}
+            rowExtras={rowExtras}
           />
         ))}
         {gasRows?.length ? <GasPanel rows={gasRows} /> : null}
@@ -202,12 +189,9 @@ export function VerificationWorkspace({
               <CalculationPane
                 key={selected.id}
                 line={selected}
-                store={store}
-                isExamined={isExamined}
                 source={source}
                 onOpenSource={setSource}
                 onClose={close}
-                onRegisterFinding={onRegisterFinding}
                 material={selectedMaterial}
                 detail={detail}
               />
@@ -282,7 +266,9 @@ function BoxPanel({
   selectedId,
   onSelect,
   materiality,
+  rowExtras,
 }: {
+  rowExtras?: Record<string, ReactNode>;
   box: ResultBox;
   open: boolean;
   onToggle: () => void;
@@ -379,7 +365,7 @@ function BoxPanel({
       </div>
       {open ? (
         <div className="s1-vw-box__body" id={bodyId}>
-          <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} />
+          <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} rowExtras={rowExtras} />
           <div className="s1-vw-box__lines">
             {live ? (
               <>
@@ -425,7 +411,9 @@ function BoxTable({
   selectedId,
   onSelect,
   materiality,
+  rowExtras,
 }: {
+  rowExtras?: Record<string, ReactNode>;
   box: ResultBox;
   /** Whether the totals compare (always in the demo; live, only with both totals and nothing open). */
   compared: boolean;
@@ -465,7 +453,7 @@ function BoxTable({
         <tbody>
           {box.rows.map((row) =>
             row.notReported ? (
-              <UnreportedRow key={row.key} row={row} scope1={scope1} />
+              <UnreportedRow key={row.key} row={row} scope1={scope1} extra={rowExtras?.[row.key]} />
             ) : (
               <ReportedRow
                 key={row.key}
@@ -475,6 +463,7 @@ function BoxTable({
                 onSelect={onSelect}
                 materiality={materiality}
                 base={materialBase(box)}
+                extra={rowExtras?.[row.key]}
               />
             )
           )}
@@ -549,7 +538,9 @@ function ReportedRow({
   onSelect,
   materiality,
   base = 0,
+  extra,
 }: {
+  extra?: ReactNode;
   row: ResultRow;
   scope1: boolean;
   selected: boolean;
@@ -570,11 +561,12 @@ function ReportedRow({
   const allExamined = row.facilities > 0 && row.examined === row.facilities;
   // Live results: the state sits beside the name, so the number columns stay numbers.
   const named =
-    row.state || row.line?.excludesLocked?.length ? (
+    row.state || row.line?.excludesLocked?.length || extra ? (
       <span className="s1-vw-named">
         {name}
         {row.state ? <StateChip state={row.state} /> : null}
         <ExcludesLockedNote names={row.line?.excludesLocked} />
+        {extra}
       </span>
     ) : (
       name
@@ -636,7 +628,7 @@ function ReportedRow({
   );
 }
 
-function UnreportedRow({ row, scope1 }: { row: ResultRow; scope1: boolean }) {
+function UnreportedRow({ row, scope1, extra }: { row: ResultRow; scope1: boolean; extra?: ReactNode }) {
   // Live results: a row with nothing reported and nothing recalculated says why instead.
   if (row.state) {
     return (
@@ -644,6 +636,7 @@ function UnreportedRow({ row, scope1 }: { row: ResultRow; scope1: boolean }) {
         {scope1 ? <td className="s1-vw-category">{row.categoryLabel}</td> : <td>{row.activity}</td>}
         <td colSpan={scope1 ? 8 : 7}>
           <StateChip state={row.state} />
+          {extra}
         </td>
       </tr>
     );
@@ -779,23 +772,17 @@ function hasShare(line: ResultLine): boolean {
 
 function CalculationPane({
   line,
-  store,
-  isExamined,
   source,
   onOpenSource,
   onClose,
-  onRegisterFinding,
   material,
   detail,
 }: {
   detail?: (line: ResultLine) => ReactNode | null;
   line: ResultLine;
-  store: VerificationStore;
-  isExamined: (lineId: string, facilityId: string) => boolean;
   source: SourceRef | null;
   onOpenSource: (source: SourceRef) => void;
   onClose: () => void;
-  onRegisterFinding?: (target: FindingTarget) => void;
   /** Live results: whether the line's difference is above materiality (undefined in the demo). */
   material?: boolean;
 }) {
@@ -816,19 +803,6 @@ function CalculationPane({
   const Icon = BOX_ICON[line.box];
   const share = hasShare(line);
   const columns = share ? 6 : 5;
-  // A finding is about the line (the data point), whichever facility's card it is raised from.
-  const registerFinding = onRegisterFinding
-    ? () =>
-        onRegisterFinding({
-          dataPointId: `vr:${line.id}`,
-          label: crumbs.join(" · "),
-          delta:
-            difference === null
-              ? null
-              : `${formatSignedTonnes(difference)} tCO₂e${reported ? ` (${formatPercent(difference / reported, true)})` : ""}`,
-        })
-    : undefined;
-
   return (
     <div className="s1-vw-calc">
       <header className={`s1-vw-calc__head s1-vw-tone--${line.box}`}>
@@ -864,17 +838,7 @@ function CalculationPane({
         </button>
       </header>
       {custom ? (
-        <>
-          {custom}
-          {registerFinding ? (
-            <div className="s1-vw-actions">
-              <button className="s1-button s1-vw-action" type="button" onClick={registerFinding}>
-                <Flag className="s1-vw-ico" aria-hidden />
-                Register finding
-              </button>
-            </div>
-          ) : null}
-        </>
+        custom
       ) : (
       <div className="s1-vw-scroll">
         <table className="s1-vw-table s1-vw-facilities">
@@ -898,7 +862,6 @@ function CalculationPane({
               const diff = facilityDifference(line, facility);
               const facReported = facilityReported(line, facility);
               const facRecomputed = facilityRecomputed(line, facility);
-              const examined = isExamined(line.id, facility.facilityId);
               return (
                 <Fragment key={facility.facilityId}>
                   <tr
@@ -918,11 +881,6 @@ function CalculationPane({
                       >
                         <ChevronRight className="s1-vw-ico s1-vw-caret" aria-hidden />
                         {facility.facility}
-                        {examined ? (
-                          <span className="s1-vw-examined-tag" title="Examined">
-                            <ClipboardCheck className="s1-vw-ico" aria-label="Examined" />
-                          </span>
-                        ) : null}
                       </button>
                     </td>
                     {share ? <td className="s1-vw-num">{formatWholePercent(consolidatedShare(line, facility) ?? 1)}</td> : null}
@@ -935,16 +893,7 @@ function CalculationPane({
                   {open ? (
                     <tr className="s1-vw-cardrow">
                       <td colSpan={columns}>
-                        <CalculationCard
-                          line={line}
-                          facility={facility}
-                          examination={store.examinations[examinationKey(line.id, facility.facilityId)]}
-                          examined={examined}
-                          store={store}
-                          source={source}
-                          onOpenSource={onOpenSource}
-                          onRegisterFinding={registerFinding}
-                        />
+                        <CalculationCard line={line} facility={facility} source={source} onOpenSource={onOpenSource} />
                       </td>
                     </tr>
                   ) : null}
@@ -1055,37 +1004,18 @@ function consolidatedStep(line: ResultLine, facility: FacilityResult): CalcStep 
 function CalculationCard({
   line,
   facility,
-  examination,
-  examined,
-  store,
   source,
   onOpenSource,
-  onRegisterFinding,
 }: {
   line: ResultLine;
   facility: FacilityResult;
-  examination: Examination | undefined;
-  examined: boolean;
-  store: VerificationStore;
   source: SourceRef | null;
   onOpenSource: (source: SourceRef) => void;
-  /** Live results: register a finding on the card's line. */
-  onRegisterFinding?: () => void;
 }) {
-  const [box, setBox] = useState<"examination" | null>(null);
   const key = examinationKey(line.id, facility.facilityId);
   const title = `${facility.facility} · ${line.activity}`;
   const difference = facilityDifference(line, facility);
-  const different = differs(difference);
   const consolidated = consolidatedStep(line, facility);
-  // Live results: with no reported value to differ from, the cause is a note or something to review.
-  const CauseIcon = facility.causeTone
-    ? facility.causeTone === "review"
-      ? TriangleAlert
-      : Info
-    : different
-      ? TriangleAlert
-      : CircleCheck;
 
   return (
     <div className="s1-vw-card">
@@ -1124,109 +1054,9 @@ function CalculationCard({
           </table>
         </div>
       ) : null}
-      {facility.note ? (
-        <p className="s1-vw-card__note">
-          <Info className="s1-vw-ico" aria-hidden />
-          {facility.note}
-        </p>
-      ) : null}
-      {facility.cause ? (
-        <p className={`s1-vw-cause${causeClass(facility, different)}`}>
-          <CauseIcon className="s1-vw-ico s1-vw-cause__icon" aria-hidden />
-          <span>
-            {facility.causeBy === "system" ? (
-              <>
-                <ProvenanceLabel source="system" />{" "}
-              </>
-            ) : null}
-            {facility.cause}
-          </span>
-        </p>
-      ) : null}
       <div className="s1-vw-actions">
-        <button
-          className={`s1-button s1-vw-action${examined ? " is-done" : ""}`}
-          type="button"
-          aria-expanded={box === "examination"}
-          onClick={() => setBox(box === "examination" ? null : "examination")}
-        >
-          <ClipboardCheck className="s1-vw-ico" aria-hidden />
-          Record examination
-        </button>
         <NoteButton target={{ type: "data_point", key }} name={title} />
-        {onRegisterFinding ? (
-          <button className="s1-button s1-vw-action" type="button" onClick={onRegisterFinding}>
-            <Flag className="s1-vw-ico" aria-hidden />
-            Register finding
-          </button>
-        ) : null}
-        {examined && examination?.examinedBy ? (
-          <span className="s1-vw-examined-by">
-            <ProvenanceLabel source="human" action="examined" by={examination.examinedBy} at={examination.examinedAt} />
-          </span>
-        ) : null}
       </div>
-      {box === "examination" ? (
-        <RecordExamination
-          title={title}
-          examination={examined ? examination : undefined}
-          onCancel={() => setBox(null)}
-          onSave={() => {
-            store.recordExamination(key);
-            setBox(null);
-          }}
-          onClear={() => {
-            store.clearExamination(key);
-            setBox(null);
-          }}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function causeClass(facility: FacilityResult, different: boolean): string {
-  if (facility.causeTone === "review") return " s1-vw-cause--differs";
-  if (facility.causeTone === "note") return " s1-vw-cause--note";
-  return different ? " s1-vw-cause--differs" : " s1-vw-cause--agrees";
-}
-
-export function RecordExamination({
-  title,
-  examination,
-  onCancel,
-  onSave,
-  onClear,
-}: {
-  title: string;
-  /** The stored examination, when the facility row is already examined. */
-  examination: Examination | undefined;
-  onCancel: () => void;
-  onSave: () => void;
-  onClear: () => void;
-}) {
-  return (
-    <div className="s1-vw-box-form" role="group" aria-label={`Record examination · ${title}`}>
-      <div className="s1-vw-label">Record examination · {title}</div>
-      {examination?.examinedBy ? (
-        <p className="s1-vw-stored">
-          <ProvenanceLabel source="human" action="examined" by={examination.examinedBy} at={examination.examinedAt} />
-        </p>
-      ) : null}
-      <div className="s1-vw-form-actions">
-        {examination?.examinedBy ? (
-          <button className="s1-linklike s1-vw-clear" type="button" onClick={onClear}>
-            Clear examination
-          </button>
-        ) : null}
-        <button className="s1-button" type="button" onClick={onCancel}>
-          Cancel
-        </button>
-        <button className="s1-button s1-button--pri" type="button" onClick={onSave}>
-          Save
-        </button>
-      </div>
-      <p className="s1-muted s1-vw-help">Saves examiner, date and time to the facility row. The Examined count on the left updates.</p>
     </div>
   );
 }

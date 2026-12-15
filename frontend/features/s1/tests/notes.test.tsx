@@ -284,8 +284,9 @@ describe("notes on Verification", () => {
     for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂", "Scope 1 › Stationary combustion"]) {
       expect(screen.getByRole("button", { name: `Add a note on ${name}` })).toBeInTheDocument();
     }
-    // The first panel is open: one icon per calculation line.
+    // A line's notes sit in the row of the panels that keep a lines table (Stationary's are inside its line, at the end).
     const region = screen.getByRole("region", { name: "Calculation by line" });
+    fireEvent.click(within(region).getByRole("button", { name: /^Scope 2 › Purchased electricity/ }));
     const lineIcons = within(region).getAllByRole("button", { name: /^Add a note on (?!Scope)/ });
     expect(lineIcons.length).toBeGreaterThan(0);
 
