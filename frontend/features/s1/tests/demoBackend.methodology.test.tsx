@@ -8,6 +8,12 @@ vi.mock("../../../lib/api", async (importOriginal) => {
   return { ...actual, api: vi.fn(async (path: string, options?: never) => (await import("../demo-backend")).demoApi(path, options)) };
 });
 
+// The Biogenic box is off on Methodology review (SHOW_METHODOLOGY_BIOGENIC, Claire's "delay"); this file uses one of its rows.
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_METHODOLOGY_BIOGENIC: true,
+}));
+
 import { demoApi } from "../demo-backend";
 import { resetDemoMethodology } from "../demo-backend/methodology";
 import { rowAction } from "./methodologyMenu";
@@ -259,5 +265,22 @@ describe("the demo backend: an edit waits for Accept (MVP-436)", () => {
     expect(back.decision).toMatchObject({ status: "edited", value: "Equity Share", edited: true });
     const pending = await demoApi<MethodologyRecord>(`${BASE}/${FIELD}/revert`, { method: "POST", body: {} });
     expect(pending.decision?.status).toBe("pending");
+  });
+});
+
+describe("the demo backend's Mismatch and Not 100-year issues", () => {
+  it("raises Mismatch on a Scope 1 row naming another year, blocks Accept until Resolve, and reopens when the row changes", async () => {
+    const added = await demoApi<{ field_id: string }>(`${BASE}/rows`, { method: "POST", body: { group: "factor:scope1" } });
+    const id = encodeURIComponent(added.field_id);
+    await demoApi(`${BASE}/${id}/edit`, { method: "POST", body: { value: { database: "2024 GHG Emission Factors Hub" } } });
+    const issue = (await get()).fields.find((f) => f.field_id === added.field_id) as unknown as { issue: { code: string; resolved: boolean } };
+    expect(issue.issue).toMatchObject({ code: "mismatch", resolved: false });
+    await expect(demoApi(`${BASE}/${id}/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409 });
+    await expect(demoApi(`${BASE}/boxes/factors/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409, body: { detail: { code: "box_has_open_issues" } } });
+    const resolved = await demoApi<{ issue: { resolved: boolean } }>(`${BASE}/${id}/resolve`, { method: "POST", body: {} });
+    expect(resolved.issue.resolved).toBe(true);
+    await expect(demoApi(`${BASE}/${id}/resolve`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409 });
+    const again = await demoApi<{ issue: { resolved: boolean } }>(`${BASE}/${id}/edit`, { method: "POST", body: { value: { database: "2023 GHG Emission Factors Hub" } } });
+    expect(again.issue.resolved).toBe(false);
   });
 });

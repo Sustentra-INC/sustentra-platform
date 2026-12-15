@@ -28,7 +28,7 @@ def lacks(source_id: str, table: str) -> bool:
 
 
 def sources_with(table: str) -> list[str]:
-    return [s for s in ef_source.SOURCE_IDS if not lacks(s, table)]
+    return [s for s in ef_source.OFFERED_IDS if not lacks(s, table)]  # offered sources only (not retired)
 
 
 def missing_message(source_id: str, table: str) -> str:

@@ -461,7 +461,7 @@ def _method_answer(field: Mapping[str, Any], value: Any) -> str:
         text = f"{methodology_review.GWP_SET_LABELS.get(value['set'], value['set'])}, {value['horizon']}"
         return text + (f"; applies to: {value['applies_to']}" if value.get("applies_to") else "")
     if kind == "factor":
-        return f"{value['database']}, {value['edition']}" if value.get("edition") else str(value["database"])
+        return str(value["database"])  # an older row's edition is ignored (the Year column is dropped)
     if kind == "entity":
         return _entity_answer(value)
     raise TypeError(kind)
@@ -757,7 +757,7 @@ def _ef_source_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
                and i.get("kind") == "scope2_ef_source"]
     rows: list[list[Any]] = []
     for key, label in labels.items():
-        found = [f"{e.get('label')} ({e.get('edition')})" for e in used.get(key) or [] if isinstance(e, Mapping)]
+        found = [str(e.get("label")) for e in used.get(key) or [] if isinstance(e, Mapping)]
         rows.append([f"Emission factors, {label}", "; ".join(found) if found else "Not calculated"])
     if blocked:
         rows.append(["Scope 2 not calculated", " ".join(dict.fromkeys(str(i.get("message")) for i in blocked))])

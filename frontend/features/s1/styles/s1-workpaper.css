@@ -4981,6 +4981,17 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-box .s1-mb-actionscell .s1-mr-actions { flex-wrap: wrap; }
 .s1-mb-row { position: relative; }
 .s1-mb-edited { position: absolute; top: var(--sp-1); right: var(--sp-1); width: var(--sp-1-5); height: var(--sp-1-5); border-radius: var(--r-pill); background: var(--dot-neutral); opacity: 0.5; }
+/* A line with an open issue (emission factor or GWP row): the row is tinted and its Issue cell holds a red box with the reason. */
+.s1-mb-emptylist { margin: 0; padding: var(--sp-2) var(--sp-3); }
+.s1-mb-col-fname { width: 24%; }
+.s1-mb-col-issue { width: auto; }
+.s1-mb-col-horizon { width: 8rem; }
+.s1-mb-col-actions-sm { width: 15rem; }
+.s1-mb-tbody[data-issue] .s1-mr-actions, .s1-mb-tbody[data-issue] .s1-mb-actionscell .s1-mr-actions { flex-wrap: wrap; }
+.s1-mb-tbody[data-issue] td, .s1-mb-tbody[data-issue] th { background: color-mix(in srgb, var(--state-blocking-bg) 70%, var(--sf-card)); }
+.s1-mb-issue { display: flex; flex-direction: column; gap: var(--sp-half); padding: var(--sp-1-5) var(--sp-2-5); border: var(--hairline-width) solid var(--state-blocking-line); border-radius: var(--radius-input); background: var(--state-blocking-bg); color: var(--state-blocking-fg); font-size: var(--text-sm); }
+.s1-mb-issue__word { font-weight: var(--weight-strong); }
+.s1-mb-issue__text { overflow-wrap: anywhere; }
 .s1-mb-skip { display: block; }
 .s1-mb-unplaced__list { display: flex; flex-direction: column; margin: 0; padding: var(--sp-3) var(--sp-5); list-style: none; }
 .s1-mb-unplaced__row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); padding: var(--sp-1-5) 0; }

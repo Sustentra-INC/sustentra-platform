@@ -600,7 +600,8 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
 
 
 _VERBS = {"accept": "accepted", "choose": "chose an option for", "edit": "edited", "reject": "rejected",
-          "revert": "reverted", "add_row": "added a row to", "reveal": "revealed", "remove_row": "removed a row from"}
+          "revert": "reverted", "add_row": "added a row to", "reveal": "revealed", "remove_row": "removed a row from",
+          "resolve": "resolved an issue on"}
 
 
 def _count(n: Any, noun: str) -> str:

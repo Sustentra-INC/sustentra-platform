@@ -197,7 +197,7 @@ describe("Methodology review after the staging cleanup", () => {
   it("shows an edited value as waiting for Accept, with the edited marker", async () => {
     await open(withDecision("base_year:year", editedYear));
     const r = line("Base year and recalculation", "Base year");
-    expect(within(r).getByRole("img", { name: "Edited" }).getAttribute("title")).toMatch(/^Edited by M\. Osei/); // not "Accepted by": it is not in force yet
+    expect(within(r).getByText("Edited").getAttribute("title")).toMatch(/^Edited by M\. Osei/); // not "Accepted by": it is not in force yet
     expect(within(r).getByRole("button", { name: "Revert: Base year" })).toBeEnabled();
   });
 
@@ -207,7 +207,7 @@ describe("Methodology review after the staging cleanup", () => {
     mock.data = withDecision("base_year:year", { ...editedYear, status: "accepted" });
     fireEvent.click(within(card("Base year and recalculation")).getByRole("button", { name: "Accept: Base year and recalculation" }));
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/boxes/base_year/accept`, expect.objectContaining({ method: "POST" })]));
-    await waitFor(() => expect(within(line("Base year and recalculation", "Base year")).getByRole("img", { name: "Edited" }).getAttribute("title")).toMatch(/^Edited · Accepted by M\. Osei/));
+    await waitFor(() => expect(within(line("Base year and recalculation", "Base year")).getByText("Edited").getAttribute("title")).toMatch(/^Edited · Accepted by M\. Osei/));
   });
 
   it("decides a line by box Accept, an in-place edit and Revert, with no per-line Accept, Edit or Reject buttons", async () => {
