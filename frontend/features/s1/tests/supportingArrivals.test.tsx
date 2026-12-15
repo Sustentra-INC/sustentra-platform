@@ -59,12 +59,12 @@ describe("the demo tree's fields for documents from requests (requests.md, evide
   it("gives the row fromRequest and valuesToAccept, and rolls pendingFromRequests up every level", () => {
     const tree = replaced();
     const line = electricLine(tree);
-    expect(line.documents.find((d) => d.document_id === NEW_ID)).toMatchObject({ valuesToAccept: 2, fromRequest: { by: "M. Osei", at: AT, action: "replaced", askId: "ASK-SEED-1", replacedDocumentId: OLD_ID } });
+    expect(line.documents.find((d) => d.document_id === NEW_ID)).toMatchObject({ valuesToAccept: 3, fromRequest: { by: "M. Osei", at: AT, action: "replaced", askId: "ASK-SEED-1", replacedDocumentId: OLD_ID } });
     const s2 = tree.blocks.supporting.scopes.find((s) => s.scope === "s2")!;
     const purchased = s2.categories.find((c) => c.category === "purchased_energy")!;
     const electricity = purchased.level2s.find((l) => l.level2 === "electricity")!;
-    expect([line.pendingFromRequests, electricity.pendingFromRequests, purchased.pendingFromRequests, s2.pendingFromRequests, tree.blocks.supporting.pendingFromRequests]).toEqual([2, 2, 2, 2, 2]);
-    expect(tree.facilities.find((f) => f.facility_id === "facility-modesto")!.pendingFromRequests).toBe(2);
+    expect([line.pendingFromRequests, electricity.pendingFromRequests, purchased.pendingFromRequests, s2.pendingFromRequests, tree.blocks.supporting.pendingFromRequests]).toEqual([3, 3, 3, 3, 3]);
+    expect(tree.facilities.find((f) => f.facility_id === "facility-modesto")!.pendingFromRequests).toBe(3);
     expect(tree.blocks.summary_pendingFromRequests).toBe(0);
     expect(tree.blocks.supporting.scopes.find((s) => s.scope === "s1")!.pendingFromRequests).toBe(0);
   });
@@ -88,7 +88,7 @@ describe("the demo's arrivals and dismiss routes (requests.md)", () => {
     replaced();
     const answer = demoArrivals(null);
     expect(answer).toMatchObject({ count: 1, dismissed_at: null });
-    expect(answer.arrivals[0]).toMatchObject({ document_id: NEW_ID, file_name: SEED_FILE, action: "replaced", folder_path: MODESTO_ELECTRIC, by: "M. Osei", at: AT, values_to_accept: 2, reading: false, ask_id: "ASK-SEED-1" });
+    expect(answer.arrivals[0]).toMatchObject({ document_id: NEW_ID, file_name: SEED_FILE, action: "replaced", folder_path: MODESTO_ELECTRIC, by: "M. Osei", at: AT, values_to_accept: 3, reading: false, ask_id: "ASK-SEED-1" });
     // After `since`: nothing older.
     expect(demoArrivals("2025-09-18T00:00:00.000Z").count).toBe(0);
   });
@@ -98,7 +98,7 @@ describe("the demo's arrivals and dismiss routes (requests.md)", () => {
     const dismiss = arrivalRoutes.find((r) => r.method === "POST")!;
     const { dismissed_at } = dismiss.handle({ params: { id: "ENG" }, query: new URLSearchParams(), body: null, headers: new Headers() }) as { dismissed_at: string };
     expect(demoArrivals(null)).toEqual({ arrivals: [], count: 0, dismissed_at });
-    expect(electricLine(buildTree(null)).pendingFromRequests).toBe(2);
+    expect(electricLine(buildTree(null)).pendingFromRequests).toBe(3);
     setDemoArrivalsDismissedAt(null);
     replaced("accepted");
     expect(demoArrivals(null).count).toBe(0);
@@ -195,7 +195,7 @@ describe("Supporting documents after a save or replace (artboard 6), from the tr
     expect(row).toHaveClass("s1-et-doc--new");
     expect(within(row as HTMLElement).getByText("New from request")).toBeInTheDocument();
     expect(row.textContent).toMatch(/Saved by M\. Osei · /);
-    expect(within(row as HTMLElement).getByText("2 values to accept")).toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText("3 values to accept")).toBeInTheDocument();
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Review values" }));
     expect(open).toHaveBeenCalledWith(NEW_ID);
 
@@ -238,7 +238,7 @@ describe("Supporting documents after a save or replace (artboard 6), from the tr
 describe("the banner and the By document type rows", () => {
   const arrivals = (over: Partial<ArrivalsResponse["arrivals"][number]> = {}): ArrivalsResponse => ({
     arrivals: [
-      { document_id: NEW_ID, file_name: SEED_FILE, action: "replaced", replaced_document: null, folder_path: MODESTO_ELECTRIC, by: "M. Osei", by_user_id: "u", at: AT, values_to_accept: 2, reading: false, ask_id: "ASK-SEED-1", reply_id: "r", file_id: "f", ...over },
+      { document_id: NEW_ID, file_name: SEED_FILE, action: "replaced", replaced_document: null, folder_path: MODESTO_ELECTRIC, by: "M. Osei", by_user_id: "u", at: AT, values_to_accept: 3, reading: false, ask_id: "ASK-SEED-1", reply_id: "r", file_id: "f", ...over },
     ],
     count: 1,
     dismissed_at: null,
@@ -281,7 +281,7 @@ describe("the banner and the By document type rows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand Electricity bill" }));
     const row = screen.getAllByText(SEED_FILE).map((el) => el.closest("tr")).find(Boolean)!;
     expect(row).toHaveClass("s1-ws-row--new");
-    expect(within(row).getByText("2 values to accept")).toBeInTheDocument();
+    expect(within(row).getByText("3 values to accept")).toBeInTheDocument();
     const old = row.nextElementSibling as HTMLElement;
     expect(old).toHaveClass("s1-ws-row--superseded");
     expect(within(old).getByText("Superseded")).toBeInTheDocument();

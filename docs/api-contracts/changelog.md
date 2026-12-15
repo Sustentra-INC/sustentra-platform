@@ -1,5 +1,13 @@
 # Changelog
 
+## One definition of "a value", so the tree, the document review and Accept all agree (PRO-72, PRO-73, PRO-92, PRO-94, 14 Dec 2026)
+
+No migration, no new route, no AI call. Found on staging by Sky: the Evidence tree said "all accepted" or "120/135 accepted" while the document still offered Accept, or showed nothing left; the review header's numbers did not add up; Accept all took only some values and did not say why.
+
+- **Evidence tree counts (`values`, `accepted`, `to_review`, `issues`; changed meaning, same shape).** A value is one candidate the document review lists, not one field: a field Sustentra's AI also read counts twice (each with its own decision). A field the read missed that the reviewer must enter (the fuel type, quantity, unit, service period, facility name and address, and the refrigerant and mobile equivalents) is a value to review whether or not the read flagged it `field_not_found`. Any other empty field is nothing. Two reads of one field a reviewer accepted with different values stay one value that waits.
+- **Accept all preview and POST: new `values`** (additive): the document's values as the tree counts them. Every one is accepted now, already decided, or in `skipped` with a reason, so `values = would_accept + skipped.length`. An empty field nobody can decide is no longer in `skipped` as `empty`.
+- Frontend: the document review counts values the same way (cards only group the display), says how many values Accept all leaves and why for every reason it can give (`date_missing`, `partly_read`, `category_locked`, `awaiting_evidence` were left unsaid), and shows a card for a missed required field.
+
 ## A spreadsheet of two sites is placed row by row, never on one facility (#597, 10 Dec 2026)
 
 No migration, no new route, no AI call. Found on staging: a workbook with rows for two Setup facilities showed every row on the first one.

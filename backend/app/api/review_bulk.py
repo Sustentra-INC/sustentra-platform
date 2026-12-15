@@ -235,7 +235,7 @@ async def accept_all_preview(
     records, unbuildable = service.prepare_accepts(plan.accept, user.email or "preview", None)
     skipped = [*plan.skipped, *({"field": str(c.get("candidate_id") or ""), "reason": "invalid"} for c, _ in unbuildable)]
     return {"would_accept": len(records), "fields": [r["candidate_id"] for r in records], "skipped": skipped,
-            "held": _held(skipped), "document_id": document_id,
+            "held": _held(skipped), "values": plan.values, "document_id": document_id,
             **_agreed(results, [r["candidate_id"] for r in records])}
 
 
@@ -264,6 +264,7 @@ async def accept_all(
     )
 
     held_ai_disagrees = 0  # set by plan() below, under the lock: how many values were left for Sustentra's AI disagreeing
+    document_values = 0  # set by plan() below: the values of the document, as the Evidence tree counts them
 
     def summary_for(count: int) -> dict[str, Any]:
         return {
@@ -284,9 +285,10 @@ async def accept_all(
 
     def plan(decisions: list[dict[str, Any]]) -> Plan:
         # called with the decisions as read under the document's lock
-        nonlocal held_ai_disagrees
+        nonlocal held_ai_disagrees, document_values
         planned = _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement, partly, fuel_differs)
         held_ai_disagrees = _held(planned.skipped).get(AI_DISAGREES_REASON, 0)
+        document_values = planned.values
         return planned
 
     try:
@@ -307,6 +309,7 @@ async def accept_all(
         "accepted_fields": [r["candidate_id"] for r in records],
         "skipped": skipped,
         "held": _held(skipped),
+        "values": document_values,
         "document_id": document_id,
         **_agreed(results, [r["candidate_id"] for r in records]),
     }

@@ -78,8 +78,8 @@ describe("the demo adds a saved file as a document", () => {
     setDemoAddedDocuments([doc], fixture.values("DOC-REQ-1", SEED_FILE));
     const tree = buildTree(null);
     const line = tree.blocks.supporting.scopes.flatMap((s) => s.categories).flatMap((c) => c.level2s).flatMap((l) => l.lines).find((l) => l.line.key === target.key)!;
-    expect(line.documents.find((d) => d.document_id === "DOC-REQ-1")).toMatchObject({ file_name: SEED_FILE, values: 2, accepted: 0 });
-    // Counted as cards, like "2 values to accept" and Accept all: the kWh feeding both Scope 2 figures is one.
+    expect(line.documents.find((d) => d.document_id === "DOC-REQ-1")).toMatchObject({ file_name: SEED_FILE, values: 3, accepted: 0 });
+    // Counted as values, as the server counts them: the kWh feeding both Scope 2 figures is two values on one card.
     expect(tree.set_aside.find((d) => d.document_id === "DOC-BLOCKED")?.reason).toBe(`Superseded by ${SEED_FILE}.`);
   });
 });

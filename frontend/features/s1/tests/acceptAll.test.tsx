@@ -133,8 +133,8 @@ describe("Accept all on its own endpoints", () => {
     expect(log.filter((e) => e.kind === "review").map((e) => `${e.who} ${e.what}`)).toEqual(["M. Osei accepted 3 values in bill.pdf (Accept all)"]);
   });
 
-  it("counts the cards on screen: one reading feeding two data points is one, while the POST still sends would_accept", async () => {
-    // Two candidates with the same figure from the same spot: one card in the list.
+  it("counts values as the server does: one reading feeding two data points is two values on one card", async () => {
+    // Two candidates with the same figure from the same spot: one card in the list, two values in every count.
     const twins = valuesOf([
       { ...candidate("activity_quantity", "12400"), candidate_id: "q1" },
       { ...candidate("activity_quantity", "12400"), candidate_id: "q2" },
@@ -145,11 +145,32 @@ describe("Accept all on its own endpoints", () => {
       accept: vi.fn().mockResolvedValue({ accepted: 3, accepted_fields: ["q1", "q2", "supplier_name"], skipped: [], document_id: "DOC-1" }),
     };
     render(<Screen initial={twins} api={api} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accept all (2)" }));
-    const dialog = screen.getByRole("dialog", { name: "Accept 2 values?" });
-    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Accept 2 values" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (3)" }));
+    const dialog = screen.getByRole("dialog", { name: "Accept 3 values?" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2); // two cards listed
+    fireEvent.click(within(dialog).getByRole("button", { name: "Accept 3 values" }));
     await waitFor(() => expect(api.accept).toHaveBeenCalledWith("DOC-1", 3));
+  });
+
+  it("PRO-92: says how many values Accept all leaves and why, for every reason the server gives", async () => {
+    // Sky: "when accept all, only part of the data points are accepted". The server leaves a bill's values when its
+    // record has no accepted dates, when the read stopped partway, or when the category is locked; the screen said
+    // nothing of those, so the numbers did not add up.
+    const api: Api = {
+      preview: vi.fn().mockResolvedValue({
+        ...previewOf(["account_number"], [
+          { field: "supplier_name", reason: "date_missing" },
+          { field: "rate_schedule", reason: "date_missing" },
+          { field: "meter_number", reason: "partly_read" },
+        ]),
+        values: 4,
+      }),
+      accept: vi.fn(),
+    };
+    render(<Screen initial={FOUR()} api={api} />);
+    expect(await screen.findByRole("button", { name: "Accept all (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "3 values need a look first" })).toBeInTheDocument();
+    expect(screen.getByText("Left for you: 2 on a bill with no accepted service dates, 1 from a read that stopped partway.")).toBeInTheDocument();
   });
 
   it("is hidden when would_accept is 0, and the look-first line goes to the first skipped value", async () => {

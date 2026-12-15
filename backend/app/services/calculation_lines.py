@@ -940,21 +940,24 @@ def in_summary_block(slots: Iterable[Slot]) -> bool:
 
 # --- numbers of a set of records ------------------------------------------------------------
 def tally(records: Iterable[ReviewedRecord]) -> dict[str, int]:
-    """values / accepted / to_review / issues over the fields of the records that count as a value: an empty
-    field nobody can decide is left out (``ReviewedField.counts_as_value``)."""
+    """values / accepted / to_review / issues over the values of the records: one per candidate the review screen
+    lists (a field Sustentra's AI also read has two), and only those that count as a value (``value_counts``: an
+    empty field nobody can decide is left out). Two reads of one field that a reviewer accepted with different
+    values are one value that waits (``conflict``)."""
 
     counts = {"values": 0, "accepted": 0, "to_review": 0, "issues": 0}
     for record in records:
-        for item in record.fields.values():
-            if not item.counts_as_value:
-                continue
-            counts["values"] += 1
-            if item.status in REVIEWED:
-                counts["accepted"] += 1
-            elif item.status == "unreviewed":
-                counts["to_review"] += 1
-            else:  # rejected, needs more evidence
-                counts["issues"] += 1
+        for field_ in record.fields.values():
+            for item in field_.each():
+                if not item.counts_as_value:
+                    continue
+                counts["values"] += 1
+                if item.status in REVIEWED:
+                    counts["accepted"] += 1
+                elif item.status == "unreviewed":
+                    counts["to_review"] += 1
+                else:  # rejected, needs more evidence
+                    counts["issues"] += 1
     return counts
 
 
