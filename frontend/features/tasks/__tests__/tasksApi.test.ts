@@ -30,6 +30,7 @@ beforeEach(() => {
 describe("tasks API paths", () => {
   it("calls the org-scoped task and notification routes", async () => {
     await listAssignees("o1");
+    await listAssignees("o1", "e 1");
     await createTask("o1", { title: "Review", assignee_user_id: "u2" });
     await listMyTasks("o1", { relation: "requested", status: "open" });
     await listMyTasks("o1", { relation: "assigned", status: "" });
@@ -42,6 +43,7 @@ describe("tasks API paths", () => {
     await markAllNotificationsRead("o1");
     expect(calls.map((c) => `${c.options?.method ?? "GET"} ${c.path}`)).toEqual([
       "GET /orgs/o1/tasks/assignees",
+      "GET /orgs/o1/tasks/assignees?engagement_id=e%201",
       "POST /orgs/o1/tasks",
       "GET /orgs/o1/tasks/mine?relation=requested&status=open",
       "GET /orgs/o1/tasks/mine?relation=assigned",
@@ -53,7 +55,7 @@ describe("tasks API paths", () => {
       "POST /orgs/o1/notifications/n1/read",
       "POST /orgs/o1/notifications/read-all",
     ]);
-    expect(calls[1].options?.body).toEqual({ title: "Review", assignee_user_id: "u2" });
+    expect(calls[2].options?.body).toEqual({ title: "Review", assignee_user_id: "u2" });
   });
 
   it("encodes ids in the path", async () => {

@@ -8,6 +8,20 @@ import { Dropdown } from "../s1/components/Dropdown";
 import type { AssignTarget } from "./AssignTaskContext";
 import { createTask, listAssignees, todayIso, type Assignee } from "./tasksApi";
 
+/** What went wrong, in words that say what to do. The server's 422 detail tells the causes apart. */
+function problemFor(error: unknown, person: string | null): string {
+  if (!(error instanceof ApiError)) return "Could not assign the task. Nothing was sent. Try again.";
+  if (error.status === 429) return "You have assigned a lot of tasks in the last hour. Try again a little later.";
+  if (error.status === 422 && error.detail === "assignee_not_member") {
+    return `${person ?? "That person"} is not on this engagement's team, so they could not open the task. Choose another teammate, or add them to the team first.`;
+  }
+  if (error.status === 422 && /does not exist in this engagement/i.test(error.detail)) {
+    return "This item is no longer in the engagement, so it cannot be assigned. Reload the page and try again.";
+  }
+  if (error.status === 422) return "That person cannot be assigned this task. Choose another teammate.";
+  return "Could not assign the task. Nothing was sent. Try again.";
+}
+
 /**
  * "Assign to…": pick a teammate, add a note and an optional due date. The person is told in Sustentra
  * and by email (the email says only who assigned a task, with a link to the app; nothing about the work). On the shared Dialog:
@@ -36,13 +50,13 @@ export function AssignTaskDialog({
 
   useEffect(() => {
     let active = true;
-    listAssignees(orgId)
+    listAssignees(orgId, engagementId)
       .then((result) => active && setPeople(result.items))
       .catch(() => active && setLoadFailed(true));
     return () => {
       active = false;
     };
-  }, [orgId]);
+  }, [orgId, engagementId]);
 
   const close = () => {
     if (!pending) onClose();
@@ -63,13 +77,7 @@ export function AssignTaskDialog({
       });
       setAssignedTo(task.assignee_name);
     } catch (error) {
-      setProblem(
-        error instanceof ApiError && error.status === 429
-          ? "You have assigned a lot of tasks in the last hour. Try again a little later."
-          : error instanceof ApiError && error.status === 422
-            ? "That person cannot be assigned this task. Choose another teammate."
-            : "Could not assign the task. Nothing was sent. Try again.",
-      );
+      setProblem(problemFor(error, people?.find((p) => p.id === assigneeId)?.name ?? null));
     } finally {
       setPending(false);
     }

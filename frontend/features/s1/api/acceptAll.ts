@@ -8,7 +8,18 @@ import type { ReviewValue } from "../types/review";
  */
 
 /** Why the preview leaves a value. `ai_reading`: Sustentra's AI reads are never accepted in bulk. `ai_disagrees`: the rules and Sustentra's AI read different values; a person decides it. */
-export type AcceptAllSkipReason = "already_decided" | "awaiting_evidence" | "flagged" | "ai_reading" | "ai_disagrees" | "empty" | "not_selected" | "invalid" | "category_locked";
+export type AcceptAllSkipReason =
+  | "already_decided"
+  | "awaiting_evidence"
+  | "flagged"
+  | "ai_reading"
+  | "ai_disagrees"
+  | "date_missing"
+  | "empty"
+  | "not_selected"
+  | "invalid"
+  | "category_locked"
+  | "partly_read";
 
 export interface AcceptAllSkip {
   /** The candidate id. */
@@ -30,6 +41,8 @@ export interface AcceptAllPreview {
   /** Candidate ids it would accept. */
   fields: string[];
   skipped: AcceptAllSkip[];
+  /** The values of the document, counted as the Evidence tree counts them: each is accepted, already decided or in `skipped`. */
+  values?: number;
   document_id: string;
 }
 
@@ -57,8 +70,19 @@ export function candidateIdOf(value: ReviewValue): string {
   return typeof candidate?.candidate_id === "string" ? candidate.candidate_id : value.id;
 }
 
-/** Skipped values that need a person's look: not those already decided, waiting on the client, or not asked for. */
-export const NEEDS_A_LOOK: ReadonlySet<AcceptAllSkipReason> = new Set(["flagged", "ai_reading", "ai_disagrees", "empty", "invalid"]);
+/** Skipped values Accept all leaves for a person, each with a reason the screen words: not those already decided or not
+ *  asked for. Every other reason is said, so what is accepted plus what is left adds up to the document's values. */
+export const NEEDS_A_LOOK: ReadonlySet<AcceptAllSkipReason> = new Set([
+  "flagged",
+  "ai_reading",
+  "ai_disagrees",
+  "date_missing",
+  "empty",
+  "invalid",
+  "category_locked",
+  "partly_read",
+  "awaiting_evidence",
+]);
 
 /** The code of an accept-all refusal (`{"detail": "count_changed", "current_count": 9}`), or null. */
 export function acceptAllCode(error: unknown): string | null {

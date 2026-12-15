@@ -19,13 +19,14 @@ Conventions:
 Who a task can be given to: the org's active people.
 
 - Who: any signed-in user of the org.
+- Query `engagement_id` (optional): only the people who can open that engagement (org admins, and members on its team), the same people `POST /tasks` accepts for it. An engagement that is not this organization's, or that the caller cannot see, is `422`.
 - Response `200` (max 500, by name):
 
 ```json
 { "items": [ { "id": "5d1c0000-0000-4000-8000-000000000001", "name": "Jane Doe", "email": "jane@acme.com", "role": "org_member" } ] }
 ```
 
-- UI notes: "Assign to" picker in the New task dialog. Note: an org_member who is not on the chosen engagement is refused at create time (`assignee_not_member`), so filter by the engagement's members when an engagement is selected (see [members-and-invites.md](members-and-invites.md)).
+- UI notes: "Assign to" picker in the New task dialog. Note: an org_member who is not on the chosen engagement is refused at create time (`assignee_not_member`), so ask with `engagement_id` when an engagement is selected (see [members-and-invites.md](members-and-invites.md)).
 
 ### POST /api/v1/orgs/{org_id}/tasks  `[live on staging]`
 
