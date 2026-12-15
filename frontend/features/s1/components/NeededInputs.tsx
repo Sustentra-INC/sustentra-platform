@@ -80,59 +80,88 @@ function SavedFuelLine({ fuelKey, fuel, options, settings, save }: { fuelKey: st
   );
 }
 
-function NumberLine({ label, placeholder, valid, store, ariaLabel }: { label: string; placeholder: string; valid: (n: number) => boolean; store: (n: number) => Promise<string | null>; ariaLabel: string }) {
-  const [text, setText] = useState("");
+/**
+ * A number input line. Shown while it is asked for and after it is saved: the saved value is in the field, Save changes
+ * it and Clear removes it.
+ */
+function NumberLine({
+  label,
+  placeholder,
+  valid,
+  current,
+  store,
+  ariaLabel,
+  readOnly,
+}: {
+  label: string;
+  placeholder: string;
+  valid: (n: number) => boolean;
+  /** The saved value, if any. */
+  current: number | undefined;
+  /** Saves the number, or clears the input when null. */
+  store: (n: number | null) => Promise<string | null>;
+  ariaLabel: string;
+  readOnly: boolean;
+}) {
+  const saved = current === undefined ? "" : String(current);
+  const [text, setText] = useState(saved);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const n = steamNumber(text);
+  const run = async (value: number | null) => {
+    setBusy(true);
+    const failure = await store(value);
+    setError(failure);
+    if (!failure && value === null) setText("");
+    setBusy(false);
+  };
   return (
     <Line error={error}>
       <span>{label}</span>
-      <input className="s1-input s1-ni__input" inputMode="decimal" aria-label={ariaLabel} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
-      <button
-        className="s1-button s1-button--compact"
-        type="button"
-        disabled={busy || !text.trim() || !valid(n)}
-        onClick={async () => {
-          setBusy(true);
-          const failure = await store(n);
-          setError(failure);
-          if (!failure) setText("");
-          setBusy(false);
-        }}
-      >
+      <input className="s1-input s1-ni__input" inputMode="decimal" aria-label={ariaLabel} placeholder={placeholder} value={text} disabled={readOnly} onChange={(e) => setText(e.target.value)} />
+      <button className="s1-button s1-button--compact" type="button" disabled={readOnly || busy || !text.trim() || text.trim() === saved || !valid(n)} onClick={() => void run(n)}>
         Save
       </button>
+      {current !== undefined ? (
+        <button className="s1-linklike" type="button" disabled={readOnly || busy} onClick={() => void run(null)}>
+          Clear
+        </button>
+      ) : null}
     </Line>
   );
 }
 
-function CertificatesLine({ settings, save }: { settings: RecalculationSettings; save: Save }) {
+function CertificatesLine({ settings, save, readOnly }: { settings: RecalculationSettings; save: Save; readOnly: boolean }) {
   const [label, setLabel] = useState("");
   const [mwh, setMwh] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const mwhValue = steamNumber(mwh);
+  const list = settings.certificates ?? [];
+  const write = async (next: typeof list) => {
+    setBusy(true);
+    const failure = await save({ ...settings, certificates: next });
+    setError(failure);
+    if (!failure) {
+      setLabel("");
+      setMwh("");
+    }
+    setBusy(false);
+  };
   return (
     <Line error={error}>
       <span>Renewable energy certificates</span>
-      <input className="s1-input s1-ni__input" aria-label="Certificate" placeholder="Certificate" value={label} onChange={(e) => setLabel(e.target.value)} />
-      <input className="s1-input s1-ni__input" aria-label="MWh" inputMode="decimal" placeholder="MWh" value={mwh} onChange={(e) => setMwh(e.target.value)} />
-      <button
-        className="s1-button s1-button--compact"
-        type="button"
-        disabled={busy || !label.trim() || !(mwhValue > 0)}
-        onClick={async () => {
-          setBusy(true);
-          const failure = await save({ ...settings, certificates: [...(settings.certificates ?? []), { label: label.trim(), mwh: mwhValue }] });
-          setError(failure);
-          if (!failure) {
-            setLabel("");
-            setMwh("");
-          }
-          setBusy(false);
-        }}
-      >
+      {list.map((c, i) => (
+        <span key={`${c.label}|${i}`}>
+          {c.label} · {c.mwh} MWh{" "}
+          <button className="s1-linklike" type="button" disabled={readOnly || busy} aria-label={`Remove certificate ${c.label}`} onClick={() => void write(list.filter((_, j) => j !== i))}>
+            Remove
+          </button>
+        </span>
+      ))}
+      <input className="s1-input s1-ni__input" aria-label="Certificate" placeholder="Certificate" value={label} disabled={readOnly} onChange={(e) => setLabel(e.target.value)} />
+      <input className="s1-input s1-ni__input" aria-label="MWh" inputMode="decimal" placeholder="MWh" value={mwh} disabled={readOnly} onChange={(e) => setMwh(e.target.value)} />
+      <button className="s1-button s1-button--compact" type="button" disabled={readOnly || busy || !label.trim() || !(mwhValue > 0)} onClick={() => void write([...list, { label: label.trim(), mwh: mwhValue }])}>
         Add
       </button>
     </Line>
@@ -157,67 +186,89 @@ export function neededInputRows({
   settings,
   lines,
   save,
+  readOnly = false,
 }: {
   result: Recalculation;
   reference: RecalculationReference;
   settings: RecalculationSettings;
   lines: ResultLine[];
   save: Save;
+  /** A role that cannot write: the lines show, no control works. */
+  readOnly?: boolean;
 }): Record<string, ReactNode> {
   const rows: Record<string, ReactNode[]> = {};
   const add = (row: string, node: ReactNode) => (rows[row] ??= []).push(node);
   const activeSet = result.gwp_refrigerant_set ?? result.gwp_set;
   const entryOf = (v: number | { value: number; gwp_set: string }) => (typeof v === "number" ? { value: v, gwp_set: "" } : v);
+  const asks = result.needs_input;
 
-  for (const ask of result.needs_input) {
-    const key = ask.key ?? "";
-    if (ask.kind === "fuel_choice") add(key.startsWith("mobile") ? "s1-mobile" : "s1-stationary", <FuelLine key={`fuel|${key}`} ask={ask} settings={settings} save={save} />);
-    if (ask.kind === "refrigerant_gwp")
-      add(
-        "s1-fugitive",
-        <NumberLine
-          key={`gwp|${key}`}
-          label={`GWP of ${key}${activeSet ? ` (${activeSet})` : ""}`}
-          placeholder="100-year GWP"
-          ariaLabel={`GWP of ${key}`}
-          valid={(n) => n >= 0}
-          store={(n) => {
-            const refrigerant_gwps = { ...(settings.refrigerant_gwps ?? {}) };
-            for (const [gas, v] of Object.entries(refrigerant_gwps)) if (entryOf(v).gwp_set !== activeSet) refrigerant_gwps[gas] = v;
-            refrigerant_gwps[key] = { value: n, gwp_set: activeSet ?? "" };
-            return save({ ...settings, refrigerant_gwps });
-          }}
-        />
-      );
-    if (ask.kind === "steam_heat_content")
-      add(
-        "s2l-steam",
-        <NumberLine
-          key={`steam|${key}`}
-          label={`Steam heat content, ${key}`}
-          placeholder="Btu per lb, e.g. 1,194"
-          ariaLabel={`Steam heat content: ${key}`}
-          valid={(n) => n >= 500 && n <= 1600}
-          store={(n) => save({ ...settings, steam_heat_content: { ...(settings.steam_heat_content ?? {}), [key]: n } })}
-        />
-      );
-  }
+  for (const ask of asks) if (ask.kind === "fuel_choice") add((ask.key ?? "").startsWith("mobile") ? "s1-mobile" : "s1-stationary", <FuelLine key={`fuel|${ask.key}`} ask={ask} settings={settings} save={save} />);
   // A saved fuel choice stays visible, to change or clear.
-  const asked = new Set(result.needs_input.filter((a) => a.kind === "fuel_choice").map((a) => a.key));
+  const asked = new Set(asks.filter((a) => a.kind === "fuel_choice").map((a) => a.key));
   for (const [key, fuel] of Object.entries(settings.fuel_choices ?? {})) {
     if (asked.has(key)) continue;
     const mobile = key.startsWith("mobile");
     add(mobile ? "s1-mobile" : "s1-stationary", <SavedFuelLine key={`fuelsaved|${key}`} fuelKey={key} fuel={fuel} options={(mobile ? reference.mobile_fuels : reference.stationary_fuels) ?? []} settings={settings} save={save} />);
   }
-  // Market-based electricity with no certificates entered equals location-based: the certificates are the input.
+
+  // Refrigerant GWP: asked, or saved under the set the refrigerants use (another set's entries stay as entered).
+  const savedGwp = Object.entries(settings.refrigerant_gwps ?? {}).filter(([, v]) => entryOf(v).gwp_set === activeSet);
+  const gases = [...new Set([...asks.filter((a) => a.kind === "refrigerant_gwp").map((a) => a.key ?? ""), ...savedGwp.map(([g]) => g)])];
+  for (const key of gases) {
+    const saved = settings.refrigerant_gwps?.[key];
+    add(
+      "s1-fugitive",
+      <NumberLine
+        key={`gwp|${key}`}
+        label={`GWP of ${key}${activeSet ? ` (${activeSet})` : ""}`}
+        placeholder="100-year GWP"
+        ariaLabel={`GWP of ${key}`}
+        readOnly={readOnly}
+        valid={(n) => n >= 0}
+        current={saved !== undefined && entryOf(saved).gwp_set === activeSet ? entryOf(saved).value : undefined}
+        store={(n) => {
+          const refrigerant_gwps = { ...(settings.refrigerant_gwps ?? {}) };
+          if (n === null) delete refrigerant_gwps[key];
+          else refrigerant_gwps[key] = { value: n, gwp_set: activeSet ?? "" };
+          return save({ ...settings, refrigerant_gwps });
+        }}
+      />
+    );
+  }
+
+  // Steam heat content: asked, or saved.
+  const sites = [...new Set([...asks.filter((a) => a.kind === "steam_heat_content").map((a) => a.key ?? ""), ...Object.keys(settings.steam_heat_content ?? {})])];
+  for (const key of sites)
+    add(
+      "s2l-steam",
+      <NumberLine
+        key={`steam|${key}`}
+        label={`Steam heat content, ${key}`}
+        placeholder="Btu per lb, e.g. 1,194"
+        ariaLabel={`Steam heat content: ${key}`}
+        readOnly={readOnly}
+        valid={(n) => n >= 500 && n <= 1600}
+        current={settings.steam_heat_content?.[key]}
+        store={(n) => {
+          const steam_heat_content = { ...(settings.steam_heat_content ?? {}) };
+          if (n === null) delete steam_heat_content[key];
+          else steam_heat_content[key] = n;
+          return save({ ...settings, steam_heat_content });
+        }}
+      />
+    );
+
+  // Certificates: market-based electricity reads them, so the line stays by its row, with what is saved.
   const hasElectricity = lines.some((l) => l.id === "s2m-electricity" && !l.locked && l.facilities);
-  if (hasElectricity && !(settings.certificates ?? []).length) add("s2m-electricity", <CertificatesLine key="recs" settings={settings} save={save} />);
-  // A reported total nothing has filled (no summary document, none typed): it is entered where it is missing.
+  if (hasElectricity || (settings.certificates ?? []).length) add("s2m-electricity", <CertificatesLine key="recs" settings={settings} save={save} readOnly={readOnly} />);
+
+  // A reported total: while it is missing, and once typed (to change or clear it).
   for (const line of lines) {
     const key = reportedKey(line.id);
-    if (!key || line.locked || !line.facilities || lineReported(line) !== null) continue;
+    if (!key || line.locked || !line.facilities) continue;
     const point = reference.reported_data_points.find((p) => p.key === key);
-    if (!point || settings.reported?.[key] !== undefined) continue;
+    const typed = settings.reported?.[key];
+    if (!point || (lineReported(line) !== null && typed === undefined)) continue;
     add(
       line.id,
       <NumberLine
@@ -225,8 +276,15 @@ export function neededInputRows({
         label={`Reported ${point.label}`}
         placeholder={point.unit === "t CO2e" ? "tCO₂e" : point.unit}
         ariaLabel={`Reported: ${point.label}`}
+        readOnly={readOnly}
         valid={(n) => Number.isFinite(n)}
-        store={(n) => save({ ...settings, reported: { ...(settings.reported ?? {}), [key]: n } })}
+        current={typed}
+        store={(n) => {
+          const reported = { ...(settings.reported ?? {}) };
+          if (n === null) delete reported[key];
+          else reported[key] = n;
+          return save({ ...settings, reported });
+        }}
       />
     );
   }

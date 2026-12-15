@@ -3,10 +3,10 @@
 import { isLockedLine, type CalculationLine } from "../api/recalculation";
 import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { IconLock } from "./icons";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SignOffContext } from "./SignOff";
 
-import { lineRecomputed, lineReported } from "../utils/verificationTable";
+import { formatSignedTonnes, lineRecomputed, lineReported } from "../utils/verificationTable";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
 import {
   documentsBasis,
@@ -20,18 +20,29 @@ import {
   uncountedHint,
   uncountedGroups,
   uncountedMessage,
+  type QualityCheck,
   type Recalculation,
   type RecalculationReference,
 } from "../api/recalculation";
 import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig, RecalculationSettings } from "../types";
+import type { Finding } from "../types/verification";
 import type { VerificationStore } from "../verification/verificationStore";
 import { CalculationPanels, panelIds } from "./CalculationPanels";
-import { QualityChecksPanel } from "./QualityChecksPanel";
+import { QualityChecksPanel, QualityFlagLines } from "./QualityChecksPanel";
 import { SHOW_RECALCULATION_INPUTS_BOX } from "../constants/features";
 import { neededInputRows } from "./NeededInputs";
 import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
+
+/** The Results row a data quality finding's category belongs to. */
+function rowOfCategory(category: string): string | null {
+  if (category.startsWith("stationary")) return "s1-stationary";
+  if (category.startsWith("mobile")) return "s1-mobile";
+  if (category.startsWith("fugitive")) return "s1-fugitive";
+  const energy = /^purchased_(electricity|steam|heating|cooling)/.exec(category);
+  return energy ? `s2l-${energy[1]}` : null;
+}
 
 /** The Results rows whose drawer shows the per-line calculation panel (row id to panel id). */
 const DRAWER_PANELS: Record<string, string> = {
@@ -58,6 +69,7 @@ export function BackendVerificationResults({
   engagement,
   store,
   onSaveInputs,
+  onSaveFinding,
   onError,
   onOpenDocument,
   focusLineKey,
@@ -74,6 +86,8 @@ export function BackendVerificationResults({
   store: VerificationStore;
   /** Saves settings.recalculation on the engagement; rejects with the API error. */
   onSaveInputs: (next: RecalculationSettings) => Promise<void>;
+  /** Saves a just-registered finding; resolves once the server has it, rejects (error already shown) when not. */
+  onSaveFinding?: (finding: Finding) => Promise<void>;
   /** True when the error was handled (e.g. the session ended). */
   onError: (error: unknown) => boolean;
   /** Opens a reviewed record's document (Extraction review) from the Source pane. */
@@ -181,6 +195,30 @@ export function BackendVerificationResults({
   // A line whose category is not in scope for this engagement is a stub (no results): listed, never opened.
   const openLines = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l));
   const lockedLines = (result.calculation_lines ?? []).filter(isLockedLine);
+  // The compact lines by their rows: the inputs with no other screen, and the open duplicate and overlap flags.
+  // `save` reads a ref only when a field is saved, never while rendering.
+  const needed = SHOW_RECALCULATION_INPUTS_BOX
+    ? {}
+    : // eslint-disable-next-line react-hooks/refs
+      neededInputRows({ result, reference, settings: engagement.recalculation ?? {}, lines: live.lines, save: (next) => save(next, { quiet: true }), readOnly: !canDecide });
+  const flagRows: Record<string, QualityCheck[]> = {};
+  for (const check of result.quality_checks ?? []) {
+    const row = rowOfCategory(check.category);
+    if (row) (flagRows[row] ??= []).push(check);
+  }
+  const rowExtras: Record<string, ReactNode> = { ...needed };
+  if (!SHOW_RECALCULATION_INPUTS_BOX)
+    for (const [row, checks] of Object.entries(flagRows))
+      rowExtras[row] = (
+        <>
+          {needed[row]}
+          <QualityFlagLines
+            checks={checks}
+            onOpenDocument={onOpenDocument ? (documentId) => onOpenDocument(documentId) : undefined}
+            onResolve={canDecide ? (findingId, resolution, reason) => resolveQualityFinding(engagementId, findingId, resolution, reason).then(() => setDecided((n) => n + 1)) : undefined}
+          />
+        </>
+      );
   const calculationProps = {
     engagementId: result.engagement_id,
     lines: openLines,
@@ -218,7 +256,9 @@ export function BackendVerificationResults({
       basis={resultsBasis(result)}
       onOpenDocument={onOpenDocument}
       liveMateriality={result.tolerance_pct / 100}
-      lineDetail={(line) => {
+      registerFindings
+      onSaveFinding={onSaveFinding}
+      lineDetail={(line, tools) => {
         const only = DRAWER_PANELS[line.id];
         // No line (and no unplaced record) in this panel: the drawer keeps its facility table.
         if (!only || !panelIds(openLines, result.calculation_unplaced).includes(only)) return null;
@@ -229,20 +269,31 @@ export function BackendVerificationResults({
             only={only}
             totals={{ reported, recomputed, difference: reported === null || recomputed === null ? null : recomputed - reported }}
             {...calculationProps}
+            onRegisterFinding={tools.registerFinding ? () => tools.registerFinding?.() : undefined}
           />
         );
       }}
-      panels={
+      panels={(tools) =>
         openLines.length || lockedLines.length ? (
           <>
-            {openLines.length ? <CalculationPanels {...calculationProps} focusLineKey={focusLineKey} /> : null}
+            {openLines.length ? (
+              <CalculationPanels
+                {...calculationProps}
+                focusLineKey={focusLineKey}
+                onRegisterFinding={(l) =>
+                  tools.registerFinding({
+                    dataPointId: "vr:s1-stationary",
+                    label: `Scope 1 · Stationary combustion · ${l.level2}`,
+                    delta: l.difference_t === null ? null : `${formatSignedTonnes(l.difference_t)} tCO₂e`,
+                  })
+                }
+              />
+            ) : null}
             <LockedLines lines={lockedLines} />
           </>
         ) : null
       }
-      // `save` reads a ref only when a field is saved, never while rendering.
-      // eslint-disable-next-line react-hooks/refs
-      rowExtras={SHOW_RECALCULATION_INPUTS_BOX ? undefined : neededInputRows({ result, reference, settings: engagement.recalculation ?? {}, lines: live.lines, save: (next) => save(next, { quiet: true }) })}
+      rowExtras={rowExtras}
       inputs={
         SHOW_RECALCULATION_INPUTS_BOX ? (
         <>

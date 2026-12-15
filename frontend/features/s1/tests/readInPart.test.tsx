@@ -79,11 +79,11 @@ describe("Methodology review: a read in part", () => {
     expect(screen.queryByTestId("mr-read-in-part")).toBeNull();
   });
 
-  it("shows parts that disagree on a suggestion, with both pages", async () => {
+  it("shows no conflict line under a suggestion whose parts disagree", async () => {
     mock.data = review(null, { conflicting: true, conflict_note: "Part 2 says Yes (p. 4); part 7 says No (p. 31)" });
     render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
-    const note = await screen.findByTestId("mr-conflict");
-    expect(note.textContent).toBe("The documents disagree: Part 2 says Yes (p. 4); part 7 says No (p. 31). Check both before you accept.");
+    await screen.findByText("Consolidation approach");
+    expect(screen.queryByTestId("mr-conflict")).toBeNull();
   });
 });
 

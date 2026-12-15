@@ -26,22 +26,31 @@ type OpenDocument = (documentId: string, valueId?: string) => void;
 type Inputs = Record<string, TraceInput>;
 type Side = "company" | "recomputed";
 
-const DASH = "—";
+export const DASH = "—";
 const GAS_LABEL: Record<string, string> = { CO2: "CO₂", CH4: "CH₄", N2O: "N₂O" };
 /** The order Claire's design lists the gases in. */
 const GAS_ORDER = ["CH4", "N2O", "CO2"];
-const METHOD = "EPA stationary combustion guidance (2023)";
 const METHOD_EQUATION = "Emissions (mtCO₂e) = Σ per gas [ Fuel × emission factor × GWP ], equation chosen per gas";
+
+/** The method as the backend names it: its chosen route, with the edition of the factors it cites. */
+function methodLabel(trace: LineTrace): string {
+  const method = (trace.choices ?? []).find((c) => c.id === "method");
+  const option = method?.options.find((o) => o.id === method.chosen);
+  if (!option) return DASH;
+  const cite = option.citation;
+  const edition = cite?.citation ?? [cite?.dataset, cite?.edition].filter(Boolean).join(" ");
+  return edition ? `${option.label} · ${edition}` : option.label;
+}
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isSingle = (op: TraceOperation) => op.terms.length === 1 && op.terms[0].operand.column === op.result.column;
 const hasValue = (op: TraceOperation | undefined) => Boolean(op) && op?.result.value !== null && op?.result.value !== undefined;
-const Missing = () => <em className="s1-sp-missing">not reported</em>;
+export const Missing = () => <em className="s1-sp-missing">not reported</em>;
 
 /* ------------------------------------------ the equation grid ------------------------------------------ */
 
 /** One column of an equation: its Company and Recomputed cells, and the operator that follows it. */
-interface Col {
+export interface Col {
   key: string;
   head: ReactNode;
   company: ReactNode;
@@ -54,7 +63,7 @@ interface Col {
   heat?: boolean;
 }
 
-function EquationTable({ cols, name, wide = false }: { cols: Col[]; name: string; wide?: boolean }) {
+export function EquationTable({ cols, name, wide = false }: { cols: Col[]; name: string; wide?: boolean }) {
   const cells = (side: Side) =>
     cols.map((c, i) => (
       <Fragment key={`${side}${i}`}>
@@ -91,7 +100,7 @@ function EquationTable({ cols, name, wide = false }: { cols: Col[]; name: string
   );
 }
 
-function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="s1-sp-sec" aria-label={title}>
       <header className="s1-sp-sec__head">
@@ -181,7 +190,7 @@ function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = 
 const confirmed = (v: CompanyValue | undefined): v is CompanyValue & { value: number } =>
   Boolean(v) && (v?.status === "accepted" || v?.status === "edited") && isNumber(v?.value);
 
-function Step1({ block, ctx, trace }: { trace: LineTrace; block: TraceBlock; ctx: Ctx }) {
+function Step1({ block, ctx, trace, companyFigures }: { trace: LineTrace; block: TraceBlock; ctx: Ctx; companyFigures?: StationaryExtras["companyFigures"] }) {
   const shape = block.recomputed ?? block.company;
   const input = shape?.result.input_id ? ctx.inputs[shape.result.input_id] : undefined;
   const rows: TraceInputRow[] = input?.rows ?? [];
@@ -201,7 +210,15 @@ function Step1({ block, ctx, trace }: { trace: LineTrace; block: TraceBlock; ctx
   );
 
   return (
-    <Section title="Step 1 · Activity data" aside={<BlockNotes block={block} name="Step 1" />}>
+    <Section
+      title="Step 1 · Activity data"
+      aside={
+        <>
+          {companyFigures?.button}
+          <BlockNotes block={block} name="Step 1" />
+        </>
+      }
+    >
       <div className="s1-vw-scroll">
         <table className="s1-sp-t1" aria-label="Step 1 · Activity data">
           <thead>
@@ -261,6 +278,7 @@ function Step1({ block, ctx, trace }: { trace: LineTrace; block: TraceBlock; ctx
           </tbody>
         </table>
       </div>
+      {companyFigures?.form}
     </Section>
   );
 }
@@ -302,14 +320,29 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx }: { trace: LineTrace; blo
   const emissions = (gas: string) => blocks.find((b) => b.id === `emissions.${gas}`);
   const gwpOf = (gas: string) => blocks.find((b) => b.id === `gwp.${gas}`);
   const gases = GAS_ORDER.filter((g) => emissions(g));
+  const efChoice = (trace.choices ?? []).find((c) => c.id === "ef_source");
+  const hhvChoice = (trace.choices ?? []).find((c) => c.id === "hhv_source");
   return (
     <Section
       title="Step 3 · Emissions by gas"
       aside={
         <>
-          <span className="s1-sp-pick">
-            <span className="s1-sp-pick__label">Emission factor source</span> {efSource ?? DASH}
-          </span>
+          {efChoice ? (
+            <span className="s1-sp-pick">
+              <span className="s1-sp-pick__label">Emission factor source</span>
+              <ChoicePills choice={efChoice} compact as="select" onOpenDocument={ctx.onOpenDocument} />
+            </span>
+          ) : (
+            <span className="s1-sp-pick">
+              <span className="s1-sp-pick__label">Emission factor source</span> {efSource ?? DASH}
+            </span>
+          )}
+          {hhvChoice ? (
+            <span className="s1-sp-pick">
+              <span className="s1-sp-pick__label">Heat content source</span>
+              <ChoicePills choice={hhvChoice} compact as="select" onOpenDocument={ctx.onOpenDocument} />
+            </span>
+          ) : null}
           <span className="s1-sp-pick">
             <span className="s1-sp-pick__label">GWP set</span> {gwpSet}
           </span>
@@ -391,24 +424,42 @@ function Results({ blocks, ctx }: { blocks: TraceBlock[]; ctx: Ctx }) {
 
 /* ------------------------------------------ the panel ------------------------------------------ */
 
-/** Accept examines the line: the examination keys it writes, in the verification store. */
+/**
+ * Accept examines the line: `key` is the line's own examination. The Results box counts a fuel row, so `rollup` marks that
+ * row examined only once every line of the fuel (`siblings`, with this one) is.
+ */
 export interface AcceptProps {
-  keys: string[];
+  key: string;
+  rollup?: { key: string; siblings: string[] };
   store: VerificationStore;
 }
 
+/** What a stationary panel gets from the page besides the trace: its Accept, the company-figures entry, Register finding. */
+export interface StationaryExtras {
+  /** "Kent Cannery · Natural gas": what the sign-off and notes name. */
+  name: string;
+  /** The backend's GWP wording (Methodology review's choice), shown as given. */
+  gwpSet: string;
+  accept: AcceptProps;
+  /** "Edit company figures" until the "+" works: a small button in the Step 1 header, and its form under the table. */
+  companyFigures?: { button: ReactNode; form: ReactNode };
+  registerFinding?: () => void;
+}
+
 /**
- * Accept: records the examination (the line's row and the Results box's Examined count) and signs the line off. Once
- * accepted it shows who and when, and Undo takes the examination back; a signed line keeps its sign-off pill.
+ * Accept: records the examination (the line, and the Results box's fuel row once all its lines are) and signs the line
+ * off. Once accepted it shows who and when, and Undo takes the examination back; a signed line keeps its sign-off pill.
  */
 function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: { type: "calc_line"; key: string }; name: string }) {
   const sign = useContext(SignOffContext);
   const [problem, setProblem] = useState<string | null>(null);
-  const examined = accept.keys.every((k) => isExamined(accept.store.examinations[k]));
+  const examined = isExamined(accept.store.examinations[accept.key]);
   const signed = Boolean(sign?.states.get(signoffKey(target))?.signed);
+  const others = accept.rollup?.siblings.filter((k) => k !== accept.key) ?? [];
   async function run() {
     setProblem(null);
-    for (const k of accept.keys) accept.store.recordExamination(k);
+    accept.store.recordExamination(accept.key);
+    if (accept.rollup && others.every((k) => isExamined(accept.store.examinations[k]))) accept.store.recordExamination(accept.rollup.key);
     if (sign && !sign.readOnly && !signed) {
       try {
         sign.onState(await sign.post(target, "sign"));
@@ -426,7 +477,14 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
         </button>
       )}
       {examined ? (
-        <button className="s1-linklike" type="button" onClick={() => accept.keys.forEach((k) => accept.store.clearExamination(k))}>
+        <button
+          className="s1-linklike"
+          type="button"
+          onClick={() => {
+            accept.store.clearExamination(accept.key);
+            if (accept.rollup) accept.store.clearExamination(accept.rollup.key);
+          }}
+        >
           Undo examination
         </button>
       ) : null}
@@ -439,25 +497,35 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   );
 }
 
+/** Accept, Notes, then Register finding: the foot of a stationary panel (the trace's and the summary's). */
+export function StationaryFoot({ extras, lineKey }: { extras: StationaryExtras; lineKey: string }) {
+  return (
+    <div className="s1-sp-foot">
+      <AcceptButton accept={extras.accept} target={{ type: "calc_line", key: lineKey }} name={extras.name} />
+      <NoteButton target={{ type: "calc_line", key: lineKey }} name={extras.name} />
+      {extras.registerFinding ? (
+        <button className="s1-button" type="button" onClick={extras.registerFinding}>
+          Register finding
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function StationaryTrace({
   trace,
   decisions,
   lineKey,
-  name,
-  gwpSet,
-  accept,
+  extras,
   onOpenDocument,
 }: {
-  accept: AcceptProps;
   trace: LineTrace;
   decisions?: LineDecisions;
   lineKey: string;
-  /** "Kent Cannery · Natural gas": what the sign-off and notes name. */
-  name: string;
-  /** The backend's GWP wording (Methodology review's choice), shown as given. */
-  gwpSet: string;
+  extras: StationaryExtras;
   onOpenDocument?: OpenDocument;
 }) {
+  const { gwpSet } = extras;
   const ctx: Ctx = { inputs: trace.inputs ?? {}, onOpenDocument };
   const blocks = (trace.steps ?? []).flatMap((s) => s.blocks ?? []);
   const step1 = blocks.find((b) => b.id === "activity");
@@ -486,21 +554,18 @@ export function StationaryTrace({
         ) : null}
 
         <Section title="Calculation method">
-          <span className="s1-sp-pill">{METHOD}</span>
+          <span className="s1-sp-pill">{methodLabel(trace)}</span>
           <p className="s1-sp-eqline">
             <span className="s1-sp-pick__label">Equation</span> <span className="s1-sp-code">{METHOD_EQUATION}</span>
           </p>
         </Section>
 
-        {step1 ? <Step1 trace={trace} block={step1} ctx={ctx} /> : null}
+        {step1 ? <Step1 trace={trace} block={step1} ctx={ctx} companyFigures={extras.companyFigures} /> : null}
         {step2 ? <Step2 trace={trace} block={step2} ctx={ctx} /> : null}
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} />
         <Results blocks={blocks} ctx={ctx} />
 
-        <div className="s1-sp-foot">
-          <AcceptButton accept={accept} target={{ type: "calc_line", key: lineKey }} name={name} />
-          <NoteButton target={{ type: "calc_line", key: lineKey }} name={name} />
-        </div>
+        <StationaryFoot extras={extras} lineKey={lineKey} />
       </div>
     </NotAppliedProvider>
   );

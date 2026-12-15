@@ -481,7 +481,7 @@ export function uncountedHint(reason: UncountedReason, records: number): string 
     not_on_a_line: `Place ${it} in Supporting documents.`,
     awaiting_reread: "Re-read in Supporting documents.",
     no_calculation_line: "Answer the fuel or energy type question in Supporting documents.",
-    no_vehicle_group: `Add ${it} in Methodology review.`,
+    no_vehicle_group: `Add ${it} in Engagement setup.`,
     fuel_shared_by_vehicle_groups: "Choose the vehicle group in Supporting documents.",
     facility_not_in_setup: `Add ${it} in Methodology review.`,
     identifier_on_several_facilities: `Choose the facility in Supporting documents (${one ? "its" : "their"} account or meter number is on more than one facility in Methodology review).`,

@@ -5,6 +5,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Check,
+  ClipboardCheck,
   ChevronRight,
   ExternalLink,
   Pencil,
@@ -31,11 +32,15 @@ import { isExamined } from "../types/verification";
 import { differs, examinationKey, formatGasTonnes, formatInputQuantity, formatPercent, formatSignedGasTonnes } from "../utils/verificationTable";
 import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
+import { StationaryFallback } from "./calc-trace/StationaryFallback";
+import type { StationaryExtras } from "./calc-trace/StationaryTrace";
 import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
+import { ProvenanceLabel } from "./ProvenanceLabel";
 import { SignOffControl } from "./SignOff";
+import { RecordExamination } from "./VerificationWorkspace";
 
 /**
  * Per-line calculation panels in Verification results (backend mode). One panel per category
@@ -124,7 +129,7 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
   unknown_line: "Filed on a line that no longer exists.",
   moved_to_another_place: "A reviewer filed it somewhere else.",
   fuel_shared_by_vehicle_groups: "Two or more vehicle groups use this fuel, so it can't go on one.",
-  no_vehicle_group: "No vehicle group uses this fuel. Add one under Recalculation inputs.",
+  no_vehicle_group: "No vehicle group uses this fuel. Add one in Engagement setup.",
   no_facility_match: "No facility in Methodology review matches it.",
   identifier_on_two_facilities: "Its account or meter number points at more than one facility in Methodology review, so it is not placed.",
   row_names_other_facility: "The whole document was placed on one facility, but this row names another.",
@@ -781,12 +786,14 @@ function CompanyForm({
 
 function LineDetail({
   line,
+  siblings,
   settings,
   gwpSet,
   onSave,
   store,
   onOpenDocument,
   onOpenEvidence,
+  onRegisterFinding,
   inputs,
   engagementId,
   onDecided,
@@ -797,6 +804,8 @@ function LineDetail({
   /** A reviewer decision was saved: fetch the recalculation again so the totals move. */
   onDecided?: () => void;
   line: CalculationLine;
+  /** The panel's other lines (a stationary Accept marks the Results fuel row once every line of the fuel is accepted). */
+  siblings: CalculationLine[];
   inputs?: CalcLineInputs;
   settings: RecalculationSettings;
   /** The backend's GWP wording (Methodology review's choice), shown as given. */
@@ -805,18 +814,52 @@ function LineDetail({
   store: VerificationStore;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   onOpenEvidence?: (lineKey: string) => void;
+  onRegisterFinding?: (line: CalculationLine) => void;
 }) {
-  const [box, setBox] = useState<"company" | null>(null);
+  const [box, setBox] = useState<"examination" | "company" | null>(null);
   const stationary = line.counts_toward === "stationary";
-  // Accept examines the line (its row here) and the Results box's fuel row (the box tables' Examined count).
-  const acceptKeys = [examinationKey("calc", line.key), examinationKey("s1-stationary", fuelSlug(line.level2))];
+  const key = examinationKey("calc", line.key);
+  const examination = store.examinations[key];
+  const examined = isExamined(examination);
   const title = stationary ? `${line.level2} · ${line.label}` : `${line.label} · ${line.level2}`;
-  const loading = <p className="s1-muted">Loading the calculation…</p>;
+  const companyForm =
+    box === "company" ? (
+      <CompanyForm
+        line={line}
+        inputs={inputs}
+        settings={settings}
+        onCancel={() => setBox(null)}
+        onSave={async (next) => {
+          const failure = await onSave(next);
+          if (!failure) setBox(null);
+          return failure;
+        }}
+      />
+    ) : null;
+  // Stationary: Accept examines this line alone; the Results box's fuel row follows once every line of the fuel is accepted.
+  const extras: StationaryExtras = {
+    name: title,
+    gwpSet,
+    accept: {
+      key,
+      rollup: { key: examinationKey("s1-stationary", fuelSlug(line.level2)), siblings: siblings.filter((l) => l.level2 === line.level2 && l.category !== "biogenic").map((l) => examinationKey("calc", l.key)) },
+      store,
+    },
+    // Edit company figures stays until the "+" can enter a company value per record.
+    companyFigures: {
+      button: (
+        <button className="s1-button s1-button--compact" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
+          Edit company figures
+        </button>
+      ),
+      form: companyForm,
+    },
+    registerFinding: onRegisterFinding ? () => onRegisterFinding(line) : undefined,
+  };
 
   return (
     <div className="s1-cp-detail">
-      {stationary ? null : <h4 className="s1-cp-line-title">{title}</h4>}
-      {stationary ? <h4 className="s1-sp-line-title">{title}</h4> : null}
+      <h4 className={stationary ? "s1-sp-line-title" : "s1-cp-line-title"}>{title}</h4>
       <TraceSection
         engagementId={engagementId}
         lineKey={line.key}
@@ -824,10 +867,10 @@ function LineDetail({
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
         canDecide={canDecide}
-        stationary={stationary ? { name: title, gwpSet, accept: { keys: acceptKeys, store } } : undefined}
+        stationary={stationary ? extras : undefined}
         fallback={
           stationary ? (
-            loading
+            <StationaryFallback line={line} extras={extras} onOpenDocument={onOpenDocument} />
           ) : line.smb ? (
             <>
               <NotAppliedNote entries={line.decisions?.not_applied ?? []} />
@@ -848,6 +891,21 @@ function LineDetail({
       />
       {stationary ? null : (
         <div className="s1-vw-actions">
+          {examined ? (
+            <>
+              <span className="s1-vw-examined-by">
+                <ProvenanceLabel source="human" action="examined" by={examination?.examinedBy} at={examination?.examinedAt} />
+              </span>
+              <button className="s1-button s1-vw-action" type="button" onClick={() => store.clearExamination(key)}>
+                Undo
+              </button>
+            </>
+          ) : (
+            <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "examination"} onClick={() => setBox(box === "examination" ? null : "examination")}>
+              <ClipboardCheck className="s1-vw-ico" aria-hidden />
+              Record examination
+            </button>
+          )}
           <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
             <Pencil className="s1-vw-ico" aria-hidden />
             Edit company figures
@@ -858,21 +916,29 @@ function LineDetail({
               Open in Supporting documents
             </button>
           ) : null}
+          {onRegisterFinding ? (
+            <button className="s1-button s1-vw-action" type="button" onClick={() => onRegisterFinding(line)}>
+              Register finding
+            </button>
+          ) : null}
         </div>
       )}
-      {box === "company" ? (
-        <CompanyForm
-          line={line}
-          inputs={inputs}
-          settings={settings}
+      {!stationary && box === "examination" ? (
+        <RecordExamination
+          title={title}
+          examination={examined ? examination : undefined}
           onCancel={() => setBox(null)}
-          onSave={async (next) => {
-            const failure = await onSave(next);
-            if (!failure) setBox(null);
-            return failure;
+          onSave={() => {
+            store.recordExamination(key);
+            setBox(null);
+          }}
+          onClear={() => {
+            store.clearExamination(key);
+            setBox(null);
           }}
         />
       ) : null}
+      {stationary ? null : companyForm}
     </div>
   );
 }
@@ -901,7 +967,10 @@ export function CalculationPanels({
   totals,
   onDecided,
   canDecide,
+  onRegisterFinding,
 }: {
+  /** Register a finding on a line (Verification's finding dialog). */
+  onRegisterFinding?: (line: CalculationLine) => void;
   /** False for a read-only role: the trace shows decisions but offers no action. */
   canDecide?: boolean;
   /** Fetches each opened line's step-by-step trace; without it the summary panel is shown. */
@@ -1098,6 +1167,8 @@ export function CalculationPanels({
                                     store={store}
                                     onOpenDocument={onOpenDocument}
                                     onOpenEvidence={onOpenEvidence}
+                                    onRegisterFinding={onRegisterFinding}
+                                    siblings={panelLines}
                                     inputs={inputs}
                                     engagementId={engagementId}
                                     onDecided={onDecided}

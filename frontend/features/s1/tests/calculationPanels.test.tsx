@@ -1,14 +1,19 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 const responses = vi.hoisted(() => ({ byPath: {} as Record<string, unknown> }));
 vi.mock("../../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/api")>()),
-  api: vi.fn((path: string) => Promise.resolve(responses.byPath[path])),
+  api: vi.fn((path: string) => {
+    const answer = responses.byPath[path];
+    return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+  }),
 }));
 
 import type { CalculationLine, Recalculation, RecalculationReference } from "../api/recalculation";
+import { api } from "../../../lib/api";
+import { SignOffContext } from "../components/SignOff";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig } from "../types";
@@ -47,11 +52,11 @@ const ENGAGEMENT: EngagementConfig = {
 };
 
 
-function renderScreen(props: Partial<React.ComponentProps<typeof BackendVerificationResults>> = {}, engagement = ENGAGEMENT) {
+function renderScreen(props: Partial<React.ComponentProps<typeof BackendVerificationResults>> = {}, engagement = ENGAGEMENT, signOffs?: React.ContextType<typeof SignOffContext>) {
   responses.byPath["/engagements/ENG-1/recalculation"] = RESULT;
   responses.byPath["/reference/recalculation"] = REFERENCE;
   const store = renderHook(() => useVerificationStore()).result;
-  const view = render(
+  const screenEl = (
     <BackendVerificationResults
       engagement={engagement}
       store={store.current}
@@ -60,6 +65,7 @@ function renderScreen(props: Partial<React.ComponentProps<typeof BackendVerifica
       {...props}
     />
   );
+  const view = render(signOffs ? <SignOffContext.Provider value={signOffs}>{screenEl}</SignOffContext.Provider> : screenEl);
   return { store, view };
 }
 
@@ -72,6 +78,36 @@ const block = (name: string) => screen.getByRole("region", { name });
 
 const traceUrl = (key: string) => `/engagements/ENG-1/recalculation/lines/${encodeURIComponent(key)}/trace`;
 const lineButton = () => screen.getByRole("button", { name: "Kent Cannery · MMBtu" });
+
+/** The stationary fixture with the choices a real line can carry: unit conversion, an Eq. 2 option, EF source, heat content source. */
+function traceWithChoices() {
+  type Json = Record<string, unknown> & { id?: string; options?: Json[]; blocks?: Json[] };
+  const t = structuredClone(traceFixture) as unknown as { choices: Json[]; steps: Json[] };
+  const opt = (id: string, label: string) => ({ id, label, available: true, required_inputs: [] as string[] });
+  t.choices = [
+    ...t.choices.map((c) => (c.id === "equation:CH4" ? { ...c, options: (c.options ?? []).map((o) => (o.id === "eq_2" ? { ...o, available: true, why_unavailable: undefined } : o)) } : c)),
+    { id: "unit_conversion", label: "Unit conversion", options: [opt("therm_to_mmbtu", "therms → mmBtu × 0.1"), opt("none", "No conversion × 1")], chosen: "therm_to_mmbtu", chosen_by: "default" },
+    { id: "ef_source", label: "Emission factor source", options: [opt("epa_2025", "EPA GHG Emission Factors Hub 2025"), opt("epa_2024", "EPA GHG Emission Factors Hub 2024")], chosen: "epa_2025", chosen_by: "default" },
+    { id: "hhv_source", label: "Heat content source", options: [opt("bill", "Heat content on the bills"), opt("default", "Typical heat content of the emission factor source")], chosen: "default", chosen_by: "default" },
+  ];
+  t.steps = t.steps.map((st) => ({ ...st, blocks: (st.blocks ?? []).map((b) => (b.id === "conversion" ? { ...b, choice_id: "unit_conversion" } : b)) }));
+  return t;
+}
+const choicePath = (id: string) => `/engagements/ENG-1/calculation-lines/${encodeURIComponent(STATIONARY)}/choices/${encodeURIComponent(id)}`;
+
+async function openStationaryTrace() {
+  responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceWithChoices() };
+  renderScreen();
+  await panel(/Scope 1 › Stationary combustion/);
+  fireEvent.click(lineButton());
+  await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+}
+
+async function pick(label: string, value: string, optionLabel: string, reason: string) {
+  choose(screen.getAllByLabelText(label).find((e) => e.tagName === "BUTTON")!, value);
+  fireEvent.change(await screen.findByLabelText(`Reason: ${label}`), { target: { value: reason } });
+  fireEvent.click(screen.getByRole("button", { name: `Use ${optionLabel}` }));
+}
 
 describe("calculation panels in Verification results", () => {
   it("lays the stationary panel out as Claire drew it: figures only, one line per facility", async () => {
@@ -108,15 +144,39 @@ describe("calculation panels in Verification results", () => {
     expect(within(region).queryByRole("button", { name: "Diesel trucks · gal" })).toBeNull();
   });
 
-  it("shows a loading line, never the old layout, until the line's trace arrives", async () => {
+  it("shows Claire's layout from the summary figures while the trace loads, never the old layout", async () => {
     renderScreen();
     await panel(/Scope 1 › Stationary combustion/);
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     fireEvent.click(lineButton());
-    expect(screen.getByText("Loading the calculation…")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: /Step 1/ })).toBeNull();
-    expect(await screen.findByRole("region", { name: "Step 1 · Activity data" })).toBeTruthy();
-    expect(screen.queryByText("Loading the calculation…")).toBeNull();
+    // Before the trace arrives: the same sections, filled from the line's own numbers, with Accept.
+    expect(document.querySelector('[data-trace-state="summary"]')).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Step 1 · Activity data" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Step 2 · Unit conversion" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Accept / })).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+  });
+
+  it("keeps Claire's layout, Accept and Notes when the trace is missing or fails", async () => {
+    // No trace for the line: the answer carries none.
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: null };
+    renderScreen();
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(api).toHaveBeenCalledWith(traceUrl(STATIONARY)));
+    expect(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Results" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Accept / })).toBeTruthy();
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+    cleanup();
+    // The request fails: one line says so, and the same layout is below it.
+    responses.byPath[traceUrl(STATIONARY)] = new Error("boom");
+    renderScreen();
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    expect(await screen.findByText(/could not be loaded/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Accept / })).toBeTruthy();
   });
 
   it("draws a stationary line's trace in Claire's sections, with no Evidence or Review column", async () => {
@@ -124,8 +184,9 @@ describe("calculation panels in Verification results", () => {
     renderScreen();
     await panel(/Scope 1 › Stationary combustion/);
     fireEvent.click(lineButton());
-    const method = await screen.findByRole("region", { name: "Calculation method" });
-    expect(within(method).getByText(/EPA stationary combustion guidance/)).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    const method = screen.getByRole("region", { name: "Calculation method" });
+    expect(within(method).getByText(/EPA GHG Emission Factors Hub 2025/)).toBeTruthy();
     expect(within(method).getByText(/equation chosen per gas/)).toBeTruthy();
 
     const step1 = block("Step 1 · Activity data");
@@ -151,6 +212,85 @@ describe("calculation panels in Verification results", () => {
     const results = block("Results");
     expect(within(results).getByRole("table", { name: "Results · CO₂" })).toBeTruthy();
     expect(results.textContent).toContain("3,452.44");
+  });
+
+  it("posts the Step 2 unit conversion choice, asking for a reason", async () => {
+    await openStationaryTrace();
+    await pick("Unit conversion", "none", "No conversion × 1", "The bills are already in MMBtu.");
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(choicePath("unit_conversion"), { method: "POST", body: { action: "choose", option_id: "none", reason: "The bills are already in MMBtu." } })
+    );
+  });
+
+  it("posts a Step 3 Equation choice, and the Emission factor source and Heat content source choices", async () => {
+    await openStationaryTrace();
+    const step3 = block("Step 3 · Emissions by gas");
+    expect(within(step3).getByText("Emission factor source")).toBeTruthy();
+    expect(within(step3).getByText("Heat content source")).toBeTruthy();
+    await pick("CH4 equation", "eq_2", "Eq. 2", "The company used the heat content.");
+    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("equation:CH4"), { method: "POST", body: { action: "choose", option_id: "eq_2", reason: "The company used the heat content." } }));
+    await pick("Emission factor source", "epa_2024", "EPA GHG Emission Factors Hub 2024", "Last year's edition.");
+    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("ef_source"), { method: "POST", body: { action: "choose", option_id: "epa_2024", reason: "Last year's edition." } }));
+    await pick("Heat content source", "bill", "Heat content on the bills", "The bills print it.");
+    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("hhv_source"), { method: "POST", body: { action: "choose", option_id: "bill", reason: "The bills print it." } }));
+  });
+
+  it("method pill names the backend's method and edition", async () => {
+    await openStationaryTrace();
+    expect(within(block("Calculation method")).getByText(/Energy content × per-MMBtu factor \(Eq\. 1\) · EPA GHG Emission Factors Hub 2025/)).toBeTruthy();
+  });
+
+  it("keeps Edit company figures on a stationary line, in the Step 1 header", async () => {
+    const saved: Record<string, unknown>[] = [];
+    renderScreen({ onSaveInputs: async (next) => void saved.push(next as Record<string, unknown>) });
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    fireEvent.click(within(block("Step 1 · Activity data")).getByRole("button", { name: "Edit company figures" }));
+    const form = screen.getByRole("group", { name: "Company figures · Kent Cannery" });
+    fireEvent.change(within(form).getByLabelText("Company total (t CO₂e)"), { target: { value: "3300" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save company figures" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ reported_lines: { [STATIONARY]: 3300 } });
+  });
+
+  it("Accept says so when the sign-off fails after the examination is recorded", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    const post = vi.fn(() => Promise.reject(new Error("offline")));
+    const ctx = { states: new Map(), readOnly: null, post, onState: () => {}, refresh: () => {}, onArchived: () => {}, onEngagementGone: () => {}, onForbidden: () => {} };
+    const { store } = renderScreen({}, ENGAGEMENT, ctx);
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
+    expect((await screen.findByRole("alert")).textContent).toContain("The examination is recorded, but the sign-off was not saved");
+    expect(store.current.examinations["vr:calc:" + STATIONARY]).toMatchObject({ examinationState: "examined_no_exceptions" });
+  });
+
+  it("Accept marks only that facility's line, and the fuel row once every line of the fuel is accepted", async () => {
+    const second = { ...LINES.find((l) => l.key === STATIONARY)!, key: "s1:stationary:natural-gas:fac-two", label: "Second site" };
+    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: [...LINES, second] };
+    responses.byPath["/reference/recalculation"] = REFERENCE;
+    const store = renderHook(() => useVerificationStore()).result;
+    const screenFor = () => <BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />;
+    const view = render(screenFor());
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
+    expect(store.current.examinations["vr:calc:" + STATIONARY]).toBeTruthy();
+    expect(store.current.examinations["vr:s1-stationary:natural-gas"]).toBeUndefined();
+    view.rerender(screenFor());
+    fireEvent.click(screen.getByRole("button", { name: "Second site · MMBtu" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
+    expect(store.current.examinations["vr:s1-stationary:natural-gas"]).toMatchObject({ examinationState: "examined_no_exceptions" });
+  });
+
+  it("Record examination stays on the other panels' lines", async () => {
+    const { store } = renderScreen();
+    fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
+    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record examination" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(store.current.examinations["vr:calc:" + ELECTRICITY]).toMatchObject({ examinationState: "examined_no_exceptions" });
   });
 
   it("keeps the other panels' rows: Electricity shows its share and the difference as a figure", async () => {
@@ -232,10 +372,30 @@ describe("calculation panels in Verification results", () => {
     const { store } = renderScreen();
     await panel(/Scope 1 › Stationary combustion/);
     fireEvent.click(lineButton());
-    fireEvent.click(await screen.findByRole("button", { name: /^Accept / }));
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
     expect(screen.queryByRole("button", { name: /Review/ })).toBeNull();
     expect(store.current.examinations["vr:s1-stationary:natural-gas"]).toMatchObject({ examinationState: "examined_no_exceptions" });
     expect(store.current.examinations["vr:calc:" + STATIONARY]).toMatchObject({ examinationState: "examined_no_exceptions" });
+  });
+
+  it("shows an open duplicate flag as one line by its row, and resolves it through the same route", async () => {
+    const flag = { check: "Q-003", id: "qf1", open: true, resolved: null, severity: "review", category: "stationary_combustion", facility: "Kent", trigger: "t", documents: [], records: [], document_refs: [], detail: {}, title: "Possible duplicate", message: "Two bills look alike." };
+    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, quality_checks: [flag] };
+    responses.byPath["/reference/recalculation"] = REFERENCE;
+    const store = renderHook(() => useVerificationStore()).result;
+    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
+    expect(row.textContent).toContain("Possible duplicate");
+    // The full list is behind the flag; only the row's line shows.
+    expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Separate meters" }));
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Two meters at one site." } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Separate meters" }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith("/engagements/ENG-1/quality-findings/qf1/resolve", { method: "POST", body: { resolution: "separate_meters", reason: "Two meters at one site." } })
+    );
   });
 
   it("opens the stationary panel in the drawer from its row, with figures only", async () => {
@@ -245,8 +405,10 @@ describe("calculation panels in Verification results", () => {
     const card = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
     expect(within(card).getByRole("button", { name: "Kent Cannery · MMBtu" })).toBeTruthy();
     expect(card.querySelector(".s1-vw-facilities")).toBeNull();
-    // The old drawer pieces are gone.
-    expect(within(card).queryByRole("button", { name: "Register finding" })).toBeNull();
+    // Register finding is in the line's footer, after Accept and Notes; the old Record examination is Accept.
+    // The drawer opens the line that differs first.
+    expect(within(card).getByRole("button", { name: "Kent Cannery · MMBtu" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(card).getAllByRole("button", { name: "Register finding" })).toHaveLength(1);
     expect(within(card).queryByRole("button", { name: "Record examination" })).toBeNull();
     expect(within(card).queryByText(/Checked by system/)).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Close calculation" }));

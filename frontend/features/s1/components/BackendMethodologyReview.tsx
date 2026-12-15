@@ -635,19 +635,6 @@ export function FieldRow({
   // With a suggestion showing, "Not decided yet" would only repeat it.
   const showEmpty = !(suggestion && pendingStatus);
 
-  // Parts of the documents disagree: the reviewer sees it beside the value, in every layout.
-  const conflictNote =
-    suggestion && !suggestion.evidence?.length && suggestion.conflicting && suggestion.conflict_note ? (
-      <span className="s1-mr-muted" data-testid="mr-conflict">
-        The documents disagree: {suggestion.conflict_note}. Check both before you accept.
-      </span>
-    ) : null;
-  // Entries the read found but could not keep: said beside the value in every layout.
-  const omittedNote = suggestion?.entries_omitted ? (
-    <span className="s1-mr-muted">
-      {suggestion.entries_omitted} more {suggestion.entries_omitted === 1 ? "entry was" : "entries were"} found but not shown: their quotes were too long to keep.
-    </span>
-  ) : null;
   const sourceLines = suggestion && !isKnownOrigin(suggestion.origin) ? (
     suggestion.evidence?.length ? (
       <div className="s1-mb-sources">
@@ -667,7 +654,6 @@ export function FieldRow({
             {quoteNote?.(index) ? <span className="s1-mb-notlocated">{quoteNote(index)}</span> : null}
           </div>
         ))}
-        {layout === "list" ? omittedNote : null}
       </div>
     ) : (
       <div className="s1-mb-srcline">
@@ -682,7 +668,6 @@ export function FieldRow({
           }
         />
         {quoteNote?.(null) ? <span className="s1-mb-notlocated">{quoteNote(null)}</span> : null}
-        {layout === "list" ? conflictNote : null}
       </div>
     )
   ) : null;
@@ -909,7 +894,6 @@ export function FieldRow({
   const str = (v: MethodologyValue | undefined) => (typeof v === "string" ? v : "");
   // A must-appear row with nothing on it reads "Not detected"; an optional one is hidden by the server until it has a value.
   const emptyText = status === "rejected" ? emptyWords(status) : def.group === "gases" ? "Not mentioned" : def.required === false ? "" : "Not detected";
-  const rejectedWhy = status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null;
   // In place: the value itself opens its editor (no Edit button on the line).
   const editable = (node: ReactNode, part?: string) => (
     <button type="button" className="s1-linklike s1-mb-valuebtn" disabled={busy} aria-label={part ? `Edit ${part}: ${def.label}` : `Edit: ${def.label}`} onClick={() => setMode("edit")}>
@@ -1017,7 +1001,6 @@ export function FieldRow({
           <th scope="row" className="s1-mb-item">
             <span className="s1-sr-only">{def.label}</span>
             {editable(database ? database : <span className="s1-mr-none">{record.userAdded ? "New source" : emptyText}</span>)}
-            {rejectedWhy}
             {skipNote}
           </th>
           <td className="s1-mb-valuecell">{editable(str(parts.edition) || <span className="s1-mr-none">Edition</span>, "edition")}</td>
@@ -1041,7 +1024,6 @@ export function FieldRow({
           <th scope="row" className="s1-mb-item">
             <span className="s1-sr-only">{def.label}</span>
             {editable(hasSet ? def.allowedLabels?.set?.[set] ?? set : <span className="s1-mr-none">{oldText ? `Recorded as: ${oldText}` : emptyText || "Choose"}</span>)}
-            {rejectedWhy}
             {skipNote}
           </th>
           <td className="s1-mb-valuecell">{editable(hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
@@ -1065,9 +1047,6 @@ export function FieldRow({
           </th>
           <td className="s1-mb-valuecell">
             {selectNode ? valueCell : editable(<ClampText>{valueCell}</ClampText>)}
-            {conflictNote}
-            {omittedNote}
-            {rejectedWhy}
             {skipNote}
           </td>
           <td className="s1-mb-actionscell">
@@ -1092,7 +1071,6 @@ export function FieldRow({
           {def.value_note && !entitiesNamed && current && !isKnownOrigin(suggestion?.origin) ? <span className="s1-mr-muted">{def.value_note}</span> : null}
           {statusChip}
           {decidedBy}
-          {status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null}
         </div>
         {suggestion ? (
           <div className="s1-mb-suggest">

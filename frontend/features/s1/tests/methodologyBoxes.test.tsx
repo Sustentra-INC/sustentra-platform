@@ -291,6 +291,12 @@ describe("a box's header", () => {
     expect(await within(card("Gases covered")).findByRole("alert")).toHaveTextContent(message);
   });
 
+  it("reverts a line through its own route", async () => {
+    await open();
+    fireEvent.click(within(card("Base year and recalculation")).getByRole("button", { name: "Revert: Base year" }));
+    await waitFor(() => expect(calls()).toContainEqual([`${BASE}/base_year%3Ayear/revert`, expect.objectContaining({ method: "POST" })]));
+  });
+
   it("lists the box's history, newest first: item, from to, who and when", async () => {
     mock.answers[`GET ${BASE}/boxes/boundary/history`] = {
       box: "boundary",

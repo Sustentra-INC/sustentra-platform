@@ -60,7 +60,7 @@ describe("demo backend: values off a calculation line are not counted", () => {
 
   it("words each reason's hint for one record or several", () => {
     expect(uncountedHint("facility_not_in_setup", 1)).toBe("Add it in Methodology review.");
-    expect(uncountedHint("no_vehicle_group", 3)).toBe("Add them in Methodology review.");
+    expect(uncountedHint("no_vehicle_group", 3)).toBe("Add them in Engagement setup.");
     expect(uncountedHint("not_on_a_line", 2)).toBe("Place them in Supporting documents.");
     expect(uncountedHint("fuel_shared_by_vehicle_groups", 2)).toBe("Choose the vehicle group in Supporting documents.");
     expect(uncountedHint("facility_suggested_not_confirmed", 1)).toBe("Confirm the suggested facility in Supporting documents.");
