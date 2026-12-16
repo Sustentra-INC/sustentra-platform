@@ -568,3 +568,29 @@ def test_line_history_roles_orgs_and_malformed_keys(act_as, rows: Rows) -> None:
         assert client.get(f"{BASE}/has space/history").status_code == 404
         act_as(None)
         assert client.get(f"{BASE}/x/history").status_code == 401
+
+
+def _event(stream: str, target: str, seq: int, decision: dict[str, Any] | None, history: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"line_key": "L", "stream": stream, "target": target, "target_id": stream.split("|")[1], "side": target if target == "company" else None,
+            "seq": seq, "record": {"decision": decision, "history": history}}
+
+
+def test_history_lists_company_values_once_even_when_a_locate_rerun_copies_the_row() -> None:
+    by = {"name": "Dana", "login": "d@x"}
+    edit = {"at": "2026-12-16T10:00:00.000Z", "by": by, "action": "edit", "to": 5}
+    decision = {"status": "edited", "value": 5, "unit": "therm", "by": by, "at": edit["at"]}
+    events = [
+        _event("company|activity.total|", "company", 1, decision, [edit]),
+        _event("company|activity.total|", "company", 2, decision, [edit]),  # a rerun copied seq 1
+    ]
+    [entry] = calc_line_review.line_history(events)
+    assert entry["target"] == "company" and entry["seq"] == 1 and entry["old_value"] is None and entry["new_value"] == 5
+
+
+def test_history_shows_a_rejection_with_no_new_value_and_its_reason() -> None:
+    by = {"name": "Dana", "login": "d@x"}
+    reject = {"at": "2026-12-16T11:00:00.000Z", "by": by, "action": "reject"}
+    decision = {"status": "rejected", "value": None, "reason": "Not our bill", "by": by, "at": reject["at"]}
+    [entry] = calc_line_review.line_history([_event("input|a|company", "input", 1, decision, [reject])])
+    assert (entry["action"], entry["new_status"], entry["new_value"], entry["reason"]) == ("reject", "rejected", None, "Not our bill")
+    assert entry["old_status"] is None and entry["by"] == "Dana"

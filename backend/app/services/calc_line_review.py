@@ -225,12 +225,16 @@ def line_history(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for stream_events in streams.values():
         before: Mapping[str, Any] = {}
+        last: tuple[Any, Any] | None = None  # the previous row's last move: a row that only repeats it is no new move
         for event in sorted(stream_events, key=lambda e: int(e["seq"])):
             record = event.get("record") or {}
             after = record.get("decision") or {}
             moves = record.get("history") or []
             move: Mapping[str, Any] = moves[-1] if moves and isinstance(moves[-1], Mapping) else {}
-            if move or after:  # a row of neither (the company column's "located" run) is no decision
+            this = (move.get("at"), move.get("action")) if move else None
+            repeat = this is not None and this == last  # a locate rerun copies the decision and its history over
+            last = this if move else last
+            if (move or after) and not repeat:  # a row of neither (the company column's "located" run) is no decision
                 reason = after.get("reason")
                 out.append({
                     "at": move.get("at") or after.get("at") or "", "by": _name_of(move.get("by") or after.get("by")),
