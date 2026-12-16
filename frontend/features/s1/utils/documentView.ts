@@ -1,7 +1,9 @@
 import { decodeReviewCandidateToken } from "../adapters/fieldAdapter";
 import type { DocumentDecision, EvidenceItem, ExtractedField, FacilityOption } from "../types";
-import { matchFacility, matchFacilityState } from "./facilityMatch";
-import { matchByIdentifier } from "./facilityNumbers";
+import {
+  addressConflict, genericNameTarget, isCompany, casefold, matchFacility, matchFacilityState, normText, otherSitesTheAddressPointsAt,
+} from "./facilityMatch";
+import { cleanAccount, matchByIdentifier, pySplit } from "./facilityNumbers";
 
 /** The backend's document types a reviewer can set (backend mode), and their ids. */
 export const BACKEND_TYPE_IDS: Record<string, string> = {
@@ -20,6 +22,8 @@ export interface RecordFacts {
   address: string | null;
   account: string | null;
   meter: string | null;
+  /** The record is mobile fuel: only a facility's exact full name places it, never a supplier's depot (the backend's rule). */
+  mobile?: boolean;
 }
 
 /** What a document's own extracted values say about it. */
@@ -29,6 +33,8 @@ export interface DocumentFacts {
   /** The account and meter number the bill gives (provisional step, see utils/facilityNumbers.ts). */
   accountNumber?: string | null;
   meterNumber?: string | null;
+  /** The document is mobile fuel (CT-S1-MOBFUEL); stands for its records when none are listed. */
+  mobile?: boolean;
   /** The same, record by record (a bill can hold several). When absent, the fields above stand for one record. */
   records?: RecordFacts[];
   periodStart: string | null;
@@ -53,36 +59,78 @@ export interface RecordPlacement {
   ambiguous: boolean;
 }
 
+/** Python's ``" ".join(text.split())``: the backend's whitespace rule for the words shown in a note. */
+const squash = (text: string | null | undefined) => pySplit(text).join(" ");
 const usable = (text: string | null | undefined) => /[\p{L}\p{N}]/u.test((text ?? "").normalize("NFKC"));
+export const MOBILE_TYPE = "CT-S1-MOBFUEL";
+const exactName = (text: string | null | undefined) => squash(casefold(text ?? ""));
 
 /**
- * The one place a record's Setup facility is decided on the screen (the backend's place_on_facility, without the
- * reviewer's choice, which the caller applies first): the facility name, then the service address, then, only
- * when the bill gives no name and no address at all, the account or meter number. A bill whose name or address
- * matched nothing is never placed by its number: it gets a note that asks for a choice.
+ * The one place a record's Setup facility is decided on the screen: the backend's ``place_on_facility`` (backend/app/
+ * services/reviewed_evidence.py), without the reviewer's choice, which the caller applies first. A mobile record is
+ * placed only by a facility's exact full name. Otherwise the facility name and address (``matchFacilityState``);
+ * a name that names one facility while the address is plainly another's, or an account or meter number on another
+ * facility than the address (or a shortened name) found, or a generic word that is another facility's own name, leave
+ * the bill for a person. Only when the bill gives no name and no address at all does the account or meter number place it.
  */
 export function placeRecord(rec: RecordFacts, facilities: FacilityOption[], company?: string | null): RecordPlacement {
   const none: RecordPlacement = { facility: null, how: null, note: null, ambiguous: false };
-  const state = matchFacilityState(rec.name, rec.address, facilities, company);
-  if (state.facility) {
-    const byName = matchFacility(rec.name, null, facilities, company) === state.facility;
-    return { ...none, facility: state.facility, how: byName ? "Facility name in Setup" : "Service address in Setup" };
+  const { name, address } = rec;
+  // the account number goes through clean_account first (an OCR label in front of it is dropped), the meter does not
+  const account = rec.account === null || rec.account === undefined ? null : cleanAccount(rec.account);
+  if (rec.mobile && normText(name)) {
+    // a mobile record's facility column can hold a supplier's depot ("Boise Depot"): only the exact full name places it
+    const exact = facilities.filter((f) => exactName(f.name) === exactName(name));
+    return exact.length === 1 ? { ...none, facility: exact[0], how: "Facility name in Methodology review" } : none;
+  }
+  const state = matchFacilityState(name, address, facilities, company);
+  const found = state.facility;
+  if (found) {
+    const byName = matchFacility(name, null, facilities, company) === found;
+    const where = byName && address ? addressConflict(address, found.address) : null;
+    const pointsElsewhere = byName && address && where === null ? otherSitesTheAddressPointsAt(address, found, facilities) : [];
+    if (where !== null || pointsElsewhere.length) {
+      // the name says X, the address says somewhere else: never placed silently
+      const byNumber = matchByIdentifier(account, rec.meter, facilities);
+      if (byNumber.facility === found && !byNumber.ambiguous) return { ...none, facility: found, how: byNumber.reason }; // the number agrees with the name
+      const other = pointsElsewhere.length
+        ? pointsElsewhere[0]
+        : matchFacility(null, address, facilities.filter((f) => f !== found), company);
+      const why = other ? `matches ${other.name}` : `is ${where}`;
+      return { ...none, note: `Facility name matches ${found.name} but the address ${why}. Choose the facility.` };
+    }
+    const elsewhere = matchByIdentifier(account, rec.meter, facilities);
+    const shortened = byName && normText(name) !== normText(found.name); // a name matched only in its short form
+    if ((!byName || shortened) && elsewhere.facility && elsewhere.facility !== found && !elsewhere.ambiguous) {
+      // the account or meter number is listed on another facility than the one the address (or a shortened name) found:
+      // the signals contradict, so nobody is placed. A full facility name still outweighs a number on another facility.
+      const basis = byName ? `facility name (${squash(name)})` : `service address (${squash(address)})`;
+      return { ...none, note: `${elsewhere.what} is listed on ${elsewhere.facility.name}, but this bill's ${basis} matches ${found.name}. Choose the facility.` };
+    }
+    if (!byName) {
+      const named = genericNameTarget(name, found, facilities, company);
+      if (named) {
+        // a lone generic word ("Plant") that is exactly another facility's own name
+        return { ...none, note: `Facility name (${squash(name)}) is the name of ${named.name}, but the address matches ${found.name}. Choose the facility.` };
+      }
+    }
+    return { ...none, facility: found, how: byName ? "Facility name in Methodology review" : "Service address in Methodology review" };
   }
   if (state.ambiguous) return none; // a name or address that points at several facilities: no number settles it
-  const byNumber = matchByIdentifier(rec.account, rec.meter, facilities);
+  const byNumber = matchByIdentifier(account, rec.meter, facilities);
   if (byNumber.ambiguous) return { ...none, note: `${byNumber.ambiguous}. Choose the facility.`, ambiguous: true };
   if (!byNumber.facility) return none;
-  const given = usable(rec.address) ? (["address", rec.address] as const) : usable(rec.name) ? (["facility name", rec.name] as const) : null;
+  const own = isCompany(name, company); // the company is no site's name
+  const given = normText(address) ? (["address", address] as const) : !own && normText(name) ? (["facility name", name] as const) : null;
   if (!given) return { ...none, facility: byNumber.facility, how: byNumber.reason };
-  const shown = (given[1] ?? "").split(/\s+/).filter(Boolean).join(" ");
-  return { ...none, note: `${byNumber.what} is listed on ${byNumber.facility.name}, but this bill's ${given[0]} (${shown}) is not in Setup. Choose the facility.` };
+  return { ...none, note: `${byNumber.what} is listed on ${byNumber.facility.name}, but this bill's ${given[0]} (${squash(given[1])}) is not in Setup. Choose the facility.` };
 }
 
 /** The record facts of a document's facts: its records, or the document-level fields standing for one record. */
 function recordsOf(fact: DocumentFacts): RecordFacts[] {
   if (fact.records?.length) return fact.records;
   const records: RecordFacts[] = [
-    { name: fact.facilityName, address: fact.address, account: fact.accountNumber ?? null, meter: fact.meterNumber ?? null },
+    { name: fact.facilityName, address: fact.address, account: fact.accountNumber ?? null, meter: fact.meterNumber ?? null, mobile: fact.mobile },
   ];
   for (const name of fact.facilityNames ?? []) records.push({ name, address: null, account: null, meter: null });
   for (const address of fact.addresses ?? []) records.push({ name: null, address, account: null, meter: null });
@@ -121,11 +169,13 @@ export function documentFacts(fields: ExtractedField[]): Map<string, DocumentFac
   const facts = new Map<string, DocumentFacts & { dates: string[] }>();
   // document -> record -> field name -> every reading of it, in the order given
   const readings = new Map<string, Map<string, Map<string, ExtractedField[]>>>();
+  const mobileDocs = new Set<string>();
   for (const field of fields) {
     const name = fieldName(field);
     if (name && PLACEMENT_FIELDS.has(name)) {
       const records = readings.get(field.documentId) ?? new Map<string, Map<string, ExtractedField[]>>();
       readings.set(field.documentId, records);
+      if (field.canonicalTypeId === MOBILE_TYPE) mobileDocs.add(field.documentId);
       const key = String(field.recordIndex ?? "");
       const named = records.get(key) ?? new Map<string, ExtractedField[]>();
       records.set(key, named);
@@ -160,12 +210,14 @@ export function documentFacts(fields: ExtractedField[]): Map<string, DocumentFac
         address: placementValue(named.get("service_address") ?? []),
         account: placementValue(named.get("account_number") ?? []),
         meter: placementValue(named.get("meter_number") ?? []),
+        ...(mobileDocs.has(documentId) ? { mobile: true } : {}),
       };
       if (rec.name || rec.address || rec.account || rec.meter) records.push(rec);
     }
     records.sort((x, y) => (x.recordIndex ?? -1) - (y.recordIndex ?? -1));
     const doc: DocumentFacts = {
       ...rest,
+      ...(mobileDocs.has(documentId) ? { mobile: true } : {}),
       facilityName: records.find((r) => r.name)?.name ?? null,
       address: records.find((r) => r.address)?.address ?? null,
       accountNumber: records.find((r) => r.account)?.account ?? null,

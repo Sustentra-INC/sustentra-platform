@@ -44,13 +44,16 @@ from __future__ import annotations
 import copy
 import json
 import re
+import unicodedata
 import uuid
+from urllib.parse import urlsplit
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.reference import emission_factor_loader
 from backend.app.reference.emission_factor_loader import GWP_SETS  # the one list of GWP sets
 from backend.app.services import review_field, workpaper_item_service
 from backend.app.services.request_service import Actor, stamp
@@ -68,7 +71,10 @@ from backend.app.services.review_field import (  # the state machine lives in re
 from backend.app.services.workpaper_item_service import MAX_PAYLOAD_BYTES, payload_size
 
 KIND = "methodology"
-EF_SOURCE_IDS = ("epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c")  # = ef_source.SOURCE_IDS
+# The ids a stored factor row may name: every source in sources.json (a retired source, or one whose values are not
+# loaded yet, stays valid). The editor offers only those the list offers (EF_SOURCE_OFFERED).
+EF_SOURCE_IDS = emission_factor_loader.KNOWN_SOURCE_IDS
+EF_SOURCE_OFFERED = emission_factor_loader.OFFERED_SOURCE_IDS
 
 CONSOLIDATION_APPROACHES = ("Equity Share", "Financial Control", "Operational Control")
 INCLUSIONS = ("Yes", "No", "Not detected")
@@ -120,6 +126,8 @@ STANDALONE_OPTIONS = ("None", "Not stated")
 SCOPES_ID = "scopes:covered"
 INSTRUMENTS_ID = "scope2:instruments"
 BASE_YEAR_ID = "base_year:year"
+PROCESS_ID = "calculation:process"  # free text + a weblink (sheet row 22): the value is {"text", "url"}
+MAX_URL = 2000
 MIN_BASE_YEAR = 1990  # ruling Q7; the latest is the engagement's reporting-period end year
 MAX_EVIDENCE_QUOTE = 1000  # as long as the quote Claude is checked against
 # The quotes of one list suggestion. Sized so the record always fits MAX_PAYLOAD_BYTES with a decision of the
@@ -182,7 +190,8 @@ BOXES = (
     ("scope2_market", "Scope 2 market-based"),
     ("biogenic", "Biogenic emissions"),
     ("exclusions", "Exclusions"),
-    ("factors", "Emission factors source"),
+    ("factors_scope1", "Scope 1 emission factors source"),
+    ("factors_scope2", "Scope 2 emission factors source"),
     ("gwp", "GWP source"),
     ("calculation", "Calculation methodology"),
     ("base_year", "Base year and recalculation"),
@@ -199,7 +208,8 @@ BOX_FIELDS: dict[str, tuple[str, ...]] = {
     "scope2_market": (*(f"category:market:{k}" for k in _PURCHASED), "scope2:instruments"),  # rows 13, 14
     "biogenic": ("category:biogenic:direct", "category:biogenic:indirect"),  # row 15
     "exclusions": ("exclusion:inventory", "exclusion:materiality"),  # rows 17, 24
-    "factors": (),  # row 18: rows only
+    "factors_scope1": (),  # row 19: rows only (one box for Scope 1 ...
+    "factors_scope2": (),  # ... and one for Scope 2)
     "gwp": ("gwp",),  # row 19
     "calculation": ("calculation:approach", "calculation:process", "calculation:estimation",
                     "calculation:source_records"),  # rows 20 to 23
@@ -208,7 +218,18 @@ BOX_FIELDS: dict[str, tuple[str, ...]] = {
 _BOX_OF = {field_id: box for box, ids in BOX_FIELDS.items() for field_id in ids}
 # The group (so the Requests tree node ``methodology:<group>``) a box files its client requests under. A box that is a
 # group is filed there; the two new Scope 2 boxes go to the old combined ``scope2`` group's node.
-BOX_GROUP = {"scope2_location": "scope2", "scope2_market": "scope2"}
+BOX_GROUP = {"scope2_location": "scope2", "scope2_market": "scope2",
+             "factors_scope1": "factors", "factors_scope2": "factors"}
+# The one box of the old page that was split in two: ``factors`` (Emission factors source) is now ``factors_scope1`` and
+# ``factors_scope2``. Nothing stored is rewritten: a client request filed on ``box:factors`` stays in the Requests tree
+# under the ``factors`` group, a note stays listed as no longer shown (``unplaced_notes``), and the audit events of a
+# whole-box Accept made on ``factors`` are read into the box that holds the rows they accepted (``LEGACY_BOX_ROW_PREFIX``).
+LEGACY_BOX = "factors"
+LEGACY_BOX_LABEL = "Emission factors source"
+LEGACY_BOX_ROW_PREFIX = {"factors_scope1": "factor:scope1:", "factors_scope2": "factor:scope2:"}
+# The box each row group sits in (a row group may share its page group with another box: factor rows are in ``factors``).
+ROW_GROUP_BOX = {"entities": "boundary", "factor:scope1": "factors_scope1", "factor:scope2": "factors_scope2",
+                 "gwp": "gwp"}
 BOX_REQUEST_PREFIX = "box:"  # a client request on a whole box names it ``source.fieldKey = "box:<box id>"``
 # The scope boxes that follow Scopes covered (rows 11 to 13, column F), and the option each needs.
 SCOPE_BOX_OPTION = {"scope1": "Scope 1", "scope2_location": "Scope 2 location-based",
@@ -229,13 +250,13 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
          "optional": True, "show_if_present": True},
     ],
     "factor": [
+        # PRO-7: no Year column. A stored ``edition`` is still accepted and ignored.
         {"key": "database", "label": "Database", "kind": "text"},
-        {"key": "edition", "label": "Edition", "kind": "text"},
         # BE-11e: the source the calculation reads for this scope. The company's words above stay as written; when
-        # this is blank the calculation maps them (``ef_source.normalise``) and, if they name none of the three
-        # sources, keeps the default (EPA Hub 2025), saying so.
-        {"key": "source_id", "label": "Emission factor source used", "kind": "enum", "allowed": list(EF_SOURCE_IDS),
-         "optional": True},
+        # this is blank the calculation maps them (``ef_source.normalise``) and, if they name no source that is
+        # loaded, keeps the default (Hub 2025), saying so.
+        {"key": "source_id", "label": "Emission factor source used", "kind": "enum",
+         "allowed": list(EF_SOURCE_OFFERED), "optional": True},
     ],
     "multiselect": [
         {"key": "option", "label": "Option", "kind": "text"},
@@ -316,7 +337,7 @@ def _static_fields() -> list[dict[str, Any]]:
     fields.append(gwp)
     fields += [
         _field("calculation:approach", "calculation", "Calculation approach", "text"),
-        _field("calculation:process", "calculation", "Process-specific calculations", "text"),
+        _field(PROCESS_ID, "calculation", "Process-specific calculations", "text"),
         # "Only if the company has a value" (spec row 19): one entry per source type.
         _field("calculation:estimation", "calculation", "Estimation method for missing data", "entry_list",
                required=False),
@@ -333,6 +354,9 @@ def _static_fields() -> list[dict[str, Any]]:
         _field("base_year:policy", "base_year", "Recalculation policy", "text"),
         _field("base_year:restatement", "base_year", "Restatement disclosed, with reason", "text", required=False),
     ]
+    for field in fields:
+        if field["field_id"] == PROCESS_ID:
+            field["link"] = True  # free text plus a weblink: the value is {"text", "url"}
     return fields
 
 
@@ -360,6 +384,7 @@ def row_field(field_id: str) -> dict[str, Any] | None:
     elif kind == "gwp":
         allowed = {"set": list(GWP_SETS), "horizon": list(GWP_HORIZONS)}
     field = _field(field_id, group, label, kind, allowed)
+    field["box"] = ROW_GROUP_BOX[next(name for name, spec in ROW_GROUPS.items() if spec[0] == prefix)]
     if kind == "gwp":
         field["allowed_labels"] = {"set": dict(GWP_SET_LABELS)}
     field["user_added"] = True
@@ -421,6 +446,14 @@ def upgrade_instruments(value: Any) -> Any:
     return "; ".join(parts)
 
 
+def upgrade_process(value: Any) -> Any:
+    """Process-specific calculations was plain text; it is ``{"text", "url"}`` now. A stored string is read as the text
+    with no link. Anything else is returned unchanged. Applied when a value is read and when it is validated; never
+    written back."""
+
+    return {"text": value, "url": ""} if isinstance(value, str) else value
+
+
 def upgrade_value(field_id: str, value: Any) -> Any:
     """``value`` as it is shown now, for a field whose shape or options changed. Other fields: unchanged."""
 
@@ -428,6 +461,8 @@ def upgrade_value(field_id: str, value: Any) -> Any:
         return upgrade_scopes(value)
     if field_id == INSTRUMENTS_ID:
         return upgrade_instruments(value)
+    if field_id == PROCESS_ID:
+        return upgrade_process(value)
     if str(field_id).startswith("entity:"):
         return upgrade_entity_value(value)
     return value
@@ -441,7 +476,7 @@ def blank_value(field_id: str) -> Any:
                 "included": None}
     if field_id.startswith("gwp:"):
         return {"set": "", "horizon": ""}
-    return {"database": "", "edition": ""}
+    return {"database": ""}
 
 
 # --- value validation -------------------------------------------------------------------
@@ -466,6 +501,29 @@ def _text(field: Mapping[str, Any], value: Any, *, required: bool = False, limit
     if len(clean) > limit:
         raise _fail(field, f"{name} is too long (at most {limit} characters).")
     return clean
+
+
+def _text_with_link(field: Mapping[str, Any], value: Any) -> dict[str, str]:
+    """``{"text", "url"}``: the text as any free text, the link blank or an http or https address (never javascript:,
+    data: or the like), without spaces, at most ``MAX_URL`` characters. ``url`` may be left out (no link)."""
+
+    if not isinstance(value, dict) or "text" not in value or not set(value) <= {"text", "url"}:
+        raise _fail(field, "the value must be an object with text, and optionally url.")
+    text = _text(field, value["text"])
+    url = _text(field, value.get("url", ""), limit=MAX_URL, name="the link")
+    if url:
+        bad = _fail(field, "the link must be a web address starting with http:// or https://.")
+        # no spaces, control characters or invisible format characters (Cf, Zs: a right-to-left override and the like)
+        if any(c.isspace() or ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) in ("Cf", "Zs") for c in url):
+            raise bad
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+        except ValueError:  # "http://[::1" and the like
+            raise bad from None
+        if parts.scheme.lower() not in ("http", "https") or not host:
+            raise bad
+    return {"text": text, "url": url}
 
 
 def _only(field: Mapping[str, Any], value: Any, keys: tuple[str, ...]) -> Mapping[str, Any]:
@@ -676,6 +734,8 @@ def validate_value(field: Mapping[str, Any], value: Any, *, restoring: bool = Fa
         return _entry_list(field, value)
     if kind == "date_range":
         return _date_range(field, value)
+    if field["field_id"] == PROCESS_ID:
+        return _text_with_link(field, upgrade_process(value))
     if kind == "text":
         return _text(field, value)
     if kind == "enum":
@@ -695,9 +755,20 @@ def validate_value(field: Mapping[str, Any], value: Any, *, restoring: bool = Fa
         return out
     if kind == "factor":
         has_source = isinstance(value, dict) and "source_id" in value
-        data = _only(field, value, ("database", "edition", "source_id") if has_source else ("database", "edition"))
-        out = {"database": _text(field, data["database"], required=True, limit=200, name="the database"),
-               "edition": _text(field, data["edition"], limit=100, name="the edition")}
+        # A value stored before the Year column was dropped still carries an ``edition``: accepted, then ignored.
+        legacy = isinstance(value, dict) and "edition" in value
+        data = _only(field, value, ("database", *(("edition",) if legacy else ()), *(("source_id",) if has_source else ())))
+        if legacy and not isinstance(data["edition"], str):
+            raise _fail(field, "the edition must be text.")
+        out = {"database": _text(field, data["database"], required=True, limit=200, name="the database")}
+        if legacy:
+            # No part keeps the edition, but the year the company gave is part of its words for the source ("EPA Hub"
+            # + "2024" is Hub 2024): it is joined to the name, so an older suggestion or edit still names the same
+            # source when it is accepted. Left out when the name holds it already or the name would get too long.
+            edition = " ".join(data["edition"].split())
+            joined = f"{out['database']} {edition}"
+            if edition and edition.lower() not in out["database"].lower() and len(joined) <= 200:
+                out["database"] = joined
         if has_source and data["source_id"] is not None:  # left out when blank, so a value keeps the shape it had
             if data["source_id"] not in EF_SOURCE_IDS:
                 raise _fail(field, "the emission factor source must be one of " + ", ".join(EF_SOURCE_IDS) + ".")
@@ -794,8 +865,33 @@ def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor:
     """Save the reviewer's value. It is ``edited``, which waits for Accept: it reaches no calculation and no
     Verification page until accepted again (``edited: true`` stays on the decision after that)."""
 
+    value = _carry_edition(record, field, value)
     return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now,
                                                 extra={"edited": True}))
+
+
+def _carry_edition(record: Mapping[str, Any], field: Mapping[str, Any], value: Any) -> Any:
+    """The Year column is gone, so a client no longer sends ``edition``. A factor row decided earlier with an edition
+    keeps its year when it is saved again without one: the stored edition is carried into the value (it is then joined
+    to the words by ``validate_value``), when that is what keeps the row naming its source. The year is not carried
+    onto words that name a source by themselves ("DESNZ"), nor where it would make no source of them."""
+
+    if field.get("kind") != "factor" or not isinstance(value, dict) or "edition" in value:
+        return value
+    edition = None
+    # the decided value first, else the AI's suggestion the reviewer is editing before any decision
+    for held in ((record.get("decision") or {}).get("value"), (record.get("suggestion") or {}).get("value")):
+        if isinstance(held, dict) and isinstance(held.get("edition"), str) and held["edition"].strip():
+            edition = held["edition"]
+            break
+    database = value.get("database")
+    if not isinstance(edition, str) or not edition.strip() or not isinstance(database, str):
+        return value
+    from backend.app.services import ef_source  # late: ef_source imports the loader, not this module
+
+    if ef_source.normalise(database) is None and ef_source.normalise(database, edition) is not None:
+        return {**value, "edition": edition}
+    return value
 
 
 def reject(record: Mapping[str, Any], field: Mapping[str, Any], reason: Any, actor: Actor,
@@ -1090,9 +1186,16 @@ def page_boxes(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]
     ``methodology_section`` note on the box (the box id, which is the group id where a box is a group)."""
 
     return [{"box": box, "label": label, "field_ids": list(BOX_FIELDS[box]),
-             "row_groups": [name for name, spec in ROW_GROUPS.items() if spec[2] == box],
+             "row_groups": [name for name in ROW_GROUPS if ROW_GROUP_BOX[name] == box],
              "shown": box_shown(box, records), "notes_key": box, "request_key": f"{BOX_REQUEST_PREFIX}{box}"}
             for box, label in BOXES]
+
+
+def is_legacy_box_request_key(key: Any) -> bool:
+    """``box:factors``: a request filed on the old combined Emission factors box. It may be read and reopened, never
+    made again."""
+
+    return key == BOX_REQUEST_PREFIX + LEGACY_BOX
 
 
 def box_of_request_key(key: Any) -> str | None:
@@ -1105,10 +1208,10 @@ def box_of_request_key(key: Any) -> str | None:
 
 
 def box_of_row(field_id: str) -> str | None:
-    """The box a reviewer-added or read row sits in (a factor source row is in ``factors``), None for a fixed field."""
+    """The box a reviewer-added or read row sits in (a Scope 1 factor source row is in ``factors_scope1``), None for a fixed field."""
 
     group = group_of_row(field_id)
-    return ROW_GROUPS[group][2] if group else None
+    return ROW_GROUP_BOX[group] if group else None
 
 
 def box_of_field(field_id: str) -> str | None:
@@ -1139,7 +1242,7 @@ def _without_model(suggestion: Any) -> Any:
     return {k: v for k, v in suggestion.items() if k != "model"}
 
 
-_UPGRADED = (SCOPES_ID, INSTRUMENTS_ID)
+_UPGRADED = (SCOPES_ID, INSTRUMENTS_ID, PROCESS_ID)
 
 
 def public(record: Mapping[str, Any]) -> dict[str, Any]:

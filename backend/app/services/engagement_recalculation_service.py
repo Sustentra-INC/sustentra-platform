@@ -281,8 +281,8 @@ class RecalculationInputs:
     # Deprecated: accepted and validated on input, kept on the inputs, but never read. The share comes from the
     # approach accepted on Methodology review, and is 100 until one is.
     consolidated_shares: dict[str, float] = field(default_factory=dict)
-    # BE-11b: the Methodology review's confirmed consolidation approach and entities (consolidation_basis), or None
-    # when no approach is confirmed: then every share is 100.
+    # BE-11b / PRO-20: the Methodology review's accepted consolidation approach and each facility's entered share
+    # (consolidation_basis), or None when no approach is accepted: then every share is 100.
     consolidation_basis: dict[str, Any] | None = None
 
 
@@ -482,6 +482,10 @@ def validate_facilities(value: Any) -> None:
         if not isinstance(facility, dict):
             raise ValueError("each facility must be an object")
         validate_numbers(facility)
+        share = facility.get("sharePct")  # PRO-20: the facility's equity share (%), read under Equity Share only
+        if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
+                                  or not math.isfinite(share) or not 0 <= share <= 100):
+            raise ValueError(f"facility {facility.get('name')!r}: the share must be a number from 0 to 100")
         region = facility.get("gridRegion")
         if region:
             try:
@@ -632,6 +636,14 @@ class EngagementRecalculationService:
         if self._scope2_view is not None:
             return self._scope2_view
         return self._base_reference()
+
+    @staticmethod
+    def _ef_source_options(ef_choice: Mapping[str, Mapping[str, Any]]) -> list[str]:
+        """The sources a line can be moved to: the offered ones (loaded, not retired), then a retired source a scope still
+        calculates on, so its name can be shown."""
+
+        in_use = [str(c["source_id"]) for c in ef_choice.values()]
+        return [*ef_source.OFFERED_IDS, *(s for s in dict.fromkeys(in_use) if s not in ef_source.OFFERED_IDS)]
 
     def _base_reference(self) -> EmissionFactorReference:
         if self._reference is None:
@@ -1159,8 +1171,10 @@ class EngagementRecalculationService:
             # BE-11e: the emission factor source of each scope (Methodology review; the default says why), and the
             # sources a line can be moved to
             "ef_sources": {"scopes": ef_choice, "options": [
-                {"id": s, "label": ef_source.label_of(s), "edition": ef_source.edition_of(s)}
-                for s in ef_source.SOURCE_IDS], "default": DEFAULT_SOURCE_ID},
+                {"id": s, "label": ef_source.label_of(s), "edition": ef_source.SHORT_EDITION.get(s, "")}  # edition: deprecated
+                for s in self._ef_source_options(ef_choice)], "default": DEFAULT_SOURCE_ID,
+                # an accepted source that is listed but not loaded yet, in plain words (never used for a number)
+                "open_items": ef_source.not_loaded_items(ef_choice)},
             # R-3: the sources the numbers were actually calculated on, per scope and per category
             "ef_sources_used": ef_sources_used.build(categories, stationary_source_ids, {
                 name: self._scope2_source_id for names in ef_sources_used.SCOPE_CATEGORIES.values()

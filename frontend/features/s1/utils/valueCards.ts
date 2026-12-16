@@ -10,8 +10,8 @@ function cardKey(v: ReviewValue): string {
   return [v.documentId, v.whatItIs, v.value, v.unit, v.page, v.period, at, v.reviewState, v.missing ? "missing" : "", v.withdrawn ? "withdrawn" : ""].join("|");
 }
 
-/** Values grouped into the cards the document view lists. Every count of "values" a person sees
- *  (Accept all, the "N values to accept" row and banner) counts these cards, so they agree. */
+/** Values grouped into the cards the document view lists. Cards only group how values are listed: every count of
+ *  "values" a person sees (the tree, the filters, Accept all and what it leaves) counts values, as the server does. */
 export function valueCards(values: ReviewValue[]): ReviewValue[][] {
   const map = new Map<string, ReviewValue[]>();
   for (const v of values) {

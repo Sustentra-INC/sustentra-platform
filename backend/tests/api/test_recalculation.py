@@ -139,9 +139,13 @@ def test_reference_lists_the_input_choices(act_as) -> None:
     assert body["gwp_sets"] == ["AR4", "AR5", "AR6"] and body["default_gwp_set"] == "AR5"
     assert len(body["egrid_subregions"]) == 28 and len(body["stationary_fuels"]) == 63
     assert body["dataset"] == "EPA GHG Emission Factors Hub 2025"  # the default stays Hub 2025
-    assert [(s["id"], s["default"], s["stationary_fuel_count"]) for s in body["ef_sources"]] == [
-        ("epa_ghg_hub_2025", True, 63), ("epa_ghg_hub_2024", False, 63), ("epa_40cfr98_subpart_c", False, 58)]
-    assert all(len(s["source_sha256"]) == 64 and s["edition"] and s["source_file"] for s in body["ef_sources"])
+    # PRO-7 A1: Claire's four sources (retired ones are not offered); edition is deprecated (the Year column is dropped), the source's year
+    assert [(s["id"], s["default"], s["available"]) for s in body["ef_sources"]] == [
+        ("epa_ghg_hub_2025", True, True), ("green_e_residual_mix_2025", False, False),
+        ("egrid_2023", False, False), ("desnz_ghg_conversion_2026", False, False)]
+    assert [s["edition"] for s in body["ef_sources"]] == ["2025", "2025", "2023", "2026"]  # deprecated, never empty
+    hub = body["ef_sources"][0]
+    assert hub["stationary_fuel_count"] == 63 and len(hub["source_sha256"]) == 64 and hub["source_file"]
     assert {"key": "scope1_total", "label": "Scope 1 (Total)", "workbook_row": 22, "unit": "t CO2e"} in \
         body["reported_data_points"]
     assert {"key": "fugitive_total", "label": "Direct emissions from fugitive sources", "workbook_row": 46,
@@ -279,19 +283,19 @@ def test_an_unsupported_horizon_blocks_results_and_the_workpaper(act_as, wired: 
 
 def test_results_the_trace_and_the_workpaper_follow_the_consolidation_approach_confirmed_in_methodology(
         act_as, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    """BE-11b: Facility A's entity holds 25% under Equity Share, so its one electricity line, the category, the scope
-    and the Excel summary all carry 25% of the 1,200 MWh bill (NYUP: 240.99 lb CO2, 0.011 CH4, 0.001 N2O per MWh)."""
+    """BE-11b / PRO-20: Facility A's row holds 25% under Equity Share, so its one electricity line, the category, the
+    scope and the Excel summary all carry 25% of the 1,200 MWh bill (NYUP: 240.99 lb CO2, 0.011 CH4, 0.001 N2O per
+    MWh). No entity is involved."""
 
     from backend.app.services import consolidation_basis
 
+    monkeypatch.setitem(ENGAGEMENT, "settings", {**ENGAGEMENT["settings"], "facilities": [
+        {"facilityId": "fac-a", "name": "Facility A", "address": "Albany, NY", "sharePct": 25}]})
     basis = consolidation_basis.basis_from_records({
-        "consolidation_approach": {"decision": {"status": "accepted", "value": "Equity Share"}},
-        "entity:aaaa": {"decision": {"status": "accepted", "value": {
-            "name": "Facility A Holdings", "facilities": ["Facility A"], "equity_share_pct": 25.0,
-            "financial_control": None, "included": None}}}})
+        "consolidation_approach": {"decision": {"status": "accepted", "value": "Equity Share"}}})
 
-    async def load_basis(db, engagement_id):  # noqa: ANN001, ANN202
-        return basis
+    async def load_basis(db, engagement_id, settings=None):  # noqa: ANN001, ANN202
+        return {**basis, "facility_shares": consolidation_basis.facility_shares(settings)}
 
     monkeypatch.setattr(recalculation_api.consolidation_basis, "load_basis", load_basis)
     full = 1200 * (240.99 + 0.011 * 28 + 0.001 * 265) / 2204.62  # t CO2e at 100%
@@ -303,7 +307,7 @@ def test_results_the_trace_and_the_workpaper_follow_the_consolidation_approach_c
     line = body["calculation_lines"][0]
     assert line["consolidated_share_pct"] == 25.0
     assert line["consolidated_share_source"]["kind"] == "methodology"
-    assert line["consolidated_share_source"]["entity"] == "Facility A Holdings"
+    assert line["consolidated_share_source"]["basis"] == "facility_share"
     assert line["results"]["sum_co2e_t"] == pytest.approx(full, rel=1e-12)
     assert line["results"]["total_co2e_t"] == pytest.approx(full * 0.25, rel=1e-12)
     assert body["categories"]["purchased_electricity_location_based"]["total_co2e"] == pytest.approx(
@@ -311,7 +315,7 @@ def test_results_the_trace_and_the_workpaper_follow_the_consolidation_approach_c
     assert body["scope_totals"]["scope2_location"]["total_co2e"] == pytest.approx(full * 0.25, rel=1e-12)
     assert body["share_basis"] == "share_adjusted" and body["consolidation_approach"] == "Equity Share"
     share = trace["trace"]["inputs"]["share"]["recomputed"]
-    assert share["value"] == 25.0 and share["source"]["label"] == "Equity Share: Facility A Holdings"
+    assert share["value"] == 25.0 and share["source"]["label"] == "Equity Share: the share entered for this facility"
     import io
 
     from openpyxl import load_workbook

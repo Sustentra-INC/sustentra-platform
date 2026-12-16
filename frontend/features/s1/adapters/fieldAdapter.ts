@@ -16,11 +16,13 @@ export interface BackendExtractionCandidateLike {
   validation_flags?: string[] | null;
   /** The document was re-read and an earlier decision on this value no longer applies: review it again. */
   review_reread_changed?: boolean;
-  /** With the flag ai_disagrees: what Claude read where the rules read another value (read-only). */
+  /** With the flag ai_disagrees: the other reader's value (read-only). `read_by: "rules"`: AI-first mode, where the
+   *  value above is Sustentra's AI's and this is the existing reader's; absent: the value above is the rules'. */
   ai_alternative?: {
     value: string | number | boolean | null;
     unit: string | null;
     source_reference?: { text_snippet?: string | null; page_number?: number | null } | null;
+    read_by?: string | null;
   } | null;
   source_reference?: {
     text_snippet?: string | null;
@@ -148,6 +150,7 @@ function mapAiAlternative(candidate: BackendExtractionCandidateLike): ExtractedF
     unit: alt.unit ?? null,
     quote: alt.source_reference?.text_snippet ?? null,
     page: typeof alt.source_reference?.page_number === "number" ? alt.source_reference.page_number : null,
+    readBy: alt.read_by === "rules" ? "rules" : null,
   };
 }
 

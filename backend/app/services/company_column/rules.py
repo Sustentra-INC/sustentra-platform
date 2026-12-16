@@ -51,6 +51,9 @@ _GAS_NAME = {"co2": "CO2", "carbon dioxide": "CO2", "ch4": "CH4", "methane": "CH
              "nitrous oxide": "N2O"}
 _SOURCE_NAMES = re.compile(r"emission factors? hub|ghg emission factors|40 cfr|subpart c|climate registry|defra|"
                            r"ipcc 2006", re.I)
+# Added to the reason of an ``ef_source`` found by the shortest-text fallback, away from the factor rows: a stray note.
+# Methodology issues (``methodology_issues``) treat such a text as citing nothing.
+EF_SOURCE_FAR = " (not next to the factor rows)"
 _CATEGORY = re.compile(r"^(?:total )?stationary(?: combustion)?(?: emissions)?(?: total)?$")
 _SCOPE1 = re.compile(r"^(?:total )?scope 1(?: total| emissions)?$")
 _GWP_HEADING = re.compile(r"\bgwps?\b|global warming potential")
@@ -768,8 +771,8 @@ class _Decider:
         same_sheet = [c for c in candidates if c.sheet in sheets]
         pick = (same_row or same_sheet or sorted(candidates, key=lambda c: len(c.text)))[0]
         others = [c for c in candidates if c.text == pick.text]
-        out.found["ef_source"] = _found("ef_source", pick, "the text naming the emission factor source", unit=None,
-                                        others=others)
+        reason = "the text naming the emission factor source" + ("" if same_row or same_sheet else EF_SOURCE_FAR)
+        out.found["ef_source"] = _found("ef_source", pick, reason, unit=None, others=others)
 
     def _totals(self, out: LineLocated) -> None:
         hits: dict[str, list[_Copy]] = defaultdict(list)

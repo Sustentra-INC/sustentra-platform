@@ -118,7 +118,7 @@ def test_a_scope_on_subpart_c_asks_for_a_choice_on_a_gallon_line_and_the_pick_re
     with TestClient(app) as client:
         body = client.get(LINES).json()
         asked = [n for n in body["needs_input"] if n["kind"] == "ef_source_choice"]
-        assert len(asked) == 1 and asked[0]["reason"] == "no_factor_in_source" and asked[0]["options"] == [HUB25, HUB24]
+        assert len(asked) == 1 and asked[0]["reason"] == "no_factor_in_source" and asked[0]["options"] == [HUB25]  # Hub 2024 is retired: not offered
         key = asked[0]["line_keys"][0]
         assert body["categories"]["stationary_combustion"] is None  # nothing counted from another source
         picked = client.post(f"{BASE}/{key}/choices/ef_source",

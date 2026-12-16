@@ -110,13 +110,13 @@ describe("the facility suggestion", () => {
     const explanation: AiExplanation = {
       reason: "The file name says Fresno.",
       reason_note: null,
-      items: [{ label: null, reason: "The file name says Fresno.", quote: "Fresno", document_id: "d", file_name: "Fresno_log.csv", page: null, location: "", checks: ["Fresno Plant is one of the facilities in Setup."], implied: [] }],
+      items: [{ label: null, reason: "The file name says Fresno.", quote: "Fresno", document_id: "d", file_name: "Fresno_log.csv", page: null, location: "", checks: ["Fresno Plant is one of the facilities in Methodology review."], implied: [] }],
     };
     render(<AiFacilityNote facilityName="Fresno Plant" quote="Fresno" where="the file name" onPlace={() => {}} explanation={explanation} />);
     fireEvent.click(screen.getByRole("button", { name: "Facility suggested by Sustentra's AI" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("The file name says Fresno.")).toBeInTheDocument();
-    expect(within(dialog).getByText("Fresno Plant is one of the facilities in Setup.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Fresno Plant is one of the facilities in Methodology review.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Place on Fresno Plant" })).toBeInTheDocument();
   });
 });

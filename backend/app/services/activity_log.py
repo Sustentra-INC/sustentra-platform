@@ -83,6 +83,7 @@ EVENT_LABELS: dict[str, str] = {
     "company_workbook_located": "Company workbook read",  # BE-11m
     "company_value_decision": "Company value decision",  # BE-11c
     "consolidation_mapping_decision": "Consolidation mapping",
+    "facility_shares_accepted": "Facility shares accepted",  # PRO-20
     "quality_finding_resolved": "Possible duplicate resolved",  # BE-15c
     # comments (never their text)
     "comment_added": "Comment added",
@@ -583,12 +584,18 @@ def _line(ctx: Context, key: Any) -> str:
     return sentence_case(humanize(ident))
 
 
+def _legacy_box_label(key: Any) -> str | None:
+    """The old combined Emission factors source box (split into Scope 1 and Scope 2), so its old events still read."""
+
+    return methodology_rules.LEGACY_BOX_LABEL if key == methodology_rules.LEGACY_BOX else None
+
+
 def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
     kind, key = str(meta.get("target_type") or ""), meta.get("target_key")
     if kind in ("methodology_field", "methodology_section"):
         if kind == "methodology_field":
             return _field({"field_id": key})
-        return methodology_rules.BOX_LABELS.get(str(key)) or sentence_case(humanize(key))
+        return methodology_rules.BOX_LABELS.get(str(key)) or _legacy_box_label(key) or sentence_case(humanize(key))
     if kind == "calc_line":
         return _line(ctx, key)
     if kind == "document":
@@ -600,7 +607,8 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
 
 
 _VERBS = {"accept": "accepted", "choose": "chose an option for", "edit": "edited", "reject": "rejected",
-          "revert": "reverted", "add_row": "added a row to", "reveal": "revealed", "remove_row": "removed a row from"}
+          "revert": "reverted", "add_row": "added a row to", "reveal": "revealed", "remove_row": "removed a row from",
+          "resolve": "resolved an issue on"}
 
 
 def _count(n: Any, noun: str) -> str:
@@ -675,7 +683,7 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "methodology_decision":
             return f"{a} {_VERBS.get(str(meta.get('action')), 'changed')} {_field(meta)} in Methodology"
         case "methodology_box_accepted":
-            box = methodology_rules.BOX_LABELS.get(str(meta.get("box"))) or sentence_case(humanize(meta.get("box"))) or "a section"
+            box = methodology_rules.BOX_LABELS.get(str(meta.get("box"))) or _legacy_box_label(meta.get("box")) or sentence_case(humanize(meta.get("box"))) or "a section"
             return f"{a} accepted {_count(meta.get('count'), 'item')} in {box} in Methodology"
         case "methodology_prefill":
             outcome = meta.get("outcome")
@@ -690,6 +698,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
                 f"{a} reused {AI}'s earlier methodology suggestions"
         case "consolidation_mapping_decision":
             return f"{a} mapped a facility to a consolidation entity"
+        case "facility_shares_accepted":
+            return f"{a} accepted the facility shares"
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
             return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"

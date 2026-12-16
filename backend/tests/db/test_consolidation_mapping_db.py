@@ -28,7 +28,8 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     seeded,
 )
 
-SETUP = {"facilities": [{"facilityId": "F1", "name": "Kent Cannery"}, {"facilityId": "F2", "name": "Kent Plant"}],
+SETUP = {"facilities": [{"facilityId": "F1", "name": "Kent Cannery"},
+                        {"facilityId": "F2", "name": "Kent Plant", "sharePct": 100}],
          "assuranceLevel": "Limited"}
 
 
@@ -56,22 +57,33 @@ def rows() -> list[Any]:
                               "ORDER BY created_at, item_key"))
 
 
-def test_the_listing_says_which_facilities_have_no_entity_and_a_decision_maps_them() -> None:
+def test_the_listing_reads_each_facilitys_entered_share_and_a_mapping_carries_its_entitys_equity() -> None:
+    """PRO-20: under Equity Share a facility's share is the one entered on its row; with none entered, the equity % of
+    the entity it is mapped to carries over (read time), else it has no share."""
+
     eid = create(settings=SETUP)["id"]
     assert call("GET", url(eid), "a_member").json()["approach"] is None  # nothing confirmed yet
     seed_methodology(eid)
     listing = call("GET", url(eid), "a_member").json()
     by_id = {f["facility_id"]: f for f in listing["facilities"]}
     assert listing["approach"] == "Equity Share"
-    assert by_id["F2"]["state"] == "mapped_by_name" and by_id["F2"]["share_pct"] == 100.0
-    assert by_id["F1"]["state"] == "unmapped" and by_id["F1"]["share_pct"] is None  # "Kent Cannery, WA" is a near miss
-    assert {c["entity_field"] for c in by_id["F1"]["candidates"]} == {"entity:aa11", "entity:bb22"}
+    assert by_id["F2"]["state"] == "facility_share" and by_id["F2"]["share_pct"] == 100.0
+    assert by_id["F1"]["state"] == "unmapped" and by_id["F1"]["share_pct"] is None  # no share entered on its row
+    assert by_id["F1"]["reason"] == "facility_has_no_share" and by_id["F1"]["candidates"] == []
 
     done = call("PUT", url(eid, "/F1"), "a_member", {"entity_field": "entity:aa11"})
     assert done.status_code == 200, done.text
-    assert done.json()["state"] == "mapped_by_reviewer" and done.json()["share_pct"] == 50.0 and done.json()["seq"] == 1
+    assert done.json()["state"] == "facility_share" and done.json()["share_pct"] == 50.0 and done.json()["seq"] == 1
     again = {f["facility_id"]: f for f in call("GET", url(eid), "a_member").json()["facilities"]}
-    assert again["F1"]["state"] == "mapped_by_reviewer" and again["F1"]["source"]["matched_by"] == "reviewer"
+    assert again["F1"]["state"] == "facility_share" and again["F1"]["share_pct"] == 50.0
+
+
+def test_under_a_control_approach_every_facility_is_100_with_no_entity() -> None:
+    eid = create(settings=SETUP)["id"]
+    seed_methodology(eid, "Operational Control")
+    listing = {f["facility_id"]: f for f in call("GET", url(eid), "a_member").json()["facilities"]}
+    assert {k: (v["state"], v["share_pct"]) for k, v in listing.items()} == {
+        "F1": ("facility_share", 100.0), "F2": ("facility_share", 100.0)}
 
 
 def test_each_decision_is_a_new_row_is_audited_and_the_latest_wins() -> None:
@@ -137,7 +149,7 @@ def test_the_service_reads_only_the_latest_event_of_each_facility() -> None:
     call("PUT", url(eid, "/F2"), "a_member", {"entity_field": None})
     assert consolidation_mapping.item_key("F1", 1) != consolidation_mapping.item_key("F1", 2)
     listing = {f["facility_id"]: f["state"] for f in call("GET", url(eid), "a_member").json()["facilities"]}
-    assert listing == {"F1": "mapped_by_reviewer", "F2": "mapped_by_name"}  # F2's mapping was taken back: by name
+    assert listing == {"F1": "facility_share", "F2": "facility_share"}  # F1 carries its mapped entity's 50%
 
 
 # --- an engagement with no Methodology at all (the e2e core path) -------------------------------------------------------

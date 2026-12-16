@@ -558,8 +558,8 @@ def test_the_audit_labels_follow_the_pages_line_title_rule(store: FakeStore) -> 
     create_line(engagement_id)
     assert move(engagement_id, "D0", UNASSIGNED, GAS_KENT).status_code == 200
     first, second = [e["metadata"] for e in events(engagement_id) if e["event_type"] == "evidence_document_moved"]
-    # a system line's label already names its fuel ("Natural Gas, Kent Cannery"): not "Natural Gas · Natural Gas, ..."
-    assert first["from_label"] == "Natural Gas, Kent Cannery" and second["to_label"] == "Natural Gas, Kent Cannery"
+    # a system line is named by its facility ("Kent Cannery"), so the fuel goes in front: "Natural Gas · Kent Cannery"
+    assert first["from_label"] == "Natural Gas · Kent Cannery" and second["to_label"] == "Natural Gas · Kent Cannery"
 
 
 # --- the activity log pages (M7) ----------------------------------------------------------------

@@ -1,32 +1,37 @@
-"""Where a facility's consolidated share comes from (BE-11b).
+"""Where a facility's consolidated share comes from (BE-11b; facility shares, PRO-20).
 
-Product ruling (Claire, 30 Nov): the share comes from the consolidation approach the reviewer confirmed on Methodology
-review, and is applied at each facility and fuel calculation line. The category and scope totals add those lines up.
+Product ruling (Sky, 15 Dec): under Operational Control or Financial Control every facility in the organizational
+boundary counts 100%; only Equity Share has shares below 100. The team may revisit the org-boundary rules later, so the
+rule lives in ``resolve`` and nowhere else. The share is applied at each facility and fuel calculation line; the
+category and scope totals add those lines up.
 
 Per facility, in this order:
 
-1. **Approach.** Methodology review's confirmed ``consolidation_approach`` and its confirmed entity rows (the
-   "Entities and facilities in the boundary" table). A facility is matched to its entity by name: the entity's
-   ``facilities`` list names it, as Setup does (case and spacing aside).
-   * Equity Share: the entity's ``equity_share_pct``.
-   * Financial Control: the entity's ``financial_control`` when it is a number from 0 to 100 (the % the company
-     discloses for it, a joint venture's share); otherwise 100 when the entity is ``included`` (Yes), 0 when it is
-     not (No). An entity listed outside the boundary (No) that also discloses a % contradicts itself: unmapped.
-   * Operational Control: 100 when the entity is ``included`` (Yes), 0 when it is not (No).
+1. **Approach.** Methodology review's accepted ``consolidation_approach``.
+   * Operational Control, Financial Control: 100, for every facility in the boundary facility list (``settings.
+     facilities``, edited in the Organizational boundary box). No entity is needed.
+   * Equity Share: the share entered on the facility's row (``settings.facilities[].sharePct``, 0 to 100). With none
+     entered, the equity % of the entity it was tied to before PRO-20 carries over (``carried_share``: the reviewer's
+     mapping, else the one entity naming it; read time, nothing rewritten). A facility with neither is **unmapped**: never 0 or 100 silently. Its line has no share-adjusted figure, counts 0 in
+     the totals, and an open item (``consolidated_share_unmapped``, reason ``facility_has_no_share``) says so until a
+     reviewer enters the share.
    A facility at 0 is *outside the boundary*: its lines are kept, marked, and counted nowhere.
-2. **Default.** Only when no approach is confirmed at all: 100, labelled ``default``. The share typed in Setup
-   (``settings.recalculation.consolidated_shares``, deprecated, still accepted on input) is no longer read.
+2. **Default.** Only when no approach is accepted at all: 100, labelled ``default`` (unchanged). The share typed in
+   Setup (``settings.recalculation.consolidated_shares``, deprecated, still accepted on input) is not read.
 
-With an approach confirmed, a facility that does not map to exactly one entity (a near-miss name, two matches, none, or
-an entity that does not state what the approach needs) is **unmapped**: never 100. Its line has no
-share-adjusted figure, counts 0 in the totals, and an open item (``consolidated_share_unmapped``) says so until a
-reviewer maps the facility to an entity (``consolidation_mapping``: add-only decisions, which win over the name).
+The Entities rows of Methodology review stay on the page but no longer decide any share, nor does a reviewer's
+facility-to-entity mapping (``consolidation_mapping``). Only an accepted approach counts; an edited one waits for Accept.
 
-Only confirmed values count (a reviewer accepted or edited them); a suggestion decides nothing. Nothing is rounded.
+The share list's Accept (``settings.facilityShares``, written only by the Accept route) records the shares a reviewer
+accepted, under which approach, and the first accepted share of each facility under that approach. ``list_view`` reads
+the page's labels from it: "Changed from" (the approach changed the share since the last Accept) and "Corrected from"
+(a reviewer changed a share accepted earlier under the same approach). The recalculation does not wait for that Accept:
+an entered share counts as soon as it is saved. Nothing is rounded.
 """
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -35,21 +40,19 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import workpaper_item_service
+from backend.app.services.calculation_lines import facility_anchor_id
 from backend.app.services.methodology_review import CONSOLIDATION_APPROACHES, upgrade_entity_value
 
 KIND = "methodology"
 APPROACH_FIELD = "consolidation_approach"
 ENTITY_PREFIX = "entity:"
 ATTACHED = "methodology_consolidation"  # the key the engagement dict carries the basis under
+ACCEPTED_KEY = "facilityShares"  # the settings key the share list's Accept writes (an action-owned setting)
 EQUITY, FINANCIAL, OPERATIONAL = CONSOLIDATION_APPROACHES
+CONTROL = (FINANCIAL, OPERATIONAL)
 
-# Why the confirmed approach could not decide a facility (the source then says ``setup`` and why).
-NOT_IN_ANY_ENTITY = "facility_in_no_entity"
-IN_SEVERAL_ENTITIES = "facility_in_several_entities"
-NO_EQUITY_SHARE = "entity_has_no_equity_share"
-NOT_INCLUDED_CONFIRMED = "entity_inclusion_not_stated"
-FINANCIAL_CONTROL_OUT_OF_RANGE = "entity_financial_control_not_0_to_100"
-OUTSIDE_BUT_PCT_DISCLOSED = "entity_outside_boundary_but_financial_control_disclosed"
+# Why a facility has no share under the accepted approach (the source then says ``unmapped`` and why).
+NO_FACILITY_SHARE = "facility_has_no_share"
 
 
 @dataclass(frozen=True)
@@ -59,7 +62,7 @@ class Share:
     pct: float
     source: dict[str, Any]
     excluded: bool = False
-    unmapped: bool = False  # an approach is confirmed and this facility cannot be tied to one entity: no share yet
+    unmapped: bool = False  # Equity Share is accepted and this facility has no share entered: no share yet
 
 
 def _confirmed(record: Mapping[str, Any] | None) -> Any | None:
@@ -73,9 +76,25 @@ def _confirmed(record: Mapping[str, Any] | None) -> Any | None:
     return None
 
 
+def share_pct(value: Any) -> float | None:
+    """A share as entered on a facility row: a number from 0 to 100, else None (not entered)."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value) if 0.0 <= value <= 100.0 else None
+
+
+def facility_shares(settings: Mapping[str, Any] | None) -> dict[str, float | None]:
+    """``{facility id: the share entered on its row, or None}`` for every named facility of the boundary list."""
+
+    raw = (settings or {}).get("facilities") if isinstance(settings, Mapping) else None
+    return {facility_anchor_id(f): share_pct(f.get("sharePct"))
+            for f in (raw if isinstance(raw, list) else []) if isinstance(f, dict) and f.get("name")}
+
+
 def basis_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
-    """The confirmed approach and the confirmed entity rows of Methodology review, or None when no approach has been
-    confirmed (then every share is 100)."""
+    """The accepted approach (and the accepted entity rows, kept for the Entities table and the mapping route; they decide
+    no share), or None when no approach has been accepted (then every share is 100)."""
 
     approach = _confirmed(records.get(APPROACH_FIELD))
     if approach not in CONSOLIDATION_APPROACHES:
@@ -97,82 +116,158 @@ def basis_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, An
     return {"approach": approach, "entities": entities}
 
 
-async def load_basis(db: AsyncSession, engagement_id: uuid.UUID | str) -> dict[str, Any] | None:
+async def load_basis(db: AsyncSession, engagement_id: uuid.UUID | str,
+                     settings: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
     from backend.app.services import consolidation_mapping  # a leaf of this module: imported here to keep it so
 
     rows = await workpaper_item_service.list_items(db, engagement_id, KIND)  # type: ignore[arg-type]
     found = basis_from_records({str(r["item_key"]): r["payload"] for r in rows
                                 if r["item_key"] == APPROACH_FIELD or str(r["item_key"]).startswith(ENTITY_PREFIX)})
     if found is None:
-        return None  # no approach: no mapping applies
-    return {**found, "mapping": await consolidation_mapping.current(db, engagement_id)}
+        return None  # no approach: every share is 100
+    return {**found, "facility_shares": facility_shares(settings),
+            "mapping": await consolidation_mapping.current(db, engagement_id)}
 
 
 async def attach_basis(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, Any]:
-    """The engagement with the Methodology consolidation basis the recalculation reads (every caller of the
-    recalculation attaches it, as it does the GWP choice)."""
+    """The engagement with the consolidation basis the recalculation reads (every caller of the recalculation attaches
+    it, as it does the GWP choice): the accepted approach and each facility's entered share."""
 
-    return {**engagement, ATTACHED: await load_basis(db, engagement["id"])}
+    return {**engagement, ATTACHED: await load_basis(db, engagement["id"], engagement.get("settings"))}
+
+
+def default_share() -> Share:
+    """100: the share while no approach is accepted. (The share typed in Setup is deprecated and not read.)"""
+
+    return Share(100.0, {"kind": "default", "field": APPROACH_FIELD})
+
+
+def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, facility_id: str | None = None) -> Share:
+    """One facility's share under the accepted approach: 100 under either control approach, the share entered on its row
+    under Equity Share (none entered: unmapped), and 100 when no approach is accepted."""
+
+    if not basis:
+        return default_share()
+    approach = str(basis["approach"])
+    source: dict[str, Any] = {"kind": "methodology", "field": APPROACH_FIELD, "approach": approach,
+                              "facility": facility_name}
+    if approach in CONTROL:
+        return Share(100.0, {**source, "basis": "control"})
+    pct = (basis.get("facility_shares") or {}).get(facility_id) if facility_id else None
+    if pct is None:  # read-time carry-over for engagements saved before PRO-20: the facility's entity's equity %
+        pct = carried_share(basis, facility_name, facility_id)
+    if pct is None:
+        return Share(0.0, {"kind": "unmapped", "field": APPROACH_FIELD, "approach": approach,
+                           "unresolved": NO_FACILITY_SHARE, "candidates": []}, unmapped=True)
+    return Share(float(pct), {**source, "basis": "facility_share"}, excluded=pct == 0.0)
 
 
 def _same(name: Any) -> str:
     return " ".join(str(name or "").split()).casefold()
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
+def carried_share(basis: Mapping[str, Any] | None, facility_name: str | None,
+                  facility_id: str | None) -> float | None:
+    """PRO-20 carry-over (read time, nothing rewritten): a facility with no share entered on its row takes the equity %
+    of the accepted entity it was tied to before, the reviewer's mapping first (``basis["mapping"]``), else the one
+    entity whose facility list names it (case and spacing aside). None when neither gives a 0 to 100 equity %."""
 
-
-def default_share() -> Share:
-    """100: the share while no approach is confirmed. (The share typed in Setup is deprecated and not read.)"""
-
-    return Share(100.0, {"kind": "default", "field": APPROACH_FIELD})
-
-
-def _unmapped(approach: str, why: str, candidates: list[dict[str, Any]]) -> Share:
-    return Share(0.0, {"kind": "unmapped", "field": APPROACH_FIELD, "approach": approach, "unresolved": why,
-                       "candidates": [{"entity_field": e["field_id"], "entity": e["name"]} for e in candidates[:50]]},
-                 unmapped=True)
-
-
-def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, facility_id: str | None = None) -> Share:
-    """One facility's share: its entity's under the confirmed approach, else 100 when no approach is confirmed. A
-    reviewer's mapping of the facility to an entity (``basis["mapping"]``, by ``facility_id``) wins over the name."""
-
-    if not basis:
-        return default_share()
-    approach = str(basis["approach"])
-    entities = basis["entities"]
-    mapped = (basis.get("mapping") or {}).get(facility_id) if facility_id else None
-    chosen = next((e for e in entities if e["field_id"] == mapped), None) if mapped else None
-    by = "reviewer" if chosen is not None else "name"
-    if chosen is None:
+    entities = (basis or {}).get("entities") or []
+    mapped = ((basis or {}).get("mapping") or {}).get(facility_id) if facility_id else None
+    found = [e for e in entities if e.get("field_id") == mapped] if mapped else []
+    if not found:
         wanted = _same(facility_name)
-        found = [e for e in entities if wanted and any(_same(f) == wanted for f in e["facilities"])]
-        if not found:
-            return _unmapped(approach, NOT_IN_ANY_ENTITY, entities)
-        if len(found) > 1:
-            return _unmapped(approach, IN_SEVERAL_ENTITIES, found)
-        chosen = found[0]
-    entity = chosen
-    if approach == EQUITY:
-        pct, field_ = _number(entity["equity_share_pct"]), "equity_share_pct"
-        if pct is None:
-            return _unmapped(approach, NO_EQUITY_SHARE, [entity])
-    else:  # financial or operational control: the entity is in the boundary (100) or it is not (0)
-        jv = _number(entity.get("financial_control")) if approach == FINANCIAL else None
-        if jv is not None:  # Financial Control: the joint venture % the company discloses for the entity
-            if not 0.0 <= jv <= 100.0:
-                return _unmapped(approach, FINANCIAL_CONTROL_OUT_OF_RANGE, [entity])
-            if entity.get("included") == "No" and jv > 0:  # out of scope yet a % above 0: a contradiction, never a guess
-                return _unmapped(approach, OUTSIDE_BUT_PCT_DISCLOSED, [entity])
-            pct, field_ = jv, "financial_control"
-        else:
-            included, field_ = entity["included"], "included"
-            if included not in ("Yes", "No"):
-                return _unmapped(approach, NOT_INCLUDED_CONFIRMED, [entity])
-            pct = 100.0 if included == "Yes" else 0.0
-    return Share(pct, {"kind": "methodology", "field": APPROACH_FIELD, "approach": approach, "entity": entity["name"],
-                       "entity_field": entity["field_id"], "basis": field_, "matched_by": by}, excluded=pct == 0.0)
+        found = [e for e in entities if wanted and any(_same(f) == wanted for f in e.get("facilities") or [])]
+    return share_pct(found[0].get("equity_share_pct")) if len(found) == 1 else None
+
+
+# --- the share list on Methodology review: its labels and its one Accept -------------------------------------------
+def _entered(settings: Mapping[str, Any] | None, basis: Mapping[str, Any] | None) -> dict[str, float | None]:
+    """Each facility's entered share, or its carried-over entity equity % when none is entered."""
+
+    names = {facility_anchor_id(f): f.get("name") for f in ((settings or {}).get("facilities") or [])
+             if isinstance(f, dict) and f.get("name")}
+    return {k: v if v is not None else carried_share(basis, names.get(k), k)
+            for k, v in facility_shares(settings).items()}
+
+
+def effective(approach: str | None, entered: float | None) -> float | None:
+    """The share a facility counts at, as the list shows it (None: Equity Share with none entered)."""
+
+    if approach is None or approach in CONTROL:
+        return 100.0
+    return entered
+
+
+def _stored(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, Mapping) or raw.get("approach") not in CONSOLIDATION_APPROACHES:
+        return None
+    shares, original = raw.get("shares"), raw.get("original")
+    return {**raw, "shares": dict(shares) if isinstance(shares, Mapping) else {},
+            "original": dict(original) if isinstance(original, Mapping) else {}}
+
+
+def list_view(approach: str | None, settings: Mapping[str, Any] | None,
+              basis: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The Organizational boundary box's share column: one row per facility, and the list's state.
+
+    ``changed_from_pct``: the approach changed since the last Accept and moved this share (before any Accept the shares
+    in force were the default 100). ``corrected_from_pct``: under the approach of the last Accept, a reviewer changed a
+    share from the first value accepted for it. ``state``: ``no_approach``, ``pending`` (Accept shown) or ``accepted``.
+    """
+
+    stored = _stored((settings or {}).get(ACCEPTED_KEY) if isinstance(settings, Mapping) else None)
+    same = stored is not None and stored["approach"] == approach
+    rows: list[dict[str, Any]] = []
+    for facility_id, entered in _entered(settings, basis).items():
+        pct = effective(approach, entered)
+        row: dict[str, Any] = {"facility_id": facility_id, "share_pct": pct, "entered_pct": entered,  # entered or carried
+                               "changed_from_pct": None, "corrected_from_pct": None}
+        if approach is not None and not same:
+            before = share_pct(stored["shares"].get(facility_id)) if stored and facility_id in stored["shares"] else (
+                None if stored else 100.0)
+            if before is not None and pct is not None and pct != before:  # an empty share shows no "Changed from"
+                row["changed_from_pct"] = before
+        if same and stored is not None:
+            original = share_pct(stored["original"].get(facility_id))
+            if original is not None and pct != original:
+                row["corrected_from_pct"] = original
+        rows.append(row)
+    current = {r["facility_id"]: r["share_pct"] for r in rows}
+    if approach is None:
+        state = "no_approach"
+    elif same and stored is not None and {k: share_pct(v) for k, v in stored["shares"].items()} == current:
+        state = "accepted"
+    else:
+        state = "pending"
+    return {"approach": approach, "state": state, "rows": rows,
+            "accepted_by": stored.get("by") if state == "accepted" and stored else None,
+            "accepted_at": stored.get("at") if state == "accepted" and stored else None}
+
+
+class AcceptRefused(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def accept_record(approach: str | None, settings: Mapping[str, Any] | None, by: str, at: str,
+                  basis: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """What the list's one Accept stores. Refused with no approach accepted, with no facility, or under Equity Share
+    while a facility has no share entered."""
+
+    if approach is None:
+        raise AcceptRefused("no_approach_confirmed", "Accept the organizational boundary approach first.")
+    names = {facility_anchor_id(f): str(f.get("name")) for f in (settings or {}).get("facilities") or []
+             if isinstance(f, dict) and f.get("name")}
+    shares = {k: effective(approach, v) for k, v in _entered(settings, basis).items()}
+    if not shares:
+        raise AcceptRefused("no_facilities", "Add a facility to the organizational boundary first.")
+    missing = [names[k] for k, v in shares.items() if v is None]
+    if missing:
+        raise AcceptRefused("facility_share_missing",
+                            f"Enter a share for every facility before accepting: {', '.join(missing[:10])}.")
+    stored = _stored((settings or {}).get(ACCEPTED_KEY))
+    kept = stored["original"] if stored is not None and stored["approach"] == approach else {}
+    original = {k: share_pct(kept.get(k)) if share_pct(kept.get(k)) is not None else v for k, v in shares.items()}
+    return {"approach": approach, "shares": shares, "original": original, "by": by, "at": at}

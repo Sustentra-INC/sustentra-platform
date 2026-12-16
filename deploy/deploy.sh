@@ -115,7 +115,7 @@ EOF
   for pair in ANTHROPIC_API_KEY=anthropic_api_key AI_SUGGESTIONS_ENABLED=ai_suggestions_enabled \
       AI_PROVIDER=ai_provider AI_MODEL=ai_model AI_BEDROCK_MODEL_ID=ai_bedrock_model_id \
       AI_MONTHLY_CAP_USD=ai_monthly_cap_usd S1_AI_ROUTING_SHADOW=s1_ai_routing_shadow \
-      S1_SPLIT_MIXED_PDFS=s1_split_mixed_pdfs; do
+      S1_SPLIT_MIXED_PDFS=s1_split_mixed_pdfs AI_FIRST_TYPES=ai_first_types; do
     value=$(get_optional_param "${pair#*=}")
     if [ -n "$value" ]; then
       printf '%s=%s\n' "${pair%%=*}" "$value" >> "$APP_DIR/app.env"

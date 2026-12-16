@@ -42,6 +42,9 @@ export const AI_VALUE = {
   conflictHelp: "Sustentra's AI read another value for this field elsewhere in the document. Check the page.",
   disagrees: "Sustentra's AI read a different value here",
   disagreesHelp: "The rules read the value above and kept it. Sustentra's AI read another: check the page.",
+  /** AI-first mode (ai_alternative.read_by "rules"): the value above is Sustentra's AI's, the other the existing reader's. */
+  rulesDisagree: "The existing reader read a different value here",
+  rulesDisagreeHelp: "Sustentra's AI read the value above. The existing reader read another: check the page.",
   readBy: "Read by Sustentra's AI",
 } as const;
 
@@ -61,12 +64,18 @@ export const ACCEPT_ALL = {
   reasons: {
     flagged: "with a warning",
     ai_reading: "suggested by Sustentra's AI",
-    ai_disagrees: "where Sustentra's AI read a different value",
+    ai_disagrees: "where the two readers read different values",
+    date_missing: "on a bill with no accepted service dates",
     empty: "not found on the document",
     invalid: "that can't be read as a value",
+    category_locked: "in a locked category",
+    partly_read: "from a read that stopped partway",
+    awaiting_evidence: "waiting for the client's evidence",
   } as Record<string, string>,
   /** A held value Sustentra's AI read differently: what it read, or null when the server sent none. */
   aiDisagrees: (read: string | null) => `Sustentra's AI read ${read ?? "a different value"} here: check it`,
+  /** AI-first mode: the held value is Sustentra's AI's, and the existing reader read another. */
+  rulesDisagree: (read: string | null) => `The existing reader read ${read ?? "a different value"} here: check it`,
   left: (parts: string[]) => `Left for you: ${parts.join(", ")}.`,
   processing: "Still being read. Accept all is available when the read finishes.",
   document_set_aside: "This document was set aside, so its values can't be accepted.",

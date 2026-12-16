@@ -100,3 +100,17 @@ wrong only when no address was read; with an address it is unscored (needs the e
 Reporting-set scoring (recalculated emissions, LHF reported totals), reporting-year placement of 2024 rows and
 duplicates, and the CI gate (PR 2). `--ai-record` has not been run against live Claude in this PR; the record/
 replay wrapper is covered by unit tests with a fake client.
+
+## AI-first vs the rule reader (`ai_first_compare.py`)
+
+Scores, on one folder and an answer key in the AI-first key format (columns `file, record_index, document_type,
+service_period_start, service_period_end, activity_quantity, unit, facility_or_service_address, account_number,
+meter_number, notes`; `ALT ACCEPTED:` and `HOLD:` in notes), today's rule reader and the AI-first path side by side:
+correct % and found % per field and per document, holds as their own category (correct hold, wrong read, missed hold,
+unneeded hold), silent wrong values, and the AI cost. It prints the plan (documents, parts, estimated tokens and USD,
+the hard cap) before any call, and makes no AI call without `--allow-paid-calls`:
+
+    python -m backend.tools.accuracy.ai_first_compare DOCS_DIR KEY_CSV --out DIR                       # free, rules only
+    python -m backend.tools.accuracy.ai_first_compare DOCS_DIR KEY_CSV --out DIR --max-usd 10 --allow-paid-calls \
+        --save-replies REPLIES_DIR                                                                     # paid
+    python -m backend.tools.accuracy.ai_first_compare DOCS_DIR KEY_CSV --out DIR --replay REPLIES_DIR  # free re-run

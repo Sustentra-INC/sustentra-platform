@@ -22,7 +22,7 @@ export const MAX_NUMBER_LENGTH = 64;
 export const MIN_DIGITS = 4;
 
 /** How a bill placed by its number is described, here and on the backend. */
-export const IDENTIFIER_REASON = "Account or meter number in Setup";
+export const IDENTIFIER_REASON = "Account or meter number in Methodology review";
 
 /** The facility field each kind is stored in, and the words the screen uses for it. */
 export const NUMBER_FIELDS: Record<NumberKind, { key: "accountNumbers" | "meterNumbers"; label: string; singular: string; placeholder: string }> = {
@@ -39,8 +39,54 @@ export const NUMBER_PROBLEMS = {
   duplicate: "That number is already listed on this facility.",
 } as const;
 
-const SEPARATORS = /[\s.\-‐-―−]+/;
+/** The characters Python's str.split() and str.strip() treat as whitespace (not JavaScript's \s: it has U+FEFF, lacks U+001C-U+001F and U+0085). */
+const PY_SPACE = "\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const SEPARATORS = new RegExp(`[${PY_SPACE}.\\-‐-―−]+`);
+const PY_SPACE_RUN = new RegExp(`[${PY_SPACE}]+`);
 const INVISIBLE = /[﻿​-‍⁠]/g;
+
+/** Python's ``text.split()``: the words between runs of whitespace. */
+export function pySplit(text: string | null | undefined): string[] {
+  return (text ?? "").split(PY_SPACE_RUN).filter(Boolean);
+}
+
+/** Python's ``" ".join(text.split())``: whitespace runs made one space, the ends trimmed. */
+export function pySquash(text: string | null | undefined): string {
+  return pySplit(text).join(" ");
+}
+
+/** Python's ``text.strip()``. */
+export function pyStrip(text: string): string {
+  return text.replace(new RegExp(`^[${PY_SPACE}]+|[${PY_SPACE}]+$`, "g"), "");
+}
+
+// A label an OCR line can leave in front of a number ("SERVICE FOR: 8830-1174-562", "Acct #: 4417"): the account
+// labels and the service-block headings, each with its colon or number sign. The backend's _LEADING_LABEL.
+const LEADING_LABEL = new RegExp(
+  "^[" + PY_SPACE + "]*(?:account\\s*(?:number|no\\.?)?|acct\\s*(?:number|no\\.?)?|customer\\s*(?:account|number|no\\.?)?|" +
+    "service\\s+(?:for|to|site|premises?)|bill(?:ed)?\\s+to|meter\\s*(?:number|no\\.?)?)" +
+    "\\s*(?:#\\s*:|:|#(?=\\s))\\s*",
+  "i"
+);
+
+/**
+ * An account number without the label in front of it: "SERVICE FOR: 8830-1174-562" is "8830-1174-562". The backend's
+ * ``clean_account``: only a label ending in a colon (or a "#" followed by a space) is taken off, at most three times,
+ * and only while something is left after it; the label is matched on the NFKC form, so a fullwidth colon counts. A
+ * value with no label stays as read.
+ */
+export function cleanAccount(value: string | null | undefined): string {
+  const original = pyStrip(String(value ?? ""));
+  let text = pyStrip(original.replace(INVISIBLE, "").normalize("NFKC"));
+  let strippedAny = false;
+  for (let i = 0; i < 3; i += 1) {
+    const stripped = text.replace(LEADING_LABEL, "");
+    if (stripped === text || !pyStrip(stripped)) break;
+    text = stripped;
+    strippedAny = true;
+  }
+  return strippedAny ? pyStrip(text) : original;
+}
 
 /** NFKC, invisible characters dropped, case-folded (the folds JavaScript's toLowerCase lacks are added by hand). */
 export function foldNumber(value: string | null | undefined): string {
@@ -192,7 +238,7 @@ export function matchByIdentifier(
   const found: Partial<Record<NumberKind, { value: string; hits: FacilityOption[] }>> = {};
   for (const [kind, value] of [["account", account], ["meter", meter]] as const) {
     const hits = listing(kind, value, facilities);
-    if (hits.length) found[kind] = { value: String(value).trim(), hits };
+    if (hits.length) found[kind] = { value: pyStrip(String(value)), hits };
   }
   for (const kind of ["account", "meter"] as const) {
     const entry = found[kind];

@@ -2341,12 +2341,17 @@ def verify(output: PrefillOutput, documents: Sequence[PrefillDocument], *, model
         group = f"factor:{factor.scope}"
         definition = rules.row_field(f"{group}:aaaa")
         assert definition is not None
+        # The Year column is dropped: an edition the document gives is kept in the company's words by joining it to the
+        # database name (unless the name already holds it), so "EPA Hub" + "2024" still maps to Hub 2024.
+        edition = " ".join(str(factor.edition or "").split())
+        database = " ".join(str(factor.database or "").split())
+        if edition and edition.lower() not in database.lower():
+            database = f"{database} {edition}".strip()
         try:
-            value = rules.validate_value(definition, {"database": factor.database, "edition": factor.edition})
+            value = rules.validate_value(definition, {"database": database})
         except rules.MethodologyInvalid:
             drop("invalid_value", group, factor)
             continue
-        edition = value["edition"]
         has_digits = any(ch.isdigit() for ch in edition)
         def edition_printed(quote: str, e: str = edition) -> bool:
             return edition_in(e, quote)
@@ -2357,12 +2362,24 @@ def verify(output: PrefillOutput, documents: Sequence[PrefillDocument], *, model
     return kept, dropped
 
 
+def _factor_words(value: dict[str, Any]) -> str:
+    """A factor row's words as the company gave them: the database, with an ``edition`` stored beside it (a row from
+    before the Year column was dropped) joined on unless the database holds it already, so a stored row and a read
+    that joins the year read the same."""
+
+    database = norm(str(value.get("database") or ""))
+    edition = norm(str(value.get("edition") or ""))
+    return f"{database} {edition}".strip() if edition and edition not in database else database
+
+
 def same_row_value(group: str, a: Any, b: Any) -> bool:
     """Whether two row values name the same entity or the same factor source."""
 
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
-    keys = ("name",) if group == "entities" else ("set", "horizon", "applies_to") if group == "gwp" else ("database", "edition")
+    if group.startswith("factor"):
+        return _factor_words(a) == _factor_words(b)
+    keys = ("name",) if group == "entities" else ("set", "horizon", "applies_to")
     return all(norm(str(a.get(k) or "")) == norm(str(b.get(k) or "")) for k in keys)
 
 
@@ -2373,7 +2390,10 @@ def _database_words(text: Any) -> list[str]:
     """A database name as comparable words: case, punctuation, spacing, "the", "U.S."/"US" and "&"/"and" ignored."""
 
     lowered = norm(str(text or "")).replace("&", " and ")
-    return [w for w in _DB_WORDS.sub(" ", lowered.replace("u.s.", "us")).split() if w not in ("the", "and")]
+    # A year ("Hub 2024") is the edition, which is part of the words now that the row has no Year column: it does not
+    # make a source another source, so a re-read with another edition still replaces the row.
+    return [w for w in _DB_WORDS.sub(" ", lowered.replace("u.s.", "us")).split()
+            if w not in ("the", "and") and not re.fullmatch(r"(19|20)\d\d", w)]
 
 
 def _contains_words(long: list[str], short: list[str]) -> bool:

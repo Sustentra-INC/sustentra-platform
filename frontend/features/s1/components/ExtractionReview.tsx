@@ -13,7 +13,7 @@ import { AiTypeNote } from "./AiTypeNote";
 import { AiValueNote, EstimatedReadNote } from "./AiValueNote";
 import { RereadNote } from "./RereadNote";
 import { ACCEPT_ALL, AI_VALUE, REJECT } from "../constants/copy";
-import { acceptAllCode, aiAlternativeText, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
+import { acceptAllCode, aiDisagreesText, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
 import { TWO_QUANTITIES, warningWords } from "../utils/valueWarnings";
 import type { PageMark, ReviewSpan, ReviewValue, ScopePlacement, ValueRecordEntry, ValueReviewState } from "../types/review";
 import type { Ask } from "../types/requests";
@@ -279,10 +279,10 @@ export function ExtractionReview({
   const canHighlight = Boolean(selected && (drawnWhole?.(selected.documentId) || highlightable?.(selected.documentId)) && !selected.withdrawn);
   const highlighting = canHighlight && highlightDoc === selected?.documentId;
 
-  // Counted by card: values that share one reading are one card.
+  // Counted by value, as the Evidence tree and Accept all count them: cards only group how the values are listed.
   const counts = useMemo(() => {
     const c = { to_review: 0, accepted: 0, corrected: 0, requested: 0, rejected: 0 };
-    valueCards(nodeValues).forEach((vs) => (c[vs[0].reviewState] += 1));
+    nodeValues.forEach((v) => (c[v.reviewState] += 1));
     return c;
   }, [nodeValues]);
 
@@ -573,25 +573,23 @@ export function ExtractionReview({
   }
 
   /**
-   * A preview as the list shows it: its fields as the value cards on screen (one reading feeding several data points
-   * is one card), so "Accept all (N)" and "M values need a look first" count what the reviewer sees. The server still
-   * gets would_accept as expected_count. Should no field match a card here, the server's number shows.
+   * A preview as the list shows it: the cards the preview's fields and its held values are on, for the list and the
+   * focus. The numbers are the server's, in values (the Evidence tree's unit): "Accept all (N)" is would_accept and
+   * "M values need a look first" is the values it leaves, each with a reason, so they add up with the document's counts.
    */
   function previewCards(documentId: string, preview: AcceptAllPreview) {
     const take = valueCards(valuesNamed(documentId, preview.fields));
     const lookSkips = preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason));
     const look = valueCards(valuesNamed(documentId, lookSkips.map((x) => x.field)));
-    const reasonOf = new Map(lookSkips.map((x) => [x.field, x.reason]));
-    const aiReadOf = new Map(lookSkips.map((x) => [x.field, aiAlternativeText(x)]));
     return {
       take,
-      count: preview.would_accept ? take.length || preview.would_accept : 0,
+      count: preview.would_accept,
       look,
-      lookCount: look.length || lookSkips.length,
-      /** Each look card's reason (its first value's), for the reasons line. */
-      lookReasons: look.length ? look.map((c) => reasonOf.get(candidateIdOf(c[0])) ?? "flagged") : lookSkips.map((x) => x.reason),
-      /** What Sustentra's AI read, per look card (null where it read nothing different or the server sent none). */
-      lookAiReads: look.length ? look.map((c) => aiReadOf.get(candidateIdOf(c[0])) ?? null) : lookSkips.map((x) => aiAlternativeText(x)),
+      lookCount: lookSkips.length,
+      /** Each held value's reason, for the reasons line. */
+      lookReasons: lookSkips.map((x) => x.reason),
+      /** Per held value, the sentence naming what the other reader read (null where the readers do not disagree). */
+      lookAiReads: lookSkips.map((x) => (x.reason === "ai_disagrees" ? aiDisagreesText(x) : null)),
     };
   }
 
@@ -618,7 +616,7 @@ export function ExtractionReview({
         const card = new Map(valueCards(taken).flatMap((c) => c.map((x) => [x.id, c[0].id] as const)));
         onValuesChange((cur) => cur.map((x) => (card.has(x.id) ? accepted(x, now, { id: batchId, card: card.get(x.id)! }) : x)));
       }
-      flash(`Accepted ${valuesWord(taken.length ? valueCards(taken).length : result.accepted)} from this document`);
+      flash(`Accepted ${valuesWord(result.accepted)} from this document`);
       onAcceptedAll?.(documentId);
       await loadPreview(documentId);
     } catch (error) {
@@ -1798,8 +1796,8 @@ function leftFor(reasons: string[], values: ReviewValue[], aiReads: (string | nu
   const counts = new Map<string, number>();
   const aiParts: string[] = [];
   reasons.forEach((reason, i) => {
-    // A value Sustentra's AI read differently is named one by one, with what the AI read.
-    if (reason === "ai_disagrees") aiParts.push(ACCEPT_ALL.aiDisagrees(aiReads[i] ?? null));
+    // A value the two readers read differently is named one by one, with what the other reader read.
+    if (reason === "ai_disagrees") aiParts.push(aiReads[i] ?? ACCEPT_ALL.aiDisagrees(null));
     else counts.set(reason, (counts.get(reason) ?? 0) + 1);
   });
   const words = warningWords(values.flatMap((v) => v.warnings ?? []));
@@ -1835,7 +1833,7 @@ function AcceptAllDialog({
 }) {
   const values = valuesWord(count);
   const listed = cards.slice(0, 3);
-  const more = cards.length - listed.length;
+  const more = count - listed.reduce((n, card) => n + card.length, 0);
   return (
     <Dialog title={`Accept ${values}?`} onClose={onCancel} returnFocusTo={returnFocusTo}>
       {changed ? <p className="s1-modal__note" role="status">{changed}</p> : null}

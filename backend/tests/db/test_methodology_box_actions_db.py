@@ -164,7 +164,7 @@ def test_a_field_that_cannot_be_accepted_is_skipped_and_the_rest_accept() -> Non
     assert record(eid, "consolidation_approach")["decision"]["status"] == "accepted"
     # rows are part of their box: a read-in factor source row is accepted with the Emission factors box
     suggest(eid, "factor:scope1:ab12cd34ef56", sug({"database": "EPA GHG Emission Factors Hub", "edition": "2025"}))
-    assert accept_box(eid, "factors").json()["accepted"] == ["factor:scope1:ab12cd34ef56"]
+    assert accept_box(eid, "factors_scope1").json()["accepted"] == ["factor:scope1:ab12cd34ef56"]
 
 
 def test_nothing_is_half_saved_when_a_save_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,7 +266,7 @@ def test_box_accept_of_the_emission_factor_box_moves_the_scope_2_source_as_the_f
     for eid in (boxed, single):
         suggest(eid, row, sug({"database": "EPA GHG Emission Factors Hub", "edition": "2024"}))
         assert ef_source.choice_from_records(rows_of(eid))["s2"]["source_id"] != "epa_ghg_hub_2024"  # pending: the default
-    accept_box(boxed, "factors")
+    accept_box(boxed, "factors_scope2")
     act(single, row, "accept")
     chosen = ef_source.choice_from_records(rows_of(boxed))
     assert chosen == ef_source.choice_from_records(rows_of(single)) and chosen["s2"]["source_id"] == "epa_ghg_hub_2024"
@@ -456,13 +456,19 @@ def test_nothing_to_accept_is_a_409_that_says_why() -> None:
 
 # --- GWP: a click on the box never stops the calculation (until PR 3's Issue and Resolve) ----------------------------
 
-def line_total(records: dict[str, dict[str, Any]]) -> tuple[Any, float]:
-    """The Kansas City Plant natural gas line's total in t CO2e, and the GWP choice it was calculated with."""
+def line_total(records: dict[str, dict[str, Any]], kc_share: float | None = None) -> tuple[Any, float]:
+    """The Kansas City Plant natural gas line's total in t CO2e, and the GWP choice it was calculated with.
+    ``kc_share``: the share entered on Kansas City Plant's facility row (PRO-20)."""
 
     engagement = _engagement(recalculation={})
+    if kc_share is not None:
+        engagement["settings"]["facilities"] = [{**f, "sharePct": kc_share} if f["facilityId"] == "fac-kc01" else f
+                                                for f in engagement["settings"]["facilities"]]
     engagement["methodology_gwp"] = methodology_gwp.choice_from_records(records)
     engagement["methodology_ef_sources"] = ef_source.choice_from_records(records)
-    engagement[consolidation_basis.ATTACHED] = consolidation_basis.basis_from_records(records)
+    found = consolidation_basis.basis_from_records(records)
+    engagement[consolidation_basis.ATTACHED] = found and {
+        **found, "facility_shares": consolidation_basis.facility_shares(engagement["settings"])}
     result = _service(_gas_store()).recalculate(engagement, _own)
     return result["gwp_blocked"], _by_key(result)[GAS_KC]["results"]["total_co2e_t"]
 
@@ -499,6 +505,8 @@ def test_a_20_year_horizon_is_left_for_a_single_accept_and_one_good_row_still_ac
     row = "gwp:ab12cd34ef56"
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "20-year"}))
     suggest(eid, row, sug({"set": "AR6", "horizon": "100-year"}))
+    assert accept_box(eid, "gwp").status_code == 409  # B1: the open issue stops the box
+    assert act(eid, "gwp", "resolve").status_code == 200
     body = accept_box(eid, "gwp").json()
     assert body["accepted"] == [row] and [(x["field_id"], x["code"]) for x in body["skipped"]] == [("gwp", "needs_single_choice")]
     assert line_total(rows_of(eid))[0] is None
@@ -514,13 +522,14 @@ def test_box_accept_of_the_boundary_box_moves_the_share_as_accepting_the_fields_
     for e in (boxed, single):
         suggest(e, "consolidation_approach", sug("Equity Share"))
         suggest(e, row, sug(entity))
-    # nothing is confirmed: Setup's share (100 %) applies, 3,452.4425 t
-    assert line_total(rows_of(boxed)) == (None, pytest.approx(3452.4425))
+    # nothing is confirmed: every share is 100 %, 3,452.4425 t (the 50 % on the facility row waits for the approach)
+    assert line_total(rows_of(boxed), 50) == (None, pytest.approx(3452.4425))
     assert set(accept_box(boxed, "boundary").json()["accepted"]) == {"consolidation_approach", row}
     for field_id in ("consolidation_approach", row):
         act(single, field_id, "accept")
-    # Equity Share, the entity at 50 %: 3,452.4425 x 0.5 = 1,726.22125 t, the same either way
-    assert line_total(rows_of(boxed)) == line_total(rows_of(single)) == (None, pytest.approx(1726.22125))
+    # Equity Share, the facility row at 50 % (PRO-20: the entity's 50 % no longer decides it): 3,452.4425 x 0.5 =
+    # 1,726.22125 t, the same either way
+    assert line_total(rows_of(boxed), 50) == line_total(rows_of(single), 50) == (None, pytest.approx(1726.22125))
 
 
 # --- the audit trail ---------------------------------------------------------------------------------------------------
@@ -600,9 +609,10 @@ def test_the_emission_factor_box_leaves_a_scope_2_source_with_no_scope_2_tables_
     cfr, hub = "factor:scope2:cfr000000001", "factor:scope1:hub000000001"
     suggest(eid, cfr, sug({"database": "40 CFR Part 98 Subpart C", "edition": ""}))
     suggest(eid, hub, sug({"database": "EPA GHG Emission Factors Hub", "edition": "2025"}))
-    body = accept_box(eid, "factors").json()
-    assert body["accepted"] == [hub]
-    assert [(x["field_id"], x["code"]) for x in body["skipped"]] == [(cfr, "would_stop_calculation")]
+    assert accept_box(eid, "factors_scope1").json()["accepted"] == [hub]  # each scope has its own box
+    refused = accept_box(eid, "factors_scope2")
+    assert refused.status_code == 409
+    assert [(x["field_id"], x["code"]) for x in refused.json()["detail"]["skipped"]] == [(cfr, "would_stop_calculation")]
     assert record(eid, cfr)["decision"] is None
     assert ef_source.choice_from_records(rows_of(eid))["s2"]["source_id"] == "epa_ghg_hub_2025"  # Scope 2 as before
     assert act(eid, cfr, "accept").status_code == 200  # the reviewer's own call is still theirs

@@ -49,6 +49,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import calculation_lines as cl
+from backend.app.services.bill_alternate import ALTERNATE_FIELD, ALTERNATE_LABEL
 from backend.app.services import engagement_service
 from backend.app.services import file_renderer as renderer
 from backend.app.services.document_content_service import (
@@ -183,6 +184,8 @@ def _value_type(canonical_type_id: Any, field_name: str) -> str | None:
     global _targets
     if not canonical_type_id:
         return None
+    if field_name == ALTERNATE_FIELD:  # the second quantity is checked as the quantity is (a number)
+        field_name = "activity_quantity"
     try:
         if _targets is None:
             _targets = ExtractionTargetService()
@@ -364,15 +367,20 @@ def _label_of(items: list[dict[str, Any]], canonical_type_id: Any, field_name: s
                 return str(target["field_label"])
     except Exception:  # noqa: BLE001 - a label is a convenience
         pass
+    if field_name == ALTERNATE_FIELD:  # the label the reader gives the second quantity it finds itself
+        return ALTERNATE_LABEL
     return field_name.replace("_", " ").capitalize()
 
 
 def _field_on_type(items: list[dict[str, Any]], canonical_type_id: Any, field_name: str) -> bool:
     """The field is one the document's type reads: the read has a candidate for it somewhere, or the type's extraction
-    configuration lists it."""
+    configuration lists it. The second quantity of a bill (``alternate_quantity``, E7) is a field of every type that
+    reads ``activity_quantity``: the reader only makes it when it is sure, so a reviewer may add the one it missed."""
 
     if any(i.get("field_name") == field_name for i in items):
         return True
+    if field_name == ALTERNATE_FIELD:
+        return _field_on_type(items, canonical_type_id, "activity_quantity")
     try:
         global _targets
         if _targets is None:

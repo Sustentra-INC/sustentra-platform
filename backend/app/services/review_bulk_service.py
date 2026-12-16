@@ -20,12 +20,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
+# AI-first (ai_first_extraction): the two readers contradict on facility, fuel or kind (the document is held), or Sustentra's
+# AI's quote for a value is not on the document (no place to check it against), or only the rules read the value (it
+# may repeat a record Sustentra's AI read another way): a person decides each one
+from backend.app.services.ai_first_extraction import AI_DID_NOT_READ, AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT
 from backend.app.services.reviewed_evidence import (
+    AI_SUGGESTED,
     DATED_TYPES,
     PERIOD_FIELDS,
     group_reviewed_records,
+    items_with_added,
     resolve_decisions,
     reviews_for_latest_type,
+    value_counts,
 )
 
 # Flags that only inform: they never hold a value back (the same list as the review screen's INFORMATIONAL_FLAGS).
@@ -38,7 +45,8 @@ AWAITING_EVIDENCE = "awaiting_evidence"  # needs_more_evidence: a request to the
 FLAGGED = "flagged"
 # never lifted by include_flagged: another sheet may repeat the value (possible_double_count), or the document's type is
 # in dispute until a person confirms it (type_unconfirmed, DB-5: only POST .../type-confirmation clears it)
-NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed", "two_quantities"})  # two_quantities: E7, which of a bill's two quantities counts is a person's (or the company unit's) call
+NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed", "two_quantities",
+                              AI_RULES_CONTRADICT, AI_QUOTE_NOT_FOUND, AI_DID_NOT_READ})  # two_quantities: E7, which of a bill's two quantities counts is a person's (or the company unit's) call
 # B-11: a fuel type that names another fuel than the single-fuel line its record sits on is left for a person (it is
 # not an item flag: the line decides, so ``plan_accept_all`` is given ``fuel_differs``); never lifted by include_flagged
 FUEL_DIFFERS = "fuel_type_differs_from_line"
@@ -131,6 +139,9 @@ class Plan:
 
     accept: list[dict[str, Any]] = field(default_factory=list)  # candidates, in the order the screen lists them
     skipped: list[dict[str, Any]] = field(default_factory=list)  # {field, reason, warning_codes?}
+    # The values of the document, as the Evidence tree and the review screen count them (``value_counts``): every
+    # one is either in ``accept`` or in ``skipped`` with a reason, so ``values == count + len(skipped)``.
+    values: int = 0
 
     @property
     def count(self) -> int:
@@ -167,8 +178,9 @@ def plan_accept_all(
     if not results:
         return plan
     latest = results[-1]
-    items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
     applying = reviews_for_latest_type(results, reviews)
+    # the items the Evidence tree counts: the read's, and the values reviewers added by hand
+    items = items_with_added([i for i in (latest.get("items") or []) if isinstance(i, dict)], applying)
     # A candidate id itself starts "candidate::", so the screen's "candidate:<id>" key is told from it by the extra id
     wanted = None if field_keys is None else {*field_keys, *(k[len("candidate:"):] for k in field_keys
                                                              if k.startswith("candidate:"))}
@@ -184,6 +196,12 @@ def plan_accept_all(
             continue
         seen.add(key)
         flags = flag_codes(item.get("validation_flags"))
+        if not value_counts(str(item.get("field_name") or ""), decided=resolved.decision is not None,
+                            blank=is_empty(item.get("normalized_value")),
+                            ai_pending=AI_SUGGESTED in flags and not is_empty(item.get("normalized_value")),
+                            reread_changed=resolved.reread_changed, not_found="field_not_found" in flags):
+            continue  # nothing there to decide: not a value, so neither accepted nor held back
+        plan.values += 1
         if AI_DISAGREES in flags and alternative_agrees(item, items):  # equal once units and format are normalised
             flags = [f for f in flags if f != AI_DISAGREES]
         if wanted is not None and key not in wanted:

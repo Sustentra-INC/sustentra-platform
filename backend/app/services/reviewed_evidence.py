@@ -46,8 +46,23 @@ PERIOD_TYPES = frozenset({STATIONARY, ELECTRICITY, THERMAL})
 # in them before a reviewer has decided. Nothing else reads these values: best() and reviewed() stay blank.
 AI_IDENTIFIER_FIELDS = ("meter_number", "account_number", "service_address", "statement_date")
 
+# The fields the numbers depend on: when the read finds none, the reviewer still gets a card to enter it, so the field
+# is a value to review even though nothing was read (``value_counts``). The Extraction Review screen's
+# ``KEY_FIELDS`` is this list; a test keeps the two equal.
+MUST_ENTER_FIELDS = frozenset({
+    "fuel_type", "activity_quantity", "activity_unit", "service_period_start", "service_period_end",
+    "transaction_date", "facility_name", "service_address",
+    "refrigerant_type", "refrigerant_added", "refrigerant_recovered", "equipment_capacity", "service_date",
+})
+
 # Unambiguous extractor fuel codes -> EPA names. Everything else asks the reviewer.
-STATIONARY_AUTO = {"natural_gas": "Natural Gas", "kerosene": "Kerosene", "diesel": "Distillate Fuel Oil No. 2"}
+STATIONARY_AUTO = {
+    "natural_gas": "Natural Gas", "kerosene": "Kerosene", "diesel": "Distillate Fuel Oil No. 2",
+    # a fuel-oil grade the document names (heating oil, No. 2, distillate, No. 4/5/6); plain "fuel_oil" asks the reviewer
+    "distillate_fuel_oil_no_1": "Distillate Fuel Oil No. 1", "distillate_fuel_oil_no_2": "Distillate Fuel Oil No. 2",
+    "distillate_fuel_oil_no_4": "Distillate Fuel Oil No. 4", "residual_fuel_oil_no_5": "Residual Fuel Oil No. 5",
+    "residual_fuel_oil_no_6": "Residual Fuel Oil No. 6",
+}
 MOBILE_AUTO = {
     "diesel": "Diesel Fuel",
     "gasoline": "Motor Gasoline",
@@ -185,6 +200,21 @@ def _setup_names(facility: dict[str, Any], company: Any) -> set[str]:
     if shared and rest and not (len(rest) == 1 and rest[0] in _GENERIC_SITE_WORDS):
         names.add(" ".join(rest))  # never a lone generic word ("Plant"): it would fit every plant of the company
     return names
+
+
+def _generic_name_target(name: Any, found: dict[str, Any], facilities: list[dict[str, Any]],
+                         company: Any) -> dict[str, Any] | None:
+    """A bill's facility name that is only a generic site word ("Plant", "Warehouse") never places a record by
+    itself (``_setup_names``). When it is, with the engagement's company in front, exactly the full name of a Setup
+    facility other than ``found`` (the one the address placed), the name and the address point at two facilities:
+    that other facility, else None."""
+
+    text = _norm_text(name)
+    company_key = _company_key(company)
+    if text not in _GENERIC_SITE_WORDS or not company_key or _is_company(name, company):
+        return None
+    others = [f for f in facilities if f is not found and _norm_text(f.get("name")) == f"{company_key} {text}"]
+    return others[0] if len(others) == 1 else None
 
 
 def _segments(address: Any, drop_po_box: bool) -> list[list[str]]:
@@ -642,18 +672,29 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
             return FacilityPlacement(
                 note=f"Facility name matches {found.get('name')} but the address {why}. Choose the facility.",
                 candidates=(found, *(points_elsewhere or ([other] if other is not None else []))), conflict=True)
-        if by_name and _norm_text(name) != _norm_text(found.get("name")):
-            # matched only by the shortened form of its name ("Fresno Plant" for "Acme Fresno Plant"): a number that
-            # points at another facility outweighs it
-            elsewhere = match_by_identifier(
-                clean_account(record.for_placement("account_number"))
-                if record.for_placement("account_number") is not None else None,
-                record.for_placement("meter_number"), facilities)
-            if elsewhere.facility is not None and elsewhere.facility is not found and not elsewhere.ambiguous:
+        elsewhere = match_by_identifier(
+            clean_account(record.for_placement("account_number"))
+            if record.for_placement("account_number") is not None else None,
+            record.for_placement("meter_number"), facilities)
+        shortened = by_name and _norm_text(name) != _norm_text(found.get("name"))  # a name matched only in its short form
+        if (not by_name or shortened) and elsewhere.facility is not None and elsewhere.facility is not found \
+                and not elsewhere.ambiguous:
+            # the account or meter number is listed on another facility than the one the address (or a shortened name)
+            # found: the signals contradict, so nobody is placed (a wrong facility is worse than none). A full facility
+            # name still outweighs a number on another facility (the number is provisional).
+            basis = (f"facility name ({' '.join(str(name).split())})" if by_name
+                     else f"service address ({' '.join(str(address).split())})")
+            return FacilityPlacement(
+                note=f"{elsewhere.what} is listed on {elsewhere.facility.get('name')}, but this bill's {basis} "
+                     f"matches {found.get('name')}. Choose the facility.",
+                candidates=(found, elsewhere.facility), conflict=True)
+        if not by_name:
+            named = _generic_name_target(name, found, facilities, company)
+            if named is not None:  # a lone generic word ("Plant") that is exactly another facility's own name
                 return FacilityPlacement(
-                    note=f"{elsewhere.what} is listed on {elsewhere.facility.get('name')}, but this bill's facility name "
-                         f"({' '.join(str(name).split())}) matches {found.get('name')}. Choose the facility.",
-                    candidates=(found, elsewhere.facility), conflict=True)
+                    note=f"Facility name ({' '.join(str(name).split())}) is the name of {named.get('name')}, but the "
+                         f"address matches {found.get('name')}. Choose the facility.",
+                    candidates=(found, named), conflict=True)
         return FacilityPlacement(
             found, "Facility name in Setup" if by_name else "Service address in Setup",
             by="facility_name" if by_name else "service_address",
@@ -678,6 +719,18 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     shown = " ".join(str(given[1]).split())
     return FacilityPlacement(note=f"{by_number.what} is listed on {by_number.facility.get('name')}, but this bill's "
                                   f"{given[0]} ({shown}) is not in Setup. Choose the facility.")
+
+
+def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = False, conflict: bool = False,
+                 reread_changed: bool = False, not_found: bool = False) -> bool:
+    """THE definition of "a value to review" for one candidate of a field: the Evidence tree's counts, the document
+    review's counts and Accept all all ask it (``ReviewedField.counts_as_value`` and ``plan_accept_all``). A value
+    is something a person can decide: one that has a decision already, one that was read (or is pending from
+    Sustentra's AI), two disagreeing reads, one a re-read changed under a decision, a field the read missed that
+    the reviewer must enter (``field_not_found``, or one of ``MUST_ENTER_FIELDS``). Any other empty field is
+    nothing: no card, no count, nothing held back."""
+
+    return decided or not blank or ai_pending or conflict or reread_changed or not_found or name in MUST_ENTER_FIELDS
 
 
 @dataclass
@@ -715,15 +768,32 @@ class ReviewedField:
     # Display only: no calculation reads either.
     ai_check: str | None = None
     ai_alternative: dict[str, Any] | None = None
+    # The other candidates of this field when the read gave it several (Sustentra's AI read it too, ``ai_conflict``):
+    # the field stands for one of them (``_one_field``), but each is a value on the review screen with its own
+    # decision, so the counts go through ``each()``. Empty for a field with one candidate.
+    siblings: list["ReviewedField"] = field(default_factory=list, repr=False, compare=False)
 
     @property
     def counts_as_value(self) -> bool:
-        """Whether this field is a value in the review counts (values / accepted / to review / issues). An empty
-        field nobody can decide is not: it counts only with a decision, a value (read, or pending from Sustentra's
-        AI), two disagreeing reads, or the ``field_not_found`` flag of a required field."""
+        """Whether this candidate is a value in the review counts (values / accepted / to review / issues): see
+        ``value_counts``."""
 
-        return (self.status != "unreviewed" or not _blank(self.extracted) or self.ai_pending or self.conflict
-                or self.reread_changed or self.not_found_required)
+        return value_counts(self.name, decided=self.status != "unreviewed", blank=_blank(self.extracted),
+                            ai_pending=self.ai_pending, conflict=self.conflict, reread_changed=self.reread_changed,
+                            not_found=self.not_found_required)
+
+    def each(self) -> list["ReviewedField"]:
+        """Every candidate the review screen lists for this field, once per candidate id."""
+
+        seen: set[str] = set()
+        out: list[ReviewedField] = []
+        for candidate in (self, *self.siblings):
+            if candidate.candidate_id is not None:
+                if candidate.candidate_id in seen:
+                    continue
+                seen.add(candidate.candidate_id)
+            out.append(candidate)
+        return out
 
 
 @dataclass
@@ -1527,10 +1597,13 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
         last = same[-1]
         if any(f.ai_reads for f in same):  # two Claude readings stay two readings
             last.ai_reads = [read for f in same for read in f.ai_reads]
+        last.siblings = [f for f in same if f is not last]
         return last
     first = reviewed[0]
     if all(f.value == first.value and f.unit == first.unit for f in reviewed):
-        return reviewed[-1]
+        chosen = reviewed[-1]
+        chosen.siblings = [f for f in same if f is not chosen]
+        return chosen
     return ReviewedField(name=first.name, extracted=None, unit=None, status="unreviewed", value=None,
                          source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True)
 

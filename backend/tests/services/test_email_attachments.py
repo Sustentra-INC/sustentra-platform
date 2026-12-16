@@ -109,18 +109,29 @@ def test_a_csv_attachment_becomes_a_child_document_and_the_email_counts_nothing(
     assert world.uploads.get_document(child["document_id"])["processing_status"] == "completed"
 
 
-@pytest.mark.parametrize("type_id", ["CT-S1-MOBFUEL", "CT-S1-FUELQTY"])
-def test_the_csv_gives_twelve_records_of_propane_and_its_footer_is_not_one(world: World, type_id: str) -> None:
+def test_the_csv_gives_twelve_records_of_propane_and_its_footer_is_not_one(world: World) -> None:
     parent = world.upload(eml([("FresnoDC_Propane_2025.csv", "text", "csv", CSV)]))
     world.read(parent)
     child = world.children(parent)[0]
-    world.read(child, canonical_type_id_override=type_id)
+    world.read(child, canonical_type_id_override="CT-S1-MOBFUEL")
     items = world.items(child["document_id"])
     quantities = [i["normalized_value"] for i in items if i["field_name"] == "activity_quantity"]
     assert quantities == list(GALLONS) and sum(quantities) == 7503
     assert {i["unit"] for i in items if i["field_name"] == "activity_quantity"} == {"gal"}
     assert {i["normalized_value"] for i in items if i["field_name"] == "fuel_type"} == {"propane"}
     assert not any("FICTIONAL" in str(i.get("raw_value")) for i in items)
+
+
+def test_the_forklift_csv_read_as_stationary_is_held_with_a_reason(world: World) -> None:
+    # every row's use is "Forklift cylinders (LPG)": mobile combustion. Even when the type is chosen as stationary it is held
+    parent = world.upload(eml([("FresnoDC_Propane_2025.csv", "text", "csv", CSV)]))
+    world.read(parent)
+    child = world.children(parent)[0]
+    world.read(child, canonical_type_id_override="CT-S1-FUELQTY")
+    items = world.items(child["document_id"])
+    assert [i for i in items if i["field_name"] == "activity_quantity" and i["normalized_value"] is not None] == []
+    reasons = str((world.run_of(child["document_id"]).get("halt_reason") or {}).get("message", ""))
+    assert "forklift" in reasons.lower()
 
 
 def test_every_supported_attachment_is_a_child_and_an_unsupported_one_is_not(world: World) -> None:

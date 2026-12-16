@@ -7,6 +7,7 @@ exclusions, factor sources, GWP and calculation methods (the page's fields).
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/edit    {value}
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/reject  {reason}
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/revert  back to the previous value
+* POST   /v1/engagements/{id}/methodology-review/{field_id}/resolve  {note?}: clear the red box (the issue) of an emission factor or GWP row
 * POST   /v1/engagements/{id}/methodology-review/boxes/{box}/accept  accept every pending field of a box at once
 * GET    /v1/engagements/{id}/methodology-review/boxes/{box}/history  the box's fields' events and its own, newest first (s1_reader)
 * POST   /v1/engagements/{id}/methodology-review/rows               {group}: add an entity or factor row (201)
@@ -62,7 +63,10 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
-from backend.app.services import ai_usage, comment_service, ef_source, engagement_service
+from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
+from backend.app.services import calc_line_review as line_store
+from backend.app.services import methodology_issues as issues
+from backend.app.services.company_column import column as company_column, values as company_values
 from backend.app.services import document_parts as dp
 from backend.app.services import methodology_explanation as explanation
 from backend.app.services import methodology_known as known
@@ -94,6 +98,10 @@ class EditBody(_Body):
 
 class RejectBody(_Body):
     reason: str
+
+
+class ResolveBody(_Body):
+    note: str | None = None
 
 
 class RowBody(_Body):
@@ -191,6 +199,28 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+async def _facts(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, Any]:
+    """What the company's workbook says about its database and GWP values (``methodology_issues.workbook_facts``): the
+    engagement-wide values of the company column. Display and Accept checks only; no number reads it."""
+
+    events = await line_store.current(db, engagement["id"], company_values.ENGAGEMENT_KEY, company=True)
+    return issues.workbook_facts(company_column.by_line(events).get(company_values.ENGAGEMENT_KEY))
+
+
+def _with_issue(item: dict[str, Any], record: dict[str, Any], facts: dict[str, Any],
+                stored: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The row as the API returns it, with its ``issue`` (``{code, message, resolved, resolved_by, resolved_at}`` or
+    null). ``stored``: every Methodology record, for the other Scope 1 rows a factor row is compared with."""
+
+    return {**item, "issue": issues.view(str(record["field_id"]), record, facts, stored)}
+
+
+async def _public_with_issue(db: AsyncSession, engagement: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    if not issues.has_issues(str(record["field_id"])):
+        return _with_issue(_public(record), record, {})
+    return _with_issue(_public(record), record, await _facts(db, engagement), await _all_records(db, engagement))
 
 
 def new_client(settings: Settings) -> LlmClient | None:
@@ -449,10 +479,11 @@ async def get_methodology_review(
     stored = {row["item_key"]: row["payload"]
               for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)}
     meta = {**rules.new_meta(), **stored.get(rules.META_KEY, {})}
+    facts = await _facts(db, engagement)
     fields = []
     for f in rules.CATALOG:
         record = stored.get(f["field_id"]) or rules.new_record(f["field_id"])
-        item = {**_public(record), "display_state": rules.display_state(record, meta),
+        item = {**_with_issue(_public(record), record, facts, stored), "display_state": rules.display_state(record, meta),
                 "shown": rules.is_shown(f, record, meta, stored)}
         fields.append(item)
     catalog = [dict(f) for f in rules.CATALOG]
@@ -460,7 +491,8 @@ async def get_methodology_review(
         definition = rules.row_field(key)
         if definition is not None and not record.get("removed"):
             definition["user_added"] = bool(record.get("user_added"))  # the record's flag is the truth
-            fields.append({**_public(record), "display_state": rules.HAS_VALUE, "shown": True})
+            fields.append({**_with_issue(_public(record), record, facts, stored), "display_state": rules.HAS_VALUE,
+                           "shown": True})
             catalog.append(definition)
     return {
         "prefill_ran_at": meta.get("prefill_ran_at"),
@@ -475,6 +507,8 @@ async def get_methodology_review(
         "row_groups": list(rules.ROW_GROUPS),
         # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
         "ef_sources": ef_source.choice_from_records(stored),
+        # PRO-20: the Organizational boundary box's share column (one row per facility) and the list's one Accept
+        "facility_shares": await _facility_shares(db, engagement, stored),
         "ai": await ai_status(db, engagement, user),
     }
 
@@ -500,6 +534,10 @@ async def _act(action: str, field_id: str, request: Request, user: CurrentUser, 
         field, record = await _locked(db, engagement, field_id, user)
     now, actor = _now(), actor_of(user)
     latest_year = rules.period_end_year(engagement)  # the latest base year
+    if action == "accept" and issues.has_issues(field_id):
+        found = issues.open_issues(field_id, record, await _facts(db, engagement), await _all_records(db, engagement))
+        if found:  # Resolve first, then Accept (Claire, 9 Dec)
+            raise HTTPException(status_code=409, detail=box_rules.line_issue_detail(field_id, str(field["label"]), found[0]))
     with _rules():
         if action == "accept":
             updated = rules.accept(record, field, actor, now, latest_year)
@@ -512,7 +550,7 @@ async def _act(action: str, field_id: str, request: Request, user: CurrentUser, 
     saved = await _save(db, engagement, field_id, updated, user)
     restored = (saved.get("history") or [{}])[-1].get("restored") if action == "revert" else None
     await _audit(db, request, user, engagement, field_id, action, rules.status_of(saved), restored=restored)
-    return _public(saved)
+    return await _public_with_issue(db, engagement, saved)
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/rows", status_code=201, response_model=dict[str, Any])
@@ -562,6 +600,44 @@ async def reveal_field(
     return {"field_id": field_id, "shown": True}
 
 
+async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored: dict[str, Any]) -> dict[str, Any]:
+    basis = consolidation_basis.basis_from_records(stored)
+    if basis is not None:  # the mapping feeds the pre-PRO-20 carry-over of an entity's equity %
+        from backend.app.services import consolidation_mapping
+        basis["mapping"] = await consolidation_mapping.current(db, engagement["id"])
+    return consolidation_basis.list_view((basis or {}).get("approach"), engagement.get("settings"), basis)
+
+
+@router.post("/engagements/{engagement_id}/methodology-review/facility-shares/accept", response_model=dict[str, Any])
+async def accept_facility_shares(
+    request: Request,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """PRO-20: the one Accept of the facility share list in the Organizational boundary box. Records the shares as they
+    stand under the accepted approach (``settings.facilityShares``), audited. Declared before ``/{field_id}/accept``."""
+
+    with _busy():
+        locked = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
+    settings = dict(locked.get("settings") or {})
+    basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
+    approach = (basis or {}).get("approach")
+    try:
+        record = consolidation_basis.accept_record(approach, settings, str(user.id), stamp(_now()), basis)
+    except consolidation_basis.AcceptRefused as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
+    settings[consolidation_basis.ACCEPTED_KEY] = record
+    await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
+    await write_audit_event(
+        db, "facility_shares_accepted", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
+        target_type="engagement", target_id=str(engagement["id"]),
+        request_id=getattr(request.state, "request_id", None),
+        ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
+        metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
+    return consolidation_basis.list_view(approach, settings, basis)
+
+
 @router.post("/engagements/{engagement_id}/methodology-review/{field_id}/accept", response_model=dict[str, Any])
 async def accept_field(
     field_id: str,
@@ -606,6 +682,32 @@ async def revert_field(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     return await _act("revert", field_id, request, user, engagement, db)
+
+
+@router.post("/engagements/{engagement_id}/methodology-review/{field_id}/resolve", response_model=dict[str, Any])
+async def resolve_field(
+    field_id: str,
+    request: Request,
+    body: ResolveBody | None = None,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """Resolve the issue (the red box) of an emission factor or GWP row, with an optional note. It stores
+    ``{code, fingerprint, by, at, note}`` for every open issue of the row, in the field's history and (the latest of each
+    code) on the record, and writes one audit event. Nothing else changes: the
+    decision, the value and every number stay as they are, and the calculation never reads it. The row is then still
+    to be accepted. The issue opens again when what it compares changes. 409 when the row has no open issue."""
+
+    with _busy():
+        field, record = await _locked(db, engagement, field_id, user)
+    facts, stored = await _facts(db, engagement), await _all_records(db, engagement)
+    with _rules():
+        updated = issues.resolve(field_id, record, str(field["label"]), facts, actor_of(user), _now(),
+                                 body.note if body else None, stored)
+    saved = await _save(db, engagement, field_id, updated, user)
+    await _audit(db, request, user, engagement, field_id, issues.RESOLVE_ACTION, rules.status_of(saved))
+    return _with_issue(_public(saved), saved, facts, {**stored, field_id: saved})
 
 
 def _box_or_404(box: str) -> str:
@@ -660,13 +762,18 @@ async def accept_box(
     calculation are what accepting it by itself gives (its history event also says ``box``). Fields that cannot be
     accepted (not shown, already decided, nothing to accept, a value that no longer fits, a GWP set that would stop the
     calculation) are listed in ``skipped`` with a code and a sentence; they never stop the others. 409 (with the same
-    ``skipped``) when nothing could be accepted. One audit event ``methodology_box_accepted`` with the box, the count
+    ``skipped``) when nothing could be accepted, and 409 ``box_has_open_issues`` (with the ``lines`` that have one) while any
+    line of the box has an open issue; nothing is accepted then. One audit event ``methodology_box_accepted`` with the box, the count
     and the field ids (never a value)."""
 
     _box_or_404(box)
     now, actor = _now(), actor_of(user)
     with _busy():
         stored = await _locked_box(db, engagement, box)
+        facts = await _facts(db, engagement)
+        blocking = box_rules.open_issue_lines(box, stored, facts)
+        if blocking:  # a line with an open issue stops the whole box (Claire, 9 Dec)
+            raise HTTPException(status_code=409, detail=box_rules.box_issue_detail(box, blocking))
         accepted, skipped = box_rules.plan_accept(box, stored, actor, now, rules.period_end_year(engagement))
         if not accepted:
             hidden = not rules.box_shown(box, stored)
@@ -692,7 +799,7 @@ async def accept_box(
     )
     saved = {i: r for i, r in accepted}
     return {"box": box, "label": rules.BOX_LABELS[box], "accepted": list(saved), "skipped": skipped,
-            "fields": [_public(r) for r in saved.values()]}
+            "fields": [_with_issue(_public(r), r, facts, {**stored, **saved}) for r in saved.values()]}
 
 
 @router.get("/engagements/{engagement_id}/methodology-review/boxes/{box}/history", response_model=dict[str, Any])
