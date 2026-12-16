@@ -1348,6 +1348,16 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         doc_fuel = self._document_fuel(rows)
         records, subtotal_notes = self._quantity_records_and_notes(rows)
         records, skipped_cards, checked_cards = self._read_card_sections(rows, records)
+        # On a statement whose lines carry dates, a line with none is never counted as a purchase (it is a total or a
+        # stray line, not a fuelling): it is held with a note, as before the cycle dating.
+        held_undated: list[str] = []
+        if any(r.start is not None or r.end is not None for r in records):
+            for r in records:
+                if r.start is None and r.end is None:
+                    line = " ".join(mask_card_numbers(r.quantity.row.text if r.quantity.row else r.quantity.raw).split())
+                    held_undated.append(f"Check: the line \"{line}\" has no date on a statement whose other lines are dated. "
+                                        "It is not read as a purchase; check whether it belongs to a fuelling above it.")
+            records = [r for r in records if r.start is not None or r.end is not None]
         unit_hint = self._document_unit(rows)
         units = {fuel_units.find_unit(r.unit_raw or (unit_hint.raw if unit_hint else "")) for r in records}
         if records and units <= ELECTRIC_UNITS:
@@ -1481,7 +1491,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 f"Check: record(s) {shown} have no date of their own; their period is the statement cycle "
                 f"{cycle[2].isoformat()} to {cycle[3].isoformat()}"
                 + (", which runs over a year end, so each may belong to either year." if crossing else "."))
-        notes += subtotal_notes + undated_notes
+        notes += subtotal_notes + undated_notes + held_undated
         return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
     # ---------------------------------------------------------------------------------
@@ -1998,7 +2008,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     @staticmethod
     def _undated_subtotals(records: Sequence[UsageRecord], dropped: set[int]) -> set[int]:
         """The lines with no date of their own whose quantity is the sum of the dated lines above them for the same card,
-        the same vehicle or the same product: an unlabelled subtotal or product total, never a purchase."""
+        the same vehicle (one line is enough): an unlabelled card or vehicle subtotal, never a purchase."""
 
         found: set[int] = set()
         for position, record in enumerate(records):
@@ -2007,14 +2017,12 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 continue
             keys: list[tuple[str, str]] = [(k, _norm(c.raw)) for k in ("card", "vehicle")
                                            if (c := record.extra.get(k)) is not None and _norm(c.raw)]
-            if record.fuel is not None and _norm(record.fuel.raw):
-                keys.append(("fuel", _norm(record.fuel.raw)))
             for key, value in keys:
                 pool = [r for r in records[:position] if id(r) not in dropped and id(r) not in found
                         and (r.start is not None or r.end is not None)
-                        and ((c := (r.fuel if key == "fuel" else r.extra.get(key))) is not None and _norm(c.raw) == value)]
+                        and ((c := r.extra.get(key)) is not None and _norm(c.raw) == value)]
                 numbers = [record_number(r) for r in pool]
-                if len(pool) >= 2 and all(n is not None for n in numbers):
+                if pool and all(n is not None for n in numbers):
                     value_sum = math.fsum(n[0] for n in numbers if n is not None)
                     if value_sum > 0 and abs(total[0] - value_sum) <= max(MobileCombustionExtractor._SUM_TOLERANCE * value_sum, 0.01):
                         found.add(id(record))

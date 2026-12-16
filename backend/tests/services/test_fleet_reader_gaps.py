@@ -128,11 +128,14 @@ def test_numbers_beside_a_month_name_are_not_a_date(targets: list[dict]) -> None
 
 
 def test_a_short_date_outside_the_statement_is_not_moved_into_it(targets: list[dict]) -> None:
-    records = _read(targets, HEADER + COLUMNS + "03/04  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
-                    "09-Aug  ****1111  T-12  Diesel  40.0  3.50  140.00\n")
+    text = (HEADER + COLUMNS + "03/04  ****1111  T-12  Diesel  50.5  3.50  176.75\n"
+            "09-Aug  ****1111  T-12  Diesel  40.0  3.50  140.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+    dates = _column(_records(targets, outcome), "transaction_date")
 
-    assert _column(records, "transaction_date")[0] == "2025-03-04"
-    assert _column(records, "transaction_date")[1] != "2025-08-09"
+    assert dates[0] == "2025-03-04"
+    assert "2025-08-09" not in dates  # the line is held with a note, not dated into the statement
+    assert any("09-Aug" in note and "not read as a purchase" in note for note in outcome.notes)
 
 
 # --- 1b. a line with no date takes the statement cycle, flagged ----------------------------------------------------------
@@ -617,9 +620,7 @@ def test_an_unlabelled_subtotal_under_dated_lines_is_never_a_record(targets: lis
 def test_an_undated_line_that_is_not_a_subtotal_does_not_take_the_cycle_on_a_dated_statement(targets: list[dict]) -> None:
     records = _read(targets, HEADER + COLUMNS + DATED_DIESEL + "****1111  V-12  Diesel  7.000  3.500  24.50\n")
 
-    assert not any(PERIOD_FROM_CYCLE in c["validation_flags"] for r in records.values() for c in r.values())
-    assert _column(records, "transaction_date")[:2] == ["2025-03-04", "2025-03-09"]
-    assert "service_period_start" not in records[3]
+    assert _column(records, "activity_quantity") == [25, 30]
 
 
 def test_an_undated_line_equal_to_the_dated_lines_above_it_is_a_subtotal(targets: list[dict]) -> None:
@@ -681,3 +682,22 @@ def test_a_diesel_line_with_a_blend_of_exactly_100_is_biodiesel(targets: list[di
 
     assert _column(records, "fuel_type") == ["biodiesel", "biodiesel"]
     assert _column(records, "biofuel_blend_pct") == [100, 100]
+
+
+def test_an_undated_line_of_another_vehicle_on_a_dated_statement_is_held_not_counted(targets: list[dict]) -> None:
+    text = (HEADER + COLUMNS + "03/04  4470  V-12  Diesel  25.000  3.500  87.50\n"
+            "4470  V-14  Diesel  18.000  3.500  63.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+    records = _records(targets, outcome)
+
+    assert _column(records, "activity_quantity") == [25]
+    assert any("18.000" in note and "not read as a purchase" in note for note in outcome.notes)
+
+
+def test_a_one_purchase_card_and_its_subtotal_count_once(targets: list[dict]) -> None:
+    text = (HEADER + COLUMNS + "03/04  4470  V-12  Diesel  25.000  3.500  87.50\n4470  V-12  Diesel  25.000  3.500  87.50\n"
+            "03/09  4471  V-13  Diesel  30.000  3.500  105.00\n4471  V-13  Diesel  30.000  3.500  105.00\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+
+    assert _column(_records(targets, outcome), "activity_quantity") == [25, 30]
+    assert sum("Left out a subtotal line" in note for note in outcome.notes) == 2
