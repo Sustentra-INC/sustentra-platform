@@ -136,7 +136,7 @@ _STREET_WORDS = {
     "st": "street", "str": "street", "ave": "avenue", "av": "avenue", "rd": "road", "blvd": "boulevard", "dr": "drive",
     "ln": "lane", "ct": "court", "hwy": "highway", "pkwy": "parkway", "pl": "place", "cir": "circle",
     "ter": "terrace", "trl": "trail", "sq": "square", "ste": "suite", "rte": "route", "tpke": "turnpike",
-    "expy": "expressway", "aly": "alley", "cres": "crescent", "plz": "plaza",
+    "expy": "expressway", "ext": "extension", "aly": "alley", "cres": "crescent", "plz": "plaza",
     "n": "north", "s": "south", "e": "east",
     "w": "west", "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
 }
@@ -183,8 +183,8 @@ def _street_end(words: list[str]) -> int | None:
             if i + 1 < len(words) and _ROUTE_NUMBER.match(words[i + 1]) and not re.fullmatch(r"\d{5}", words[i + 1]):
                 end = i + 1  # "County Road 5"
         if end is not None:
-            if end + 1 < len(words) and words[end + 1] in _DIRECTIONS:
-                end += 1  # "100 Main St N" and "100 Main St S" are two streets
+            if end + 1 < len(words) and words[end + 1] in _DIRECTIONS | {"extension"}:
+                end += 1  # "100 Main St N" and "100 Main St S" are two streets; "100 Main St Ext" is a third
             return end
     return None
 
@@ -245,12 +245,18 @@ def _site_key(address: str) -> str:
     return f"{street} unit {unit}" if unit else street
 
 
-def _same_street(short: str, long: str) -> bool:
-    """One street written shorter: "100 main" and "100 main street", "100 broadway" and "100 broadway new york".
-    The number is the same and the shorter is the longer's first words."""
-
+def _is_prefix(short: str, long: str) -> bool:
     a, b = short.split(), long.split()
     return len(a) >= 2 and len(a) < len(b) and b[:len(a)] == a and a[0][:1].isdigit()
+
+
+def _same_street(short: str, long: str) -> bool:
+    """One street written shorter: "100 main" and "100 main street". The number and name are the same and what the
+    longer adds is its street type, nothing else: "100 oak" is not "100 oak ridge road", "100 main street" is not
+    "100 main street extension", "100 broadway" is not "100 broadway east" (``_streets_unclear`` holds those)."""
+
+    return _is_prefix(short, long) and len(long.split()) == len(short.split()) + 1 \
+        and long.split()[-1] in _STREET_TYPES
 
 
 def _street_groups(streets: set[str]) -> dict[str, str] | None:
@@ -291,8 +297,11 @@ def _streets_unclear(addresses: Sequence[str]) -> bool:
     """True when the streets cannot be told apart safely: a short form fits two longer ones, or one street name is
     written with two different cities ("100 Main St, Springfield" and "100 Main St, Dayton"): held, never one."""
 
-    if _street_groups({_street_and_unit(a)[0] for a in addresses}) is None:
+    streets = {_street_and_unit(a)[0] for a in addresses}
+    if _street_groups(streets) is None:
         return True
+    if any(_is_prefix(short, long) and not _same_street(short, long) for short in streets for long in streets):
+        return True  # "100 Oak" beside "100 Oak Ridge Rd": the shorter may be either street
     by_street: dict[str, set[str]] = {}
     for address in addresses:
         city = _city(address)
@@ -346,7 +355,7 @@ def _bare_heading(text: str) -> str:
     return re.sub(r"\s*\([^)]*\)\s*$", "", _norm(text).strip(" :")).strip(" :")
 
 
-def _is_other_heading(text: str) -> bool:
+def _is_other_heading(text: str, this_line: bool = False) -> bool:
     """A bare heading line that names another period (see ``_OTHER_HEADING_WORDS``): no kWh figure, at most
     ``HEADING_WORDS`` words, and nothing of a balance, a payment or a meter reading."""
 
@@ -356,8 +365,8 @@ def _is_other_heading(text: str) -> bool:
         return False
     if _NOT_A_HEADING.search(low) or _THIS_HEADING_RE.fullmatch(heading):
         return False
-    if re.match(r"compared\s+(?:with|to)\b", heading):
-        return False  # "Compared with last year": a remark above this period's total, not a block heading
+    if this_line and re.match(r"compared\s+(?:with|to)\b", heading):
+        return False  # "Compared with last year" above a line that says it is this period's: a remark, not a block heading
     return _OTHER_HEADING_WORDS.search(low) is not None
 
 
@@ -400,7 +409,7 @@ def _heading_block(rows: Sequence[Row], position: int) -> bool | None:
             continue
         if _is_this_heading(text):
             return False
-        if _is_other_heading(text):
+        if _is_other_heading(text, _own_label_says_this(rows[position])):
             return True
     return None
 
@@ -419,7 +428,7 @@ def _about_another_period(rows: Sequence[Row], position: int) -> bool:
         # "Usage this period" is this bill's wherever it stands, except right under a heading that names another
         # period ("Last year", "Same period last year"): then the line is that period's, whatever it calls itself.
         if position > 0 and rows[position - 1].page == rows[position].page:
-            if len(rows[position - 1].cells) == 1 and _is_other_heading(rows[position - 1].text):
+            if len(rows[position - 1].cells) == 1 and _is_other_heading(rows[position - 1].text, True):
                 return True
         return False
     if any(not _ENERGY_FIGURE_RE.search(_norm(c.text)) and _OTHER_PERIOD_RE.search(_norm(c.text))
@@ -436,7 +445,7 @@ def _about_another_period(rows: Sequence[Row], position: int) -> bool:
             continue  # a line with a figure of its own ("Average daily usage: 387 kWh") is a line, not a heading
         if len(rows[above].cells) == 1 and _is_this_heading(text):
             return False  # "This year", "Current period", "Current charges": this bill's block
-        if len(rows[above].cells) == 1 and _is_other_heading(text):
+        if len(rows[above].cells) == 1 and _is_other_heading(text, _own_label_says_this(rows[position])):
             return True  # only a bare heading names another period: a balance, a reading or a date above does not
     return False
 
@@ -690,8 +699,10 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         electricity, and a bill then falls back to the figure beside a bare "kWh" label, which is the rate. A line of a
         kWh table is read when its description names no other service (gas, water, steam, fuel)."""
 
-        records = [r for r in super()._table_records_core(rows, header_row, columns)
-                   if _join_spaced(r.quantity.raw) is not None]  # "12 345 678" in one cell is not one figure: none is read
+        records = super()._table_records_core(rows, header_row, columns)
+        if any(_join_spaced(r.quantity.raw) is None for r in records):
+            self._hold_note = self.PLAIN_RUN  # "12 345 678" in one cell is not one figure: none is read
+            records = [r for r in records if _join_spaced(r.quantity.raw) is not None]
         product = columns.get("product")
         if (self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID or product is None or product >= len(header_row.cells)
                 or _norm(header_row.cells[product].text).strip(" :#") not in _GENERIC_PRODUCT_HEADERS):
@@ -1030,6 +1041,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                     break
                 num, unit = _join_spaced(match.group("num")), match.group("unit")
                 if num is None:
+                    self._hold_note = self.PLAIN_RUN
                     return [], True  # "12 345 678 kWh": not one figure, so none is read
                 quantity = Located(num, [value_cell], row, confidence, label_cell=cell, context=row.text)
                 unit_located = Located(unit, [value_cell], row, confidence)
@@ -1058,6 +1070,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                              re.IGNORECASE)
 
     SITES_UNCLEAR = "several sites, layout not clear"
+    PLAIN_RUN = "a figure written as three or more groups separated by plain spaces (\"12 345 678\") is not clearly one number"
     DIFFERENT_USAGE_LINES = "it has several usage lines with different figures and nothing says which is this bill's"
     OTHER_PERIOD_USAGE = "its usage lines are under a heading for another period, so none is this period's"
     CHARGES_DISAGREE = "charge lines disagree on usage"
@@ -1295,6 +1308,9 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         doc_energy = self._document_fuel(rows)
         self._hold_note = None
         records, notes = self._part_records(rows, unit_hint)
+        if not records and self._hold_note is None and any(
+                re.search(r"(?<![\d,.])\d{1,3}(?: \d{3}){2,}\s*(?:kwh|mwh)\b", _norm(row.text)) for row in rows):
+            self._hold_note = self.PLAIN_RUN  # nothing was read and the page has a plain-spaced run before a kWh unit
         if not records and doc_energy is not None and self._hold_note is not None:
             return ExtractionOutcome(candidates=[], halt_reason={
                 "code": HALT_UNSUPPORTED,
@@ -1332,7 +1348,14 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         check. A time-of-use table lists on-peak and off-peak lines beside the total."""
 
         records = [r for r in self._quantity_records(rows) if self._record_unit(r, unit_hint) in ELECTRIC_UNITS]
+        before = len(records)
         records = self._whole_figures(records)
+        if len(records) < before:
+            self._hold_note = self.PLAIN_RUN  # the only lines it drops are plain-spaced runs
+        plain = [r for r in records if _PLAIN_RUN_RE.fullmatch(r.quantity.raw.strip())]
+        if plain:
+            self._hold_note = self.PLAIN_RUN
+            records = [r for r in records if r not in plain]
         clear = [r for r in records if not self._priced_x1000(r)]
         if len(clear) < len(records):
             self._hold_note = "a quantity followed by x 1000 beside a price: whether it is in thousands is not clear"

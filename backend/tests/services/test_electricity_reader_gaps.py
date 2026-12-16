@@ -926,3 +926,34 @@ def test_other_period_headings_over_a_total_are_not_this_bill(heading: str) -> N
 def test_one_street_name_in_two_cities_is_never_silently_one_record() -> None:
     assert _sites("Service address: 100 Main St, Springfield IL", "Usage: 5,000 kWh",
                   "Service address: 100 Main St, Dayton OH", "Usage: 5,000 kWh") != [5.0]
+
+
+@pytest.mark.parametrize("heading", [
+    "Compared with last year", "Compared to same month last year", "Compared with last year (Jan 2024)"])
+def test_a_plain_total_under_a_compared_with_heading_is_held(heading: str) -> None:
+    assert mwh(HEAD + f"{heading}\nTotal usage: 9,000 kWh\n") == []
+    assert mwh(HEAD + f"{heading}\nUsage: 9,000 kWh\n") == []
+
+
+@pytest.mark.parametrize("first, second", [
+    ("100 Oak", "100 Oak Ridge Rd"), ("100 Main St", "100 Main St Ext"), ("100 Broadway", "100 Broadway E")])
+def test_a_shorter_address_that_is_a_prefix_of_another_street_is_held(first: str, second: str) -> None:
+    assert _sites(f"Service address: {first}", "Usage: 5,000 kWh",
+                  f"Service address: {second}", "Usage: 5,000 kWh") == []
+
+
+@pytest.mark.parametrize("first, second", [
+    ("100 Main St, Bldg A", "100 Main St, Building A"), ("1st Ave", "First Avenue"),
+    ("100 Broadway", "100 Broadway New York NY 10001"), ("100 Highway 9", "100 Highway 9 Freehold")])
+def test_verified_merges_still_merge(first: str, second: str) -> None:
+    assert _sites(f"Service address: {first}", "Usage: 5,000 kWh",
+                  f"Service address: {second}", "Usage: 5,000 kWh") == [5.0]
+
+
+@pytest.mark.parametrize("body", [
+    "kWh Used\t12 345 678\n", "Total kWh: 12 345 678\n", "Meter\tUsage\tUnit\nM-1\t12 345 678\tkWh\n",
+    "Total usage: 12 345 678 kWh\n", "Meter\tUsage\nM-1\t12 345 678 kWh\n"])
+def test_a_plain_spaced_run_is_held_with_a_plain_reason(body: str) -> None:
+    outcome = ElectricityExtractor().extract(text_bill(HEAD + body), TARGETS, "EV")
+    assert outcome.records == 0
+    assert outcome.halt_reason is not None and "plain spaces" in outcome.halt_reason["message"]
