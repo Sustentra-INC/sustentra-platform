@@ -57,8 +57,8 @@ def test_a_control_approach_puts_every_share_at_100_and_says_what_it_changed(app
 def test_equity_share_reads_each_row_changes_from_100_and_needs_every_share_to_accept() -> None:
     view = cb.list_view("Equity Share", settings(40.0, None))
     assert view["state"] == "pending"
-    # no share entered: blank, and it no longer counts at the 100 it did before the approach
-    assert rows(view) == {"F1": (40.0, 100.0, None), "F2": (None, 100.0, None)}
+    # no share entered: blank, and no "Changed from" beside an empty share
+    assert rows(view) == {"F1": (40.0, 100.0, None), "F2": (None, None, None)}
     with pytest.raises(cb.AcceptRefused) as refused:
         cb.accept_record("Equity Share", settings(40.0, None), "u1", AT)
     assert refused.value.code == "facility_share_missing" and "Kent Plant" in refused.value.message
@@ -102,3 +102,35 @@ def test_a_facility_share_outside_0_to_100_is_refused_on_save(value: Any) -> Non
 @pytest.mark.parametrize("value", [0, 40, 12.5, 100, None])
 def test_a_facility_share_from_0_to_100_or_none_saves(value: Any) -> None:
     validate_facilities([{"facilityId": "F1", "name": "Kent Plant", "sharePct": value}])
+
+
+# --- carry-over for engagements saved before PRO-20 (read time, nothing rewritten) ------------------------------------
+def entity(field_id: str, facilities: list[str], equity: Any) -> dict[str, Any]:
+    return {"field_id": field_id, "name": field_id, "facilities": facilities, "equity_share_pct": equity,
+            "included": None, "financial_control": None}
+
+
+def test_a_facility_mapped_to_an_entity_at_40_with_no_share_entered_counts_40() -> None:
+    basis = {"approach": "Equity Share", "entities": [entity("entity:a", ["Other name"], 40.0)],
+             "facility_shares": {"F1": None}, "mapping": {"F1": "entity:a"}}
+    share = cb.resolve(basis, "Kent Cannery", "F1")
+    assert share.pct == 40.0 and not share.unmapped and share.source["basis"] == "facility_share"
+    view = cb.list_view("Equity Share", settings(None), basis)
+    assert view["rows"][0]["share_pct"] == 40.0
+    assert cb.accept_record("Equity Share", settings(None), "u1", AT, basis)["shares"] == {"F1": 40.0}
+
+
+def test_carry_over_by_name_an_entered_share_wins_and_neither_flags() -> None:
+    by_name = {"approach": "Equity Share", "entities": [entity("entity:a", ["kent  cannery"], 25.0)],
+               "facility_shares": {"F1": None}}
+    assert cb.resolve(by_name, "Kent Cannery", "F1").pct == 25.0
+    assert cb.resolve({**by_name, "facility_shares": {"F1": 70.0}}, "Kent Cannery", "F1").pct == 70.0
+    twice = {**by_name, "entities": [entity("entity:a", ["Kent Cannery"], 25.0),
+                                     entity("entity:b", ["Kent Cannery"], 30.0)]}
+    assert cb.resolve(twice, "Kent Cannery", "F1").unmapped  # ambiguous: never a guess
+    no_pct = {**by_name, "entities": [entity("entity:a", ["Kent Cannery"], None)]}
+    assert cb.resolve(no_pct, "Kent Cannery", "F1").unmapped
+
+
+def test_no_changed_from_next_to_an_empty_share() -> None:
+    assert cb.list_view("Equity Share", settings(None))["rows"][0]["changed_from_pct"] is None

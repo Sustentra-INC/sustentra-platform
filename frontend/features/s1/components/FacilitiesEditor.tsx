@@ -20,6 +20,13 @@ import { ZipRegionHint } from "./ZipRegionHint";
 
 const pct = (n: number) => `${Number(n.toFixed(4))}%`;
 
+/** The facility's key as the server keys its share (`calculation_lines.facility_anchor_id`): its id, else `name-<slug>`. */
+export function facilityAnchor(f: Pick<FacilityOption, "facilityId" | "name">): string {
+  if (f.facilityId) return f.facilityId;
+  const slug = f.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
+  return `name-${slug || "none"}`;
+}
+
 let facilitySeq = 0;
 /** A new facility's id: unique within the engagement, stable once saved. */
 function newFacilityId(): string {
@@ -61,7 +68,7 @@ export function FacilitiesEditor({
   const shared = sharedNumbers(engagement.facilities);
   const equity = shares?.approach === "Equity Share";
   const shareHeader = shares?.approach ? `Share (${shares.approach})` : "Share (%)";
-  const shareRow = (facilityId: string) => shares?.rows.find((r) => r.facilityId === facilityId);
+  const shareRow = (f: FacilityOption) => shares?.rows.find((r) => r.facilityId === facilityAnchor(f));
 
   return (
     <fieldset className="s1-fac-set" disabled={readOnly}>
@@ -116,10 +123,10 @@ export function FacilitiesEditor({
                         }}
                       />
                     ) : (
-                      <span aria-label={`${shareHeader}, ${f.name || "facility"}`}>{pct(shareRow(f.facilityId)?.sharePct ?? 100)}</span>
+                      <span aria-label={`${shareHeader}, ${f.name || "facility"}`}>{pct(shareRow(f)?.sharePct ?? 100)}</span>
                     )}
-                    {shareRow(f.facilityId)?.changedFromPct != null ? <span className="s1-muted">Changed from {pct(shareRow(f.facilityId)!.changedFromPct!)}</span> : null}
-                    {shareRow(f.facilityId)?.correctedFromPct != null ? <span className="s1-muted">Corrected from {pct(shareRow(f.facilityId)!.correctedFromPct!)}</span> : null}
+                    {shareRow(f)?.changedFromPct != null ? <span className="s1-muted">Changed from {pct(shareRow(f)!.changedFromPct!)}</span> : null}
+                    {shareRow(f)?.correctedFromPct != null ? <span className="s1-muted">Corrected from {pct(shareRow(f)!.correctedFromPct!)}</span> : null}
                   </div>
                 ) : null}
                 <button className="s1-button s1-button--icon" type="button" aria-label={`Remove ${f.name || "facility"}`} onClick={() => removeFacility(f.facilityId)}>

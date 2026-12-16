@@ -57,9 +57,9 @@ def rows() -> list[Any]:
                               "ORDER BY created_at, item_key"))
 
 
-def test_the_listing_reads_each_facilitys_entered_share_and_a_mapping_decides_nothing() -> None:
-    """PRO-20: under Equity Share a facility's share is the one entered on its row; the entities and the reviewer's
-    mapping no longer decide it (the mapping is still stored and audited)."""
+def test_the_listing_reads_each_facilitys_entered_share_and_a_mapping_carries_its_entitys_equity() -> None:
+    """PRO-20: under Equity Share a facility's share is the one entered on its row; with none entered, the equity % of
+    the entity it is mapped to carries over (read time), else it has no share."""
 
     eid = create(settings=SETUP)["id"]
     assert call("GET", url(eid), "a_member").json()["approach"] is None  # nothing confirmed yet
@@ -73,9 +73,9 @@ def test_the_listing_reads_each_facilitys_entered_share_and_a_mapping_decides_no
 
     done = call("PUT", url(eid, "/F1"), "a_member", {"entity_field": "entity:aa11"})
     assert done.status_code == 200, done.text
-    assert done.json()["state"] == "unmapped" and done.json()["share_pct"] is None and done.json()["seq"] == 1
+    assert done.json()["state"] == "facility_share" and done.json()["share_pct"] == 50.0 and done.json()["seq"] == 1
     again = {f["facility_id"]: f for f in call("GET", url(eid), "a_member").json()["facilities"]}
-    assert again["F1"]["state"] == "unmapped"
+    assert again["F1"]["state"] == "facility_share" and again["F1"]["share_pct"] == 50.0
 
 
 def test_under_a_control_approach_every_facility_is_100_with_no_entity() -> None:
@@ -149,7 +149,7 @@ def test_the_service_reads_only_the_latest_event_of_each_facility() -> None:
     call("PUT", url(eid, "/F2"), "a_member", {"entity_field": None})
     assert consolidation_mapping.item_key("F1", 1) != consolidation_mapping.item_key("F1", 2)
     listing = {f["facility_id"]: f["state"] for f in call("GET", url(eid), "a_member").json()["facilities"]}
-    assert listing == {"F1": "unmapped", "F2": "facility_share"}  # the shares come from the rows, not the mapping
+    assert listing == {"F1": "facility_share", "F2": "facility_share"}  # F1 carries its mapped entity's 50%
 
 
 # --- an engagement with no Methodology at all (the e2e core path) -------------------------------------------------------

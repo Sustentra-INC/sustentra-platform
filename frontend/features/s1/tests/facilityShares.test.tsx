@@ -4,7 +4,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { FacilityShares } from "../api/methodologyReview";
-import { FacilitiesEditor } from "../components/FacilitiesEditor";
+import { FacilitiesEditor, facilityAnchor } from "../components/FacilitiesEditor";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, FacilityOption } from "../types/engagement";
 
@@ -82,5 +82,13 @@ describe("Organizational boundary: the facility share column (PRO-20)", () => {
     render(<Harness onAccept={() => {}} shares={{ approach: null, state: "no_approach", rows: [] }} />);
     expect(screen.getByText("Share (%)")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+});
+
+describe("facilityAnchor matches the server's key", () => {
+  it("uses the id, else name-<slug> as calculation_lines.facility_anchor_id does", () => {
+    expect(facilityAnchor({ facilityId: "F1", name: "x" })).toBe("F1");
+    expect(facilityAnchor({ facilityId: "", name: "Kent Plant #2" })).toBe("name-kent-plant-2");
+    expect(facilityAnchor({ facilityId: "", name: "日本工場" })).toBe("name-none");
   });
 });

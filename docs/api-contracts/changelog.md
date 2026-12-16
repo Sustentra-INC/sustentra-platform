@@ -6,6 +6,7 @@ No migration, no AI call. **Numbers change** on an engagement with an accepted a
 
 - `GET .../methodology-review` adds `facility_shares: { approach, state: "no_approach" | "pending" | "accepted", rows: [{ facility_id, share_pct, entered_pct, changed_from_pct, corrected_from_pct }], accepted_by, accepted_at }`.
 - New `POST .../methodology-review/facility-shares/accept`: the one Accept for the whole list. Stores `settings.facilityShares` (action-owned: a Setup save never writes or drops it), audit event `facility_shares_accepted`. `409` `no_approach_confirmed`, `no_facilities`, `facility_share_missing` (with a sentence). The recalculation does not wait for this Accept.
+- **Carry-over for engagements saved before this change** (read time, nothing rewritten): under Equity Share a facility with no `sharePct` takes the equity % of the accepted entity it was tied to: the reviewer's mapping first, else the one entity whose facility list names it. It shows and counts as an entered share. The open item fires only when neither exists.
 - `PATCH /engagements/{id}`: a facility's `sharePct` must be a number from 0 to 100 (or absent), else `422`.
 - Hand-worked: 1,000 MMBtu natural gas, Operational Control, no entities: 53.06 t CO2 (Hub 2025, 53.06 kg/MMBtu); Equity Share 40%: 21.224 t; Equity Share with no share entered: flagged, counted 0.
 

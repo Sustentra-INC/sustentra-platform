@@ -508,8 +508,7 @@ async def get_methodology_review(
         # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
         "ef_sources": ef_source.choice_from_records(stored),
         # PRO-20: the Organizational boundary box's share column (one row per facility) and the list's one Accept
-        "facility_shares": consolidation_basis.list_view(
-            (consolidation_basis.basis_from_records(stored) or {}).get("approach"), engagement.get("settings")),
+        "facility_shares": await _facility_shares(db, engagement, stored),
         "ai": await ai_status(db, engagement, user),
     }
 
@@ -601,6 +600,14 @@ async def reveal_field(
     return {"field_id": field_id, "shown": True}
 
 
+async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored: dict[str, Any]) -> dict[str, Any]:
+    basis = consolidation_basis.basis_from_records(stored)
+    if basis is not None:  # the mapping feeds the pre-PRO-20 carry-over of an entity's equity %
+        from backend.app.services import consolidation_mapping
+        basis["mapping"] = await consolidation_mapping.current(db, engagement["id"])
+    return consolidation_basis.list_view((basis or {}).get("approach"), engagement.get("settings"), basis)
+
+
 @router.post("/engagements/{engagement_id}/methodology-review/facility-shares/accept", response_model=dict[str, Any])
 async def accept_facility_shares(
     request: Request,
@@ -613,10 +620,11 @@ async def accept_facility_shares(
 
     with _busy():
         locked = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
-    approach = await consolidation_basis.accepted_approach(db, engagement["id"])
     settings = dict(locked.get("settings") or {})
+    basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
+    approach = (basis or {}).get("approach")
     try:
-        record = consolidation_basis.accept_record(approach, settings, str(user.id), stamp(_now()))
+        record = consolidation_basis.accept_record(approach, settings, str(user.id), stamp(_now()), basis)
     except consolidation_basis.AcceptRefused as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
     settings[consolidation_basis.ACCEPTED_KEY] = record
@@ -627,7 +635,7 @@ async def accept_facility_shares(
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
-    return consolidation_basis.list_view(approach, settings)
+    return consolidation_basis.list_view(approach, settings, basis)
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/{field_id}/accept", response_model=dict[str, Any])
