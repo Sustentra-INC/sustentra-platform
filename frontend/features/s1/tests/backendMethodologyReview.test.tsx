@@ -35,7 +35,7 @@ function fixture(ai: Record<string, unknown> = {}): Record<string, unknown> {
     groups: [
       { group: "boundary", label: "Organizational boundary" },
       { group: "gwp", label: "GWP factors source" },
-      { group: "factors", label: "Emission factors source" },
+      { group: "factors_scope1", label: "Scope 1 emission factors source" },
     ],
     row_groups: ["entities", "factor:scope1", "factor:scope2"],
     catalog: [
@@ -68,7 +68,7 @@ function fixture(ai: Record<string, unknown> = {}): Record<string, unknown> {
           { key: "equity_share_pct", label: "Equity share", kind: "percent" },
         ],
       },
-      { ...def, field_id: "factor:scope1:r1", group: "factors", label: "Scope 1 factor row 1", kind: "factor", user_added: true },
+      { ...def, field_id: "factor:scope1:r1", group: "factors_scope1", label: "Scope 1 factor row 1", kind: "factor", user_added: true },
       { ...def, field_id: "weird", group: "boundary", label: "Brand new field", kind: "hologram" },
     ],
     fields: [
@@ -680,7 +680,7 @@ describe("Add to request on a box", () => {
     await mount([ask({ state: "withdrawn" }), ask({ fieldKey: "box:gwp" }), ask({ origin: "data_point" })]);
     expect(screen.getByRole("button", { name: "Add to request: Organizational boundary" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add to request: GWP factors source" })).toBeNull(); // that box's own request
-    expect(head("Emission factors source")).toBeTruthy();
+    expect(head("Scope 1 emission factors source")).toBeTruthy();
   });
 
   it("keeps the window open with the server's sentence when the request fails, and sends one request per click", async () => {
@@ -796,9 +796,9 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
       { group: "gwp", label: "GWP factors source" },
     ],
     row_groups: ["entities", "factor:scope1", "factor:scope2", "gwp"],
-    boxes: ["boundary", "scope2_location", "scope2_market", "exclusions", "factors", "gwp"].map((id) => ({
+    boxes: ["boundary", "scope2_location", "scope2_market", "exclusions", "factors_scope1", "factors_scope2", "gwp"].map((id) => ({
       box: id,
-      label: { boundary: "Organizational boundary", scope2_location: "Scope 2 location-based", scope2_market: "Scope 2 market-based", exclusions: "Exclusions", factors: "Emission factors source", gwp: "GWP factors source" }[id],
+      label: { boundary: "Organizational boundary", scope2_location: "Scope 2 location-based", scope2_market: "Scope 2 market-based", exclusions: "Exclusions", factors_scope1: "Scope 1 emission factors source", factors_scope2: "Scope 2 emission factors source", gwp: "GWP factors source" }[id],
       field_ids: id === "boundary" ? ["reporting_period", "consolidation_approach", "exclusion:boundary", "boundary:acquisitions"] : [],
       row_groups: [],
       shown: true,
@@ -818,7 +818,7 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
       { ...d0, field_id: "scope2:instruments", group: "scope2", box: "scope2_market", label: "Scope 2 instrument types (market-based)", kind: "multiselect", allowed: ["PPA or VPPA"] },
       { ...d0, field_id: "entity:e1", group: "boundary", label: "Entity", kind: "entity", user_added: true },
       { ...d0, field_id: "entity:e2", group: "boundary", label: "Entity", kind: "entity", user_added: true },
-      { ...d0, field_id: "factor:scope1:f1", group: "factors", label: "Scope 1 emission factor source", kind: "factor", user_added: true },
+      { ...d0, field_id: "factor:scope1:f1", group: "factors", box: "factors_scope1", label: "Scope 1 emission factor source", kind: "factor", user_added: true },
       { ...d0, field_id: "gwp", group: "gwp", label: "GWP factors source", kind: "gwp", allowed: { set: ["AR5"], horizon: ["100-year"] }, allowed_labels: { set: { AR5: "IPCC Fifth Assessment Report (AR5)" } } },
     ],
     fields: [
@@ -855,14 +855,16 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
 
   it("draws emission factor sources as Database | Issue, Scope 1 and Scope 2 apart, each with its Add button; no Identified by or Flag", async () => {
     await open(vi.fn(), full());
-    const factors = screen.getByRole("heading", { name: "Emission factors source" }).closest("section") as HTMLElement;
+    const factors = screen.getByRole("heading", { name: "Scope 1 emission factors source" }).closest("section") as HTMLElement;
+    expect(screen.getByRole("heading", { name: "Scope 2 emission factors source" })).toBeTruthy();
     const heads = within(factors).getAllByRole("columnheader").map((h) => h.textContent);
     expect(heads.slice(0, 3)).toEqual(["Database", "Issue", "Actions"]);
     expect(heads).not.toContain("Identified by");
     expect(heads).not.toContain("Flag");
     expect(heads).not.toContain("Edition");
     expect(within(factors).getByText("EPA GHG Emission Factors Hub")).toBeTruthy();
-    expect(within(factors).getAllByRole("button", { name: /^Add (Scope [12] factor row)$/ })).toHaveLength(2);
+    expect(within(factors).getAllByRole("button", { name: /^Add (Scope [12] factor row)$/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Add Scope 2 factor row" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Add GWP set" })).toHaveLength(1);
   });
 

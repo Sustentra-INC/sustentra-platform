@@ -1,5 +1,13 @@
 # Changelog
 
+## Methodology: Emission factors source is two boxes; Process-specific calculations has a weblink (Claire's sheet rows 19 and 22, 15 Dec 2026)
+
+No migration, no AI call, no number changes.
+
+- **`factors` box replaced by `factors_scope1` ("Scope 1 emission factors source", row group `factor:scope1`) and `factors_scope2` ("Scope 2 emission factors source", row group `factor:scope2`)** in `boxes[]`, in the sheet's order (after `exclusions`, before `gwp`). A reviewer-added or read factor row carries its own scope's box in `catalog[].box`. Each box has its own Accept, History, Note and Add to request; `409 box_has_open_issues` is per box. The page groups are unchanged (`factors` stays in `groups[]`; both boxes file on `methodology:factors`). `POST .../rows` with `factor:scope1` or `factor:scope2` is as before. The AI prefill groups are unchanged.
+- **Old data is read, not moved.** A note under `factors` shows in `unplaced_notes[]`; a request on `box:factors` stays on the `methodology:factors` Requests node; whole-box Accepts logged for `factors` appear in the history of the Scope 1 or Scope 2 box that holds the rows they accepted. `boxes/factors/...` is `404 box_not_found`.
+- **`calculation:process` takes a weblink.** The catalog entry has `link: true` and the value is `{ "text", "url" }` (`url` `""` when none): http/https only, at most 2000 characters, no spaces. Anything else is `422`. Plain text is still accepted (saved with `url: ""`), and a value stored as plain text is returned as `{ "text", "url": "" }`. The workpaper export prints the text, then the link in brackets. See [methodology-review.md](methodology-review.md).
+
 ## Added values: a second quantity the read missed (B-1, 15 Dec 2026)
 
 No migration, no new route, no AI call. **No number changes when nothing is added.** `POST /documents/{id}/added-values` (live on staging since #529) now takes `field_name: "alternate_quantity"` on any document type that reads `activity_quantity`. This is the "second activity quantity" option of Claire's "Add a value" list: the same usage printed a second time in another unit (E7). Before, it was refused with `422 field_not_on_type` unless the read had found one. The value is checked as a number. It is saved as a phase 2 added value (`added_by_reviewer: true`, label "Second quantity printed for the same usage") and kept beside the record's quantity, never as a second record. The line's company unit decides which of the two counts, as for a second quantity the read found. The B-1 route markers now say `[live on staging]`. See [supporting-documents.md](supporting-documents.md#added-values-post). Debo: see notes/debo-handoff-b1-added-values.md.

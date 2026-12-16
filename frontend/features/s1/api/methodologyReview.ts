@@ -42,6 +42,8 @@ export interface CatalogField {
   free?: boolean;
   /** A short note shown beside the value ("Boundary sentence only"). */
   value_note?: string;
+  /** Free text plus a weblink (Process-specific calculations): the value is `{text, url}`, `url` blank when there is no link. */
+  link?: boolean;
 }
 
 export interface MethodologySourceReference {

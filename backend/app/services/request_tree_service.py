@@ -318,6 +318,8 @@ def methodology_group_of(field_id: Any) -> str | None:
 
     if not isinstance(field_id, str):
         return None
+    if field_id == methodology_review.BOX_REQUEST_PREFIX + methodology_review.LEGACY_BOX:
+        return methodology_review.LEGACY_BOX  # a request filed on the old combined factors box stays on its group
     box = methodology_review.box_of_request_key(field_id)
     if box is not None:  # a request on a whole box goes to the node of the box's group
         return methodology_review.BOX_GROUP.get(box, box)

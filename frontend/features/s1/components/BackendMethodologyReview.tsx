@@ -103,7 +103,7 @@ const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:s
 const SECTION_OF: Record<string, string> = {
   boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
   scope2_market: "Inventory Boundary", biogenic: "Inventory Boundary", exclusions: "Inventory Boundary",
-  factors: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
+  factors_scope1: "Methods", factors_scope2: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
 };
 /** In the boundary box the entity rows come before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
 const BOUNDARY_TAIL_START = "exclusion:boundary";
@@ -235,6 +235,24 @@ const OPTION_WORDING_MAX = 200;
 const ENTRY_SOURCE_MAX = 60;
 const ENTRY_METHOD_MAX = 300;
 
+/** A weblink is drawn as a link only when it is an http or https address (the server refuses any other). */
+const SAFE_LINK = /^https?:\/\//i;
+/** A link field's value: the text, then its link (opens in a new tab); anything else is the plain text it was. */
+export function linkedValue(def: CatalogField, value: MethodologyValue | undefined, plain: string): ReactNode {
+  if (!def.link || value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return plain;
+  const url = typeof value.url === "string" ? value.url : "";
+  if (!url || !SAFE_LINK.test(url)) return plain;
+  const text = typeof value.text === "string" ? value.text : "";
+  return (
+    <>
+      {text ? `${text} ` : ""}
+      <a href={url} target="_blank" rel="noopener noreferrer">
+        {url}
+      </a>
+    </>
+  );
+}
+
 /** The label an allowed value shows as, where the catalog gives one. */
 const optionLabel = (def: CatalogField, key: string | null, value: string) => (key ? def.allowedLabels?.[key]?.[value] : undefined) ?? value;
 
@@ -264,7 +282,10 @@ function ValueEditor({
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries((parts ?? []).map((p) => [p.key, valueText(current[p.key] as MethodologyValue)]))
   );
-  const [single, setSingle] = useState(valueText(start));
+  const linked = def.link === true;
+  // A link field's value is {text, url}; one saved as plain words reads as the text with no link.
+  const [single, setSingle] = useState(linked ? (typeof start === "string" ? start : valueText(current.text as MethodologyValue)) : valueText(start));
+  const [url, setUrl] = useState(typeof current.url === "string" ? current.url : "");
 
   const [problem, setProblem] = useState<string | null>(null);
   const range = def.kind === "date_range";
@@ -338,6 +359,7 @@ function ValueEditor({
       const typed = single.trim();
       return onSave(typed !== "" && Number.isFinite(Number(typed)) ? Number(typed) : typed);
     }
+    if (linked) return onSave({ text: single, url: url.trim() });
     if (!parts) return onSave(single);
     const out: Record<string, MethodologyValue> = {};
     for (const p of parts) {
@@ -458,7 +480,14 @@ function ValueEditor({
               </label>
             );
           })
-        : control(`Value: ${def.label}`, single, setSingle, Array.isArray(def.allowed) ? def.allowed : undefined, null)}
+        : linked
+          ? (
+            <>
+              {control(`Value: ${def.label}`, single, setSingle, undefined, null)}
+              <input className="s1-input" type="url" aria-label={`Link: ${def.label}`} maxLength={2000} value={url} onChange={(e) => setUrl(e.target.value)} />
+            </>
+          )
+          : control(`Value: ${def.label}`, single, setSingle, Array.isArray(def.allowed) ? def.allowed : undefined, null)}
       <span className="s1-mr-actions">
         {problem || error ? <span className="s1-mb-notice" role="alert">{problem ?? error}</span> : null}
         <button type="button" className="s1-button s1-button--compact s1-button--pri" disabled={busy} onClick={save}>
@@ -1080,7 +1109,7 @@ export function FieldRow({
   }
 
   if (layout === "table") {
-    const valueCell = selectNode ?? (oldText ? <span>Recorded as: {oldText}</span> : current ? current : suggestion ? valueText(suggestion.value) : <span className="s1-mr-none">{emptyText}</span>);
+    const valueCell = selectNode ?? (oldText ? <span>Recorded as: {oldText}</span> : current ? linkedValue(def, decision?.value, current) : suggestion ? linkedValue(def, suggestion.value, valueText(suggestion.value)) : <span className="s1-mr-none">{emptyText}</span>);
     return (
       <tbody {...bodyProps}>
         <tr>
@@ -1108,7 +1137,7 @@ export function FieldRow({
         <div className="s1-mb-main">
           <span className="s1-mr-label">{def.label}</span>
           {oldText || current || showEmpty ? (
-            <span className="s1-mr-value">{oldText ? <span>Recorded as: {oldText}</span> : current || <span className="s1-mr-none">{emptyWords(status)}</span>}</span>
+            <span className="s1-mr-value">{oldText ? <span>Recorded as: {oldText}</span> : current ? linkedValue(def, decision?.value, current) : <span className="s1-mr-none">{emptyWords(status)}</span>}</span>
           ) : null}
           {def.value_note && !entitiesNamed && current && !isKnownOrigin(suggestion?.origin) ? <span className="s1-mr-muted">{def.value_note}</span> : null}
           {statusChip}
@@ -1118,7 +1147,7 @@ export function FieldRow({
         {suggestion ? (
           <div className="s1-mb-suggest">
             <div className="s1-mb-suggest__head">
-              <span className="s1-mr-value">{valueText(suggestion.value)}</span>
+              <span className="s1-mr-value">{linkedValue(def, suggestion.value, valueText(suggestion.value))}</span>
               {marker}
               {def.value_note && !entitiesNamed && !isKnownOrigin(suggestion.origin) ? <span className="s1-mr-muted">{def.value_note}</span> : null}
             </div>
@@ -1326,8 +1355,8 @@ export function BackendMethodologyReview({
           const defs = ordered;
           return { box, defs };
         })
-        // "Must appear" boxes always draw: the emission factors box holds only rows, so it has none until one is read or added.
-        .filter((v) => v.defs.length > 0 || v.box.box === "factors"),
+        // "Must appear" boxes always draw: the two emission factors boxes hold only rows, so they have none until one is read or added.
+        .filter((v) => v.defs.length > 0 || v.box.box === "factors_scope1" || v.box.box === "factors_scope2"),
     [boxList, data, records]
   );
 
@@ -1458,26 +1487,19 @@ export function BackendMethodologyReview({
         </>
       );
     }
-    if (box === "factors") {
-      const s1 = kind("factor").filter((d) => d.fieldId.startsWith("factor:scope1"));
-      const s2 = kind("factor").filter((d) => !d.fieldId.startsWith("factor:scope1"));
-      const factor = (title: string, rows: CatalogField[], rowGroup: string) => {
-        const add = addButton(rowGroup);
-        // Must appear (sheet row 19): an empty list still shows, as "Not detected" with its Add button.
-        return block(
-          title,
-          add,
-          rows.length ? (
+    if (box === "factors_scope1" || box === "factors_scope2") {
+      const rowGroup = box === "factors_scope1" ? "factor:scope1" : "factor:scope2";
+      const rows = kind("factor");
+      const add = addButton(rowGroup);
+      // Must appear (sheet row 19): an empty list still shows, as "Not detected" with its Add button.
+      return (
+        <>
+          {add ? <div className="s1-mb-subhead s1-mb-subhead--end">{add}</div> : null}
+          {rows.length ? (
             tableOf(["Database", "Issue", "Actions"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-fname", "s1-mb-col-issue", "s1-mb-col-actions-sm"])
           ) : (
             <p className="s1-mr-none s1-mb-emptylist">Not detected</p>
-          )
-        );
-      };
-      return (
-        <>
-          {factor("Scope 1", s1, "factor:scope1")}
-          {factor("Scope 2", s2, "factor:scope2")}
+          )}
           {genericTable(box, plain, skipped)}
         </>
       );

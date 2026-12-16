@@ -65,12 +65,13 @@ def test_get_has_the_boxes_in_the_sheets_order_and_every_catalog_entry_names_its
     eid = create()["id"]
     body = review(eid).json()
     assert [b["box"] for b in body["boxes"]] == ["boundary", "gases", "scope1", "scope2_location", "scope2_market", "biogenic",
-                                                 "exclusions", "factors", "gwp", "calculation", "base_year"]
+                                                 "exclusions", "factors_scope1", "factors_scope2", "gwp", "calculation", "base_year"]
     assert [b["label"] for b in body["boxes"]][-3:] == ["GWP source", "Calculation methodology", "Base year and recalculation"]
     by_box = {b["box"]: b for b in body["boxes"]}
     assert by_box["base_year"]["field_ids"] == ["base_year:year", "base_year:policy", "base_year:restatement"]
     assert by_box["boundary"]["field_ids"][-1] == "scopes:covered" and by_box["scope2_market"]["field_ids"][-1] == "scope2:instruments"
-    assert by_box["factors"]["row_groups"] == ["factor:scope1", "factor:scope2"] and by_box["boundary"]["row_groups"] == ["entities"]
+    assert by_box["factors_scope1"]["row_groups"] == ["factor:scope1"] and by_box["factors_scope2"]["row_groups"] == ["factor:scope2"]
+    assert by_box["boundary"]["row_groups"] == ["entities"]
     assert all(b["shown"] for b in body["boxes"])  # nothing is read yet: every scope box shows (ruling Q6)
     assert all(b["notes_key"] == b["box"] for b in body["boxes"])
     box_of = {i: b["box"] for b in body["boxes"] for i in b["field_ids"]}
@@ -81,8 +82,8 @@ def test_get_has_the_boxes_in_the_sheets_order_and_every_catalog_entry_names_its
     assert body["unplaced_notes"] == []
     # a row the reviewer adds says which box it sits in
     added = call("POST", f"{BASE}/{eid}/methodology-review/rows", "a_member", {"group": "factor:scope2"}).json()
-    assert added["field"]["box"] == "factors"
-    assert next(c for c in review(eid).json()["catalog"] if c["field_id"] == added["field_id"])["box"] == "factors"
+    assert added["field"]["box"] == "factors_scope2"
+    assert next(c for c in review(eid).json()["catalog"] if c["field_id"] == added["field_id"])["box"] == "factors_scope2"
 
 
 def test_an_engagement_made_before_the_change_keeps_every_old_key_and_value() -> None:
