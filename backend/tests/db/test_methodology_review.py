@@ -431,7 +431,7 @@ def test_the_gwp_set_chosen_in_methodology_drives_the_recalculation_and_the_work
     assert now["gwp_set"] == "AR6" and now["gwp_label"] == "AR6 · 100-year (Methodology review)"
     assert basis() == now["gwp_label"]
 
-    settle(eid, "gwp", {"set": "AR5", "horizon": "500-year"})
+    settle_resolving(eid, "gwp", {"set": "AR5", "horizon": "500-year"})
     blocked = results()
     assert blocked["gwp_label"] == "AR5 500-year — not supported for calculation" and blocked["gwp_blocked"]
     assert call("GET", f"{BASE}/{eid}/export", "a_member").status_code == 409
@@ -479,6 +479,15 @@ def settle(eid: str, field_id: str, value: object) -> None:
     """Edit a field and accept the edit again: only an accepted value counts (Claire, 9 Dec)."""
 
     assert act(eid, field_id, "edit", {"value": value}).status_code == 200
+    assert act(eid, field_id, "accept").status_code == 200
+
+
+def settle_resolving(eid: str, field_id: str, value: object) -> None:
+    """A 20 or 500 year GWP: edit, Resolve its issue, then Accept (B1: Accept is refused while the issue is open)."""
+
+    assert act(eid, field_id, "edit", {"value": value}).status_code == 200
+    assert act(eid, field_id, "accept").status_code == 409
+    assert act(eid, field_id, "resolve").status_code == 200
     assert act(eid, field_id, "accept").status_code == 200
 
 
@@ -538,12 +547,12 @@ def test_revert_restores_a_previous_rejection_and_an_accepted_value_with_their_o
 def test_a_reviewer_added_row_reverts_to_its_previous_value_then_to_blank() -> None:
     eid = create()["id"]
     row = add_row(eid, "factor:scope1").json()["field"]["field_id"]
-    one = {"database": "EPA Hub", "edition": "2024"}
-    two = {"database": "DEFRA \u00e9", "edition": "2025"}
+    one = {"database": "EPA Hub 2024"}
+    two = {"database": "DEFRA \u00e9 2025"}
     assert act(eid, row, "edit", {"value": one}).status_code == 200
     assert act(eid, row, "edit", {"value": two}).status_code == 200
     assert act(eid, row, "revert").json()["decision"]["value"] == one
-    assert act(eid, row, "revert").json()["decision"]["value"] == {"database": "", "edition": ""}
+    assert act(eid, row, "revert").json()["decision"]["value"] == {"database": ""}
 
 
 def test_the_value_history_is_per_field_bounded_and_cannot_be_written_or_forged_through_the_api() -> None:
@@ -630,7 +639,7 @@ def test_reverting_a_reviewer_added_gwp_row_to_blank_leaves_results_on_the_defau
     assert [e["restored"] for e in revert_events()] == ["previous", "empty"]
     # and the fixed field: edit and accept twice, then revert back through every step to pending and the default again
     settle(eid, "gwp", {"set": "AR6", "horizon": "100-year"})
-    settle(eid, "gwp", {"set": "AR4", "horizon": "20-year"})
+    settle_resolving(eid, "gwp", {"set": "AR4", "horizon": "20-year"})
     assert act(eid, "gwp", "revert").status_code == 200 and results()["gwp_label"] == default  # the AR4 edit, waiting
     assert act(eid, "gwp", "revert").status_code == 200 and results()["gwp_set"] == "AR6"
     assert act(eid, "gwp", "revert").status_code == 200 and results()["gwp_label"] == default  # the AR6 edit, waiting
@@ -685,9 +694,9 @@ def test_an_emission_factor_row_names_the_source_each_scope_calculates_with() ->
     assert factor
     row = add_row(eid, "factor:scope1").json()["field"]["field_id"]
     parts = next(c for c in review(eid).json()["catalog"] if c["field_id"] == row)["parts"]
-    assert [p["key"] for p in parts] == ["database", "edition", "source_id"] and parts[2]["optional"] is True
-    assert parts[2]["allowed"] == list(__import__("backend.app.services.ef_source", fromlist=["x"]).SOURCE_IDS)
-    words = {"database": "U.S. EPA GHG Emission Factors Hub", "edition": "2024"}
+    assert [p["key"] for p in parts] == ["database", "source_id"] and parts[1]["optional"] is True  # no Year column
+    assert parts[1]["allowed"] == list(__import__("backend.app.services.ef_source", fromlist=["x"]).OFFERED_IDS)
+    words = {"database": "U.S. EPA GHG Emission Factors Hub 2024"}
     assert act(eid, row, "edit", {"value": words}).status_code == 200
     assert review(eid).json()["ef_sources"]["s1"]["flag"] == "no_decision"  # waiting for Accept: the default applies
     assert act(eid, row, "accept").status_code == 200

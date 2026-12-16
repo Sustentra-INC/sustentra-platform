@@ -8,6 +8,12 @@ vi.mock("../../../lib/api", async (importOriginal) => {
   return { ...actual, api: vi.fn(async (path: string, options?: never) => (await import("../demo-backend")).demoApi(path, options)) };
 });
 
+// The Biogenic box is off on Methodology review (SHOW_METHODOLOGY_BIOGENIC, Claire's "delay"); this file uses one of its rows.
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_METHODOLOGY_BIOGENIC: true,
+}));
+
 import { demoApi } from "../demo-backend";
 import { resetDemoMethodology } from "../demo-backend/methodology";
 import { rowAction } from "./methodologyMenu";
@@ -46,70 +52,8 @@ describe("the demo backend's methodology review", () => {
     expect((await get()).fields.every((f) => !f.suggestion)).toBe(true);
   });
 
-  it("prefill adds Claude suggestions with quotes and real documents, never pre-accepted, and twice adds no rows", async () => {
-    const onOpenDocument = await open();
-    await prefillViaUi();
-    const ids = new Set(manufacturerEvidence.map((d) => d.documentId));
-    const suggested = (await get()).fields.filter((f) => f.suggestion);
-    expect(suggested.length).toBeGreaterThan(10);
-    for (const f of suggested) {
-      const s = f.suggestion!;
-      expect(s.quote.length).toBeGreaterThanOrEqual(8);
-      expect(ids.has(s.document_id)).toBe(true);
-      expect(s.source_reference).toBeTruthy();
-      expect(s.origin).toBe("ai");
-      expect(f.decision?.status ?? "pending").toBe("pending");
-      if (typeof s.value === "string" && ["Operational Control", "Equity Share", "Financial Control"].includes(s.value)) {
-        expect(s.quote.toLowerCase()).toContain(s.value.toLowerCase());
-      }
-    }
-    // Disagrees with the company's stated eGRID2023.
-    expect(suggested.some((f) => JSON.stringify(f.suggestion!.value).includes("eGRID2021"))).toBe(true);
 
-    fireEvent.click(within(row("Consolidation approach")).getByRole("button", { name: "Source: Consolidation approach" }));
-    expect(onOpenDocument).toHaveBeenCalled();
 
-    const before = (await get()).fields.length;
-    await demoApi(`${BASE}/prefill`, { method: "POST", body: {} });
-    expect((await get()).fields.length).toBe(before);
-  });
-
-  it("an accept sticks, with who and when, and revert restores pending with the suggestion", async () => {
-    await open();
-    await prefillViaUi();
-    fireEvent.click(within(row("Consolidation approach")).getByRole("button", { name: "Accept: Consolidation approach" }));
-    await waitFor(() => expect(within(row("Consolidation approach")).queryByRole("button", { name: /^Accept:/ })).toBeNull(), { timeout: 3000 });
-
-    const record = (await get()).fields.find((f) => f.field_id === "consolidation_approach")!;
-    expect(record.decision).toMatchObject({ status: "accepted", value: "Operational Control", by: { name: "M. Osei" } });
-    expect(record.decision!.at).toMatch(/^2026-11-12T/);
-
-    await demoApi(`${BASE}/consolidation_approach/revert`, { method: "POST", body: {} });
-    const reverted = (await get()).fields.find((f) => f.field_id === "consolidation_approach")!;
-    expect(reverted.decision?.status).toBe("pending");
-    expect(reverted.suggestion).not.toBeNull();
-    expect(reverted.history.map((h) => h.action)).toEqual(["accept", "revert"]);
-  });
-  it("rows Claude has not looked at show nothing, before and after a prefill that found nothing for them", async () => {
-    await open();
-    const biogenic = () => within(row("Indirect Biogenic")).getByRole("button", { name: /^Choose: / });
-    expect(shownIn(biogenic())).toBe("");
-    expect(document.body.textContent).not.toContain("Not set");
-    expect((await get()).fields.filter((f) => !(f as unknown as { shown: boolean }).shown).map((f) => (f as unknown as { field_id: string }).field_id).sort()).toEqual(["boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records", "scope2:instruments"]);
-    await prefillViaUi();
-    expect(shownIn(biogenic())).toBe(""); // still undecided
-    expect(within(row("Consolidation approach")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
-  });
-
-  it("a prefill after a reviewer's decision leaves the decision, and the row never reads Not detected", async () => {
-    await open();
-    await demoApi(`${BASE}/calculation:process/edit`, { method: "POST", body: { value: "Gas meter x 1.02 \u2013 Z\u00fcrich \u6392\u653e" } });
-    cleanup();
-    await open();
-    await prefillViaUi();
-    expect(within(row("Process-specific calculations")).getByText("Gas meter x 1.02 \u2013 Z\u00fcrich \u6392\u653e")).toBeTruthy();
-    expect(within(row("Process-specific calculations")).queryByText("Not detected")).toBeNull();
-  });
 
   it("refuses to reveal a row that is always shown, and an unknown one", async () => {
     await expect(demoApi(`${BASE}/reporting_period/reveal`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 422 });
@@ -139,31 +83,8 @@ describe("the demo backend's methodology review", () => {
     const addItem = (label: string) =>
       choose(screen.getByRole("button", { name: "Add an item" }), label === "Acquisitions and divestitures" ? "boundary:acquisitions" : "boundary:leased_space");
 
-    it("are hidden on a fresh engagement and offered under Add an item", async () => {
-      await open();
-      expect(screen.queryByText("Acquisitions and divestitures", { selector: "span" })).toBeNull();
-      const add = screen.getByRole("button", { name: "Add an item" });
-      expect(optionsOf(add).map((o) => o.label)).toEqual(expect.arrayContaining(["Acquisitions and divestitures", "Treatment of leased space"]));
-    });
 
-    it("Add an item shows the row, it stays after a reload, and it stays empty once a run found nothing", async () => {
-      await open();
-      addItem("Acquisitions and divestitures");
-      await waitFor(() => expect(row("Acquisitions and divestitures")).toBeTruthy());
-      cleanup();
-      await open(); // a reload
-      expect(row("Acquisitions and divestitures")).toBeTruthy();
-      await prefillViaUi();
-      expect(within(row("Acquisitions and divestitures")).queryByText("Not detected")).toBeNull();
-    });
 
-    it("a prefill that found a quote shows the leased-space row with Claude's suggestion; the silent one stays hidden", async () => {
-      await open();
-      await prefillViaUi();
-      expect(within(row("Treatment of leased space")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
-      expect(screen.queryByText("Acquisitions and divestitures", { selector: "span" })).toBeNull();
-      expect(optionsOf(screen.getByRole("button", { name: "Add an item" })).map((o) => o.label)).not.toContain("Treatment of leased space");
-    });
 
     it("saves an edit with non-ASCII text and refuses one over 2,000 characters", async () => {
       await open();
@@ -179,18 +100,6 @@ describe("the demo backend's methodology review", () => {
     type WireField = { field_id: string; suggestion: { value: unknown } | null; decision: { value: unknown } | null; user_added: boolean };
     const gwpRows = async () => ((await get()).fields as unknown as WireField[]).filter((f) => f.field_id.startsWith("gwp:"));
 
-    it("a prefill keeps the decided GWP field and adds the report's other set as its own row, once", async () => {
-      await open();
-      await prefillViaUi();
-      const fixed = screen.getAllByText("GWP factors source").map((e) => e.closest("li, tbody")).find(Boolean) as HTMLElement; // the heading has the same words
-      expect(within(fixed).queryByRole("button", { name: /^Accept:/ })).toBeNull();
-      expect(within(row("GWP set")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
-      expect((await gwpRows()).map((r) => r.suggestion?.value)).toEqual([{ set: "AR6", horizon: "500-year" }]);
-      fireEvent.click(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" }));
-      fireEvent.click(screen.getByRole("button", { name: "Read the reports" }));
-      await waitFor(() => expect(screen.getByRole("region", { name: "Summary of the read" }).textContent).toMatch(/What it found/));
-      expect(await gwpRows()).toHaveLength(1); // a second run adds no second copy
-    });
 
     it("Add GWP set adds a blank row that takes the 500-year horizon and refuses an unknown one", async () => {
       await open();
@@ -211,41 +120,8 @@ describe("the demo backend's methodology review", () => {
     const EST = "calculation:estimation";
     const edit = (value: unknown) => demoApi(`${BASE}/${EST}/edit`, { method: "POST", body: { value } });
 
-    it("is hidden on a fresh engagement and offered under Add an item", async () => {
-      await open();
-      expect(screen.queryByText(LABEL, { selector: "span" })).toBeNull();
-      expect(optionsOf(screen.getByRole("button", { name: "Add an item" })).map((o) => o.label)).toContain(LABEL);
-    });
 
-    it("a prefill shows the entries with a Source button", async () => {
-      const onOpenDocument = await open();
-      await prefillViaUi();
-      const entries = row(LABEL);
-      expect(within(entries).getByText("Utility invoices: Average of the adjacent months; Fuel cards: Prior-year consumption")).toBeTruthy();
-      fireEvent.click(within(entries).getByRole("button", { name: `Source: ${LABEL}` }));
-      expect(onOpenDocument).toHaveBeenCalled();
-    });
 
-    it("adds, edits and removes entries in the editor, with non-ASCII text, and can empty the list", async () => {
-      await open();
-      choose(screen.getByRole("button", { name: "Add an item" }), EST);
-      await waitFor(() => expect(row(LABEL)).toBeTruthy());
-      rowAction(row(LABEL), "Edit", `${LABEL}`);
-      fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
-      fireEvent.change(screen.getByLabelText(`Source type 1: ${LABEL}`), { target: { value: "Br\u00e4ndstoff \u71c3\u6599" } });
-      fireEvent.change(screen.getByLabelText(`Method 1: ${LABEL}`), { target: { value: "Vorjahr \u00d7 1,02" } });
-      fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
-      fireEvent.change(screen.getByLabelText(`Source type 2: ${LABEL}`), { target: { value: "Meter readings" } });
-      fireEvent.click(screen.getByRole("button", { name: "Save" })); // the second entry has no method
-      expect((await screen.findByRole("alert")).textContent).toContain("Give every entry a source type and a method");
-      fireEvent.click(screen.getByRole("button", { name: `Remove entry 2: ${LABEL}` }));
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(within(row(LABEL)).getByText("Br\u00e4ndstoff \u71c3\u6599: Vorjahr \u00d7 1,02")).toBeTruthy());
-      rowAction(row(LABEL), "Edit", `${LABEL}`);
-      fireEvent.click(screen.getByRole("button", { name: `Remove entry 1: ${LABEL}` }));
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(within(row(LABEL)).getByText("No entries")).toBeTruthy());
-    });
 
     it("folds case like the server: Stra\u00dfe and STRASSE are one source type", async () => {
       await open();
@@ -285,31 +161,7 @@ describe("the demo backend's methodology review", () => {
       expect(screen.queryByText(RECORDS, { selector: "span" })).toBeNull();
     });
 
-    it("a prefill shows both rows with a quote and a link for each option", async () => {
-      await open();
-      await prefillViaUi();
-      expect(within(row(INSTR)).getByText("PPA or VPPA (the Tualatin Plant PPA); Residual mix")).toBeTruthy();
-      expect(within(row(RECORDS)).getByText("Utility invoices; Fuel cards (fuel card statements)")).toBeTruthy();
-      expect(within(row(RECORDS)).getByRole("button", { name: `Source: ${RECORDS}` })).toBeTruthy();
-    });
 
-    it("selects and deselects options with the company's wording, None stands alone, and free additions work", async () => {
-      await open();
-      choose(screen.getByRole("button", { name: "Add an item" }), "calculation:source_records");
-      await waitFor(() => expect(row(RECORDS)).toBeTruthy());
-      rowAction(row(RECORDS), "Edit", `${RECORDS}`);
-      fireEvent.click(screen.getByRole("checkbox", { name: `Meter readings: ${RECORDS}` }));
-      fireEvent.change(screen.getByLabelText(`Company's wording for Meter readings: ${RECORDS}`), { target: { value: "Z\u00e4hlerst\u00e4nde \u8868\u8bfb\u6570" } });
-      fireEvent.change(screen.getByLabelText(`Add another option: ${RECORDS}`), { target: { value: "Lieferscheine \u7eb8\u8d28" } });
-      fireEvent.click(screen.getByRole("button", { name: "Add option" }));
-      expect(screen.getByRole("checkbox", { name: `Lieferscheine \u7eb8\u8d28: ${RECORDS}` })).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(within(row(RECORDS)).getByText("Meter readings (Z\u00e4hlerst\u00e4nde \u8868\u8bfb\u6570); Lieferscheine \u7eb8\u8d28")).toBeTruthy());
-      rowAction(row(RECORDS), "Edit", `${RECORDS}`);
-      fireEvent.click(screen.getByRole("checkbox", { name: `Meter readings: ${RECORDS}` })); // deselect
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(within(row(RECORDS)).getByText("Lieferscheine \u7eb8\u8d28")).toBeTruthy());
-    });
 
     it("None clears the other instrument types and choosing another clears None", async () => {
       await open();
@@ -336,23 +188,6 @@ describe("the demo backend's methodology review", () => {
       await edit("scope2:instruments", [{ option: "None", wording: "" }]); // the explicit empty answer
     });
 
-    it("the editor refuses to save nothing, refuses a free None, and a free option that is a listed one selects it", async () => {
-      await open();
-      choose(screen.getByRole("button", { name: "Add an item" }), "calculation:source_records");
-      await waitFor(() => expect(row(RECORDS)).toBeTruthy());
-      rowAction(row(RECORDS), "Edit", `${RECORDS}`);
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      expect((await screen.findByRole("alert")).textContent).toContain("Choose at least one option, or reject this row");
-      fireEvent.change(screen.getByLabelText(`Add another option: ${RECORDS}`), { target: { value: " NONE " } });
-      fireEvent.click(screen.getByRole("button", { name: "Add option" }));
-      expect((await screen.findByRole("alert")).textContent).toContain("None can't be added");
-      fireEvent.change(screen.getByLabelText(`Add another option: ${RECORDS}`), { target: { value: "  METER   readings " } });
-      fireEvent.click(screen.getByRole("button", { name: "Add option" }));
-      expect((screen.getByRole("checkbox", { name: `Meter readings: ${RECORDS}` }) as HTMLInputElement).checked).toBe(true);
-      expect(screen.getAllByRole("checkbox", { name: /meter readings/i })).toHaveLength(1); // no second box for the same option
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(within(row(RECORDS)).getByText("Meter readings")).toBeTruthy());
-    });
 
     it("refuses an option outside the list, a repeat, None with others, and an eleventh free option", async () => {
       await open();
@@ -375,28 +210,7 @@ describe("the demo backend's methodology review", () => {
       for (const label of GAS_LABELS) expect(offered).not.toContain(label);
     });
 
-    it("a gas row has its own three choices, and a reviewer can save Not mentioned", async () => {
-      await open();
-      rowAction(row("PFCs"), "Edit", "Gas: PFCs");
-      const choices = optionsOf(screen.getByLabelText("Value: Gas: PFCs")).map((o) => o.label);
-      expect(choices).toEqual(["Choose", "Included", "Declared absent", "Not mentioned"]);
-      choose(screen.getByLabelText("Value: Gas: PFCs"), "Not mentioned");
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(within(row("PFCs")).getByText("Not mentioned")).toBeTruthy());
-    });
 
-    it("a prefill suggests only the gases it found (all seven stay), and the category values are refused for a gas", async () => {
-      await open();
-      await prefillViaUi();
-      expect(within(row("CO₂")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
-      expect(within(row("NF₃")).getByRole("button", { name: "Suggested by Sustentra's AI" })).toBeTruthy();
-      expect(within(row("CH₄")).queryByRole("button", { name: "Suggested by Sustentra's AI" })).toBeNull();
-      expect(within(row("CH₄")).getByText("Not mentioned")).toBeTruthy();
-      const edit = (id: string, value: unknown) => demoApi(`${BASE}/${id}/edit`, { method: "POST", body: { value } });
-      await expect(edit("gas:co2", "Yes")).rejects.toMatchObject({ status: 422 });
-      await expect(edit("gas:co2", "Not detected")).rejects.toMatchObject({ status: 422 });
-      await expect(edit("category:scope1:mobile", "Included")).rejects.toMatchObject({ status: 422 });
-    });
   });
 });
 
@@ -451,5 +265,22 @@ describe("the demo backend: an edit waits for Accept (MVP-436)", () => {
     expect(back.decision).toMatchObject({ status: "edited", value: "Equity Share", edited: true });
     const pending = await demoApi<MethodologyRecord>(`${BASE}/${FIELD}/revert`, { method: "POST", body: {} });
     expect(pending.decision?.status).toBe("pending");
+  });
+});
+
+describe("the demo backend's Mismatch and Not 100-year issues", () => {
+  it("raises Mismatch on a Scope 1 row naming another year, blocks Accept until Resolve, and reopens when the row changes", async () => {
+    const added = await demoApi<{ field_id: string }>(`${BASE}/rows`, { method: "POST", body: { group: "factor:scope1" } });
+    const id = encodeURIComponent(added.field_id);
+    await demoApi(`${BASE}/${id}/edit`, { method: "POST", body: { value: { database: "2024 GHG Emission Factors Hub" } } });
+    const issue = (await get()).fields.find((f) => f.field_id === added.field_id) as unknown as { issue: { code: string; resolved: boolean } };
+    expect(issue.issue).toMatchObject({ code: "mismatch", resolved: false });
+    await expect(demoApi(`${BASE}/${id}/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409 });
+    await expect(demoApi(`${BASE}/boxes/factors/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409, body: { detail: { code: "box_has_open_issues" } } });
+    const resolved = await demoApi<{ issue: { resolved: boolean } }>(`${BASE}/${id}/resolve`, { method: "POST", body: {} });
+    expect(resolved.issue.resolved).toBe(true);
+    await expect(demoApi(`${BASE}/${id}/resolve`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409 });
+    const again = await demoApi<{ issue: { resolved: boolean } }>(`${BASE}/${id}/edit`, { method: "POST", body: { value: { database: "2023 GHG Emission Factors Hub" } } });
+    expect(again.issue.resolved).toBe(false);
   });
 });

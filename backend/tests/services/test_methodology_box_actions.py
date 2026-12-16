@@ -74,8 +74,8 @@ def test_a_box_accept_stores_what_a_field_accept_stores() -> None:
     assert updated == one
 
 
-def test_the_issue_hook_is_off_until_pr_3() -> None:
-    assert boxes.has_open_issue({"field_id": "gwp"}, {}, {}) is False
+def test_a_box_with_no_row_that_has_an_issue_lists_no_open_lines() -> None:
+    assert boxes.open_issue_lines("gwp", {"gwp": pending("gwp", {"set": "AR5", "horizon": "100-year"})}, {}) == []
 
 
 def test_a_row_left_out_of_its_box_when_removed_and_kept_in_the_history() -> None:

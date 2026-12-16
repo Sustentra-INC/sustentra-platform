@@ -10,10 +10,9 @@ import { engagementToBackend } from "../api/engagements";
 import type { EngagementConfig } from "../types";
 import type { InScopeField } from "../types/scope";
 
-// Facilities and In-scope data points ship behind flags; these tests cover them, so they force them on.
+// In-scope data points ships behind a flag; these tests cover it, so they force it on.
 vi.mock("../constants/features", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../constants/features")>()),
-  SHOW_SETUP_FACILITIES: true,
   SHOW_SETUP_DATA_POINTS: true,
 }));
 
@@ -55,7 +54,6 @@ describe("Engagement setup: one page", () => {
       "Engagement details",
       "Client contacts1",
       "Engagement team4",
-      "Facilities3",
       "In-scope data points",
     ]);
     expect(screen.getByText("Setup complete")).toBeInTheDocument();

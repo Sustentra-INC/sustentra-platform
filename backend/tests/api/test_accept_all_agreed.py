@@ -61,9 +61,9 @@ def test_with_the_check_off_the_responses_have_no_agreed_key_and_are_unchanged(e
     config.get_settings.cache_clear()
     env["add"]("D", _document())
     shown = env["client"].get(PREVIEW).json()
-    assert "agreed" not in shown and set(shown) == {"would_accept", "fields", "skipped", "held", "document_id"}
+    assert "agreed" not in shown and set(shown) == {"would_accept", "fields", "skipped", "held", "values", "document_id"}
     done = _post(env, "D", {})
-    assert set(done.json()) == {"accepted", "accepted_fields", "skipped", "held", "document_id"}
+    assert set(done.json()) == {"accepted", "accepted_fields", "skipped", "held", "values", "document_id"}
     assert "ai_check" not in json.dumps(done.json())
 
 

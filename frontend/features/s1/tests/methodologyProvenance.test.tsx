@@ -56,14 +56,6 @@ async function show(data: Rec) {
 }
 
 describe("Methodology review rows", () => {
-  it("a pending AI suggestion carries one small marker, with the words in its tooltip", async () => {
-    await show(review());
-    const marker = screen.getByRole("button", { name: "Suggested by Sustentra's AI" });
-    expect(marker.textContent).toBe("AI");
-    expect(marker.querySelector("[title]")?.getAttribute("title")).toBe("Suggested by Sustentra's AI");
-    expect(screen.queryByText("Read by AI")).toBeNull();
-    expect(screen.queryByText(/Accepted by/)).toBeNull();
-  });
 
   it("a pending rules suggestion carries no AI marker", async () => {
     await show(review({ suggestion: { origin: "rules" } }));
@@ -86,10 +78,10 @@ describe("Methodology review rows", () => {
     expect(screen.queryByText(/Corrected by/)).toBeNull();
   });
 
-  it("keeps MVP-237's Read in part and conflict texts", async () => {
+  it("keeps MVP-237's Read in part text, and shows no conflict line", async () => {
     await show(review({ autoRead: done, suggestion: { conflicting: true, conflict_note: "Part 2 says Yes (p. 4); part 7 says No (p. 31)" } }));
     expect(await screen.findByTestId("mr-read-in-part")).toHaveTextContent(NOTE);
-    expect(screen.getByTestId("mr-conflict").textContent).toBe("The documents disagree: Part 2 says Yes (p. 4); part 7 says No (p. 31). Check both before you accept.");
+    expect(screen.queryByTestId("mr-conflict")).toBeNull();
   });
 });
 

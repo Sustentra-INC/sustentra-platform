@@ -30,6 +30,8 @@ type Rec = {
   suggestion: Record<string, Json> | null;
   decision: { status: string; value: Json; reason?: string; edited?: true; by: { name: string; login: string }; at: string } | null;
   history: { at: string; by: { name: string; login: string }; action: string; to?: Json }[];
+  /** The latest Resolve of the row's issue (the real backend keeps it on the record too). */
+  resolved?: { code: string; fingerprint: string; by: { name: string; login: string }; at: string };
   /** The decisions before each change, newest last: Revert goes back to the one before (the real backend does the same). */
   before?: (Rec["decision"])[];
 };
@@ -99,8 +101,8 @@ const PARTS: Record<string, Json[]> = {
     { key: "operational_control", label: "Operational control", kind: "enum", allowed: YES_NO },
   ],
   factor: [
+    // No Year column (PRO-7): the edition is part of the database's name.
     { key: "database", label: "Database", kind: "text" },
-    { key: "edition", label: "Edition", kind: "text" },
   ],
   gwp: [
     { key: "set", label: "GWP set", kind: "enum", allowed: GWP_SETS },
@@ -200,7 +202,7 @@ const toWire = <T extends { fieldId: string; group?: string }>(item: T): Record<
 function blankValue(fieldId: string): Json {
   if (fieldId.startsWith("gwp:")) return { set: "", horizon: "" };
   if (fieldId.startsWith("entity:")) return { name: "", facilities: [], equity_share_pct: 0, financial_control: 0, operational_control: "No" };
-  return { database: "", edition: "" };
+  return { database: "" };
 }
 
 // --- state -------------------------------------------------------------------------------
@@ -410,8 +412,11 @@ function validate(d: Def, value: Json): Json {
       return { set: o.set, horizon: o.horizon };
     }
     case "factor": {
-      const o = only(d, value, ["database", "edition"]);
-      return { database: text(d, o.database, "the database", true, 200), edition: text(d, o.edition, "the edition", false, 100) };
+      const given = value as Record<string, Json> | null;
+      const o = only(d, value, given && typeof given === "object" && "edition" in given ? ["database", "edition"] : ["database"]);
+      // A value that still carries an edition (an older client) has it joined to the name, not kept apart.
+      const joined = [text(d, o.database, "the database", true, 200), o.edition === undefined ? "" : text(d, o.edition, "the edition", false, 100)].filter(Boolean).join(" ");
+      return { database: joined };
     }
     case "entity": {
       const o = only(d, value, ["name", "facilities", "equity_share_pct", "financial_control", "operational_control"]);
@@ -458,8 +463,40 @@ function transition(state: State, record: Rec, action: string, decision: { statu
   return record;
 }
 
+/** What the company's own workbook cites, as the demo's stand-in for the backend's comparison (services/methodology_issues.py). */
+const WORKBOOK_SOURCE = "2025 GHG Emission Factors Hub";
+
+type DemoIssue = { code: string; message: string; fingerprint: string };
+
+/** The issue a Scope 1 emission factor row or a GWP row has: a database year that is not the workbook's, or a 20 or 500 year horizon. */
+function issueOf(r: Rec): DemoIssue | null {
+  const value = r.decision ? (r.decision.status === "rejected" ? null : r.decision.value) : r.suggestion?.value;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const parts = value as Record<string, Json>;
+  if (r.fieldId.startsWith("factor:scope1")) {
+    const database = typeof parts.database === "string" ? parts.database : "";
+    const year = /\b(?:19|20)\d{2}\b/.exec(database)?.[0];
+    if (!year || WORKBOOK_SOURCE.includes(year)) return null;
+    return { code: "mismatch", fingerprint: `mismatch|${database}`, message: `The company's statement names '${database}', but its own workbook cites '${WORKBOOK_SOURCE}'. Check which one the figures use.` };
+  }
+  if (r.fieldId === "gwp" || r.fieldId.startsWith("gwp:")) {
+    const horizon = parts.horizon;
+    if (horizon !== "20-year" && horizon !== "500-year") return null;
+    return { code: "not_100_year", fingerprint: `not_100_year|${horizon}`, message: `The GWP set uses a ${horizon} time horizon. Inventories are reported on the 100-year horizon.` };
+  }
+  return null;
+}
+
+const issueWire = (r: Rec): Record<string, unknown> | null => {
+  const issue = issueOf(r);
+  if (!issue) return null;
+  const done = r.resolved && r.resolved.fingerprint === issue.fingerprint ? r.resolved : null;
+  return { code: issue.code, message: issue.message, resolved: Boolean(done), resolved_by: done?.by ?? null, resolved_at: done?.at ?? null };
+};
+
 const publicRecord = (r: Rec): Record<string, unknown> => {
-  const out: Rec = { fieldId: r.fieldId, suggestion: r.suggestion, decision: r.decision, history: r.history };
+  const out: Rec & { issue?: Record<string, unknown> | null } = { fieldId: r.fieldId, suggestion: r.suggestion, decision: r.decision, history: r.history };
+  if (r.fieldId.startsWith("factor:scope1") || r.fieldId === "gwp" || r.fieldId.startsWith("gwp:")) out.issue = issueWire(r);
   if (r.user_added) out.user_added = true;
   if (r.removed) out.removed = true;
   return clone(toWire(out));
@@ -499,7 +536,7 @@ function sameRow(group: string, a: Json, b: Json): boolean {
   const x = a as Record<string, string>;
   const y = b as Record<string, string>;
   const n = (s: string | undefined) => (s ?? "").trim().toLowerCase();
-  const keys = group === "entities" ? ["name"] : group === "gwp" ? ["set", "horizon"] : ["database", "edition"];
+  const keys = group === "entities" ? ["name"] : group === "gwp" ? ["set", "horizon"] : ["database"];
   return keys.every((k) => n(x?.[k]) === n(y?.[k]));
 }
 
@@ -692,6 +729,17 @@ export const methodologyRoutes: DemoRoute[] = [
       const accepted: string[] = [];
       const skipped: Record<string, string>[] = [];
       const fields: Record<string, unknown>[] = [];
+      const blocked = state.defs
+        .filter((x) => boxOf(x) === boxId)
+        .flatMap((x) => {
+          const rec = state.records.find((r) => r.fieldId === x.fieldId && !r.removed);
+          const open = rec ? issueWire(rec) : null;
+          return rec && open && !open.resolved && statusOf(rec) !== "accepted" ? [{ [WIRE_ID]: x.fieldId, label: x.label, code: open.code, message: open.message }] : [];
+        });
+      if (blocked.length) {
+        const message = `'${label}' has lines with an open issue. Resolve them first, then Accept.`;
+        throw new ApiError(409, message, { detail: { code: "box_has_open_issues", message, box: boxId, lines: blocked } }, null);
+      }
       for (const d of state.defs.filter((x) => boxOf(x) === boxId)) {
         const record = state.records.find((r) => r.fieldId === d.fieldId && !r.removed);
         if (!record) continue;
@@ -771,6 +819,11 @@ export const methodologyRoutes: DemoRoute[] = [
       const state = stateFor(params.id);
       const { record, d } = find(state, params.field);
       const status = statusOf(record);
+      const open = issueWire(record);
+      if (open && !open.resolved) {
+        const message = `'${d.label}' has an open issue: ${open.message} Resolve it first, then Accept.`;
+        throw new ApiError(409, message, { detail: { code: "line_has_open_issue", message, [WIRE_ID]: d.fieldId, issue: { code: open.code, message: open.message } } }, null);
+      }
       if (status === "edited") {
         // The edited value is kept; it counts from now on and keeps its "edited" marker.
         const kept = validate(d, record.decision?.value);
@@ -807,6 +860,21 @@ export const methodologyRoutes: DemoRoute[] = [
       if (typeof reason !== "string" || !reason.trim()) demoError(422, `Say why '${d.label}' is rejected: a reason is required.`);
       if ((reason as string).trim().length > 500) demoError(422, "The reason is too long: at most 500 characters.");
       return publicRecord(transition(state, record, "reject", { status: "rejected", value: null, reason: (reason as string).trim() }));
+    },
+  },
+  {
+    method: "POST",
+    path: fieldPath("resolve"),
+    handle: ({ params }) => {
+      const state = stateFor(params.id);
+      const { record, d } = find(state, params.field);
+      const issue = issueOf(record);
+      if (!issue || issueWire(record)?.resolved) demoError(409, `'${d.label}' has no open issue to resolve.`);
+      const at = stamp(state);
+      record.resolved = { code: issue!.code, fingerprint: issue!.fingerprint, by: DEMO_ACTOR, at };
+      record.history = [...record.history, { at, by: DEMO_ACTOR, action: "resolve" }].slice(-50);
+      bumpDemoPart("methodology");
+      return publicRecord(record);
     },
   },
   {

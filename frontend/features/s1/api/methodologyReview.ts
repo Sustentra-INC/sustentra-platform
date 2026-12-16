@@ -143,8 +143,27 @@ export interface MethodologyDecision {
   at: string;
 }
 
+/** A line the reviewer must look at before it can be accepted: an emission factor or GWP row (red box). */
+export interface MethodologyIssue {
+  /** "mismatch" (the statement and the company's workbook disagree) or "not_100_year"; a code this screen does not know still shows `message`. */
+  code: "mismatch" | "not_100_year" | string;
+  message: string;
+  /** True once the reviewer clicked Resolve; the issue opens again when what it compares changes. */
+  resolved: boolean;
+  resolved_by: { name: string; login: string } | null;
+  resolved_at: string | null;
+}
+
+/** The words in the red box's heading. */
+export const ISSUE_WORD: Record<string, string> = { mismatch: "Mismatch", not_100_year: "Not 100-year" };
+
+/** The issue a line still has open (resolved or none: null). */
+export const openIssue = (record: Pick<MethodologyRecord, "issue"> | undefined): MethodologyIssue | null => (record?.issue && !record.issue.resolved ? record.issue : null);
+
 export interface MethodologyRecord {
   fieldId: string;
+  /** Emission factor and GWP rows only; null (or missing) when the line has none. */
+  issue?: MethodologyIssue | null;
   /** Only rows the reviewer added can be removed. */
   userAdded: boolean;
   /** What an empty row reads: not checked yet (no Claude run), not detected (a run found nothing), or it has a value. */
@@ -306,6 +325,10 @@ export const acceptField = (engagementId: string, fieldId: string) =>
 
 export const editField = (engagementId: string, fieldId: string, value: MethodologyValue) =>
   api<unknown>(`${field(engagementId, fieldId)}/edit`, { method: "POST", body: { value } });
+
+/** Clears the red box of a line; it does not accept the line. */
+export const resolveField = (engagementId: string, fieldId: string) =>
+  api<unknown>(`${field(engagementId, fieldId)}/resolve`, { method: "POST", body: {} });
 
 export const rejectField = (engagementId: string, fieldId: string, reason: string) =>
   api<unknown>(`${field(engagementId, fieldId)}/reject`, { method: "POST", body: { reason } });

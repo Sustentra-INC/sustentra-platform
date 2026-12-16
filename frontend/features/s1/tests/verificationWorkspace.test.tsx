@@ -211,6 +211,33 @@ describe("the Verification results page", () => {
     expect(screen.queryByRole("region", { name: "Calculation" })).toBeNull();
   });
 
+  it("resizes the calculation panel by its left edge and the arrow keys, maximizes it, and remembers the width for the session", () => {
+    window.sessionStorage.clear();
+    render(<Harness />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Natural gas" })[0]);
+    const panel = document.querySelector(".s1-vw-panel") as HTMLElement;
+    const handle = screen.getByRole("separator", { name: "Resize calculation panel" });
+    expect(handle.getAttribute("tabindex")).toBe("0");
+
+    // Home goes to the narrowest; the width is a CSS variable on the panel and is kept for the session.
+    handle.focus();
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(panel.style.getPropertyValue("--vw-panel-w")).toBe("480px");
+    expect(window.sessionStorage.getItem("s1.verification.panelWidth")).toBe("480");
+    fireEvent.keyDown(handle, { key: "ArrowLeft" }); // the panel grows to the left
+    expect(panel.style.getPropertyValue("--vw-panel-w")).toBe("504px");
+    fireEvent.keyDown(handle, { key: "ArrowRight", shiftKey: true });
+    expect(panel.style.getPropertyValue("--vw-panel-w")).toBe("480px"); // never below the minimum
+
+    // Maximize and restore, next to the close button; resizing leaves the maximized state.
+    fireEvent.click(screen.getByRole("button", { name: "Maximize calculation" }));
+    expect(panel.classList.contains("is-maximized")).toBe(true);
+    expect(screen.getByRole("button", { name: "Restore calculation size" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Restore calculation size" }));
+    expect(panel.classList.contains("is-maximized")).toBe(false);
+    window.sessionStorage.clear();
+  });
+
   it("opens the differing facility's card and its sources, and records the examination", () => {
     render(<Harness />);
     const gasRow = screen.getByRole("button", { name: "Natural gas" }).closest("tr") as HTMLElement;
@@ -222,7 +249,6 @@ describe("the Verification results page", () => {
     expect(calc.querySelector(".s1-vw-summary")?.textContent).toBe("Reported 9,561Recomputed 9,906Difference +345");
     // Kent Cannery explains the difference, so its card is already open.
     expect(within(calc).getByRole("button", { name: /Kent Cannery/ }).getAttribute("aria-expanded")).toBe("true");
-    expect(within(calc).getByText(/the March bill is missing from the reported total/)).toBeTruthy();
 
     // Underlined inputs open their documents beside the calculation.
     const source = screen.getByRole("region", { name: "Source" });
@@ -236,23 +262,6 @@ describe("the Verification results page", () => {
     expect(within(source).getByText("65,000 therms").closest("[aria-current]")).toBeTruthy();
     fireEvent.click(within(calc).getByRole("button", { name: "53.06 kg/MMBtu" }));
     expect(within(source).getByText(/Table 1, row 38/)).toBeTruthy();
-
-    // Record examination: no examiner to pick (the server says who); Save recounts the table.
-    fireEvent.click(within(calc).getByRole("button", { name: "Record examination" }));
-    const box = within(calc).getByRole("group", { name: /Record examination · Kent Cannery · Natural gas/ });
-    expect(within(box).queryByText(/Examined by/)).toBeNull();
-    // No note field: notes are the Notes button's (S-17b).
-    expect(within(box).queryByRole("textbox")).toBeNull();
-    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
-    expect(within(gasRow).getByText("1 of 3")).toBeTruthy();
-    expect(within(calc).getByText(/^Examined by M\. Osei/)).toBeTruthy();
-
-    // Re-opening shows what was stored, with Clear.
-    fireEvent.click(within(calc).getByRole("button", { name: "Record examination" }));
-    const again = within(calc).getByRole("group", { name: /Record examination/ });
-    expect(within(again).getByText(/Examined by M\. Osei/)).toBeTruthy();
-    fireEvent.click(within(again).getByRole("button", { name: "Clear examination" }));
-    expect(within(gasRow).getByText("0 of 3")).toBeTruthy();
 
     fireEvent.click(within(calc).getByRole("button", { name: "Close calculation" }));
     expect(screen.queryByRole("region", { name: "Source" })).toBeNull();

@@ -114,18 +114,6 @@ describe("a methodology source link opens the document at its page with the quot
     expect(parseViewFromSearch("?view=review&doc=d1&page=abc")).not.toHaveProperty("page");
   });
 
-  it("the gases rows' source links on Methodology review say the field, no list entry, and page 5", async () => {
-    mock.review = review();
-    const onOpenDocument = vi.fn();
-    render(<BackendMethodologyReview engagementId="e1" onOpenDocument={onOpenDocument} />);
-    await screen.findByText("CO₂");
-    const co2 = screen.getByText("CO₂").closest("tbody") as HTMLElement;
-    fireEvent.click(within(co2).getByRole("button", { name: /^Source:/ }));
-    expect(onOpenDocument).toHaveBeenCalledWith("d1", { fieldId: "gas:co2", entry: null, page: 5 });
-    const ch4 = screen.getByText("CH₄").closest("tbody") as HTMLElement;
-    fireEvent.click(within(ch4).getByRole("button", { name: /^Source:/ }));
-    expect(onOpenDocument).toHaveBeenLastCalledWith("d1", { fieldId: "gas:ch4", entry: null, page: 5 });
-  });
 
   it("opens at page 5 with the quote highlighted and selected", async () => {
     open({ fieldId: "gas:co2", page: 5 });

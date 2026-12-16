@@ -273,6 +273,19 @@ export interface TraceResult {
   difference: number | null;
 }
 
+/** One company value read from the company's workbook (backend docs/company-column.md); display and review data only. */
+export interface CompanyValue {
+  id: string;
+  level: "line" | "engagement";
+  step: string;
+  label: string;
+  gas?: "CO2" | "CH4" | "N2O";
+  status: "not_searched" | "not_found" | "suggested" | "accepted" | "edited" | "rejected";
+  value: number | string | null;
+  unit: string | null;
+  comparison?: { recomputed?: number; company?: number; difference?: number | null; difference_pct?: number | null; status?: string };
+}
+
 export interface LineTrace {
   trace_version: typeof TRACE_VERSION;
   line_key: string;
@@ -285,6 +298,8 @@ export interface LineTrace {
   result: TraceResult;
   method_mismatch: boolean;
   flags: string[];
+  /** Stationary lines only: the company workbook's values for the line. */
+  company_values?: CompanyValue[];
 }
 
 /** GET /engagements/{id}/recalculation/lines/{line_key}/trace. `trace` is null when the line cannot be traced. */

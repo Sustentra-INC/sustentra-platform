@@ -328,6 +328,39 @@ def test_tree_levels_counts_and_pre_created_facility_lines() -> None:
     assert {line["key"] for line in tree["lines"]} == {GAS_KC, GAS_STL}
 
 
+def test_pro96_level_names_are_the_fuel_then_the_facility_not_the_fuel_twice() -> None:
+    """PRO-96 (Claire): Scope 1 > Stationary combustion > Natural Gas > Halvorsen Boise Depot. Level 2 is the
+    fuel's plain name; Level 3 is the facility (or vehicle group) only. Keys do not change."""
+
+    halvorsen = {"facilityId": "fac-boise", "name": "Halvorsen Boise Depot", "address": "1 Depot Rd, Boise, ID 83702"}
+    store = FakeStore()
+    store.add_document("G1", "CT-S1-FUELQTY", [_gas(plant="Halvorsen Boise Depot")])
+    tree = _tree(store, facilities=[halvorsen])
+    stationary = tree["blocks"]["supporting"]["scopes"][0]["categories"][0]
+    [gas] = stationary["level2s"]
+    assert gas["label"] == "Natural Gas"  # no "1", no number
+    [entry] = gas["lines"]
+    assert entry["line"]["label"] == "Halvorsen Boise Depot"
+    assert entry["line"]["level2_label"] == "Natural Gas"
+    assert entry["line"]["key"] == "s1:stationary:natural-gas:fac-boise"  # the stored key is untouched
+    groups = [_group("Diesel Fuel", "Delivery trucks")]
+    [vehicle] = [ln for ln in cl.default_lines(
+        [cl.RecordPlacement("mobile", "diesel-fuel", "Diesel Fuel", "vehicle_group", "vg-delivery-trucks")],
+        [halvorsen], groups)]
+    assert vehicle.label == cl.vehicle_group_label(groups[0])
+    assert vehicle.key == "s1:mobile:diesel-fuel:vg-delivery-trucks"
+
+
+def test_pro96_a_number_is_added_only_when_two_fuel_folders_would_share_a_name() -> None:
+    one = cl.make_line("stationary", "natural-gas", "Natural Gas", "facility", "fac-a", "A", created_by_user=False)
+    other = cl.make_line("stationary", "natural-gas-2", "Natural Gas", "facility", "fac-a", "A", created_by_user=True)
+    lone = cl.make_line("stationary", "propane", "Propane", "facility", "fac-a", "A", created_by_user=False)
+    merged = {ln.level2: ln.level2_label for ln in cl.merge_lines([one, lone], [other])}
+    assert merged == {"natural-gas": "Natural Gas", "natural-gas-2": "Natural Gas 2", "propane": "Propane"}
+    alone = {ln.level2: ln.level2_label for ln in cl.merge_lines([one, lone], [])}
+    assert alone == {"natural-gas": "Natural Gas", "propane": "Propane"}
+
+
 def test_default_lines_per_vehicle_group_and_user_lines_are_marked() -> None:
     store = FakeStore()
     store.add_document("M1", "CT-S1-MOBFUEL", [_mobile()])
@@ -1028,7 +1061,7 @@ def test_the_tree_names_the_creator_and_copes_with_an_unknown_one() -> None:
     assert by_label["Propane at KC"]["created_by_name"] == "Müller Käserei – Zürich"
     assert by_label["Propane at KC"]["created_at"] == NOW
     assert by_label["Diesel"]["created_by_name"] is None and by_label["Kerosene"]["created_by_name"] is None
-    assert "created_by_name" not in by_label["Natural Gas, Kansas City Plant"]  # a system line has no creator
+    assert "created_by_name" not in by_label["Kansas City Plant"]  # a system line has no creator
 
 
 # --- D3 fix round: the saved chain is derived from where the document is filed now ---------------

@@ -10,7 +10,6 @@ import {
   BookOpen,
   Check,
   ChevronRight,
-  CircleCheck,
   ClipboardCheck,
   FileSpreadsheet,
   FileText,
@@ -20,13 +19,14 @@ import {
   FlaskConical,
   Info,
   Leaf,
+  Maximize2,
+  Minimize2,
   Receipt,
-  TriangleAlert,
   X,
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 
 import { isExamined as examinedOn, type Examination } from "../types/verification";
 import type {
@@ -101,9 +101,12 @@ export function VerificationWorkspace({
   onRegisterFinding,
   materiality,
   detail,
+  rowExtras,
 }: {
+  /** A compact line under a row's name (an input or open flag that row needs). */
+  rowExtras?: Record<string, RowExtra>;
   /** Live results: what a line's drawer shows in place of its facility table; null keeps the table. */
-  detail?: (line: ResultLine) => ReactNode | null;
+  detail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
   lines: ResultLine[];
   store: VerificationStore;
   /** Live results: each box's own reported and recalculated totals, with their state. */
@@ -122,6 +125,8 @@ export function VerificationWorkspace({
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [source, setSource] = useState<SourceRef | null>(null);
+  const panelSize = usePanelSize();
+  const panelRef = useRef<HTMLElement | null>(null);
   const [openBoxes, setOpenBoxes] = useState<Set<ResultBoxKey>>(() => new Set<ResultBoxKey>(["scope1"]));
   const isExamined = (lineId: string, facilityId: string) =>
     examinedOn(store.examinations[examinationKey(lineId, facilityId)]);
@@ -191,12 +196,28 @@ export function VerificationWorkspace({
             selectedId={selectedId}
             onSelect={select}
             materiality={materiality}
+            rowExtras={rowExtras}
           />
         ))}
         {gasRows?.length ? <GasPanel rows={gasRows} /> : null}
       </section>
       {selected ? (
-        <aside className="s1-vw-panel" aria-label={`${BOX_CRUMB[selected.box]} · ${selected.activity}`}>
+        <aside
+          ref={panelRef}
+          className={`s1-vw-panel${panelSize.maximized ? " is-maximized" : ""}`}
+          aria-label={`${BOX_CRUMB[selected.box]} · ${selected.activity}`}
+          style={panelSize.width === null ? undefined : ({ "--vw-panel-w": `${panelSize.width}px` } as CSSProperties)}
+        >
+          <PanelResizer
+            panel={panelRef}
+            width={panelSize.width}
+            maximized={panelSize.maximized}
+            onResize={(next) => {
+              panelSize.setMaximized(false);
+              panelSize.setWidth(next);
+            }}
+          />
+          <div className="s1-vw-panel__scroll">
           <div className="s1-vw-panel__grid">
             <section className="s1-vw-pane" aria-label="Calculation">
               <CalculationPane
@@ -205,7 +226,13 @@ export function VerificationWorkspace({
                 store={store}
                 isExamined={isExamined}
                 source={source}
-                onOpenSource={setSource}
+                // The Source pane is folded while maximized: opening a source brings it back.
+                onOpenSource={(next) => {
+                  panelSize.setMaximized(false);
+                  setSource(next);
+                }}
+                maximized={panelSize.maximized}
+                onToggleMaximized={() => panelSize.setMaximized(!panelSize.maximized)}
                 onClose={close}
                 onRegisterFinding={onRegisterFinding}
                 material={selectedMaterial}
@@ -217,9 +244,116 @@ export function VerificationWorkspace({
               <VerificationSource source={source} onOpenDocument={onOpenDocument} />
             </section>
           </div>
+          </div>
         </aside>
       ) : null}
     </div>
+  );
+}
+
+/* ============================== the panel's width ============================== */
+
+/** The panel's narrowest width, in px (30rem at the 16px root); its widest is the whole content area. */
+const PANEL_MIN_PX = 480;
+const PANEL_KEY_STEP_PX = 24;
+const PANEL_KEY_STEP_BIG_PX = 96;
+const PANEL_WIDTH_KEY = "s1.verification.panelWidth";
+const PANEL_MAXIMIZED_KEY = "s1.verification.panelMaximized";
+
+function readSession(key: string): string | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeSession(key: string, value: string | null) {
+  try {
+    if (value === null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, value);
+  } catch {
+    /* storage unavailable: the width lasts until the page reloads */
+  }
+}
+
+/** The panel's resizable width (kept for the session) and its maximized state. null width is the default. */
+function usePanelSize() {
+  const [width, setWidthState] = useState<number | null>(() => {
+    const saved = Number(readSession(PANEL_WIDTH_KEY));
+    return Number.isFinite(saved) && saved >= PANEL_MIN_PX ? saved : null;
+  });
+  const [maximized, setMaximizedState] = useState(() => readSession(PANEL_MAXIMIZED_KEY) === "1");
+  const setWidth = useCallback((next: number | null) => {
+    setWidthState(next);
+    writeSession(PANEL_WIDTH_KEY, next === null ? null : String(Math.round(next)));
+  }, []);
+  const setMaximized = useCallback((next: boolean) => {
+    setMaximizedState(next);
+    writeSession(PANEL_MAXIMIZED_KEY, next ? "1" : null);
+  }, []);
+  return { width, setWidth, maximized, setMaximized };
+}
+
+/** The drag handle on the panel's left edge: pull it (or use the arrow keys) to make the panel wider or narrower. */
+function PanelResizer({
+  panel,
+  width,
+  maximized,
+  onResize,
+}: {
+  panel: RefObject<HTMLElement | null>;
+  width: number | null;
+  maximized: boolean;
+  onResize: (next: number) => void;
+}) {
+  const limits = () => {
+    // The panel's own max-width (the whole content area, set in CSS) is its widest.
+    const max = (panel.current && parseFloat(getComputedStyle(panel.current).maxWidth)) || window.innerWidth;
+    return { min: Math.min(PANEL_MIN_PX, max), max };
+  };
+  const current = () => (maximized || width === null ? panel.current?.getBoundingClientRect().width ?? PANEL_MIN_PX : width);
+  const clamp = (value: number) => {
+    const { min, max } = limits();
+    return Math.min(max, Math.max(min, value));
+  };
+  const [dragging, setDragging] = useState(false);
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging(true);
+  };
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragging) onResize(clamp(window.innerWidth - event.clientX));
+  };
+  const stop = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    setDragging(false);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? PANEL_KEY_STEP_BIG_PX : PANEL_KEY_STEP_PX;
+    // The panel grows to the left: Left widens it, Right narrows it.
+    const next =
+      event.key === "ArrowLeft" ? current() + step : event.key === "ArrowRight" ? current() - step : event.key === "Home" ? limits().min : event.key === "End" ? limits().max : null;
+    if (next === null) return;
+    event.preventDefault();
+    onResize(clamp(next));
+  };
+  return (
+    <div
+      className={`s1-vw-resizer${dragging ? " is-dragging" : ""}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize calculation panel"
+      aria-valuemin={PANEL_MIN_PX}
+      aria-valuenow={maximized || width === null ? undefined : Math.round(width)}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={stop}
+      onPointerCancel={stop}
+      onKeyDown={onKeyDown}
+    />
   );
 }
 
@@ -282,7 +416,9 @@ function BoxPanel({
   selectedId,
   onSelect,
   materiality,
+  rowExtras,
 }: {
+  rowExtras?: Record<string, RowExtra>;
   box: ResultBox;
   open: boolean;
   onToggle: () => void;
@@ -379,7 +515,7 @@ function BoxPanel({
       </div>
       {open ? (
         <div className="s1-vw-box__body" id={bodyId}>
-          <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} />
+          <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} rowExtras={rowExtras} />
           <div className="s1-vw-box__lines">
             {live ? (
               <>
@@ -410,6 +546,54 @@ function BoxPanel({
  * A state the numbers cannot say (live results): its word always, its reason behind the ⓘ.
  * A click on the ⓘ stays here: it never selects the row it sits in.
  */
+/** A row's needed-input lines (inputs, open duplicate flags): how many there are, whether the category cannot be calculated without them, and the lines. */
+export interface RowExtra {
+  count: number;
+  /** An input the recalculation needs before this category has any figure. */
+  blocking: boolean;
+  node: ReactNode;
+}
+
+/** The lines open by themselves only when the category has no figure without the input. */
+export function inputsOpenByDefault(extra: RowExtra | undefined, recomputed: number | null): boolean {
+  return Boolean(extra?.blocking) && recomputed === null;
+}
+
+/** The fold's open state: it starts at the default and follows it when the default changes (an input answered or newly open). */
+function useInputsOpen(byDefault: boolean) {
+  const [state, setState] = useState({ open: byDefault, byDefault });
+  if (state.byDefault !== byDefault) setState({ open: byDefault, byDefault });
+  const open = state.byDefault !== byDefault ? byDefault : state.open;
+  return [open, (update: (o: boolean) => boolean) => setState((s) => ({ ...s, open: update(s.open) }))] as const;
+}
+
+/** The one small chip a row carries for its needed-input lines; the lines open under the row. */
+function InputsChip({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      className={`s1-state${count ? " s1-state--open" : ""} s1-vw-inputs-chip`}
+      type="button"
+      aria-expanded={open}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+    >
+      {count ? `${count} ${count === 1 ? "input" : "inputs"} needed` : "Inputs"}
+      <ChevronRight className={`s1-vw-ico s1-vw-inputs-chip__chev${open ? " is-open" : ""}`} aria-hidden />
+    </button>
+  );
+}
+
+/** The lines, in place under the row, across the whole table width. */
+function InputsRow({ cols, node }: { cols: number; node: ReactNode }) {
+  return (
+    <tr className="s1-vw-inputs-row">
+      <td colSpan={cols}>{node}</td>
+    </tr>
+  );
+}
+
 function StateChip({ state }: { state: ResultState }) {
   return (
     <span className="s1-vw-state" onClick={(event) => event.stopPropagation()}>
@@ -425,7 +609,9 @@ function BoxTable({
   selectedId,
   onSelect,
   materiality,
+  rowExtras,
 }: {
+  rowExtras?: Record<string, RowExtra>;
   box: ResultBox;
   /** Whether the totals compare (always in the demo; live, only with both totals and nothing open). */
   compared: boolean;
@@ -465,7 +651,7 @@ function BoxTable({
         <tbody>
           {box.rows.map((row) =>
             row.notReported ? (
-              <UnreportedRow key={row.key} row={row} scope1={scope1} />
+              <UnreportedRow key={row.key} row={row} scope1={scope1} extra={rowExtras?.[row.key]} />
             ) : (
               <ReportedRow
                 key={row.key}
@@ -475,6 +661,7 @@ function BoxTable({
                 onSelect={onSelect}
                 materiality={materiality}
                 base={materialBase(box)}
+                extra={rowExtras?.[row.key]}
               />
             )
           )}
@@ -549,7 +736,9 @@ function ReportedRow({
   onSelect,
   materiality,
   base = 0,
+  extra,
 }: {
+  extra?: RowExtra;
   row: ResultRow;
   scope1: boolean;
   selected: boolean;
@@ -560,6 +749,8 @@ function ReportedRow({
   base?: number;
 }) {
   const select = () => onSelect(row.key);
+  // Open by default only when the category has no figure without the input.
+  const [inputsOpen, setInputsOpen] = useInputsOpen(inputsOpenByDefault(extra, row.recomputed));
   const rowMaterial = rowIsMaterial(row, materiality, base);
   const name = (
     <button className="s1-vw-rowbtn" type="button" aria-pressed={selected} onClick={select}>
@@ -570,16 +761,18 @@ function ReportedRow({
   const allExamined = row.facilities > 0 && row.examined === row.facilities;
   // Live results: the state sits beside the name, so the number columns stay numbers.
   const named =
-    row.state || row.line?.excludesLocked?.length ? (
+    row.state || row.line?.excludesLocked?.length || extra ? (
       <span className="s1-vw-named">
         {name}
         {row.state ? <StateChip state={row.state} /> : null}
         <ExcludesLockedNote names={row.line?.excludesLocked} />
+        {extra ? <InputsChip count={extra.count} open={inputsOpen} onToggle={() => setInputsOpen((o) => !o)} /> : null}
       </span>
     ) : (
       name
     );
   return (
+    <>
     <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={select}>
       {scope1 ? (
         <>
@@ -633,19 +826,28 @@ function ReportedRow({
         {row.examined} of {row.facilities}
       </td>
     </tr>
+    {extra && inputsOpen ? <InputsRow cols={scope1 ? 9 : 8} node={extra.node} /> : null}
+    </>
   );
 }
 
-function UnreportedRow({ row, scope1 }: { row: ResultRow; scope1: boolean }) {
+function UnreportedRow({ row, scope1, extra }: { row: ResultRow; scope1: boolean; extra?: RowExtra }) {
+  const [inputsOpen, setInputsOpen] = useInputsOpen(inputsOpenByDefault(extra, null));
   // Live results: a row with nothing reported and nothing recalculated says why instead.
   if (row.state) {
     return (
-      <tr className="s1-vw-row is-unreported is-stated">
-        {scope1 ? <td className="s1-vw-category">{row.categoryLabel}</td> : <td>{row.activity}</td>}
-        <td colSpan={scope1 ? 8 : 7}>
-          <StateChip state={row.state} />
-        </td>
-      </tr>
+      <>
+        <tr className="s1-vw-row is-unreported is-stated">
+          {scope1 ? <td className="s1-vw-category">{row.categoryLabel}</td> : <td>{row.activity}</td>}
+          <td colSpan={scope1 ? 8 : 7}>
+            <span className="s1-vw-named">
+              <StateChip state={row.state} />
+              {extra ? <InputsChip count={extra.count} open={inputsOpen} onToggle={() => setInputsOpen((o) => !o)} /> : null}
+            </span>
+          </td>
+        </tr>
+        {extra && inputsOpen ? <InputsRow cols={scope1 ? 9 : 8} node={extra.node} /> : null}
+      </>
     );
   }
   return (
@@ -783,12 +985,16 @@ function CalculationPane({
   isExamined,
   source,
   onOpenSource,
+  maximized,
+  onToggleMaximized,
   onClose,
   onRegisterFinding,
   material,
   detail,
 }: {
-  detail?: (line: ResultLine) => ReactNode | null;
+  maximized: boolean;
+  onToggleMaximized: () => void;
+  detail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
   line: ResultLine;
   store: VerificationStore;
   isExamined: (lineId: string, facilityId: string) => boolean;
@@ -800,7 +1006,6 @@ function CalculationPane({
   material?: boolean;
 }) {
   const facilities = line.facilities ?? [];
-  const custom = detail?.(line) ?? null;
   // The facility that explains the difference opens first; with none, the first one.
   const [openId, setOpenId] = useState<string | null>(
     () => (facilities.find((f) => differs(facilityDifference(line, f))) ?? facilities[0])?.facilityId ?? null
@@ -828,6 +1033,7 @@ function CalculationPane({
               : `${formatSignedTonnes(difference)} tCO₂e${reported ? ` (${formatPercent(difference / reported, true)})` : ""}`,
         })
     : undefined;
+  const custom = detail?.(line, { registerFinding }) ?? null;
 
   return (
     <div className="s1-vw-calc">
@@ -859,14 +1065,25 @@ function CalculationPane({
             )}
           </p>
         </div>
-        <button className="s1-button s1-button--icon" type="button" aria-label="Close calculation" onClick={onClose}>
-          <X className="s1-vw-ico" aria-hidden />
-        </button>
+        <div className="s1-vw-calc__tools">
+          <button
+            className="s1-button s1-button--icon s1-vw-maximize"
+            type="button"
+            aria-label={maximized ? "Restore calculation size" : "Maximize calculation"}
+            aria-pressed={maximized}
+            onClick={onToggleMaximized}
+          >
+            {maximized ? <Minimize2 className="s1-vw-ico" aria-hidden /> : <Maximize2 className="s1-vw-ico" aria-hidden />}
+          </button>
+          <button className="s1-button s1-button--icon" type="button" aria-label="Close calculation" onClick={onClose}>
+            <X className="s1-vw-ico" aria-hidden />
+          </button>
+        </div>
       </header>
       {custom ? (
         <>
           {custom}
-          {registerFinding ? (
+          {registerFinding && line.id !== "s1-stationary" ? (
             <div className="s1-vw-actions">
               <button className="s1-button s1-vw-action" type="button" onClick={registerFinding}>
                 <Flag className="s1-vw-ico" aria-hidden />
@@ -1076,17 +1293,7 @@ function CalculationCard({
   const key = examinationKey(line.id, facility.facilityId);
   const title = `${facility.facility} · ${line.activity}`;
   const difference = facilityDifference(line, facility);
-  const different = differs(difference);
   const consolidated = consolidatedStep(line, facility);
-  // Live results: with no reported value to differ from, the cause is a note or something to review.
-  const CauseIcon = facility.causeTone
-    ? facility.causeTone === "review"
-      ? TriangleAlert
-      : Info
-    : different
-      ? TriangleAlert
-      : CircleCheck;
-
   return (
     <div className="s1-vw-card">
       <h3 className="s1-vw-card__title">{title}</h3>
@@ -1123,25 +1330,6 @@ function CalculationCard({
             </tbody>
           </table>
         </div>
-      ) : null}
-      {facility.note ? (
-        <p className="s1-vw-card__note">
-          <Info className="s1-vw-ico" aria-hidden />
-          {facility.note}
-        </p>
-      ) : null}
-      {facility.cause ? (
-        <p className={`s1-vw-cause${causeClass(facility, different)}`}>
-          <CauseIcon className="s1-vw-ico s1-vw-cause__icon" aria-hidden />
-          <span>
-            {facility.causeBy === "system" ? (
-              <>
-                <ProvenanceLabel source="system" />{" "}
-              </>
-            ) : null}
-            {facility.cause}
-          </span>
-        </p>
       ) : null}
       <div className="s1-vw-actions">
         <button
@@ -1183,12 +1371,6 @@ function CalculationCard({
       ) : null}
     </div>
   );
-}
-
-function causeClass(facility: FacilityResult, different: boolean): string {
-  if (facility.causeTone === "review") return " s1-vw-cause--differs";
-  if (facility.causeTone === "note") return " s1-vw-cause--note";
-  return different ? " s1-vw-cause--differs" : " s1-vw-cause--agrees";
 }
 
 export function RecordExamination({

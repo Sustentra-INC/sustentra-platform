@@ -2310,10 +2310,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     })
                 : setInScopeFields
             }
-            gridRegions={dataMode === "backend" ? gridRegions : undefined}
             vehicleReference={dataMode === "backend" ? vehicleReference : undefined}
-            lookupZip={dataMode === "backend" ? lookupEgridZip : undefined}
-            foundFacilities={foundFacilities}
           />
         ) : activeView.name === "requests" || activeView.name === "coverage" ? (
           <EvidenceRequests
@@ -2352,6 +2349,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
             onError={handleSessionEnded}
             onActivity={setMethodologyActivity}
+            facilities={{
+              engagement,
+              onChange: changeEngagement,
+              gridRegions: dataMode === "backend" ? gridRegions : undefined,
+              lookupZip: dataMode === "backend" ? lookupEgridZip : undefined,
+              foundFacilities,
+              readOnly: setupReadOnly,
+              save: engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined,
+            }}
             followUp={{
               engagement: engagementForUser,
               asks: requests.asks,

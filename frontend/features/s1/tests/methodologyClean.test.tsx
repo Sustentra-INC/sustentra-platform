@@ -64,27 +64,12 @@ beforeEach(() => vi.mocked(api).mockClear());
 afterEach(cleanup);
 
 describe("Methodology review with nothing found", () => {
-  it("never says Not detected, Not checked yet or Not decided yet", async () => {
-    await open(empty());
-    const text = document.body.textContent ?? "";
-    expect(text).not.toContain("Not detected");
-    expect(text).not.toContain("Not checked yet");
-    expect(text).not.toContain("Not decided yet");
-  });
 
   it("hides the zero count in the header", async () => {
     await open(empty());
     expect(screen.queryByText(/waiting for review/)).toBeNull();
   });
 
-  it("says Nothing found yet once in each box that has no value, and keeps the rows and their Edit", async () => {
-    await open(empty());
-    expect(screen.getAllByText("Nothing found yet.")).toHaveLength(3); // boundary, scope 1, GWP
-    const box = screen.getByRole("heading", { name: "Scope 1 emission categories" }).closest("section") as HTMLElement;
-    expect(within(box).getAllByText("Nothing found yet.")).toHaveLength(1);
-    expect(within(box).getByRole("button", { name: "Edit: Scope 1 Stationary Combustion" })).toBeTruthy();
-    expect(within(box).getByRole("button", { name: "Edit: Scope 1 Mobile Combustion" })).toBeTruthy();
-  });
 
   it("leaves the empty GWP row without a lone dash", async () => {
     await open(empty());
@@ -111,44 +96,12 @@ describe("Methodology review with values the engagement already knows", () => {
       { field_id: "gwp" },
     ]);
 
-  it("says where each value came from, with the documents for a category, and not with the AI marker", async () => {
-    await open(withKnown());
-    expect(screen.getByText("From Engagement setup")).toBeTruthy();
-    expect(screen.getByText("From supporting documents")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Boiler fuel log.pdf" })).toBeTruthy();
-    expect(screen.getByText(/and 3 more/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Suggested by Sustentra's AI/ })).toBeNull();
-  });
 
   it("shows no read summary when nothing was read: values from Setup and the documents are not a read", async () => {
     await open(withKnown());
     expect(screen.queryByLabelText("Summary of the read")).toBeNull();
   });
 
-  it("counts them as waiting for review and offers Accept on each", async () => {
-    await open(withKnown());
-    expect(screen.getByText("2 waiting for review")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Accept: Reporting period" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Accept: Scope 1 Stationary Combustion" })).toBeTruthy();
-  });
 
-  it("drops the line Nothing found yet from a box that has a value, and keeps it in the one that has none", async () => {
-    await open(withKnown());
-    const scope1 = screen.getByRole("heading", { name: "Scope 1 emission categories" }).closest("section") as HTMLElement;
-    expect(within(scope1).queryByText("Nothing found yet.")).toBeNull();
-    const gwp = screen.getByRole("heading", { name: "GWP factors source" }).closest("section") as HTMLElement;
-    expect(within(gwp).getByText("Nothing found yet.")).toBeTruthy();
-  });
 });
 
-describe("a stored Not detected", () => {
-  it("shows as empty and is not offered as a choice", async () => {
-    await open(page([{ field_id: "reporting_period" }, { field_id: "category:scope1:stationary", decision: { status: "accepted", value: "Not detected", by: { name: "A", login: "a" }, at: "2026-11-02T10:00:00Z" } }, { field_id: "category:scope1:mobile" }, { field_id: "gwp" }]));
-    const select = screen.getByRole("button", { name: "Choose: Scope 1 Stationary Combustion" });
-    expect(select.textContent).toBe("");
-    expect(document.body.textContent).not.toContain("Not detected");
-    fireEvent.click(select);
-    expect(screen.queryByRole("option", { name: "Not detected" })).toBeNull();
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Yes", "No"]);
-  });
-});

@@ -139,9 +139,13 @@ def test_reference_lists_the_input_choices(act_as) -> None:
     assert body["gwp_sets"] == ["AR4", "AR5", "AR6"] and body["default_gwp_set"] == "AR5"
     assert len(body["egrid_subregions"]) == 28 and len(body["stationary_fuels"]) == 63
     assert body["dataset"] == "EPA GHG Emission Factors Hub 2025"  # the default stays Hub 2025
-    assert [(s["id"], s["default"], s["stationary_fuel_count"]) for s in body["ef_sources"]] == [
-        ("epa_ghg_hub_2025", True, 63), ("epa_ghg_hub_2024", False, 63), ("epa_40cfr98_subpart_c", False, 58)]
-    assert all(len(s["source_sha256"]) == 64 and s["edition"] and s["source_file"] for s in body["ef_sources"])
+    # PRO-7 A1: Claire's four sources (retired ones are not offered); edition is deprecated (the Year column is dropped), the source's year
+    assert [(s["id"], s["default"], s["available"]) for s in body["ef_sources"]] == [
+        ("epa_ghg_hub_2025", True, True), ("green_e_residual_mix_2025", False, False),
+        ("egrid_2023", False, False), ("desnz_ghg_conversion_2026", False, False)]
+    assert [s["edition"] for s in body["ef_sources"]] == ["2025", "2025", "2023", "2026"]  # deprecated, never empty
+    hub = body["ef_sources"][0]
+    assert hub["stationary_fuel_count"] == 63 and len(hub["source_sha256"]) == 64 and hub["source_file"]
     assert {"key": "scope1_total", "label": "Scope 1 (Total)", "workbook_row": 22, "unit": "t CO2e"} in \
         body["reported_data_points"]
     assert {"key": "fugitive_total", "label": "Direct emissions from fugitive sources", "workbook_row": 46,

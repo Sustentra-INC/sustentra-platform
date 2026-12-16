@@ -46,6 +46,15 @@ PERIOD_TYPES = frozenset({STATIONARY, ELECTRICITY, THERMAL})
 # in them before a reviewer has decided. Nothing else reads these values: best() and reviewed() stay blank.
 AI_IDENTIFIER_FIELDS = ("meter_number", "account_number", "service_address", "statement_date")
 
+# The fields the numbers depend on: when the read finds none, the reviewer still gets a card to enter it, so the field
+# is a value to review even though nothing was read (``value_counts``). The Extraction Review screen's
+# ``KEY_FIELDS`` is this list; a test keeps the two equal.
+MUST_ENTER_FIELDS = frozenset({
+    "fuel_type", "activity_quantity", "activity_unit", "service_period_start", "service_period_end",
+    "transaction_date", "facility_name", "service_address",
+    "refrigerant_type", "refrigerant_added", "refrigerant_recovered", "equipment_capacity", "service_date",
+})
+
 # Unambiguous extractor fuel codes -> EPA names. Everything else asks the reviewer.
 STATIONARY_AUTO = {
     "natural_gas": "Natural Gas", "kerosene": "Kerosene", "diesel": "Distillate Fuel Oil No. 2",
@@ -712,6 +721,18 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                                   f"{given[0]} ({shown}) is not in Setup. Choose the facility.")
 
 
+def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = False, conflict: bool = False,
+                 reread_changed: bool = False, not_found: bool = False) -> bool:
+    """THE definition of "a value to review" for one candidate of a field: the Evidence tree's counts, the document
+    review's counts and Accept all all ask it (``ReviewedField.counts_as_value`` and ``plan_accept_all``). A value
+    is something a person can decide: one that has a decision already, one that was read (or is pending from
+    Sustentra's AI), two disagreeing reads, one a re-read changed under a decision, a field the read missed that
+    the reviewer must enter (``field_not_found``, or one of ``MUST_ENTER_FIELDS``). Any other empty field is
+    nothing: no card, no count, nothing held back."""
+
+    return decided or not blank or ai_pending or conflict or reread_changed or not_found or name in MUST_ENTER_FIELDS
+
+
 @dataclass
 class ReviewedField:
     name: str
@@ -747,15 +768,32 @@ class ReviewedField:
     # Display only: no calculation reads either.
     ai_check: str | None = None
     ai_alternative: dict[str, Any] | None = None
+    # The other candidates of this field when the read gave it several (Sustentra's AI read it too, ``ai_conflict``):
+    # the field stands for one of them (``_one_field``), but each is a value on the review screen with its own
+    # decision, so the counts go through ``each()``. Empty for a field with one candidate.
+    siblings: list["ReviewedField"] = field(default_factory=list, repr=False, compare=False)
 
     @property
     def counts_as_value(self) -> bool:
-        """Whether this field is a value in the review counts (values / accepted / to review / issues). An empty
-        field nobody can decide is not: it counts only with a decision, a value (read, or pending from Sustentra's
-        AI), two disagreeing reads, or the ``field_not_found`` flag of a required field."""
+        """Whether this candidate is a value in the review counts (values / accepted / to review / issues): see
+        ``value_counts``."""
 
-        return (self.status != "unreviewed" or not _blank(self.extracted) or self.ai_pending or self.conflict
-                or self.reread_changed or self.not_found_required)
+        return value_counts(self.name, decided=self.status != "unreviewed", blank=_blank(self.extracted),
+                            ai_pending=self.ai_pending, conflict=self.conflict, reread_changed=self.reread_changed,
+                            not_found=self.not_found_required)
+
+    def each(self) -> list["ReviewedField"]:
+        """Every candidate the review screen lists for this field, once per candidate id."""
+
+        seen: set[str] = set()
+        out: list[ReviewedField] = []
+        for candidate in (self, *self.siblings):
+            if candidate.candidate_id is not None:
+                if candidate.candidate_id in seen:
+                    continue
+                seen.add(candidate.candidate_id)
+            out.append(candidate)
+        return out
 
 
 @dataclass
@@ -1559,10 +1597,13 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
         last = same[-1]
         if any(f.ai_reads for f in same):  # two Claude readings stay two readings
             last.ai_reads = [read for f in same for read in f.ai_reads]
+        last.siblings = [f for f in same if f is not last]
         return last
     first = reviewed[0]
     if all(f.value == first.value and f.unit == first.unit for f in reviewed):
-        return reviewed[-1]
+        chosen = reviewed[-1]
+        chosen.siblings = [f for f in same if f is not chosen]
+        return chosen
     return ReviewedField(name=first.name, extracted=None, unit=None, status="unreviewed", value=None,
                          source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True)
 

@@ -123,6 +123,74 @@ export function QualityChecksPanel({
   );
 }
 
+/**
+ * The open possible duplicates and overlaps of one category row, one compact line each, with the same resolve actions
+ * as the full list. A resolved one leaves the line (the full list, behind the flag, still shows how it was closed).
+ */
+/** The duplicate and overlap findings still open on a row: the ones QualityFlagLines lists. */
+export function openFlagChecks(checks: QualityCheck[]): QualityCheck[] {
+  return checks.filter((c) => c.id && c.open !== false && !c.resolved && (c.check === "Q-003" || c.check === "Q-004"));
+}
+
+export function QualityFlagLines({
+  checks,
+  onResolve,
+  onOpenDocument,
+}: {
+  checks: QualityCheck[];
+  onResolve?: (findingId: string, resolution: QualityResolution, reason?: string) => Promise<unknown>;
+  onOpenDocument?: (documentId: string) => void;
+}) {
+  const [asking, setAsking] = useState<{ id: string; resolution: Exclude<QualityResolution, "reopen"> } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
+  const open = openFlagChecks(checks);
+  if (!open.length) return null;
+  const send = (id: string, resolution: QualityResolution, reason?: string) => {
+    if (!onResolve || busy) return;
+    setBusy(id);
+    setProblem(null);
+    onResolve(id, resolution, reason)
+      .then(
+        () => setAsking(null),
+        (error: unknown) => {
+          setAsking(null);
+          setProblem({ id, text: userFacingApiError(error) });
+        }
+      )
+      .finally(() => setBusy(null));
+  };
+  return (
+    <span className="s1-qc-row" onClick={(e) => e.stopPropagation()}>
+      {open.map((c) => (
+        <span key={c.id}>
+          <FindingLine
+            title={c.title}
+            summary={c.summary}
+            message={c.message}
+            documents={c.document_refs}
+            onOpenDocument={onOpenDocument}
+            action={onResolve ? <ResolveActions c={c} busy={busy} setAsking={setAsking} send={send} /> : undefined}
+          />
+          {problem && problem.id === c.id ? (
+            <span className="s1-vw-red" role="alert">
+              {problem.text}
+            </span>
+          ) : null}
+        </span>
+      ))}
+      {asking ? (
+        <ResolveDialog
+          title={resolutionName(asking.resolution, open.find((c) => c.id === asking.id)?.category)}
+          pending={busy === asking.id}
+          onCancel={() => setAsking(null)}
+          onSave={(reason) => send(asking.id, asking.resolution, reason)}
+        />
+      ) : null}
+    </span>
+  );
+}
+
 /** The buttons that close a possible duplicate or overlap, or the line that says how it was closed. */
 function ResolveActions({
   c,
