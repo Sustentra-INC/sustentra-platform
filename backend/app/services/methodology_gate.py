@@ -30,9 +30,9 @@ EF_S1, EF_S2 = "ef_source_s1", "ef_source_s2"
 REASON = "methodology_not_accepted"  # the status reason a gated figure carries
 
 MESSAGES = {
-    GWP: "Awaiting review: accept the GWP set on Methodology review to calculate CO₂e.",
-    EF_S1: "Awaiting review: accept the Scope 1 emission factor source on Methodology review to calculate this.",
-    EF_S2: "Awaiting review: accept the Scope 2 emission factor source on Methodology review to calculate this.",
+    GWP: "Awaiting Accept on Methodology review: accept the GWP set there to calculate CO₂e.",
+    EF_S1: "Awaiting Accept on Methodology review: accept the Scope 1 emission factor source there to calculate this.",
+    EF_S2: "Awaiting Accept on Methodology review: accept the Scope 2 emission factor source there to calculate this.",
 }
 
 # The emission factor scope each trace panel (line family) reads; None: no emission factor source.

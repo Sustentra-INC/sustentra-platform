@@ -192,3 +192,35 @@ def test_the_workpaper_export_builds_with_every_waiting_figure_empty(gwp: bool, 
     book = load_workbook(io.BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=result,
                                                    register={}, items=[], exported_by="x")))
     assert book.sheetnames
+
+
+def test_sustentra_ai_is_told_why_the_figures_are_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import json
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    from backend.app.api import recalculation as recalculation_api
+    from backend.app.services import ask_tools
+    from backend.app.services.ask_sustentra import Evidence, ToolCall
+
+    result = _run(_gas_store(), gwp=False, ef=(), traces=False)
+
+    async def get_recalculation(*_: Any, **__: Any) -> dict[str, Any]:
+        return result
+
+    class Ctx(ask_tools.Context):
+        @asynccontextmanager
+        async def db(self) -> AsyncIterator[Any]:
+            yield None
+
+    monkeypatch.setattr(recalculation_api, "get_recalculation", get_recalculation)
+    ctx = Ctx({"id": "b339bc32-b18d-4c98-90c4-8aa645f80358", "org_id": "ea5ab819-9dcd-459e-952f-731151737987",
+               "settings": {}}, None, None)  # type: ignore[arg-type]
+    text = asyncio.run(ask_tools.look(ctx, ToolCall.model_validate({"tool": "get_recalculation", "arguments": {}}),
+                                      Evidence()))
+    assert "Awaiting Accept on Methodology review" in text
+    assert "methodology_not_accepted" in text and "recomputed_awaiting" in text
+    out = json.loads(text) if text.lstrip().startswith("{") else {}
+    if out:
+        assert "Awaiting Accept on Methodology review" in str(out.get("blocked"))

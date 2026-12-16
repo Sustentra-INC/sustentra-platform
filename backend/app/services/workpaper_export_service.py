@@ -61,6 +61,7 @@ _REASON = {
     "unit_unconfirmed": "Set whether the company reported tonnes of gas or t CO2e",
     "not_built": "Category not built yet",
     "no_evidence": "No reviewed evidence",
+    "methodology_not_accepted": "Awaiting Accept on Methodology review (GWP set or emission factor source)",
     "awaiting_inputs": "Evidence waiting on reviewer inputs",
     "set_out_of_scope": "Set out of scope in Setup",
 }

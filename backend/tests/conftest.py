@@ -108,11 +108,18 @@ def _no_methodology_choice_attached_calculates_as_before(request: pytest.Fixture
         out = await attach(db, engagement)
         gwp, ef = out["methodology_gwp"], out["methodology_ef_sources"]
         keep = dict(engagement)
-        if gwp["source"] != "default" or gwp.get("info"):
-            keep["methodology_gwp"] = gwp
+        if gwp["source"] != "default" or gwp.get("info") or await _gwp_row_stored(db, engagement["id"]):
+            keep["methodology_gwp"] = gwp  # a stored GWP row, accepted or not, is the Q2 case: never opened
         if not all(s.get("origin") == "default" and s.get("row") is None for s in ef.values()):
             keep["methodology_ef_sources"] = ef
         return keep
+
+    async def _gwp_row_stored(db: Any, engagement_id: Any) -> bool:
+        from backend.app.services import workpaper_item_service
+
+        rows = await workpaper_item_service.list_items(db, engagement_id, methodology_gwp.KIND)
+        return any(str(r["item_key"]) == methodology_gwp.FIELD_ID
+                   or str(r["item_key"]).startswith(f"{methodology_gwp.FIELD_ID}:") for r in rows)
 
     monkeypatch.setattr(methodology_gate, "gate_of", gate)
     monkeypatch.setattr(EngagementRecalculationService, "recalculate", open_when_nothing_attached)

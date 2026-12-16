@@ -402,4 +402,36 @@ def test_with_nothing_accepted_on_methodology_review_results_and_the_trace_show_
     assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
     assert trace["result"]["recomputed"] is None
     assert all(i["recomputed"]["value"] is None for k, i in trace["inputs"].items() if k.startswith(("ef.", "gwp.")))
-    assert exported.status_code in (200, 409)  # never a server error
+    assert exported.status_code == 200
+    import io
+
+    from openpyxl import load_workbook
+
+    book = load_workbook(io.BytesIO(exported.content))
+    outputs = list(book["Final outputs"].iter_rows(min_row=2, values_only=True))
+    reason = "Awaiting Accept on Methodology review (GWP set or emission factor source)"
+    texts = [str(c) for row in outputs for c in row if c is not None]
+    assert any(reason in t for t in texts)  # the plain reason, never a bare code
+    assert not any(t == "methodology_not_accepted" for t in texts)
+    scope2 = next(row for row in outputs if row and any("Scope 2" in str(c) for c in row if c))
+    assert not any(isinstance(c, (int, float)) and not isinstance(c, bool) and c != 0 for c in scope2[2:4])
+
+
+def test_a_gwp_row_edited_but_not_accepted_shows_no_line_or_scope_total(
+        act_as, wired: FakeStore, monkeypatch) -> None:
+    """Claire's Q2: a stored GWP row a reviewer edited but did not accept is not accepted; nothing is worked on AR5.
+    (Review of #615: the test fixture once opened the gate for it.)"""
+
+    edited = {"item_key": "gwp", "payload": {"field_id": "gwp", "history": [], "decision": {
+        "status": "edited", "value": {"set": "AR6", "horizon": "100-year"}}}}
+
+    async def list_items(db, engagement_id, kind=None):  # noqa: ANN001, ANN202
+        return [edited] if kind == "methodology" else []
+
+    monkeypatch.setattr(recalculation_api.workpaper_item_service, "list_items", list_items)
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+    assert body["gwp_source"] == "default" and body["methodology_gate"]["gwp_set_accepted"] is False
+    assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
+    assert body["scope_totals"]["scope2_location"] is None

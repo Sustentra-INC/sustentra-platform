@@ -313,7 +313,7 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
             continue
         ref = _calc_ref(refs, f"calc:{safe(c['key'])}", clip(c.get("data_point"), 100) or str(c["key"]))
         comparisons.append({"ref": ref, **_pick(c, ("data_point", "unit", "reported", "recalculated", "difference",
-                                                    "difference_pct", "status")),
+                                                    "difference_pct", "status", "reason", "message")),
                             **({"inputs_incomplete": True} if c.get("inputs_incomplete") else {})})
     lines = []
     for ln in r.get("calculation_lines") or []:
@@ -328,6 +328,8 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
                       "activity_total": (ln.get("step1") or {}).get("total"),
                       "total_co2e_t": results.get("total_co2e_t"), "co2e_t_by_gas": results.get("gas_co2e_t"),
                       **({"inputs_incomplete": True} if ln.get("inputs_incomplete") else {}),
+                      # Claire's Q2: why the recomputed figures are empty (awaiting Accept on Methodology review)
+                      **({"recomputed_awaiting": ln["recomputed_awaiting"]} if ln.get("recomputed_awaiting") else {}),
                       **({"excluded_from_boundary": True} if ln.get("excluded_from_boundary") else {}),
                       **({"flags": ln["flags"]} if ln.get("flags") else {})})
     open_items = []
@@ -361,8 +363,9 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
     rows_a, _ = _rows(awaiting)
     rows_x, _ = _rows(excluded)
     rows_q, _ = _rows(checks)
+    gate = (r.get("methodology_gate") or {}).get("messages") or []
     return {"reporting_period": r.get("reporting_period"), "blocked": clip(r.get("gwp_blocked"), 300)
-            or clip(r.get("period_blocked"), 300), "scope_totals": totals, "comparisons": comparisons,
+            or clip(r.get("period_blocked"), 300) or clip(" ".join(gate), 600) or None, "scope_totals": totals, "comparisons": comparisons,
             "lines": lines[:MAX_ROWS], "needs_input": rows_o, "awaiting_review": rows_a, "excluded": rows_x,
             "quality_checks": rows_q, "partly_read_documents": partly[:MAX_ROWS],
             "documents_considered": r.get("documents_considered"), "documents_reviewed": r.get("documents_reviewed"),

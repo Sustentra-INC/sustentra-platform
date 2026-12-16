@@ -2642,6 +2642,8 @@ class EngagementRecalculationService:
             if isinstance(node.get("gases"), dict):
                 node["gases"] = {g: {k: None for k in v} if isinstance(v, dict) else None
                                  for g, v in node["gases"].items()}
+        # rollup.categories[] carries no figure of its own (status and open items only): a waiting category was already
+        # passed in as None, so it reads not built / incomplete there; nothing to empty.
 
     @staticmethod
     def _scope_totals(categories: dict[str, calc.CategoryResult | None]) -> dict[str, Any]:
