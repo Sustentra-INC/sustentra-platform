@@ -3,6 +3,7 @@
 ## Calculation line History route (16 Dec 2026)
 
 No migration, no AI call, no number changes. New `GET /engagements/{id}/calculation-lines/{line_key}/history`: one line's full decision history (choices, inputs and company values), newest first, with who, when, action, old and new value and the reason. Read from the existing add-only `calc_line` rows, so it is complete past a decision's 50 stored events. Readers only; another org's engagement is `404`. See [verification.md](verification.md).
+
 ## Fleet fuel card reader: cycle-dated lines and B100 (16 Dec 2026)
 
 No API shape change, no migration, no AI call. Extraction values for fuel-card statements:
