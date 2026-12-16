@@ -1,5 +1,9 @@
 # Changelog
 
+## Calculation line History route (16 Dec 2026)
+
+No migration, no AI call, no number changes. New `GET /engagements/{id}/calculation-lines/{line_key}/history`: one line's full decision history (choices, inputs and company values), newest first, with who, when, action, old and new value and the reason. Read from the existing add-only `calc_line` rows, so it is complete past a decision's 50 stored events. Readers only; another org's engagement is `404`. See [verification.md](verification.md).
+
 ## AI-first extraction for natural gas and electricity bills, behind a setting (15 Dec 2026)
 
 **No API shape change, no migration, no new route. Off by default (`AI_FIRST_TYPES` empty, and not set in any deployed environment by this PR): with it off every route, payload and number is byte-identical to today (a test proves it).** When a type is switched on (`AI_FIRST_TYPES=CT-S1-FUELQTY,CT-S2-ELEC`; `CT-S1-FUELQTY` only for natural gas bills), Sustentra's AI reads the whole document first and gives the values, and the rule reader checks them (`services/ai_first_extraction.py`). What a client sees is the extraction result it already reads, with existing keys and flags:

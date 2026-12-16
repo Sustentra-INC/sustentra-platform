@@ -81,7 +81,7 @@ export function TraceSection({
         ) : null}
         <TraceActionsProvider value={engagementId ? { ...actions, canAct: actions.canAct && canDecide } : { ...actions, canAct: false }}>
           {stationary ? (
-            <StationaryTrace trace={state.trace} decisions={state.decisions} lineKey={lineKey} extras={stationary} onOpenDocument={onOpenDocument} />
+            <StationaryTrace trace={state.trace} decisions={state.decisions} lineKey={lineKey} extras={stationary} onOpenDocument={onOpenDocument} engagementId={engagementId} />
           ) : (
             <TracePanel trace={state.trace} decisions={state.decisions} onOpenDocument={onOpenDocument} />
           )}

@@ -190,6 +190,63 @@ async def current(db: AsyncSession, engagement_id: uuid.UUID, line_key: str | No
     return [_row(r)["payload"] for r in rows.mappings()]
 
 
+async def all_events(db: AsyncSession, engagement_id: uuid.UUID, line_key: str) -> list[dict[str, Any]]:
+    """Every stored event of one line, every ``seq`` of every stream, the company column's included (the rows are
+    add-only, so each is one decision ever made). For ``line_history``; the recalculation never reads this."""
+
+    rows = await db.execute(
+        text(
+            """
+            SELECT kind, item_key, payload, created_by, created_at, updated_by, updated_at
+              FROM workpaper_items
+             WHERE engagement_id = :engagement_id AND kind = :kind AND payload ->> 'line_key' = :line_key
+             ORDER BY payload ->> 'stream', (payload ->> 'seq')::int
+            """
+        ),
+        {"engagement_id": engagement_id, "kind": KIND, "line_key": line_key},
+    )
+    return [_row(r)["payload"] for r in rows.mappings()]
+
+
+def _name_of(by: Any) -> str:
+    return str(by.get("name")) if isinstance(by, Mapping) else str(by or "")
+
+
+def line_history(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """One line's decision history, newest first: one entry per stored event (every accept, edit, reject and revert,
+    of choices, inputs and company values). Read from the add-only rows, so it is not cut at the 50 events a
+    record's own ``history`` keeps. ``old_*`` is the stream's decision before the move (None: no decision yet),
+    ``new_*`` the decision after it (a rejection or a revert to pending has no value). ``reason`` is the one on the
+    decision, if any; a revert says what it ``restored``: previous, detected or empty."""
+
+    streams: dict[str, list[Mapping[str, Any]]] = {}
+    for event in events:
+        streams.setdefault(str(event["stream"]), []).append(event)
+    out: list[dict[str, Any]] = []
+    for stream_events in streams.values():
+        before: Mapping[str, Any] = {}
+        for event in sorted(stream_events, key=lambda e: int(e["seq"])):
+            record = event.get("record") or {}
+            after = record.get("decision") or {}
+            moves = record.get("history") or []
+            move: Mapping[str, Any] = moves[-1] if moves and isinstance(moves[-1], Mapping) else {}
+            if move or after:  # a row of neither (the company column's "located" run) is no decision
+                reason = after.get("reason")
+                out.append({
+                    "at": move.get("at") or after.get("at") or "", "by": _name_of(move.get("by") or after.get("by")),
+                    "target": event["target"], "id": event["target_id"], "side": event.get("side"),
+                    "seq": int(event["seq"]),
+                    "action": move.get("action") or after.get("status") or "",
+                    "old_status": before.get("status"), "old_value": before.get("value"), "old_unit": before.get("unit"),
+                    "new_status": after.get("status", "pending"), "new_value": after.get("value"),
+                    "new_unit": after.get("unit"), "reason": reason if isinstance(reason, str) and reason else None,
+                    **({"restored": move["restored"]} if move.get("restored") else {}),
+                })
+            before = after
+    out.sort(key=lambda e: (e["at"], e["seq"]), reverse=True)
+    return out
+
+
 async def append(db: AsyncSession, *, org_id: uuid.UUID, engagement_id: uuid.UUID, line_key: str, stream: str,
                  target: str, target_id: str, side: str | None, previous_seq: int, record: dict[str, Any],
                  user_id: uuid.UUID | None) -> dict[str, Any]:
