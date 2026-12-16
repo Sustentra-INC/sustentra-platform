@@ -44,6 +44,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import unicodedata
 import uuid
 from urllib.parse import urlsplit
 from collections.abc import Mapping
@@ -511,10 +512,17 @@ def _text_with_link(field: Mapping[str, Any], value: Any) -> dict[str, str]:
     text = _text(field, value["text"])
     url = _text(field, value.get("url", ""), limit=MAX_URL, name="the link")
     if url:
-        parts = urlsplit(url)
-        if (parts.scheme.lower() not in ("http", "https") or not parts.hostname
-                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
-            raise _fail(field, "the link must be a web address starting with http:// or https://.")
+        bad = _fail(field, "the link must be a web address starting with http:// or https://.")
+        # no spaces, control characters or invisible format characters (Cf, Zs: a right-to-left override and the like)
+        if any(c.isspace() or ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) in ("Cf", "Zs") for c in url):
+            raise bad
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+        except ValueError:  # "http://[::1" and the like
+            raise bad from None
+        if parts.scheme.lower() not in ("http", "https") or not host:
+            raise bad
     return {"text": text, "url": url}
 
 
@@ -1181,6 +1189,13 @@ def page_boxes(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]
              "row_groups": [name for name in ROW_GROUPS if ROW_GROUP_BOX[name] == box],
              "shown": box_shown(box, records), "notes_key": box, "request_key": f"{BOX_REQUEST_PREFIX}{box}"}
             for box, label in BOXES]
+
+
+def is_legacy_box_request_key(key: Any) -> bool:
+    """``box:factors``: a request filed on the old combined Emission factors box. It may be read and reopened, never
+    made again."""
+
+    return key == BOX_REQUEST_PREFIX + LEGACY_BOX
 
 
 def box_of_request_key(key: Any) -> str | None:

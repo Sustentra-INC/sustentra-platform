@@ -280,7 +280,10 @@ def _methodology_base(field_id: str) -> str:
     return "ASK-METH-" + _UNSAFE_KEY.sub("_", field_id)[:150]
 
 
-async def _methodology_row_or_404(db: AsyncSession, engagement: dict[str, Any], field_id: str) -> None:
+async def _methodology_row_or_404(db: AsyncSession, engagement: dict[str, Any], field_id: str, *,
+                                  reopening: bool = False) -> None:
+    if reopening and methodology_review.is_legacy_box_request_key(field_id):
+        return  # a request filed on the old combined factors box can be reopened, not made again
     if field_id.startswith(methodology_review.BOX_REQUEST_PREFIX):
         # A request on a whole box (PRO-31): ``box:<box id>``, any box of the page. Nothing is stored on a box, so there
         # is no row to look for.
@@ -755,7 +758,7 @@ async def reopen_request(
         source = ask.get("source")
         field_id = (source.get("fieldKey") or "").strip() if isinstance(source, dict) else ""
         if isinstance(source, dict) and source.get("origin") == "methodology_row" and field_id:
-            await _methodology_row_or_404(db, engagement, field_id)  # a removed row: 404, as when asking
+            await _methodology_row_or_404(db, engagement, field_id, reopening=True)  # a removed row: 404, as when asking
             # One open request per Methodology row: a newer one for the same row must be settled first.
             for row in await workpaper_item_service.list_items(db, engagement["id"], KIND):
                 other = row["payload"]

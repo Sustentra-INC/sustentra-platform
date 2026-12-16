@@ -253,7 +253,10 @@ def value_words(field: Mapping[str, Any], value: Any) -> str:
         value = rules.upgrade_value(str(field["field_id"]), value)
         kind = field["kind"]
         words: str
-        if kind in ("text", "enum", "year"):
+        if kind == "text" and field.get("link") and isinstance(value, Mapping):
+            # text and its weblink, as the export prints them
+            words = str(value["text"]) + (f" ({value['url']})" if value.get("url") else "")
+        elif kind in ("text", "enum", "year"):
             words = str(value)
         elif kind == "date_range":
             words = f"{_day(value['start'])} to {_day(value['end'])}" + (f" ({value['basis']})" if value.get("basis") else "")
@@ -385,14 +388,19 @@ async def box_events(db: AsyncSession, engagement: Mapping[str, Any], box: str, 
         SELECT a.created_at, a.metadata, u.email AS actor_email,
                NULLIF(trim(COALESCE(u.full_name, concat_ws(' ', u.first_name, u.last_name))), '') AS actor_name
           FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id
-         WHERE a.engagement_id = :eid AND a.org_id = :org AND a.event_type = :event AND a.metadata ->> 'box' IN (:box, :legacy)
+         WHERE a.engagement_id = :eid AND a.org_id = :org AND a.event_type = :event AND (
+                 a.metadata ->> 'box' = :box
+                 OR (a.metadata ->> 'box' = :legacy AND CAST(:prefix AS text) <> '' AND EXISTS (
+                       SELECT 1 FROM jsonb_array_elements_text(COALESCE(a.metadata::jsonb -> 'field_ids', '[]'::jsonb)) AS f(id)
+                        WHERE f.id LIKE CAST(:prefix AS text) || '%')))
          ORDER BY a.created_at DESC, a.id DESC
          LIMIT :limit
     """)
     # the old combined ``factors`` box's Accepts are read into the Scope 1 / Scope 2 box (``box_entries`` sorts them)
     legacy = rules.LEGACY_BOX if box in rules.LEGACY_BOX_ROW_PREFIX else box
     result = await db.execute(statement, {"eid": engagement["id"], "org": engagement["org_id"], "event": BOX_ACCEPTED_EVENT,
-                                          "box": box, "legacy": legacy, "limit": limit})
+                                          "box": box, "legacy": legacy,
+                                          "prefix": rules.LEGACY_BOX_ROW_PREFIX.get(box, ""), "limit": limit})
     return box_entries([dict(r) for r in result.mappings()], box)
 
 

@@ -238,7 +238,7 @@ const ENTRY_METHOD_MAX = 300;
 /** A weblink is drawn as a link only when it is an http or https address (the server refuses any other). */
 const SAFE_LINK = /^https?:\/\//i;
 /** A link field's value: the text, then its link (opens in a new tab); anything else is the plain text it was. */
-function linkedValue(def: CatalogField, value: MethodologyValue | undefined, plain: string): ReactNode {
+export function linkedValue(def: CatalogField, value: MethodologyValue | undefined, plain: string): ReactNode {
   if (!def.link || value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return plain;
   const url = typeof value.url === "string" ? value.url : "";
   if (!url || !SAFE_LINK.test(url)) return plain;
@@ -1488,21 +1488,17 @@ export function BackendMethodologyReview({
       );
     }
     if (box === "factors_scope1" || box === "factors_scope2") {
-      const scope = box === "factors_scope1" ? "Scope 1" : "Scope 2";
       const rowGroup = box === "factors_scope1" ? "factor:scope1" : "factor:scope2";
       const rows = kind("factor");
       const add = addButton(rowGroup);
       // Must appear (sheet row 19): an empty list still shows, as "Not detected" with its Add button.
       return (
         <>
-          {block(
-            scope,
-            add,
-            rows.length ? (
-              tableOf(["Database", "Issue", "Actions"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-fname", "s1-mb-col-issue", "s1-mb-col-actions-sm"])
-            ) : (
-              <p className="s1-mr-none s1-mb-emptylist">Not detected</p>
-            )
+          {add ? <div className="s1-mb-subhead s1-mb-subhead--end">{add}</div> : null}
+          {rows.length ? (
+            tableOf(["Database", "Issue", "Actions"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-fname", "s1-mb-col-issue", "s1-mb-col-actions-sm"])
+          ) : (
+            <p className="s1-mr-none s1-mb-emptylist">Not detected</p>
           )}
           {genericTable(box, plain, skipped)}
         </>

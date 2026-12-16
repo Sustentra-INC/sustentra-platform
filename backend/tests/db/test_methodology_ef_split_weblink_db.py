@@ -17,6 +17,7 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     pytestmark,
     seeded,
 )
+from backend.tests.db.test_methodology_box_actions_db import mark
 from backend.tests.db.test_methodology_boxes_db import decided, note, seed
 from backend.tests.db.test_methodology_review import act, add_row, record, review
 from backend.tests.db.test_methodology_review import no_known_values  # noqa: F401 - autouse fixture
@@ -86,3 +87,31 @@ def test_a_weblink_that_is_not_http_or_https_is_refused_by_the_server() -> None:
         refused = act(eid, "calculation:process", "edit", {"value": {"text": "Model", "url": bad}})
         assert refused.status_code == 422, bad
     assert record(eid, "calculation:process")["decision"] is None
+
+
+def _legacy_accept(eid: str, ids: list[str]) -> None:
+    asyncio.run(_admin(
+        "INSERT INTO audit_logs (org_id, event_type, target_type, target_id, metadata) "
+        "SELECT org_id, 'methodology_box_accepted', 'engagement', id::text, $2::jsonb FROM engagements WHERE id = $1::uuid",
+        eid, json.dumps({"box": "factors", "count": len(ids), "field_ids": ids, "at": "2026-11-20T10:00:00.000Z"})))
+
+
+def test_a_box_history_still_has_its_limit_of_entries_when_the_other_scopes_old_accepts_are_newer() -> None:
+    eid = create()["id"]
+    _legacy_accept(eid, ["factor:scope1:old000000001"])
+    _legacy_accept(eid, ["factor:scope2:old000000002"])
+    _legacy_accept(eid, ["factor:scope2:old000000003"])
+    one = call("GET", f"{BASE}/{eid}/methodology-review/boxes/factors_scope1/history?limit=1", "a_member").json()["items"]
+    assert [e["field_ids"] for e in one if e["scope"] == "box"] == [["factor:scope1:old000000001"]]
+
+
+def test_a_request_filed_on_the_old_factors_box_can_be_reopened_but_not_made_again() -> None:
+    eid = create()["id"]
+    assert mark(eid, "box:boundary").status_code == 201
+    assert call("POST", f"{BASE}/{eid}/requests/send", "a_member", {"askIds": ["ASK-METH-box:boundary"]}).status_code == 200
+    assert call("POST", f"{BASE}/{eid}/requests/ASK-METH-box:boundary/resolve", "a_member", {}).status_code == 200
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{source,fieldKey}', '\"box:factors\"') "
+        "WHERE engagement_id = $1::uuid AND item_key = 'ASK-METH-box:boundary'", eid))
+    assert call("POST", f"{BASE}/{eid}/requests/ASK-METH-box:boundary/reopen", "a_member").status_code == 200
+    assert mark(eid, "box:factors").status_code == 404

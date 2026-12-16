@@ -83,7 +83,9 @@ def test_text_and_link_are_saved_together_and_a_missing_link_means_none() -> Non
 
 @pytest.mark.parametrize("url", ["javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,hi", "ftp://example.org/a",
                                  "file:///etc/passwd", "//example.org/x", "example.org", "https://", "https://exa mple.org",
-                                 "https://example.org/\nx", "https://example.org/" + "a" * 2000, "vbscript:x"])
+                                 "https://example.org/\nx", "https://example.org/" + "a" * 2000, "vbscript:x",
+                                 "http://[::1", "https://example.org/\u202etxt.exe", "https://example.org/a\u00a0b",
+                                 "https://example.org/a\u200bb"])
 def test_a_link_that_is_not_a_web_address_is_refused(url: str) -> None:
     with pytest.raises(m.MethodologyInvalid):
         m.validate_value(m.catalog_field(PROCESS), {"text": "Model", "url": url})
@@ -112,3 +114,16 @@ def test_a_value_stored_as_plain_text_is_read_as_text_with_no_link() -> None:
     assert out["history"][0]["to"] == {"text": "Old words", "url": ""}
     assert out["value_history"][0]["value"] == {"text": "Older", "url": ""}
     assert stored["decision"]["value"] == "Old words"  # the stored record is not touched
+
+
+def test_the_box_history_reads_a_process_value_as_text_then_its_link() -> None:
+    field = m.catalog_field(PROCESS)
+    assert boxes.value_words(field, "Old plain words") == "Old plain words"  # saved before the link existed
+    assert boxes.value_words(field, {"text": "Boiler model", "url": ""}) == "Boiler model"
+    assert boxes.value_words(field, {"text": "Boiler model", "url": "https://example.org/b"}) == "Boiler model (https://example.org/b)"
+    assert "{" not in boxes.value_words(field, {"text": "x", "url": ""})
+
+
+def test_a_legacy_box_request_key_is_known_but_is_not_a_box() -> None:
+    assert m.is_legacy_box_request_key("box:factors") and not m.is_legacy_box_request_key("box:gwp")
+    assert m.box_of_request_key("box:factors") is None
