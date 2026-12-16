@@ -32,7 +32,7 @@ export function LineHistory({ engagementId, lineKey, version }: { engagementId: 
   }, [open, engagementId, lineKey, version]);
 
   return (
-    <div className="s1-sp-history">
+    <div>
       <button className="s1-button" type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         History
       </button>
