@@ -237,10 +237,22 @@ def test_the_row_fuel_beats_the_first_row_of_the_document() -> None:
           [(100.0, "propane"), (280.0, "diesel")], ("xlsx", "csv"))
 
 
-def test_a_table_of_forklift_rows_only_is_left_to_the_readers_as_before() -> None:
-    # (a person who re-reads a forklift file as stationary on purpose gets it read; the other readers judge it)
-    got = read("csv", [["Plant fuel 2025"], ["Use", "Gallons"], ["Forklift propane", 300], ["Forklift propane", 280]])
-    assert got["recs"] in ([], [(280.0, "propane"), (300.0, "propane")])
+def test_a_table_of_forklift_or_fleet_rows_only_is_held() -> None:
+    held([["Plant fuel 2025"], ["Use", "Gallons"], ["Forklift propane", 300], ["Forklift propane", 280]], ("xlsx", "csv"))
+    held([["Plant fuel 2025"], ["Use", "Gallons"], ["Forklift propane", 300], ["Fleet diesel", 280]], ("xlsx", "csv"))
+    held([["Month", "Fuel", "Use", "Gallons"], ["Jan 2025", "Propane", "Forklift cylinders (LPG)", 300],
+          ["Feb 2025", "Propane", "Forklift cylinders (LPG)", 280]], ("xlsx", "csv"))
+
+
+def test_a_table_of_boiler_rows_only_is_read() -> None:
+    reads([["Plant fuel 2025"], ["Use", "Gallons"], ["Boiler propane", 300], ["Boiler propane", 280]],
+          [(280.0, "propane"), (300.0, "propane")], ("xlsx", "csv"))
+
+
+def test_the_hold_of_a_forklift_only_table_gives_a_reason() -> None:
+    parsed = _parsed("csv", [["Plant fuel 2025"], ["Use", "Gallons"], ["Forklift propane", 300], ["Forklift propane", 280]])
+    outcome = StationaryCombustionExtractor().extract(parsed, TARGETS, "EV-1")
+    assert outcome.halt_reason is not None and "forklift" in outcome.halt_reason["message"].lower()
 
 
 # --- 8. the work is linear -------------------------------------------------------------------------------------------------------------

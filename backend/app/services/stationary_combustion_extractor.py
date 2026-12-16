@@ -4595,7 +4595,6 @@ class StationaryCombustionExtractor:
         heads: dict[int, tuple[list[Row], list[Row]]] = {}
         kept: list[UsageRecord] = []
         mobile_of: dict[int, list[UsageRecord]] = {}
-        stationary_of: set[int] = set()
         for record in records:
             row = record.quantity.row
             at = position.get(id(row)) if row is not None else None
@@ -4650,7 +4649,6 @@ class StationaryCombustionExtractor:
             if row_mobile:
                 mobile_of.setdefault(start, []).append(record)
                 continue  # a forklift or fleet row: mobile combustion, never stationary (see below)
-            stationary_of.add(start)
             head_mobile = self._mobile_in(header_text, header=True)
             title_mobile = any(self._mobile_in(t) for t in title_lines)
             if (head_mobile or title_mobile) and not (row_stat or self._stationary_in(header_text)):
@@ -4674,9 +4672,11 @@ class StationaryCombustionExtractor:
                 if fuel_cell is not None:
                     record.fuel = Located(fuel_cell.text, [fuel_cell], row, CONF_TABLE)  # the row's own fuel, not the document's
             kept.append(record)
-        for start, dropped in mobile_of.items():
-            if start not in stationary_of:
-                kept.extend(dropped)  # a table of nothing but forklift or fleet rows is left to the readers as before
+        if mobile_of and not kept:
+            # every row label names a forklift or a fleet and no row names a stationary use: mobile combustion, held (also when the
+            # type was chosen as stationary: filing forklift fuel as stationary is the wrong category)
+            self._hold_message = ("Every row of the table is named as forklift or fleet use (mobile combustion) and no row names a "
+                                  "stationary use, so nothing was read as stationary. Check the document.")
         order = {id(r): i for i, r in enumerate(records)}
         return sorted(kept, key=lambda r: order[id(r)])
 
