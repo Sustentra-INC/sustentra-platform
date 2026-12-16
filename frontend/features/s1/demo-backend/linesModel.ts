@@ -19,7 +19,6 @@ import type { EvidenceLineSetting } from "../api/evidenceTree";
 import type { EvidenceItem } from "../types/evidence";
 import { placeRecord } from "../utils/documentView";
 import { demoAddedDocuments, demoDecisions, demoEngagement, demoValues } from "./state";
-import { valueCards } from "../utils/valueCards";
 
 export const BLOCK_SUMMARY = "block:summary";
 export const BLOCK_UNASSIGNED = "block:unassigned";
@@ -207,8 +206,8 @@ export function buildRecords(facilities: FacilityOption[]): Built {
         document_id: doc.documentId, file_name: doc.filename, reason: `Superseded by ${fileOf.get(newer) ?? newer}.`,
         superseded_by: { document_id: newer, file_name: fileOf.get(newer) ?? newer },
         kept: {
-          values: valueCards(live).length || doc.fieldsExtracted,
-          accepted: valueCards(live.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected")).length,
+          values: live.length || doc.fieldsExtracted,
+          accepted: live.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected").length,
           facilityId: doc.facilityId ?? null, start: doc.periodStart ?? null, end: doc.periodEnd ?? null,
           processingStatus: doc.processingState, detectedType: doc.detectedType,
         },
@@ -276,15 +275,15 @@ export function buildRecords(facilities: FacilityOption[]): Built {
       reviewedAt: accepted ? review.at : null,
       candidateId: read?.id ?? null, page: read?.page ?? 1,
       waiting, waitingFields,
-      // Counted as the document view's cards (utils/valueCards), from the values as the app holds
+      // Counted as the document view counts values (the server's unit), from the values as the app holds
       // them: % accepted moves with every Accept, and "N of M accepted" matches "N values to accept"
       // and Accept all (W-13). A document with no values keeps the number of fields read.
-      values: valueCards(liveValues).length || fields, acceptedValues: valueCards(liveValues.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected")).length, issues: doc.filename === "modesto_refrigerant_service.pdf" ? 1 : 0,
+      values: liveValues.length || fields, acceptedValues: liveValues.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected").length, issues: doc.filename === "modesto_refrigerant_service.pdf" ? 1 : 0,
       account: accountMap && facilityId ? accountMap[code] ?? null : null,
       meter: utility && facilityId && doc.documentId !== "DOC-PARTIAL" ? (kind === "gas" ? GAS_METERS[facilityId] : ELEC_METER[code]) ?? null : null,
       address: utility ? address(facilityId) : null,
       processingStatus: doc.processingState, detectedType: type,
-      matchedBy: placed?.facility ? placed.how ?? "" : doc.documentId === "DOC-PARTIAL" ? "Service address in Setup" : "Facility name in Setup",
+      matchedBy: placed?.facility ? placed.how ?? "" : doc.documentId === "DOC-PARTIAL" ? "Service address in Methodology review" : "Facility name in Methodology review",
       facilityNote: placed?.note ?? null,
       flags: [],
     });
@@ -355,9 +354,9 @@ export function newLineProblem(engagement: EngagementConfig, lines: EvidenceLine
     if (e.anchor_kind === "company" && e.category !== "contractual") {
       return "Only contractual instruments can apply to the whole company.";
     }
-    if (e.anchor_kind === "facility" && !facilities.length) return "Add a facility in Engagement setup first, then add the line.";
+    if (e.anchor_kind === "facility" && !facilities.length) return "Add a facility in Methodology review first, then add the line.";
     if (e.anchor_kind === "facility" && !facilityIds.has(e.anchor_id)) {
-      return "That facility isn't in Engagement setup. Pick a facility from the list, or add it in Engagement setup first.";
+      return "That facility isn't in Methodology review. Pick a facility from the list, or add it in Methodology review first.";
     }
     if (e.anchor_kind === "vehicle_group" && !groupIds.has(e.anchor_id)) {
       return "That vehicle group isn't in Engagement setup. Pick one from the list, or add it in Engagement setup first.";
@@ -425,7 +424,7 @@ export function buildModel(): Model {
       }
     } else {
       for (const g of groups.filter((x) => x.fuel.toLowerCase() === lv.label.toLowerCase())) {
-        const line = makeLine(lv.category, lv.level2, lv.label, "vehicle_group", g.anchor_id, `${lv.label}, ${g.label}`, false);
+        const line = makeLine(lv.category, lv.level2, lv.label, "vehicle_group", g.anchor_id, g.label, false);
         // The label a vehicle group line carries is the group's, as the recalculation names it.
         system.set(line.key, { ...line, label: g.label });
       }

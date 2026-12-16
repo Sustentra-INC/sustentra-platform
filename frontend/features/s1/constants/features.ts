@@ -11,9 +11,23 @@ export const SHOW_COVERAGE: boolean = false;
 export const COVERAGE_HIDDEN_ANSWER = "Coverage checks aren't available yet.";
 
 /**
- * SHOW_SETUP_FACILITIES / SHOW_SETUP_DATA_POINTS: the Facilities and In-scope data points cards at
- * the bottom of Engagement setup. Shown for now: facilities are only edited here, and live mode
- * stores the data points set out of scope. false hides the card and nothing else.
+ * SHOW_SETUP_DATA_POINTS: the In-scope data points card at the bottom of Engagement setup. Hidden
+ * (PRO-56, 12 Dec call). Live mode still stores the data points set out of scope and they keep their
+ * effect; false hides the card and nothing else. The Facilities card is not here: it moved to
+ * Methodology review.
  */
-export const SHOW_SETUP_FACILITIES: boolean = true;
-export const SHOW_SETUP_DATA_POINTS: boolean = true;
+export const SHOW_SETUP_DATA_POINTS: boolean = false;
+
+/**
+ * SHOW_RECALCULATION_INPUTS_BOX: the whole Recalculation inputs box, its data quality list and the "not counted" notice at
+ * the top of Verification. Off: Claire never designed it. The five inputs with no other screen (EPA fuel choice, renewable
+ * energy certificates, a reported total, steam heat content, refrigerant GWP) show as one compact line by the row that
+ * needs them. true brings the box back as it was.
+ */
+export const SHOW_RECALCULATION_INPUTS_BOX: boolean = false;
+
+/**
+ * SHOW_METHODOLOGY_BIOGENIC: the Biogenic emissions box on Methodology review. Off: Claire's sheet marks it "delay" (grey,
+ * 14 Dec). The data, its API calls and the Verification biogenic box stay; true brings the box back as it was.
+ */
+export const SHOW_METHODOLOGY_BIOGENIC: boolean = false;

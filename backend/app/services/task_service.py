@@ -172,14 +172,23 @@ async def _notify(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID, kind:
 
 # --- members ------------------------------------------------------------------------------------
 
-async def assignable_members(db: AsyncSession, org_id: str) -> list[dict[str, Any]]:
-    """The people a task can be assigned to: the org's active members (name, email), by name."""
+async def assignable_members(db: AsyncSession, org_id: str, engagement_id: uuid.UUID | None = None) -> list[dict[str, Any]]:
+    """The people a task can be assigned to: the org's active members (name, email), by name. With an engagement, only
+    those who can open it (org admins, and members on its team): the same people ``create_task`` accepts, so the list
+    never offers someone the create then refuses (PRO-60, PRO-71)."""
     oid = _uuid(org_id, HTTPException(status_code=404, detail="Organization not found"))
+    if engagement_id is not None and (await db.execute(
+            text("SELECT 1 FROM engagements WHERE id = :id AND org_id = :org"),
+            {"id": engagement_id, "org": oid})).first() is None:
+        raise _NO_ENGAGEMENT
+    on_team = ("AND (u.role <> 'org_member' OR EXISTS (SELECT 1 FROM engagement_members m WHERE m.user_id = u.id "
+               "AND m.engagement_id = :eng AND m.removed_at IS NULL AND m.access = 'member')) "
+               if engagement_id is not None else "")
     rows = (await db.execute(
         text(f"SELECT u.id, u.email, COALESCE({_NAME.format(a='u')}, u.email) AS name, u.role FROM users u "
-             "WHERE u.org_id = :org AND u.status = 'active' AND u.role <> 'client' ORDER BY lower(COALESCE(u.first_name, u.email)), u.email "
-             "LIMIT 500"),
-        {"org": oid})).mappings().all()
+             f"WHERE u.org_id = :org AND u.status = 'active' AND u.role <> 'client' {on_team}"
+             "ORDER BY lower(COALESCE(u.first_name, u.email)), u.email LIMIT 500"),
+        {"org": oid, **({"eng": engagement_id} if engagement_id is not None else {})})).mappings().all()
     return [dict(r) for r in rows]
 
 

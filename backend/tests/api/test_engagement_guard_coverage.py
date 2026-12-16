@@ -41,6 +41,9 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "B-1: found only among the decisions of the document in the path (guarded); another document's id is a 404",
     ("POST", r"^/(api/)?v1/orgs/\{org_id\}/tasks$", "engagement_id"):
         "org-scoped route; create_task refuses an engagement the caller cannot see (require_engagement_access)",
+    ("GET", r"^/(api/)?v1/orgs/\{org_id\}/tasks/assignees$", "engagement_id"):
+        "org-scoped route; the list_assignees route refuses an engagement the caller cannot see "
+        "(require_engagement_access) or that is not this organization's, as create_task does",
     ("GET", r"^/(api/)?v1/orgs/\{org_id\}/tasks(/mine)?$", "engagement_id"):
         "org_admin-only list: an admin sees every engagement of the org",
     ("POST", r"^/(api/)?v1/engagements/\{engagement_id\}/documents$", "evidence_id"):

@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { decideChoice, type TraceChoice, type TraceChoiceOption, type TraceTag } from "../../api/calcTrace";
 import { NotAppliedNote, useNotApplied } from "./NotApplied";
+import { Dropdown } from "../Dropdown";
 import { ReasonRow, SuggestionChip, useTraceActions } from "./TraceActions";
 
 const TAG_TEXT: Partial<Record<TraceTag, string>> = { detected_from_evidence: "Detected from the evidence", not_used_for_this_line: "Not used for this line" };
@@ -24,10 +25,13 @@ type Mode = { kind: "choose"; option: TraceChoiceOption } | { kind: "reject" } |
 export function ChoicePills({
   choice,
   compact = false,
+  as = "pills",
   onOpenDocument,
 }: {
   choice: TraceChoice;
   compact?: boolean;
+  /** "select": the options in a dropdown (Claire's stationary panel); the rest (suggestion, decision, reason) is the same. */
+  as?: "pills" | "select";
   onOpenDocument?: (documentId: string, valueId?: string) => void;
 }) {
   const actions = useTraceActions();
@@ -55,7 +59,19 @@ export function ChoicePills({
   return (
     <div className="s1-cp-pills" role="group" aria-label={choice.label}>
       {compact ? null : <span className="s1-cp-pills__label">{choice.label}</span>}
-      {choice.options.map((o) => {
+      {as === "select" ? (
+        <Dropdown
+          ariaLabel={choice.label}
+          value={shown}
+          disabled={!editable || Boolean(actions?.busy)}
+          onChange={(id) => {
+            const option = choice.options.find((o) => o.id === id);
+            if (option) pick(option);
+          }}
+          options={choice.options.map((o) => ({ value: o.id, label: o.label, disabled: !o.available, description: o.available ? undefined : (o.why_unavailable ?? "not available for this line") }))}
+        />
+      ) : null}
+      {(as === "select" ? [] : choice.options).map((o) => {
         const chosen = o.id === shown;
         const why = o.why_unavailable ?? "not available for this line";
         // A choice that follows Methodology says so on its chosen option.

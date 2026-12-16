@@ -3,6 +3,7 @@
 import { Component, useState, type ReactNode } from "react";
 
 import { TraceActionsProvider, useTraceDecisions } from "./TraceActions";
+import { StationaryTrace, type StationaryExtras } from "./StationaryTrace";
 import { TracePanel } from "./TracePanel";
 import { useLineTrace } from "./useLineTrace";
 
@@ -35,7 +36,10 @@ export function TraceSection({
   onOpenDocument,
   onDecided,
   canDecide = true,
+  stationary,
 }: {
+  /** A stationary line is drawn in Claire's layout; `name` is what its sign-off and notes name. */
+  stationary?: StationaryExtras;
   /** False for a read-only role (provider_admin): no action is drawn; the 403 handling stays as a fallback. */
   canDecide?: boolean;
   engagementId?: string;
@@ -57,7 +61,7 @@ export function TraceSection({
   const failed = (
     <>
       <p className="s1-cp-error" role="alert">
-        {ERROR_TEXT}
+        {stationary ? "The step-by-step calculation could not be loaded. The line's summary figures are shown instead." : ERROR_TEXT}
       </p>
       {fallback}
     </>
@@ -76,7 +80,11 @@ export function TraceSection({
           </p>
         ) : null}
         <TraceActionsProvider value={engagementId ? { ...actions, canAct: actions.canAct && canDecide } : { ...actions, canAct: false }}>
-          <TracePanel trace={state.trace} decisions={state.decisions} onOpenDocument={onOpenDocument} />
+          {stationary ? (
+            <StationaryTrace trace={state.trace} decisions={state.decisions} lineKey={lineKey} extras={stationary} onOpenDocument={onOpenDocument} />
+          ) : (
+            <TracePanel trace={state.trace} decisions={state.decisions} onOpenDocument={onOpenDocument} />
+          )}
         </TraceActionsProvider>
       </Boundary>
     );

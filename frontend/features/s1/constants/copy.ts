@@ -62,8 +62,12 @@ export const ACCEPT_ALL = {
     flagged: "with a warning",
     ai_reading: "suggested by Sustentra's AI",
     ai_disagrees: "where Sustentra's AI read a different value",
+    date_missing: "on a bill with no accepted service dates",
     empty: "not found on the document",
     invalid: "that can't be read as a value",
+    category_locked: "in a locked category",
+    partly_read: "from a read that stopped partway",
+    awaiting_evidence: "waiting for the client's evidence",
   } as Record<string, string>,
   /** A held value Sustentra's AI read differently: what it read, or null when the server sent none. */
   aiDisagrees: (read: string | null) => `Sustentra's AI read ${read ?? "a different value"} here: check it`,

@@ -141,7 +141,6 @@ describe("every control is a shared part", () => {
     "s1-ws-gr__toggle": "a document-type group header that folds the group",
     "s1-reqtree-toggle": "the chevron that folds a request category",
     "s1-reqtree-title": "a request category name that folds the category",
-    "s1-sch-ids__toggle": "the account and meter numbers header that folds its list",
     "s1-dash__details-btn": "the dashboard's Details disclosure",
     // A whole row or card that opens something.
     "s1-stage-card": "a dashboard stage card: the whole card opens its screen",
@@ -151,8 +150,6 @@ describe("every control is a shared part", () => {
     "s1-filepop__opt": "a row in the reply-file placement list",
     "s1-filepop__suggest": "the suggested placement card in the reply-file list",
     "s1-ai__sug": "a suggested question in the assistant: the whole row asks it",
-    "s1-sch-bar": "a month bar in the supporting schedule that opens its document",
-    "{cls}": "the same month bar (SupportingSchedule builds s1-sch-bar in a variable)",
     // A figure or a mark that opens its source.
     "s1-cp-src": "a dotted source figure that opens the document it came from",
     "s1-vw-input": "an input figure that opens its source pane",

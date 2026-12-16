@@ -267,7 +267,8 @@ describe("sign-off on Verification", () => {
       </WithSignOffs>
     );
     const scope1 = await screen.findByRole("button", { name: "Review Scope 1: sign off as reviewer" });
-    const reviews = screen.getAllByRole("button", { name: /^Review .*: sign off as reviewer$/ }).map((b) => b.getAttribute("aria-label"));
+    const reviewsNow = () => screen.getAllByRole("button", { name: /^Review .*: sign off as reviewer$/ }).map((b) => b.getAttribute("aria-label"));
+    const reviews = reviewsNow();
     expect(reviews.slice(0, 5)).toEqual([
       "Review Verification: sign off as reviewer",
       "Review Scope 1: sign off as reviewer",
@@ -275,10 +276,11 @@ describe("sign-off on Verification", () => {
       "Review Scope 2, market-based: sign off as reviewer",
       "Review Biogenic CO₂: sign off as reviewer",
     ]);
-    // One per calculation line, in the line's row.
+    // One per calculation line, in the line's row (Stationary's is at the end of its line, so open Electricity).
+    fireEvent.click(within(screen.getByRole("region", { name: "Calculation by line" })).getByRole("button", { name: /^Scope 2 › Purchased electricity/ }));
     const lineReviews = [...document.querySelectorAll(".s1-cp-notes-col .s1-signoff__review")];
     expect(lineReviews.length).toBeGreaterThan(0);
-    expect(reviews.length).toBe(5 + lineReviews.length);
+    expect(reviewsNow().length).toBe(5 + lineReviews.length);
     const head = scope1.closest(".s1-vw-box__headrow")!.querySelector<HTMLButtonElement>(".s1-vw-box__head")!;
     const folded = head.getAttribute("aria-expanded");
     fireEvent.click(scope1);

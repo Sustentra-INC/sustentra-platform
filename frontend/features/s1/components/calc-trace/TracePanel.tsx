@@ -19,7 +19,6 @@ import { differenceText, operandText, prettyUnit } from "./format";
 import { ChoicePills } from "./ChoicePills";
 export { ChoicePills };
 import { NoteButton } from "../Notes";
-import { ProvenanceLabel } from "../ProvenanceLabel";
 import { InputActions } from "./InputActions";
 import { NotAppliedNote, NotAppliedProvider } from "./NotApplied";
 import { SuggestionChip } from "./TraceActions";
@@ -37,15 +36,6 @@ type OpenDocument = (documentId: string, valueId?: string) => void;
 type Inputs = Record<string, TraceInput>;
 
 const TAG_TEXT = { detected_from_evidence: "Detected from the evidence", not_used_for_this_line: "Not used for this line" } as const;
-const REVIEW_TEXT: Record<string, string> = {
-  accepted: "Accepted",
-  edited: "Edited by reviewer",
-  suggested: "Awaiting review",
-  awaiting_review: "Awaiting review",
-  rejected: "Rejected",
-  reference: "Reference",
-  derived: "Derived",
-};
 
 const SIDE_NAME: Record<Side, string> = { company: "Company", recomputed: "Recomputed" };
 
@@ -58,16 +48,19 @@ function isPending(operand: TraceOperand, inputs: Inputs, side: Side): boolean {
   return status === "awaiting_review" || status === "suggested";
 }
 
-function OperandValue({
+export function OperandValue({
   operand,
   column,
   side,
   inputs,
   withDifference,
   isResult = false,
+  allDifferences = false,
   onOpenDocument,
 }: {
   operand: TraceOperand;
+  /** Show the backend's difference after any numeric recomputed figure, not only a result's. */
+  allDifferences?: boolean;
   /** A boxed result cell: the only operand (with the Step 1 total) that carries a numeric difference, as on the boards. */
   isResult?: boolean;
   column?: TraceColumn;
@@ -92,7 +85,7 @@ function OperandValue({
     side === "recomputed" && withDifference
       ? operand.differs === true && typeof operand.value === "string"
         ? "differs"
-        : isResult
+        : isResult || allDifferences
           ? differenceText(operand.difference, operand.value, column?.display)
           : null
       : null;
@@ -241,8 +234,7 @@ function RowsTable({ block, input, name, onOpenDocument }: { block: TraceBlock; 
         <thead>
           <tr>
             <th>Record</th>
-            <th>Review</th>
-            <th className="s1-vw-num">Company-reported</th>
+            <th className="s1-vw-num">Company values</th>
             <th className="s1-vw-num s1-cp-rec">Recomputed (accepted values)</th>
           </tr>
         </thead>
@@ -253,21 +245,6 @@ function RowsTable({ block, input, name, onOpenDocument }: { block: TraceBlock; 
             return (
               <tr key={r.id}>
                 <td className="s1-cp-wrap">{r.label}</td>
-                <td>
-                  {r.recomputed?.status === "accepted" || r.recomputed?.status === "edited" ? (
-                    // Who accepted or edited it, from the decision when the trace carries one.
-                    <ProvenanceLabel
-                      source="human"
-                      action={r.recomputed.status === "edited" ? "edited" : "accepted"}
-                      by={r.recomputed.decision?.by}
-                      at={r.recomputed.decision?.at}
-                    />
-                  ) : r.recomputed ? (
-                    (REVIEW_TEXT[r.recomputed.status] ?? "")
-                  ) : (
-                    ""
-                  )}
-                </td>
                 <td className="s1-vw-num">{co ?? <em className="s1-muted">not reported</em>}</td>
                 <td className="s1-vw-num s1-cp-rec">
                   {rc === null ? (
@@ -282,7 +259,7 @@ function RowsTable({ block, input, name, onOpenDocument }: { block: TraceBlock; 
             );
           })}
           <tr className="s1-vw-steps__total">
-            <td colSpan={2}>{block.display_name ?? block.label}</td>
+            <td>{block.display_name ?? block.label}</td>
             <td className="s1-vw-num">{total("company", block.company)}</td>
             <td className="s1-vw-num s1-cp-rec">{total("recomputed", block.recomputed)}</td>
           </tr>

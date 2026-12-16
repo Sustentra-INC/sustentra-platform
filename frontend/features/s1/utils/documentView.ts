@@ -81,7 +81,7 @@ export function placeRecord(rec: RecordFacts, facilities: FacilityOption[], comp
   if (rec.mobile && normText(name)) {
     // a mobile record's facility column can hold a supplier's depot ("Boise Depot"): only the exact full name places it
     const exact = facilities.filter((f) => exactName(f.name) === exactName(name));
-    return exact.length === 1 ? { ...none, facility: exact[0], how: "Facility name in Setup" } : none;
+    return exact.length === 1 ? { ...none, facility: exact[0], how: "Facility name in Methodology review" } : none;
   }
   const state = matchFacilityState(name, address, facilities, company);
   const found = state.facility;
@@ -114,7 +114,7 @@ export function placeRecord(rec: RecordFacts, facilities: FacilityOption[], comp
         return { ...none, note: `Facility name (${squash(name)}) is the name of ${named.name}, but the address matches ${found.name}. Choose the facility.` };
       }
     }
-    return { ...none, facility: found, how: byName ? "Facility name in Setup" : "Service address in Setup" };
+    return { ...none, facility: found, how: byName ? "Facility name in Methodology review" : "Service address in Methodology review" };
   }
   if (state.ambiguous) return none; // a name or address that points at several facilities: no number settles it
   const byNumber = matchByIdentifier(account, rec.meter, facilities);

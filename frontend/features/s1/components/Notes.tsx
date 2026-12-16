@@ -38,12 +38,13 @@ export interface NotesContextValue {
 export const NotesContext = createContext<NotesContextValue | null>(null);
 
 /** The note icon: muted with "Add a note", accent with a count once there are notes. */
-export function NoteButton({ target, name }: { target: CommentTarget; name: string }) {
+export function NoteButton({ target, name, onlyWithNotes = false }: { target: CommentTarget; name: string; /** Shown only once the target has notes (a line whose notes live on its box's Note button). */ onlyWithNotes?: boolean }) {
   const notes = useContext(NotesContext);
   // The open popover's anchor: this button.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   if (!notes) return null;
   const count = notes.counts.get(summaryKey(target)) ?? 0;
+  if (onlyWithNotes && !count && !anchor) return null;
   const label = count ? `${count} ${count === 1 ? "note" : "notes"}` : "Add a note";
   return (
     <>
