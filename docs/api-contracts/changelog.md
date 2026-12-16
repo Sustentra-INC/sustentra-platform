@@ -1,5 +1,15 @@
 # Changelog
 
+## AI-first extraction for natural gas and electricity bills, behind a setting (15 Dec 2026)
+
+**No API shape change, no migration, no new route. Off by default (`AI_FIRST_TYPES` empty, and not set in any deployed environment by this PR): with it off every route, payload and number is byte-identical to today (a test proves it).** When a type is switched on (`AI_FIRST_TYPES=CT-S1-FUELQTY,CT-S2-ELEC`; `CT-S1-FUELQTY` only for natural gas bills), Sustentra's AI reads the whole document first and gives the values, and the rule reader checks them (`services/ai_first_extraction.py`). What a client sees is the extraction result it already reads, with existing keys and flags:
+
+- A value both readers agree on: a plain candidate. Its `source_reference` (page and box, sheet and cell, or line) is where the AI's quote is printed.
+- `ai_disagrees` with `ai_alternative` (existing): the readers read different values. Here the candidate holds the AI's value and `ai_alternative` the rules' (`ai_alternative.read_by: "rules"`, additive). Accept all leaves it for a person, as today. The review screen's words "Sustentra's AI read another value" read the wrong way round in this mode; a wording follow-up for the frontend.
+- `ai_suggested` (existing): a value or record only the AI read. Accepted one by one, as today.
+- New flag codes (the review screen shows an unknown flag as "flagged by the reading" and Accept all leaves it): `ai_did_not_read` (the rules read it, the AI did not), `ai_quote_not_found` (the AI's quote is not on the document: kept with no box; Accept all never takes it, even with flagged values included), `ai_rules_contradict` (the readers read a different facility, fuel or kind of document: every value of the document carries it, the run gets the warning `ai_first_held: Held for a person: ...` and stays `partial`; Accept all never takes them).
+- New run warnings: `ai_first: ...` (counts only) and `ai_first_held: ...`.
+
 ## Added values: a second quantity the read missed (B-1, 15 Dec 2026)
 
 No migration, no new route, no AI call. **No number changes when nothing is added.** `POST /documents/{id}/added-values` (live on staging since #529) now takes `field_name: "alternate_quantity"` on any document type that reads `activity_quantity`. This is the "second activity quantity" option of Claire's "Add a value" list: the same usage printed a second time in another unit (E7). Before, it was refused with `422 field_not_on_type` unless the read had found one. The value is checked as a number. It is saved as a phase 2 added value (`added_by_reviewer: true`, label "Second quantity printed for the same usage") and kept beside the record's quantity, never as a second record. The line's company unit decides which of the two counts, as for a second quantity the read found. The B-1 route markers now say `[live on staging]`. See [supporting-documents.md](supporting-documents.md#added-values-post). Debo: see notes/debo-handoff-b1-added-values.md.

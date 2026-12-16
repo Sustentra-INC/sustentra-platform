@@ -20,6 +20,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
+# AI-first (ai_first_extraction): the two readers contradict on facility, fuel or kind (the document is held), or Sustentra's
+# AI's quote for a value is not on the document (no place to check it against): a person decides each one
+from backend.app.services.ai_first_extraction import AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DATED_TYPES,
@@ -41,7 +44,8 @@ AWAITING_EVIDENCE = "awaiting_evidence"  # needs_more_evidence: a request to the
 FLAGGED = "flagged"
 # never lifted by include_flagged: another sheet may repeat the value (possible_double_count), or the document's type is
 # in dispute until a person confirms it (type_unconfirmed, DB-5: only POST .../type-confirmation clears it)
-NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed", "two_quantities"})  # two_quantities: E7, which of a bill's two quantities counts is a person's (or the company unit's) call
+NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed", "two_quantities",
+                              AI_RULES_CONTRADICT, AI_QUOTE_NOT_FOUND})  # two_quantities: E7, which of a bill's two quantities counts is a person's (or the company unit's) call
 # B-11: a fuel type that names another fuel than the single-fuel line its record sits on is left for a person (it is
 # not an item flag: the line decides, so ``plan_accept_all`` is given ``fuel_differs``); never lifted by include_flagged
 FUEL_DIFFERS = "fuel_type_differs_from_line"
