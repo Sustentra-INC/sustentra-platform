@@ -656,7 +656,7 @@ function chpSteam(sheetCategory: string, fac: Fac): FacilityResult {
       gwp: GWP,
     })
   );
-  return result(fac, chain, `Steam delivered matches (${formatQuantity(mlb)} Mlb). The client counts ${CHP_STEAM_ENTHALPY.reported.toLocaleString("en-US")} Btu/lb; the net enthalpy entered for the facility is ${CHP_STEAM_ENTHALPY.recomputed.toLocaleString("en-US")} Btu/lb. Factors match (EPA Table 7).`);
+  return result(fac, chain, `Steam delivered matches (${formatQuantity(mlb)} Mlb). The client counts ${CHP_STEAM_ENTHALPY.reported.toLocaleString("en-US")} Btu/lb; the net enthalpy entered for the facility is ${CHP_STEAM_ENTHALPY.recomputed.toLocaleString("en-US")} Btu/lb. Factors match (2025 GHG Emission Factors Hub, Table 7).`);
 }
 const HEAT_DOC = { issuer: "Tualatin District Heat", account: "TDH-0912", filePrefix: "tualatin_district_heat" };
 const HEATING_CLIENT_CO2 = 61.2;

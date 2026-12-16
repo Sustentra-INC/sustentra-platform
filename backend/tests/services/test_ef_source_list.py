@@ -389,3 +389,12 @@ def test_a_stored_old_label_reads_as_the_new_name() -> None:
     assert ef_source.current_name("EPA GHG Emission Factors Hub 2024") == "EPA GHG Emission Factors Hub 2024"
     assert ef_source.current_name("ZIP 12207 (eGRID2023)") == "ZIP 12207 (eGRID2023)"
     assert ef_source.current_name("2025 GHG Emission Factors Hub") == "2025 GHG Emission Factors Hub"
+
+
+def test_gas_names_are_worded_as_the_gwp_file_words_them() -> None:
+    ref = loader.load_emission_factor_reference()
+    for gwp_set in ("AR4", "AR5", "AR6"):
+        assert ref.gwp("CH4", gwp_set).source.endswith(f", Methane – non-fossil (CH4), {gwp_set}")
+    for gas, name in (("PFC-318", "PFC-C-318 (PFC-318)"), ("PFC-31-10", "PFC-31-10 (n-C4F10)"),
+                      ("PFC-41-12", "PFC-41-12 (n-C5F12)"), ("PFC-51-14", "PFC-51-14 (n-C6F14)")):
+        assert ref.gwp(gas).source == f"{loader.GWP_DATABASE}, {name}, AR5"

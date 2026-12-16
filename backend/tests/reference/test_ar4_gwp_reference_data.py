@@ -16,7 +16,7 @@ from backend.app.services import methodology_review
 
 # What the code held inline before R-6 (emission_factor_loader.AR4_GWPS, AR4_SOURCE).
 OLD_AR4_GWPS = {"co2": 1.0, "ch4": 25.0, "n2o": 298.0}
-AR4_NAMES = {"co2": "Carbon dioxide (CO2)", "ch4": "Methane (CH4)", "n2o": "Nitrous oxide (N2O)"}
+AR4_NAMES = {"co2": "Carbon dioxide (CO2)", "ch4": "Methane – non-fossil (CH4)", "n2o": "Nitrous oxide (N2O)"}
 
 
 @pytest.mark.parametrize("gas", sorted(OLD_AR4_GWPS))

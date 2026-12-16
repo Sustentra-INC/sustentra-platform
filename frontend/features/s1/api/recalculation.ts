@@ -223,7 +223,7 @@ export function leftOutMessage(item: { record: string; period: string; reason?: 
       "Protocol reports these outside Scope 1, so it is not counted.";
   }
   if (reason === "purchased_cooling_not_calculated") {
-    return `${item.record}: purchased cooling (chilled water) is not calculated yet. The EPA Hub has no ` +
+    return `${item.record}: purchased cooling (chilled water) is not calculated yet. The 2025 GHG Emission Factors Hub has no ` +
       "default factor for it, so it is not counted.";
   }
   return reason === "outside_reporting_period"
@@ -1002,8 +1002,8 @@ const FORMULA: Record<CategoryKey, string> = {
   fugitive_refrigerants:
     "Per refrigerant (simplified material balance): emissions = (P_N − C_N) + P_S + (C_D − R_D). P_S is " +
     "refrigerant added when servicing; P_N and C_N are refrigerant charged into new equipment and its full charge; " +
-    "C_D and R_D are the full charge of retired equipment and what was recovered. CO₂e = mass × GWP (EPA Hub " +
-    "Table 11, blends Table 12).",
+    "C_D and R_D are the full charge of retired equipment and what was recovered. CO₂e = mass × GWP (GWP (Global-Warming-Potential) " +
+    "Values (August 2024); blends 2025 GHG Emission Factors Hub, Table 12).",
   purchased_electricity_location_based:
     "Per facility: gas mass (t) = MWh × eGRID subregion factor (lb/MWh) ÷ 2,204.62. CO₂e = Σ gas mass × GWP.",
   purchased_electricity_market_based:
@@ -1638,7 +1638,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
       reason: [
         category ? `Recalculated so far: ${category.lines.map((l) => l.key).join(", ")}` : "",
         waiting.length ? `${count(waiting.length, "record")} awaiting review (${listed(waiting)})` : "",
-        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key ?? ""))} (not in the EPA Hub)` : "",
+        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
         amounts.length ? amounts.map((a) => a.message).join(" ") : "",
       ].filter(Boolean).join(". ") + "." + hcfcNote,
     };

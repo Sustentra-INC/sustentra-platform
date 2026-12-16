@@ -182,7 +182,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["refrigerant", "fugitive", "hfc", "r-22", "r-410a", "fire suppression"],
     answer:
-      "Refrigerant emissions use the simplified material balance once per refrigerant: (P_N − C_N) + P_S + (C_D − R_D), where P_S is refrigerant added when servicing, P_N and C_N are refrigerant charged into new equipment and its full charge, and C_D and R_D are the full charge of retired equipment and what was recovered. CFCs and HCFCs such as R-22 are listed but not counted in Scope 1. A refrigerant the EPA Hub does not list asks for its GWP.",
+      "Refrigerant emissions use the simplified material balance once per refrigerant: (P_N − C_N) + P_S + (C_D − R_D), where P_S is refrigerant added when servicing, P_N and C_N are refrigerant charged into new equipment and its full charge, and C_D and R_D are the full charge of retired equipment and what was recovered. CFCs and HCFCs such as R-22 are listed but not counted in Scope 1. A refrigerant not listed in GWP (Global-Warming-Potential) Values (August 2024) asks for its GWP.",
   },
   {
     keys: COVERAGE_KEYS,

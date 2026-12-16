@@ -251,7 +251,7 @@
     },
     "CH4": {
      "value": 28.0,
-     "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
     },
     "N2O": {
      "value": 265.0,
@@ -326,7 +326,7 @@
       "GWP": {
        "value": 28.0,
        "unit": "",
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
       }
      },
      "result": 0.178064464624289,
@@ -709,7 +709,7 @@
     },
     "CH4": {
      "value": 28.0,
-     "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
     },
     "N2O": {
      "value": 265.0,
@@ -784,7 +784,7 @@
       "GWP": {
        "value": 28.0,
        "unit": "",
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
       }
      },
      "result": 0.178064464624289,

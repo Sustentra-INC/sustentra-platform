@@ -55,7 +55,7 @@ BASIS_CHOICE = "supplier_basis"
 PHYSICAL, CONTRACTUAL = "physical", "contractual"
 BASES = (PHYSICAL, CONTRACTUAL)
 MARKET_ONLY_FLAG = "supplier_factor_contractual_market_only"
-TABLE7_NOTE = ("EPA Table 7 is natural gas at 80% efficiency, rounded: 53.06 ÷ 0.80 = 66.325 kg CO₂ per MMBtu, "
+TABLE7_NOTE = ("2025 GHG Emission Factors Hub Table 7 is natural gas at 80% efficiency, rounded: 53.06 ÷ 0.80 = 66.325 kg CO₂ per MMBtu, "
                "printed as 66.33.")
 EFFICIENCY_RANGE = (0.0, 100.0)  # % (above 0, at most 100)
 
@@ -158,7 +158,7 @@ def inputs(chosen: str, values: Mapping[str, float], sides: Mapping[str, Side], 
     out: dict[str, TraceInput] = {}
     fuel = fuel_factors(ref)
     for gas, (value, source) in table7(ref).items():
-        out[f"{TABLE7_ID}{gas}"] = TraceInput(f"{TABLE7_ID}{gas}", f"EPA Table 7 {GAS_LABEL[gas]} factor", "reference",
+        out[f"{TABLE7_ID}{gas}"] = TraceInput(f"{TABLE7_ID}{gas}", f"2025 GHG Emission Factors Hub Table 7 {GAS_LABEL[gas]} factor", "reference",
                                       symbol="EF", required_for=[TABLE7],
                                       recomputed=Side(value, UNIT[gas], "reference", source))
     for option in (SUPPLIER, CHP, FUEL):

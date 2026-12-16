@@ -181,7 +181,7 @@ def test_gwp_set_changes_only_the_gwp_dependent_numbers() -> None:
     by_set = {name: _by_key(_run(_gas_store(), gwp_set=name))[GAS_KC] for name in ("AR4", "AR5", "AR6")}
     assert {n: [g["gwp"]["value"] for g in ln["step3"]["gases"]] for n, ln in by_set.items()} == {
         "AR4": [1, 25, 298], "AR5": [1, 28, 265], "AR6": [1, 27.0, 273]}
-    assert "Values (August 2024), Methane (CH4), AR4" in by_set["AR4"]["step3"]["gases"][1]["gwp"]["source"]
+    assert "Values (August 2024), Methane – non-fossil (CH4), AR4" in by_set["AR4"]["step3"]["gases"][1]["gwp"]["source"]
     masses = [ln["results"]["mass_t"] for ln in by_set.values()]
     assert masses[0] == masses[1] == masses[2]
     ef = [[g["ef"]["value"] for g in ln["step3"]["gases"]] for ln in by_set.values()]

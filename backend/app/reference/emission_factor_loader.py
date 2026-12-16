@@ -76,13 +76,21 @@ GWP_SETS = ("AR4", "AR5", "AR6")
 GWP_DATABASE = "GWP (Global-Warming-Potential) Values (August 2024)"
 
 
+# Gases the GWP file words differently from the Hub's row name and formula.
+_PDF_NAMES = {"PFC-318": "PFC-C-318 (PFC-318)", "PFC-31-10": "PFC-31-10 (n-C4F10)", "PFC-41-12": "PFC-41-12 (n-C5F12)",
+              "PFC-51-14": "PFC-51-14 (n-C6F14)"}
+
+
 def gwp_file_cite(name: str, formula: str | None, gwp_set: str) -> str:
     """How a single gas's GWP is cited: the file's name, the gas, the set. The file is one unnumbered table (AR4, AR5 and
-    AR6 columns) with no table or row numbers, so none is given. Methane's AR6 column is the non-fossil value."""
+    AR6 columns) with no table or row numbers, so none is given. Methane is the file's non-fossil row."""
 
-    if formula == "CH4" and gwp_set == "AR6":
+    if formula == "CH4":  # the served values (AR4 25, AR5 28, AR6 27) are the file's non-fossil rows
         name = "Methane – non-fossil"
-    gas = f"{name} ({formula})" if formula and formula.lower() not in name.lower() else name
+    if name in _PDF_NAMES:
+        gas = _PDF_NAMES[name]
+    else:
+        gas = f"{name} ({formula})" if formula and formula.lower() not in name.lower() else name
     return f"{GWP_DATABASE}, {gas}, {gwp_set}"
 DEFAULT_GWP_SET = "AR5"
 
