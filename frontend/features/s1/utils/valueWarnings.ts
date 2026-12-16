@@ -39,7 +39,10 @@ const WORDS: Record<string, string> = {
   purchase_not_equipment_charge: "a purchase, not a charge",
   possible_summary_or_continuation: "possible summary line",
   extracted_value_changed_since_review: "changed since it was reviewed",
-  ai_disagrees: "Sustentra's AI read another value",
+  ai_disagrees: "the two readers read different values",
+  ai_rules_contradict: "the two readers disagree on the facility, fuel or kind of bill",
+  ai_quote_not_found: "not found on the page",
+  ai_did_not_read: "only the existing reader read this",
   unsupported_extraction_method: "could not be read",
   two_quantities: TWO_QUANTITIES,
 };

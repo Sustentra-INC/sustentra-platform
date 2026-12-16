@@ -38,8 +38,10 @@ MAX_NOTE = 1000
 # ``scan_limit_unchecked``: a scan the OCR was not called for because the monthly limit could not be checked ("Not read ...
 # It will be retried"). Its pages were not read, so it is partly read until the retry reads them (a PDF also gets
 # ``pages_unread`` for the same pages).
+# ``ai_first_held:`` (services/ai_first_extraction.HELD): the AI-first read and the rule reader contradict on facility,
+# fuel or kind; the document is held the same way until a person resolves it.
 PREFIXES = (f"{READ_IN_PART}:", "pages_unread:", f"{SCAN_CAP_REACHED}:", f"{SCAN_UNCHECKED}:", "ai_pages_skipped:",
-            "ai_time_budget:")
+            "ai_time_budget:", "ai_first_held:")
 # Runs saved before C-1 word two endings without the "Read in part" code: the 200-line cut ("ai_extraction: Some lines of
 # a long record were not shown ...") and the AI value reads' limit-before-the-first-call ("ai_cap_reached: ... so the values
 # were not read by Sustentra's AI"). Matched on their text; the bare ``ai_cap_reached:`` prefix is type routing's, never matched.

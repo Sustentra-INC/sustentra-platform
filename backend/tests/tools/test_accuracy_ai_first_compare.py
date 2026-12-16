@@ -160,3 +160,32 @@ def test_refuses_paths_inside_the_repository(corpus: tuple[Path, Path, Path]) ->
     with pytest.raises(SystemExit):
         cmp.main([str(docs), str(key), "--out", str(inside)])
     assert not inside.exists()
+
+
+def test_max_usd_is_a_hard_cap(corpus: tuple[Path, Path, Path]) -> None:
+    from backend.app.services import ai_first_extraction as af
+    from backend.scripts import ai_t1_run as t1
+
+    docs, key, out = corpus
+    (docs / "gas-feb.txt").write_text(GAS_TEXT, encoding="utf-8")
+    base, _ = t1.ai_settings(5.0, replay=True)
+    worst = t1.worst_case_call_usd(base, out_tokens=af.MAX_OUTPUT_TOKENS)
+    fake = FakeAI()
+    expensive = fake.structured
+
+    def dear(**kwargs: Any) -> StructuredReply[Any]:  # each reply costs a whole worst case
+        reply = expensive(**kwargs)
+        return StructuredReply(outcome=reply.outcome, output=reply.output, model=reply.model, usage=reply.usage,
+                               cost_microusd=round(worst * 1_000_000), request_id=None, stop_reason="end_turn")
+
+    fake.structured = dear  # type: ignore[method-assign]
+    key.write_text(key.read_text(encoding="utf-8")
+                   + "gas-feb.txt,1,natural_gas,2025-01-01,2025-01-31,1840,therm,12 Elm Street,NW-4410-2291,,\n",
+                   encoding="utf-8")
+    cap = round(worst * 1.5, 4)
+    assert cmp.main([str(docs), str(key), "--out", str(out), "--max-usd", str(cap), "--allow-paid-calls"],
+                    client_factory=lambda s: fake) == 0
+    assert fake.calls == 1  # a second call could pass the cap: it is never made
+    documents = (out / "documents.csv").read_text(encoding="utf-8").splitlines()
+    assert sum(1 for row in documents if row.endswith(",0,0,0,0.000000,") or "0.000000" in row) == 1
+    assert "read in part" in (out / "summary.md").read_text(encoding="utf-8")  # the document left unread says so

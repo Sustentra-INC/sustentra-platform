@@ -134,6 +134,6 @@ export interface ReviewValue {
   ai?: {
     suggested?: boolean;
     conflict?: boolean;
-    disagrees?: { value: string; unit: string; quote: string; page: number | null };
+    disagrees?: { value: string; unit: string; quote: string; page: number | null; readBy?: "rules" | null };
   };
 }

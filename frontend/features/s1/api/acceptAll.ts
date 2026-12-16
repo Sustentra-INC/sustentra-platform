@@ -1,5 +1,6 @@
 import { api, ApiError } from "../../../lib/api";
 import { decodeReviewCandidateToken } from "../adapters/fieldAdapter";
+import { ACCEPT_ALL } from "../constants/copy";
 import type { ReviewValue } from "../types/review";
 
 /**
@@ -25,8 +26,9 @@ export interface AcceptAllSkip {
   /** The candidate id. */
   field: string;
   reason: AcceptAllSkipReason;
-  /** With `ai_disagrees`: what Sustentra's AI read, when the read kept it. */
-  ai_alternative?: { value: string | number | boolean | null; unit: string | null } | null;
+  /** With `ai_disagrees`: the other reader's value, when the read kept it. `read_by: "rules"`: AI-first mode, where it is
+   *  the existing reader's (the held value is Sustentra's AI's); absent: it is Sustentra's AI's. */
+  ai_alternative?: { value: string | number | boolean | null; unit: string | null; read_by?: string | null } | null;
 }
 
 /** What Sustentra's AI read on a held value, as text ("6939.6 therm", as sent); null when the skip carries none. */
@@ -34,6 +36,12 @@ export function aiAlternativeText(skip: Pick<AcceptAllSkip, "ai_alternative">): 
   const alt = skip.ai_alternative;
   if (!alt || alt.value === null || alt.value === undefined || alt.value === "") return null;
   return `${String(alt.value)}${alt.unit ? ` ${alt.unit}` : ""}`;
+}
+
+/** The sentence for a held value the two readers read differently, naming who read the other value. */
+export function aiDisagreesText(skip: Pick<AcceptAllSkip, "ai_alternative">): string {
+  const read = aiAlternativeText(skip);
+  return skip.ai_alternative?.read_by === "rules" ? ACCEPT_ALL.rulesDisagree(read) : ACCEPT_ALL.aiDisagrees(read);
 }
 
 export interface AcceptAllPreview {

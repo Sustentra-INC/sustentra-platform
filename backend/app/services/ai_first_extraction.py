@@ -47,7 +47,7 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -110,6 +110,7 @@ ACCEPTED_KINDS = {GAS_TYPE: frozenset({"natural_gas_bill", "gas_and_electricity_
 AI_DID_NOT_READ = "ai_did_not_read"  # the rules read the value; Sustentra's AI did not
 AI_QUOTE_NOT_FOUND = "ai_quote_not_found"  # the AI's quote is not on the document: kept with no box; never in bulk
 AI_RULES_CONTRADICT = "ai_rules_contradict"  # the readers read a different facility, fuel or kind: never in bulk
+POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # a record one reader found may repeat another's usage: never in bulk
 # Pipeline warnings
 HELD = "ai_first_held"
 SUMMARY = "ai_first"
@@ -311,6 +312,34 @@ def _allowed_unit(unit: str, allowed: Sequence[str]) -> str | None:
     return None
 
 
+# A unit printed in thousands ("'000 kWh", "(000) therms", "thousand kWh", "kWh x 1000"): a figure under it is not in kWh.
+_SCALED = re.compile(r"(?:['’(]\s*000\s*\)?\s*(?:kwh|mwh|therms?|ccf|mcf|dth|mmbtu|cubic))|"
+                     r"(?:thousands?\s+(?:of\s+)?(?:kwh|therms?|cubic))|(?:(?:kwh|therms?)\s*[x×]\s*1,?000)",
+                     re.IGNORECASE)
+
+
+def _unit_key(unit: str) -> str:
+    return fuel_units.canonical_unit(unit, True) or norm(unit)
+
+
+def units_on(text: str) -> set[str]:
+    """Every unit printed on a line, canonical ("12,450 kWh" -> {"kWh"}); ambiguous short words are skipped."""
+
+    found: set[str] = set()
+    for match in fuel_units._THERMAL_TOKEN_RE.finditer(str(text)):
+        token = match.group(1)
+        if fuel_units.is_ambiguous_in_text(token):
+            continue
+        canonical = fuel_units.canonical_unit(token, True)
+        if canonical:
+            found.add(canonical)
+    return found
+
+
+def scaled_units(lines: Sequence[DocumentLine]) -> bool:
+    return any(_SCALED.search(line.text) for line in lines)
+
+
 def _clean(number: float) -> int | float:
     return int(number) if float(number).is_integer() else round(float(number), 6)
 
@@ -343,8 +372,10 @@ def fuel_of(text: str, allowed: Sequence[str]) -> str | None:
 
 def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
                 all_lines: Sequence[DocumentLine], confidence_of: Callable[[DocumentLine], float],
-                decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int) -> Value | str:
-    """The reading as a checked value, or the code it is dropped under."""
+                decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int,
+                scaled: bool = False) -> Value | str:
+    """The reading as a checked value, or the code it is dropped under. ``scaled``: the document prints a unit in
+    thousands somewhere ("'000 kWh"), so a quantity not on that very line is not trusted as plain units."""
 
     name = str(reading.field_name)
     raw = " ".join(str(reading.value).split())
@@ -366,6 +397,12 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
         unit = _allowed_unit(str(reading.unit), [str(u) for u in target.get("expected_units") or ()])
         if unit is None:
             return "unit_not_allowed"
+        if line is not None:
+            printed_units = units_on(line.text)
+            if printed_units and _unit_key(unit) not in printed_units:
+                return "unit_not_as_printed"  # the line prints "12,450 kWh"; the AI said MWh
+        if scaled and not (line is not None and _SCALED.search(line.text)):
+            return "unit_scale_unclear"  # a "'000 kWh" column on the page: is this figure in thousands? A person reads it
         if line is not None:
             printed = printed_number(raw, line.text, decimal_comma)
             if isinstance(printed, str):
@@ -472,9 +509,10 @@ def merge_records(parts: Sequence[Sequence[AiRecord]]) -> list[AiRecord]:
 
 # --- the rules as checker ----------------------------------------------------------------------------------------
 
-def rule_records(items: Sequence[Mapping[str, Any]], names: set[str]) -> tuple[list[dict[str, dict[str, Any]]],
-                                                                             list[dict[str, Any]]]:
-    """The rule reader's records (field -> item, in order) and its items that are no target field (kept as they are)."""
+def rule_records(items: Sequence[Mapping[str, Any]], names: set[str]
+                 ) -> tuple[list[tuple[Any, dict[str, dict[str, Any]]]], list[dict[str, Any]]]:
+    """The rule reader's records as (its record index, field -> item), in order, and its items that are no target field
+    (an alternate quantity, a quantity basis, a statement check): those follow their record (``combine``)."""
 
     records: dict[Any, dict[str, dict[str, Any]]] = {}
     others: list[dict[str, Any]] = []
@@ -483,7 +521,7 @@ def rule_records(items: Sequence[Mapping[str, Any]], names: set[str]) -> tuple[l
             others.append(dict(item))
             continue
         records.setdefault(item.get("record_index"), {}).setdefault(str(item["field_name"]), dict(item))
-    return list(records.values()), others
+    return list(records.items()), others
 
 
 def _rule_get(record: Mapping[str, Mapping[str, Any]]) -> Callable[[str], Any]:
@@ -494,11 +532,25 @@ def _rule_get(record: Mapping[str, Mapping[str, Any]]) -> Callable[[str], Any]:
 
 
 def same_place(a: Any, b: Any) -> bool:
-    """Two facility names that can be the same site: equal once punctuation and case are ignored, or one inside the
-    other ("North Plant" and "North Plant, Tacoma"). Anything else is another facility."""
+    """Two facility names close enough to pair two records (equal once punctuation and case are ignored, or one inside
+    the other). Only for pairing: whether the two readers read the same facility is ``same_facility``."""
 
     ka, kb = _code(a), _code(b)
     return bool(ka and kb) and (ka == kb or ka in kb or kb in ka)
+
+
+def same_facility(a: Any, b: Any) -> bool:
+    """The two readers read the same facility: the same name, by the rule that flags the value
+    (``values_agree``, exact after case, punctuation and spacing). "Kent" is not "Kent Plant 2", nor "Plant 1" "Plant 12"."""
+
+    return values_agree("facility_name", "string", a, None, b, None)
+
+
+def _overlap(a: tuple[Any, Any], b: tuple[Any, Any]) -> bool:
+    (s1, e1), (s2, e2) = a, b
+    if not (s1 and e1 and s2 and e2):
+        return False
+    return str(s1) <= str(e2) and str(s2) <= str(e1)
 
 
 def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any]) -> bool:
@@ -537,6 +589,16 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
             same = [j for j in same if _identity(gets[j]) and _identity(gets[j]) == _identity(ai[i].get)] or same[:0]
         if len(same) == 1:
             take(i, same[0])
+    for edge in PERIOD:  # one side read the other end of the period differently: the same start (or end) pairs them
+        for i in list(free_ai):
+            day = ai[i].get(edge)
+            if not day:
+                continue
+            same = [j for j in free_rules if gets[j](edge) == day and _identities_fit(ai[i].get, gets[j])]
+            mine = [k for k in free_ai if ai[k].get(edge) == day and _identities_fit(ai[k].get, gets[same[0]])] \
+                if len(same) == 1 else []
+            if len(same) == 1 and mine == [i]:
+                take(i, same[0])
     for i in list(free_ai):
         ident = _identity(ai[i].get)
         if not ident:
@@ -637,6 +699,7 @@ class AiFirstExtraction:
         header = document_header(canonical_type_id, file_name, [], hints=False)
         confidence_of = _confidence_of(parser_output)
         decimal_comma = pn.convention_of(line.text for line in lines).decimal_comma
+        scaled = scaled_units(lines)
         document_id = str(rule_result.get("document_id") or parser_output.get("document_id") or "")
         deadline = dp.deadline_for(settings, started, self._ai.clock)
         part_records: list[list[AiRecord]] = []
@@ -682,7 +745,7 @@ class AiFirstExtraction:
                     return None
                 serial += 1
                 verdict = check_value(reading, target, part.lines, lines, confidence_of, decimal_comma, document_id,
-                                      canonical_type_id, serial)
+                                      canonical_type_id, serial, scaled)
                 if isinstance(verdict, str):
                     read.dropped[verdict] += 1
                     return None
@@ -730,8 +793,9 @@ class AiFirstExtraction:
 
         names = [str(t["field_id"]) for t in targets if t.get("field_id")]
         by_name = {str(t["field_id"]): t for t in targets if t.get("field_id")}
-        rules, others = rule_records(rule_result.get("items") or [], set(names))
-        rules = [r for r in rules if any(_has_value(i) for i in r.values())]  # a record of empty fields is none
+        indexed, others = rule_records(rule_result.get("items") or [], set(names))
+        indexed = [(k, r) for k, r in indexed if any(_has_value(i) for i in r.values())]  # empty fields only: none
+        rules = [r for _, r in indexed]
         kind_value = self._kind_value(read, canonical_type_id, lines, str(rule_result.get("document_id") or ""))
         for record in read.records:
             if canonical_type_id == ELECTRICITY_TYPE and "energy_type" in by_name and kind_value is not None:
@@ -739,27 +803,54 @@ class AiFirstExtraction:
             if canonical_type_id == GAS_TYPE and "fuel_type" in by_name and kind_value is not None:
                 record.values.setdefault("fuel_type", kind_value)
         pairs = match(read.records, rules)
-        held = self._contradiction(read, rules, pairs, canonical_type_id)
-        rows = [(read.records[i] if i is not None else None, rules[j] if j is not None else None) for i, j in pairs]
+        reasons = self._contradiction(read, rules, pairs, canonical_type_id)
+        rows = [(read.records[i] if i is not None else None, j) for i, j in pairs]
 
-        def order(row: tuple[AiRecord | None, Mapping[str, Mapping[str, Any]] | None]) -> tuple[str, str, str]:
-            ai, rule = row
-            get = ai.get if ai is not None else _rule_get(rule or {})
+        def get_of(row: tuple[AiRecord | None, int | None]) -> Callable[[str], Any]:
+            ai, j = row
+            return ai.get if ai is not None else _rule_get(rules[j] if j is not None else {})
+
+        def order(row: tuple[AiRecord | None, int | None]) -> tuple[str, str, str]:
+            get = get_of(row)
             return str(get("service_period_start") or "9999"), str(get("service_period_end") or ""), _identity(get)
 
         rows.sort(key=order)
+        doubles = _possible_doubles(rows, rules)
         multi = len(rows) > 1
         evidence_id = str(rule_result.get("evidence_id") or "")
         document_id = str(rule_result.get("document_id") or "")
         counts = Counts()
         items: list[dict[str, Any]] = []
-        for position, (ai, rule) in enumerate(rows, start=1):
+        placed: dict[Any, tuple[int | None, str | None]] = {}  # rules' record index -> (new index, new key)
+        for position, row in enumerate(rows, start=1):
+            ai, j = row
+            rule = rules[j] if j is not None else None
             index = position if multi else None
-            get = ai.get if ai is not None else _rule_get(rule or {})
-            key = _key_text(position, get) if multi else None
+            key = _key_text(position, get_of(row)) if multi else None
+            if j is not None:
+                placed[indexed[j][0]] = (index, key)
             for name in names:
-                items.append(self._item(name, by_name[name], ai, rule, evidence_id, document_id, index, key, counts))
-        items.extend(others)
+                item = self._item(name, by_name[name], ai, rule, evidence_id, document_id, index, key, counts)
+                if position - 1 in doubles and _has_value(item) and POSSIBLE_DOUBLE_COUNT not in item["validation_flags"]:
+                    item["validation_flags"] = [*item["validation_flags"], POSSIBLE_DOUBLE_COUNT]
+                items.append(item)
+        single_rule = len(indexed) == 1
+        for other in others:
+            # A rules item that is no target field (an alternate quantity and its basis, E7) follows its record: if the
+            # record moved, it moves with it; if its record is not in the result, the document is held.
+            old = other.get("record_index")
+            if old in placed and (old is not None or single_rule):
+                index, key = placed[old]
+                other["record_index"] = index
+                other["record_key"] = key
+                base = re.sub(r"::r\d+$", "", str(other.get("candidate_id") or ""))
+                other["candidate_id"] = base + (f"::r{index}" if index is not None else "")
+                _keyed(other, key)
+            elif old is not None and _has_value(other):
+                reasons.append("a value the rule-based reader tied to one of its records has no place among the "
+                               "records read")
+            items.append(other)
+        held = _hold_text(reasons)
         if held:
             for item in items:
                 flags = list(item.get("validation_flags") or [])
@@ -790,13 +881,13 @@ class AiFirstExtraction:
 
     @staticmethod
     def _contradiction(read: Read, rules: Sequence[Mapping[str, Mapping[str, Any]]],
-                       pairs: Sequence[tuple[int | None, int | None]], canonical_type_id: str) -> str | None:
-        """The plain reason to hold the document, or None. No value is put in the reason."""
+                       pairs: Sequence[tuple[int | None, int | None]], canonical_type_id: str) -> list[str]:
+        """The plain reasons to hold the document (empty: none). No value is put in a reason."""
 
         utility = UTILITY[canonical_type_id]
         reasons: list[str] = []
-        if not any(kind in ACCEPTED_KINDS[canonical_type_id] for kind, _, _ in read.kinds):
-            reasons.append(f"Sustentra's AI did not read this document as a {utility} bill")
+        if not read.kinds or any(kind not in ACCEPTED_KINDS[canonical_type_id] for kind, _, _ in read.kinds):
+            reasons.append(f"Sustentra's AI did not read all of this document as a {utility} bill")
         fuel_field = "energy_type" if canonical_type_id == ELECTRICITY_TYPE else "fuel_type"
         expected = "electricity" if canonical_type_id == ELECTRICITY_TYPE else "natural_gas"
         if any(r.get(fuel_field) not in (None, expected) for r in read.records):
@@ -808,14 +899,13 @@ class AiFirstExtraction:
             if ai.get(fuel_field) and rule(fuel_field) and not text_agrees("fuel_type", str(ai.get(fuel_field)),
                                                                            str(rule(fuel_field))):
                 reasons.append("the two readers read a different fuel")
-            if ai.get("facility_name") and rule("facility_name") and not same_place(ai.get("facility_name"),
-                                                                                    rule("facility_name")):
+            if ai.get("facility_name") and rule("facility_name") and not same_facility(ai.get("facility_name"),
+                                                                                       rule("facility_name")):
                 reasons.append("the two readers read a different facility")
-        if not reasons:
-            return None
-        unique = list(dict.fromkeys(reasons))
-        return ("Held for a person: " + "; ".join(unique) + ". Nothing from this document counts until a person "
-                "checks it and accepts the values.")
+            if ai.get("meter_number") and rule("meter_number") and _code(ai.get("meter_number")) != _code(
+                    rule("meter_number")):
+                reasons.append("the two readers read a different meter for the same record")
+        return list(dict.fromkeys(reasons))
 
     @staticmethod
     def _item(name: str, target: Mapping[str, Any], ai: AiRecord | None, rule: Mapping[str, Mapping[str, Any]] | None,
@@ -845,8 +935,12 @@ class AiFirstExtraction:
         if rule_item is not None and _has_value(rule_item):
             if _agrees(name, target, rule_item, value):
                 counts.agree += 1
-                item["confidence"] = round(max(value.confidence, float(rule_item.get("confidence") or 0)), 4) \
-                    if value.located else item["confidence"]
+                if value.located:
+                    item["confidence"] = round(max(value.confidence, float(rule_item.get("confidence") or 0)), 4)
+                else:  # the same value, and the rules know where it is printed: their place is the highlight
+                    item["source_reference"] = copy.deepcopy(rule_item.get("source_reference") or {})
+                    item["confidence"] = rule_item.get("confidence")
+                    value = replace(value, located=True)
             else:
                 counts.disagree += 1
                 flags.append(AI_DISAGREES)
@@ -864,6 +958,56 @@ class AiFirstExtraction:
             flags.append(AI_CONFLICT)
         item["validation_flags"] = list(dict.fromkeys(flags))
         return _keyed(item, key)
+
+
+def _quantity_cells(ai: AiRecord | None, rule: Mapping[str, Mapping[str, Any]] | None) -> set[str]:
+    """The source cells a record's quantity is read from (either reader); an unplaced value has none."""
+
+    cells: set[str] = set()
+    value = ai.values.get("activity_quantity") if ai is not None else None
+    if value is not None and value.located:
+        cells.add(str(value.source_reference.get("source_reference_id") or ""))
+    item = (rule or {}).get("activity_quantity")
+    if item is not None and _has_value(item):
+        cells.add(str((item.get("source_reference") or {}).get("source_reference_id") or ""))
+    cells.discard("")
+    return cells
+
+
+def _possible_doubles(rows: Sequence[tuple[AiRecord | None, int | None]],
+                      rules: Sequence[Mapping[str, Mapping[str, Any]]]) -> set[int]:
+    """The positions of records only one reader found whose usage may already be in another record: a period that
+    overlaps another record's, or a quantity read from the same cell. They are flagged ``possible_double_count`` (never
+    accepted in bulk), so the same usage is never counted twice unless a person chooses it."""
+
+    def rule_of(j: int | None) -> Mapping[str, Mapping[str, Any]] | None:
+        return rules[j] if j is not None else None
+
+    def period(row: tuple[AiRecord | None, int | None]) -> tuple[Any, Any]:
+        ai, j = row
+        get = ai.get if ai is not None else _rule_get(rule_of(j) or {})
+        return get("service_period_start"), get("service_period_end")
+
+    out: set[int] = set()
+    for position, row in enumerate(rows):
+        ai, j = row
+        if ai is not None and j is not None:
+            continue  # both readers found it
+        cells = _quantity_cells(ai, rule_of(j))
+        for other_position, other in enumerate(rows):
+            if other_position == position:
+                continue
+            if _overlap(period(row), period(other)) or cells & _quantity_cells(other[0], rule_of(other[1])):
+                out.add(position)
+                break
+    return out
+
+
+def _hold_text(reasons: Sequence[str]) -> str | None:
+    if not reasons:
+        return None
+    return ("Held for a person: " + "; ".join(dict.fromkeys(reasons)) + ". Nothing from this document counts until a "
+            "person checks it and accepts the values.")
 
 
 def _ai_value(name: str, ai: AiRecord | None) -> Value | None:

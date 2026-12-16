@@ -90,8 +90,8 @@ export function AiValueNote({ value }: { value: Pick<ReviewValue, "ai" | "snippe
           <StateIndicator
             dimension="valueProperty"
             value="ai_disagrees"
-            label={AI_VALUE.disagrees}
-            explain={AI_VALUE.disagreesHelp}
+            label={ai.disagrees.readBy === "rules" ? AI_VALUE.rulesDisagree : AI_VALUE.disagrees}
+            explain={ai.disagrees.readBy === "rules" ? AI_VALUE.rulesDisagreeHelp : AI_VALUE.disagreesHelp}
           />
           <div>
             {ai.disagrees.value}

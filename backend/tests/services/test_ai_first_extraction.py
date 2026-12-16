@@ -157,9 +157,11 @@ def rules(type_id: str, parser_output: dict[str, Any]) -> dict[str, Any]:
 
 
 def run(type_id: str, rows: list[tuple[int, str]], ai: FakeAI | None, *, ledger: FakeLedger | None = None,
-        **over: Any) -> tuple[af.AiFirstOutcome, dict[str, Any]]:
+        rules_edit: Any = None, **over: Any) -> tuple[af.AiFirstOutcome, dict[str, Any]]:
     parser_output = pdf(rows)
     rule_result = rules(type_id, parser_output)
+    if rules_edit is not None:
+        rules_edit(rule_result)
     extraction = AiExtraction(settings=settings(**over), client_factory=lambda s: ai, ledger=ledger or FakeLedger())
     fallback_called: list[bool] = []
 
@@ -324,7 +326,7 @@ def test_fuel_contradiction_holds_the_document() -> None:
 def test_document_kind_contradiction_holds_the_document() -> None:
     rows = gas_statement()
     outcome, _ = run(GAS, rows, FakeAI(gas_reply(rows, kind="other")))
-    assert outcome.held and "did not read this document as a natural gas bill" in outcome.held
+    assert outcome.held and "did not read all of this document as a natural gas bill" in outcome.held
 
 
 def test_facility_contradiction_holds_the_document() -> None:

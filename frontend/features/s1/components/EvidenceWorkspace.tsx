@@ -1360,6 +1360,7 @@ function needsYou(item: EvidenceItem): boolean {
   if (item.detectedType == null || item.typeReviewBand === "cannot_determine" || item.typeReviewBand === "needs_review")
     return true;
   if (item.facilityState === "unresolved") return true;
+  if (item.heldReason) return true;
   if (item.relationships.length > 0) return true;
   if (item.processingState === "extracted" && item.fieldsExpectedDisplay != null && item.fieldsExtracted < item.fieldsExpectedDisplay)
     return true;
@@ -1371,6 +1372,8 @@ function processingDisplay(item: EvidenceItem): { role: string; label: string; s
   if (item.reading)
     return { role: "active", label: "Reading…", sub: item.reading === "queued" ? "Waiting to be read" : null };
   if (item.processingState === "blocked") return { role: "blocking", label: "Blocked", sub: item.haltReason };
+  if (item.processingState === "extracted" && item.heldReason)
+    return { role: "open", label: "Held for a person", sub: item.heldReason };
   if (item.processingState === "extracted" && item.unreadPages)
     return { role: "open", label: "Partly read", sub: `Pages ${item.unreadPages} could not be read` };
   if (
@@ -1395,6 +1398,7 @@ function issueLines(item: EvidenceItem, all: EvidenceItem[], engagement: Engagem
   if (item.disposition === "withdrawn") return [];
   const lines: string[] = [];
   if (isBlocked(item) && item.haltReason) lines.push(item.haltReason);
+  if (item.processingState === "extracted" && item.heldReason) lines.push(item.heldReason);
   if (
     item.processingState === "extracted" &&
     item.fieldsExpectedDisplay != null &&
