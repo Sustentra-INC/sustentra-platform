@@ -15,6 +15,7 @@ import {
   skippedOfError,
   editField,
   getMethodologyReview,
+  acceptFacilityShares,
   autoReadActive,
   rejectField,
   revealField,
@@ -1268,6 +1269,17 @@ export function BackendMethodologyReview({
     onActivityRef.current = onActivity;
   });
 
+  // PRO-20: a saved facility edit (a share typed, a facility added) changes the share column's labels and its Accept: read
+  // the page again once the save lands.
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  });
+  const facilitiesSavedAt = facilities?.save?.state === "saved" ? facilities.save.savedAt?.getTime() : undefined;
+  useEffect(() => {
+    if (facilitiesSavedAt) void loadRef.current();
+  }, [facilitiesSavedAt]);
+
   useEffect(() => {
     let live = true;
     getMethodologyReview(engagementId)
@@ -1469,6 +1481,8 @@ export function BackendMethodologyReview({
                   lookupZip={facilities.lookupZip}
                   foundFacilities={facilities.foundFacilities}
                   readOnly={facilities.readOnly}
+                  shares={data?.facilityShares}
+                  onAcceptShares={() => void act(() => acceptFacilityShares(engagementId))}
                 />
               )
             : null}

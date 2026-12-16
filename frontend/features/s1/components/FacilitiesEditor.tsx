@@ -2,6 +2,7 @@
 
 import { IconBuilding, IconPin, IconPlus, IconTrash } from "./icons";
 
+import type { FacilityShares } from "../api/methodologyReview";
 import type { EngagementConfig, FacilityOption } from "../types";
 import { numbersOf, sharedNumberNote, sharedNumbers } from "../utils/facilityNumbers";
 import { Dropdown } from "./Dropdown";
@@ -12,7 +13,12 @@ import { ZipRegionHint } from "./ZipRegionHint";
  * The facility list: name, street address, grid region, account and meter numbers. It feeds document placement and
  * Scope 2, and is edited on Methodology review (the "Facilities in the organizational boundary" box). Edits go
  * through the engagement, so they save with the rest of Engagement setup's data.
+ *
+ * PRO-20: with `shares` (Methodology review), each row has a Share (%) cell under a header that names the approach, the
+ * "Changed from" / "Corrected from" labels, and one Accept for the whole list. A plain placeholder for Debo to restyle.
  */
+
+const pct = (n: number) => `${Number(n.toFixed(4))}%`;
 
 let facilitySeq = 0;
 /** A new facility's id: unique within the engagement, stable once saved. */
@@ -28,6 +34,8 @@ export function FacilitiesEditor({
   lookupZip,
   foundFacilities = [],
   readOnly = false,
+  shares,
+  onAcceptShares,
 }: {
   engagement: EngagementConfig;
   onChange: (next: EngagementConfig) => void;
@@ -38,6 +46,10 @@ export function FacilitiesEditor({
   /** Facilities named on uploaded bills that match no facility yet. */
   foundFacilities?: { name: string; address: string | null }[];
   readOnly?: boolean;
+  /** The share column (Methodology review only): the server's view of the list. */
+  shares?: FacilityShares;
+  /** The one Accept for the whole share list. */
+  onAcceptShares?: () => void;
 }) {
   const set = (facilities: FacilityOption[]) => onChange({ ...engagement, facilities });
   function addFacility(seed?: { name: string; address: string | null }) {
@@ -47,12 +59,16 @@ export function FacilitiesEditor({
     set(engagement.facilities.map((f) => (f.facilityId === facilityId ? { ...f, ...patch } : f)));
   const removeFacility = (facilityId: string) => set(engagement.facilities.filter((f) => f.facilityId !== facilityId));
   const shared = sharedNumbers(engagement.facilities);
+  const equity = shares?.approach === "Equity Share";
+  const shareHeader = shares?.approach ? `Share (${shares.approach})` : "Share (%)";
+  const shareRow = (facilityId: string) => shares?.rows.find((r) => r.facilityId === facilityId);
 
   return (
     <fieldset className="s1-fac-set" disabled={readOnly}>
       <div className="s1-people">
         {engagement.facilities.length ? (
           <div className="s1-fac">
+            {shares ? <div className="s1-fac__share-head">{shareHeader}</div> : null}
             {engagement.facilities.map((f) => (
               <div className="s1-fac__row" key={f.facilityId}>
                 <span aria-hidden="true" className="s1-fac__icon">
@@ -82,6 +98,29 @@ export function FacilitiesEditor({
                       />
                     </div>
                   </>
+                ) : null}
+                {shares ? (
+                  <div className="s1-fac__share">
+                    {equity ? (
+                      <input
+                        className="s1-input"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="any"
+                        aria-label={`${shareHeader}, ${f.name || "facility"}`}
+                        value={f.sharePct ?? ""}
+                        onChange={(e) => {
+                          const n = e.target.value === "" ? undefined : Number(e.target.value);
+                          patchFacility(f.facilityId, { sharePct: n !== undefined && Number.isFinite(n) ? n : undefined });
+                        }}
+                      />
+                    ) : (
+                      <span aria-label={`${shareHeader}, ${f.name || "facility"}`}>{pct(shareRow(f.facilityId)?.sharePct ?? 100)}</span>
+                    )}
+                    {shareRow(f.facilityId)?.changedFromPct != null ? <span className="s1-muted">Changed from {pct(shareRow(f.facilityId)!.changedFromPct!)}</span> : null}
+                    {shareRow(f.facilityId)?.correctedFromPct != null ? <span className="s1-muted">Corrected from {pct(shareRow(f.facilityId)!.correctedFromPct!)}</span> : null}
+                  </div>
                 ) : null}
                 <button className="s1-button s1-button--icon" type="button" aria-label={`Remove ${f.name || "facility"}`} onClick={() => removeFacility(f.facilityId)}>
                   <IconTrash size={16} aria-hidden="true" />
@@ -125,6 +164,15 @@ export function FacilitiesEditor({
         <button className="s1-button s1-button--soft s1-people__add" type="button" onClick={() => addFacility()}>
           <IconPlus size={15} aria-hidden="true" /> Add facility
         </button>
+        {shares && shares.state !== "no_approach" && engagement.facilities.length ? (
+          shares.state === "accepted" ? (
+            <span className="s1-fac__share-state">Accepted</span>
+          ) : onAcceptShares ? (
+            <button className="s1-button s1-button--compact" type="button" onClick={onAcceptShares}>
+              Accept
+            </button>
+          ) : null
+        ) : null}
       </div>
     </fieldset>
   );

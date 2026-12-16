@@ -1,5 +1,6 @@
-"""BE-11b: the consolidated share comes from the consolidation approach confirmed on Methodology review and is applied
-on each facility and fuel calculation line; the category, scope and inventory totals, the comparisons and the workpaper
+"""BE-11b / PRO-20: the consolidated share comes from the consolidation approach accepted on Methodology review (control:
+every facility 100%; Equity Share: the share entered on each facility row) and is applied on each facility and fuel
+calculation line; the category, scope and inventory totals, the comparisons and the workpaper
 export add up the share-adjusted lines.
 
 Every expected number below is worked by hand from the EPA Hub 2025 factors (Table 1 natural gas 53.06 kg CO2, 1 g CH4,
@@ -55,24 +56,15 @@ def entity(name: str, facilities: list[str], equity: float | None = None, includ
                      "financial_control": financial_control, "included": included})
 
 
-def methodology(approach: str, rows: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
-    records: dict[str, Any] = {cb.APPROACH_FIELD: accepted(approach)}
-    records.update({f"entity:{key}": row for key, row in rows.items()})
-    return cb.basis_from_records(records)
+def basis(approach: str, shares: dict[str, float | None] | None = None) -> dict[str, Any]:
+    """An accepted approach and the share entered on each facility row (PRO-20); no entity is needed."""
+
+    return {"approach": approach, "entities": [], "facility_shares": dict(shares or {})}
 
 
-EQUITY = methodology("Equity Share", {
-    "aaaa": entity("Acme Holdings", ["Kansas City Plant"], equity=100.0),
-    "bbbb": entity("Acme Midwest JV", ["St Louis Plant"], equity=50.0),
-    "cccc": entity("Acme Windy City", ["Chicago Plant"], equity=0.0)})
-FINANCIAL = methodology("Financial Control", {  # A and B are controlled (in), C is not
-    "aaaa": entity("Acme Holdings", ["Kansas City Plant"], included="Yes"),
-    "bbbb": entity("Acme Midwest JV", ["St Louis Plant"], included="Yes"),
-    "cccc": entity("Acme Windy City", ["Chicago Plant"], included="No")})
-OPERATIONAL = methodology("Operational Control", {  # A and C are operated by the company, the JV (B) is not
-    "aaaa": entity("Acme Holdings", ["Kansas City Plant"], included="Yes"),
-    "bbbb": entity("Acme Midwest JV", ["St Louis Plant"], included="No"),
-    "cccc": entity("Acme Windy City", ["Chicago Plant"], included="Yes")})
+EQUITY = basis("Equity Share", {A: 100.0, B: 50.0, C: 0.0})
+FINANCIAL = basis("Financial Control", {A: 10.0, B: 80.0, C: 0.0})  # an entered share is not read under control
+OPERATIONAL = basis("Operational Control")
 # Setup's shares are made different from every answer above, to show the approach wins over them
 SETUP = {A: 10.0, B: 80.0, C: 100.0}
 SETUP_100_50_0 = {A: 100.0, B: 50.0, C: 0.0}
@@ -211,14 +203,13 @@ def test_where_each_share_comes_from_is_on_the_line_and_in_the_trace() -> None:
     b = line(response, B, "natural-gas")
     assert b["consolidated_share_source"] == {
         "kind": "methodology", "field": "consolidation_approach", "approach": "Equity Share",
-        "entity": "Acme Midwest JV", "entity_field": "entity:bbbb", "basis": "equity_share_pct",
-        "matched_by": "name"}
+        "facility": "St Louis Plant", "basis": "facility_share"}
     assert b["excluded_from_boundary"] is False
     share = b["trace"]["inputs"]["share"]
     assert share["kind"] == "methodology" and share["depends_on"] == ["share"]
     assert share["recomputed"]["value"] == 50.0
     assert share["recomputed"]["source"] == {"kind": "methodology", "field": "consolidation_approach",
-                                             "label": "Equity Share: Acme Midwest JV"}
+                                             "label": "Equity Share: the share entered for this facility"}
     jsonschema.validate(b["trace"], SCHEMA)
     c = line(response, C, "natural-gas")  # equity 0%: outside the boundary, kept and marked, counted nowhere
     assert c["excluded_from_boundary"] is True and "outside_consolidation_boundary" in c["flags"]
@@ -227,53 +218,66 @@ def test_where_each_share_comes_from_is_on_the_line_and_in_the_trace() -> None:
     assert response["calculation_line_inputs"]["consolidation_approach"] == "Equity Share"
 
 
-# --- financial control and operational control --------------------------------------------------------------------
-def test_financial_control_in_is_100_out_is_0_and_the_totals_follow() -> None:
-    response = run(gas_store(), FINANCIAL, SETUP)
-    assert [line(response, f, "natural-gas")["consolidated_share_pct"] for f in (A, B, C)] == [100.0, 100.0, 0.0]
+# --- financial control and operational control: every facility in the boundary counts 100% (Sky, 15 Dec) -------------
+FULL_CO2E = 53.1145 + 21.2458 + 10.6229 + 11.48162  # 96.46482: the four lines in full
+
+
+@pytest.mark.parametrize("approach", ["Financial Control", "Operational Control"])
+def test_under_either_control_approach_every_facility_counts_100_with_no_entity(approach: str) -> None:
+    chosen = FINANCIAL if approach == "Financial Control" else OPERATIONAL
+    response = run(gas_store(), chosen, SETUP, with_traces=True)
+    assert [line(response, f, "natural-gas")["consolidated_share_pct"] for f in (A, B, C)] == [100.0, 100.0, 100.0]
     assert line(response, B, "propane")["consolidated_share_pct"] == 100.0
     source = line(response, B, "natural-gas")["consolidated_share_source"]
-    assert source["kind"] == "methodology" and source["approach"] == "Financial Control"
-    assert source["basis"] == "included" and source["entity"] == "Acme Midwest JV"
-    assert line(response, C, "natural-gas")["excluded_from_boundary"] is True
-    assert line(response, B, "natural-gas")["excluded_from_boundary"] is False
-    mass = total([NG_A, NG_B, PROPANE_B])  # C is out; A and B count in full
-    assert mass["CO2"] == close(53.06 + 21.224 + 11.44)  # 85.724
-    assert mass["CH4"] == close(0.001 + 0.0004 + 0.00054)  # 0.00194
-    assert mass["N2O"] == close(0.0001 + 0.00004 + 0.0001)  # 0.00024
-    assert 85.724 + 0.00194 * 28 + 0.00024 * 265 == close(85.84192)
-    assert 53.1145 + 21.2458 + 11.48162 == close(85.84192)
+    assert source == {"kind": "methodology", "field": "consolidation_approach", "approach": approach,
+                      "facility": "St Louis Plant", "basis": "control"}
+    traced = line(response, B, "natural-gas")["trace"]["inputs"]["share"]["recomputed"]["source"]
+    assert traced["label"] == f"{approach}: every facility in the boundary counts in full"
+    assert not any(line(response, f, "natural-gas")["excluded_from_boundary"] for f in (A, B, C))
+    mass = total([NG_A, NG_B, NG_C, PROPANE_B])
+    assert mass["CO2"] == close(53.06 + 21.224 + 10.612 + 11.44)  # 96.336
+    assert 96.336 + 0.00214 * 28 + 0.00026 * 265 == close(FULL_CO2E)
     category = response["categories"]["stationary_combustion"]
     for gas in GWP:
         assert category["total_mass_t"][gas] == close(mass[gas])
-    assert category["total_co2e"] == close(85.84192)
-    assert response["scope_totals"]["scope1"]["total_co2e"] == close(85.84192)
-    assert response["rollup"]["nodes"]["inventory_location_total"]["co2e_t"] == close(85.84192)
-    by_key = {c["key"]: c for c in run(gas_store(), FINANCIAL, SETUP, reported={"scope1_total": 90.0})["comparisons"]}
-    assert by_key["scope1_total"]["difference"] == close(85.84192 - 90.0)  # -4.15808
-    assert by_key["scope1_total"]["difference_pct"] == close((85.84192 - 90.0) / 90.0 * 100)  # -4.6200...
-    assert by_key["scope1_total"]["status"] == "within_tolerance"
-    assert response["consolidation_approach"] == "Financial Control"
+    assert category["total_co2e"] == close(FULL_CO2E)
+    assert response["scope_totals"]["scope1"]["total_co2e"] == close(FULL_CO2E)
+    assert not [i for i in response["needs_input"] if i["kind"].startswith("consolidated_share")]
+    assert response["consolidation_approach"] == approach
 
 
-def test_operational_control_decides_by_who_operates_the_facility() -> None:
-    response = run(gas_store(), OPERATIONAL, SETUP)
-    assert [line(response, f, "natural-gas")["consolidated_share_pct"] for f in (A, B, C)] == [100.0, 0.0, 100.0]
-    assert line(response, B, "propane")["excluded_from_boundary"] is True
-    assert line(response, C, "natural-gas")["excluded_from_boundary"] is False
-    mass = total([NG_A, NG_C])  # the JV (B) is out: no natural gas and no propane of B
-    assert mass["CO2"] == close(53.06 + 10.612) and mass["CH4"] == close(0.0012) and mass["N2O"] == close(0.00012)
-    assert 63.672 + 0.0012 * 28 + 0.00012 * 265 == close(63.7374)  # 63.672 + 0.0336 + 0.0318
-    assert 53.1145 + 10.6229 == close(63.7374)
-    category = response["categories"]["stationary_combustion"]
-    assert category["total_co2e"] == close(63.7374)
-    for gas in GWP:
-        assert category["total_mass_t"][gas] == close(mass[gas])
-    # the propane the JV bought is in no total, and its category line holds exactly 0
-    propane = next(ln for ln in category["lines"] if ln["key"] == "Propane")
-    assert propane["mass_t"] == {"CO2": 0.0, "CH4": 0.0, "N2O": 0.0}
-    assert response["scope_totals"]["scope1"]["total_co2e"] == close(63.7374)
-    assert response["consolidation_approach"] == "Operational Control"
+def test_entities_no_longer_decide_a_share() -> None:
+    """An Entities table that leaves a facility out, or lists it at another %, changes nothing (PRO-20)."""
+
+    with_entities = {**OPERATIONAL, "entities": [{"field_id": "entity:x", "name": "JV", "facilities": ["Chicago Plant"],
+                                                  "equity_share_pct": 10.0, "included": "No", "financial_control": 5.0}],
+                     "mapping": {B: "entity:x"}}
+    assert run(gas_store(), with_entities)["scope_totals"] == run(gas_store(), OPERATIONAL)["scope_totals"]
+    equity_entities = {**EQUITY, "entities": with_entities["entities"], "mapping": {B: "entity:x"}}
+    assert line(run(gas_store(), equity_entities), B, "natural-gas")["consolidated_share_pct"] == 50.0
+
+
+def test_the_hand_worked_figures_one_facility_no_entities() -> None:
+    """1,000 MMBtu natural gas at Kansas City (Hub 2025: 53.06 kg CO2 per MMBtu): 53.06 t CO2 under Operational
+    Control, never 0; 21.224 t at a 40% equity share; flagged, not counted, with no equity share entered."""
+
+    store = FakeStore()
+    store.add_document("G-A", "CT-S1-FUELQTY", [_gas(1000)])
+    operational = run(store, basis("Operational Control"))
+    assert line(operational, A, "natural-gas")["results"]["share_adjusted"]["mass_t"]["CO2"] == close(53.06)
+    assert operational["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == close(53.06)
+    equity40 = run(store, basis("Equity Share", {A: 40.0}))
+    assert 1000 * 53.06 / 1000 * 40 / 100 == close(21.224)
+    assert line(equity40, A, "natural-gas")["results"]["share_adjusted"]["mass_t"]["CO2"] == close(21.224)
+    assert equity40["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == close(21.224)
+    missing = run(store, basis("Equity Share", {A: None}))
+    gas_a = line(missing, A, "natural-gas")
+    assert gas_a["share_unmapped"] is True and gas_a["consolidated_share_pct"] is None
+    assert gas_a["results"]["total_co2e_t"] is None and gas_a["results"]["sum_co2e_t"] == close(53.1145)
+    [item] = [i for i in missing["needs_input"] if i["kind"] == "consolidated_share_unmapped"]
+    assert item["reason"] == cb.NO_FACILITY_SHARE and item["facility_id"] == A
+    assert item["message"] == ("Kansas City Plant: no share is entered for this facility under Equity Share on "
+                               "Methodology review, so it is not counted until a reviewer enters its share.")
 
 
 # --- no approach accepted: every share is 100, whatever Setup holds ------------------------------------------------
@@ -304,34 +308,28 @@ def test_setup_shares_are_still_accepted_on_input_but_never_change_a_number_unde
     assert run(gas_store(), EQUITY, SETUP)["scope_totals"] == run(gas_store(), EQUITY)["scope_totals"]
 
 
-def jv_near_miss() -> dict[str, Any] | None:
-    """The 50% joint venture lists its plant as the report wrote it, not as Setup names it."""
+def jv_near_miss() -> dict[str, Any]:
+    """Equity Share with no share entered for St Louis Plant."""
 
-    return methodology("Equity Share", {
-        "aaaa": entity("Acme Holdings", ["Kansas City Plant"], equity=100.0),
-        "bbbb": entity("Acme Midwest JV", ["St. Louis Plant, MO"], equity=50.0),  # Setup: "St Louis Plant"
-        "cccc": entity("Acme Windy City", ["Chicago Plant"], equity=0.0)})
+    return basis("Equity Share", {A: 100.0, C: 0.0})
 
 
-def test_a_facility_the_approach_cannot_tie_to_an_entity_is_never_counted_at_100_or_at_setups_share() -> None:
+def test_a_facility_with_no_equity_share_entered_is_never_counted_at_100_or_at_setups_share() -> None:
     response = run(gas_store(), jv_near_miss(), {A: 90.0, B: 100.0, C: 100.0})  # Setup says 100 for B: must not be used
     gas_b = line(response, B, "natural-gas")
     assert gas_b["share_unmapped"] is True and gas_b["consolidated_share_pct"] is None
     assert gas_b["results"]["total_co2e_t"] is None and gas_b["results"]["share_adjusted"] is None
     assert gas_b["consolidated_share_source"]["kind"] == "unmapped"
-    assert gas_b["consolidated_share_source"]["unresolved"] == cb.NOT_IN_ANY_ENTITY
-    assert {c["entity"] for c in gas_b["consolidated_share_source"]["candidates"]} == {
-        "Acme Holdings", "Acme Midwest JV", "Acme Windy City"}
+    assert gas_b["consolidated_share_source"]["unresolved"] == cb.NO_FACILITY_SHARE
     assert gas_b["results"]["sum_co2e_t"] == close(21.2458)  # its pre-share figure is still shown
     assert "consolidated_share_unmapped" in gas_b["flags"]
-    # A (100%) and C (equity 0%) are mapped by name; B counts 0 in the totals, a lower bound
+    # A (100%) and C (0%) have shares; B counts 0 in the totals, a lower bound
     category = response["categories"]["stationary_combustion"]
-    assert category["total_co2e"] == close(53.1145)  # A only: B (gas and propane) is out until it is mapped
+    assert category["total_co2e"] == close(53.1145)  # A only: B (gas and propane) is out until its share is entered
     assert response["scope_totals"]["scope1"]["total_co2e"] == close(53.1145)
     items = [i for i in response["needs_input"] if i["kind"] == "consolidated_share_unmapped"]
     assert len(items) == 1 and items[0]["category"] == "stationary_combustion"
     assert items[0]["facility_id"] == B and "St Louis Plant" in items[0]["message"]
-    assert {c["entity"] for c in items[0]["candidates"]} == {"Acme Holdings", "Acme Midwest JV", "Acme Windy City"}
     # the total is never judged complete: the comparison and the roll-up say the inputs are incomplete
     by_key = {c["key"]: c for c in run(gas_store(), jv_near_miss(), reported={"scope1_total": 69.0})["comparisons"]}
     assert by_key["scope1_total"]["inputs_incomplete"] is True
@@ -344,22 +342,6 @@ def test_with_no_approach_confirmed_nothing_is_unmapped_and_the_default_is_label
     assert not [i for i in response["needs_input"] if i["kind"].startswith("consolidated_share")]
     assert line(response, A, "natural-gas")["consolidated_share_source"]["kind"] == "default"
     assert line(response, A, "natural-gas")["share_unmapped"] is False
-
-
-def test_a_reviewers_mapping_ties_the_facility_to_its_entity_and_wins_over_the_name() -> None:
-    basis = {**jv_near_miss(), "mapping": {B: "entity:bbbb"}}
-    response = run(gas_store(), basis, SETUP)
-    gas_b = line(response, B, "natural-gas")
-    assert gas_b["consolidated_share_pct"] == 50.0 and gas_b["share_unmapped"] is False
-    assert gas_b["consolidated_share_source"]["matched_by"] == "reviewer"
-    assert response["categories"]["stationary_combustion"]["total_co2e"] == close(69.47821)  # the 100 / 50 / 0 example
-    assert not [i for i in response["needs_input"] if i["kind"] == "consolidated_share_unmapped"]
-    # a mapping to an entity that is not confirmed (any more) decides nothing
-    stale = {**jv_near_miss(), "mapping": {B: "entity:gone"}}
-    assert line(run(gas_store(), stale, SETUP), B, "natural-gas")["share_unmapped"] is True
-    # and it wins over a name that points to another entity
-    other = {**EQUITY, "mapping": {B: "entity:aaaa"}}
-    assert line(run(gas_store(), other, SETUP), B, "natural-gas")["consolidated_share_pct"] == 100.0
 
 
 def test_the_trace_of_a_line_with_no_approach_accepted_says_so() -> None:
@@ -385,9 +367,7 @@ def test_certificates_with_a_facility_below_100_always_raise_the_open_item() -> 
     assert not [i for i in only_gas["needs_input"] if i["kind"] == "certificates_vs_boundary"]
     # no certificates, or every share at 100: no item
     assert not [i for i in run(energy_store(), EQUITY, SETUP)["needs_input"] if i["kind"] == "certificates_vs_boundary"]
-    full = methodology("Equity Share", {k: entity(n, [f], equity=100.0) for k, n, f in (
-        ("aaaa", "Acme Holdings", "Kansas City Plant"), ("bbbb", "Acme Midwest JV", "St Louis Plant"),
-        ("cccc", "Acme Windy City", "Chicago Plant"))})
+    full = basis("Equity Share", {A: 100.0, B: 100.0, C: 100.0})
     assert not [i for i in run(energy_store(), full, SETUP, certificates=[{"label": "RECs", "mwh": 600}])["needs_input"]
                 if i["kind"] == "certificates_vs_boundary"]
 
@@ -426,9 +406,7 @@ def test_a_record_moved_off_a_facility_at_50_percent_onto_a_line_at_100_names_bo
 
 
 def test_a_record_moved_between_facilities_with_the_same_share_or_not_moved_raises_nothing() -> None:
-    same = methodology("Financial Control", {k: entity(n, [f], included="Yes") for k, n, f in (
-        ("aaaa", "Acme Holdings", "Kansas City Plant"), ("bbbb", "Acme Midwest JV", "St Louis Plant"),
-        ("cccc", "Acme Windy City", "Chicago Plant"))})
+    same = FINANCIAL
     assert not [i for i in moved(("G-B", B, A), same)["needs_input"] if i["kind"] == "moved_across_share"]
     assert not [i for i in run(gas_store(), EQUITY, SETUP)["needs_input"] if i["kind"] == "moved_across_share"]
 
@@ -449,12 +427,8 @@ def test_a_failure_in_the_shares_gives_the_pre_share_totals_and_an_open_item(mon
 # --- every share at 100: nothing changes ---------------------------------------------------------------------------
 def test_with_every_share_at_100_every_total_is_exactly_what_it_was() -> None:
     plain = run(gas_store())
-    all_in = methodology("Equity Share", {k: entity(n, [f], equity=100.0) for k, n, f in (
-        ("aaaa", "Acme Holdings", "Kansas City Plant"), ("bbbb", "Acme Midwest JV", "St Louis Plant"),
-        ("cccc", "Acme Windy City", "Chicago Plant"))})
-    control = methodology("Financial Control", {k: entity(n, [f], included="Yes") for k, n, f in (
-        ("aaaa", "Acme Holdings", "Kansas City Plant"), ("bbbb", "Acme Midwest JV", "St Louis Plant"),
-        ("cccc", "Acme Windy City", "Chicago Plant"))})
+    all_in = basis("Equity Share", {A: 100.0, B: 100.0, C: 100.0})
+    control = FINANCIAL
     for other in (run(gas_store(), all_in), run(gas_store(), None, {A: 100.0, B: 100.0, C: 100.0}),
                   run(gas_store(), control)):
         for key in ("categories", "scope_totals", "comparisons", "rollup", "needs_input"):
@@ -595,119 +569,51 @@ def test_a_decided_emission_factor_at_a_50_percent_facility_moves_location_and_m
 
 
 # --- hostile Methodology data ------------------------------------------------------------------------------------
-def basis_of(rows: dict[str, Any], approach: Any = "Equity Share") -> dict[str, Any] | None:
-    return cb.basis_from_records({cb.APPROACH_FIELD: accepted(approach), **{f"entity:{k}": v for k, v in rows.items()}})
+def basis_of(approach: Any = "Equity Share") -> dict[str, Any] | None:
+    return cb.basis_from_records({cb.APPROACH_FIELD: accepted(approach)})
 
 
-def test_only_a_confirmed_approach_and_confirmed_entities_count() -> None:
-    row = entity("JV", ["St Louis Plant"], equity=40.0)
+def test_only_an_accepted_approach_counts() -> None:
     assert cb.basis_from_records({}) is None
     assert cb.basis_from_records({cb.APPROACH_FIELD: {"decision": None, "suggestion": {"value": "Equity Share"}}}) is None
     assert cb.basis_from_records({cb.APPROACH_FIELD: accepted("Equity Share", "rejected")}) is None
+    assert cb.basis_from_records({cb.APPROACH_FIELD: accepted("Equity Share", "edited")}) is None
     assert cb.basis_from_records({cb.APPROACH_FIELD: accepted("Whatever Control")}) is None
     assert cb.basis_from_records({cb.APPROACH_FIELD: accepted(None)}) is None
     assert cb.basis_from_records({cb.APPROACH_FIELD: {**accepted("Equity Share"), "removed": True}}) is None
-    pending = {"decision": None, "suggestion": {"value": {"name": "JV", "facilities": ["St Louis Plant"],
-                                                          "equity_share_pct": 99.0, "included": "Yes"}}}
-    removed = {**row, "removed": True}
-    got = basis_of({"a": row, "b": pending, "c": removed, "d": accepted("not an entity"),
-                    "e": accepted({"name": "X", "facilities": "St Louis Plant"})})
-    assert got is not None and [e["name"] for e in got["entities"]] == ["JV", "X"]
-    assert cb.resolve(got, "St Louis Plant").pct == 40.0  # the pending 99 and the removed row decide nothing
+    assert (basis_of() or {})["approach"] == "Equity Share"
 
 
-@pytest.mark.parametrize("name", ["st louis plant", "  St   Louis\tPlant ", "ST LOUIS PLANT"])
-def test_a_facility_is_matched_to_its_entity_by_name_ignoring_case_and_spacing(name: str) -> None:
-    got = basis_of({"a": entity("JV", ["St Louis Plant"], equity=40.0)})
-    assert cb.resolve(got, name) == cb.Share(40.0, {
-        "kind": "methodology", "field": "consolidation_approach", "approach": "Equity Share", "entity": "JV",
-        "entity_field": "entity:a", "basis": "equity_share_pct", "matched_by": "name"})
+@pytest.mark.parametrize("value", [None, "40", "forty", True, False, [40], {"pct": 40}, float("nan"), float("inf"),
+                                   -0.1, 100.1, 1000])
+def test_an_entered_share_that_is_not_0_to_100_is_no_share_never_a_guess(value: Any) -> None:
+    settings = {"facilities": [{"facilityId": "f1", "name": "Plant", "sharePct": value}]}
+    shares = cb.facility_shares(settings)
+    assert shares == {"f1": None}
+    share = cb.resolve({**basis("Equity Share"), "facility_shares": shares}, "Plant", "f1")
+    assert share.unmapped and share.pct == 0.0 and share.source["unresolved"] == cb.NO_FACILITY_SHARE
+    # under control the same row counts 100: nothing to enter
+    assert cb.resolve({**basis("Operational Control"), "facility_shares": shares}, "Plant", "f1").pct == 100.0
 
 
-def test_unicode_names_and_hostile_values_never_raise_and_never_guess() -> None:
-    got = basis_of({"a": entity("Werk GmbH", ["Zürich Werk Süd", "日本工場"], equity=12.5)})
-    assert cb.resolve(got, "zürich werk süd").pct == 12.5
-    assert cb.resolve(got, "日本工場").pct == 12.5
-    for facility in (None, "", "   ", "x" * 100_000, "Zurich Werk Sud"):  # blank, huge, near-miss
-        share = cb.resolve(got, facility)  # never 100 once an approach is confirmed
-        assert share.unmapped and share.pct == 0.0 and share.source["kind"] == "unmapped"
-        assert share.source["unresolved"] == cb.NOT_IN_ANY_ENTITY
-    # a name in two entities is ambiguous: unmapped, the two candidates named, never the first match
-    twice = basis_of({"a": entity("A", ["Plant"], equity=10.0), "b": entity("B", ["plant"], equity=20.0)})
-    share = cb.resolve(twice, "Plant")
-    assert share.unmapped and share.source["unresolved"] == cb.IN_SEVERAL_ENTITIES
-    assert [c["entity"] for c in share.source["candidates"]] == ["A", "B"]
-    # ... until a reviewer maps it
-    assert cb.resolve({**twice, "mapping": {"fac": "entity:b"}}, "Plant", "fac").pct == 20.0
-    # an entity that does not state what the approach needs
-    assert cb.resolve(basis_of({"a": entity("A", ["Plant"], equity=None)}), "Plant").source["unresolved"] == (
-        cb.NO_EQUITY_SHARE)
-    control = basis_of({"a": entity("A", ["Plant"], included=None)}, "Financial Control")
-    share = cb.resolve(control, "Plant")
-    assert share.unmapped and share.source["unresolved"] == cb.NOT_INCLUDED_CONFIRMED
-    # with no approach at all, the share is 100, labelled as the default
+def test_facility_shares_read_the_boundary_list_and_ignore_hostile_rows() -> None:
+    settings = {"facilities": [{"facilityId": "f1", "name": "Zürich Werk Süd", "sharePct": 12.5},
+                               {"name": "日本工場", "sharePct": 0}, {"facilityId": "f3", "name": "", "sharePct": 50},
+                               "not a facility", {"facilityId": "f4", "name": "x" * 10_000}]}
+    # a row with no id takes its anchor from the name, as its calculation line does (``facility_anchor_id``)
+    assert cb.facility_shares(settings) == {"f1": 12.5, "name-none": 0.0, "f4": None}
+    assert cb.facility_shares(None) == {} and cb.facility_shares({"facilities": "nope"}) == {}
+    # a facility the list does not know has no share under Equity Share, 100 under control
+    assert cb.resolve(basis("Equity Share", {"f1": 12.5}), "Elsewhere", "other").unmapped
+    assert cb.resolve(basis("Equity Share", {"f1": 12.5}), "Zürich Werk Süd", "f1").pct == 12.5
     assert cb.resolve(None, "Plant") == cb.Share(100.0, {"kind": "default", "field": "consolidation_approach"})
 
 
-def test_zero_is_outside_the_boundary_under_every_approach() -> None:
-    assert cb.resolve(basis_of({"a": entity("A", ["P"], equity=0.0)}), "P").excluded is True
-    assert cb.resolve(basis_of({"a": entity("A", ["P"], included="No")}, "Operational Control"), "P").excluded
-    assert cb.resolve(basis_of({"a": entity("A", ["P"], included="Yes")}, "Operational Control"), "P") == cb.Share(
-        100.0, {"kind": "methodology", "field": "consolidation_approach", "approach": "Operational Control",
-                "entity": "A", "entity_field": "entity:a", "basis": "included", "matched_by": "name"})
+def test_zero_is_outside_the_boundary_under_equity_and_never_under_control() -> None:
+    assert cb.resolve(basis("Equity Share", {"p": 0.0}), "P", "p").excluded is True
+    assert cb.resolve(basis("Operational Control", {"p": 0.0}), "P", "p").excluded is False
+    assert cb.resolve(basis("Financial Control", {"p": 0.0}), "P", "p").pct == 100.0
     assert cb.resolve(None, "P").excluded is False
-
-
-# --- Financial Control: the joint venture % the company discloses (MVP-437) --------------------------------------------
-def test_financial_control_uses_the_joint_venture_pct_the_company_discloses() -> None:
-    basis = basis_of({"a": entity("JV", ["P"], included="Yes", financial_control=60.0)}, "Financial Control")
-    assert cb.resolve(basis, "P") == cb.Share(60.0, {
-        "kind": "methodology", "field": "consolidation_approach", "approach": "Financial Control", "entity": "JV",
-        "entity_field": "entity:a", "basis": "financial_control", "matched_by": "name"})
-    assert cb.resolve(basis_of({"a": entity("JV", ["P"], included="Yes", financial_control=0)}, "Financial Control"),
-                      "P").excluded  # a disclosed 0 is outside the boundary
-    assert cb.resolve(basis_of({"a": entity("JV", ["P"], financial_control=100)}, "Financial Control"), "P").pct == 100.0
-    # the in-scope answer is needed only when no % is disclosed; with none stated, the % counts
-    assert cb.resolve(basis_of({"a": entity("JV", ["P"], included=None, financial_control=40.0)}, "Financial Control"),
-                      "P").pct == 40.0
-    # listed outside the boundary yet a % above 0 is disclosed: a contradiction, so unmapped, never a guess
-    clash = cb.resolve(basis_of({"a": entity("JV", ["P"], included="No", financial_control=40.0)}, "Financial Control"),
-                       "P")
-    assert clash.unmapped and clash.pct == 0.0 and clash.source["unresolved"] == cb.OUTSIDE_BUT_PCT_DISCLOSED
-    both_zero = cb.resolve(basis_of({"a": entity("JV", ["P"], included="No", financial_control=0.0)},
-                                    "Financial Control"), "P")
-    assert not both_zero.unmapped and both_zero.excluded  # out and 0%: they agree
-    # other approaches never read it
-    assert cb.resolve(basis_of({"a": entity("JV", ["P"], included="Yes", financial_control=60.0)}, "Operational Control"),
-                      "P").pct == 100.0
-    assert cb.resolve(basis_of({"a": entity("JV", ["P"], equity=30.0, financial_control=60.0)}), "P").pct == 30.0
-
-
-@pytest.mark.parametrize("value", [None, "60", "sixty", True, False, [60], {"pct": 60}, float("nan")])
-def test_financial_control_that_is_not_a_number_falls_back_to_in_or_out(value: Any) -> None:
-    yes = cb.resolve(basis_of({"a": entity("JV", ["P"], included="Yes", financial_control=value)}, "Financial Control"), "P")
-    no = cb.resolve(basis_of({"a": entity("JV", ["P"], included="No", financial_control=value)}, "Financial Control"), "P")
-    if value != value:  # NaN is a float but not a percentage: not between 0 and 100
-        assert yes.unmapped and yes.source["unresolved"] == cb.FINANCIAL_CONTROL_OUT_OF_RANGE
-        return
-    assert (yes.pct, yes.source["basis"]) == (100.0, "included") and (no.pct, no.excluded) == (0.0, True)
-
-
-@pytest.mark.parametrize("value", [-0.1, 100.1, 1000, -50])
-def test_financial_control_outside_0_to_100_is_unmapped_never_used(value: float) -> None:
-    share = cb.resolve(basis_of({"a": entity("JV", ["P"], included="Yes", financial_control=value)}, "Financial Control"), "P")
-    assert share.unmapped and share.pct == 0.0 and share.source["unresolved"] == cb.FINANCIAL_CONTROL_OUT_OF_RANGE
-
-
-def test_the_open_items_for_a_bad_or_contradicting_pct_say_what_is_wrong() -> None:
-    out = basis_of({"a": entity("Acme JV", ["Kansas City Plant"], included="Yes", financial_control=140.0),
-                    "b": entity("Acme Two", ["St Louis Plant"], included="No", financial_control=30.0),
-                    "c": entity("Acme Three", ["Chicago Plant"], included="Yes")}, "Financial Control")
-    items = {i["facility_id"]: i["message"] for i in run(gas_store(), out)["needs_input"]
-             if i["kind"] == "consolidated_share_unmapped"}
-    assert "disclosed % for Acme JV is not between 0 and 100" in items[A]
-    assert "lists Acme Two outside the boundary but also discloses a %" in items[B]
-    assert C not in items
 
 
 def test_a_line_with_no_facility_is_not_labelled_as_no_approach_when_one_is_accepted() -> None:
@@ -721,21 +627,6 @@ def test_a_notice_is_raised_only_while_shares_are_still_typed_in_setup() -> None
         "Shares typed in Setup are no longer used; shares come from the consolidation approach accepted on "
         "Methodology Review.")}]
     assert "notices" not in run(gas_store(), EQUITY)
-
-
-def test_a_joint_venture_pct_scales_the_numbers_and_the_trace_names_where_it_came_from() -> None:
-    jv = methodology("Financial Control", {
-        "aaaa": entity("Acme Holdings", ["Kansas City Plant"], included="Yes"),
-        "bbbb": entity("Acme Midwest JV", ["St Louis Plant"], included="Yes", financial_control=50.0),
-        "cccc": entity("Acme Windy City", ["Chicago Plant"], included="No")})
-    response = run(gas_store(), jv, with_traces=True)
-    assert response["consolidation_approach"] == "Financial Control"
-    assert [line(response, f, "natural-gas")["consolidated_share_pct"] for f in (A, B, C)] == [100.0, 50.0, 0.0]
-    assert response["categories"]["stationary_combustion"]["total_co2e"] == close(69.47821)  # the 100 / 50 / 0 example
-    source = line(response, B, "natural-gas")["consolidated_share_source"]
-    assert source["basis"] == "financial_control" and source["approach"] == "Financial Control"
-    traced = line(response, B, "natural-gas")["trace"]["inputs"]["share"]["recomputed"]["source"]
-    assert traced["label"] == "Financial Control: Acme Midwest JV (% the company discloses)"
 
 
 # --- hostile engine state ---------------------------------------------------------------------------------------

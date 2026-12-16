@@ -1124,16 +1124,8 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
 def _unmapped_message(name: str, source: dict[str, Any]) -> str:
     """Why a facility's share is unknown, in plain words."""
 
-    entity = (source.get("candidates") or [{}])[0].get("entity") or "the entity"
-    why = source.get("unresolved")
-    if why == basis.FINANCIAL_CONTROL_OUT_OF_RANGE:
-        return (f"{name}: the disclosed % for {entity} is not between 0 and 100, so its share is unknown and it "
-                "counts 0 here until a reviewer corrects it on Methodology review.")
-    if why == basis.OUTSIDE_BUT_PCT_DISCLOSED:
-        return (f"{name}: the company lists {entity} outside the boundary but also discloses a % for it, so its "
-                "share is unknown and it counts 0 here until a reviewer settles which is right on Methodology review.")
-    return (f"{name}: the {source['approach']} entities on Methodology review do not say which entity this facility "
-            "belongs to, so its share is unknown and it counts 0 here until a reviewer maps it to an entity.")
+    return (f"{name}: no share is entered for this facility under {source['approach']} on Methodology review, so it is "
+            "not counted until a reviewer enters its share.")
 
 
 def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRecord],
@@ -1234,7 +1226,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     for bucket in buckets.values():
         pending_unmapped: tuple[tuple[str, str], dict[str, Any]] | None = None
         if bucket.line is not None and bucket.line.anchor_kind == "facility":
-            # BE-11b: the confirmed consolidation approach decides it; Setup's share only when none is confirmed
+            # BE-11b / PRO-20: the accepted approach decides it (control 100, equity the facility's entered share)
             resolved = share_of_facility(bucket.line.anchor_id)
             bucket.share, bucket.share_source, bucket.excluded = resolved.pct, resolved.source, resolved.excluded
             bucket.unmapped = resolved.unmapped

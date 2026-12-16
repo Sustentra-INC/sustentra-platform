@@ -63,7 +63,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
-from backend.app.services import ai_usage, comment_service, ef_source, engagement_service
+from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
 from backend.app.services import calc_line_review as line_store
 from backend.app.services import methodology_issues as issues
 from backend.app.services.company_column import column as company_column, values as company_values
@@ -507,6 +507,9 @@ async def get_methodology_review(
         "row_groups": list(rules.ROW_GROUPS),
         # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
         "ef_sources": ef_source.choice_from_records(stored),
+        # PRO-20: the Organizational boundary box's share column (one row per facility) and the list's one Accept
+        "facility_shares": consolidation_basis.list_view(
+            (consolidation_basis.basis_from_records(stored) or {}).get("approach"), engagement.get("settings")),
         "ai": await ai_status(db, engagement, user),
     }
 
@@ -596,6 +599,35 @@ async def reveal_field(
     await _update_meta(db, engagement, user, reveal=field_id)
     await _audit(db, request, user, engagement, field_id, "reveal", None)
     return {"field_id": field_id, "shown": True}
+
+
+@router.post("/engagements/{engagement_id}/methodology-review/facility-shares/accept", response_model=dict[str, Any])
+async def accept_facility_shares(
+    request: Request,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """PRO-20: the one Accept of the facility share list in the Organizational boundary box. Records the shares as they
+    stand under the accepted approach (``settings.facilityShares``), audited. Declared before ``/{field_id}/accept``."""
+
+    with _busy():
+        locked = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
+    approach = await consolidation_basis.accepted_approach(db, engagement["id"])
+    settings = dict(locked.get("settings") or {})
+    try:
+        record = consolidation_basis.accept_record(approach, settings, str(user.id), stamp(_now()))
+    except consolidation_basis.AcceptRefused as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
+    settings[consolidation_basis.ACCEPTED_KEY] = record
+    await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
+    await write_audit_event(
+        db, "facility_shares_accepted", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
+        target_type="engagement", target_id=str(engagement["id"]),
+        request_id=getattr(request.state, "request_id", None),
+        ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
+        metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
+    return consolidation_basis.list_view(approach, settings)
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/{field_id}/accept", response_model=dict[str, Any])

@@ -456,13 +456,19 @@ def test_nothing_to_accept_is_a_409_that_says_why() -> None:
 
 # --- GWP: a click on the box never stops the calculation (until PR 3's Issue and Resolve) ----------------------------
 
-def line_total(records: dict[str, dict[str, Any]]) -> tuple[Any, float]:
-    """The Kansas City Plant natural gas line's total in t CO2e, and the GWP choice it was calculated with."""
+def line_total(records: dict[str, dict[str, Any]], kc_share: float | None = None) -> tuple[Any, float]:
+    """The Kansas City Plant natural gas line's total in t CO2e, and the GWP choice it was calculated with.
+    ``kc_share``: the share entered on Kansas City Plant's facility row (PRO-20)."""
 
     engagement = _engagement(recalculation={})
+    if kc_share is not None:
+        engagement["settings"]["facilities"] = [{**f, "sharePct": kc_share} if f["facilityId"] == "fac-kc01" else f
+                                                for f in engagement["settings"]["facilities"]]
     engagement["methodology_gwp"] = methodology_gwp.choice_from_records(records)
     engagement["methodology_ef_sources"] = ef_source.choice_from_records(records)
-    engagement[consolidation_basis.ATTACHED] = consolidation_basis.basis_from_records(records)
+    found = consolidation_basis.basis_from_records(records)
+    engagement[consolidation_basis.ATTACHED] = found and {
+        **found, "facility_shares": consolidation_basis.facility_shares(engagement["settings"])}
     result = _service(_gas_store()).recalculate(engagement, _own)
     return result["gwp_blocked"], _by_key(result)[GAS_KC]["results"]["total_co2e_t"]
 
@@ -516,13 +522,14 @@ def test_box_accept_of_the_boundary_box_moves_the_share_as_accepting_the_fields_
     for e in (boxed, single):
         suggest(e, "consolidation_approach", sug("Equity Share"))
         suggest(e, row, sug(entity))
-    # nothing is confirmed: Setup's share (100 %) applies, 3,452.4425 t
-    assert line_total(rows_of(boxed)) == (None, pytest.approx(3452.4425))
+    # nothing is confirmed: every share is 100 %, 3,452.4425 t (the 50 % on the facility row waits for the approach)
+    assert line_total(rows_of(boxed), 50) == (None, pytest.approx(3452.4425))
     assert set(accept_box(boxed, "boundary").json()["accepted"]) == {"consolidation_approach", row}
     for field_id in ("consolidation_approach", row):
         act(single, field_id, "accept")
-    # Equity Share, the entity at 50 %: 3,452.4425 x 0.5 = 1,726.22125 t, the same either way
-    assert line_total(rows_of(boxed)) == line_total(rows_of(single)) == (None, pytest.approx(1726.22125))
+    # Equity Share, the facility row at 50 % (PRO-20: the entity's 50 % no longer decides it): 3,452.4425 x 0.5 =
+    # 1,726.22125 t, the same either way
+    assert line_total(rows_of(boxed), 50) == line_total(rows_of(single), 50) == (None, pytest.approx(1726.22125))
 
 
 # --- the audit trail ---------------------------------------------------------------------------------------------------
