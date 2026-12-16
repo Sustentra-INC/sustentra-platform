@@ -52,6 +52,7 @@ from backend.app.services.stationary_combustion_extractor import (
     parse_date,
     parse_dates,
     parse_number,
+    record_number,
     slash_dates_are_day_first,
 )
 
@@ -1417,7 +1418,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         """The quantity of ``records[position]`` is the sum of the kept lines right above it (two or more, back to some
         line) or of the lines above it that carry its own card."""
 
-        total = parse_number(records[position].quantity.raw)
+        total = record_number(records[position])
         above = [r for r in records[:position] if id(r) not in dropped]
         if total is None:
             return False
@@ -1427,7 +1428,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             same = [r for r in above if (c := r.extra.get("card")) is not None and _norm(c.raw) == _norm(card.raw)]
             pools.append(same if len(same) >= 2 else [])
         for pool in pools:
-            quantities = [parse_number(r.quantity.raw) for r in pool]
+            quantities = [record_number(r) for r in pool]
             if pool and all(q is not None for q in quantities):
                 value = math.fsum(q[0] for q in quantities if q is not None)
                 if value > 0 and abs(total[0] - value) <= max(MobileCombustionExtractor._SUM_TOLERANCE * value, 0.01):
@@ -1450,7 +1451,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             for position in (positions[-1], positions[0]):
                 record = records[position]
                 others = [records[q] for q in positions if q != position]
-                quantities = [parse_number(r.quantity.raw) for r in (record, *others)]
+                quantities = [record_number(r) for r in (record, *others)]
                 if any(q is None for q in quantities) or len({_norm(r.unit_raw or "") for r in (record, *others)}) != 1:
                     continue
                 values = [q[0] for q in quantities if q is not None]
@@ -1588,7 +1589,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         total_row = rows[last.index + 1]
         if not re.match(r"^total", _norm(total_row.cells[0].text)):
             return records
-        parsed = [parse_number(r.quantity.raw) for r in records]
+        parsed = [record_number(r) for r in records]
         if not all(parsed):
             return records
         wanted = math.fsum(p[0] for p in parsed if p)

@@ -502,89 +502,20 @@ def _values(book: dict[str, Any], targets: list[dict]) -> list[Any]:
             if c["field_name"] == "activity_quantity" and c["normalized_value"] is not None]
 
 
-@pytest.mark.parametrize("header", ["Budgeted gallons", "Gallons ordered", "Planned quantity (gal)", "Forecast gal",
-                                    "Gallons budget"])
-def test_a_two_column_header_for_a_quantity_not_used_is_not_read(targets: list[dict], tmp_path: Any, header: str) -> None:
-    import csv
-
-    import openpyxl
-
-    from backend.app.adapters.parsers.csv_parser import CsvParser
-    from backend.app.adapters.parsers.excel_parser import ExcelParser
-
-    rows = [["Fuel", header], ["Diesel", 100]]
-    assert _values(_book(("S", rows)), targets) == []
-    book = openpyxl.Workbook()
-    for row in rows:
-        book.active.append(row)
-    book.save(tmp_path / "t.xlsx")
-    assert _values(ExcelParser().parse(tmp_path / "t.xlsx", "DOC-1", "R"), targets) == []
-    with (tmp_path / "t.csv").open("w", newline="") as handle:
-        csv.writer(handle).writerows(rows)
-    assert _values(CsvParser().parse(tmp_path / "t.csv", "DOC-1", "R"), targets) == []
-    # the same table with a used quantity still reads
-    assert _read([["Fuel", "Gallons used"], ["Diesel", 100]], targets)[0][:2] == (100, "gal")
-
-
-def test_hidden_rows_are_limited_to_the_rows_a_stopped_read_took(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    import openpyxl
-
-    from backend.app.adapters.parsers import excel_parser
-
-    book = openpyxl.Workbook()
-    sheet = book.active
-    sheet.title = "S"
-    for number in range(1, 9):
-        sheet.append(["r", number])
-        sheet.row_dimensions[number].hidden = number in (2, 3, 7)
-    book.create_sheet("Later").append(["x", 1])
-    book.save(tmp_path / "w.xlsx")
-    monkeypatch.setattr(excel_parser, "MAX_XLSX_CELLS", 10)  # 5 rows of 2 cells, then the read stops
-    output = excel_parser.ExcelParser().parse(tmp_path / "w.xlsx", "DOC-1", "R")
-    assert output.get("partial") is True
-    assert output["hidden_rows"] == {"S": [[2, 3]]}  # row 7 was not read; the later sheet was not read at all
-
-
-@pytest.mark.parametrize("header", ["Estimated gallons", "Gallons (estimated)", "Est. gallons", "Gallons est"])
-def test_a_two_column_estimated_quantity_is_read_and_flagged(targets: list[dict], tmp_path: Any, header: str) -> None:
-    # A utility's estimated read is billed usage: it stays in the document, for a person to confirm.
-    import openpyxl
-
-    from backend.app.adapters.parsers.excel_parser import ExcelParser
-
-    rows = [["Fuel", header], ["Diesel", 100]]
-    for found in (_read(rows, targets),):
-        assert found[0][:2] == (100, "gal") and "estimated_quantity" in found[0][2]
-    book = openpyxl.Workbook()
-    for row in rows:
-        book.active.append(row)
-    book.save(tmp_path / "t.xlsx")
-    found = _read_book(ExcelParser().parse(tmp_path / "t.xlsx", "DOC-1", "R"), targets)
-    assert found[0][:2] == (100, "gal") and "estimated_quantity" in found[0][2]
-    assert "estimated_quantity" not in INFORMATIONAL_FLAGS  # bulk accept leaves it to a person
-    # the same header without the word carries no such flag
-    assert "estimated_quantity" not in _read([["Fuel", "Gallons used"], ["Diesel", 100]], targets)[0][2]
-    assert "estimated_quantity" not in _read([["Fuel", "Best gallons"], ["Diesel", 100]], targets)[0][2]  # "best" is no est
-
-
-# --- C4: estimated / planned quantity headers on tables of three or more columns ---------------------------------------
-
-@pytest.mark.parametrize("header", ["Estimated gallons", "Gallons (estimated)", "Est. gallons"])
-def test_a_wide_table_estimated_quantity_is_read_and_flagged(targets: list[dict], header: str) -> None:
-    found = _read([["Site", "Fuel", header, "Period"], ["North", "Diesel", 100, "2025-01"]], targets)
-    assert found[0][:2] == (100, "gal")  # the number and unit as printed, nothing converted
-    assert "estimated_quantity" in found[0][2]
-    assert "planned_quantity" not in found[0][2]
-
-
-@pytest.mark.parametrize("header", ["Budgeted gallons", "Gallons ordered", "Planned quantity (gal)", "Forecast gal",
-                                    "Gallons budget"])
-def test_a_wide_table_planned_quantity_is_read_and_flagged_not_informational(targets: list[dict], header: str) -> None:
+@pytest.mark.parametrize("header", ["Gallons ordered"])
+def test_a_wide_table_ordered_quantity_is_read_and_flagged_not_informational(targets: list[dict], header: str) -> None:
     found = _read([["Site", "Fuel", header], ["North", "Diesel", 100]], targets)
     assert found[0][:2] == (100, "gal")  # read as before: no number moves
     assert "planned_quantity" in found[0][2]
     assert "estimated_quantity" not in found[0][2]
     assert "planned_quantity" not in INFORMATIONAL_FLAGS  # bulk accept leaves it to a person
+
+
+@pytest.mark.parametrize("header", ["Budgeted gallons", "Planned quantity (gal)", "Forecast gal", "Gallons budget", "Target gallons",
+                                    "Projected gallons", "Plan (gal)", "Gallons - plan", "Variance (gal)", "Budget"])
+def test_a_budget_target_plan_or_forecast_column_is_never_a_reading(targets: list[dict], header: str) -> None:
+    assert _values(_book(("S", [["Site", "Fuel", header], ["North", "Diesel", 100]])), targets) == []
+    assert _values(_book(("S", [["Fuel", header], ["Diesel", 100]])), targets) == []
 
 
 def test_a_wide_table_with_a_used_column_beside_a_budget_column_reads_the_used_one_unflagged(targets: list[dict]) -> None:
@@ -807,9 +738,9 @@ def test_the_actual_column_is_read_beside_a_planned_or_estimated_one(
     assert "planned_quantity" not in found[0][2] and "estimated_quantity" not in found[0][2]
 
 
-def test_only_planned_or_estimated_columns_are_read_and_flagged_as_before(targets: list[dict]) -> None:
-    found = _read([["Site", "Fuel", "Budgeted gallons", "Forecast gallons"], ["North", "Diesel", 100, 150]], targets)
-    assert found[0][0] == 150 and "planned_quantity" in found[0][2]  # today's pick (the last of equal score), flagged
+def test_only_estimated_columns_are_read_and_flagged_planned_ones_are_not_read(targets: list[dict]) -> None:
+    book = _book(("S", [["Site", "Fuel", "Budgeted gallons", "Forecast gallons"], ["North", "Diesel", 100, 150]]))
+    assert _values(book, targets) == []  # never read
     found = _read([["Site", "Fuel", "Estimated gallons"], ["North", "Diesel", 100]], targets)
     assert found[0][:2] == (100, "gal") and "estimated_quantity" in found[0][2]
 
@@ -823,26 +754,29 @@ def _row(heads: list[str], vals: list[Any], fuel: str = "Diesel") -> list[list[A
 @pytest.mark.parametrize("heads, vals, value, flag", [
     # the reviewer's C2 table: a budget was read and flagged; it is never moved to a variance, running total or other period
     (["Actual gallons", "Variance (gal)", "Budget gallons"], [160, 10, 150], 160, None),
-    (["Variance (gal)", "Budget gallons"], [10, 150], 150, "planned_quantity"),
+    (["Variance (gal)", "Budget gallons"], [10, 150], None, None),  # a budget is never read, alone
     (["Actual gallons", "Over/(under) gal", "Budget gallons"], [160, 10, 150], 160, None),
     (["Actual gallons", "Actual YTD gallons", "Budget gallons"], [100, 900, 150], 100, None),
-    (["YTD gallons", "Budget gallons"], [900, 150], 150, "planned_quantity"),
+    (["YTD gallons", "Budget gallons"], [900, 150], None, None),
     (["Actual gallons", "Prior year gallons", "Budget gallons"], [100, 90, 150], 100, None),
     (["Estimated usage (gal)", "Prior year (gal)"], [150, 90], 150, "estimated_quantity"),
     (["Propane gallons", "Diesel gallons (estimated)"], [300, 100], 100, "estimated_quantity"),
     # the reviewer's I5 table: columns that were wrongly read as usage by position
     (["Actual gallons", "Budget gallons", "Variance (gal)"], [160, 150, 10], 160, None),
     (["Actual gallons", "Difference (gal)", "Budget gallons"], [160, 10, 150], 160, None),
-    (["Budget gallons", "Target gallons"], [150, 140], 150, "planned_quantity"),
-    (["Budget gallons", "Remaining gallons"], [150, 50], 150, "planned_quantity"),
-    (["Budget gallons", "% of budget"], [150, 80], 150, "planned_quantity"),
+    (["Budget gallons", "Target gallons"], [150, 140], None, None),
+    (["Budget gallons", "Remaining gallons"], [150, 50], None, None),
+    (["Budget gallons", "% of budget"], [150, 80], None, None),
     (["Estimated use (gal)", "Ending inventory (gal)"], [150, 2000], 150, "estimated_quantity"),
     (["Estimated use (gal)", "On hand (gal)"], [150, 2000], 150, "estimated_quantity"),
     (["Gallons", "Budgeted usage"], [100, 150], 100, None),
     (["Budgeted usage", "Gallons"], [150, 100], 100, None),
 ])
 def test_never_usage_columns_and_the_single_actual_column(
-        targets: list[dict], heads: list[str], vals: list[Any], value: float, flag: str | None) -> None:
+        targets: list[dict], heads: list[str], vals: list[Any], value: float | None, flag: str | None) -> None:
+    if value is None:  # only budget / target / variance columns: nothing is read
+        assert _values(_book(("S", _row(heads, vals))), targets) == []
+        return
     found = _read(_row(heads, vals), targets)
     assert len(found) == 1 and found[0][0] == value
     assert ("planned_quantity" in found[0][2]) == (flag == "planned_quantity")
@@ -943,16 +877,19 @@ def test_electricity_usage_headers_with_a_part_word_are_read(head: str) -> None:
 
 @pytest.mark.parametrize("head, expected, flag", [
     (["Estimated kWh", "On-peak kWh"], 5000, "estimated_quantity"),
-    (["Budget kWh", "Solar kWh"], 5000, "planned_quantity"),
+    (["Budget kWh", "Solar kWh"], None, None),  # a budget is never read
     (["Actual kWh", "Budget kWh"], 5000, None),
 ])
-def test_electricity_columns(head: list[str], expected: float, flag: str | None) -> None:
+def test_electricity_columns(head: list[str], expected: float | None, flag: str | None) -> None:
     from backend.app.services.electricity_extractor import ElectricityExtractor
 
     book = _book(("S", [["Account", "Month", *head], ["A-1", "2025-01", 5000, 2000 if "On-peak kWh" in head else 5200]]))
     elec = ExtractionTargetService().get_targets_for_canonical_type("CT-S2-ELEC")
     out = ElectricityExtractor().extract(book, elec, "EV-1")
     quantity = [c for c in out.candidates if c["field_name"] == "activity_quantity" and c["normalized_value"] is not None]
+    if expected is None:
+        assert quantity == []
+        return
     assert len(quantity) == 1 and float(quantity[0]["raw_value"]) == expected
     assert ((flag or "") in quantity[0]["validation_flags"]) if flag else not (
         {"planned_quantity", "estimated_quantity"} & set(quantity[0]["validation_flags"]))

@@ -13,7 +13,7 @@
   "records": [
     {
       "record_hint": "T-1",
-      "fuel_type": "fuel_oil",
+      "fuel_type": "distillate_fuel_oil_no_2",
       "activity_quantity": 742.6,
       "activity_unit": "gal",
       "raw_quantity": "742.6",

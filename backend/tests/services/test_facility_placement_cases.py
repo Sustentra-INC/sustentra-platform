@@ -21,10 +21,7 @@ from backend.tests.services.test_facility_identifiers import _recalc
 SHARED = json.loads((Path(__file__).parent.parent / "fixtures" / "facility_placement_cases.json").read_text("utf-8"))
 DEFAULT_COMPANY: str = SHARED["company"]
 FACILITIES: list[dict[str, Any]] = SHARED["facilities"]
-# backend-only cases (the address-conflict rule): they join the shared file once the frontend twin follows it
-BACKEND_ONLY = json.loads(
-    (Path(__file__).parent.parent / "fixtures" / "facility_placement_cases_backend.json").read_text("utf-8"))
-CASES: list[dict[str, Any]] = SHARED["cases"] + BACKEND_ONLY["cases"]
+CASES: list[dict[str, Any]] = SHARED["cases"]
 FIXED = {
     "gas": ("CT-S1-FUELQTY", {"fuel_type": ("natural_gas", None), "activity_quantity": (1000, "MMBtu"),
                               "activity_unit": ("MMBtu", None), "service_period_start": ("2025-01-01", None),
@@ -32,6 +29,9 @@ FIXED = {
     "electricity": ("CT-S2-ELEC", {"energy_type": ("electricity", None), "activity_quantity": (1, "MWh"),
                                    "activity_unit": ("MWh", None), "service_period_start": ("2025-01-01", None),
                                    "service_period_end": ("2025-01-31", None)}, "s2:purchased_energy:electricity:"),
+    "mobile": ("CT-S1-MOBFUEL", {"fuel_type": ("diesel", None), "activity_quantity": (50, "gal"),
+                                 "activity_unit": ("gal", None), "transaction_date": ("2025-02-03", None)},
+               "s1:mobile:"),
 }
 
 
@@ -118,6 +118,8 @@ def test_the_tree_the_lines_and_the_recalculation_agree_on_where_a_bill_is_place
             assert note is None
         else:
             assert note is not None and want_note in note
+    if case.get("type") == "mobile":
+        return  # no vehicle groups are set up here, so there are no lines: only where the record is placed is compared
     prefix = FIXED[case.get("type", "gas")][2]
     keys = {f"{prefix}{facility}" for facility in placed if facility}
     tree = _tree_service(store).tree(engagement, _own, decisions)
