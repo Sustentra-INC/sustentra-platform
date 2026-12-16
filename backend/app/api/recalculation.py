@@ -397,7 +397,7 @@ def egrid_zip_lookup(zip_code: str, user: CurrentUser = Depends(s1_reader)) -> d
     subregions = egrid_zip.subregions_for_zip(zip_code)
     if not subregions:
         raise HTTPException(status_code=404, detail=f"ZIP code {zip_code} is not in the EPA lookup.")
-    return {"zip": zip_code, "subregions": subregions, "dataset": "eGRID2023"}
+    return {"zip": zip_code, "subregions": subregions, "dataset": egrid_zip.DATASET}
 
 
 @router.get("/reference/recalculation")

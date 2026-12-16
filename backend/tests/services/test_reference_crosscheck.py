@@ -11,13 +11,13 @@ from backend.tests.reference_implementations import jerome_mobile_combustion as 
 from backend.tests.reference_implementations import jerome_stationary_combustion as js
 
 REF = default_emission_factor_reference()
-GWP = {"CH4": 28, "N2O": 265}  # AR5, EPA Hub Table 11
+GWP = {"CH4": 28, "N2O": 265}  # AR5, 2025 GHG Emission Factors Hub, Table 11
 KG_PER_T = 1000
 GASES = ("CO2", "CH4", "N2O")
 
 
 def _stationary_ef(fuel_type: str, gas: str, unit: str) -> float:
-    """EPA Hub Table 1 factor in kg (the reference implementation does no unit conversion)."""
+    """2025 GHG Emission Factors Hub, Table 1 factor in kg (the reference implementation does no unit conversion)."""
 
     row = REF.stationary_fuel(fuel_type)
     if unit == "MMBtu":

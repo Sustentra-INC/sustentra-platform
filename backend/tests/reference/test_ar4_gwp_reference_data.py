@@ -16,14 +16,14 @@ from backend.app.services import methodology_review
 
 # What the code held inline before R-6 (emission_factor_loader.AR4_GWPS, AR4_SOURCE).
 OLD_AR4_GWPS = {"co2": 1.0, "ch4": 25.0, "n2o": 298.0}
-OLD_AR4_SOURCE = "IPCC AR4 WG1 Table 2.14 (100-year)"
+AR4_NAMES = {"co2": "Carbon dioxide (CO2)", "ch4": "Methane (CH4)", "n2o": "Nitrous oxide (N2O)"}
 
 
 @pytest.mark.parametrize("gas", sorted(OLD_AR4_GWPS))
 def test_each_ar4_gwp_equals_the_old_constant(gas: str) -> None:
     factor = default_emission_factor_reference().gwp(gas, "AR4")
     assert factor.value == OLD_AR4_GWPS[gas]
-    assert factor.unit == "kg CO2e per kg" and factor.source == OLD_AR4_SOURCE
+    assert factor.unit == "kg CO2e per kg" and factor.source == f"GWP (Global-Warming-Potential) Values (August 2024), {AR4_NAMES[gas]}, AR4"
     assert default_emission_factor_reference().gwp(gas.upper(), "AR4").value == OLD_AR4_GWPS[gas]
 
 

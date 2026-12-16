@@ -2409,7 +2409,7 @@ def has_identity(group: str) -> bool:
 def same_source(group: str, a: Any, b: Any) -> bool:
     """Whether two row values are the same thing whatever the edition wording, so a re-read replaces the earlier
     one: a factor source is the same database (one name may contain the other, when it has two words or more:
-    "2025 GHG Emission Factors Hub" and "U.S. EPA GHG Emission Factors Hub"); a GWP row the same set and use; an
+    "GHG Emission Factors Hub" and "2025 GHG Emission Factors Hub"); a GWP row the same set and use; an
     entity the same name. A group with no such identity is never "the same" here."""
 
     if not isinstance(a, dict) or not isinstance(b, dict):

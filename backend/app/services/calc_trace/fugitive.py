@@ -11,7 +11,7 @@ conversion to metric tons, Step 3 the GWP. The lb to metric ton factor is the on
 
 The GWP (rulings for C4, Q1):
 
-* A refrigerant the category counted uses the category's GWP: EPA Hub Table 12 for a blend (R-404A 3,943), Table 11 for
+* A refrigerant the category counted uses the category's GWP: 2025 GHG Emission Factors Hub, Table 12 for a blend (R-404A 3,943), Table 11 for
   a single gas, or the GWP entered for the engagement under Recalculation inputs. That is the value that counts.
 * A blend's split into its components (Table 12's composition, each component's Table 11 GWP) is shown beside it for
   reference: 44% × 3,170 + 52% × 4,800 + 4% × 1,300 = 3,942.8 for R-404A. The step's note says which value counts.
@@ -284,7 +284,7 @@ def _equipment(record: Any, unit: str) -> tuple[str | None, float | None, str | 
 
 
 def blend_of(gas: str, ref: EmissionFactorReference) -> Blend | None:
-    """The blend's composition: EPA Hub Table 12, else ASHRAE's designation for a blend the Hub lacks; None for a single
+    """The blend's composition: 2025 GHG Emission Factors Hub, Table 12, else ASHRAE's designation for a blend the Hub lacks; None for a single
     gas or a blend whose make-up is not known."""
 
     key = _norm(gas)
@@ -1108,8 +1108,8 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
                 f"is not shown: {', '.join(missing)} {'has' if len(missing) == 1 else 'have'} no {gwp_set} GWP in "
                 "Sustentra's reference data.")
     elif blend is not None:
-        note = (f"{gas} is not in EPA Table 12: its GWP is the sum of each component's share × GWP. A component "
-                "EPA Table 11 lacks needs a GWP entered by a reviewer, with its source.")
+        note = (f"{gas} is not in the 2025 GHG Emission Factors Hub, Table 12: its GWP is the sum of each component's share × GWP. A component "
+                "the 2025 GHG Emission Factors Hub, Table 11 lacks needs a GWP entered by a reviewer, with its source.")
     else:
         note = "Emitted × global warming potential"
 

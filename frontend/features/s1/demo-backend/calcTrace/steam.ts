@@ -14,14 +14,14 @@ const GASES: CalcGas[] = ["CO2", "CH4", "N2O"];
 const GAS_LABEL: Record<CalcGas, string> = { CO2: "CO₂", CH4: "CH₄", N2O: "N₂O" };
 const UNIT: Record<CalcGas, string> = { CO2: "kg/MMBtu", CH4: "g/MMBtu", N2O: "g/MMBtu" };
 const TO_T: Record<CalcGas, number> = { CO2: 0.001, CH4: 0.000001, N2O: 0.000001 };
-/** EPA Hub Table 7 (row 410) and, for fuel and efficiency, Table 1 natural gas (row 38). */
+/** 2025 GHG Emission Factors Hub, Table 7 (row 410) and, for fuel and efficiency, Table 1 natural gas (row 38). */
 const TABLE7: Record<CalcGas, number> = { CO2: 66.33, CH4: 1.25, N2O: 0.125 };
 const NATURAL_GAS: Record<CalcGas, number> = { CO2: 53.06, CH4: 1, N2O: 0.1 };
 const OPTIONS = [
   { id: "supplier_specific", label: "Supplier-specific", prefix: "supplier_ef.", what: "Factor stated by the supplier" },
   { id: "chp_allocated", label: "CHP allocated", prefix: "chp_ef.", what: "CHP allocation stated by the supplier" },
   { id: "fuel_and_efficiency", label: "Calculated from fuel and efficiency", prefix: "fuel_ef.", what: "" },
-  { id: "epa_table7", label: "EPA default", prefix: "table7.", what: "EPA Hub Table 7, steam and heat" },
+  { id: "epa_table7", label: "EPA default", prefix: "table7.", what: "2025 GHG Emission Factors Hub, Table 7, steam and heat" },
 ] as const;
 const ROUTE = "Location-based: steam energy (MMBtu) × emission factor, per gas, × GWP";
 const EQUATION = "Emissions (t CO₂e) = Σ per gas [ Steam energy (MMBtu) × emission factor × GWP ]";

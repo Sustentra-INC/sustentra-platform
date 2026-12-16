@@ -247,15 +247,15 @@
    "gwp": {
     "CO2": {
      "value": 1.0,
-     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
     },
     "CH4": {
      "value": 28.0,
-     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
     },
     "N2O": {
      "value": 265.0,
-     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
     }
    },
    "biogenic_co2_t": 0.0,
@@ -290,7 +290,7 @@
       "GWP": {
        "value": 1.0,
        "unit": "",
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
       }
      },
      "result": 139.32388094093315,
@@ -326,7 +326,7 @@
       "GWP": {
        "value": 28.0,
        "unit": "",
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
       }
      },
      "result": 0.178064464624289,
@@ -362,7 +362,7 @@
       "GWP": {
        "value": 265.0,
        "unit": "",
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
       }
      },
      "result": 0.15320481534232658,
@@ -705,15 +705,15 @@
    "gwp": {
     "CO2": {
      "value": 1.0,
-     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
     },
     "CH4": {
      "value": 28.0,
-     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
     },
     "N2O": {
      "value": 265.0,
-     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
     }
    },
    "biogenic_co2_t": 0.0,
@@ -748,7 +748,7 @@
       "GWP": {
        "value": 1.0,
        "unit": "",
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
       }
      },
      "result": 139.32388094093315,
@@ -784,7 +784,7 @@
       "GWP": {
        "value": 28.0,
        "unit": "",
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
       }
      },
      "result": 0.178064464624289,
@@ -820,7 +820,7 @@
       "GWP": {
        "value": 265.0,
        "unit": "",
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
       }
      },
      "result": 0.15320481534232658,
@@ -1217,7 +1217,7 @@
   "steps": [
    {
     "key": "step_1a",
-    "label": "Step 1a \u00b7 Category results to Scope 1",
+    "label": "Step 1a · Category results to Scope 1",
     "order": 1,
     "after": [],
     "node_keys": [
@@ -1239,7 +1239,7 @@
    },
    {
     "key": "step_1b",
-    "label": "Step 1b \u00b7 Category results to Scope 2 (location-based and market-based)",
+    "label": "Step 1b · Category results to Scope 2 (location-based and market-based)",
     "order": 2,
     "after": [],
     "node_keys": [
@@ -1271,7 +1271,7 @@
    },
    {
     "key": "step_2",
-    "label": "Step 2 \u00b7 Inventory totals",
+    "label": "Step 2 · Inventory totals",
     "order": 3,
     "after": [
      "step_1a",

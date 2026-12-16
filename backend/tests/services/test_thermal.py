@@ -1,5 +1,5 @@
 """Purchased steam, heat and cooling (CT-S2-THERMAL, workbook rows 48-50): read from district
-energy bills and recalculated with the EPA Hub Table 7 factor."""
+energy bills and recalculated with the 2025 GHG Emission Factors Hub, Table 7 factor."""
 
 from __future__ import annotations
 

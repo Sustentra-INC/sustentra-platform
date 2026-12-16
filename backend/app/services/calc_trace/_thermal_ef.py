@@ -3,8 +3,8 @@
     Supplier-specific      the factors the supplier states for the energy it sells (kg CO2, g CH4, g N2O per MMBtu)
     CHP allocated          the factors a combined heat and power plant allocates to its steam or heat, as stated by
                            the supplier (the allocation method is the supplier's: Sustentra does not work it yet)
-    Fuel and efficiency    the boiler fuel's factors (EPA Hub Table 1) ÷ the boiler's thermal efficiency
-    EPA default            EPA Hub Table 7, steam and heat: natural gas at 80% efficiency (66.33 kg, 1.25 g, 0.125 g)
+    Fuel and efficiency    the boiler fuel's factors (2025 GHG Emission Factors Hub, Table 1) ÷ the boiler's thermal efficiency
+    EPA default            2025 GHG Emission Factors Hub, Table 7, steam and heat: natural gas at 80% efficiency (66.33 kg, 1.25 g, 0.125 g)
 
 Every option is per gas and per MMBtu delivered. An option is *detected* when the values it needs are in hand: the
 supplier's or CHP factors entered for the line (with the document they come from), or the boiler's efficiency (the fuel
@@ -107,7 +107,7 @@ def basis_choice(basis: str, chosen_by: str) -> Choice:
 
 
 def fuel_factors(ref: EmissionFactorReference) -> dict[str, tuple[float, SourceRef | None]]:
-    """The default boiler fuel's factors per MMBtu of fuel (EPA Hub Table 1, natural gas)."""
+    """The default boiler fuel's factors per MMBtu of fuel (2025 GHG Emission Factors Hub, Table 1, natural gas)."""
 
     # R-4: the boiler fuel's factors come from the source Scope 2 was calculated on, not always from the default Hub
     used = getattr(ref, "source_id", None)
@@ -179,7 +179,7 @@ def inputs(chosen: str, values: Mapping[str, float], sides: Mapping[str, Side], 
                               source_hint="supplier or boiler documentation" if option == FUEL
                               else "supplier emission factor statement")
             if option == FUEL and chosen == FUEL and input_id not in values:
-                item.assumption = (f"Default: natural gas, {_g(fuel[gas][0])} {UNIT[gas]} (EPA Hub Table 1) · not "
+                item.assumption = (f"Default: natural gas, {_g(fuel[gas][0])} {UNIT[gas]} (2025 GHG Emission Factors Hub, Table 1) · not "
                                    "confirmed")
             if given is not None and isinstance(side.value, (int, float)):
                 item.difference = float(side.value) - given
@@ -268,7 +268,7 @@ def blocks(chosen: str, values: Mapping[str, float], sides: Mapping[str, Side], 
                                    Operand("ef", theirs[gas].value, unit, input_id=factor.input_id))
                     _annotate(rec, co)
                 what = {SUPPLIER: "Factor stated by the supplier", CHP: "CHP allocation stated by the supplier",
-                        TABLE7: "EPA Hub Table 7, steam and heat"}[option]
+                        TABLE7: "2025 GHG Emission Factors Hub, Table 7, steam and heat"}[option]
                 columns = [Column("ef", what, unit, True, {"sig": 6})]
             out.append(TraceBlock(f"ef.{option}.{gas}", f"{LABEL[option]} · {GAS_LABEL[gas]}", columns,
                                   company=co, recomputed=rec, tag=tag))

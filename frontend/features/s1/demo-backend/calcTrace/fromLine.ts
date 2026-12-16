@@ -352,7 +352,7 @@ export function traceFromLine(line: CalculationLine, electricity?: DemoElectrici
       kind: "reference",
       required_for: ["location_based"],
       recomputed: region
-        ? { value: region, status: electricity.source?.startsWith("ZIP") ? "reference" : "derived", source: electricity.source?.startsWith("ZIP") ? ref(`ZIP ${electricity.zip} (EPA Power Profiler, eGRID2023)`) : { kind: "derived", from: [electricity.source ?? "facility grid region"] } }
+        ? { value: region, status: electricity.source?.startsWith("ZIP") ? "reference" : "derived", source: electricity.source?.startsWith("ZIP") ? ref(`ZIP ${electricity.zip} (eGRID2023)`) : { kind: "derived", from: [electricity.source ?? "facility grid region"] } }
         : { value: null, status: "awaiting_review" },
       company: companyValue ? { value: companyValue, status: "edited", source: { kind: "entered", by: "reviewer" } } : { value: null, status: "not_reported" },
       ...(differs !== undefined ? { differs } : {}),

@@ -348,7 +348,27 @@ def test_the_five_database_names_are_shown_word_for_word() -> None:
     assert loader.GWP_DATABASE == "GWP (Global-Warming-Potential) Values (August 2024)"
     ref = loader.load_emission_factor_reference()
     assert ref.dataset == "2025 GHG Emission Factors Hub"
-    assert ref.gwp("CH4").source.startswith("GWP (Global-Warming-Potential) Values (August 2024), Table")
+
+
+def test_a_gwp_citation_names_a_place_the_file_has() -> None:
+    """The GWP file is one unnumbered table (AR4, AR5, AR6 columns): never "Table 11" or a row under its name. A blend is
+    not in it, so a blend keeps the Hub's own table and row."""
+
+    ref = loader.load_emission_factor_reference()
+    gases = [r["formula"] for r in ref.data["gwp"] if r.get("formula")]
+    assert {"CO2", "CH4", "N2O", "SF6"} <= set(gases)
+    for gas in gases:
+        source = ref.gwp(gas).source
+        assert source.startswith(loader.GWP_DATABASE + ", ") and source.endswith(", AR5")
+        assert "Table" not in source and "row" not in source
+    for gas in ("CO2", "CH4", "N2O"):
+        for gwp_set in ("AR4", "AR6"):
+            source = ref.gwp(gas, gwp_set).source
+            assert source.startswith(loader.GWP_DATABASE + ", ") and source.endswith(f", {gwp_set}")
+            assert "Table" not in source and "row" not in source
+    for row in ref.data["gwp_refrigerant_blends"]:
+        source = ref.gwp(row["ashrae"]).source
+        assert source.startswith("2025 GHG Emission Factors Hub, Table 12, row ") and not source.startswith(loader.GWP_DATABASE)
 
 
 def test_the_new_names_map_to_their_sources_and_old_labels_still_do() -> None:

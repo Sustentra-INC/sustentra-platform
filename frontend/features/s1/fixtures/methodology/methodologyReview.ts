@@ -88,12 +88,12 @@ export const methodologyStated: MethodologyStated = {
   ],
   factors: {
     scope1: [
-      { id: "s1a", database: "EPA GHG Emission Factors Hub", edition: "2025", identifiedBy: "Stated by company, confirmed by system match" },
+      { id: "s1a", database: "2025 GHG Emission Factors Hub", edition: "", identifiedBy: "Stated by company, confirmed by system match" },
     ],
     scope2: [
-      { id: "s2a", database: "EPA eGRID", edition: "eGRID2023", identifiedBy: "Stated by company", flag: "Mismatch", pair: "egrid" },
-      { id: "s2b", database: "EPA eGRID", edition: "eGRID2021", identifiedBy: "Matched by system", flag: "Mismatch", pair: "egrid" },
-      { id: "s2c", database: "EPA GHG Emission Factors Hub", edition: "2025", identifiedBy: "Stated by company, confirmed by system match" },
+      { id: "s2a", database: "eGRID2023", edition: "", identifiedBy: "Stated by company", flag: "Mismatch", pair: "egrid" },
+      { id: "s2b", database: "eGRID2021", edition: "", identifiedBy: "Matched by system", flag: "Mismatch", pair: "egrid" },
+      { id: "s2c", database: "2025 GHG Emission Factors Hub", edition: "", identifiedBy: "Stated by company, confirmed by system match" },
       { id: "s2d", database: "Heat supplier emission factor statement (Tualatin Plant)", edition: "2023", identifiedBy: "Provided by company" },
     ],
   },

@@ -74,6 +74,16 @@ EPA_UNIT_TO_CANONICAL = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"
 GWP_SETS = ("AR4", "AR5", "AR6")
 # What the GWP values are called wherever one is cited (Claire's file name, 16 Dec 2026).
 GWP_DATABASE = "GWP (Global-Warming-Potential) Values (August 2024)"
+
+
+def gwp_file_cite(name: str, formula: str | None, gwp_set: str) -> str:
+    """How a single gas's GWP is cited: the file's name, the gas, the set. The file is one unnumbered table (AR4, AR5 and
+    AR6 columns) with no table or row numbers, so none is given. Methane's AR6 column is the non-fossil value."""
+
+    if formula == "CH4" and gwp_set == "AR6":
+        name = "Methane – non-fossil"
+    gas = f"{name} ({formula})" if formula and formula.lower() not in name.lower() else name
+    return f"{GWP_DATABASE}, {gas}, {gwp_set}"
 DEFAULT_GWP_SET = "AR5"
 
 # IPCC Fourth Assessment Report, 100-year GWPs of the combustion gases (WG1, Table 2.14), with its citation.
@@ -155,7 +165,9 @@ class EmissionFactorReference:
         row = self._gwp.get(_norm(gas))
         if row is None:
             raise EmissionFactorNotFoundError(f"No GWP for {gas!r} in {self.dataset} (Tables 11-12).")
-        return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", _cite(GWP_DATABASE, row["source"]) + " (IPCC AR5)")
+        if "ashrae" in row:  # a Table 12 blend: the GWP file has no blends, so the Hub's own table and row stay
+            return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", _cite(self.dataset, row["source"]) + " (IPCC AR5)")
+        return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", gwp_file_cite(row["name"], row.get("formula"), "AR5"))
 
     def gas_groups(self, gas: str) -> dict[str, dict[str, float]] | None:
         """Which reported gas groups a gas or refrigerant blend is made of.
@@ -340,8 +352,8 @@ def _ar6_values() -> dict[str, tuple[float, str]]:
         for value in gwp_set["values"]:
             if not value.get("combustion_default"):
                 continue
-            cite = f"emission_factor_library.json, {gwp_set['gwp_set_id']}, {value['gwp_key']} (IPCC AR6)"
-            out[_norm(value["chemical_formula"])] = (float(value["gwp"]), cite)
+            formula = value["chemical_formula"]
+            out[_norm(formula)] = (float(value["gwp"]), gwp_file_cite(_GAS_NAMES.get(formula, formula), formula, "AR6"))
     return out
 
 
@@ -353,12 +365,15 @@ def _ar4_values() -> tuple[dict[str, float], str]:
     return {_norm(v["formula"]): float(v["gwp"]) for v in data["values"]}, str(data["source"])
 
 
+_GAS_NAMES = {"CO2": "Carbon dioxide", "CH4": "Methane", "N2O": "Nitrous oxide"}
+
+
 def _ar4_gwp(gas: str) -> Factor:
-    values, source = _ar4_values()
+    values, _ = _ar4_values()
     value = values.get(_norm(gas))
     if value is None:
         raise EmissionFactorNotFoundError(f"The AR4 set has no GWP for {gas!r} (it covers CO2, CH4, N2O).")
-    return Factor(value, "kg CO2e per kg", source)
+    return Factor(value, "kg CO2e per kg", gwp_file_cite(_GAS_NAMES.get(gas.upper(), gas), gas.upper(), "AR4"))
 
 
 def _ar6_gwp(gas: str) -> Factor:

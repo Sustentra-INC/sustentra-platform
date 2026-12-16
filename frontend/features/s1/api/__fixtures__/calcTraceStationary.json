@@ -282,10 +282,8 @@
     "source": {
      "kind": "reference",
      "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
-     "table": "Table 11",
-     "row": 524,
-     "edition": "2024",
-     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
+     "edition": "2025",
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
     }
    },
    "decidable": false,
@@ -325,10 +323,8 @@
     "source": {
      "kind": "reference",
      "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
-     "table": "Table 11",
-     "row": 525,
-     "edition": "2024",
-     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
+     "edition": "2025",
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Methane (CH4), AR5"
     }
    },
    "decidable": false,
@@ -368,10 +364,8 @@
     "source": {
      "kind": "reference",
      "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
-     "table": "Table 11",
-     "row": 526,
-     "edition": "2024",
-     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
+     "edition": "2025",
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
     }
    },
    "decidable": false,

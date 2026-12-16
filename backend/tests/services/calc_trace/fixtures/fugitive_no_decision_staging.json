@@ -27,7 +27,7 @@
      "flags": [],
      "gwp": {
       "HFC-227ea": {
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 538 (IPCC AR5)",
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), HFC-227ea (CF3CHFCF3), AR5",
        "value": 3350.0
       }
      },
@@ -74,7 +74,7 @@
          "formula": "mass x GWP",
          "inputs": {
           "GWP": {
-           "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 538 (IPCC AR5)",
+           "source": "GWP (Global-Warming-Potential) Values (August 2024), HFC-227ea (CF3CHFCF3), AR5",
            "unit": "",
            "value": 3350.0
           },
@@ -173,7 +173,7 @@
      "flags": [],
      "gwp": {
       "R-410A": {
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 575 (IPCC AR5)",
+       "source": "2025 GHG Emission Factors Hub, Table 12, row 575 (IPCC AR5)",
        "value": 1924.0
       }
      },
@@ -230,7 +230,7 @@
          "formula": "mass x GWP",
          "inputs": {
           "GWP": {
-           "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 575 (IPCC AR5)",
+           "source": "2025 GHG Emission Factors Hub, Table 12, row 575 (IPCC AR5)",
            "unit": "",
            "value": 1924.0
           },
@@ -350,7 +350,7 @@
      "flags": [],
      "gwp": {
       "R-404A": {
-       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 567 (IPCC AR5)",
+       "source": "2025 GHG Emission Factors Hub, Table 12, row 567 (IPCC AR5)",
        "value": 3943.0
       }
      },
@@ -417,7 +417,7 @@
          "formula": "mass x GWP",
          "inputs": {
           "GWP": {
-           "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 567 (IPCC AR5)",
+           "source": "2025 GHG Emission Factors Hub, Table 12, row 567 (IPCC AR5)",
            "unit": "",
            "value": 3943.0
           },

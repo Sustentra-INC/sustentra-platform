@@ -167,7 +167,7 @@ def test_fuel_and_efficiency_on_natural_gas_at_80_percent_is_66_325_and_says_why
     assert "53.06 ÷ 0.80 = 66.325" in note and "66.33" in note and "rounded" in note
     # the fuel is an assumption until a reviewer confirms it
     assumed = trace["inputs"]["fuel_ef.CO2"]
-    assert assumed["assumption"] == "Default: natural gas, 53.06 kg/MMBtu (EPA Hub Table 1) · not confirmed"
+    assert assumed["assumption"] == "Default: natural gas, 53.06 kg/MMBtu (2025 GHG Emission Factors Hub, Table 1) · not confirmed"
     co2 = block(trace, "emissions.CO2")["recomputed"]["result"]["value"]
     assert co2 == pytest.approx(16558.4 * 66.325 / 1000, rel=1e-12)
     jsonschema.validate(trace, SCHEMA)
