@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
+from backend.tests.methodology_gate_support import FORCED, GATE_OPEN as _GATE_OPEN
 from backend.tests.db._db_contract import (
     DatabaseContractError,
     required_database_mode_from_env,
@@ -27,6 +30,7 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "requires_test_db: marks tests that rely on TEST_DATABASE_URL and TEST_APP_DATABASE_URL",
     )
+    config.addinivalue_line("markers", "methodology_gate: close the Methodology gate even when nothing is attached")
 
 
 def _is_required_database_mode(config: pytest.Config) -> bool:
@@ -63,3 +67,53 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
             "!", f"{gated} DB integration tests were SKIPPED: set TEST_DB_DISPOSABLE=1 (disposable test DB only)",
             yellow=True,
         )
+
+
+# --- Claire's Q2 (16 Dec): recomputed figures wait for Accept on Methodology review ---------------------------------
+# The tests written before the rule work an engagement with no Methodology choice attached and check the arithmetic:
+# for those, and only those, the gate is open for the choice not attached (every label, flag and default is
+# unchanged). A test that attaches a choice (``methodology_gwp`` for the GWP set, ``methodology_ef_sources`` for the
+# emission factor sources; the default included), or loads one from stored Methodology rows, sees that choice gated as
+# production does; ``@pytest.mark.methodology_gate`` closes the gate for every engagement.
+
+
+@pytest.fixture(autouse=True)
+def _no_methodology_choice_attached_calculates_as_before(request: pytest.FixtureRequest,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    if request.node.get_closest_marker("methodology_gate"):
+        return
+    from backend.app.services import methodology_gate, methodology_gwp
+    from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
+
+    gate_of, recalculate, attach = methodology_gate.gate_of, EngagementRecalculationService.recalculate, \
+        methodology_gwp.attach_choice
+
+    def gate(*args: Any, **kwargs: Any) -> methodology_gate.Gate:
+        found = gate_of(*args, **kwargs)
+        return methodology_gate.Gate(found.missing - _GATE_OPEN.get() - FORCED.get())
+
+    def open_when_nothing_attached(self: Any, engagement: dict, *args: Any, **kwargs: Any) -> dict:
+        unattached = set()
+        if "methodology_gwp" not in engagement:
+            unattached.add(methodology_gate.GWP)
+        if "methodology_ef_sources" not in engagement:
+            unattached |= {methodology_gate.EF_S1, methodology_gate.EF_S2}
+        token = _GATE_OPEN.set(frozenset(unattached))
+        try:
+            return recalculate(self, engagement, *args, **kwargs)
+        finally:
+            _GATE_OPEN.reset(token)
+
+    async def attach_only_stored(db: Any, engagement: dict) -> dict:  # no stored Methodology row: nothing attached
+        out = await attach(db, engagement)
+        gwp, ef = out["methodology_gwp"], out["methodology_ef_sources"]
+        keep = dict(engagement)
+        if gwp["source"] != "default" or gwp.get("info"):
+            keep["methodology_gwp"] = gwp
+        if not all(s.get("origin") == "default" and s.get("row") is None for s in ef.values()):
+            keep["methodology_ef_sources"] = ef
+        return keep
+
+    monkeypatch.setattr(methodology_gate, "gate_of", gate)
+    monkeypatch.setattr(EngagementRecalculationService, "recalculate", open_when_nothing_attached)
+    monkeypatch.setattr(methodology_gwp, "attach_choice", attach_only_stored)

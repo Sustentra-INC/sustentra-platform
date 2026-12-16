@@ -501,8 +501,9 @@ def test_a_refrigerant_line_with_company_figures_and_no_record_resolves() -> Non
     response = run(r404a_store(), reported_lines={key: 50.0})
     line = line_of(response, key)
     assert "no_evidence" in line["flags"] and line["level2"] == "R-404A"
-    assert line["results"]["total_co2e_t"] == 0.0 and line["reported_total_co2e_t"] == 50.0
-    assert line["status"] == "above"
+    # 16 Dec (finding 2): no record accepted, so no recomputed total (never 0) and nothing judged
+    assert line["results"]["total_co2e_t"] is None and line["reported_total_co2e_t"] == 50.0
+    assert line["status"] == "awaiting_review"
     assert not any(u["key"] == key for u in response["calculation_line_inputs"]["unknown_line_keys"])
     assert category(response)["total_co2e"] == 177.06295677609  # nothing added
     decided = run(r404a_store(), reported_lines={key: 50.0},

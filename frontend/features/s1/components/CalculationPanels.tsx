@@ -595,7 +595,7 @@ function Step3Block({
 
 function ResultsBlock({ line }: { line: CalculationLine }) {
   const company = line.company?.results;
-  const row = (label: string, pick: (r: CalcLineResults) => number, extra?: ReactNode, strong = false) => (
+  const row = (label: string, pick: (r: CalcLineResults) => number | null, extra?: ReactNode, strong = false) => (
     <tr key={label} className={strong ? "s1-vw-steps__total" : undefined}>
       <td>{label}</td>
       <td className="s1-vw-num">{company ? formatGasTonnes(pick(company)) : <em className="s1-muted">not reported</em>}</td>

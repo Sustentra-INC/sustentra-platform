@@ -28,6 +28,18 @@ from backend.app.services.engagement_recalculation_service import EngagementReca
 from backend.tests.services.calc_trace.test_calc_trace_decisions import block, event, line_of
 from backend.tests.services.test_calculation_lines import KC, STL, _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
+from collections.abc import Iterator
+from backend.tests.methodology_gate_support import gate_open
+
+
+@pytest.fixture(autouse=True)
+def _gate_open_for_the_factor_arithmetic() -> Iterator[None]:
+    """These tests compare the factor arithmetic of a default and a chosen source; Claire's Q2 gate (a figure waits for
+    Accept on Methodology review) is tested in test_methodology_gate."""
+
+    with gate_open():
+        yield
+
 
 HUB25, HUB24, CFR = "epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"
 NG = "s1:stationary:natural-gas:fac-kc01"

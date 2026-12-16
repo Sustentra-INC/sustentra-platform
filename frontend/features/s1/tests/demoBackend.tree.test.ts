@@ -136,7 +136,7 @@ describe("demo backend: evidence tree, schedule and recalculation", () => {
   it("recomputed totals equal the sum of the calculation lines", async () => {
     const recalc = await demoApi<Recalculation>(`/engagements/${ID}/recalculation`);
     const lines = recalc.calculation_lines ?? [];
-    const toward = (c: string) => lines.filter((l) => l.counts_toward === c).reduce((s, l) => s + l.results.total_co2e_t, 0);
+    const toward = (c: string) => lines.filter((l) => l.counts_toward === c).reduce((s, l) => s + l.results.total_co2e_t!, 0);
     expect(recalc.categories.stationary_combustion!.total_co2e).toBeCloseTo(toward("stationary"), 4);
     expect(recalc.categories.mobile_combustion!.total_co2e).toBeCloseTo(toward("mobile"), 4);
     expect(recalc.categories.purchased_electricity_location_based!.total_co2e).toBeCloseTo(toward("purchased_energy"), 3);

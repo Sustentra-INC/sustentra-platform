@@ -72,7 +72,8 @@ def _settled(value: Any) -> Any:
                 and not (k == "share_unmapped" and v is False)
                 and not (k == "partly_read_documents" and v == [])
                 and not (k == "ef_sources_used" and isinstance(v, dict) and "scopes" in v)
-                and k not in ("share_basis", "consolidation_approach", "includes_counted_as_zero", "totals_counted_as_zero")
+                and k not in ("share_basis", "consolidation_approach", "includes_counted_as_zero", "totals_counted_as_zero",
+                              "methodology_gate")  # Q2 (16 Dec): additive; with the gate open no number moves
                 and not (k == "counted_as_zero" and scope_total)}
     if isinstance(value, list):
         return [_settled(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")]

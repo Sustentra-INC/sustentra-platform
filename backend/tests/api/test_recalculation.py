@@ -385,3 +385,21 @@ def test_the_parts_of_a_withdrawn_or_superseded_file_do_not_count_and_come_back_
         items[:] = [item("PARENT-2", disposition="withdrawn",
                          relationships=[{"kind": "supersedes", "otherDocumentId": "PARENT-1"}])]
         assert _total(client) == pytest.approx(everything * 1300 / 1400, rel=1e-12)
+
+
+@pytest.mark.methodology_gate  # the gate as production runs it: nothing accepted on Methodology review
+def test_with_nothing_accepted_on_methodology_review_results_and_the_trace_show_no_recomputed_figure(
+        act_as, wired: FakeStore) -> None:
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+        key = body["calculation_lines"][0]["key"]
+        trace = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()["trace"]
+        exported = client.get("/v1/engagements/ENG-1/export")
+    assert body["methodology_gate"]["awaiting"] == ["gwp_set", "ef_source_s1", "ef_source_s2"]
+    assert body["categories"]["purchased_electricity_location_based"] is None
+    assert body["scope_totals"]["scope2_location"] is None
+    assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
+    assert trace["result"]["recomputed"] is None
+    assert all(i["recomputed"]["value"] is None for k, i in trace["inputs"].items() if k.startswith(("ef.", "gwp.")))
+    assert exported.status_code in (200, 409)  # never a server error

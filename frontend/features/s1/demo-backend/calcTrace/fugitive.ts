@@ -220,7 +220,7 @@ export function fugitiveDecisions(line: CalculationLine, trace: LineTrace, decid
   const label = METHOD_LABEL[method ?? ""];
   if (!label || trace.state !== "blocked" || !trace.choices.some((c) => c.id === "method" && c.chosen === method)) return null;
   const reason = trace.blocking[0]?.message.split(".")[0] ?? "an input";
-  const total = balanceWithDecisions(line, decided) ?? line.results.total_co2e_t;
+  const total = balanceWithDecisions(line, decided) ?? line.results.total_co2e_t ?? 0;
   const shown = total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return {
     applied: [{ target: "choice", id: "method", side: null, status: "edited", uses: `${label} is chosen but blocked (awaiting ${reason}). Counting the simplified material balance (${shown} t) until then.` }],

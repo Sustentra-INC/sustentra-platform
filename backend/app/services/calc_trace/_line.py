@@ -308,9 +308,13 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
                   note="Activity × emission factor × unit conversion"),
         TraceStep("gwp", 4, "Step 4 · CO₂e", gwp_blocks, note="Mass × global warming potential"),
         results_step]
-    recomputed_total = float(result["total_co2e_t"])
+    recomputed_total: float | None = float(result["total_co2e_t"])
     company_total = float(company["results"]["total_co2e_t"]) if company else None
-    diff = ops.difference(recomputed_total, company_total, "t CO2e", "t CO2e")
+    if not parts or "no_evidence" in flags:  # nothing accepted: the recomputed sum and total are empty, never 0
+        for block in results_step.blocks:
+            block.recomputed = None
+        recomputed_total = None
+    diff = ops.difference(recomputed_total, company_total, "t CO2e", "t CO2e") if recomputed_total is not None else None
     state = "partial" if "calculation_failed" in flags else "complete"
     inputs.update(context.get("inputs", {}))
     return LineTrace(

@@ -276,7 +276,8 @@ export interface CalcLineStep2 {
 }
 
 /** The backend's verdict on a line's difference against the tolerance. */
-export type CalcLineStatus = "within" | "above" | "not_reported";
+/** `awaiting_review`: no recomputed total yet (nothing accepted on the line, or a Methodology choice awaits Accept). */
+export type CalcLineStatus = "within" | "above" | "not_reported" | "awaiting_review";
 
 export interface CalcLineGas {
   gas: CalcGas;
@@ -294,14 +295,16 @@ export interface CalcLineGas {
 }
 
 export interface CalcLineResults {
-  mass_t: Record<CalcGas, number>;
-  gas_co2e_t: Record<CalcGas, number>;
-  sum_co2e_t: number;
-  /** Sum times the consolidated share. */
-  total_co2e_t: number;
+  /** A gas is null while the figure waits for Methodology review (see `recomputed_awaiting` on the line). */
+  mass_t: Record<CalcGas, number | null>;
+  gas_co2e_t: Record<CalcGas, number | null>;
+  /** Null when nothing is accepted on the line, or while a Methodology choice it depends on awaits Accept. */
+  sum_co2e_t: number | null;
+  /** Sum times the consolidated share. Null as `sum_co2e_t`. */
+  total_co2e_t: number | null;
   biogenic_co2_t: number;
   company_total_co2e_t?: number | null;
-  company_gas_co2e_t?: Record<CalcGas, number> | null;
+  company_gas_co2e_t?: Record<CalcGas, number | null> | null;
   difference_to_company_t?: number | null;
 }
 
@@ -545,6 +548,7 @@ export interface Recalculation {
   /** The Methodology review row that drove the choice (null: the default). */
   gwp_row?: string | null;
   /** The set the refrigerant GWPs use: another one when a use note limits a set to refrigerants. */
+  /** @deprecated One GWP set per engagement (Claire's Q5): always equal to `gwp_set`. */
   gwp_refrigerant_set?: string | null;
   gwp_refrigerant_row?: string | null;
   /** Confirmed sets that drive nothing (embedded in third-party factors), as sentences. */

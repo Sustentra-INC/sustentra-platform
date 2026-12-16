@@ -158,14 +158,14 @@ function planFor(line: ModelLine, inputs: Inputs, facilityRegion: string | null)
   return null;
 }
 
-function gasLines(gases: GasPlan[], set: string, company?: Record<CalcGas, number> | null): { rows: CalcLineGas[]; results: CalcLineResults } {
+function gasLines(gases: GasPlan[], set: string, company?: Record<CalcGas, number | null> | null): { rows: CalcLineGas[]; results: CalcLineResults } {
   const g = gwpOf(set);
   const rows: CalcLineGas[] = gases.map((p) => {
     const mass = p.activity.quantity * p.ef.value * p.conv;
     return {
       gas: p.gas, activity: { value: p.activity.quantity, unit: p.activity.unit }, ef: p.ef, unit_conversion: p.conv, mass_t: round(mass, 9),
       gwp: { value: g[p.gas], source: `IPCC ${GWPS[set] ? set : "AR5"}` }, co2e_t: round(mass * g[p.gas], 9), biogenic: false,
-      ...(company ? { company_co2e_t: round(company[p.gas], 9), difference_to_company_t: round(mass * g[p.gas] - company[p.gas], 9) } : {}),
+      ...(company ? { company_co2e_t: round(company[p.gas] ?? 0, 9), difference_to_company_t: round(mass * g[p.gas] - (company[p.gas] ?? 0), 9) } : {}),
     };
   });
   const mass_t = { CO2: 0, CH4: 0, N2O: 0 };
@@ -288,13 +288,13 @@ export function calculate(): Calculated {
     }
     const withCompany = company ? gasLines(plan.gases(step2), inputs.gwp_set, company.results.gas_co2e_t) : own;
     const results: CalcLineResults = {
-      ...withCompany.results, total_co2e_t: round(withCompany.results.sum_co2e_t * share, 9),
-      ...(company ? { company_total_co2e_t: company.results.total_co2e_t, company_gas_co2e_t: company.results.gas_co2e_t, difference_to_company_t: round(withCompany.results.sum_co2e_t * share - company.results.total_co2e_t, 9) } : {}),
+      ...withCompany.results, total_co2e_t: round((withCompany.results.sum_co2e_t ?? 0) * share, 9),
+      ...(company ? { company_total_co2e_t: company.results.total_co2e_t, company_gas_co2e_t: company.results.gas_co2e_t, difference_to_company_t: round((withCompany.results.sum_co2e_t ?? 0) * share - (company.results.total_co2e_t ?? 0), 9) } : {}),
     };
     const reportedLine = inputs.settings.reported_lines?.[ml.key];
     const reported = reportedLine ?? (company ? company.results.total_co2e_t : null);
-    const difference = reported === null ? null : round(results.total_co2e_t - reported, 6);
-    const pct = reported ? round(((results.total_co2e_t - reported) / reported) * 100, 2) : null;
+    const difference = reported === null ? null : round((results.total_co2e_t ?? 0) - reported, 6);
+    const pct = reported ? round((((results.total_co2e_t ?? 0) - reported) / reported) * 100, 2) : null;
     const status: CalcLineStatus = reported === null || pct === null ? "not_reported" : Math.abs(pct) > inputs.tolerance_pct ? "above" : "within";
     const flags: string[] = [];
     if (used.some((x) => x.share < 1)) flags.push("prorated_to_reporting_period");
@@ -368,7 +368,7 @@ export function buildCategories(c: Calculated): Partial<Record<CategoryKey, Reca
       const group = stationary.filter((l) => l.line.level2 === fuel);
       const f = fuel === "Propane" ? FUELS.propane : FUELS.gas;
       const energy = group.reduce((s, l) => s + l.line.step2.result.quantity, 0);
-      const mass_t = Object.fromEntries(GASES.map((gas) => [gas, group.reduce((s, l) => s + l.line.results.mass_t[gas], 0)])) as Record<CalcGas, number>;
+      const mass_t = Object.fromEntries(GASES.map((gas) => [gas, group.reduce((s, l) => s + (l.line.results.mass_t[gas] ?? 0), 0)])) as Record<CalcGas, number>;
       const efs: Record<CalcGas, [number, string]> = { CO2: [f.co2, "kg CO2 per mmBtu"], CH4: [f.ch4, "g CH4 per mmBtu"], N2O: [f.n2o, "g N2O per mmBtu"] };
       const flags = ["fuel_auto_matched", ...(group.some((l) => l.line.flags.includes("prorated_to_reporting_period")) ? ["prorated_to_reporting_period"] : [])];
       recLines.push({
@@ -389,7 +389,7 @@ export function buildCategories(c: Calculated): Partial<Record<CategoryKey, Reca
   if (mobile.length) {
     const gallons = mobile.reduce((s, l) => s + l.line.step1.total.quantity, 0);
     const distance = mobile[0].line.step2.distance;
-    const mass_t = Object.fromEntries(GASES.map((gas) => [gas, mobile.reduce((s, l) => s + l.line.results.mass_t[gas], 0)])) as Record<CalcGas, number>;
+    const mass_t = Object.fromEntries(GASES.map((gas) => [gas, mobile.reduce((s, l) => s + (l.line.results.mass_t[gas] ?? 0), 0)])) as Record<CalcGas, number>;
     const g = c.inputs.vehicleGroup;
     const steps: RecalcStep[] = [{ label: "CO2 (Eq 1)", formula: "Fuel x EF1", inputs: { fuel: num(gallons, "gallon", `${c.lines.filter((l) => l.line.counts_toward === "mobile").reduce((s, l) => s + l.records.length, 0)} reviewed record(s)`), EF1: num(DIESEL.co2, "kg CO2 per gallon", `${HUB}, Table 2, row ${DIESEL.row}`) }, result: mass_t.CO2, result_unit: "t" }];
     if (distance) {
@@ -490,7 +490,7 @@ export function buildCategories(c: Calculated): Partial<Record<CategoryKey, Reca
     const recLines: RecalcLine[] = facilities.map((name) => {
       const group = steam.filter((l) => (l.facilityName ?? l.line.label) === name);
       const mmbtu = group.reduce((s, l) => s + l.line.step2.result.quantity, 0);
-      const mass_t = Object.fromEntries(GASES.map((gas) => [gas, group.reduce((s, l) => s + l.line.results.mass_t[gas], 0)])) as Record<CalcGas, number>;
+      const mass_t = Object.fromEntries(GASES.map((gas) => [gas, group.reduce((s, l) => s + (l.line.results.mass_t[gas] ?? 0), 0)])) as Record<CalcGas, number>;
       return {
         key: name, equations: { CO2: "Emissions = MMBtu x EF", CH4: "Emissions = MMBtu x EF", N2O: "Emissions = MMBtu x EF" }, mass_t, flags: [], biogenic_co2_t: 0,
         steps: GASES.map((gas) => { const row = group[0].line.step3.gases.find((r) => r.gas === gas)!; return { label: `${gas} from ${name}`, formula: "MMBtu x EF", inputs: { "thermal energy": num(mmbtu, "MMBtu"), EF: num(row.ef.value, row.ef.unit, row.ef.source) }, result: mass_t[gas], result_unit: "t" }; }),

@@ -43,10 +43,10 @@ describe("fugitive refrigerants, simplified material balance (C4)", () => {
     expect(value(t, "emitted_t")).toBeCloseTo(0.012, 12);
     expect(value(t, "co2e")).toBeCloseTo(47.316, 9);
     expect(value(t, "components.sum")).toBeCloseTo(0.012 * 3942.8, 9);
-    expect(t.result.recomputed).toBeCloseTo(line.results.total_co2e_t, 12);
+    expect(t.result.recomputed).toBeCloseTo(line.results.total_co2e_t!, 12);
     expect(t.steps.find((s) => s.id === "gwp")!.note).toContain("counts in the totals");
     // the lines add up to the category the totals use
-    const sum = lines.reduce((s, l) => s + l.results.sum_co2e_t, 0);
+    const sum = lines.reduce((s, l) => s + l.results.sum_co2e_t!, 0);
     expect(sum).toBeCloseTo(recalc.categories.fugitive_refrigerants!.total_co2e, 9);
   });
 

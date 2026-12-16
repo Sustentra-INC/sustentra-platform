@@ -87,9 +87,12 @@ def test_company_figures_for_a_line_with_no_evidence_give_a_zero_line_and_the_ga
     result = _run(store, reported_lines={key: 120.0, "s1:stationary:natural-gas:fac-nowhere": 5},
                   reported_activity={key: {"quantity": 1000, "unit": "therms"}})
     line = _by_key(result)[key]
-    assert "no_evidence" in line["flags"] and line["results"]["total_co2e_t"] == 0
+    # 16 Dec (finding 2): nothing accepted is empty, never 0, and nothing is judged against the company's 120 t
+    assert "no_evidence" in line["flags"] and line["results"]["total_co2e_t"] is None
+    assert line["results"]["sum_co2e_t"] is None
     assert line["step1"]["rows"] == [] and line["step1"]["total"]["quantity"] == 0
-    assert line["difference_t"] == -120 and line["status"] == "above"
+    assert line["difference_t"] is None and line["status"] == "awaiting_review"
+    assert line["reported_total_co2e_t"] == 120.0
     assert line["company"]["step2"]["result"]["quantity"] == pytest.approx(100)
     assert line["company"]["results"]["total_co2e_t"] > 5000 * 0.0 + 5000 / 1000  # 100 MMBtu x 53.06 kg
     # Only a key that matches nothing is "unknown".

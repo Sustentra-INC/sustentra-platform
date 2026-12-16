@@ -311,7 +311,9 @@ export function formatPercent(fraction: number, signed = false): string {
  * Tonnes of a gas itself (not CO₂e), as the per-gas data points report them: one decimal;
  * below 0.1 t two significant figures, so a small CH₄ or N₂O mass never reads as 0.0.
  */
-export function formatGasTonnes(value: number): string {
+export function formatGasTonnes(value: number | null | undefined): string {
+  // null: no recomputed figure yet (nothing accepted, or a Methodology choice awaiting Accept); never shown as 0
+  if (value === null || value === undefined) return "—";
   const magnitude = Math.abs(value);
   const text =
     magnitude !== 0 && magnitude < 0.1
