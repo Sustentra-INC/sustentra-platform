@@ -871,3 +871,58 @@ def test_a_charge_line_that_repeats_the_bills_own_dates_reads(line: str) -> None
 def test_meter_reading_words_in_a_charge_description_are_not_another_period() -> None:
     assert full(_charges("Energy charge (previous read 1,000, present read 13,000)\t12,000\tkWh")) == [
         (12.0, None, None, *JAN)]
+
+
+# 10. review of PR 600 (15 Dec): one site written two ways, same street different part, plain runs, other periods ------
+def _sites(*lines: str) -> list[float]:
+    return [m for m, *_ in full(HEAD + "\n".join(lines) + "\n")]
+
+
+@pytest.mark.parametrize("first, second", [
+    ("100 Main", "100 Main St"),
+    ("100 Broadway", "100 Broadway New York NY 10001"),
+    ("100 Route 9", "100 Route 9 Springfield NJ 07081"),
+    ("100 Highway 9", "100 Highway 9 Freehold"),
+])
+def test_one_site_written_two_ways_is_one_record(first: str, second: str) -> None:
+    assert _sites(f"Service address: {first}", "Usage: 5,000 kWh",
+                  f"Service address: {second}", "Usage: 5,000 kWh") == [5.0]
+
+
+def test_summary_and_detail_of_one_site_are_one_record() -> None:
+    assert _sites("Service address: 100 Main", "Total usage: 5,000 kWh",
+                  "Service address: 100 Main St, Springfield IL", "Usage this period: 5,000 kWh") == [5.0]
+
+
+@pytest.mark.parametrize("first, second", [
+    ("100 Main St, Bldg A", "100 Main St, Bldg B"),
+    ("100 Main St, Floor 2", "100 Main St, Floor 3"),
+    ("100 Main St N", "100 Main St S"),
+    ("100 County Road 5", "100 County Road 7"),
+])
+def test_same_street_different_part_with_equal_figures_is_two_records(first: str, second: str) -> None:
+    assert _sites(f"Service address: {first}", "Usage: 5,000 kWh",
+                  f"Service address: {second}", "Usage: 5,000 kWh") == [5.0, 5.0]
+
+
+@pytest.mark.parametrize("line", [
+    "kWh Used\t12 345 678", "Total kWh 12 345 678", "Total kWh: 12 345 678", "kWh delivered: 12 345 678",
+    "Meter\tUsage\nM-1\t12 345 678 kWh",
+])
+def test_three_plain_spaced_groups_are_held_on_every_path(line: str) -> None:
+    assert mwh(HEAD + line + "\n") == []
+
+
+def test_two_different_usage_lines_without_sites_are_held() -> None:
+    assert mwh(HEAD + "Total usage: 5,000 kWh\nTotal usage: 7,000 kWh\n") == []
+
+
+@pytest.mark.parametrize("heading", [
+    "12 Month Usage History", "Usage over the past 12 months", "Annual Usage Summary", "Same month a year ago"])
+def test_other_period_headings_over_a_total_are_not_this_bill(heading: str) -> None:
+    assert mwh(HEAD + f"{heading}\nTotal usage: 60,000 kWh\n") == []
+
+
+def test_one_street_name_in_two_cities_is_never_silently_one_record() -> None:
+    assert _sites("Service address: 100 Main St, Springfield IL", "Usage: 5,000 kWh",
+                  "Service address: 100 Main St, Dayton OH", "Usage: 5,000 kWh") != [5.0]

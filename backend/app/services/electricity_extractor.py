@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import date, timedelta
 from typing import Any
 
 from backend.app.domain import fuel_units
@@ -134,26 +135,65 @@ _UTILITY_NAME_RE = re.compile(
 _STREET_WORDS = {
     "st": "street", "str": "street", "ave": "avenue", "av": "avenue", "rd": "road", "blvd": "boulevard", "dr": "drive",
     "ln": "lane", "ct": "court", "hwy": "highway", "pkwy": "parkway", "pl": "place", "cir": "circle",
-    "ter": "terrace", "trl": "trail", "sq": "square", "ste": "suite", "n": "north", "s": "south", "e": "east",
+    "ter": "terrace", "trl": "trail", "sq": "square", "ste": "suite", "rte": "route", "tpke": "turnpike",
+    "expy": "expressway", "aly": "alley", "cres": "crescent", "plz": "plaza",
+    "n": "north", "s": "south", "e": "east",
     "w": "west", "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
 }
+_DIRECTIONS = frozenset({"north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest"})
 
 
 _UNIT_PART = re.compile(r"^(?:suite|ste|unit|apt|apartment|floor|fl|bldg|building|#)\b", re.IGNORECASE)
 _UNIT_WORD = re.compile(r"(?<![\w])(?:#\s*|(?:unit|suite|ste|apt|apartment)\.?\s*#?\s*)(?=\w)", re.IGNORECASE)
+# "Bldg A", "Building A", "Floor 2", "Fl 2": the kind is kept with the identifier, so "Bldg A" and "Floor A" differ.
+_KIND_WORD = re.compile(r"(?<![\w])(bldg|building|floor|fl)\.?\s*#?\s*(\w+)", re.IGNORECASE)
+_KIND_KEY = {"bldg": "bldg", "building": "bldg", "floor": "floor", "fl": "floor"}
 _ORDINALS = {"first": "1st", "second": "2nd", "third": "3rd", "fourth": "4th", "fifth": "5th", "sixth": "6th",
              "seventh": "7th", "eighth": "8th", "ninth": "9th", "tenth": "10th", "eleventh": "11th", "twelfth": "12th"}
 
 
 _STREET_TYPES = frozenset({"street", "avenue", "road", "boulevard", "drive", "lane", "court", "highway", "parkway",
-                           "place", "circle", "terrace", "trail", "square", "way", "plaza"})
+                           "place", "circle", "terrace", "trail", "square", "way", "plaza", "pike", "route", "row",
+                           "turnpike", "expressway", "loop", "walk", "path", "alley", "crescent"})
+# A type written before its number ("Route 9", "Highway 9 North", "Rte 1"): the number is part of the street.
+_NUMBERED_TYPES = frozenset({"route", "highway", "turnpike", "expressway", "interstate"})
+_SELF_TYPED = frozenset({"broadway"})  # a name that is its own type: "100 Broadway"
+_ROUTE_NUMBER = re.compile(r"^\d{1,4}[a-z]?$")
 _TRAILING_STATE_ZIP = re.compile(r"\s+(?:[A-Za-z]{2}\s+)?\d{5}(?:-\d{4})?$|\s+[A-Za-z]{2}$")
+
+
+def _kind_units(text: str) -> str:
+    return _KIND_WORD.sub(lambda m: f" unit {_KIND_KEY[m.group(1).lower()]}{m.group(2).lower()} ", text)
+
+
+def _street_end(words: list[str]) -> int | None:
+    """The index of the last word of the street name (its type, a route number after a numbered type, a direction
+    after either), or None when no street type is found."""
+
+    for i, word in enumerate(words):
+        if i == 0:
+            continue
+        end: int | None = None
+        if word in _SELF_TYPED and i == 1:
+            end = i
+        elif word in _NUMBERED_TYPES and i + 1 < len(words) and _ROUTE_NUMBER.match(words[i + 1]):
+            end = i + 1  # "Route 9", "Highway 9", "County Route 5"
+        elif i >= 2 and word in _STREET_TYPES:
+            end = i
+            if i + 1 < len(words) and _ROUTE_NUMBER.match(words[i + 1]) and not re.fullmatch(r"\d{5}", words[i + 1]):
+                end = i + 1  # "County Road 5"
+        if end is not None:
+            if end + 1 < len(words) and words[end + 1] in _DIRECTIONS:
+                end += 1  # "100 Main St N" and "100 Main St S" are two streets
+            return end
+    return None
 
 
 def _street_and_unit(address: str) -> tuple[str, str]:
     """(street number and name, unit) of an address, ignoring case, punctuation, abbreviations, a name before the
     number, and whatever follows the street: city, state and zip, with or without commas. A unit written "#2",
-    "Unit 2", "Suite 2", "Ste 2" or "Apt 2" is one thing; "Fifth" and "5th" are one street."""
+    "Unit 2", "Suite 2", "Ste 2" or "Apt 2" is one thing; "Fifth" and "5th" are one street. A building or floor keeps
+    its kind ("Bldg A", "Floor 2")."""
 
     parts = [part.strip() for part in address.split(",") if part.strip()]
     start = next((i for i, part in enumerate(parts) if re.match(r"\d", part)), 0)
@@ -161,21 +201,43 @@ def _street_and_unit(address: str) -> tuple[str, str]:
     unit = ""
     for part in parts[1:]:
         if _UNIT_PART.match(part):
-            unit = " ".join(_name_key(_UNIT_WORD.sub(" ", part)).split()[:1])
+            unit = " ".join(_name_key(_UNIT_WORD.sub(" ", _kind_units(part))).replace("unit ", "", 1).split()[:1])
             break
-    head = _UNIT_WORD.sub(" unit ", parts[0])
+    head = _UNIT_WORD.sub(" unit ", _kind_units(parts[0]))
     words = [_ORDINALS.get(word, word) for word in _name_key(head).split()]
     words = [_STREET_WORDS.get(word, word) for word in words]
     if "unit" in words:
         at = words.index("unit")
         unit = unit or (words[at + 1] if at + 1 < len(words) else "")
         words = words[:at]
-    cut = next((i for i, word in enumerate(words) if i >= 2 and word in _STREET_TYPES), None)
-    if cut is not None:
-        words = words[:cut + 1]  # what follows the street type is the city, state and zip
+    end = _street_end(words)
+    if end is not None:
+        words = words[:end + 1]  # what follows the street is the city, state and zip
     else:
         words = _TRAILING_STATE_ZIP.sub("", " ".join(words)).split()
     return " ".join(words), unit
+
+
+def _city(address: str) -> str:
+    """The first word of the city written after the street ("100 Main St, Springfield IL" -> "springfield"), or ""."""
+
+    parts = [part.strip() for part in address.split(",") if part.strip()]
+    start = next((i for i, part in enumerate(parts) if re.match(r"\d", part)), 0)
+    parts = parts[start:] or [address]
+    words = [_STREET_WORDS.get(w, w) for w in _name_key(_UNIT_WORD.sub(" unit ", _kind_units(parts[0]))).split()]
+    if "unit" in words:
+        words = words[:words.index("unit")]
+    end = _street_end(words)
+    rest = [" ".join(words[end + 1:])] if end is not None else []
+    for part in parts[1:]:
+        if not _UNIT_PART.match(part) and not re.match(r"\d", part):
+            rest.append(part)
+    for text in rest:
+        for word in _name_key(text).split():
+            if word in _DIRECTIONS or word.isdigit() or len(word) < 3:
+                continue
+            return word
+    return ""
 
 
 def _site_key(address: str) -> str:
@@ -183,11 +245,38 @@ def _site_key(address: str) -> str:
     return f"{street} unit {unit}" if unit else street
 
 
+def _same_street(short: str, long: str) -> bool:
+    """One street written shorter: "100 main" and "100 main street", "100 broadway" and "100 broadway new york".
+    The number is the same and the shorter is the longer's first words."""
+
+    a, b = short.split(), long.split()
+    return len(a) >= 2 and len(a) < len(b) and b[:len(a)] == a and a[0][:1].isdigit()
+
+
+def _street_groups(streets: set[str]) -> dict[str, str] | None:
+    """Each street mapped to the one it is written out as (a shorter form to its longer one), or None when a shorter
+    form fits two longer ones that differ ("100 main street" beside "... north" and "... south")."""
+
+    out = {street: street for street in streets}
+    for short in sorted(streets, key=len):
+        longer = [s for s in streets if _same_street(short, s)]
+        longest = [s for s in longer if not any(_same_street(s, t) for t in longer)]
+        if len(longest) > 1:
+            return None
+        if longest:
+            out[short] = longest[0]
+    return out
+
+
 def _site_keys(addresses: Sequence[str]) -> dict[str, str]:
     """A key for each address. Addresses of one street number and name are one site, unless every one of them names a
-    unit and the units differ (then each unit is a site): "100 Main St, Suite 100" and "100 Main St" are not two."""
+    unit and the units differ (then each unit is a site): "100 Main St, Suite 100" and "100 Main St" are not two.
+    A street written shorter ("100 Main" beside "100 Main St") is the same street. Streets that cannot be told apart
+    that way keep their own keys (``_streets_unclear`` says so)."""
 
     info = {address: _street_and_unit(address) for address in addresses}
+    groups = _street_groups({street for street, _ in info.values()}) or {s: s for s, _ in info.values()}
+    info = {a: (groups[street], unit) for a, (street, unit) in info.items()}
     out: dict[str, str] = {}
     for street in {street for street, _ in info.values()}:
         members = [a for a, (st, _) in info.items() if st == street]
@@ -196,6 +285,20 @@ def _site_keys(addresses: Sequence[str]) -> dict[str, str]:
         for a in members:
             out[a] = f"{street} unit {info[a][1]}" if split else street
     return out
+
+
+def _streets_unclear(addresses: Sequence[str]) -> bool:
+    """True when the streets cannot be told apart safely: a short form fits two longer ones, or one street name is
+    written with two different cities ("100 Main St, Springfield" and "100 Main St, Dayton"): held, never one."""
+
+    if _street_groups({_street_and_unit(a)[0] for a in addresses}) is None:
+        return True
+    by_street: dict[str, set[str]] = {}
+    for address in addresses:
+        city = _city(address)
+        if city:
+            by_street.setdefault(_street_and_unit(address)[0], set()).add(city)
+    return any(len(cities) > 1 for cities in by_street.values())
 
 
 _NET_LINE_RE = re.compile(r"^net\s+(?:[a-z]+\s+)?(?:usage|use|used|consumption|energy|kwh|mwh)\b")
@@ -222,14 +325,46 @@ _LAST_PERIOD_COLUMN_RE = re.compile(
     r"|\byears?\s+ago\b|\b12[- ]month\b|\byear[- ]to[- ]date\b|\bytd\b|\baverage\b")
 
 
-# A heading that is only the name of another period ("Last year", "Same period last year", "Previous billing period").
-_OTHER_HEADING_RE = re.compile(
-    r"(?:your\s+)?(?:(?:same|corresponding)\s+(?:period|month|billing\s+period|time)\s+)?"
-    r"(?:(?:last|prior|previous)\s+(?:year|month|period|bill|billing\s+period|cycle|(?:12|twelve)[- ]months?)"
-    r"|(?:12|twelve)[- ]months?(?:\s+(?:summary|history|usage|total|comparison))?|usage\s+history|history)"
-    r"(?:['\u2019]s)?(?:\s+usage)?")
+# A bare heading (one cell, no figure, a few words) that names another period: "Last year", "12 Month Usage History",
+# "Your usage over the last 12 months", "Comparison to last year", "Year ago", "Last year - January 2024". The words
+# are searched for, not matched whole: headings are written many ways.
+_OTHER_HEADING_WORDS = re.compile(
+    r"\b(?:last|prior|previous|past)\s+(?:year|month|period|bill|billing\s+period|cycle|(?:\d{1,2}|twelve|thirteen)\s+months?)\b"
+    r"|\b(?:a\s+)?years?\s+ago\b|\bhistor(?:y|ical)\b|\b(?:12|13|24|twelve|thirteen)[- ]months?\b|\bcompar(?:ison|isons|ed)\b"
+    r"|\byear[- ]to[- ]date\b|\bytd\b|\bannual\b|\bsame\s+(?:period|month)\s+last\s+year\b")
+# Lines that are not headings whatever they say: a balance, a payment, a meter reading, a due date, a thank-you.
+_NOT_A_HEADING = re.compile(r"[$\u20ac\u00a3]|\b(?:payments?|paid|pay|balance|readings?|read|due|amount|thank|thanks)\b")
+HEADING_WORDS = 8  # a heading is short; a longer line is a sentence
 _THIS_HEADING_RE = re.compile(
-    r"(?:your\s+)?(?:this|current)\s+(?:year|month|period|billing\s+period|bill|cycle|statement)(?:\s+usage)?")
+    r"(?:your\s+)?(?:this|current)\s+(?:year|month|period|billing\s+period|bill|cycle|statement|charges|usage"
+    r"|(?:period|month)['\u2019]?s?\s+(?:charges|usage))(?:\s+(?:usage|charges))?")
+
+
+def _bare_heading(text: str) -> str:
+    """A line's text as a heading: lower case, without a closing colon or a trailing parenthesis."""
+
+    return re.sub(r"\s*\([^)]*\)\s*$", "", _norm(text).strip(" :")).strip(" :")
+
+
+def _is_other_heading(text: str) -> bool:
+    """A bare heading line that names another period (see ``_OTHER_HEADING_WORDS``): no kWh figure, at most
+    ``HEADING_WORDS`` words, and nothing of a balance, a payment or a meter reading."""
+
+    low = _norm(text).strip(" :")
+    heading = _bare_heading(text)
+    if not heading or _ENERGY_FIGURE_RE.search(low) or len(heading.split()) > HEADING_WORDS:
+        return False
+    if _NOT_A_HEADING.search(low) or _THIS_HEADING_RE.fullmatch(heading):
+        return False
+    if re.match(r"compared\s+(?:with|to)\b", heading):
+        return False  # "Compared with last year": a remark above this period's total, not a block heading
+    return _OTHER_HEADING_WORDS.search(low) is not None
+
+
+def _is_this_heading(text: str) -> bool:
+    """"This year", "Current period", "This period", "Current charges": a heading of this bill's block."""
+
+    return _THIS_HEADING_RE.fullmatch(_bare_heading(text)) is not None
 
 
 def _own_label(row: Row) -> str:
@@ -263,11 +398,10 @@ def _heading_block(rows: Sequence[Row], position: int) -> bool | None:
             return None  # the header of a table
         if len(row.cells) != 1:
             continue
-        heading = re.sub(r"\s*\([^)]*\)\s*$", "", text.strip(" :")).strip(" :")
-        if _OTHER_HEADING_RE.fullmatch(heading):
-            return True
-        if _THIS_HEADING_RE.fullmatch(heading):
+        if _is_this_heading(text):
             return False
+        if _is_other_heading(text):
+            return True
     return None
 
 
@@ -285,8 +419,7 @@ def _about_another_period(rows: Sequence[Row], position: int) -> bool:
         # "Usage this period" is this bill's wherever it stands, except right under a heading that names another
         # period ("Last year", "Same period last year"): then the line is that period's, whatever it calls itself.
         if position > 0 and rows[position - 1].page == rows[position].page:
-            heading = _norm(rows[position - 1].text).strip(" :")
-            if _OTHER_HEADING_RE.fullmatch(heading) and not _ENERGY_FIGURE_RE.search(heading):
+            if len(rows[position - 1].cells) == 1 and _is_other_heading(rows[position - 1].text):
                 return True
         return False
     if any(not _ENERGY_FIGURE_RE.search(_norm(c.text)) and _OTHER_PERIOD_RE.search(_norm(c.text))
@@ -301,10 +434,9 @@ def _about_another_period(rows: Sequence[Row], position: int) -> bool:
             if _own_label_says_this(rows[above]):
                 return False  # a line that is this period's own ends the block of the heading above it
             continue  # a line with a figure of its own ("Average daily usage: 387 kWh") is a line, not a heading
-        heading = re.sub(r"\s*\([^)]*\)\s*$", "", text.strip(" :")).strip(" :")
-        if len(rows[above].cells) == 1 and _THIS_HEADING_RE.fullmatch(heading):
-            return False  # "This year", "Current period": this bill's block
-        if len(rows[above].cells) == 1 and _OTHER_HEADING_RE.fullmatch(heading):
+        if len(rows[above].cells) == 1 and _is_this_heading(text):
+            return False  # "This year", "Current period", "Current charges": this bill's block
+        if len(rows[above].cells) == 1 and _is_other_heading(text):
             return True  # only a bare heading names another period: a balance, a reading or a date above does not
     return False
 
@@ -316,6 +448,8 @@ def _about_another_period(rows: Sequence[Row], position: int) -> bool:
 _SPACED_FIGURE = re.compile(
     rf"(?<![\w.,])(?P<int>[1-9]\d{{0,2}}(?:[{_SPACES}]\d{{3}})+)(?P<dec>[.,]\d+)?(?!\d)(?![{_SPACES}]\d)")
 _AMBIGUOUS = object()
+# Three or more groups with plain spaces ("12 345 678", "12 345 678 kWh"), wherever the figure was found.
+_PLAIN_RUN_RE = re.compile(r"[-(]?\d{1,3}(?: \d{3}){2,}(?:[.,]\d+)?\)?(?:\s*[A-Za-z][\w ./]*)?")
 
 
 def _joined_figure(match: re.Match[str]) -> Any:
@@ -643,46 +777,92 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         r"\b(?:prior|previous|prev|rebill\w*|re-bill\w*|revers\w*|true[- ]?up|back[- ]?bill\w*|ytd|year[- ]to[- ]date)\b")
 
     _METER_READING = re.compile(r"\b(?:previous|prior|present|current|last)\s+(?:meter\s+)?read(?:ing)?s?\b")
-    _NUMERIC_RANGE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})\s*(?:-|\u2013|to)\s*(\d{1,2})/(\d{1,2})(?![\d/])")
+    _NUMERIC_RANGE = re.compile(
+        r"(?<![\d/])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\s*(?:-|\u2013|to)\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(?![\d/])")
     _NAMED_RANGE = re.compile(
         rf"(?<![a-z])({_MONTH})\.?\s*(\d{{1,2}})\s*(?:-|\u2013|to|through)\s*(?:({_MONTH})\.?\s*)?(\d{{1,2}})(?![\d/])")
 
-    def _ranges_outside(self, label: str, period: tuple[str, str] | None) -> str | None:
-        """``label`` with the date ranges of the bill's own period taken out ("Energy Dec 15 - Jan 14", "12/15-01/14",
-        "Jan 1-31"), or None when it holds a range that is not inside the bill's period."""
+    def _spans(self, label: str, period: tuple[str, str] | None) -> list[tuple[date, date, str]] | None:
+        """The date ranges written in ``label`` ("Energy Dec 15 - Jan 14", "12/15-01/14", "01/01/25-01/31/25"), each
+        placed inside the bill's period, or None when one of them is not inside it (or there is no period to place it
+        in). A range without a year takes the year that puts it inside the period."""
 
         def month_of(word: str) -> int:
             return next(i for i, full in enumerate(self._MONTH_NAMES, 1) if full.startswith(word[:3]))
 
-        ranges: list[tuple[int, int, int, int, str]] = []
+        def year_of(text: str | None) -> int | None:
+            return None if not text else int(text) + (2000 if len(text) == 2 else 0)
+
+        found: list[tuple[int, int, int | None, int, int, int | None, str]] = []
         for hit in self._NUMERIC_RANGE.finditer(label):
-            ranges.append((int(hit.group(1)), int(hit.group(2)), int(hit.group(3)), int(hit.group(4)), hit.group(0)))
+            found.append((int(hit.group(1)), int(hit.group(2)), year_of(hit.group(3)), int(hit.group(4)),
+                          int(hit.group(5)), year_of(hit.group(6)), hit.group(0)))
         for hit in self._NAMED_RANGE.finditer(label):
             first = month_of(hit.group(1))
-            ranges.append((first, int(hit.group(2)), month_of(hit.group(3)) if hit.group(3) else first,
-                           int(hit.group(4)), hit.group(0)))
-        for m1, d1, m2, d2, text in ranges:
-            if period is None or not self._inside(period, m1, d1, m2, d2):
+            found.append((first, int(hit.group(2)), None, month_of(hit.group(3)) if hit.group(3) else first,
+                          int(hit.group(4)), None, hit.group(0)))
+        out: list[tuple[date, date, str]] = []
+        for m1, d1, y1, m2, d2, y2, text in found:
+            span = self._place(period, m1, d1, y1, m2, d2, y2) if period is not None else None
+            if span is None:
                 return None
+            out.append((span[0], span[1], text))
+        return out
+
+    def _ranges_outside(self, label: str, period: tuple[str, str] | None) -> str | None:
+        """``label`` with the date ranges inside the bill's own period taken out, or None when it holds a range that is
+        not inside the bill's period."""
+
+        spans = self._spans(label, period)
+        if spans is None:
+            return None
+        for _, _, text in spans:
             label = label.replace(text, " ")
         return label
 
     @staticmethod
-    def _inside(period: tuple[str, str], m1: int, d1: int, m2: int, d2: int) -> bool:
-        """Whether a range of month and day (no year) falls within the bill's period."""
-
-        from datetime import date
+    def _place(period: tuple[str, str], m1: int, d1: int, y1: int | None, m2: int, d2: int,
+               y2: int | None) -> tuple[date, date] | None:
+        """The (first, last) dates of a range of month and day, with or without years, when it falls within the
+        bill's period; None otherwise."""
 
         start, end = date.fromisoformat(period[0]), date.fromisoformat(period[1])
-        for year in {start.year, end.year}:
+        years = [y1] if y1 is not None else sorted({start.year, end.year})
+        for year in years:
             try:
                 first = date(year, m1, d1)
-                last = date(year if (m2, d2) >= (m1, d1) else year + 1, m2, d2)
+                last_year = y2 if y2 is not None else (year if (m2, d2) >= (m1, d1) else year + 1)
+                last = date(last_year, m2, d2)
             except ValueError:
-                return False
-            if start <= first and last <= end:
-                return True
-        return False
+                return None
+            if start - timedelta(days=1) <= first <= last <= end + timedelta(days=1):
+                return first, last
+        return None
+
+    @staticmethod
+    def _covers(period: tuple[str, str] | None, first: date, last: date) -> bool:
+        """Whether a range is the bill's whole period, a day either way."""
+
+        if period is None:
+            return False
+        start, end = date.fromisoformat(period[0]), date.fromisoformat(period[1])
+        return abs((first - start).days) <= 1 and abs((last - end).days) <= 1
+
+    def _sub_range(self, record: UsageRecord, period: tuple[str, str] | None) -> tuple[date, date] | None:
+        """The part of the bill's period a charge line is for ("Energy 01/01-01/14" on a January bill), or None when
+        it names no range or a range that is the whole period."""
+
+        for label in _labels(record):
+            for first, last, _ in self._spans(label, period) or []:
+                if not self._covers(period, first, last):
+                    return first, last
+        return None
+
+    def _own_whole_period(self, row: Row, period: tuple[str, str] | None) -> bool:
+        """A line whose dates are a range, with years, of exactly the bill's period ("Energy 01/01/25-01/31/25")."""
+
+        spans = [span for cell in row.cells for span in (self._spans(_norm(cell.text), period) or [])]
+        return bool(spans) and all(self._covers(period, first, last) for first, last, _ in spans)
 
     def _names_another_period(self, record: UsageRecord, period: tuple[str, str] | None) -> bool:
         """A charge line that is another period's: it says prior / previous / rebill / reverse / true-up, or it names a
@@ -862,6 +1042,12 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             return [record for _, record in found], False
         sites = self._sites_of_usage_lines(rows, found)
         if sites is None:
+            figures = {n[0] for _, r in found if (n := parse_number(r.quantity.raw)) is not None}
+            from backend.app.services.statement_segments import split_statements  # it imports the shared reader
+
+            if len(figures) > 1 and split_statements(list(rows)).parts is None:  # not several statements of one file
+                self._hold_note = self.DIFFERENT_USAGE_LINES
+                return [], True  # two usage lines, no sites to tell them apart, different figures: never the first
             return [found[0][1]], False
         return sites, not sites
 
@@ -872,6 +1058,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                              re.IGNORECASE)
 
     SITES_UNCLEAR = "several sites, layout not clear"
+    DIFFERENT_USAGE_LINES = "it has several usage lines with different figures and nothing says which is this bill's"
     OTHER_PERIOD_USAGE = "its usage lines are under a heading for another period, so none is this period's"
     CHARGES_DISAGREE = "charge lines disagree on usage"
 
@@ -889,6 +1076,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         out."""
 
         events = self._address_rows(rows)
+        if len(found) >= 2 and _streets_unclear([address for _, address in events]):
+            return self._hold(self.SITES_UNCLEAR)  # "100 Main St" beside "100 Main St N" and "100 Main St S"
         key_of = _site_keys([address for _, address in events])
         if len(set(key_of.values())) >= 2 and len(found) >= 2:
             if not self._clean_layout(rows, found, events, key_of):
@@ -1461,6 +1650,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         if record is None or quantity is None:
             return values
         located, number, _ = quantity
+        if _PLAIN_RUN_RE.fullmatch(record.quantity.raw.strip()):
+            number = None  # "12 345 678": three groups with plain spaces are not one figure on any path: held, not read
         if number is not None and THOUSANDS_KEY in record.extra:
             number = (number[0] * 1000, number[1])  # "'000 kWh": the printed figure is in thousands, once
         normalized = self._to_mwh(number, self._record_unit(record, values.get("unit_hint")))
