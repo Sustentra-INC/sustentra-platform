@@ -1,5 +1,15 @@
 # Changelog
 
+## Fleet fuel card reader: cycle-dated lines and B100 (16 Dec 2026)
+
+No API shape change, no migration, no AI call. Extraction values for fuel-card statements:
+
+- A line with no date of its own takes the statement's billing cycle (`period_from_statement_cycle`) only when no transaction line on the statement has a date. On a dated statement an undated line is never counted: it is held with a "Check" note, and one whose quantity equals the sum of the dated lines above it for the same card or vehicle is left out as a subtotal.
+- A line dated by the cycle now also carries `service_period_start` and `service_period_end` (the cycle's first and last day), not only a `transaction_date`.
+- A diesel line whose Blend column says exactly 100 (B100, 100%) now has `fuel_type` `biodiesel` (factor key `biodiesel_100`), not `b100`. `biofuel_blend_pct` stays 100.
+- A date written with a month name and no year ("Mar 4") is read only in the table's date column, so a location or note cell like "Mar 12" is not turned into a date; the text after a date in the same cell is kept.
+- A statement line that lacks only its price cell is read left to right when its amount is a plausible price for its quantity (before: held).
+
 ## AI-first extraction for natural gas and electricity bills, behind a setting (15 Dec 2026)
 
 **No API shape change, no migration, no new route. Off by default (`AI_FIRST_TYPES` empty, and not set in any deployed environment by this PR): with it off every route, payload and number is byte-identical to today (a test proves it).** When a type is switched on (`AI_FIRST_TYPES=CT-S1-FUELQTY,CT-S2-ELEC`; `CT-S1-FUELQTY` only for natural gas bills), Sustentra's AI reads the whole document first and gives the values, and the rule reader checks them (`services/ai_first_extraction.py`). What a client sees is the extraction result it already reads, with existing keys and flags:
