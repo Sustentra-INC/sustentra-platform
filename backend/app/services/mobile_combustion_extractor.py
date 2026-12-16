@@ -68,8 +68,11 @@ DOCUMENT_FIELDS = ("account_number",)
 
 def biodiesel_blend_fuel(pct: int | float) -> str:
     """The fuel code of a diesel blend below B100, as the document names it ("b20", "b5"): not one of the
-    auto-matched fuels, so a reviewer picks the fuel."""
+    auto-matched fuels, so a reviewer picks the fuel. A blend of exactly 100 is B100: the fuel "biodiesel", which the
+    emission factors hold as "Biodiesel (100%)", as a line that names biodiesel or B100 itself already reads."""
 
+    if float(pct) >= 100:
+        return "biodiesel"
     return f"b{int(pct)}" if float(pct) == int(pct) else "biodiesel_blend"
 
 
@@ -864,13 +867,31 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                     return end - timedelta(days=366), end
         return None
 
+    _DATE_HEADER = re.compile(r"^(?:(?:transaction|trans|posting|post|purchase|fuel|fill|service)\s+)?date\b", re.IGNORECASE)
+
+    def _named_date_cells(self, rows: Sequence[Row]) -> list[Cell]:
+        """The cells that may hold a date written with a month name and no year: the date column of the table above the
+        line (else the line's first cell), never a location, note or driver cell that happens to read "Jun 3"."""
+
+        found: list[Cell] = []
+        date_column: int | None = None
+        for row in rows:
+            heads = [i for i, c in enumerate(row.cells) if self._DATE_HEADER.match(c.text.strip())]
+            if heads and len(row.cells) >= 3 and not any(re.search(r"\d", c.text) for c in row.cells):
+                date_column = heads[0]
+                continue
+            index = date_column if date_column is not None and date_column < len(row.cells) else 0
+            if row.cells and self._NAMED_SHORT_DATE.match(row.cells[index].text.strip()):
+                found.append(row.cells[index])
+        return found
+
     def _with_statement_years(self, rows: list[Row]) -> list[Row]:
         """A transaction list that prints dates without a year ("01/24", "24-Jan", "Jan 24") gets the year the
         statement's own period gives it, so the line is a dated purchase like any other. Nothing changes without
         such a period."""
 
         short = [c for row in rows for c in row.cells if self._SHORT_DATE.match(c.text)]
-        named = [c for row in rows for c in row.cells if self._NAMED_SHORT_DATE.match(c.text.strip())]
+        named = self._named_date_cells(rows)
         if not short and not named:
             return rows
         span = self._statement_span(rows)
@@ -909,7 +930,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             month = _MONTHS[(match.group("m1") or match.group("m2")).lower().rstrip(".")]
             chosen = in_span(month, int(match.group("d1") or match.group("d2")))
             if chosen is not None:
-                cell.text = chosen.isoformat()  # ISO: neither a day-first nor a month-first reading can turn it
+                # ISO: neither a day-first nor a month-first reading can turn it; the rest of the cell stays after it
+                stripped = cell.text.strip()
+                cell.text = chosen.isoformat() + stripped[match.end():]
         return rows
 
     # A card section's banner on a statement grouped by card: "CARD ****4470 ACME FOODS LLC UNIT V-204 DRIVER H. Lee"
@@ -1159,6 +1182,36 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         place(0, 0, {})
         return found
 
+    def _price_missing_layout(self, assigned: dict[int, Cell], header_cells: Sequence[Cell], kinds: Sequence[str],
+                              fitting: Sequence[dict[int, Cell]]) -> dict[int, Cell] | None:
+        """The left-to-right layout of a line that fills the quantity column and lacks only a price-like column: the
+        cells up to the price stay where they are and the rest move one column right, so the amount sits under the last
+        money column. Only when that layout is one the line fits; a line that disagrees in any other way is not it."""
+
+        quantity = next((i for i, h in enumerate(header_cells) if self._QUANTITY_COLUMN.search(_norm(h.text))
+                         and not self._PRICE_COLUMN.search(_norm(h.text))), None)
+        if quantity is None or quantity not in assigned or not self._cell_fits(assigned[quantity], kinds[quantity]):
+            return None
+        for price, head in enumerate(header_cells):
+            if price <= quantity or not self._PRICE_COLUMN.search(_norm(head.text)) or self._AMOUNT_COLUMN.search(_norm(head.text)):
+                continue
+            if price not in assigned or len(assigned) != len(header_cells) - 1:
+                continue
+            placed = {i if i < price else i + 1: c for i, c in assigned.items()}
+            if any(not self._cell_fits(c, kinds[i]) for i, c in placed.items()):
+                continue
+            last_money = max((i for i, h in enumerate(header_cells) if self._AMOUNT_COLUMN.search(_norm(h.text))), default=None)
+            if last_money is None or last_money not in placed or max(placed) != last_money:
+                continue
+            volume, money = parse_number(placed[quantity].text), parse_number(placed[last_money].text)
+            if volume is None or money is None or volume[0] <= 0 or not 0.2 <= money[0] / volume[0] <= 10:
+                continue  # an amount that is no plausible price for this volume: the quantity may be a price
+            if self._quantity_adds_up(placed, header_cells) is False or not any(
+                    all(p.get(i) is c for i, c in placed.items()) and len(p) == len(placed) for p in fitting):
+                continue
+            return placed
+        return None
+
     def _assign_columns(self, row: Row, header_cells: Sequence[Cell]) -> dict[int, Cell]:  # type: ignore[override]
         assigned = StationaryCombustionExtractor._assign_columns(row, header_cells)
         if row.sheet_row is not None or not StationaryCombustionExtractor._shifted_row(row, header_cells):
@@ -1176,6 +1229,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         if fitting:
             best = min(weak(p) for p in fitting)
             fitting = [p for p in fitting if weak(p) == best]
+        left_to_right = self._price_missing_layout(assigned, header_cells, kinds, fitting)
+        if left_to_right is not None:
+            return left_to_right
         if len(fitting) == 1:
             return fitting[0]
         if fitting:
@@ -1351,7 +1407,10 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         record_list: list[UsageRecord | None] = list(records) if records else [None]
         multi = len(record_list) > 1
         # A line with no date of its own on a statement takes the statement's billing cycle, flagged.
-        cycle = self._statement_cycle(rows) if (multi or any("card" in r.extra for r in records)) else None
+        # Only a statement none of whose transaction lines has a date: on a dated statement an undated line is a total
+        # or a stray line, and a cycle date would count it as one more purchase.
+        cycle = (self._statement_cycle(rows) if (multi or any("card" in r.extra for r in records))
+                 and not any(r.start is not None or r.end is not None for r in records) else None)
         cycle_records: list[int] = []
         for index, record in enumerate(record_list, start=1):
             from_cycle = cycle is not None and record is not None and record.start is None and record.end is None
@@ -1366,7 +1425,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             for target in targets:
                 field_id = str(target.get("field_id") or "")
                 if field_id in ("facility_name", "service_period_start", "service_period_end") and not (
-                        self._has_facility(record) if field_id == "facility_name" else self._has_period(record, values)):
+                        self._has_facility(record) if field_id == "facility_name"
+                        else from_cycle or self._has_period(record, values)):
                     continue  # optional: only where the table prints a facility column, or a month or period column
                 if field_id == "card_number" and not (
                         self.CARD_STATEMENT_AS_ISSUER and record is not None and "card" in record.extra
@@ -1935,6 +1995,32 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 break
         return found
 
+    @staticmethod
+    def _undated_subtotals(records: Sequence[UsageRecord], dropped: set[int]) -> set[int]:
+        """The lines with no date of their own whose quantity is the sum of the dated lines above them for the same card,
+        the same vehicle or the same product: an unlabelled subtotal or product total, never a purchase."""
+
+        found: set[int] = set()
+        for position, record in enumerate(records):
+            total = record_number(record)
+            if id(record) in dropped or record.start is not None or record.end is not None or total is None:
+                continue
+            keys: list[tuple[str, str]] = [(k, _norm(c.raw)) for k in ("card", "vehicle")
+                                           if (c := record.extra.get(k)) is not None and _norm(c.raw)]
+            if record.fuel is not None and _norm(record.fuel.raw):
+                keys.append(("fuel", _norm(record.fuel.raw)))
+            for key, value in keys:
+                pool = [r for r in records[:position] if id(r) not in dropped and id(r) not in found
+                        and (r.start is not None or r.end is not None)
+                        and ((c := (r.fuel if key == "fuel" else r.extra.get(key))) is not None and _norm(c.raw) == value)]
+                numbers = [record_number(r) for r in pool]
+                if len(pool) >= 2 and all(n is not None for n in numbers):
+                    value_sum = math.fsum(n[0] for n in numbers if n is not None)
+                    if value_sum > 0 and abs(total[0] - value_sum) <= max(MobileCombustionExtractor._SUM_TOLERANCE * value_sum, 0.01):
+                        found.add(id(record))
+                        break
+        return found
+
     def _without_subtotal_rows(self, records: list[UsageRecord]) -> tuple[list[UsageRecord], list[str]]:
         """The records without their subtotal lines, and a note for each line left out."""
 
@@ -1942,6 +2028,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         dropped |= self._sums_the_days_lines(records, dropped)
         dropped |= {id(r) for p, r in enumerate(records) if id(r) not in dropped and self._is_conditional_total(r)
                     and self._sums_the_lines_above(records, p, dropped)}
+        dropped |= self._undated_subtotals(records, dropped)
         if not dropped:
             return records, []
         kept = [r for r in records if id(r) not in dropped]

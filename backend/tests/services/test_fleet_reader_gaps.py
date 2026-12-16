@@ -473,7 +473,7 @@ def test_a_blend_column_beside_diesel_makes_the_exact_blend(targets: list[dict],
         ["2025-03-08", "V-2", 2000, "Diesel", None, 60.0], ["2025-03-09", "V-2", 2000, "Biodiesel", "B100", 60.0],
         ["2025-03-10", "V-2", 2000, "Diesel", "B100", 60.0]])
 
-    assert _column(records, "fuel_type") == ["b5", "b20", "b5", "b99", "diesel", "biodiesel", "b100"]
+    assert _column(records, "fuel_type") == ["b5", "b20", "b5", "b99", "diesel", "biodiesel", "biodiesel"]
     assert _column(records, "biofuel_blend_pct") == [5, 20, 5, 99, None, 100, 100]
 
 
@@ -595,3 +595,89 @@ def test_a_line_just_over_the_year_end_of_a_january_cycle_is_dated_by_itself(tar
 
     assert _column(records, "transaction_date") == ["2024-12-31", "2025-01-05"]
     assert not any(PERIOD_FROM_CYCLE in c["validation_flags"] for r in records.values() for c in r.values())
+
+
+# --- review findings: cycle fallback, subtotals, named dates, held lines, short dates ---------------------------------
+DATED_DIESEL = "03/04  ****1111  V-12  Diesel  25.000  3.500  87.50\n03/09  ****1111  V-12  Diesel  30.000  3.500  105.00\n"
+UNDATED_COLUMNS = "Card  Vehicle  Product  Gallons  Price  Amount\n"
+UNDATED_DIESEL = "****1111  V-12  Diesel  25.000  3.500  87.50\n****1111  V-12  Diesel  30.000  3.500  105.00\n"
+
+
+@pytest.mark.parametrize("subtotal", [
+    "4470  V-12  Diesel  55.000  3.500  192.50",           # a card or vehicle subtotal, unlabelled
+    "Diesel  55.000  3.500  192.50",                       # a product total
+])
+def test_an_unlabelled_subtotal_under_dated_lines_is_never_a_record(targets: list[dict], subtotal: str) -> None:
+    records = _read(targets, HEADER + COLUMNS + DATED_DIESEL + subtotal + "\n")
+
+    assert _column(records, "activity_quantity") == [25, 30]
+    assert not any(PERIOD_FROM_CYCLE in c["validation_flags"] for r in records.values() for c in r.values())
+
+
+def test_an_undated_line_that_is_not_a_subtotal_does_not_take_the_cycle_on_a_dated_statement(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + COLUMNS + DATED_DIESEL + "****1111  V-12  Diesel  7.000  3.500  24.50\n")
+
+    assert not any(PERIOD_FROM_CYCLE in c["validation_flags"] for r in records.values() for c in r.values())
+    assert _column(records, "transaction_date")[:2] == ["2025-03-04", "2025-03-09"]
+    assert "service_period_start" not in records[3]
+
+
+def test_an_undated_line_equal_to_the_dated_lines_above_it_is_a_subtotal(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + COLUMNS + DATED_DIESEL + "****1111  V-12  Diesel  55.000  3.500  192.50\n")
+
+    assert _column(records, "activity_quantity") == [25, 30]
+
+
+def test_a_statement_with_no_dated_line_still_dates_every_line_by_its_cycle(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + UNDATED_COLUMNS + UNDATED_DIESEL)
+
+    assert _column(records, "activity_quantity") == [25, 30]
+    assert all(PERIOD_FROM_CYCLE in r["transaction_date"]["validation_flags"] for r in records.values())
+
+
+def test_a_cycle_dated_line_carries_the_cycle_as_its_service_period(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + UNDATED_COLUMNS + UNDATED_DIESEL)
+
+    for record in records.values():
+        assert record["service_period_start"]["normalized_value"] == "2025-03-01"
+        assert record["service_period_end"]["normalized_value"] == "2025-03-31"
+
+
+def test_a_named_date_keeps_the_rest_of_its_cell() -> None:
+    rows = MobileCombustionExtractor()._rows(_text_output(
+        HEADER + "04 Mar 4470 V-12 Diesel 25.000 3.500 87.50\n"))
+
+    assert rows[-1].cells[0].text == "2025-03-04 4470 V-12 Diesel 25.000 3.500 87.50"
+
+
+def test_a_named_date_with_text_after_it_in_its_cell_still_reads_the_line(targets: list[dict]) -> None:
+    records = _read(targets, HEADER + "Date  Vehicle  Product  Gallons  Price  Amount\n"
+                    "04 Mar 4470  V-12  Diesel  25.000  3.500  87.50\n")
+
+    assert _column(records, "activity_quantity") == [25]
+    assert _column(records, "transaction_date") == ["2025-03-04"]
+    assert _column(records, "fuel_type") == ["diesel"]
+
+
+def test_a_line_missing_its_price_is_read_left_to_right_under_a_price_header(targets: list[dict]) -> None:
+    text = HEADER + COLUMNS + "03/04  4470  V-12  Diesel  25.000  87.50\n"
+
+    assert _column(_read(targets, text), "activity_quantity") == [25]
+
+
+def test_a_place_named_like_a_short_date_is_not_redated(targets: list[dict]) -> None:
+    text = (HEADER + "Date  Card  Vehicle  Product  Gallons  Location  Price  Amount\n"
+            "03/04  ****1111  V-12  Diesel  25.000  Mar 12  3.500  87.50\n")
+    outcome = MobileCombustionExtractor().extract(_text_output(text), targets, "EV")
+
+    assert _column(_records(targets, outcome), "transaction_date") == ["2025-03-04"]
+    assert all("2025-03-12" not in str(c["raw_value"]) for c in outcome.candidates)
+
+
+def test_a_diesel_line_with_a_blend_of_exactly_100_is_biodiesel(targets: list[dict], tmp_path: Path) -> None:
+    records = _sheet_read(targets, tmp_path, [
+        ["Fleet fuel log"], ["Date", "Vehicle", "Odometer", "Fuel", "Blend", "Gallons"],
+        ["2025-03-10", "V-2", 2000, "Diesel", "B100", 60.0], ["2025-03-11", "V-2", 2000, "Diesel", "100%", 60.0]])
+
+    assert _column(records, "fuel_type") == ["biodiesel", "biodiesel"]
+    assert _column(records, "biofuel_blend_pct") == [100, 100]
