@@ -93,8 +93,14 @@ def test_entity_and_factor_rows_validate() -> None:
     with pytest.raises(m.MethodologyInvalid):
         m.validate_value(entity, {**good, "extra": 1})  # type: ignore[arg-type]
     factor = m.row_field("factor:scope1:abcd1234")
-    assert m.validate_value(factor, {"database": " EPA Hub ", "edition": ""}) == {"database": "EPA Hub", "edition": ""}  # type: ignore[arg-type]
-    for bad in ({"database": "", "edition": "2025"}, {"database": "EPA", "edition": 5}, {"database": "EPA"}):
+    assert m.validate_value(factor, {"database": " EPA Hub "}) == {"database": "EPA Hub"}  # type: ignore[arg-type]
+    # PRO-7: no Year column. A stored edition is still accepted; no part keeps it, it is joined to the company's words
+    # (once), so an older suggestion still names the same source.
+    assert m.validate_value(factor, {"database": " EPA Hub ", "edition": "2024"}) == {"database": "EPA Hub 2024"}  # type: ignore[arg-type]
+    assert m.validate_value(factor, {"database": "EPA Hub 2024", "edition": "2024"}) == {"database": "EPA Hub 2024"}  # type: ignore[arg-type]
+    assert m.validate_value(factor, {"database": "EPA Hub", "edition": ""}) == {"database": "EPA Hub"}  # type: ignore[arg-type]
+    for bad in ({"database": "", "edition": "2025"}, {"database": "EPA", "edition": 5}, {"edition": "2025"},
+                {"database": "EPA", "year": "2025"}):
         with pytest.raises(m.MethodologyInvalid):
             m.validate_value(factor, bad)  # type: ignore[arg-type]
 
@@ -599,7 +605,7 @@ def test_with_no_previous_decision_revert_restores_the_detected_value_else_empty
     row = m.new_row("factor:scope2:abcd1234", ACTOR, NOW)
     d = m.row_field("factor:scope2:abcd1234")
     edited_row = m.edit(row, d, {"database": "EPA", "edition": "1"}, ACTOR, NOW)  # type: ignore[arg-type]
-    assert m.revert(edited_row, d, ACTOR, NOW)["decision"]["value"] == {"database": "", "edition": ""}  # type: ignore[arg-type]
+    assert m.revert(edited_row, d, ACTOR, NOW)["decision"]["value"] == {"database": ""}  # type: ignore[arg-type]
 
 
 def test_the_value_history_is_bounded_and_pending_decisions_are_not_kept() -> None:

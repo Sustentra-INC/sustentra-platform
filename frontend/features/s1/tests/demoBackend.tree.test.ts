@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { render, renderHook, screen, waitFor } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -186,22 +186,21 @@ describe("the staging screens over the demo backend", () => {
   it("renders Kent Cannery natural gas on the supporting schedule", async () => {
     render(createElement(SupportingSchedule, { engagementId: ID, lineKey: KENT_GAS, onBack: () => {}, onOpenDocument: () => {}, onOpenCalculationLine: () => {} }));
     expect(await screen.findByRole("heading", { level: 1, name: /Kent Cannery · Natural gas/ })).toBeTruthy();
-    await waitFor(() => expect(document.querySelectorAll(".s1-sch-bar--counted_in_part").length).toBe(2));
-    expect(screen.getAllByText(/not reviewed/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/no document/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/M-4471/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/11 of 12|11\/12/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "Accepted values: Natural gas" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^Coverage/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Source identifiers" })).toBeNull();
     expect(screen.getAllByText(/Activity quantity: fuel quantity combusted/).length).toBeGreaterThan(0);
   });
 
-  it("renders the calculation panels, inputs and data quality checks", async () => {
+  it("renders the calculation panels (Mobile has none), and no inputs box or data quality list", async () => {
     const store = renderHook(() => useVerificationStore()).result;
     render(createElement(BackendVerificationResults, { engagement: engagementConfig, store: store.current, onSaveInputs: async () => {}, onError: () => false }));
     expect(await screen.findByRole("region", { name: "Calculation by line" })).toBeTruthy();
     expect(screen.getByText(/Scope 1 › Stationary combustion/)).toBeTruthy();
-    expect(screen.getByText(/Scope 1 › Mobile combustion/)).toBeTruthy();
+    expect(screen.queryByText(/Scope 1 › Mobile combustion/)).toBeNull();
     expect(screen.getByText(/Scope 2 › Purchased electricity/)).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Data quality checks" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
     expect(screen.getAllByText(/Kent Cannery/).length).toBeGreaterThan(0);
   });
 });

@@ -21,11 +21,14 @@ from typing import Any
 
 from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
 from backend.app.services.reviewed_evidence import (
+    AI_SUGGESTED,
     DATED_TYPES,
     PERIOD_FIELDS,
     group_reviewed_records,
+    items_with_added,
     resolve_decisions,
     reviews_for_latest_type,
+    value_counts,
 )
 
 # Flags that only inform: they never hold a value back (the same list as the review screen's INFORMATIONAL_FLAGS).
@@ -131,6 +134,9 @@ class Plan:
 
     accept: list[dict[str, Any]] = field(default_factory=list)  # candidates, in the order the screen lists them
     skipped: list[dict[str, Any]] = field(default_factory=list)  # {field, reason, warning_codes?}
+    # The values of the document, as the Evidence tree and the review screen count them (``value_counts``): every
+    # one is either in ``accept`` or in ``skipped`` with a reason, so ``values == count + len(skipped)``.
+    values: int = 0
 
     @property
     def count(self) -> int:
@@ -167,8 +173,9 @@ def plan_accept_all(
     if not results:
         return plan
     latest = results[-1]
-    items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
     applying = reviews_for_latest_type(results, reviews)
+    # the items the Evidence tree counts: the read's, and the values reviewers added by hand
+    items = items_with_added([i for i in (latest.get("items") or []) if isinstance(i, dict)], applying)
     # A candidate id itself starts "candidate::", so the screen's "candidate:<id>" key is told from it by the extra id
     wanted = None if field_keys is None else {*field_keys, *(k[len("candidate:"):] for k in field_keys
                                                              if k.startswith("candidate:"))}
@@ -184,6 +191,12 @@ def plan_accept_all(
             continue
         seen.add(key)
         flags = flag_codes(item.get("validation_flags"))
+        if not value_counts(str(item.get("field_name") or ""), decided=resolved.decision is not None,
+                            blank=is_empty(item.get("normalized_value")),
+                            ai_pending=AI_SUGGESTED in flags and not is_empty(item.get("normalized_value")),
+                            reread_changed=resolved.reread_changed, not_found="field_not_found" in flags):
+            continue  # nothing there to decide: not a value, so neither accepted nor held back
+        plan.values += 1
         if AI_DISAGREES in flags and alternative_agrees(item, items):  # equal once units and format are normalised
             flags = [f for f in flags if f != AI_DISAGREES]
         if wanted is not None and key not in wanted:

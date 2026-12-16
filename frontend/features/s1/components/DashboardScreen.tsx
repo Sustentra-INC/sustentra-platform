@@ -379,7 +379,7 @@ function attentionItems(f: DashboardFigures, hasEngagement: boolean): Attention[
       icon: <ListChecks />,
       n: hasEngagement ? 0 : 1,
       uncounted: true,
-      text: "Engagement setup is not done: add the company, reporting period and facilities",
+      text: "Engagement setup is not done: add the company and reporting period, and the facilities in Methodology review",
       action: "Engagement setup",
       nav: "setup",
     },

@@ -71,9 +71,9 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 ## Methodology review
 
-- Accept on a suggestion; Edit and Reject as buttons on the line; Revert on a decided line — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "offers Accept, Edit and Reject on a suggestion and Edit and Revert on a decided line, as buttons on the line"
-- An edited Methodology value shows as waiting for Accept, with an Accept button, and counts as waiting in the header — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "shows an edited value as waiting for Accept, with an Accept button and the edited marker"
-- Accept on an edited Methodology value calls the accept endpoint and the "edited" marker stays — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "Accept on an edited value calls the accept endpoint, and the reloaded value shows Accepted with the edited marker kept"
+- A Methodology line is decided by Accept on its box, edited in place, and returned by Revert; there are no per-line Accept, Edit or Reject buttons — `frontend/features/s1/tests/methodologyCleanup.test.tsx` › "decides a line by box Accept, an in-place edit and Revert, with no per-line Accept, Edit or Reject buttons"
+- An edited Methodology value shows the edited marker and waits for Accept (the marker reads "Edited by", not "Accepted by") — `frontend/features/s1/tests/methodologyCleanup.test.tsx` › "shows an edited value as waiting for Accept, with the edited marker"
+- Accept on a box with an edited value calls the box's accept endpoint and the "edited" marker stays — `frontend/features/s1/tests/methodologyCleanup.test.tsx` › "Accept on an edited value calls the box's accept endpoint, and the reloaded value shows Accepted with the edited marker kept"
 - All seven gas rows show — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "shows all seven gas rows, even when the documents say nothing about gases"
 - Accept a whole box (the server's box route), with the skipped rows' reasons — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "accepts a box and shows why each skipped row was left"
 - Add a Methodology box to the requests — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "opens the Add to requests window for the box and raises a methodology request on its request key"
@@ -89,11 +89,11 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Duplicate and overlap flags show on the records themselves — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows a record's own open flags with the server's sentence and the other document, and hides a resolved one"
 - Findings show as one line: a label, the document names and Details for the full sentence — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows the label and the document names on one line, and the sentence only behind Details"
 - More than five findings fold behind Show all N — `frontend/features/s1/tests/qualityChecks.test.tsx` › "folds more than five findings behind Show all N"
-- Calculation panel for a line: header, lines table and total — `frontend/features/s1/tests/calculationPanels.test.tsx` › "renders the stationary panel from the response: header, lines table and total"
-- A line as stacked step blocks, numbers as sent — `frontend/features/s1/tests/calculationPanels.test.tsx` › "lays a line out as stacked step blocks, each with the numbers as the response gives them"
-- The GWP set chosen in Methodology review is named — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review and offers no picker of its own"
-- Examine a line, recorded as the signed-in person — `frontend/features/s1/tests/liveResults.test.tsx` › "opens the calculation panel on a row and records the examination, with no examiner to pick"
-- Register a finding on a line — `frontend/features/s1/tests/liveResults.test.tsx` › "registers a finding on a line from its calculation card, as Output and the Excel export list them"
+- Calculation panel for a line: header, lines and total — `frontend/features/s1/tests/calculationPanels.test.tsx` › "renders the stationary panel from the response: header, lines and total"
+- A line laid out as Claire's steps, numbers as sent — `frontend/features/s1/tests/calculationPanels.test.tsx` › "lays a line out as Claire's steps, with the numbers as the response gives them"
+- The GWP set chosen in Methodology review is shown in Step 3, with no picker of its own — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review in Step 3, with no picker of its own"
+- Examine a line by opening its row; Accept records the examination as the signed-in person (no Record examination button) — `frontend/features/s1/tests/calculationPanels.test.tsx` › "opens a row and records the examination through Accept, with no Record examination button"
+- Register a finding on a line, as Output and the Excel export list it — `frontend/features/s1/tests/liveResults.test.tsx` › "registers a finding on a line from its calculation card, as Output and the Excel export list them"
 - Totals that count a category as 0 say so, from the server's flag — `frontend/features/s1/tests/feBackupA.test.tsx` › "carries the server's labels on the box and inventory totals, and only where the flag is true"
 - Recalculation inputs list the values not reviewed yet — no test yet
 

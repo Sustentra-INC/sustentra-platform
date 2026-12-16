@@ -59,6 +59,7 @@ from backend.app.services.stationary_combustion_extractor import (
     _norm,
     parse_dates,
     parse_number,
+    record_number,
 )
 
 CANONICAL_TYPE_ID = "CT-S2-ELEC"
@@ -339,12 +340,6 @@ def _join_spaced(figure: str) -> str | None:
     return None if joined is _AMBIGUOUS else str(joined)
 
 
-# A usage label with a hyphen glued to the figure: "Total usage-1,200 kWh". The hyphen is a dash between two words,
-# not a minus sign: the figure is 1,200. (A credit keeps its sign: "-1,200 kWh credit", "(1,200)", "1,200 CR".)
-_GLUED_HYPHEN = re.compile(
-    r"^(?P<label>(?:(?:total|net|billed|metered)\s+)?(?:(?:electric(?:ity)?|energy)\s+)?"
-    r"(?:usage|use|used|consumption|consumed|kwh(?:\s+(?:used|billed|consumed))?|mwh))-(?=\d)", re.IGNORECASE)
-
 # A unit given in thousands: "'000 kWh", "thousand kWh", "kWh ('000)", "kWh (000s)", "kWh in thousands".
 _THOUSANDS_UNIT = re.compile(
     r"(?<![\d,.])(?:thousands?|['’]000s?|\(000s?\)|000s)\s*(?:of\s+)?(?:kwh|mwh|kilowatt)"
@@ -546,16 +541,6 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             return records
         return self._total_usage_line(rows) or records
 
-    def _rows(self, parser_output: dict) -> list[Row]:
-        rows = super()._rows(parser_output)
-        for row in rows:
-            for cell in row.cells:
-                # "Total usage-1,200 kWh": the hyphen glued between a usage label and its figure is a dash, not a minus
-                glued = _GLUED_HYPHEN.match(cell.text.strip())
-                if glued is not None:
-                    cell.text = f"{glued.group('label')}: {cell.text.strip()[glued.end():]}"
-        return rows
-
     def _labeled_quantity_records(self, rows: Sequence[Row],
                                   label_groups: tuple[tuple[str, ...], ...] | None = None) -> list[UsageRecord]:
         if label_groups is not None:
@@ -571,7 +556,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         electricity, and a bill then falls back to the figure beside a bare "kWh" label, which is the rate. A line of a
         kWh table is read when its description names no other service (gas, water, steam, fuel)."""
 
-        records = super()._table_records_core(rows, header_row, columns)
+        records = [r for r in super()._table_records_core(rows, header_row, columns)
+                   if _join_spaced(r.quantity.raw) is not None]  # "12 345 678" in one cell is not one figure: none is read
         product = columns.get("product")
         if (self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID or product is None or product >= len(header_row.cells)
                 or _norm(header_row.cells[product].text).strip(" :#") not in _GENERIC_PRODUCT_HEADERS):
@@ -580,7 +566,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             return records  # the bill's own labelled total-usage line is read before the lines of its charges
         wider = super()._table_records_core(
             rows, header_row, {k: v for k, v in columns.items() if k not in ("product", "product_alt")})
-        kept = [r for r in wider if r.quantity.row is not None and self._is_electric_line(rows, r)]
+        kept = [r for r in wider if r.quantity.row is not None and _join_spaced(r.quantity.raw) is not None and self._is_electric_line(rows, r)]
         chosen = kept if len(kept) > len(records) else records
         chosen = [r for r in chosen if (n := parse_number(r.quantity.raw)) is None or n[0] != 0]  # a fee row is no usage
         # A line that describes another period's energy ("December energy", "Prior period adjustment", "Reverse
@@ -1289,7 +1275,9 @@ class ElectricityExtractor(StationaryCombustionExtractor):
     def _figure(record: UsageRecord) -> tuple[float, str] | None:
         """The record's figure, times 1,000 when its unit is given in thousands (once)."""
 
-        number = parse_number(record.quantity.raw)
+        if _join_spaced(record.quantity.raw) is None:
+            return None  # "12 345 678" in one cell: not one figure (the shared read would take it), so none is read
+        number = record_number(record)
         if number is not None and THOUSANDS_KEY in record.extra:
             return number[0] * 1000, number[1]
         return number
@@ -1338,12 +1326,12 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         wanted = sum(v for v in (self._mwh(r, unit_hint) for r in parts) if v is not None)
         best: tuple[float, Any, Any] | None = None
         for cell in under.cells[1:]:
-            joined = _join_spaced(cell.text)
-            number = parse_number(joined) if joined is not None else None
+            number = parse_number(cell.text, quantity=True)
             if number is None:
                 continue
             probe = UsageRecord(quantity=Located(number[1], [cell], under, parts[-1].quantity.confidence),
                                 unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located, hint=None,
+                                quantity_cell=True,
                                 extra={k: v for k, v in parts[-1].extra.items() if k == THOUSANDS_KEY})
             value = self._mwh(probe, unit_hint)
             if value is not None and (best is None or abs(value - wanted) < best[0]):
@@ -1359,6 +1347,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                       and _TOTAL_RE.match(_norm(r.hint)) is None), None)
         return UsageRecord(quantity=quantity, unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located,
                            hint=owner.hint if owner else None, hint_kind=owner.hint_kind if owner else None,
+                           quantity_cell=True,
                            extra={k: v for k, v in parts[-1].extra.items() if k == THOUSANDS_KEY})
 
     def _statement_bundle(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,

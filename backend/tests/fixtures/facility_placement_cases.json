@@ -1,5 +1,5 @@
 {
- "_about": "Shared by backend/tests/services/test_facility_placement_cases.py and frontend/features/s1/tests/facilityPlacementCases.test.ts. Each case is one document with one or more records. A field is [value, status]; status is rule (read by the rules, not reviewed), ai_only (read only by Claude, nobody accepted it), accepted (Claude read it and a reviewer accepted it), rejected or needs_more_evidence (a reviewer decided against using it). expect.facility has one entry per record: the Setup facility id it is placed on, or null. expect.note has one entry per record: null, or text the plain-sentence note must contain. A field may be a list of readings ([[value, status], ...], in the order read). Optional per case: company (a key with null means no company), decision (the reviewer's own facility choice), type (\"electricity\" for a purchased electricity bill; gas by default). expect.reason, when present, is the recalculation's reason for the unplaced record (a single-record case). The company is the engagement's own (client_name); the name and address rules are #282's (match, ambiguous or none). Optional per case: suggestion (Claude's facility suggestion stored with the extraction result: a suggestion, never a placement) and expect.suggestion, the Setup facility id the Evidence tree row and the screen show as awaiting a decision, or null. A confirmed suggestion is the reviewer's own decision (decision), after which none is shown.",
+ "_about": "Shared by backend/tests/services/test_facility_placement_cases.py and frontend/features/s1/tests/facilityPlacementCases.test.ts. Each case is one document with one or more records. A field is [value, status]; status is rule (read by the rules, not reviewed), ai_only (read only by Claude, nobody accepted it), accepted (Claude read it and a reviewer accepted it), rejected or needs_more_evidence (a reviewer decided against using it). expect.facility has one entry per record: the Setup facility id it is placed on, or null. expect.note has one entry per record: null, or text the plain-sentence note must contain. A field may be a list of readings ([[value, status], ...], in the order read). Optional per case: company (a key with null means no company), decision (the reviewer's own facility choice), type (\"electricity\" for a purchased electricity bill; gas by default). expect.reason, when present, is the recalculation's reason for the unplaced record (a single-record case). The company is the engagement's own (client_name); the name and address rules are #282's (match, ambiguous or none). Optional per case: suggestion (Claude's facility suggestion stored with the extraction result: a suggestion, never a placement) and expect.suggestion, the Setup facility id the Evidence tree row and the screen show as awaiting a decision, or null. A confirmed suggestion is the reviewer's own decision (decision), after which none is shown. type may also be \"mobile\" (a mobile fuel record): only where the record is placed and its note are compared (vehicle groups, and so calculation lines, are not set up).",
  "company": "Northgate Provisions Inc.",
  "facilities": [
   {
@@ -61,6 +61,12 @@
    "accountNumbers": [
     "5500-2222"
    ],
+   "gridRegion": "NYUP"
+  },
+  {
+   "facilityId": "fac-oly",
+   "name": "Northgate Provisions Plant",
+   "address": "5 Elm St, Olympia, WA 98501",
    "gridRegion": "NYUP"
   }
  ],
@@ -334,7 +340,7 @@
    }
   },
   {
-   "id": "the address wins over an account number on another facility",
+   "id": "an address and an account number on another facility contradict: never placed",
    "records": [
     {
      "service_address": [
@@ -349,10 +355,10 @@
    ],
    "expect": {
     "facility": [
-     "fac-kent"
+     null
     ],
     "note": [
-     null
+     "Account 2001-7788 is listed on Tacoma Plant, but this bill's service address (450 Valley Freight Rd, Kent, WA 98032) matches Kent Cannery. Choose the facility."
     ]
    }
   },
@@ -1300,6 +1306,380 @@
     ],
     "suggestion": "fac-kent",
     "reason": "no_facility_match"
+   }
+  },
+  {
+   "id": "address conflict: the name is Tacoma Plant but the address is in Virginia, so nothing is placed",
+   "records": [
+    {
+     "facility_name": [
+      "Tacoma Plant",
+      "rule"
+     ],
+     "service_address": [
+      "4100 Deepwater Terminal Rd, Richmond, VA 23224",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     "Facility name matches Tacoma Plant but the address is in Virginia. Choose the facility."
+    ],
+    "reason": "no_facility_match"
+   }
+  },
+  {
+   "id": "address conflict: the name is Tacoma Plant but the address is Kent Cannery's",
+   "records": [
+    {
+     "facility_name": [
+      "Tacoma Plant",
+      "rule"
+     ],
+     "service_address": [
+      "450 Valley Freight Rd, Kent, WA 98032",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     "Facility name matches Tacoma Plant but the address matches Kent Cannery. Choose the facility."
+    ],
+    "reason": "no_facility_match"
+   }
+  },
+  {
+   "id": "address conflict: same state, another street in another city is a conflict too",
+   "records": [
+    {
+     "facility_name": [
+      "Kent Cannery",
+      "rule"
+     ],
+     "service_address": [
+      "77 Harbor Way, Everett, WA 98201",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     "Facility name matches Kent Cannery but the address is in Everett. Choose the facility."
+    ],
+    "reason": "no_facility_match"
+   }
+  },
+  {
+   "id": "no conflict: the name and the same address, spelled differently, place it",
+   "records": [
+    {
+     "facility_name": [
+      "Tacoma Plant",
+      "rule"
+     ],
+     "service_address": [
+      "1100 Port of Tacoma Road, Tacoma, WA 98421",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     "fac-tac"
+    ],
+    "note": [
+     null
+    ]
+   }
+  },
+  {
+   "id": "no conflict: the name with only the state of the Setup address (no street) places it",
+   "records": [
+    {
+     "facility_name": [
+      "Tacoma Plant",
+      "rule"
+     ],
+     "service_address": [
+      "Tacoma, WA",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     "fac-tac"
+    ],
+    "note": [
+     null
+    ]
+   }
+  },
+  {
+   "id": "a bill with two records: each by its own name, the one whose address conflicts is left for a person",
+   "records": [
+    {
+     "facility_name": [
+      "Kent Cannery",
+      "rule"
+     ]
+    },
+    {
+     "facility_name": [
+      "Tacoma Plant",
+      "rule"
+     ],
+     "service_address": [
+      "9 Lake St, Boise, ID 83702",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     "fac-kent",
+     null
+    ],
+    "note": [
+     null,
+     "Facility name matches Tacoma Plant but the address is in Idaho. Choose the facility."
+    ]
+   }
+  },
+  {
+   "id": "a name matched only in its short form and a meter number on another facility contradict: never placed",
+   "records": [
+    {
+     "facility_name": [
+      "Northgate Provisions - Tacoma Plant",
+      "rule"
+     ],
+     "meter_number": [
+      "E-55604",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     "Meter E-55604 is listed on Kent Cannery, but this bill's facility name (Northgate Provisions - Tacoma Plant) matches Tacoma Plant. Choose the facility."
+    ]
+   }
+  },
+  {
+   "id": "an account number printed with its label contradicts the address: never placed (Account No:)",
+   "records": [
+    {
+     "service_address": [
+      "450 Valley Freight Rd, Kent, WA 98032",
+      "rule"
+     ],
+     "account_number": [
+      "Account No: 2001-7788",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     "Account 2001-7788 is listed on Tacoma Plant, but this bill's service address (450 Valley Freight Rd, Kent, WA 98032) matches Kent Cannery. Choose the facility."
+    ]
+   }
+  },
+  {
+   "id": "an account number printed with its label contradicts the address: never placed (SERVICE FOR:)",
+   "records": [
+    {
+     "service_address": [
+      "450 Valley Freight Rd, Kent, WA 98032",
+      "rule"
+     ],
+     "account_number": [
+      "SERVICE FOR: 2001-7788",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     "Account 2001-7788 is listed on Tacoma Plant, but this bill's service address (450 Valley Freight Rd, Kent, WA 98032) matches Kent Cannery. Choose the facility."
+    ]
+   }
+  },
+  {
+   "id": "a labelled account number places a bill that gives no name or address",
+   "records": [
+    {
+     "account_number": [
+      "Acct #: 2001-7788",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     "fac-tac"
+    ],
+    "note": [
+     null
+    ]
+   }
+  },
+  {
+   "id": "the name and the address disagree and the account number is on a third facility: never placed",
+   "records": [
+    {
+     "facility_name": [
+      "Tacoma Plant",
+      "rule"
+     ],
+     "service_address": [
+      "4100 Deepwater Terminal Rd, Richmond, VA 23224",
+      "rule"
+     ],
+     "account_number": [
+      "GRG-77120",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     "Facility name matches Tacoma Plant but the address is in Virginia. Choose the facility."
+    ]
+   }
+  },
+  {
+   "id": "a PO box in the state of the named facility is no evidence against the name: placed",
+   "records": [
+    {
+     "facility_name": [
+      "Tacoma Plant",
+      "rule"
+     ],
+     "service_address": [
+      "PO Box 55, Kent, WA 98032",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     "fac-tac"
+    ],
+    "note": [
+     null
+    ]
+   }
+  },
+  {
+   "id": "a lone generic name that is another facility's own name, with an address that matches a facility: never placed",
+   "records": [
+    {
+     "facility_name": [
+      "Plant",
+      "rule"
+     ],
+     "service_address": [
+      "1100 Port of Tacoma Rd, Tacoma, WA 98421",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     "Facility name (Plant) is the name of Northgate Provisions Plant, but the address matches Tacoma Plant. Choose the facility."
+    ]
+   }
+  },
+  {
+   "id": "mobile: only a facility's exact full name places the record (a short form of it does not)",
+   "type": "mobile",
+   "records": [
+    {
+     "facility_name": [
+      "Northgate Provisions - Tacoma Plant",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     null
+    ]
+   }
+  },
+  {
+   "id": "mobile: the exact full name places the record",
+   "type": "mobile",
+   "records": [
+    {
+     "facility_name": [
+      "Tacoma Plant",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     "fac-tac"
+    ],
+    "note": [
+     null
+    ]
+   }
+  },
+  {
+   "id": "mobile: a supplier's depot is no facility, even with an address that matches one",
+   "type": "mobile",
+   "records": [
+    {
+     "facility_name": [
+      "Boise Depot",
+      "rule"
+     ],
+     "service_address": [
+      "1100 Port of Tacoma Rd, Tacoma, WA 98421",
+      "rule"
+     ]
+    }
+   ],
+   "expect": {
+    "facility": [
+     null
+    ],
+    "note": [
+     null
+    ]
    }
   }
  ]

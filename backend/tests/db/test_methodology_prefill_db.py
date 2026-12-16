@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import threading
 from typing import Any
 
@@ -188,7 +189,7 @@ def test_prefill_stores_verified_suggestions_and_records_the_call(claude: FakeCl
     rows = [f for f in full["fields"] if f["field_id"].startswith(("entity:", "factor:"))]
     assert len(rows) == 2 and all(r["user_added"] is False and r["decision"] is None for r in rows)
     assert {r["suggestion"]["value"].get("name") or r["suggestion"]["value"]["database"] for r in rows} == {
-        "Acme Foods Kent LLC", "U.S. EPA GHG Emission Factors Hub"}
+        "Acme Foods Kent LLC", "U.S. EPA GHG Emission Factors Hub 2024"}  # the edition is joined to the words
     assert {c["field_id"] for c in full["catalog"]} >= {r["field_id"] for r in rows}
     rows = ledger()  # one row per call, written as each came back (MVP-237)
     assert len(rows) == 4
@@ -1058,7 +1059,12 @@ def factor_rows(engagement_id: str) -> dict[str, dict]:
     """The factor rows on the page, by the database and edition of the value (decision first, else suggestion)."""
 
     rows = [f for f in review(engagement_id).json()["fields"] if f["field_id"].startswith("factor:")]
-    return {f"{v['database']} | {v['edition']}": f
+    # the Year column is dropped: the edition is the year the words end with ("EPA eGRID 2022"), shown after a bar
+    def key(database: str) -> str:
+        found = re.fullmatch(r"(.*?)\s*((?:19|20)\d\d)", database)
+        return f"{found.group(1)} | {found.group(2)}" if found else database
+
+    return {key(v["database"]): f
             for f in rows for v in [((f["decision"] or {}).get("value") or (f["suggestion"] or {}).get("value"))]}
 
 

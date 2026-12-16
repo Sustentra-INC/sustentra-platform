@@ -492,6 +492,29 @@ def test_assignees_are_the_active_members_of_my_org() -> None:
     assert names == {"Ann Admin", "Zed Admin", "Debo Okafor", "Vivian Reyes"}
 
 
+def test_pro60_pro71_the_assignee_list_for_an_engagement_offers_only_people_who_can_open_it() -> None:
+    """PRO-60, PRO-71: "Assign to…" on a document (the Evidence rows, the row menu) listed every member of the org, then
+    the server refused anyone not on the engagement's team (422 ``assignee_not_member``) with a message that said
+    nothing of why. The list for an engagement is now the people the create accepts."""
+    admin("UPDATE engagement_members SET removed_at = now() WHERE user_id = $1", DEBO)  # Debo is off the team
+    doc = {"title": "Review secret.pdf", "engagement_id": str(ENG_A), "target": {"kind": "document", "item_id": "doc-1"}}
+    refused = call("POST", tasks_url(), "ann", {**doc, "assignee_user_id": str(DEBO)})
+    assert refused.status_code == 422 and refused.json()["detail"] == "assignee_not_member"
+    everyone = {m["name"] for m in call("GET", tasks_url(tail="/assignees"), "ann").json()["items"]}
+    assert "Debo Okafor" in everyone  # the org-wide list (no engagement) is unchanged
+    offered = call("GET", tasks_url(tail="/assignees"), "ann", params={"engagement_id": str(ENG_A)}).json()["items"]
+    assert {m["name"] for m in offered} == {"Ann Admin", "Zed Admin", "Vivian Reyes"}  # admins and the team
+    for person in offered:  # everyone offered can be assigned the document
+        response = call("POST", tasks_url(), "ann", {**doc, "assignee_user_id": person["id"]})
+        assert response.status_code == 201, (person["name"], response.text)
+
+
+def test_the_assignee_list_for_an_engagement_follows_the_create_rules() -> None:
+    assert call("GET", tasks_url(tail="/assignees"), "ann", params={"engagement_id": str(ENG_B)}).status_code == 422
+    assert call("GET", tasks_url(tail="/assignees"), "ann", params={"engagement_id": "nope"}).status_code == 422
+    assert call("GET", tasks_url(tail="/assignees"), "ben", params={"engagement_id": str(ENG_A)}).status_code == 404
+
+
 # --- notifications ----------------------------------------------------------------------------
 
 def test_the_bell_lists_counts_and_marks_read() -> None:

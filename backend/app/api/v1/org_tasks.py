@@ -171,9 +171,21 @@ def _person(principal: Principal, org_id: str) -> UUID:
 # --- tasks --------------------------------------------------------------------------------------
 
 @router.get("/assignees", response_model=AssigneeListResponse)
-async def list_assignees(org_id: str, principal: Member, db: Db) -> AssigneeListResponse:
-    """Who a task can be assigned to: the org's active members."""
-    return AssigneeListResponse(items=[AssigneeResponse(**m) for m in await tasks.assignable_members(db, org_id)])
+async def list_assignees(
+    org_id: str,
+    principal: Member,
+    db: Db,
+    engagement_id: Annotated[UUID | None, Query(description="Only people who can open this engagement")] = None,
+) -> AssigneeListResponse:
+    """Who a task can be assigned to: the org's active members. With ``engagement_id``, only the people who can open
+    that engagement (the ones ``POST /tasks`` accepts for it); an engagement the caller cannot see is 422, as there."""
+    if engagement_id is not None:
+        try:
+            await require_engagement_access(db, principal, engagement_id)
+        except HTTPException:
+            raise HTTPException(status_code=422, detail="That engagement does not exist in this organization") from None
+    return AssigneeListResponse(
+        items=[AssigneeResponse(**m) for m in await tasks.assignable_members(db, org_id, engagement_id)])
 
 
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)

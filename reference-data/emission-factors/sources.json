@@ -1,0 +1,90 @@
+{
+  "description": "The emission factor sources of a calculation. `name` is the source document's file name without its extension (what the system calls the source). `available` is true only when the values are loaded and a calculation can read them; a source with `available: false` lists the tables it WILL supply and is never chosen for a number. `retired` sources still load for engagements that already accepted them but are not offered. `supplies` lists the tables a source holds: stationary, mobile, steam_heat, electricity_location, electricity_residual. `data_file` is the loaded JSON in this folder (null until loaded). `citation` is the edition text a trace cites.",
+  "sources": [
+    {
+      "id": "epa_ghg_hub_2025",
+      "name": "2025 GHG Emission Factors Hub",
+      "available": true,
+      "retired": false,
+      "default": true,
+      "data_file": "epa_ghg_emission_factors_hub_2025.json",
+      "citation": "Hub 2025 (last modified January 15, 2025)",
+      "short_citation": "2025",
+      "files": [
+        {"name": "2025 GHG Emission Factors Hub.pdf", "sha256": "5d07c678fae6783623acb1e23faa4a7c46268ee6c5a0654c9e49c50de7caf924"},
+        {"name": "2025 GHG Emission Factors Hub.xlsx", "sha256": "43afb91d79b2ae765b3a447549d9e1021a144a407cec5eb804be9fcf69a668a7"}
+      ],
+      "supplies": ["stationary", "mobile", "steam_heat", "electricity_location"]
+    },
+    {
+      "id": "green_e_residual_mix_2025",
+      "name": "2025 Green-e Residual Mix Emissions Rates (2023 Data)",
+      "available": false,
+      "retired": false,
+      "default": false,
+      "data_file": null,
+      "citation": "Green-e Residual Mix Emissions Rates, 2025 edition (2023 data)",
+      "short_citation": "2025",
+      "files": [
+        {"name": "2025 Green-e Residual Mix Emissions Rates (2023 Data).pdf", "sha256": "109d233e8b5232f76226761d66b7cda7f822689a6cf57fe95ac0178d839c22e1"}
+      ],
+      "supplies": ["electricity_residual"]
+    },
+    {
+      "id": "egrid_2023",
+      "name": "eGRID2023",
+      "available": false,
+      "retired": false,
+      "default": false,
+      "data_file": null,
+      "citation": "eGRID2023",
+      "short_citation": "2023",
+      "files": [
+        {"name": "eGRID2023.xlsx", "sha256": "895cd81dd8662406189ad8adf5a2578dcb362cdb5cff7cca81b10ee6bd2447c6"}
+      ],
+      "supplies": ["electricity_location"]
+    },
+    {
+      "id": "desnz_ghg_conversion_2026",
+      "name": "2026 Government GHG Conversion Factors for Company Reporting",
+      "available": false,
+      "retired": false,
+      "default": false,
+      "data_file": null,
+      "citation": "UK Government GHG Conversion Factors for Company Reporting 2026 (DESNZ)",
+      "short_citation": "2026",
+      "files": [
+        {"name": "2026 Government GHG Conversion Factors for Company Reporting.xlsx", "sha256": "b5c4f2f86cdc74707337b2fb013b44ded189a1b528f5e29ea99856ba65ae0205"}
+      ],
+      "supplies": ["stationary", "mobile", "steam_heat", "electricity_location"]
+    },
+    {
+      "id": "epa_ghg_hub_2024",
+      "name": "EPA GHG Emission Factors Hub 2024",
+      "available": true,
+      "retired": true,
+      "default": false,
+      "data_file": "epa_ghg_emission_factors_hub_2024.json",
+      "citation": "Hub 2024 (last modified June 5, 2024)",
+      "short_citation": "2024",
+      "files": [
+        {"name": "ghg-emission-factors-hub-2024.xlsx", "sha256": "e9eb5b3bf8ee6aae1153444f2d915b72d8c7b408c80269b4434a0422e33299c0"}
+      ],
+      "supplies": ["stationary", "mobile", "steam_heat", "electricity_location"]
+    },
+    {
+      "id": "epa_40cfr98_subpart_c",
+      "name": "40 CFR Part 98 Subpart C (Tables C-1 and C-2)",
+      "available": true,
+      "retired": true,
+      "default": false,
+      "data_file": "epa_40cfr98_subpart_c.json",
+      "citation": "40 CFR Part 98 Subpart C, Tables C-1 and C-2 (eCFR as of 2026-11-25)",
+      "short_citation": "eCFR 2026-11-25",
+      "files": [
+        {"name": "ecfr-40cfr98-subpartC-2026-11-25.xml", "sha256": "c014416a3a43ac0a155e0cc822ec0d3b07525b887bcc003eb1c2073219028907"}
+      ],
+      "supplies": ["stationary"]
+    }
+  ]
+}

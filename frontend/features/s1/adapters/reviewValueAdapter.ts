@@ -14,8 +14,10 @@ import { warningFlags } from "../utils/valueWarnings";
  * Only values the extractor found are cards: an empty field has nothing to accept
  * and stays visible as "n of m fields" in the Evidence Workspace.
  */
-/** Fields the numbers depend on: when one is not found, the reviewer gets a card to enter it. */
-const KEY_FIELDS = new Set([
+/** Fields the numbers depend on: when one is not found, the reviewer gets a card to enter it. The backend's
+ *  `reviewed_evidence.MUST_ENTER_FIELDS` is this list (a test keeps the two equal): the Evidence tree counts these
+ *  fields, and the ones the read flagged `field_not_found`, as values to review exactly because this screen lists them. */
+export const KEY_FIELDS = new Set([
   "fuel_type",
   "activity_quantity",
   "activity_unit",
@@ -35,6 +37,9 @@ const KEY_FIELDS = new Set([
 /** What a rejection says on the value's record, here and when the card rejects it in the session. */
 export const REJECTED_ACTION = "rejected, not used in the calculation";
 
+/** Something was read: a blank text is nothing (the backend's `_blank`), a zero or false is a value. */
+const readSomething = (value: unknown): boolean => value !== null && value !== undefined && !(typeof value === "string" && value.trim() === "");
+
 export function reviewValuesFromFields(fields: ExtractedField[], evidence: EvidenceItem[]): ReviewValue[] {
   const documents = new Map(evidence.map((item) => [item.documentId, item]));
   const periods = periodsByDocument(fields);
@@ -43,8 +48,14 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
 
   return fields
     .filter(
+      // The same rule as the backend's `value_counts`: a value that was read, one with a decision, a field the read
+      // missed that the reviewer must enter, or one the read flagged `field_not_found`. Any other empty field is no card.
       (field) =>
-        field.value !== null || field.correctedValue !== null || KEY_FIELDS.has(fieldNameOf(field) ?? "")
+        readSomething(field.value) ||
+        readSomething(field.correctedValue) ||
+        field.reviewStatus !== "unreviewed" ||
+        (field.validationFlags ?? []).includes("field_not_found") ||
+        KEY_FIELDS.has(fieldNameOf(field) ?? "")
     )
     .map((field) => {
       const document = documents.get(field.documentId);

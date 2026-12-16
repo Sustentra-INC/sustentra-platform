@@ -68,8 +68,7 @@ export function InputActions({
   const unit = rawUnit ? prettyUnit(rawUnit) : "";
   const numeric = isNumeric(sides);
 
-  // A summed row says who in its Review column, so its cell carries no second mark.
-  const mark = decision && !row ? (
+  const mark = decision ? (
     <span className="s1-cp-mark s1-cp-mark--word" tabIndex={0}>
       <ProvenanceLabel
         compact

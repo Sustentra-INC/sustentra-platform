@@ -86,14 +86,15 @@ def test_rename_keeps_the_id_the_line_keys_and_where_documents_sit(store: FakeSt
     assert renamed_event["created_at"] and renamed_event["target_id"] == engagement_id
 
 
-def test_rename_works_on_a_system_fuel_and_the_line_label_follows(store: FakeStore) -> None:
+def test_rename_works_on_a_system_fuel_and_its_line_keeps_the_facility_name(store: FakeStore) -> None:
     engagement_id = make_engagement(store, docs=2)
     assert fuels(engagement_id)["stationary:natural-gas"]["label"] == "Natural Gas"
     assert rename(engagement_id, "Pipeline gas", "natural-gas").status_code == 200
     node = fuels(engagement_id)["stationary:natural-gas"]
     assert node["label"] == "Pipeline gas" and node["created_by_user"] is False
     [line] = node["lines"]
-    assert line["line"]["key"] == GAS_KENT and line["line"]["label"].startswith("Pipeline gas")
+    assert line["line"]["key"] == GAS_KENT and line["line"]["label"] == "Kent Cannery"
+    assert line["line"]["level2_label"] == "Pipeline gas"  # the fuel's new name is on the folder; the line is the facility
     assert tree_lines(engagement_id)[GAS_KENT] == ["D0", "D1"]
 
 

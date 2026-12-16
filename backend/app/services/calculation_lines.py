@@ -666,15 +666,18 @@ def _place_record(record: ReviewedRecord, ref: EmissionFactorReference, facility
 def vehicle_group_line(category: str, level2: str, level2_label: str, anchor_id: str,
                        group: dict[str, Any]) -> CalculationLine:
     """The system line of one vehicle group for one fuel: the one constructor ``default_lines``
-    and the recalculation both use, so their keys are the same."""
+    and the recalculation both use, so their keys are the same. Its name is the group's own: the fuel is the
+    Level 2 folder above it (Scope › Category › Fuel › Group), so it is not said twice."""
 
     return make_line(category, level2, level2_label, "vehicle_group", anchor_id,
-                     f"{level2_label}, {vehicle_group_label(group)}", created_by_user=False)
+                     vehicle_group_label(group), created_by_user=False)
 
 
 def facility_line(category: str, level2: str, level2_label: str, facility: dict[str, Any]) -> CalculationLine:
+    """The system line of one facility for one fuel, named by the facility ("Halvorsen Boise Depot"); the fuel is the
+    Level 2 folder above it. The key never depends on the name."""
     return make_line(category, level2, level2_label, "facility", facility_anchor_id(facility),
-                     f"{level2_label}, {facility.get('name')}", created_by_user=False)
+                     str(facility.get("name") or facility_anchor_id(facility)), created_by_user=False)
 
 
 def default_lines(placements: Iterable[RecordPlacement], facilities: list[dict[str, Any]],
@@ -699,13 +702,33 @@ def default_lines(placements: Iterable[RecordPlacement], facilities: list[dict[s
     return list(lines.values())
 
 
+def _distinct_level2_labels(lines: list[CalculationLine]) -> list[CalculationLine]:
+    """Two Level 2 folders of one category never show the same name: the later one's name gets a number ("Propane 2").
+    Only the label shown changes; the id (and so every line key) stays. Without a clash nothing is numbered."""
+
+    first_seen: dict[tuple[str, str], str] = {}  # (category, folder-name key) -> the level2 id that holds the name
+    renumbered: dict[tuple[str, str], str] = {}
+    for line in sorted(lines, key=lambda ln: (ln.category, ln.level2)):
+        name_key = (line.category, folder_name_key(line.level2_label))
+        if first_seen.setdefault(name_key, line.level2) != line.level2 and (line.category, line.level2) not in renumbered:
+            taken = {folder_name_key(other.level2_label) for other in lines if other.category == line.category}
+            number = 2
+            while folder_name_key(f"{line.level2_label} {number}") in taken:
+                number += 1
+            renumbered[(line.category, line.level2)] = f"{line.level2_label} {number}"
+    if not renumbered:
+        return lines
+    return [replace(line, level2_label=renumbered[(line.category, line.level2)])
+            if (line.category, line.level2) in renumbered else line for line in lines]
+
+
 def merge_lines(system: list[CalculationLine], created: list[CalculationLine],
                 names: dict[str, dict[str, Any]] | None = None) -> list[CalculationLine]:
     """System lines plus the reviewers' own, in tree order. A reviewer's line that duplicates
     a system line is the system line (system lines are not the reviewer's to edit). ``names``: the
     fuel renames (``stored_level2_names``), shown instead of the label the line was made with."""
 
-    merged = {line.key: line for line in apply_level2_names([*created, *system], names or {})}
+    merged = {line.key: line for line in _distinct_level2_labels(apply_level2_names([*created, *system], names or {}))}
     order = {key: i for i, (key, _, _) in enumerate(CATEGORIES)}
     return sorted(merged.values(), key=lambda ln: (order[ln.category], ln.level2_label.lower(), ln.label.lower(),
                                                    ln.key))
@@ -917,21 +940,24 @@ def in_summary_block(slots: Iterable[Slot]) -> bool:
 
 # --- numbers of a set of records ------------------------------------------------------------
 def tally(records: Iterable[ReviewedRecord]) -> dict[str, int]:
-    """values / accepted / to_review / issues over the fields of the records that count as a value: an empty
-    field nobody can decide is left out (``ReviewedField.counts_as_value``)."""
+    """values / accepted / to_review / issues over the values of the records: one per candidate the review screen
+    lists (a field Sustentra's AI also read has two), and only those that count as a value (``value_counts``: an
+    empty field nobody can decide is left out). Two reads of one field that a reviewer accepted with different
+    values are one value that waits (``conflict``)."""
 
     counts = {"values": 0, "accepted": 0, "to_review": 0, "issues": 0}
     for record in records:
-        for item in record.fields.values():
-            if not item.counts_as_value:
-                continue
-            counts["values"] += 1
-            if item.status in REVIEWED:
-                counts["accepted"] += 1
-            elif item.status == "unreviewed":
-                counts["to_review"] += 1
-            else:  # rejected, needs more evidence
-                counts["issues"] += 1
+        for field_ in record.fields.values():
+            for item in field_.each():
+                if not item.counts_as_value:
+                    continue
+                counts["values"] += 1
+                if item.status in REVIEWED:
+                    counts["accepted"] += 1
+                elif item.status == "unreviewed":
+                    counts["to_review"] += 1
+                else:  # rejected, needs more evidence
+                    counts["issues"] += 1
     return counts
 
 
