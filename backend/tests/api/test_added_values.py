@@ -966,3 +966,42 @@ def test_a_control_character_in_a_note_or_unit_is_refused_never_a_500(env: Env, 
                ).json() == {"detail": "note_invalid"}
     assert [d for d in env.saved() if d.get("reviewer_entered")] == []
     assert add(client, note="read off\npage 1\tline 2", location=None).json()["reviewer_note"] == "read off\npage 1\tline 2"
+
+
+# --- the design's "second activity quantity" option (alternate_quantity, E7) ------------------------------------
+def _bill_co2(env: Env) -> float:
+    result = _service(env.store).recalculate(_engagement(), lambda record: True)
+    return sum(line["mass_t"]["CO2"] for line in result["categories"]["stationary_combustion"]["lines"])
+
+
+def test_a_second_quantity_the_read_missed_is_kept_beside_the_quantity_and_the_total_holds(env: Env,
+                                                                                         client: TestClient) -> None:
+    """Hand-worked. The bill's quantity is added as 100 MMBtu: 100 x 53.06 / 1000 = 5.306 t CO2. The same usage printed
+    in cubic feet (97,466 scf) is added as the second quantity: it is kept beside the first and the line counts in
+    energy, so the total stays 5.306 t to the digit. Taken back, nothing moves either."""
+
+    assert add(client, value="100", unit="MMBtu").status_code == 201
+    assert _bill_co2(env) == pytest.approx(100 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+    response = add(client, field_name="alternate_quantity", value="97,466", unit="scf", note=None)
+    assert response.status_code == 201, response.text  # adds a value nobody had: no reason needed
+    second = response.json()
+    assert second["added_by_reviewer"] is True and second["decision"] == "edited"  # phase 2: the read had no candidate
+    assert second["reviewed_value"] == 97466.0 and second["reviewed_unit"] == "scf"  # checked as a number
+    assert second["candidate_id"].startswith(f"candidate::{EVIDENCE}::{DOCUMENT}::alternate_quantity::added-")
+    assert second["candidate_snapshot"]["display_label"] == "Second quantity printed for the same usage"
+
+    records = group_reviewed_records(env.document, "CT-S1-FUELQTY", env.store.results[DOCUMENT][-1]["items"],
+                                     env.saved())
+    assert len(records) == 1 and records[0].has_alternate  # beside the quantity, never a second record
+    quantity = records[0].fields["activity_quantity"]
+    assert (quantity.value, quantity.unit) == (100.0, "MMBtu")
+    assert _bill_co2(env) == pytest.approx(100 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+    assert client.delete(f"{URL}/{second['review_decision_id']}").status_code == 200
+    assert _bill_co2(env) == pytest.approx(100 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+def test_a_second_quantity_must_be_a_number(env: Env, client: TestClient) -> None:
+    response = add(client, field_name="alternate_quantity", value="about a thousand", unit="scf", note=None)
+    assert response.status_code == 422 and response.json() == {"detail": "value_invalid"}
