@@ -25,7 +25,7 @@ function reference(): RecalculationReference {
     check: /process|agricultural|cooling|hfcs|pfcs|sf6|nf3/.test(o.key) || unbuilt.has(o.key as never) ? "not_recalculated" : "recalculated",
   }));
   return {
-    dataset: "EPA GHG Emission Factors Hub 2025", gwp_sets: ["AR4", "AR5", "AR6"], default_gwp_set: "AR5", egrid_subregions: SUBREGIONS,
+    dataset: "2025 GHG Emission Factors Hub", gwp_sets: ["AR4", "AR5", "AR6"], default_gwp_set: "AR5", egrid_subregions: SUBREGIONS,
     stationary_fuels: ["Natural Gas", "Propane", "Distillate Fuel Oil No. 2", "Wood and Wood Residuals"],
     mobile_fuels: ["Diesel Fuel", "Motor Gasoline", "Liquefied Petroleum Gases (LPG)"],
     vehicle_types: [

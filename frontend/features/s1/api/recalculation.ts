@@ -14,7 +14,7 @@ import type {
 /**
  * Emissions recalculation for an engagement (GET /engagements/{id}/recalculation).
  * The backend recalculates Scope 1 and Scope 2 from reviewed evidence only, on the
- * EPA GHG Emission Factors Hub 2025, following the equations in Claire's GHG Required
+ * 2025 GHG Emission Factors Hub, following the equations in Claire's GHG Required
  * Data workbook, and compares each reported data point to the recalculated value.
  * Its inputs live in the engagement's settings.recalculation.
  */
@@ -830,7 +830,7 @@ export function efSourceRows(result: Pick<Recalculation, "ef_sources_used">): { 
   const names = { scope1: "Scope 1", scope2_location: "Scope 2 location-based", scope2_market: "Scope 2 market-based" } as const;
   return (Object.keys(names) as (keyof typeof names)[]).map((key) => ({
     label: `Emission factors, ${names[key]}`,
-    value: (scopes[key] ?? []).map((s) => `${s.label} (${s.edition})`).join("; ") || "Not calculated",
+    value: (scopes[key] ?? []).map((s) => s.label).join("; ") || "Not calculated",
   }));
 }
 

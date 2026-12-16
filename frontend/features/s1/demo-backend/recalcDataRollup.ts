@@ -17,7 +17,7 @@ import { monthCoverage, recordsOn, shareInPeriod } from "./linesModel";
 import { demoDecided } from "./calcTrace/decisions";
 import { withChosenMethod } from "./calcTrace/fugitive";
 
-const DEMO_EF_SOURCE = { id: "epa_ghg_hub_2025", label: "EPA GHG Emission Factors Hub 2025", edition: "Hub 2025 (last modified January 15, 2025)" };
+const DEMO_EF_SOURCE = { id: "epa_ghg_hub_2025", label: "2025 GHG Emission Factors Hub", edition: "2025" };
 
 const GROUPS: GasGroup[] = ["CO2", "CH4", "N2O", "HFCs", "PFCs", "SF6", "NF3"];
 const zero = (): Record<GasGroup, GasAmount> => Object.fromEntries(GROUPS.map((g) => [g, { mass_t: 0, co2e_t: 0 }])) as Record<GasGroup, GasAmount>;

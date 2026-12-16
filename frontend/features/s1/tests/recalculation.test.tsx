@@ -26,7 +26,7 @@ import { choose, valueOf } from "./dropdown";
 const RESULT = workbookExample as unknown as Recalculation;
 
 const REFERENCE: RecalculationReference = {
-  dataset: "EPA GHG Emission Factors Hub 2025",
+  dataset: "2025 GHG Emission Factors Hub",
   gwp_sets: ["AR5", "AR6"],
   default_gwp_set: "AR5",
   egrid_subregions: [
@@ -84,7 +84,7 @@ describe("recalculation → verification rows", () => {
     expect(working.factors).toContainEqual({
       label: "Facility A · CO2 (electricity) · EF (NYUP)",
       value: "240.99 lb per MWh",
-      source: "EPA GHG Emission Factors Hub 2025, Table 6, row 353",
+      source: "2025 GHG Emission Factors Hub, Table 6, row 353",
     });
     expect(working.factors?.some((f) => f.label === "GWP CH4 (AR5)" && f.value === "28")).toBe(true);
     expect(working.references).toContain("GHG Required Data workbook, row 29 (Scope 2 (Total), location-based)");
@@ -412,7 +412,7 @@ describe("refrigerants (simplified material balance)", () => {
           inputs: { mass: { value: 5.5, unit: "lb", source: null } } },
         { label: "R-410A in CO2e", formula: "mass x GWP", result: mass * 1924, result_unit: "t CO2e",
           inputs: { mass: { value: mass, unit: "t", source: null },
-            GWP: { value: 1924, unit: "", source: "EPA GHG Emission Factors Hub 2025, Table 12, row 575 (IPCC AR5)" } } },
+            GWP: { value: 1924, unit: "", source: "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 575 (IPCC AR5)" } } },
       ],
       flags: [],
       biogenic_co2_t: 0,
@@ -420,7 +420,7 @@ describe("refrigerants (simplified material balance)", () => {
     total_mass_t: { "R-410A": mass },
     total_co2e_t: { "R-410A": mass * 1924 },
     total_co2e: mass * 1924,
-    gwp: { "R-410A": { value: 1924, source: "EPA GHG Emission Factors Hub 2025, Table 12, row 575 (IPCC AR5)" } },
+    gwp: { "R-410A": { value: 1924, source: "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 575 (IPCC AR5)" } },
     biogenic_co2_t: 0,
     steps: [],
     flags: [],
@@ -455,8 +455,8 @@ describe("refrigerants (simplified material balance)", () => {
     expect(working.inputs[0].source).toBe("log.pdf (record 4)"); // P_N: the installation
     expect(working.inputs[2].source).toBe("log.pdf (record 2)"); // P_S: the service
     expect(working.factors).toEqual([{ label: "GWP R-410A (AR5)", value: "1924",
-      source: "EPA GHG Emission Factors Hub 2025, Table 12, row 575 (IPCC AR5)" }]);
-    expect(working.references[0]).toBe("EPA GHG Emission Factors Hub 2025, Table 12");
+      source: "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 575 (IPCC AR5)" }]);
+    expect(working.references[0]).toBe("GWP (Global-Warming-Potential) Values (August 2024), Table 12");
   });
 
   it("explains an HCFC left out of Scope 1 and covers the category", () => {

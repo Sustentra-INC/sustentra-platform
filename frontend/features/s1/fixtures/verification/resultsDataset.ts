@@ -58,7 +58,7 @@ interface RefTable {
   rows: { cells: string[]; hubRow: number }[];
 }
 
-const HUB = "EPA GHG Emission Factors Hub 2025";
+const HUB = "2025 GHG Emission Factors Hub";
 const T1: RefTable = {
   title: `${HUB} · Table 1 · Stationary combustion`,
   table: "Table 1",

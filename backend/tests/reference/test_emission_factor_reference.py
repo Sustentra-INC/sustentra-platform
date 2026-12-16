@@ -1,4 +1,4 @@
-"""The EPA GHG Emission Factors Hub 2025 reference data is faithful to the EPA workbook."""
+"""The 2025 GHG Emission Factors Hub reference data is faithful to the EPA workbook."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def test_egrid_factors_used_in_the_workbook_example(ref) -> None:
     # GHG Required Data workbook, Scope 2 example: NYUP and RFCE (eGRID2023, Hub 2025 Table 6)
     nyup = ref.electricity("NYUP")
     assert (nyup["CO2"].value, nyup["CH4"].value, nyup["N2O"].value) == (240.99, 0.011, 0.001)
-    assert nyup["CO2"].source == "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+    assert nyup["CO2"].source == "2025 GHG Emission Factors Hub, Table 6, row 353"
     rfce = ref.electricity("RFCE")
     assert (rfce["CO2"].value, rfce["CH4"].value, rfce["N2O"].value) == (594.74, 0.036, 0.005)
     assert len(ref.egrid_subregions()) == 28  # 27 subregions + US Average

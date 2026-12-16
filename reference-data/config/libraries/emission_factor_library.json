@@ -213,7 +213,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_BITUMINOUS",
@@ -257,7 +257,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_SUB_BITUMINOUS",
@@ -301,7 +301,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_LIGNITE",
@@ -345,7 +345,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_MIXED_COMMERCIAL_SECTOR",
@@ -389,7 +389,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_MIXED_ELECTRIC_POWER_SECTOR",
@@ -433,7 +433,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_MIXED_INDUSTRIAL_COKING",
@@ -477,7 +477,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_MIXED_INDUSTRIAL_SECTOR",
@@ -521,7 +521,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_COAL_COKE",
@@ -565,7 +565,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_MUNICIPAL_SOLID_WASTE",
@@ -609,7 +609,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_PETROLEUM_COKE_SOLID",
@@ -653,7 +653,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_PLASTICS",
@@ -697,7 +697,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_TIRES",
@@ -741,7 +741,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_AGRICULTURAL_BYPRODUCTS",
@@ -785,7 +785,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_PEAT",
@@ -829,7 +829,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_SOLID_BYPRODUCTS",
@@ -873,7 +873,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_WOOD_AND_WOOD_RESIDUALS",
@@ -917,7 +917,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_NATURAL_GAS",
@@ -961,7 +961,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_BLAST_FURNACE_GAS",
@@ -1005,7 +1005,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_COKE_OVEN_GAS",
@@ -1049,7 +1049,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_FUEL_GAS",
@@ -1093,7 +1093,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_PROPANE_GAS",
@@ -1137,7 +1137,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_LANDFILL_GAS",
@@ -1181,7 +1181,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_OTHER_BIOMASS_GASES",
@@ -1225,7 +1225,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_ASPHALT_AND_ROAD_OIL",
@@ -1269,7 +1269,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_AVIATION_GASOLINE",
@@ -1313,7 +1313,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_BUTANE",
@@ -1357,7 +1357,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_BUTYLENE",
@@ -1401,7 +1401,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_CRUDE_OIL",
@@ -1445,7 +1445,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_DISTILLATE_FUEL_OIL_NO_1",
@@ -1489,7 +1489,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_DISTILLATE_FUEL_OIL_NO_2",
@@ -1533,7 +1533,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_DISTILLATE_FUEL_OIL_NO_4",
@@ -1577,7 +1577,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_ETHANE",
@@ -1621,7 +1621,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_ETHYLENE",
@@ -1665,7 +1665,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_HEAVY_GAS_OILS",
@@ -1709,7 +1709,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_ISOBUTANE",
@@ -1753,7 +1753,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_ISOBUTYLENE",
@@ -1797,7 +1797,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_KEROSENE",
@@ -1841,7 +1841,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_KEROSENE_TYPE_JET_FUEL",
@@ -1885,7 +1885,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_LIQUEFIED_PETROLEUM_GASES_LPG",
@@ -1929,7 +1929,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_LUBRICANTS",
@@ -1973,7 +1973,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_MOTOR_GASOLINE",
@@ -2017,7 +2017,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_NAPHTHA_401_DEG_F",
@@ -2061,7 +2061,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_NATURAL_GASOLINE",
@@ -2105,7 +2105,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_OTHER_OIL_401_DEG_F",
@@ -2149,7 +2149,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_PENTANES_PLUS",
@@ -2193,7 +2193,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_PETROCHEMICAL_FEEDSTOCKS",
@@ -2237,7 +2237,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_PROPANE",
@@ -2281,7 +2281,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_PROPYLENE",
@@ -2325,7 +2325,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_RESIDUAL_FUEL_OIL_NO_5",
@@ -2369,7 +2369,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_RESIDUAL_FUEL_OIL_NO_6",
@@ -2413,7 +2413,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_SPECIAL_NAPHTHA",
@@ -2457,7 +2457,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_UNFINISHED_OILS",
@@ -2501,7 +2501,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_USED_OIL",
@@ -2545,7 +2545,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_BIODIESEL_100",
@@ -2589,7 +2589,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_ETHANOL_100",
@@ -2633,7 +2633,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_RENDERED_ANIMAL_FAT",
@@ -2677,7 +2677,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_VEGETABLE_OIL",
@@ -2721,7 +2721,7 @@
       },
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_NORTH_AMERICAN_SOFTWOOD",
@@ -2748,7 +2748,7 @@
       "published_native_unit_factors": null,
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_NORTH_AMERICAN_HARDWOOD",
@@ -2775,7 +2775,7 @@
       "published_native_unit_factors": null,
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_BAGASSE",
@@ -2802,7 +2802,7 @@
       "published_native_unit_factors": null,
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_BAMBOO",
@@ -2829,7 +2829,7 @@
       "published_native_unit_factors": null,
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     },
     {
       "factor_id": "EPA_HUB_2025_SC_STRAW",
@@ -2856,7 +2856,7 @@
       "published_native_unit_factors": null,
       "factor_scope": "stationary_combustion_only",
       "upstream_emissions_included": false,
-      "source_table": "EPA GHG Emission Factors Hub 2025, Table 1 Stationary Combustion"
+      "source_table": "2025 GHG Emission Factors Hub, Table 1 Stationary Combustion"
     }
   ],
   "library_type": "emission_factor_library"

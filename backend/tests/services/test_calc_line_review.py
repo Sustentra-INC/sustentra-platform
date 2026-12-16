@@ -374,7 +374,7 @@ def test_a_real_trace_with_decisions_still_validates_against_the_schema() -> Non
 
 def test_a_revert_keeps_a_long_basis_so_the_restored_decision_can_still_be_found_stale() -> None:
     holder = {"recomputed": {"value": 2350.0, "unit": "gal", "status": "accepted",
-                             "source": {"kind": "reference", "citation": "EPA GHG Emission Factors Hub 2025 " + "x" * 900}}}
+                             "source": {"kind": "reference", "citation": "2025 GHG Emission Factors Hub " + "x" * 900}}}
     basis = c.basis_of(trace(), holder)
     assert 500 < len(basis) <= 4000
     first = edit(new(), 2400, basis=basis)

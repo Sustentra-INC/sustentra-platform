@@ -1295,7 +1295,7 @@ _ITEMS = {
 """,
     "factors": """\
 - factors: where the company's emission factors come from, per scope (scope1 or scope2): the
-  database (for example the U.S. EPA GHG Emission Factors Hub, or eGRID for electricity) and its
+  database (for example the 2025 GHG Emission Factors Hub, or eGRID2023 for electricity) and its
   edition or year, "" if not stated. If the edition is given it must be printed in the quote. Documents
   often list many sources in one long sentence, list or table: give EVERY source in it, one entry
   each (a source used for both scopes gets one entry per scope), each with a quote that names that
@@ -2409,7 +2409,7 @@ def has_identity(group: str) -> bool:
 def same_source(group: str, a: Any, b: Any) -> bool:
     """Whether two row values are the same thing whatever the edition wording, so a re-read replaces the earlier
     one: a factor source is the same database (one name may contain the other, when it has two words or more:
-    "EPA GHG Emission Factors Hub" and "U.S. EPA GHG Emission Factors Hub"); a GWP row the same set and use; an
+    "2025 GHG Emission Factors Hub" and "U.S. EPA GHG Emission Factors Hub"); a GWP row the same set and use; an
     entity the same name. A group with no such identity is never "the same" here."""
 
     if not isinstance(a, dict) or not isinstance(b, dict):

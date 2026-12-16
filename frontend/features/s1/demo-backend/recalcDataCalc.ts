@@ -17,7 +17,7 @@ import { fugitiveLine } from "./calcTrace/fugitive";
 import { steamLine } from "./calcTrace/steam";
 import { DEFAULT_VEHICLE_GROUP, buildModel, engagementNow, recordsOn, shareInPeriod, type Model, type ModelLine, type ModelRecord } from "./linesModel";
 
-const HUB = "EPA GHG Emission Factors Hub 2025";
+const HUB = "2025 GHG Emission Factors Hub";
 export const GASES: CalcGas[] = ["CO2", "CH4", "N2O"];
 const LB_PER_T = 2204.62;
 

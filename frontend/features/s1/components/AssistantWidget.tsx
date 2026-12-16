@@ -97,7 +97,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     title: "The dashboard shows this engagement as it stands.",
     points: [
       "Documents held, values reviewed, open requests and checks ready come from the engagement's own records.",
-      "Recalculated emissions by category use reviewed values only, on the EPA GHG Emission Factors Hub 2025.",
+      "Recalculated emissions by category use reviewed values only, on the 2025 GHG Emission Factors Hub.",
       "The phase tracker shows how far Engagement setup, evidence intake, review and verification have got.",
     ],
   },
@@ -167,7 +167,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["emission factor", "factor", "egrid", "epa", "gwp"],
     answer:
-      "Factors come from the EPA GHG Emission Factors Hub 2025: Table 1 for fuel burned on site, Table 2 for vehicle fuel, Table 6 (eGRID subregions) for electricity, and Tables 11 and 12 for GWPs (AR5 unless AR6 is chosen under Recalculation inputs). Show working names the table and row of every factor used.",
+      "Factors come from the 2025 GHG Emission Factors Hub: Table 1 for fuel burned on site, Table 2 for vehicle fuel, Table 6 (eGRID subregions) for electricity, and Tables 11 and 12 for GWPs (AR5 unless AR6 is chosen under Recalculation inputs). Show working names the table and row of every factor used.",
   },
   {
     keys: ["scope 2", "location", "market", "location-based", "market-based", "electricity", "certificate"],
@@ -236,7 +236,7 @@ const KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["emission factor", "factor", "egrid", "epa", "kgco2e"],
     answer:
-      "Location-based electricity uses 0.223 kgCO₂e/kWh (eGRID 2024, WECC/NWPP subregion). Natural gas uses 5.30 kgCO₂e/therm (EPA Emission Factors Hub, Mar 2024). Each factor and its source is shown under a row's ‘Show working’ on Verification, next to the formula and the extracted data.",
+      "Location-based electricity uses 0.223 kgCO₂e/kWh (eGRID2023, NWPP subregion). Natural gas uses 5.30 kgCO₂e/therm (2025 GHG Emission Factors Hub). Each factor and its source is shown under a row's ‘Show working’ on Verification, next to the formula and the extracted data.",
   },
   {
     keys: ["scope 2", "location", "market", "location-based", "market-based"],

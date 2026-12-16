@@ -164,7 +164,7 @@ def test_a_row_with_both_issues_shows_the_one_that_stops_the_calculation_first_a
 def test_scope_2_factor_rows_never_have_a_mismatch_the_workbook_is_the_stationary_one() -> None:
     scope2 = "factor:scope2:ab12cd34ef56"
     record = row(scope2, {"database": "eGRID", "edition": "2023"})
-    assert not issues.has_issues(scope2) and codes(scope2, record, facts("EPA GHG Emission Factors Hub 2025")) == []
+    assert not issues.has_issues(scope2) and codes(scope2, record, facts("2025 GHG Emission Factors Hub")) == []
 
 
 def test_with_several_scope_1_rows_a_mismatch_is_raised_only_when_none_agrees_with_the_workbook() -> None:

@@ -8,8 +8,8 @@ from typing import Any
 from backend.app.services.calc_trace import _line
 from backend.app.services.calc_trace.model import Choice, ChoiceOption, LineTrace, SourceRef
 
-HUB = SourceRef(kind="reference", dataset="EPA GHG Emission Factors Hub", edition="2025",
-                citation="EPA GHG Emission Factors Hub 2025")
+HUB = SourceRef(kind="reference", dataset="2025 GHG Emission Factors Hub", edition="2025",
+                citation="2025 GHG Emission Factors Hub")
 
 
 def option_id(equation: str) -> str:

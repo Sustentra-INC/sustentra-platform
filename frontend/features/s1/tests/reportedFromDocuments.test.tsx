@@ -10,7 +10,7 @@ import workbookExample from "./fixtures/recalculationWorkbookExample.json";
 afterEach(cleanup);
 
 const REFERENCE: RecalculationReference = {
-  dataset: "EPA GHG Emission Factors Hub 2025",
+  dataset: "2025 GHG Emission Factors Hub",
   gwp_sets: ["AR5", "AR6"],
   default_gwp_set: "AR5",
   egrid_subregions: [{ egrid_subregion: "NYUP", name: "NPCC Upstate NY" }],

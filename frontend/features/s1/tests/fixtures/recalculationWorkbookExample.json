@@ -34,7 +34,7 @@
         "EF": {
          "value": 53.06,
          "unit": "kg CO2 per mmBtu",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 1, row 38"
+         "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
         }
        },
        "result": 1490.986,
@@ -52,7 +52,7 @@
         "EF": {
          "value": 1.0,
          "unit": "g CH4 per mmBtu",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 1, row 38"
+         "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
         }
        },
        "result": 0.0281,
@@ -70,7 +70,7 @@
         "EF": {
          "value": 0.1,
          "unit": "g N2O per mmBtu",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 1, row 38"
+         "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
         }
        },
        "result": 0.00281,
@@ -97,15 +97,15 @@
    "gwp": {
     "CO2": {
      "value": 1.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 524 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
     },
     "CH4": {
      "value": 28.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
     },
     "N2O": {
      "value": 265.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 526 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
     }
    },
    "biogenic_co2_t": 0.0,
@@ -135,7 +135,7 @@
       "GWP": {
        "value": 1.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 524 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
       }
      },
      "result": 1490.986,
@@ -166,7 +166,7 @@
       "GWP": {
        "value": 28.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
       }
      },
      "result": 0.7867999999999999,
@@ -197,7 +197,7 @@
       "GWP": {
        "value": 265.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 526 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
       }
      },
      "result": 0.74465,
@@ -279,7 +279,7 @@
         "EF (NYUP)": {
          "value": 240.99,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 353"
         }
        },
        "result": 289188.0,
@@ -310,7 +310,7 @@
         "EF (NYUP)": {
          "value": 0.011,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 353"
         }
        },
        "result": 13.2,
@@ -341,7 +341,7 @@
         "EF (NYUP)": {
          "value": 0.001,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 353"
         }
        },
        "result": 1.2,
@@ -389,7 +389,7 @@
         "EF (RFCE)": {
          "value": 594.74,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 355"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 355"
         }
        },
        "result": 475792.0,
@@ -420,7 +420,7 @@
         "EF (RFCE)": {
          "value": 0.036,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 355"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 355"
         }
        },
        "result": 28.799999999999997,
@@ -451,7 +451,7 @@
         "EF (RFCE)": {
          "value": 0.005,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 355"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 355"
         }
        },
        "result": 4.0,
@@ -489,15 +489,15 @@
    "gwp": {
     "CO2": {
      "value": 1.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 524 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
     },
     "CH4": {
      "value": 28.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
     },
     "N2O": {
      "value": 265.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 526 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
     }
    },
    "biogenic_co2_t": 0.0,
@@ -532,7 +532,7 @@
       "GWP": {
        "value": 1.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 524 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
       }
      },
      "result": 346.9895038600757,
@@ -568,7 +568,7 @@
       "GWP": {
        "value": 28.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
       }
      },
      "result": 0.5334252614963123,
@@ -604,7 +604,7 @@
       "GWP": {
        "value": 265.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 526 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
       }
      },
      "result": 0.6250510292023115,
@@ -722,7 +722,7 @@
         "EF (NYUP)": {
          "value": 240.99,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 353"
         }
        },
        "result": 202431.6,
@@ -753,7 +753,7 @@
         "EF (NYUP)": {
          "value": 0.011,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 353"
         }
        },
        "result": 9.24,
@@ -784,7 +784,7 @@
         "EF (NYUP)": {
          "value": 0.001,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 353"
         }
        },
        "result": 0.84,
@@ -850,7 +850,7 @@
         "EF (RFCE)": {
          "value": 594.74,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 355"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 355"
         }
        },
        "result": 333054.4,
@@ -881,7 +881,7 @@
         "EF (RFCE)": {
          "value": 0.036,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 355"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 355"
         }
        },
        "result": 20.16,
@@ -912,7 +912,7 @@
         "EF (RFCE)": {
          "value": 0.005,
          "unit": "lb per MWh",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 6, row 355"
+         "source": "2025 GHG Emission Factors Hub, Table 6, row 355"
         }
        },
        "result": 2.8000000000000003,
@@ -950,15 +950,15 @@
    "gwp": {
     "CO2": {
      "value": 1.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 524 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
     },
     "CH4": {
      "value": 28.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
     },
     "N2O": {
      "value": 265.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 526 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
     }
    },
    "biogenic_co2_t": 0.0,
@@ -993,7 +993,7 @@
       "GWP": {
        "value": 1.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 524 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
       }
      },
      "result": 242.892652702053,
@@ -1029,7 +1029,7 @@
       "GWP": {
        "value": 28.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
       }
      },
      "result": 0.3733976830474186,
@@ -1065,7 +1065,7 @@
       "GWP": {
        "value": 265.0,
        "unit": "",
-       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 526 (IPCC AR5)"
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
       }
      },
      "result": 0.43753572044161815,

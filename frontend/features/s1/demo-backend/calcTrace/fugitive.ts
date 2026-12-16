@@ -10,7 +10,7 @@ import type { ModelLine, ModelRecord } from "../linesModel";
 import { type DemoDecided, screeningChoices, screeningInputs, screeningSteps, screeningUnits } from "./fugitiveScreening";
 import { materialInputs, materialSteps } from "./fugitiveMaterialBalance";
 
-const HUB = "EPA GHG Emission Factors Hub 2025";
+const HUB = "2025 GHG Emission Factors Hub";
 export const TERMS = ["P_N", "C_N", "P_S", "C_D", "R_D"] as const;
 type TermId = (typeof TERMS)[number];
 const TERM_LABEL: Record<TermId, string> = {

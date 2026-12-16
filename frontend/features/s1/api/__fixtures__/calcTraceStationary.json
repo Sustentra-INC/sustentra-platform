@@ -22,9 +22,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     }
    ],
@@ -43,9 +43,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     },
     {
@@ -59,9 +59,9 @@
      ],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     },
     {
@@ -75,9 +75,9 @@
      ],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     }
    ],
@@ -96,9 +96,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     },
     {
@@ -112,9 +112,9 @@
      ],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     },
     {
@@ -126,9 +126,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     }
    ],
@@ -147,9 +147,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     },
     {
@@ -163,9 +163,9 @@
      ],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     },
     {
@@ -177,9 +177,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     }
    ],
@@ -260,11 +260,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "2025 GHG Emission Factors Hub",
      "table": "Table 1",
      "row": 38,
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 1, row 38"
+     "citation": "2025 GHG Emission Factors Hub, Table 1, row 38"
     }
    },
    "decidable": true
@@ -281,11 +281,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
      "table": "Table 11",
      "row": 524,
-     "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 11, row 524 (IPCC AR5)"
+     "edition": "2024",
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 524 (IPCC AR5)"
     }
    },
    "decidable": false,
@@ -303,11 +303,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "2025 GHG Emission Factors Hub",
      "table": "Table 1",
      "row": 38,
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 1, row 38"
+     "citation": "2025 GHG Emission Factors Hub, Table 1, row 38"
     }
    },
    "decidable": true
@@ -324,11 +324,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
      "table": "Table 11",
      "row": 525,
-     "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)"
+     "edition": "2024",
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 525 (IPCC AR5)"
     }
    },
    "decidable": false,
@@ -346,11 +346,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "2025 GHG Emission Factors Hub",
      "table": "Table 1",
      "row": 38,
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 1, row 38"
+     "citation": "2025 GHG Emission Factors Hub, Table 1, row 38"
     }
    },
    "decidable": true
@@ -367,11 +367,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
      "table": "Table 11",
      "row": 526,
-     "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 11, row 526 (IPCC AR5)"
+     "edition": "2024",
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Table 11, row 526 (IPCC AR5)"
     }
    },
    "decidable": false,

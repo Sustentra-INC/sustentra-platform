@@ -1,4 +1,4 @@
-"""EPA GHG Emission Factors Hub 2025: emission factor and GWP lookups.
+"""2025 GHG Emission Factors Hub: emission factor and GWP lookups.
 
 Reads reference-data/emission-factors/epa_ghg_emission_factors_hub_2025.json, which
 ``backend/scripts/build_emission_factor_reference.py`` generates from the EPA workbook
@@ -72,6 +72,8 @@ EPA_UNIT_TO_CANONICAL = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"
 # gases in reference-data/emission-factors/ipcc_ar4_gwp.json (the Hub JSON and the library hold no AR4 values).
 # The engagement chooses one. This is the one list of the sets: other modules import it.
 GWP_SETS = ("AR4", "AR5", "AR6")
+# What the GWP values are called wherever one is cited (Claire's file name, 16 Dec 2026).
+GWP_DATABASE = "GWP (Global-Warming-Potential) Values (August 2024)"
 DEFAULT_GWP_SET = "AR5"
 
 # IPCC Fourth Assessment Report, 100-year GWPs of the combustion gases (WG1, Table 2.14), with its citation.
@@ -106,7 +108,7 @@ class Factor:
 
     value: float
     unit: str
-    source: str  # e.g. "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+    source: str  # e.g. "2025 GHG Emission Factors Hub, Table 6, row 353"
 
 
 def _cite(dataset: str, source: dict[str, Any]) -> str:
@@ -153,7 +155,7 @@ class EmissionFactorReference:
         row = self._gwp.get(_norm(gas))
         if row is None:
             raise EmissionFactorNotFoundError(f"No GWP for {gas!r} in {self.dataset} (Tables 11-12).")
-        return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", _cite(self.dataset, row["source"]) + " (IPCC AR5)")
+        return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", _cite(GWP_DATABASE, row["source"]) + " (IPCC AR5)")
 
     def gas_groups(self, gas: str) -> dict[str, dict[str, float]] | None:
         """Which reported gas groups a gas or refrigerant blend is made of.

@@ -337,3 +337,35 @@ def test_an_accepted_source_that_is_not_loaded_is_an_open_item_and_flags_the_lin
     response = _recalculate(only)
     assert response["ef_sources"]["open_items"][0]["kind"] == "ef_source_not_loaded"
     assert ef_source.not_loaded_items(ef_source.default_choice()) == []
+
+
+# --- the database names (Claire, 16 Dec 2026) ----------------------------------------------------------------------
+
+def test_the_five_database_names_are_shown_word_for_word() -> None:
+    names = {s["name"] for s in ef_source.source_catalog().values()}
+    assert {"2025 GHG Emission Factors Hub", "eGRID2023", "2025 Green-e Residual Mix Emissions Rates (2023 Data)",
+            "2026 Government GHG Conversion Factors for Company Reporting"} <= names
+    assert loader.GWP_DATABASE == "GWP (Global-Warming-Potential) Values (August 2024)"
+    ref = loader.load_emission_factor_reference()
+    assert ref.dataset == "2025 GHG Emission Factors Hub"
+    assert ref.gwp("CH4").source.startswith("GWP (Global-Warming-Potential) Values (August 2024), Table")
+
+
+def test_the_new_names_map_to_their_sources_and_old_labels_still_do() -> None:
+    for text, expected in (
+        ("2025 GHG Emission Factors Hub", "epa_ghg_hub_2025"),
+        ("EPA GHG Emission Factors Hub 2025", "epa_ghg_hub_2025"),
+        ("eGRID2023", "egrid_2023"),
+        ("2025 Green-e Residual Mix Emissions Rates (2023 Data)", "green_e_residual_mix_2025"),
+        ("Green-e residual mix", "green_e_residual_mix_2025"),
+        ("2026 Government GHG Conversion Factors for Company Reporting", "desnz_ghg_conversion_2026"),
+    ):
+        assert ef_source.normalise(text) == expected, text
+
+
+def test_a_stored_old_label_reads_as_the_new_name() -> None:
+    assert (ef_source.current_name("EPA GHG Emission Factors Hub 2025, Table 6, row 353")
+            == "2025 GHG Emission Factors Hub, Table 6, row 353")
+    assert ef_source.current_name("EPA GHG Emission Factors Hub 2024") == "EPA GHG Emission Factors Hub 2024"
+    assert ef_source.current_name("ZIP 12207 (eGRID2023)") == "ZIP 12207 (eGRID2023)"
+    assert ef_source.current_name("2025 GHG Emission Factors Hub") == "2025 GHG Emission Factors Hub"

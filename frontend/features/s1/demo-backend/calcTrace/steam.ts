@@ -9,7 +9,7 @@ import type { CalcGas, CalcLineGas, CalcLineSteam, CalcLineStep1Row, CalcQuantit
 import type { LineTrace, TraceBlock, TraceColumn, TraceInput, TraceOpSymbol, TraceOperand, TraceOperation, TraceSide, TraceStep } from "../../api/calcTrace";
 import type { ModelLine, ModelRecord } from "../linesModel";
 
-const HUB = "EPA GHG Emission Factors Hub 2025";
+const HUB = "2025 GHG Emission Factors Hub";
 const GASES: CalcGas[] = ["CO2", "CH4", "N2O"];
 const GAS_LABEL: Record<CalcGas, string> = { CO2: "CO₂", CH4: "CH₄", N2O: "N₂O" };
 const UNIT: Record<CalcGas, string> = { CO2: "kg/MMBtu", CH4: "g/MMBtu", N2O: "g/MMBtu" };

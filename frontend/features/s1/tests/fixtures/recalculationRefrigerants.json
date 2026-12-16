@@ -78,7 +78,7 @@
         "GWP": {
          "value": 1924.0,
          "unit": "",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 12, row 575 (IPCC AR5)"
+         "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 575 (IPCC AR5)"
         }
        },
        "result": 46.69007701358,
@@ -99,7 +99,7 @@
    "gwp": {
     "R-410A": {
      "value": 1924.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 12, row 575 (IPCC AR5)"
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Table 12, row 575 (IPCC AR5)"
     }
    },
    "biogenic_co2_t": 0.0,
