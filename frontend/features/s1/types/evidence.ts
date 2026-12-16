@@ -62,6 +62,8 @@ export interface EvidenceItem {
   haltReason: string | null;
   /** Page ranges (as the server wrote them) a chunked read could not read; the values on them are missing. */
   unreadPages?: string | null;
+  /** AI-first: the readers contradict on facility, fuel or kind, so the document is held for a person (the reason). */
+  heldReason?: string | null;
   detectedType: string | null;
   typeReviewBand: TypeReviewBand;
   typeReviewReason: string | null;

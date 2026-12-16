@@ -62,6 +62,7 @@ export function mapBackendDocumentToEvidenceItem(
     Number(summary?.target_count ?? 0) === 0;
   const halt = haltReasonFromCode(summary?.halt_reason?.code, summary?.halt_reason?.message);
   const unreadPages = unreadPagesFromWarnings(summaryWarnings);
+  const heldReason = heldReasonFromWarnings(summaryWarnings);
   const processingState =
     document.processing_status === "failed" || halt
       ? "blocked"
@@ -129,6 +130,7 @@ export function mapBackendDocumentToEvidenceItem(
     reviewArea: null,
     note: null,
     unreadPages,
+    heldReason,
   };
 }
 
@@ -177,6 +179,16 @@ export function resolveCanonicalTypeDisplayName(
 
 /** The page ranges a chunked read could not read, as the server wrote them ("11-20, 51"), from the
  *  pipeline run's `pages_unread: Pages <ranges> could not be read...` warning. No arithmetic here. */
+/** AI-first (backend ai_first_extraction): the reason the document is held for a person, from the warning
+ *  "ai_first_held: Held for a person: ...", or null. */
+export function heldReasonFromWarnings(warnings: string[]): string | null {
+  for (const warning of warnings) {
+    const match = /^ai_first_held:\s*(.+)$/.exec(warning);
+    if (match) return match[1].trim();
+  }
+  return null;
+}
+
 export function unreadPagesFromWarnings(warnings: string[]): string | null {
   for (const warning of warnings) {
     const match = /^pages_unread: Pages (.+?) could not be read/.exec(warning);

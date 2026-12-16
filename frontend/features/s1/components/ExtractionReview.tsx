@@ -13,7 +13,7 @@ import { AiTypeNote } from "./AiTypeNote";
 import { AiValueNote, EstimatedReadNote } from "./AiValueNote";
 import { RereadNote } from "./RereadNote";
 import { ACCEPT_ALL, AI_VALUE, REJECT } from "../constants/copy";
-import { acceptAllCode, aiAlternativeText, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
+import { acceptAllCode, aiDisagreesText, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
 import { TWO_QUANTITIES, warningWords } from "../utils/valueWarnings";
 import type { PageMark, ReviewSpan, ReviewValue, ScopePlacement, ValueRecordEntry, ValueReviewState } from "../types/review";
 import type { Ask } from "../types/requests";
@@ -588,8 +588,8 @@ export function ExtractionReview({
       lookCount: lookSkips.length,
       /** Each held value's reason, for the reasons line. */
       lookReasons: lookSkips.map((x) => x.reason),
-      /** What Sustentra's AI read, per held value (null where it read nothing different or the server sent none). */
-      lookAiReads: lookSkips.map((x) => aiAlternativeText(x)),
+      /** Per held value, the sentence naming what the other reader read (null where the readers do not disagree). */
+      lookAiReads: lookSkips.map((x) => (x.reason === "ai_disagrees" ? aiDisagreesText(x) : null)),
     };
   }
 
@@ -1796,8 +1796,8 @@ function leftFor(reasons: string[], values: ReviewValue[], aiReads: (string | nu
   const counts = new Map<string, number>();
   const aiParts: string[] = [];
   reasons.forEach((reason, i) => {
-    // A value Sustentra's AI read differently is named one by one, with what the AI read.
-    if (reason === "ai_disagrees") aiParts.push(ACCEPT_ALL.aiDisagrees(aiReads[i] ?? null));
+    // A value the two readers read differently is named one by one, with what the other reader read.
+    if (reason === "ai_disagrees") aiParts.push(aiReads[i] ?? ACCEPT_ALL.aiDisagrees(null));
     else counts.set(reason, (counts.get(reason) ?? 0) + 1);
   });
   const words = warningWords(values.flatMap((v) => v.warnings ?? []));

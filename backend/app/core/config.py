@@ -160,7 +160,14 @@ class Settings(BaseSettings):
     ai_agreement_check_max_calls: int = Field(default=10, ge=1, le=50)
     ai_agreement_check_cap_fraction: float = Field(default=0.8, gt=0, le=1)
 
-    @field_validator("allowed_origins_csv", "ai_model")
+    # AI-first extraction (services/ai_first_extraction.py): the document types whose values Sustentra's AI reads first,
+    # from the whole document, with the rule-based reader as the checker. Comma-separated: CT-S1-FUELQTY (natural gas
+    # bills only; propane, diesel and other fuel documents of that type keep today's reader) and CT-S2-ELEC
+    # (electricity bills); "natural_gas" and "electricity" are accepted too. Empty (the default): every type is read as
+    # today. Needs AI_SUGGESTIONS_ENABLED. Deployed from the Parameter Store value /<env>/ai_first_types when it exists.
+    ai_first_types: str = ""
+
+    @field_validator("allowed_origins_csv", "ai_model", "ai_first_types")
     @classmethod
     def _strip(cls, value: str) -> str:
         return value.strip()

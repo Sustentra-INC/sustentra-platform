@@ -843,6 +843,20 @@ class AiExtraction:
     def settings(self) -> Settings:
         return self._settings or get_settings()
 
+    # The same client, ledger and clock serve the AI-first read (``ai_first_extraction``), so both reads share one gate,
+    # one spend ledger and one run deadline.
+    @property
+    def client_factory(self) -> Callable[[Settings], LlmClient | None]:
+        return self._client_factory
+
+    @property
+    def ledger(self) -> Ledger | None:
+        return self._ledger
+
+    @property
+    def clock(self) -> Callable[[], float]:
+        return self._clock
+
     def assist(self, *, parser_output: dict[str, Any], extraction_result: dict[str, Any],
                extraction_targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str,
                org_id: str | None, engagement_id: str, started: float | None = None,

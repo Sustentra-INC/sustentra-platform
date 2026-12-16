@@ -143,6 +143,7 @@ Claude yet, and the feature is off everywhere.
 | `AI_AGREEMENT_CHECK_ENABLED` | `false` | The agreement check (see "The agreement check" below): a second, independent AI read labels each rule value `agree`, `disagree`, `ai_silent` or `not_checked`. Needs `AI_SUGGESTIONS_ENABLED`. Not in the deploy files; off, nothing changes. |
 | `AI_AGREEMENT_CHECK_MAX_CALLS` | `10` | The check's calls per document (a log is sampled evenly). |
 | `AI_AGREEMENT_CHECK_CAP_FRACTION` | `0.8` | The check stops at this fraction of `AI_MONTHLY_CAP_USD`; the unread values are `not_checked`, never partly read. |
+| `AI_FIRST_TYPES` | empty | AI-first extraction (`services/ai_first_extraction.py`): the types whose values Sustentra's AI reads first from the whole document, the rule reader checking them. `CT-S1-FUELQTY` (natural gas bills only) and `CT-S2-ELEC`, comma-separated (`natural_gas`, `electricity` also accepted). Needs `AI_SUGGESTIONS_ENABLED`. Deployed from the Parameter Store value `/<env>/ai_first_types` when it exists (deploy.sh); delete the parameter or set it blank and redeploy to switch it off. Empty: every type is read as today. Compare first: `python -m backend.tools.accuracy.ai_first_compare`. |
 
 ### Claude routing (document type)
 

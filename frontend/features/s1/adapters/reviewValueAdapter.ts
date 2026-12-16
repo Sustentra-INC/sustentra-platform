@@ -166,7 +166,7 @@ function aiOf(field: ExtractedField): ReviewValue["ai"] {
   const conflict = flags.includes("ai_conflict");
   const disagrees =
     flags.includes("ai_disagrees") && alt && alt.value !== null
-      ? { value: alt.value, unit: alt.unit ?? "", quote: alt.quote ?? "", page: alt.page }
+      ? { value: alt.value, unit: alt.unit ?? "", quote: alt.quote ?? "", page: alt.page, ...(alt.readBy ? { readBy: alt.readBy } : {}) }
       : undefined;
   if (!suggested && !conflict && !disagrees) return undefined;
   return { ...(suggested ? { suggested } : {}), ...(conflict ? { conflict } : {}), ...(disagrees ? { disagrees } : {}) };

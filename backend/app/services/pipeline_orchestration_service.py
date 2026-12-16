@@ -28,7 +28,7 @@ from backend.app.services import document_split as ds
 from backend.app.services.ai_extraction import AiExtraction
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
-from backend.app.services import ai_fill_policy, ai_read_progress, ai_value_check
+from backend.app.services import ai_fill_policy, ai_first_extraction, ai_read_progress, ai_value_check
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_routing import AiRouting, RoutingResult
 from backend.app.services.document_parts import READ_IN_PART
@@ -196,11 +196,15 @@ class PipelineOrchestrationService:
         ai_facility: Any | None = None,
         ai_progress_store: Any | None = None,
         type_confirmation_store: Any | None = None,
+        ai_first: Any | None = None,
     ) -> None:
         # Claude routing (system 1): a no-op unless AI_SUGGESTIONS_ENABLED and the gate allow it.
         self._ai_routing = ai_routing or AiRouting()
         # Claude reading (system 2): fills what the rule extractors missed; a no-op unless the gate allows it.
         self._ai_extraction = ai_extraction or AiExtraction()
+        # AI-first extraction (AI_FIRST_TYPES, default none): for the types switched on, Sustentra's AI reads the values
+        # first and the rules check them. Built on first use from the reading above (same client, ledger and clock).
+        self._ai_first = ai_first
         # Claude's facility suggestion for a bill that names none (EXT-026): a suggestion only, never a placement.
         self._ai_facility = ai_facility or AiFacility()
         # Where a queued read keeps the progress of its AI reads, so a long document is read across reader passes (RD-1).
@@ -237,6 +241,11 @@ class PipelineOrchestrationService:
 
         self._clock = clock or (lambda: datetime.now(timezone.utc).isoformat())
         self._id_factory = id_factory or self._default_id_factory
+
+    def _ai_first_reader(self) -> Any:
+        if self._ai_first is None:
+            self._ai_first = ai_first_extraction.AiFirstExtraction(self._ai_extraction)
+        return self._ai_first
 
     @staticmethod
     def _default_id_factory(prefix: str, seed: str) -> str:
@@ -368,6 +377,7 @@ class PipelineOrchestrationService:
         halt_reason: dict[str, str] | None = None
         ai_routing: dict[str, Any] | None = None
         type_disputed = False  # the AI double-check read another type than the rules did (DB-5)
+        ai_first_held = False  # AI-first: the readers contradict on facility, fuel or kind; the document stays partial
 
         try:
             if halt_override is not None:
@@ -846,23 +856,39 @@ class PipelineOrchestrationService:
                         )
                         canonical_type_id = narrowed_to
                     rule_result = extraction_result  # what the rules alone read: the agreement check labels these values
-                    assist = self._ai_extraction.assist(
-                        parser_output=parser_output,
-                        extraction_result=extraction_result,
-                        extraction_targets=extraction_targets,
-                        canonical_type_id=canonical_type_id,
-                        file_name=resolved_file_name,
-                        org_id=org_id,
-                        engagement_id=engagement_id,
-                        started=started,
-                        gap_targets=lambda: (
-                            self._get_target_service().get_targets_for_canonical_type(
-                                canonical_type_id, include_deprecated=include_deprecated, include_ai_only=True)
-                            if not planned_types or canonical_type_id in planned_types else []
-                        ),  # a primary that is not among the planned types has no extra fields on this document
-                        progress=read_scope,
-                        grandfather=lambda: self._grandfathered(resolved_document_id),
-                    )
+
+                    def todays_read() -> Any:
+                        return self._ai_extraction.assist(
+                            parser_output=parser_output,
+                            extraction_result=extraction_result,
+                            extraction_targets=extraction_targets,
+                            canonical_type_id=canonical_type_id,
+                            file_name=resolved_file_name,
+                            org_id=org_id,
+                            engagement_id=engagement_id,
+                            started=started,
+                            gap_targets=lambda: (
+                                self._get_target_service().get_targets_for_canonical_type(
+                                    canonical_type_id, include_deprecated=include_deprecated, include_ai_only=True)
+                                if not planned_types or canonical_type_id in planned_types else []
+                            ),  # a primary that is not among the planned types has no extra fields on this document
+                            progress=read_scope,
+                            grandfather=lambda: self._grandfathered(resolved_document_id),
+                        )
+
+                    ai_first_ran = False
+                    first_settings = getattr(self._ai_extraction, "settings", None) or get_settings()
+                    if ai_first_extraction.wanted(first_settings, canonical_type_id, extraction_result, parser_output):
+                        # AI-first (AI_FIRST_TYPES): Sustentra's AI reads the values, the rules check them.
+                        first = self._ai_first_reader().run(
+                            parser_output=parser_output, rule_result=extraction_result, targets=extraction_targets,
+                            canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
+                            engagement_id=engagement_id, started=started, fallback=todays_read)
+                        assist, ai_first_ran = first.outcome, first.ran
+                        if first.held:
+                            ai_first_held = True
+                    else:
+                        assist = todays_read()
                     extraction_result = assist.result
                     warnings.extend(assist.warnings)
                     warnings.extend(str(note) for note in extraction_result.get("notes") or [])
@@ -877,7 +903,7 @@ class PipelineOrchestrationService:
                         extraction_result = {**extraction_result, "facility_suggestion": suggestion.as_record()}
                     ai_settings = getattr(self._ai_extraction, "settings", None) or get_settings()
                     if (ai_value_check.enabled(ai_settings) and ai_settings.ai_suggestions_enabled and org_id
-                            and not getattr(assist, "reading", False)):
+                            and not getattr(assist, "reading", False) and not ai_first_ran):
                         # A second, independent read that only labels the rules' values (ai_value_check). It adds no
                         # warning: a check that stops never makes the document partly read.
                         extraction_result = ai_value_check.run(
@@ -902,6 +928,8 @@ class PipelineOrchestrationService:
                                 "or enter the values yourself.")
             if overall_status == "completed" and any(str(w).startswith((READ_IN_PART, dp.READING)) for w in warnings):
                 overall_status = "partial"  # an AI read (type, values, facility) stopped in the document, or goes on
+            if overall_status == "completed" and ai_first_held:
+                overall_status = "partial"  # AI-first: the two readers contradict on facility, fuel or kind
 
             run = self._build_pipeline_run(
                 pipeline_run_id=resolved_pipeline_run_id,

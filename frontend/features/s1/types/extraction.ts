@@ -29,8 +29,9 @@ export interface ExtractedField {
   value: string | null;
   unit: string | null;
   valueProperties: ValueProperty[];
-  /** Flag ai_disagrees: what Claude read where the rules read the value above (the value is unchanged). */
-  aiAlternative?: { value: string | null; unit: string | null; quote: string | null; page: number | null };
+  /** Flag ai_disagrees: the other reader's value (the value above is unchanged). `readBy: "rules"`: AI-first mode,
+   *  the value above is Sustentra's AI's and this one the existing reader's; null: this one is Sustentra's AI's. */
+  aiAlternative?: { value: string | null; unit: string | null; quote: string | null; page: number | null; readBy?: "rules" | null };
   fieldState: FieldState;
   snippet: string | null;
   snippetContext: string | null;
