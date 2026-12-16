@@ -1287,12 +1287,59 @@ def names_purchased_thermal_product(text: str) -> bool:
     return True
 
 
+_STEAM_COMPANY_RE = re.compile(
+    r"(?<![a-z0-9])steam\s+(?:llc|l\.l\.c|co|company|inc|incorporated|corp|corporation|ltd|lp|llp|plc|utility|utilities|authority|"
+    r"cooperative|coop)\.?(?![a-z0-9])")
+_SUPPLIER_LABEL_RE = re.compile(
+    r"^\W*(?:supplier|vendor|remit(?:\s+to|tance)?|pay(?:ee|\s+to)|bill(?:ed)?\s+from|sold\s+by|from|provider|utility|sender|"
+    r"issued\s+by)\b[^a-z0-9]*[:#-]")
+_CUSTOMER_LABEL_RE = re.compile(
+    r"^\W*(?:customer|client|bill(?:ed)?\s+to|ship\s+to|sold\s+to|service\s+(?:address|name|location|for)|account\s+name|site|"
+    r"facility|location|premises?|attn|contact|name|address|mail(?:ing)?\s+address|billing\s+address|company)\b[^a-z0-9]*[:#-]")
+
+
+def names_steam_company(text: str, letterhead: bool = False) -> bool:
+    """The supplier, sender or remit name of a bill is a steam company ("Downtown Steam LLC", "Supplier: ACME Steam Co."): the word
+    "steam" stands right before the company suffix, and the line is a supplier line or (``letterhead``) the head of the bill. The
+    customer or the service name does not count ("Downtown Steam Cleaning LLC" as a customer, "Bill to: Steam Plant Co"), and
+    neither does a street ("Steam Plant Rd"). On a bill whose only sign of a fuel is a heat unit (therms) such a supplier is no
+    evidence of natural gas: it is a steam bill."""
+
+    low = _norm(text)
+    if _STEAM_COMPANY_RE.search(low) is None or _CUSTOMER_LABEL_RE.match(low) or _STREET_WORD.search(low):
+        return False
+    return _SUPPLIER_LABEL_RE.match(low) is not None or (letterhead and ":" not in low)
+
+
+_GAS_PHRASE_RE = re.compile(
+    r"(?<![a-z0-9])(?:natural\s+gas|gas\s+(?:service|usage|supply|meter|charges?|delivery|rate|bill|cost|used)|therms?\s+of\s+gas)"
+    r"(?![a-z0-9])")
+_GAS_COMPANY_RE = re.compile(r"(?<![a-z0-9])gas\s+(?:co|company|corp|corporation|inc|llc|utility|utilities|ltd)\.?(?![a-z0-9])")
+
+
+def names_gas_fuel(text: str, letterhead: bool = False) -> bool:
+    """A cell that names natural gas as the fuel or the service ("natural gas", "gas usage", "gas meter", "therms of gas"), or, as the
+    supplier or the head of the bill, a gas company ("Valley Gas Co"). "Greenhouse gas", "gas leak" and a customer's name
+    ("Customer: Gas Works Brewing") do not."""
+
+    low = _norm(text)
+    if _CUSTOMER_LABEL_RE.match(low):
+        return False
+    low = re.sub(r"greenhouse\s+gas(?:es)?|gas\s+leaks?", " ", low)
+    if _GAS_PHRASE_RE.search(low):
+        return True
+    named = detect_fuel(low)
+    if named is not None and named[1] not in UNIT_ONLY_GAS_CUES:
+        return True
+    return _GAS_COMPANY_RE.search(low) is not None and (_SUPPLIER_LABEL_RE.match(low) is not None or (letterhead and ":" not in low))
+
+
 # What a column of a bulk-fuel sheet says the fuel is FOR ("Forklift fuel", "Fleet", "Boiler", "Standby generators"). The
 # category comes from this use, never from the fuel (propane and diesel serve both).
 MOBILE_USE_RE = re.compile(
     r"(?<![a-z0-9])(?:forklifts?|fork\s+lifts?|lift\s+trucks?|fleet|vehicles?|trucks?|vans?|cars?|automobiles?|tractors?|"
     r"trailers?|buses|bus|on[- ]road|off[- ]road|mobile\s+(?:equipment|sources?|combustion)|delivery\s+(?:trucks?|vans?|vehicles?)|"
-    r"loaders?|excavators?|mowers?)(?![a-z0-9])")
+    r"loaders?|excavators?|mowers?|hi[- ]?los?|pallet\s+jacks?|material\s+handling)(?![a-z0-9])")
 STATIONARY_USE_RE = re.compile(
     r"(?<![a-z0-9])(?:boilers?|furnaces?|heaters?|heating|space\s+heat\w*|process\s+heat\w*|generators?|gensets?|kilns?|ovens?|"
     r"dryers?|burners?|stationary|stand-?by|back-?up|emergency\s+power|rtus?|fryers?|retorts?|incinerators?|cogeneration|chp|hvac)"
@@ -1319,6 +1366,15 @@ def use_of_header(text: str) -> str | None:
     low = _PLACE_OF_USE_RE.sub(" ", low)
     mobile, stationary = MOBILE_USE_RE.search(low) is not None, STATIONARY_USE_RE.search(low) is not None
     return "mixed" if mobile and stationary else "mobile" if mobile else "stationary" if stationary else None
+
+
+def is_use_count(header: str) -> bool:
+    """A column of a vehicle or forklift use that is evidently a count ("Forklift propane cylinders") and states no fuel unit:
+    not a fuel quantity, so a table reader neither reads it nor counts it as a mobile column beside a boiler's."""
+
+    low = _norm(header).replace("_", " ")
+    return use_of_header(low) in ("mobile", "mixed") and _COUNT_HEADER_RE.search(low) is not None \
+        and fuel_units.find_unit(low) is None
 
 
 # The fuel-oil grades the EPA factor table lists, by the code the reader gives a record (the Hub 2025 name as
@@ -1740,7 +1796,7 @@ class StationaryCombustionExtractor:
             notes.append("This run log names no fuel. Choose the fuel for each line when you review it.")
 
         if self.CANONICAL_TYPE_ID == CANONICAL_TYPE_ID and doc_fuel.raw and (named := detect_fuel(doc_fuel.raw)) is not None \
-                and named[1] in UNIT_ONLY_GAS_CUES and any(names_purchased_thermal_product(c.text) for r in rows for c in r.cells):
+                and named[1] in UNIT_ONLY_GAS_CUES and self._steam_bill(rows):
             # the only sign of a fuel is a heat unit ("therms") and the document names steam, district heat or cooling:
             # purchased energy, not natural gas. Held, never typed as a combusted fuel.
             return ExtractionOutcome(
@@ -1771,6 +1827,9 @@ class StationaryCombustionExtractor:
                     "electricity is Scope 2, not stationary combustion.",
                 },
             )
+
+        if self.CANONICAL_TYPE_ID == CANONICAL_TYPE_ID and doc_fuel.raw and (clash := self._column_fuel_clash(doc_fuel, records)):
+            return ExtractionOutcome(candidates=[], halt_reason={"code": HALT_UNSUPPORTED, "message": clash})
 
         parts, split_note = self._statement_parts(rows, unit_hint)
         if parts is None and split_note:
@@ -3672,9 +3731,12 @@ class StationaryCombustionExtractor:
                 columns["meter"] = index  # the row's own meter number, for a bill of several meters
         # "Month | Therms" or "Month | Therms | Targeted reduction therms": the one column left besides the quantity (a column that
         # is never usage - a target, a budget, a plan, a variance - does not count) names the period of each line
+        days_header = re.compile(r"(?:(?:billing|service|no\.? of|number of) )?days(?: in (?:period|cycle))?")
         left = [i for i, t in enumerate(texts) if i != columns["quantity"] and t.strip(" :#") and not self._not_usage(t)
-                and not re.fullmatch(r"(?:billing |service )?days(?: in (?:period|cycle))?", t.strip(" :#"))]
-        if "date" not in columns and len(left) == 1 and (len(texts) == 2 or any(self._not_usage(t) for t in texts)):
+                and not is_use_count(t) and not days_header.fullmatch(t.strip(" :#"))]
+        # (a Days column beside the month label is a companion column, like a target: the month still dates the row)
+        if "date" not in columns and len(left) == 1 and (
+                len(texts) == 2 or any(self._not_usage(t) or is_use_count(t) or days_header.fullmatch(t.strip(" :#")) for t in texts)):
             if texts[left[0]].strip(" :#") in _PERIOD_LABEL_HEADERS:
                 columns["label_period"] = left[0]  # the label column names the period
         if columns.get("product") is not None and texts[columns["product"]].strip(" :#") in _GENERIC_PRODUCT_HEADERS:
@@ -4347,8 +4409,276 @@ class StationaryCombustionExtractor:
         if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
                          or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
                              and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them
-            return self._without_days_and_usage(self._without_purchased_thermal(self._without_quarter_subtotals(laid_out)), rows)
-        return self._without_days_and_usage(self._without_purchased_thermal(self._without_quarter_subtotals(records)), rows)
+            return self._finish_records(laid_out, rows)
+        return self._finish_records(records, rows)
+
+    def _finish_records(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
+        return self._without_days_and_usage(
+            self._without_context_conflicts(self._without_purchased_thermal(self._without_quarter_subtotals(records)), rows), rows)
+
+    # --- one check for every format: what the title, the header and the row label of a table say -------------------------------
+    _YEAR_ONLY_RE = re.compile(r"^(?:19|20)\d{2}$")
+    _METADATA_LABEL_RE = re.compile(
+        r"(?<![a-z0-9])(?:account|acct|phone|tel|telephone|fax|id|invoice|ticket|meter|po|ref|reference|no|number|zip|postal|"
+        r"page|year|serial|contract|customer|site)(?![a-z0-9])|#")
+    _NEGATORS = frozenset({"excluding", "excludes", "exclude", "excluded", "excl", "except", "excepting", "not", "no", "without",
+                           "non", "ex", "than", "from", "neither", "nor", "exclusive"})
+    _CONTEXT_USAGE_WORDS = frozenset({"fuel", "fuels", "usage", "use", "used", "consumption", "log", "logs", "gallons", "gallon", "gal",
+                              "litres", "liters", "refuel", "refueling", "refuelling", "fill", "fills", "tank", "tanks",
+                              "cylinder", "cylinders", "bottle", "bottles", "lpg", "cng", "petrol", "gasoline", "diesel", "propane",
+                              "energy"})
+    _DELIVERY_RE = re.compile(
+        r"(?<![a-z0-9])(?:deliver\w*\s+(?:by|via|on|in|with)\s+(?:an?\s+|the\s+)?(?:\w+\s+)?(?:trucks?|tankers?|vans?)|"
+        r"(?:trucks?|tankers?)\s+deliver\w*|(?:by|via)\s+(?:\w+\s+)?trucks?|(?:tank|bulk|transport)\s+trucks?)(?![a-z0-9])")
+    _SITE_NAME_RE = re.compile(
+        r"(?<![a-z0-9])(?:car|truck|bus|vehicle|fleet|van|tractor|trailer|forklift|auto(?:mobile)?)s?\s+"
+        r"(?:wash(?:es)?|stops?|parks?|parking|garages?|depots?|yards?|shops?|dealerships?|terminals?|lots?|rentals?|"
+        r"(?:maintenance|repair|service)(?:\s+(?:garages?|shops?|facility|building|bay))?)(?![a-z0-9])")
+
+    def _cleaned_context(self, text: str, site: bool) -> str:
+        """Text of a title, header or row label with what is no mobile use taken out: vehicles that deliver the fuel ("delivered
+        by tank truck", "truck delivery"), and, for a title or label, a vehicle word inside the name of a site ("car wash",
+        "truck stop", "fleet garage"). A negated mention is dropped by the callers ("excludes forklifts")."""
+
+        low = _norm(text).replace("_", " ")
+        low = self._DELIVERY_RE.sub(" ", low)
+        if site:
+            low = self._SITE_NAME_RE.sub(" ", low)
+        return _PLACE_OF_USE_RE.sub(" ", low)
+
+    def _negated(self, low: str, start: int) -> bool:
+        before = re.findall(r"[a-z]+", low[:start])[-4:]
+        return any(w in self._NEGATORS for w in before)
+
+    def _mobile_in(self, text: str, header: bool = False) -> bool:
+        """Whether ``text`` says a forklift, fleet or vehicle use. A header cell says it with any mobile word; a title or a row
+        label only when the word stands next to a fuel or a usage word, or is the whole cell ("Forklift propane log", "Fleet
+        diesel", "Forklifts"): a vehicle word inside a business name ("Fleet Feet Inc - propane") is no use."""
+
+        low = self._cleaned_context(text, site=not header)
+        for m in MOBILE_USE_RE.finditer(low):
+            if self._negated(low, m.start()):
+                continue
+            if header:
+                return True
+            before = re.findall(r"[a-z0-9]+", low[:m.start()])
+            after = re.findall(r"[a-z0-9]+", low[m.end():])
+            near = [w for w in (before[-1:] + after[:1])]
+            if not before and not after:
+                return True  # the cell is nothing but the use ("Forklifts")
+            if any(w in self._CONTEXT_USAGE_WORDS or detect_fuel(w) is not None for w in near):
+                return True
+        return False
+
+    def _stationary_in(self, text: str) -> bool:
+        low = self._cleaned_context(text, site=False)
+        return any(not self._negated(low, m.start()) for m in STATIONARY_USE_RE.finditer(low))
+
+    def _fuels_in(self, text: str) -> set[str]:
+        """The fuels (by family) a title, header or label names, not those it excludes or names only by a heat unit."""
+
+        low = _norm(text)
+        found: set[str] = set()
+        for pattern, fuel in _FUEL_PATTERNS:
+            for m in pattern.finditer(low):
+                if m.group(0) in UNIT_ONLY_GAS_CUES or self._negated(low, m.start()) \
+                        or _PERCENT_NEAR.search(low[max(0, m.start() - 8): m.end() + 10]):
+                    continue
+                found.add(self._fuel_family(precise_fuel_oil(low) or fuel if fuel == "fuel_oil" else fuel))
+        if "natural gas" not in low and "nat gas" not in low:
+            found.discard("natural_gas")  # a bare "gas" ("Gas Supply Bill", "Gas (therms)") names no fuel of its own
+        return found
+
+    def _is_data_row(self, row: Row) -> bool:
+        return any(c.text.strip() and not self._YEAR_ONLY_RE.match(c.text.strip()) and parse_number(c.text) is not None
+                   and re.fullmatch(r"[\s$()+\-−\d.,%]+", c.text.strip()) is not None for c in row.cells)
+
+    def _is_metadata_row(self, row: Row) -> bool:
+        """A line of the sheet's head that carries a figure but is no table row: "Account | 445566", "Phone | 5551234", a lone number."""
+
+        cells = [c.text.strip() for c in row.cells if c.text.strip()]
+        numeric = [t for t in cells if re.fullmatch(r"[\s$()+\-−\d.,%]+", t)]
+        if not cells or len(numeric) != 1 or len(cells) > 2:
+            return False
+        if len(cells) == 1:
+            return True
+        label = next(t for t in cells if t not in numeric)
+        figure = numeric[0]
+        return self._METADATA_LABEL_RE.search(_norm(label)) is not None or (
+            re.fullmatch(r"\d{5,}", figure) is not None and parse_date(label) is None and not _whole_month(label))
+
+    @staticmethod
+    def _same_column(a: Cell, a_row: Row, b: Cell, b_row: Row, strict: bool = False) -> bool:
+        """Whether ``b`` (a header cell) stands over ``a`` (a data cell). ``strict``: for a header line of one cell, which may be a
+        title spanning many columns, the data cell must lie under the middle of the header cell's text, not just touch it."""
+
+        if a.column is not None and b.column is not None:
+            return a.column == b.column
+        if a.box and b.box:
+            if strict:
+                middle = (b.left + b.right) / 2
+                return a.left <= middle <= a.right or (b.right - b.left) <= (a.right - a.left) * 3 and min(
+                    a.right, b.right) - max(a.left, b.left) > 0
+            return min(a.right, b.right) - max(a.left, b.left) > 0
+        if a.part is not None and b.part is not None and a.part == b.part:
+            return True
+        if len(a_row.cells) == len(b_row.cells):
+            return a_row.cells.index(a) == b_row.cells.index(b)
+        return False
+
+    @staticmethod
+    def _blank_row_between(upper: Row, lower: Row) -> bool:
+        return upper.sheet_row is not None and lower.sheet_row is not None and lower.sheet_row - upper.sheet_row > 1
+
+    def _table_head(self, rows: Sequence[Row], start: int, grid: bool) -> tuple[list[Row], list[Row]]:
+        """(header rows, title rows) over the data run that begins at ``rows[start]``. The header rows are the text rows right
+        over it; the title rows are every text row above them back to the previous table (a run of two or more figure rows) or
+        the top of the sheet or page, with lines that carry only a figure or a label and a figure ("Account | 445566") skipped.
+        A PDF page or a text bill has no title over a table: the three lines above its header count."""
+
+        row = rows[start]
+        head: list[Row] = []
+        j = start - 1
+        while j >= 0 and rows[j].sheet == row.sheet and rows[j].page == row.page and not self._is_data_row(rows[j]):
+            if self._blank_row_between(rows[j], head[-1] if head else row) \
+                    and any(len([c for c in h.cells if c.text.strip()]) == 1 for h in head):
+                break  # a blank row, with a title already found under it: the lines above are another section
+            head.append(rows[j])
+            j -= 1
+        head.reverse()
+        titles: list[Row] = []
+        below = head[0] if head else row
+        has_title = any(len([c for c in h.cells if c.text.strip()]) == 1 for h in head)
+        while j >= 0 and rows[j].sheet == row.sheet and rows[j].page == row.page:
+            if self._blank_row_between(rows[j], below) and (has_title or titles):
+                break  # a blank row ends the block of lines over the table once one of them is a title (another section above)
+            below = rows[j]
+            if self._is_data_row(rows[j]):
+                if not self._is_metadata_row(rows[j]):
+                    run = 1
+                    while j - run >= 0 and rows[j - run].sheet == row.sheet and rows[j - run].page == row.page \
+                            and self._is_data_row(rows[j - run]) and not self._is_metadata_row(rows[j - run]):
+                        run += 1
+                    if run >= 2:
+                        break  # the previous table
+            else:
+                titles.append(rows[j])
+            j -= 1
+        titles.reverse()
+        return head, (titles if grid else titles[-3:])
+
+    def _without_context_conflicts(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
+        """Stationary combustion only. A record is judged by what its table says about it, read the same way for a spreadsheet,
+        a CSV, a Word table, a PDF page and text: the title lines over the table, the header over its quantity column, and
+        the label cells of its own row. Each says a use (forklift or fleet against boiler or generator) and a fuel.
+
+        * a row whose label says a forklift, a fleet or a vehicle is mobile combustion: it is left out (the stationary rows of
+          the same table stay); a label that says both uses holds the document;
+        * a forklift or fleet title or header holds the document unless the row label or the header says a stationary use;
+        * two places that name different fuels (a title "LPG" over a "Diesel (gal)" column, a row "Fleet diesel" under a propane
+          title) hold the document; the fuel of a row comes from its own label when that names one.
+        A hold is a plain reason; a document that is not a table with a header (a ticket, a bill) is not judged here."""
+
+        if self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID or not records:
+            return records
+        grid = self._is_grid(rows)
+        position = {id(r): i for i, r in enumerate(rows)}
+        run_start: dict[int, int] = {}
+        previous: int | None = None
+        for i, r in enumerate(rows):  # the first row of the run of figure rows each row belongs to (one pass)
+            if self._is_data_row(r) and not self._is_metadata_row(r):
+                same = previous is not None and rows[i - 1].sheet == r.sheet and rows[i - 1].page == r.page and run_start.get(i - 1) is not None
+                run_start[i] = run_start[i - 1] if same else i
+                previous = i
+            else:
+                previous = None
+        heads: dict[int, tuple[list[Row], list[Row]]] = {}
+        kept: list[UsageRecord] = []
+        mobile_of: dict[int, list[UsageRecord]] = {}
+        for record in records:
+            row = record.quantity.row
+            at = position.get(id(row)) if row is not None else None
+            cell = record.quantity.cells[0] if record.quantity.cells else None
+            start = run_start.get(at) if at is not None else None
+            if row is None or start is None or cell is None:
+                kept.append(record)
+                continue
+            if start not in heads:
+                heads[start] = self._table_head(rows, start, grid)
+            head, titles = heads[start]
+            under: list[str] = []  # the header cells over the quantity column
+            title_lines: list[str] = []  # lines of text over the table: titles, notes, a bill's head
+            head_lines: list[str] = []  # the lines of one cell right over the header (not a "... Statement" title)
+            has_header = False
+            header_rows = 0
+            for h in reversed(head):
+                texts = [c for c in h.cells if c.text.strip()]
+                if not texts:
+                    continue
+                if len(texts) == 1:
+                    if header_rows > 0 and self._same_column(cell, row, texts[0], h, strict=True):
+                        under.append(texts[0].text)  # the one cell of a two-line header ("" | "Forklift") over the column
+                        header_rows += 1
+                    else:
+                        title_lines.append(texts[0].text)
+                        if not _SERVICE_TITLE.match(_norm(texts[0].text)):
+                            head_lines.append(texts[0].text)  # a name, a title or a fragment of the header right over the table
+                elif len(texts) >= 2 and (header_rows == 0 or (grid and header_rows < 3)):  # (a header over a header: a group line)
+                    has_header = True
+                    header_rows += 1
+                    under.extend(c.text for c in texts if self._same_column(cell, row, c, h))
+                else:
+                    title_lines.append(" ".join(c.text for c in texts))
+            title_lines.extend(" ".join(c.text for c in t.cells if c.text.strip()) for t in titles)
+            if not has_header or not under:
+                kept.append(record)  # no header over this quantity: not a table this check can read
+                continue
+            fuel_cells = record.fuel.cells if record.fuel is not None else []
+            labels = [c for c in row.cells if c not in record.quantity.cells and c not in fuel_cells and c.text.strip()
+                      and re.search(r"[A-Za-z]{3}", c.text) and not _whole_month(c.text) and parse_date(c.text) is None]
+            labels = [c for c in labels if not any(
+                re.search(r"\b(?:notes?|comments?|remarks?)\b", _norm(h2.text)) and self._same_column(c, row, h2, h)
+                for h in head for h2 in h.cells)]
+            label_text = " ".join(c.text for c in labels)
+            header_text = " ".join(under)
+            row_mobile, row_stat = self._mobile_in(label_text), self._stationary_in(label_text)
+            if row_mobile and row_stat:
+                self._hold_message = ("A row of the table says both a forklift or a fleet (mobile combustion) and a boiler or a "
+                                      "generator, so which use it is is not clear and nothing was read. Check the document.")
+                return []
+            if row_mobile:
+                mobile_of.setdefault(start, []).append(record)
+                continue  # a forklift or fleet row: mobile combustion, never stationary (see below)
+            head_mobile = self._mobile_in(header_text, header=True)
+            title_mobile = any(self._mobile_in(t) for t in title_lines)
+            if (head_mobile or title_mobile) and not (row_stat or self._stationary_in(header_text)):
+                self._hold_message = ("The title or header of the table says the fuel is for a forklift or a fleet (mobile "
+                                      "combustion), so it is not filed as stationary and nothing was read. Check the document.")
+                return []
+            # (a statement title ("Natural Gas Statement") is no source: it never decides the fuel against a supplier's name)
+            above = [t for t in title_lines if t not in head_lines and not _SERVICE_TITLE.match(_norm(t))]
+            sources = [set().union(*(self._fuels_in(t) for t in above))] + [self._fuels_in(t) for t in head_lines] \
+                + [self._fuels_in(header_text)]
+            # (a fuel cell of its own on the row ("Fuel oil #2" under "Diesel (gal)") is the table's own business, as before)
+            own = set() if record.fuel is not None else self._fuels_in(label_text)
+            sources.append(own)
+            named = [f for f in sources if f]
+            if any(a.isdisjoint(b) for n, a in enumerate(named) for b in named[n + 1:]):
+                self._hold_message = ("The title, the header and the row of the table name different fuels, so which fuel the "
+                                      "quantities are is not clear and nothing was read. Check the document.")
+                return []
+            if record.fuel is None and len(own) == 1:
+                fuel_cell = next((c for c in labels if self._fuels_in(c.text)), None)
+                if fuel_cell is not None:
+                    record.fuel = Located(fuel_cell.text, [fuel_cell], row, CONF_TABLE)  # the row's own fuel, not the document's
+            kept.append(record)
+        if mobile_of and not kept:
+            # every row label names a forklift or a fleet and no row names a stationary use: mobile combustion, held (also when the
+            # type was chosen as stationary: filing forklift fuel as stationary is the wrong category)
+            self._hold_message = ("Every row of the table is named as forklift or fleet use (mobile combustion) and no row names a "
+                                  "stationary use, so nothing was read as stationary. Check the document.")
+        order = {id(r): i for i, r in enumerate(records)}
+        return sorted(kept, key=lambda r: order[id(r)])
 
     _DAYS_AND_USAGE_RE = re.compile(r"^\(?-?(?:2[89]|3[01])[ \u00a0\u202f]\d{3}(?:[.,]\d+)?\)?$")
     _DAYS_WORD_RE = re.compile(r"\b(?:days?|period\s+length|billing\s+days|days\s+in\s+period)\b", re.IGNORECASE)
@@ -4437,6 +4767,40 @@ class StationaryCombustionExtractor:
             return []  # a forklift column beside a column that names no use ("Forklift propane | Propane (gal)"): never assume it is stationary
         return kept
 
+    @staticmethod
+    def _steam_bill(rows: Sequence[Row]) -> bool:
+        """A bill whose only sign of a fuel is a heat unit and that names steam, district heat or cooling as a product, or has a
+        steam company as its supplier with no gas named by the bill (a supplier, a letterhead, "natural gas", "gas usage")."""
+
+        cells = [(c, ri < 2) for ri, r in enumerate(rows) for c in r.cells]
+        if any(names_purchased_thermal_product(c.text) for c, _ in cells):
+            return True
+        return any(names_steam_company(c.text, head) for c, head in cells) \
+            and not any(names_gas_fuel(c.text, head) for c, head in cells)
+
+    @staticmethod
+    def _fuel_family(code: str) -> str:
+        return "fuel_oil" if code.endswith("fuel_oil") or "fuel_oil_no_" in code else code
+
+    def _column_fuel_clash(self, doc_fuel: Located, records: Sequence[UsageRecord]) -> str | None:
+        """The fuel the document's title or label names against the fuel the read column's own header names ("Warehouse - LPG"
+        over a "Diesel (gal)" column). Two signals that name different fuels contradict: the document is held, the title
+        never decides over the column. One of them silent, or both naming the same fuel (a fuel-oil grade is the same fuel as
+        "fuel oil"), changes nothing."""
+
+        named = detect_fuel(doc_fuel.raw)
+        if named is None or named[1] in UNIT_ONLY_GAS_CUES:
+            return None  # (a heat unit alone names no fuel: it is no signal to compare)
+        for record in records:
+            if record.fuel is not None or not record.quantity_header:
+                continue
+            column = detect_fuel(record.quantity_header)
+            if column is not None and column[1] not in UNIT_ONLY_GAS_CUES and self._fuel_family(column[0]) != self._fuel_family(named[0]):
+                return (f"The document names {named[0].replace('_', ' ')} but the column '{record.quantity_header.strip()}' names "
+                        f"another fuel ({column[0].replace('_', ' ')}), so which fuel the quantities are is not clear and "
+                        "nothing was read. Check the document.")
+        return None
+
     def _mobile_column_beside_read_column(self, rows: Sequence[Row]) -> bool:
         """A usage table whose other column is a fuel for a forklift or a fleet ("Forklift propane | Propane (gal)") while the
         column it would read says no such use: which column is whose is not clear, so nothing is read (never assumed stationary)."""
@@ -4480,6 +4844,12 @@ class StationaryCombustionExtractor:
                                   and (detect_fuel(t) is not None or self._find_unit(t) is not None) for t in texts):
                 return True
         return False
+
+    @staticmethod
+    def _is_grid(rows: Sequence[Row]) -> bool:
+        from backend.app.services import table_layout  # it imports this module
+
+        return table_layout._is_gridlike(rows)
 
     @staticmethod
     def _mixed_use_table(rows: Sequence[Row]) -> bool:
