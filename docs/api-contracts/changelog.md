@@ -1,5 +1,9 @@
 # Changelog
 
+## Added values: a second quantity the read missed (B-1, 15 Dec 2026)
+
+No migration, no new route, no AI call. **No number changes when nothing is added.** `POST /documents/{id}/added-values` (live on staging since #529) now takes `field_name: "alternate_quantity"` on any document type that reads `activity_quantity`. This is the "second activity quantity" option of Claire's "Add a value" list: the same usage printed a second time in another unit (E7). Before, it was refused with `422 field_not_on_type` unless the read had found one. The value is checked as a number. It is saved as a phase 2 added value (`added_by_reviewer: true`, label "Second quantity printed for the same usage") and kept beside the record's quantity, never as a second record. The line's company unit decides which of the two counts, as for a second quantity the read found. The B-1 route markers now say `[live on staging]`. See [supporting-documents.md](supporting-documents.md#added-values-post). Debo: see notes/debo-handoff-b1-added-values.md.
+
 ## Methodology: Mismatch and Not 100-year issues, Resolve, Accept blocked while open (B1, 10 Dec 2026)
 
 No migration, no AI call, no number changes.

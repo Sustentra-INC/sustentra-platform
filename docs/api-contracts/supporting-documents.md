@@ -410,7 +410,7 @@ All decisions for an evidence id. Array of decisions.
 
 The newest decision for one value. Errors: `404 No review decision found for candidate.`
 
-### POST /api/v1/documents/{document_id}/added-values  `[merging: B-1]`
+### POST /api/v1/documents/{document_id}/added-values  `[live on staging]`
 
 The highlighter. A reviewer selects a figure on the real document (a box on a page picture, a cell, a line) and saves it as the value of a field **the read already has**: fill a "not found" field, or correct a value while showing where it really is. **Phase 1** fills or corrects a candidate the read has. **Phase 2** (below) adds a figure the read missed entirely: a record, or a field of a record, it did not produce.
 
@@ -431,7 +431,7 @@ The highlighter. A reviewer selects a figure on the real document (a box on a pa
 
 | Field | Rule |
 |---|---|
-| `field_name` | a field of the document's type: the read has a candidate for it, or the type's extraction configuration lists it. Else `422 field_not_on_type` |
+| `field_name` | a field of the document's type: the read has a candidate for it, or the type's extraction configuration lists it. Also **`alternate_quantity`** (the design's "second activity quantity": the same usage printed a second time, in another unit, E7) on any type that reads `activity_quantity`, checked as a number like the quantity; the read makes it only when it is sure, so the reviewer adds the one it missed. It is kept beside the quantity, never a second record, and the line's company unit decides which of the two counts, exactly as for one the read found. Else `422 field_not_on_type` |
 | `record_index` | the `record_index` of the candidate in `extraction-result/latest` (`null` on a single-record document, the same value the item carries); **`"new"`** starts a new record (phase 2); the index a `"new"` answered adds a field to that record. A record that exists nowhere: `404 record_not_found` |
 | `value` | string or number, not blank (`422 value_required`). A numeric field takes a finite number (`"9,011.3"` is read as 9011.3 and stored as the number; `"1_000"` is refused, and an integer field takes whole numbers only); a date field the whole text as an ISO date (`2025-01-31`: trailing words are refused). Else `422 value_invalid`. At most 200 characters, no control characters. Never rounded |
 | `unit` | optional, at most 40. Send it for a field that was "not found" (the read had no unit); omitted, the read's unit stays |
@@ -469,7 +469,7 @@ A `kind` that does not suit the file (a cell on a PDF, a page on a workbook) is 
 - **Numbers:** the value enters the recalculation once saved, like any `edited` decision. Nothing else moves: a second POST on the same value changes the totals by the difference only. No total changes anywhere unless a reviewer calls this route.
 - Idempotency: each call adds a decision (newest wins). Disable the button while sending. Never retry automatically except `busy_try_again`.
 
-### DELETE /api/v1/documents/{document_id}/added-values/{review_decision_id}  `[merging: B-1]`
+### DELETE /api/v1/documents/{document_id}/added-values/{review_decision_id}  `[live on staging]`
 
 Take back a value a reviewer added. `review_decision_id` is the one POST answered. Writers only; the same refusals as POST (archived, being read, set aside, reference document, locked category).
 
