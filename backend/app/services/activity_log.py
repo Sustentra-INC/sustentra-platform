@@ -83,6 +83,7 @@ EVENT_LABELS: dict[str, str] = {
     "company_workbook_located": "Company workbook read",  # BE-11m
     "company_value_decision": "Company value decision",  # BE-11c
     "consolidation_mapping_decision": "Consolidation mapping",
+    "facility_shares_accepted": "Facility shares accepted",  # PRO-20
     "quality_finding_resolved": "Possible duplicate resolved",  # BE-15c
     # comments (never their text)
     "comment_added": "Comment added",
@@ -697,6 +698,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
                 f"{a} reused {AI}'s earlier methodology suggestions"
         case "consolidation_mapping_decision":
             return f"{a} mapped a facility to a consolidation entity"
+        case "facility_shares_accepted":
+            return f"{a} accepted the facility shares"
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
             return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"

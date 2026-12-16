@@ -245,7 +245,27 @@ export interface UnplacedNote {
   latestNoteAt: string | null;
 }
 
+/** One facility's share in the Organizational boundary box (PRO-20, the server's `facility_shares.rows`). */
+export interface FacilityShareRow {
+  facilityId: string;
+  /** What it counts at: 100 under either control approach or with no approach; the entered share under Equity Share (null: none entered). */
+  sharePct: number | null;
+  /** Shown as "Changed from [x]%" until the list is accepted: the approach changed this share. */
+  changedFromPct: number | null;
+  /** Shown as "Corrected from [x]%": a reviewer changed a share accepted earlier under the same approach. */
+  correctedFromPct: number | null;
+}
+
+/** The facility share list: the approach that names the column, its rows, and the one Accept's state. */
+export interface FacilityShares {
+  approach: string | null;
+  state: "no_approach" | "pending" | "accepted";
+  rows: FacilityShareRow[];
+}
+
 export interface MethodologyReviewData {
+  /** The facility share list (PRO-20). Absent on a server that does not send it. */
+  facilityShares?: FacilityShares;
   /** The page's boxes, in order. Empty only on a server that does not send them. */
   boxes: MethodologyBox[];
   unplacedNotes: UnplacedNote[];
@@ -298,6 +318,25 @@ function readDef({ field_id, group_label, allowed_labels, user_added, ...rest }:
   return { ...rest, fieldId: field_id, groupLabel: group_label, allowedLabels: allowed_labels, userAdded: Boolean(user_added) };
 }
 
+type WireFacilityShares = {
+  approach: string | null;
+  state: FacilityShares["state"];
+  rows: { facility_id: string; share_pct: number | null; changed_from_pct: number | null; corrected_from_pct: number | null }[];
+};
+
+function readFacilityShares(wire: WireFacilityShares): FacilityShares {
+  return {
+    approach: wire.approach,
+    state: wire.state,
+    rows: wire.rows.map((r) => ({ facilityId: r.facility_id, sharePct: r.share_pct, changedFromPct: r.changed_from_pct, correctedFromPct: r.corrected_from_pct })),
+  };
+}
+
+/** The one Accept for the whole facility share list. A 409 (no approach accepted, a share missing) throws an ApiError with the server's sentence. */
+export async function acceptFacilityShares(engagementId: string): Promise<FacilityShares> {
+  return readFacilityShares(await api<WireFacilityShares>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: {} }));
+}
+
 /** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */
 export async function getMethodologyReview(engagementId: string): Promise<MethodologyReviewData> {
   const wire = await api<{
@@ -309,8 +348,10 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
     auto_read?: AutoRead | null;
     boxes?: WireBox[];
     unplaced_notes?: WireUnplaced[];
+    facility_shares?: WireFacilityShares;
   }>(base(engagementId));
   return {
+    ...(wire.facility_shares ? { facilityShares: readFacilityShares(wire.facility_shares) } : {}),
     boxes: (wire.boxes ?? []).map(readBox),
     unplacedNotes: (wire.unplaced_notes ?? []).map((n) => ({ notesKey: n.notes_key, notesCount: n.notes_count, latestNoteAt: n.latest_note_at ?? null })),
     autoRead: wire.auto_read ?? null, ai: wire.ai, groups: wire.groups, rowGroups: wire.row_groups, catalog: wire.catalog.map(readDef), fields: wire.fields.map(readRecord) };

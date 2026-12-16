@@ -281,8 +281,8 @@ class RecalculationInputs:
     # Deprecated: accepted and validated on input, kept on the inputs, but never read. The share comes from the
     # approach accepted on Methodology review, and is 100 until one is.
     consolidated_shares: dict[str, float] = field(default_factory=dict)
-    # BE-11b: the Methodology review's confirmed consolidation approach and entities (consolidation_basis), or None
-    # when no approach is confirmed: then every share is 100.
+    # BE-11b / PRO-20: the Methodology review's accepted consolidation approach and each facility's entered share
+    # (consolidation_basis), or None when no approach is accepted: then every share is 100.
     consolidation_basis: dict[str, Any] | None = None
 
 
@@ -482,6 +482,10 @@ def validate_facilities(value: Any) -> None:
         if not isinstance(facility, dict):
             raise ValueError("each facility must be an object")
         validate_numbers(facility)
+        share = facility.get("sharePct")  # PRO-20: the facility's equity share (%), read under Equity Share only
+        if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
+                                  or not math.isfinite(share) or not 0 <= share <= 100):
+            raise ValueError(f"facility {facility.get('name')!r}: the share must be a number from 0 to 100")
         region = facility.get("gridRegion")
         if region:
             try:
