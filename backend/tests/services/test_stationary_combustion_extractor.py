@@ -80,7 +80,8 @@ def test_parse_number(text: str, number: float | None) -> None:
     ("text", "fuel"),
     [
         ("Natural Gas - Industrial Interruptible", "natural_gas"),
-        ("#2 Heating Oil", "fuel_oil"),
+        ("#2 Heating Oil", "distillate_fuel_oil_no_2"),  # a named grade is the precise fuel
+        ("Fuel Oil", "fuel_oil"),  # no grade named: a reviewer chooses
         ("Propane (HD-5) bulk delivery", "propane"),
         ("Ultra Low Sulfur Diesel", "diesel"),
         ("Biodiesel B20", "biodiesel"),

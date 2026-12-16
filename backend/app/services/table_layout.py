@@ -42,6 +42,8 @@ from backend.app.services.stationary_combustion_extractor import (
     _TIME_OF_USE,
     detect_fuel,
     parse_number,
+    record_number,
+    use_of_header,
 )
 
 MAX_HEADER_ROWS = 4
@@ -159,7 +161,7 @@ def _number(text: str, european: bool) -> tuple[float, str] | None:
     except ValueError:
         return None
     value = -value if negative else value
-    read_back = parse_number(cleaned)
+    read_back = parse_number(cleaned, quantity=True)
     if read_back is not None and math.isclose(read_back[0], value, rel_tol=1e-9, abs_tol=1e-9):
         return value, cleaned
     return value, f"{value:.10g}"
@@ -299,6 +301,7 @@ class _Table:
     records: list[UsageRecord] = field(default_factory=list)
     sources: list[tuple[int, int]] = field(default_factory=list)  # (data row index, column key) of each record
     kind: str = ""
+    mixed_use: bool = False  # its quantity columns name both a mobile and a stationary use of the fuel: read by nobody
 
 
 _GRID_SOURCES = ("csv_parser-", "docx_parser-", "doc_parser-")
@@ -616,6 +619,10 @@ def _read_table(table: _Table) -> None:
     measures = [c for c in measures if c.role == "measure"]
     if not measures:
         return
+    uses = {use_of_header(c.header) for c in measures if not c.total} - {None}
+    if len(uses) > 1 or "mixed" in uses:
+        table.mixed_use = True
+        return  # columns for a forklift or a fleet beside columns for a boiler or a generator: the use is not clear, a person decides
     value_col = None
     if unit_col is not None or stream_col is not None:
         named = [c for c in measures if _VALUE_HEADER.search(c.header.lower())]
@@ -761,7 +768,7 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
             record = UsageRecord(quantity=quantity, unit_raw=unit, unit_located=unit_located, hint=None,
                                  quantity_header=column.header or None,
                                  doc_unit="applied" if column.unit_stated and unit_col is None else None,
-                                 layout_wide=several,
+                                 layout_wide=several, quantity_cell=True,
                                  double_count="covers_other_rows" if index in covering else None)
             if row_period is not None and period_col is not None and table.kind != "pivot":
                 source = row_cells.get(period_col.key)
@@ -806,13 +813,25 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
 # ------------------------------------------------------------------------------------------------------------------
 def _signature(record: UsageRecord) -> tuple[str, str, str]:
     start = record.start.raw if record.start else ""
-    number = parse_number(record.quantity.raw)
+    number = record_number(record)
     return start, f"{number[0]:.6g}" if number else record.quantity.raw, str(record.unit_raw or "")
 
 
 def layout_tables(rows: Sequence[Row]) -> list[_Table]:
     """Every data table of a grid-like document with the records read from it. Empty for a laid-out page."""
 
+    tables = [t for t in _read_tables(rows) if t.records]
+    return [t for t in tables if not any(o is not t and _summarises(t, o) for o in tables)]
+
+
+def has_mixed_use(rows: Sequence[Row]) -> bool:
+    """Whether a table of the document has fuel columns for a forklift or a fleet beside columns for a boiler or a generator
+    (or a column that says both): its use is not clear, so no reader takes a quantity from it."""
+
+    return any(t.mixed_use for t in _read_tables(rows))
+
+
+def _read_tables(rows: Sequence[Row]) -> list[_Table]:
     if not _is_gridlike(rows):
         return []
     texts = [cell.text for row in rows for cell in row.cells]
@@ -825,13 +844,12 @@ def layout_tables(rows: Sequence[Row]) -> list[_Table]:
     for block in _blocks(rows):
         for table in _find_tables(block, global_year, european, day_first):
             _read_table(table)
-            if table.records:
-                tables.append(table)
-    return [t for t in tables if not any(o is not t and _summarises(t, o) for o in tables)]
+            tables.append(table)
+    return tables
 
 
 def _amount(record: UsageRecord) -> float | None:
-    number = parse_number(record.quantity.raw)
+    number = record_number(record)
     return number[0] if number else None
 
 
@@ -928,7 +946,7 @@ def record_signature(record: UsageRecord) -> tuple:
     """What a reading says, for comparing two reads of the same table: period, quantity, unit, the place a column or header named
     (strong), the place only a title or tab gave (weak) and the repeated-rows flag."""
 
-    number = parse_number(record.quantity.raw)
+    number = record_number(record)
     strong = record.extra.get("site")
     weak = record.extra.get("layout_site") if strong is None else None
     return (record.start.raw if record.start else "", record.end.raw if record.end else "",

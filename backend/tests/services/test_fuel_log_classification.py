@@ -115,7 +115,7 @@ def test_fuel_oil_then_propane_rows_are_not_all_fuel_oil(tmp_path: Path) -> None
     path = tmp_path / "register.csv"
     path.write_text("Month,Fuel Type,Quantity,Unit\nJanuary,No. 2 Fuel Oil,100,gal\nFebruary,Propane,200,gal\n"
                     "March,No. 2 Fuel Oil,300,gal\n", encoding="utf-8")
-    assert [r[0] for r in _fuel_rows(path)] == ["fuel_oil", "propane", "fuel_oil"]
+    assert [r[0] for r in _fuel_rows(path)] == ["distillate_fuel_oil_no_2", "propane", "distillate_fuel_oil_no_2"]  # the grade the log names (No. 2)
 
 
 def test_a_row_whose_fuel_cannot_be_read_gets_no_fuel_and_a_flag(tmp_path: Path) -> None:
@@ -123,7 +123,7 @@ def test_a_row_whose_fuel_cannot_be_read_gets_no_fuel_and_a_flag(tmp_path: Path)
     path.write_text("Month,Fuel Type,Quantity,Unit\nJanuary,No. 2 Fuel Oil,100,gal\nFebruary,Unobtainium,50,gal\n"
                     "March,Propane,200,gal\n", encoding="utf-8")
     rows = _fuel_rows(path)
-    assert [r[0] for r in rows] == ["fuel_oil", None, "propane"]
+    assert [r[0] for r in rows] == ["distillate_fuel_oil_no_2", None, "propane"]
     assert "fuel_not_recognised" in rows[1][1]
 
 
