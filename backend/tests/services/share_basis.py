@@ -1,5 +1,6 @@
 """Test helper: give a facility a consolidated share the way production does, through an accepted Equity Share
-approach (the share typed in Setup, ``consolidated_shares``, is deprecated and no longer read)."""
+approach and the share entered on each facility row (PRO-20). The share typed in Setup (``consolidated_shares``) is
+deprecated and no longer read."""
 
 from __future__ import annotations
 
@@ -10,12 +11,10 @@ from backend.app.services import consolidation_basis as cb
 
 
 def equity_basis(shares: Mapping[str, float], facilities: list[Mapping[str, Any]]) -> dict[str, Any]:
-    """An accepted Equity Share basis: each facility is its own entity at its share in ``shares`` (100 if absent)."""
+    """An accepted Equity Share basis: each facility at its share in ``shares`` (100 if absent)."""
 
-    entities = [{"field_id": f"entity:{f['facilityId']}", "name": str(f["name"]), "facilities": [str(f["name"])],
-                 "equity_share_pct": float(shares.get(f["facilityId"], 100.0)), "included": None,
-                 "financial_control": None} for f in facilities]
-    return {"approach": "Equity Share", "entities": entities}
+    return {"approach": "Equity Share", "entities": [],
+            "facility_shares": {str(f["facilityId"]): float(shares.get(f["facilityId"], 100.0)) for f in facilities}}
 
 
 def with_equity_shares(engagement: dict[str, Any], shares: Mapping[str, float]) -> dict[str, Any]:

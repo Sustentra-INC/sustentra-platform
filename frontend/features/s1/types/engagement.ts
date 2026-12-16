@@ -17,6 +17,8 @@ export interface FacilityOption {
   accountNumbers?: string[];
   /** Optional meter numbers, same pattern. */
   meterNumbers?: string[];
+  /** The facility's share (%, 0-100), read only under Equity Share (PRO-20). Under either control approach every facility counts 100. */
+  sharePct?: number;
 }
 
 /** A client contact (the API's `clientContacts` entry). The first one is the recipient of every request. */

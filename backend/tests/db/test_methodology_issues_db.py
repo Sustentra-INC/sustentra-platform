@@ -256,13 +256,13 @@ def test_a_factor_box_is_stopped_by_a_mismatch_and_accepts_once_it_is_resolved()
     workbook(eid, {"ef_source": "EPA Hub 2024"})
     bad = factor_row(eid, "EPA Hub", "2025")
     also_bad = factor_row(eid, "40 CFR Part 98 Subpart C", "")
-    refused = accept_box(eid, "factors")
+    refused = accept_box(eid, "factors_scope1")
     assert refused.status_code == 409 and {ln["field_id"] for ln in refused.json()["detail"]["lines"]} == {bad, also_bad}
     assert {ln["code"] for ln in refused.json()["detail"]["lines"]} == {"mismatch"}
     assert resolve(eid, bad).status_code == 200
-    assert accept_box(eid, "factors").status_code == 409  # the other one is still open
+    assert accept_box(eid, "factors_scope1").status_code == 409  # the other one is still open
     assert resolve(eid, also_bad).status_code == 200
-    done = accept_box(eid, "factors")
+    done = accept_box(eid, "factors_scope1")
     assert done.status_code == 200 and set(done.json()["accepted"]) == {bad, also_bad}
     assert all(f["issue"] is None or f["issue"]["resolved"] for f in done.json()["fields"])
 

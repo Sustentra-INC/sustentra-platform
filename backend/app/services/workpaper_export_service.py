@@ -446,6 +446,11 @@ def _method_answer(field: Mapping[str, Any], value: Any) -> str:
         if isinstance(value, bool) or not isinstance(value, int):
             raise TypeError(kind)
         return str(value)
+    if kind == "text" and field.get("link"):  # process-specific calculations: the text, then its weblink when set
+        if not isinstance(value, Mapping) or not isinstance(value.get("text"), str):
+            raise TypeError(kind)
+        url = value.get("url")
+        return f"{value['text']} ({url})" if isinstance(url, str) and url else value["text"]
     if kind in ("text", "enum"):
         if not isinstance(value, str):
             raise TypeError(kind)
@@ -1005,7 +1010,7 @@ def _notes_rows(comments: Sequence[Mapping[str, Any]], recalculation: Mapping[st
         if kind in ("methodology_field", "methodology_section"):
             try:
                 found = (methodology_review.catalog_field(key) or methodology_review.row_field(key)
-                         if kind == "methodology_field" else methodology_review.BOX_LABELS.get(key) or dict(methodology_review.GROUPS).get(key.split(":")[0]))
+                         if kind == "methodology_field" else methodology_review.BOX_LABELS.get(key) or (methodology_review.LEGACY_BOX_LABEL if key == methodology_review.LEGACY_BOX else None) or dict(methodology_review.GROUPS).get(key.split(":")[0]))
             except Exception:  # a key that names nothing known is shown in plain letters
                 found = None
             label = found.get("label") if isinstance(found, Mapping) else found

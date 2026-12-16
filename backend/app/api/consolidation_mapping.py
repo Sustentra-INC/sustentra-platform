@@ -3,10 +3,11 @@
 * GET /v1/engagements/{id}/consolidation-mapping               every Setup facility: its share's state (s1_reader)
 * PUT /v1/engagements/{id}/consolidation-mapping/{facility_id} map a facility to an entity, or take it back (s1_writer)
 
-With a consolidation approach confirmed on Methodology review, a facility's share is its entity's. The entity is found by
-name; where the name does not decide (a near miss, two matches, none) the facility is *unmapped*: no share, counted 0, an
-open item on the recalculation. This route is the reviewer's decision. Add-only (``services/consolidation_mapping``),
-audited, and it wins over the name.
+Since PRO-20 (15 Dec) a facility's share no longer comes from its entity: 100 under either control approach, the share
+entered on its facility row under Equity Share (``services/consolidation_basis``). The mapping is still stored and
+audited (add-only, ``services/consolidation_mapping``) but decides no share; GET reports each facility's share as the
+recalculation reads it (``state``: ``no_approach``, ``unmapped`` when Equity Share has no share entered, else
+``facility_share``).
 
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
@@ -46,7 +47,7 @@ def _state(basis: dict[str, Any] | None, facility: dict[str, Any]) -> dict[str, 
     elif basis is None:
         out["state"] = "no_approach"
     else:
-        out["state"] = "mapped_by_reviewer" if share.source.get("matched_by") == "reviewer" else "mapped_by_name"
+        out["state"] = "facility_share"
     return out
 
 
@@ -57,7 +58,7 @@ async def get_mapping(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     engagement = await _visible(db, engagement_id, user)
-    basis = await consolidation_basis.load_basis(db, engagement["id"])
+    basis = await consolidation_basis.load_basis(db, engagement["id"], engagement.get("settings"))
     return {"approach": (basis or {}).get("approach"),
             "entities": [{"entity_field": e["field_id"], "entity": e["name"], "facilities": e["facilities"]}
                          for e in (basis or {}).get("entities", [])],
@@ -77,7 +78,7 @@ async def put_mapping(
                      if facility_anchor_id(f) == facility_id), None)
     if facility is None:
         raise HTTPException(status_code=404, detail="unknown_facility")
-    basis = await consolidation_basis.load_basis(db, engagement["id"])
+    basis = await consolidation_basis.load_basis(db, engagement["id"], engagement.get("settings"))
     if basis is None:
         raise HTTPException(status_code=409, detail="no_approach_confirmed")
     if body.entity_field is not None and body.entity_field not in {e["field_id"] for e in basis["entities"]}:

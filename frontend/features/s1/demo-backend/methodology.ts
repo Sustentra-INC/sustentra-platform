@@ -48,6 +48,8 @@ type Def = {
   allowed_labels?: Json;
   parts?: Json;
   free?: boolean;
+  /** Free text plus a weblink: the value is {text, url}. */
+  link?: boolean;
   shown_if_yes?: string[];
 };
 const INSTRUMENT_OPTIONS = ["RECs or other energy attribute certificates", "PPA or VPPA", "Green tariff or utility program", "Supplier-specific rate", "Residual mix", "None"];
@@ -147,7 +149,7 @@ function staticCatalog(): Def[] {
   gwp.allowed_labels = GWP_SET_LABELS;
   fields.push(gwp);
   fields.push(def("calculation:approach", "calculation", "Calculation approach", "text"));
-  fields.push(def("calculation:process", "calculation", "Process-specific calculations", "text"));
+  fields.push({ ...def("calculation:process", "calculation", "Process-specific calculations", "text"), link: true });
   // "Only if the company has a value": one entry per source type.
   fields.push(def("calculation:estimation", "calculation", "Estimation method for missing data", "entry_list", undefined, false));
   const records = def("calculation:source_records", "calculation", "Source records", "multiselect", SOURCE_RECORD_OPTIONS, false);
@@ -179,7 +181,8 @@ const BOXES: [string, string][] = [
   ["scope2_market", "Scope 2 market-based"],
   ["biogenic", "Biogenic emissions"],
   ["exclusions", "Exclusions"],
-  ["factors", "Emission factors source"],
+  ["factors_scope1", "Scope 1 emission factors source"],
+  ["factors_scope2", "Scope 2 emission factors source"],
   ["gwp", "GWP source"],
   ["calculation", "Calculation methodology"],
   ["base_year", "Base year and recalculation"],
@@ -191,6 +194,8 @@ function boxOf(d: { fieldId: string; group: string }): string {
   if (d.fieldId === "exclusion:boundary") return "boundary";
   if (d.fieldId.startsWith("category:location:")) return "scope2_location";
   if (d.fieldId.startsWith("category:market:") || d.fieldId === "scope2:instruments") return "scope2_market";
+  if (d.fieldId.startsWith("factor:scope1")) return "factors_scope1";
+  if (d.fieldId.startsWith("factor:scope2")) return "factors_scope2";
   return d.group;
 }
 
@@ -397,8 +402,19 @@ function validate(d: Def, value: Json): Json {
       if (end < start) return invalid(d, "the end date can't be before the start date.");
       return { start, end };
     }
-    case "text":
-      return text(d, value);
+    case "text": {
+      if (!d.link) return text(d, value);
+      // Free text plus a weblink: {text, url}; words alone read as the text with no link (the server's rule).
+      const o = typeof value === "string" ? { text: value } : (value as Record<string, Json> | null);
+      if (!o || typeof o !== "object" || Array.isArray(o) || !("text" in o) || Object.keys(o).some((k) => k !== "text" && k !== "url")) {
+        return invalid(d, "the value must be an object with text, and optionally url.");
+      }
+      const url = text(d, o.url ?? "", "the link", false, 2000);
+      if (url && (!/^https?:\/\/[^\s/]/i.test(url) || /[\u0000-\u001f\u007f]/.test(url))) {
+        return invalid(d, "the link must be a web address starting with http:// or https://.");
+      }
+      return { text: text(d, o.text), url };
+    }
     case "enum": {
       const allowed = d.allowed as string[];
       if (typeof value !== "string" || !allowed.includes(value)) return invalid(d, `choose one of ${allowed.join(", ")}.`);
@@ -494,8 +510,17 @@ const issueWire = (r: Rec): Record<string, unknown> | null => {
   return { code: issue.code, message: issue.message, resolved: Boolean(done), resolved_by: done?.by ?? null, resolved_at: done?.at ?? null };
 };
 
+/** Process-specific calculations was plain words; it is {text, url} now, so words alone read as the text with no link. */
+const withLink = <T extends { value: Json } | null>(x: T): T => (x && typeof x.value === "string" ? { ...x, value: { text: x.value, url: "" } } : x);
+
 const publicRecord = (r: Rec): Record<string, unknown> => {
-  const out: Rec & { issue?: Record<string, unknown> | null } = { fieldId: r.fieldId, suggestion: r.suggestion, decision: r.decision, history: r.history };
+  const linked = r.fieldId === "calculation:process";
+  const out: Rec & { issue?: Record<string, unknown> | null } = {
+    fieldId: r.fieldId,
+    suggestion: linked ? withLink(r.suggestion as { value: Json } | null) as Rec["suggestion"] : r.suggestion,
+    decision: linked ? withLink(r.decision) : r.decision,
+    history: r.history,
+  };
   if (r.fieldId.startsWith("factor:scope1") || r.fieldId === "gwp" || r.fieldId.startsWith("gwp:")) out.issue = issueWire(r);
   if (r.user_added) out.user_added = true;
   if (r.removed) out.removed = true;
@@ -698,7 +723,7 @@ export const methodologyRoutes: DemoRoute[] = [
           box,
           label,
           [`${WIRE_ID}s`]: state.defs.filter((d) => !d.user_added && ids.has(d.fieldId) && boxOf(d) === box).map((d) => d.fieldId),
-          row_groups: Object.entries(ROW_GROUPS).filter(([, g]) => g.group === box).map(([name]) => name),
+          row_groups: Object.entries(ROW_GROUPS).filter(([name, g]) => (name === "factor:scope1" ? "factors_scope1" : name === "factor:scope2" ? "factors_scope2" : g.group) === box).map(([name]) => name),
           shown: true,
           notes_key: BOX_NOTES_KEY.get(box) ?? box,
           request_key: `box:${box}`,
