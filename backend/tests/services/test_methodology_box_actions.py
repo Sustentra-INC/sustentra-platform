@@ -43,7 +43,7 @@ def test_every_box_has_a_request_key_and_a_group_for_the_requests_tree() -> None
 def test_every_field_and_row_id_names_its_box() -> None:
     for field in m.CATALOG:
         assert m.box_of_field(field["field_id"]) == field["box"]
-    assert m.box_of_field("factor:scope2:ab12cd34ef56") == "factors" and m.box_of_field("gwp:ab12cd34ef56") == "gwp"
+    assert m.box_of_field("factor:scope2:ab12cd34ef56") == "factors_scope2" and m.box_of_field("factor:scope1:ab12cd34ef56") == "factors_scope1" and m.box_of_field("gwp:ab12cd34ef56") == "gwp"
     assert m.box_of_field("entity:ab12cd34ef56") == "boundary" and m.box_of_field("nothing") is None
 
 
@@ -145,13 +145,15 @@ def test_a_scope_2_source_with_no_scope_2_tables_is_left_and_scope_2_stays_as_it
     hub = "factor:scope1:hub000000001"
     stored = {cfr: pending(cfr, {"database": "40 CFR Part 98 Subpart C", "edition": ""}),
               hub: pending(hub, {"database": "EPA GHG Emission Factors Hub", "edition": "2025"})}
-    accepted, why = plan("factors", stored)
-    assert accepted == [hub] and why == {cfr: "would_stop_calculation"}  # the normal Hub row still accepts
-    skipped = boxes.plan_accept("factors", stored, ACTOR, NOW, 2025)[1]
+    accepted, why = plan("factors_scope1", stored)
+    assert accepted == [hub] and why == {}  # the normal Hub row still accepts, in the Scope 1 box
+    accepted_2, why_2 = plan("factors_scope2", stored)
+    assert accepted_2 == [] and why_2 == {cfr: "would_stop_calculation"}
+    skipped = boxes.plan_accept("factors_scope2", stored, ACTOR, NOW, 2025)[1]
     assert skipped[0]["reason"].startswith("Accept this source on its own: Sustentra has no Scope 2 electricity (eGRID")
     # Scope 2 location-based: 1,200 x 241.563 + 800 x 597.073 = 767,534.0 lb CO2e / 2,204.62 = 348.1479 t, before and after
     expected = (1200 * NYUP25 + 800 * RFCE25) / LB
-    after = {**stored, **dict(boxes.plan_accept("factors", stored, ACTOR, NOW, 2025)[0])}
+    after = {**stored, **dict(boxes.plan_accept("factors_scope1", stored, ACTOR, NOW, 2025)[0])}
 
     def scope_2(records: dict) -> float:
         source = ef_source.choice_from_records(records)["s2"]["source_id"]

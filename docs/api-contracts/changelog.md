@@ -1,5 +1,13 @@
 # Changelog
 
+## Methodology: Emission factors source is two boxes; Process-specific calculations has a weblink (Claire's sheet rows 19 and 22, 15 Dec 2026)
+
+No migration, no AI call, no number changes.
+
+- **`factors` box replaced by `factors_scope1` ("Scope 1 emission factors source", row group `factor:scope1`) and `factors_scope2` ("Scope 2 emission factors source", row group `factor:scope2`)** in `boxes[]`, in the sheet's order (after `exclusions`, before `gwp`). A reviewer-added or read factor row carries its own scope's box in `catalog[].box`. Each box has its own Accept, History, Note and Add to request; `409 box_has_open_issues` is per box. The page groups are unchanged (`factors` stays in `groups[]`; both boxes file on `methodology:factors`). `POST .../rows` with `factor:scope1` or `factor:scope2` is as before. The AI prefill groups are unchanged.
+- **Old data is read, not moved.** A note under `factors` shows in `unplaced_notes[]`; a request on `box:factors` stays on the `methodology:factors` Requests node; whole-box Accepts logged for `factors` appear in the history of the Scope 1 or Scope 2 box that holds the rows they accepted. `boxes/factors/...` is `404 box_not_found`.
+- **`calculation:process` takes a weblink.** The catalog entry has `link: true` and the value is `{ "text", "url" }` (`url` `""` when none): http/https only, at most 2000 characters, no spaces. Anything else is `422`. Plain text is still accepted (saved with `url: ""`), and a value stored as plain text is returned as `{ "text", "url": "" }`. The workpaper export prints the text, then the link in brackets. See [methodology-review.md](methodology-review.md).
+
 ## Methodology: Mismatch and Not 100-year issues, Resolve, Accept blocked while open (B1, 10 Dec 2026)
 
 No migration, no AI call, no number changes.

@@ -276,7 +276,7 @@ describe("the demo backend's Mismatch and Not 100-year issues", () => {
     const issue = (await get()).fields.find((f) => f.field_id === added.field_id) as unknown as { issue: { code: string; resolved: boolean } };
     expect(issue.issue).toMatchObject({ code: "mismatch", resolved: false });
     await expect(demoApi(`${BASE}/${id}/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409 });
-    await expect(demoApi(`${BASE}/boxes/factors/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409, body: { detail: { code: "box_has_open_issues" } } });
+    await expect(demoApi(`${BASE}/boxes/factors_scope1/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409, body: { detail: { code: "box_has_open_issues" } } });
     const resolved = await demoApi<{ issue: { resolved: boolean } }>(`${BASE}/${id}/resolve`, { method: "POST", body: {} });
     expect(resolved.issue.resolved).toBe(true);
     await expect(demoApi(`${BASE}/${id}/resolve`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409 });

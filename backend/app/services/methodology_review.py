@@ -45,6 +45,7 @@ import copy
 import json
 import re
 import uuid
+from urllib.parse import urlsplit
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -124,6 +125,8 @@ STANDALONE_OPTIONS = ("None", "Not stated")
 SCOPES_ID = "scopes:covered"
 INSTRUMENTS_ID = "scope2:instruments"
 BASE_YEAR_ID = "base_year:year"
+PROCESS_ID = "calculation:process"  # free text + a weblink (sheet row 22): the value is {"text", "url"}
+MAX_URL = 2000
 MIN_BASE_YEAR = 1990  # ruling Q7; the latest is the engagement's reporting-period end year
 MAX_EVIDENCE_QUOTE = 1000  # as long as the quote Claude is checked against
 # The quotes of one list suggestion. Sized so the record always fits MAX_PAYLOAD_BYTES with a decision of the
@@ -186,7 +189,8 @@ BOXES = (
     ("scope2_market", "Scope 2 market-based"),
     ("biogenic", "Biogenic emissions"),
     ("exclusions", "Exclusions"),
-    ("factors", "Emission factors source"),
+    ("factors_scope1", "Scope 1 emission factors source"),
+    ("factors_scope2", "Scope 2 emission factors source"),
     ("gwp", "GWP source"),
     ("calculation", "Calculation methodology"),
     ("base_year", "Base year and recalculation"),
@@ -203,7 +207,8 @@ BOX_FIELDS: dict[str, tuple[str, ...]] = {
     "scope2_market": (*(f"category:market:{k}" for k in _PURCHASED), "scope2:instruments"),  # rows 13, 14
     "biogenic": ("category:biogenic:direct", "category:biogenic:indirect"),  # row 15
     "exclusions": ("exclusion:inventory", "exclusion:materiality"),  # rows 17, 24
-    "factors": (),  # row 18: rows only
+    "factors_scope1": (),  # row 19: rows only (one box for Scope 1 ...
+    "factors_scope2": (),  # ... and one for Scope 2)
     "gwp": ("gwp",),  # row 19
     "calculation": ("calculation:approach", "calculation:process", "calculation:estimation",
                     "calculation:source_records"),  # rows 20 to 23
@@ -212,7 +217,18 @@ BOX_FIELDS: dict[str, tuple[str, ...]] = {
 _BOX_OF = {field_id: box for box, ids in BOX_FIELDS.items() for field_id in ids}
 # The group (so the Requests tree node ``methodology:<group>``) a box files its client requests under. A box that is a
 # group is filed there; the two new Scope 2 boxes go to the old combined ``scope2`` group's node.
-BOX_GROUP = {"scope2_location": "scope2", "scope2_market": "scope2"}
+BOX_GROUP = {"scope2_location": "scope2", "scope2_market": "scope2",
+             "factors_scope1": "factors", "factors_scope2": "factors"}
+# The one box of the old page that was split in two: ``factors`` (Emission factors source) is now ``factors_scope1`` and
+# ``factors_scope2``. Nothing stored is rewritten: a client request filed on ``box:factors`` stays in the Requests tree
+# under the ``factors`` group, a note stays listed as no longer shown (``unplaced_notes``), and the audit events of a
+# whole-box Accept made on ``factors`` are read into the box that holds the rows they accepted (``LEGACY_BOX_ROW_PREFIX``).
+LEGACY_BOX = "factors"
+LEGACY_BOX_LABEL = "Emission factors source"
+LEGACY_BOX_ROW_PREFIX = {"factors_scope1": "factor:scope1:", "factors_scope2": "factor:scope2:"}
+# The box each row group sits in (a row group may share its page group with another box: factor rows are in ``factors``).
+ROW_GROUP_BOX = {"entities": "boundary", "factor:scope1": "factors_scope1", "factor:scope2": "factors_scope2",
+                 "gwp": "gwp"}
 BOX_REQUEST_PREFIX = "box:"  # a client request on a whole box names it ``source.fieldKey = "box:<box id>"``
 # The scope boxes that follow Scopes covered (rows 11 to 13, column F), and the option each needs.
 SCOPE_BOX_OPTION = {"scope1": "Scope 1", "scope2_location": "Scope 2 location-based",
@@ -320,7 +336,7 @@ def _static_fields() -> list[dict[str, Any]]:
     fields.append(gwp)
     fields += [
         _field("calculation:approach", "calculation", "Calculation approach", "text"),
-        _field("calculation:process", "calculation", "Process-specific calculations", "text"),
+        _field(PROCESS_ID, "calculation", "Process-specific calculations", "text"),
         # "Only if the company has a value" (spec row 19): one entry per source type.
         _field("calculation:estimation", "calculation", "Estimation method for missing data", "entry_list",
                required=False),
@@ -337,6 +353,9 @@ def _static_fields() -> list[dict[str, Any]]:
         _field("base_year:policy", "base_year", "Recalculation policy", "text"),
         _field("base_year:restatement", "base_year", "Restatement disclosed, with reason", "text", required=False),
     ]
+    for field in fields:
+        if field["field_id"] == PROCESS_ID:
+            field["link"] = True  # free text plus a weblink: the value is {"text", "url"}
     return fields
 
 
@@ -364,6 +383,7 @@ def row_field(field_id: str) -> dict[str, Any] | None:
     elif kind == "gwp":
         allowed = {"set": list(GWP_SETS), "horizon": list(GWP_HORIZONS)}
     field = _field(field_id, group, label, kind, allowed)
+    field["box"] = ROW_GROUP_BOX[next(name for name, spec in ROW_GROUPS.items() if spec[0] == prefix)]
     if kind == "gwp":
         field["allowed_labels"] = {"set": dict(GWP_SET_LABELS)}
     field["user_added"] = True
@@ -425,6 +445,14 @@ def upgrade_instruments(value: Any) -> Any:
     return "; ".join(parts)
 
 
+def upgrade_process(value: Any) -> Any:
+    """Process-specific calculations was plain text; it is ``{"text", "url"}`` now. A stored string is read as the text
+    with no link. Anything else is returned unchanged. Applied when a value is read and when it is validated; never
+    written back."""
+
+    return {"text": value, "url": ""} if isinstance(value, str) else value
+
+
 def upgrade_value(field_id: str, value: Any) -> Any:
     """``value`` as it is shown now, for a field whose shape or options changed. Other fields: unchanged."""
 
@@ -432,6 +460,8 @@ def upgrade_value(field_id: str, value: Any) -> Any:
         return upgrade_scopes(value)
     if field_id == INSTRUMENTS_ID:
         return upgrade_instruments(value)
+    if field_id == PROCESS_ID:
+        return upgrade_process(value)
     if str(field_id).startswith("entity:"):
         return upgrade_entity_value(value)
     return value
@@ -470,6 +500,22 @@ def _text(field: Mapping[str, Any], value: Any, *, required: bool = False, limit
     if len(clean) > limit:
         raise _fail(field, f"{name} is too long (at most {limit} characters).")
     return clean
+
+
+def _text_with_link(field: Mapping[str, Any], value: Any) -> dict[str, str]:
+    """``{"text", "url"}``: the text as any free text, the link blank or an http or https address (never javascript:,
+    data: or the like), without spaces, at most ``MAX_URL`` characters. ``url`` may be left out (no link)."""
+
+    if not isinstance(value, dict) or "text" not in value or not set(value) <= {"text", "url"}:
+        raise _fail(field, "the value must be an object with text, and optionally url.")
+    text = _text(field, value["text"])
+    url = _text(field, value.get("url", ""), limit=MAX_URL, name="the link")
+    if url:
+        parts = urlsplit(url)
+        if (parts.scheme.lower() not in ("http", "https") or not parts.hostname
+                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
+            raise _fail(field, "the link must be a web address starting with http:// or https://.")
+    return {"text": text, "url": url}
 
 
 def _only(field: Mapping[str, Any], value: Any, keys: tuple[str, ...]) -> Mapping[str, Any]:
@@ -680,6 +726,8 @@ def validate_value(field: Mapping[str, Any], value: Any, *, restoring: bool = Fa
         return _entry_list(field, value)
     if kind == "date_range":
         return _date_range(field, value)
+    if field["field_id"] == PROCESS_ID:
+        return _text_with_link(field, upgrade_process(value))
     if kind == "text":
         return _text(field, value)
     if kind == "enum":
@@ -1130,7 +1178,7 @@ def page_boxes(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]
     ``methodology_section`` note on the box (the box id, which is the group id where a box is a group)."""
 
     return [{"box": box, "label": label, "field_ids": list(BOX_FIELDS[box]),
-             "row_groups": [name for name, spec in ROW_GROUPS.items() if spec[2] == box],
+             "row_groups": [name for name in ROW_GROUPS if ROW_GROUP_BOX[name] == box],
              "shown": box_shown(box, records), "notes_key": box, "request_key": f"{BOX_REQUEST_PREFIX}{box}"}
             for box, label in BOXES]
 
@@ -1145,10 +1193,10 @@ def box_of_request_key(key: Any) -> str | None:
 
 
 def box_of_row(field_id: str) -> str | None:
-    """The box a reviewer-added or read row sits in (a factor source row is in ``factors``), None for a fixed field."""
+    """The box a reviewer-added or read row sits in (a Scope 1 factor source row is in ``factors_scope1``), None for a fixed field."""
 
     group = group_of_row(field_id)
-    return ROW_GROUPS[group][2] if group else None
+    return ROW_GROUP_BOX[group] if group else None
 
 
 def box_of_field(field_id: str) -> str | None:
@@ -1179,7 +1227,7 @@ def _without_model(suggestion: Any) -> Any:
     return {k: v for k, v in suggestion.items() if k != "model"}
 
 
-_UPGRADED = (SCOPES_ID, INSTRUMENTS_ID)
+_UPGRADED = (SCOPES_ID, INSTRUMENTS_ID, PROCESS_ID)
 
 
 def public(record: Mapping[str, Any]) -> dict[str, Any]:

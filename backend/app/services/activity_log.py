@@ -583,12 +583,18 @@ def _line(ctx: Context, key: Any) -> str:
     return sentence_case(humanize(ident))
 
 
+def _legacy_box_label(key: Any) -> str | None:
+    """The old combined Emission factors source box (split into Scope 1 and Scope 2), so its old events still read."""
+
+    return methodology_rules.LEGACY_BOX_LABEL if key == methodology_rules.LEGACY_BOX else None
+
+
 def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
     kind, key = str(meta.get("target_type") or ""), meta.get("target_key")
     if kind in ("methodology_field", "methodology_section"):
         if kind == "methodology_field":
             return _field({"field_id": key})
-        return methodology_rules.BOX_LABELS.get(str(key)) or sentence_case(humanize(key))
+        return methodology_rules.BOX_LABELS.get(str(key)) or _legacy_box_label(key) or sentence_case(humanize(key))
     if kind == "calc_line":
         return _line(ctx, key)
     if kind == "document":
@@ -676,7 +682,7 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "methodology_decision":
             return f"{a} {_VERBS.get(str(meta.get('action')), 'changed')} {_field(meta)} in Methodology"
         case "methodology_box_accepted":
-            box = methodology_rules.BOX_LABELS.get(str(meta.get("box"))) or sentence_case(humanize(meta.get("box"))) or "a section"
+            box = methodology_rules.BOX_LABELS.get(str(meta.get("box"))) or _legacy_box_label(meta.get("box")) or sentence_case(humanize(meta.get("box"))) or "a section"
             return f"{a} accepted {_count(meta.get('count'), 'item')} in {box} in Methodology"
         case "methodology_prefill":
             outcome = meta.get("outcome")

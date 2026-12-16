@@ -41,7 +41,8 @@ def test_the_boxes_are_the_sheets_in_its_order_with_the_rulings_ids_and_labels()
         ("boundary", "Organizational boundary"), ("gases", "Gases covered"),
         ("scope1", "Scope 1 emission categories"), ("scope2_location", "Scope 2 location-based"),
         ("scope2_market", "Scope 2 market-based"), ("biogenic", "Biogenic emissions"), ("exclusions", "Exclusions"),
-        ("factors", "Emission factors source"), ("gwp", "GWP source"),
+        ("factors_scope1", "Scope 1 emission factors source"), ("factors_scope2", "Scope 2 emission factors source"),
+        ("gwp", "GWP source"),
         ("calculation", "Calculation methodology"), ("base_year", "Base year and recalculation")]
     assert all(b["notes_key"] == b["box"] for b in boxes)  # the id a section note is filed under
     assert all(set(b) == {"box", "label", "field_ids", "row_groups", "shown", "notes_key", "request_key"} for b in boxes)
@@ -59,13 +60,14 @@ def test_each_box_lists_its_fields_in_the_sheets_row_order() -> None:
         *(f"category:market:{k}" for k in ("electricity", "heating", "steam", "cooling")), "scope2:instruments"]
     assert by_box["biogenic"]["field_ids"] == ["category:biogenic:direct", "category:biogenic:indirect"]
     assert by_box["exclusions"]["field_ids"] == ["exclusion:inventory", "exclusion:materiality"]  # rows 17, 24
-    assert by_box["factors"]["field_ids"] == [] and by_box["gwp"]["field_ids"] == ["gwp"]
+    assert by_box["factors_scope1"]["field_ids"] == [] and by_box["factors_scope2"]["field_ids"] == [] and by_box["gwp"]["field_ids"] == ["gwp"]
     assert by_box["calculation"]["field_ids"] == [  # rows 20 to 23
         "calculation:approach", "calculation:process", "calculation:estimation", "calculation:source_records"]
     assert by_box["base_year"]["field_ids"] == ["base_year:year", "base_year:policy", "base_year:restatement"]
     assert by_box["boundary"]["row_groups"] == ["entities"]
-    assert by_box["factors"]["row_groups"] == ["factor:scope1", "factor:scope2"] and by_box["gwp"]["row_groups"] == ["gwp"]
-    assert all(b["row_groups"] == [] for k, b in by_box.items() if k not in ("boundary", "factors", "gwp"))
+    assert by_box["factors_scope1"]["row_groups"] == ["factor:scope1"] and by_box["factors_scope2"]["row_groups"] == ["factor:scope2"]
+    assert by_box["gwp"]["row_groups"] == ["gwp"]
+    assert all(b["row_groups"] == [] for k, b in by_box.items() if k not in ("boundary", "factors_scope1", "factors_scope2", "gwp"))
 
 
 def test_every_catalog_field_sits_in_exactly_one_box_and_says_which() -> None:
@@ -77,9 +79,9 @@ def test_every_catalog_field_sits_in_exactly_one_box_and_says_which() -> None:
     assert [g for g, _ in m.GROUPS][:9] == ["boundary", "gases", "scope1", "scope2", "biogenic", "exclusions", "factors", "gwp",
                                            "calculation"]  # the old nine, unchanged and in order
     # a row sits in the box of its group
-    for group, (prefix, _kind, page_group, _label) in m.ROW_GROUPS.items():
+    for group, (prefix, _kind, _page_group, _label) in m.ROW_GROUPS.items():
         row = m.row_field(f"{prefix}:abcd1234")
-        assert row is not None and row["box"] == page_group and row["box"] in m.BOX_LABELS, group
+        assert row is not None and row["box"] == m.ROW_GROUP_BOX[group] and row["box"] in m.BOX_LABELS, group
     # exclusion:boundary keeps its group (exclusions) and sits in the boundary box, as sheet row 6 puts it
     assert field("exclusion:boundary")["group"] == "exclusions" and field("exclusion:boundary")["box"] == "boundary"
 

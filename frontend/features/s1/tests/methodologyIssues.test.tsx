@@ -40,14 +40,15 @@ function fixture(over: { s1?: unknown; gwp?: unknown } = {}) {
     ],
     row_groups: ["factor:scope1", "factor:scope2", "gwp"],
     boxes: [
-      box("factors", "Emission factors source", [], ["factor:scope1", "factor:scope2"]),
+      box("factors_scope1", "Scope 1 emission factors source", [], ["factor:scope1"]),
+      box("factors_scope2", "Scope 2 emission factors source", [], ["factor:scope2"]),
       box("gwp", "GWP source", ["gwp"], ["gwp"]),
       box("biogenic", "Biogenic emissions", ["category:biogenic:direct"]),
     ],
     unplaced_notes: [],
     catalog: [
-      { ...def, field_id: "factor:scope1:a", group: "factors", box: "factors", label: "Scope 1 emission factor source", kind: "factor", user_added: false, parts: [{ key: "database", label: "Database", kind: "text" }] },
-      { ...def, field_id: "factor:scope2:a", group: "factors", box: "factors", label: "Scope 2 emission factor source", kind: "factor", parts: [{ key: "database", label: "Database", kind: "text" }] },
+      { ...def, field_id: "factor:scope1:a", group: "factors", box: "factors_scope1", label: "Scope 1 emission factor source", kind: "factor", user_added: false, parts: [{ key: "database", label: "Database", kind: "text" }] },
+      { ...def, field_id: "factor:scope2:a", group: "factors", box: "factors_scope2", label: "Scope 2 emission factor source", kind: "factor", parts: [{ key: "database", label: "Database", kind: "text" }] },
       { ...def, field_id: "gwp", group: "gwp", box: "gwp", label: "GWP set", kind: "gwp", allowed: { set: ["AR4", "AR5", "AR6"], horizon: ["20-year", "100-year", "500-year"] } },
       { ...def, field_id: "category:biogenic:direct", group: "biogenic", box: "biogenic", label: "Direct biogenic", kind: "enum", allowed: ["Yes", "No", "Not detected"] },
     ],
@@ -60,6 +61,8 @@ function fixture(over: { s1?: unknown; gwp?: unknown } = {}) {
   };
 }
 
+const S1_LABEL = "Scope 1 emission factors source";
+const S2_LABEL = "Scope 2 emission factors source";
 const MISMATCH = issue("mismatch", "The company's statement names '2024 GHG Emission Factors Hub', but its own workbook cites '2025 GHG Emission Factors Hub'.");
 const NOT_100 = issue("not_100_year", "The GWP set uses a 20-year time horizon.");
 const card = (label: string) => screen.getByRole("region", { name: label }) as HTMLElement;
@@ -73,7 +76,7 @@ const withNotes = (el: React.ReactElement, counts = new Map<string, number>()) =
 async function open(data: unknown, ui: (el: React.ReactElement) => React.ReactElement = (el) => el) {
   mock.data = data;
   render(ui(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />));
-  await screen.findByRole("region", { name: "Emission factors source" });
+  await screen.findByRole("region", { name: "Scope 1 emission factors source" });
 }
 
 beforeEach(() => {
@@ -83,43 +86,51 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Emission factors source (sheet row 19)", () => {
-  it("is a Scope 1 list and a Scope 2 list, Database and Issue, no Year or Edition, each with + Add source", async () => {
+  it("is a Scope 1 box and a Scope 2 box, each a Database and Issue list with its own + Add source, no Year or Edition", async () => {
     await open(fixture());
-    const factors = card("Emission factors source");
-    expect(within(factors).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue", "Actions", "Database", "Issue", "Actions"]);
-    expect(within(factors).getByText("2024 GHG Emission Factors Hub")).toBeInTheDocument();
-    expect(within(factors).getByText("eGRID2023")).toBeInTheDocument();
-    expect(within(factors).getAllByRole("button", { name: /^Add (Scope [12] factor row)$/ })).toHaveLength(2);
-    expect(within(factors).queryByText(/Year|Edition/)).toBeNull();
+    const one = card("Scope 1 emission factors source");
+    const two = card("Scope 2 emission factors source");
+    expect(within(one).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue", "Actions"]);
+    expect(within(two).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue", "Actions"]);
+    expect(within(one).getByText("2024 GHG Emission Factors Hub")).toBeInTheDocument();
+    expect(within(one).queryByText("eGRID2023")).toBeNull();
+    expect(within(two).getByText("eGRID2023")).toBeInTheDocument();
+    expect(within(one).getAllByRole("button", { name: "Add Scope 1 factor row" })).toHaveLength(1);
+    expect(within(two).getAllByRole("button", { name: "Add Scope 2 factor row" })).toHaveLength(1);
+    expect(within(one).queryByText(/Year|Edition/)).toBeNull();
   });
 
   it("shows the Mismatch in a red box with its reason, and Resolve clears it through the resolve route", async () => {
     await open(fixture({ s1: MISMATCH }));
-    const factors = card("Emission factors source");
+    const factors = card("Scope 1 emission factors source");
     const alert = within(factors).getByRole("alert");
+    expect(within(card("Scope 2 emission factors source")).queryByRole("alert")).toBeNull();
     expect(alert).toHaveTextContent("Mismatch");
     expect(alert).toHaveTextContent("its own workbook cites '2025 GHG Emission Factors Hub'");
     mock.data = fixture({ s1: { ...MISMATCH, resolved: true } });
     fireEvent.click(within(factors).getByRole("button", { name: "Resolve: Scope 1 emission factor source" }));
     await waitFor(() => expect(posts()).toContain(`${BASE}/${encodeURIComponent("factor:scope1:a")}/resolve`));
-    await waitFor(() => expect(within(card("Emission factors source")).queryByRole("alert")).toBeNull());
-    expect(within(card("Emission factors source")).queryByRole("button", { name: /^Resolve:/ })).toBeNull();
+    await waitFor(() => expect(within(card("Scope 1 emission factors source")).queryByRole("alert")).toBeNull());
+    expect(within(card("Scope 1 emission factors source")).queryByRole("button", { name: /^Resolve:/ })).toBeNull();
   });
 
   it("blocks the box's Accept while a line has an open issue, and allows it once resolved", async () => {
     await open(fixture({ s1: MISMATCH }));
-    const accept = within(card("Emission factors source")).getByRole("button", { name: "Accept: Emission factors source" });
+    const accept = within(card("Scope 1 emission factors source")).getByRole("button", { name: "Accept: Scope 1 emission factors source" });
     expect(accept).toBeDisabled();
+    expect(within(card("Scope 2 emission factors source")).getByRole("button", { name: "Accept: Scope 2 emission factors source" })).toBeEnabled();
     expect(accept.getAttribute("title")).toMatch(/Resolve the issue on .*first/);
     cleanup();
     await open(fixture({ s1: { ...MISMATCH, resolved: true } }));
-    expect(within(card("Emission factors source")).getByRole("button", { name: "Accept: Emission factors source" })).toBeEnabled();
+    expect(within(card("Scope 1 emission factors source")).getByRole("button", { name: "Accept: Scope 1 emission factors source" })).toBeEnabled();
   });
 
   it("keeps the box footer: Add to request, Note, History and Accept", async () => {
     await open(fixture(), withNotes);
-    const f = card("Emission factors source");
-    for (const name of ["History: Emission factors source", "Accept: Emission factors source", "Add a note on Emission factors source"]) expect(within(f).getByRole("button", { name })).toBeInTheDocument();
+    for (const label of [S1_LABEL, S2_LABEL]) {
+      const f = card(label);
+      for (const name of [`History: ${label}`, `Accept: ${label}`, `Add a note on ${label}`]) expect(within(f).getByRole("button", { name })).toBeInTheDocument();
+    }
   });
 });
 
@@ -129,10 +140,12 @@ describe("Emission factors source with no rows", () => {
     data.fields = data.fields.filter((f) => !f.field_id.startsWith("factor:"));
     data.catalog = data.catalog.filter((d) => !d.field_id.startsWith("factor:"));
     await open(data);
-    const factors = card("Emission factors source");
-    expect(within(factors).getAllByText("Not detected")).toHaveLength(2);
-    expect(within(factors).getAllByRole("button", { name: /^Add (Scope [12] factor row)$/ })).toHaveLength(2);
-    expect(within(factors).getByRole("button", { name: "Accept: Emission factors source" })).toBeInTheDocument();
+    for (const [label, add] of [[S1_LABEL, "Add Scope 1 factor row"], [S2_LABEL, "Add Scope 2 factor row"]]) {
+      const factors = card(label);
+      expect(within(factors).getAllByText("Not detected")).toHaveLength(1);
+      expect(within(factors).getByRole("button", { name: add })).toBeInTheDocument();
+      expect(within(factors).getByRole("button", { name: `Accept: ${label}` })).toBeInTheDocument();
+    }
   });
 });
 
@@ -159,6 +172,6 @@ describe("Biogenic box and per-line notes", () => {
     expect(screen.getByRole("button", { name: /2 notes on .*GWP set/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Add a note on .*Scope 1 emission factor source/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Add a note on .*GWP set/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Add a note on Emission factors source" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add a note on Scope 1 emission factors source" })).toBeInTheDocument();
   });
 });
