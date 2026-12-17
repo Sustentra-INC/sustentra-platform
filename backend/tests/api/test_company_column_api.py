@@ -75,9 +75,15 @@ def company(monkeypatch: pytest.MonkeyPatch, wired: FakeStore, rows: Rows, tmp_p
 
 
 def numbers(trace: dict[str, Any]) -> Any:
-    """Every recomputed number of a trace: the result, each input's recomputed value, each block's working."""
+    """Every recomputed number of a trace: the result, each input's recomputed value, each block's working. Without
+    ``difference``/``differs``: those compare with the company side, which an accepted workbook value now feeds."""
 
-    blocks = [(b["id"], b.get("recomputed")) for s in trace["steps"] for b in s["blocks"]]
+    def bare(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: bare(v) for k, v in value.items() if k not in ("difference", "differs")}
+        return [bare(v) for v in value] if isinstance(value, list) else value
+
+    blocks = [(b["id"], bare(b.get("recomputed"))) for s in trace["steps"] for b in s["blocks"]]
     inputs = {k: (v.get("recomputed") or {}).get("value") for k, v in trace["inputs"].items()}
     return trace["result"]["recomputed"], inputs, blocks
 

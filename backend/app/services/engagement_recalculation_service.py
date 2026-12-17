@@ -58,6 +58,7 @@ from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source, ef_sources_used, scope2_source
 from backend.app.services import methodology_gate
+from backend.app.services.company_column import company_side
 from backend.app.services.methodology_gwp import GwpChoice, default_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
@@ -926,6 +927,12 @@ class EngagementRecalculationService:
         self._fuel_choices = inputs.fuel_choices
         self._line_decisions = by_line
         self._apply_company_units(records + off_line, inputs)
+        # Sky (15 Dec), Claire (16 Dec): a line's company figures come from the company's workbook (confirmed values),
+        # else from Setup. Applied after the units above, so a company figure never changes what is counted.
+        company_sides = company_side.resolve(inputs.reported_lines, inputs.reported_activity,
+                                             engagement.get(company_side.ATTACHED))
+        inputs.reported_lines = {k: s.total_co2e_t for k, s in company_sides.items() if s.total_co2e_t is not None}
+        inputs.reported_activity = {k: s.activity for k, s in company_sides.items() if s.activity is not None}
         self._ef_source_of: Callable[[ReviewedRecord], str] = self._source_of_record(filing, inputs.ef_source, overrides)
 
         needs_input: list[dict[str, Any]] = []
@@ -1275,6 +1282,7 @@ class EngagementRecalculationService:
             self._gate_response(response, gated)
         for plain in [*built.lines, *built.unplaced]:  # Q2 and finding 2: no recomputed figure that waits, no 0 for none
             methodology_gate.mask_line(plain, gate)
+            company_side.mark_line(plain, company_sides.get(str(plain.get("key"))) if plain.get("key") else None)
         if period_blocked:  # no comparison is judged; no final output reads "within tolerance"; no figure is a 0
             response["status"] = "reporting_period_missing"
             for item in response["comparisons"]:

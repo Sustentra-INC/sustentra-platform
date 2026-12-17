@@ -51,7 +51,7 @@ NEW_BLOCKS = ("results.gas.", "results.gas_total")
 NEW_KEYS = {"depends_on", "display_unit", "display_name", "ef_source",  # "ef_source": a stationary line's source (BE-11e)
             # BE-11b: where each line's share comes from, and whether it is outside the boundary
             "consolidated_share_source", "excluded_from_boundary", "share_unmapped", "share_basis",
-            "consolidation_approach"}
+            "consolidation_approach", "company_source"}  # company_source: where the company figures came from
 # What the share input said before BE-11b named its real source (Methodology review's approach, or Setup).
 OLD_SHARE_SOURCE = {"kind": "methodology", "field": "consolidated_share", "label": "Consolidated share"}
 

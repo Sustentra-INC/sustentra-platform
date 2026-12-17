@@ -165,8 +165,9 @@ async def current(db: AsyncSession, engagement_id: uuid.UUID, line_key: str | No
     """The current event of every stream (the highest ``seq``) of the engagement, or of one line.
 
     ``company``: the company column's events (``target: "company"``, BE-11c) instead. They are never in the default
-    read, so the recalculation, the decision routes and the decisions list never see them: a company value cannot
-    change a number."""
+    read, so the line decisions, the decision routes and the decisions list never see them: a company value cannot
+    change a recomputed number. ``run_recalculation`` reads them apart, for the lines' company side only
+    (``company_column.company_side``)."""
 
     where = "engagement_id = :engagement_id AND kind = :kind" + (" AND payload ->> 'line_key' = :line_key"
                                                                   if line_key is not None else "")

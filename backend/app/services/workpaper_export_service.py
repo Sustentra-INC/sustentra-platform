@@ -910,6 +910,31 @@ def _line_names(line: Mapping[str, Any]) -> tuple[str, str]:
     return category, (f"{level2}, {label}" if level2 and label and level2 != label else str(level2 or label or ""))
 
 
+COMPANY_HEADER = ["Category", "Line", "Company total (t CO2e)", "Recalculated total (t CO2e)",
+                  "Company total from its activity (t CO2e)", "Difference to company (t CO2e)", "Company figure from"]
+COMPANY_SOURCE = {"workbook": "Company workbook (confirmed)", "typed": "Typed in Setup"}
+COMPANY_NOTE = ("The company's own figures for each calculation line that has any: from its workbook when a reviewer "
+                "confirmed them there, otherwise as typed in Setup. A company figure never stands in for a "
+                "recalculated one: a recalculated total that is not available is left empty. Display only.")
+
+
+def _company_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
+    """One row per calculation line with company figures (``company_source``), in the calculation's order."""
+
+    rows: list[list[Any]] = []
+    for line in recalculation.get("calculation_lines") or []:
+        if not isinstance(line, Mapping) or not line.get("company_source"):
+            continue
+        results = line.get("results") if isinstance(line.get("results"), Mapping) else {}
+        category, name = _line_names(line)
+        rows.append([category, name, line.get("reported_total_co2e_t"), (results or {}).get("total_co2e_t"),
+                     (results or {}).get("company_total_co2e_t"),
+                     line.get("difference_t") if line.get("difference_t") is not None
+                     else (results or {}).get("difference_to_company_t"),
+                     COMPANY_SOURCE.get(str(line["company_source"]), line["company_source"])])
+    return rows
+
+
 def _monthly_rows(recalculation: Mapping[str, Any], monthly: Mapping[str, list[dict[str, Any]]]) -> list[list[Any]]:
     """One row per calculation line and month, from the schedules the caller gave (nothing is worked out here: the
     quantity is the schedule's own, not rounded again). The lines come in the calculation's order, then any other."""
@@ -1306,6 +1331,10 @@ def build_workbook_with_fingerprint(
                                            for n in recalculation.get("fuel_type_notes") or []) else ""),
         formats={"Share counted in the period": _fraction},
     )
+    company_rows = _company_rows(recalculation)
+    if company_rows:  # only when a line has company figures: the workbook is unchanged for an engagement with none
+        _sheet(book, "Company figures", COMPANY_HEADER, company_rows, [30, 40, 18, 18, 18, 18, 22],
+               note=COMPANY_NOTE, formats={h: _always_tonnes for h in COMPANY_HEADER[2:6]})
     if monthly is None and monthly_unavailable:  # the schedules could not be read: say so, never leave it out silently
         _sheet(book, "Monthly", ["Category", "Line", "Month", "Quantity", "Unit", "Status", "Documents", "Notes"],
                [], [30, 40, 10, 16, 10, 18, 11, 50], note=MONTHLY_UNAVAILABLE)

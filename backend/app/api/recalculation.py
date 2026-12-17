@@ -38,6 +38,7 @@ from backend.app.services import (
     calc_line_review, comment_service, consolidation_basis, emissions_rollup, evidence_cache, methodology_gwp,
 )
 from backend.app.services import workpaper_export_service
+from backend.app.services.company_column import company_side
 from backend.app.services import workpaper_item_service
 from backend.app.services import workpaper_copy_service
 from backend.app.services.audit_log import write_audit_event
@@ -117,6 +118,8 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
     }
     engagement = await methodology_gwp.attach_choice(db, engagement)  # the Methodology review's GWP set
     engagement = await consolidation_basis.attach_basis(db, engagement)  # and its consolidation approach (BE-11b)
+    # the company column's confirmed workbook values: each line's company figures before those typed in Setup
+    engagement = {**engagement, company_side.ATTACHED: await calc_line_review.current(db, engagement["id"], company=True)}
     events = await calc_line_review.current(db, engagement["id"]) if line_decisions == LOAD else line_decisions
     assert not isinstance(events, str)
     result = await run_in_threadpool(partial(
