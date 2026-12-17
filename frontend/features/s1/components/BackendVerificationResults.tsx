@@ -66,6 +66,7 @@ function rowOfCategory(category: string): string | null {
 /** The Results rows whose drawer shows the per-line calculation panel (row id to panel id). */
 const DRAWER_PANELS: Record<string, string> = {
   "s1-stationary": "stationary",
+  "s1-mobile": "mobile",
   "s2l-electricity": "purchased_energy:electricity",
 };
 

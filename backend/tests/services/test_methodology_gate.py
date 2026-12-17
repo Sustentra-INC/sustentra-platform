@@ -270,3 +270,27 @@ def test_waiting_totals_have_no_check_sum_and_no_counted_as_zero_note() -> None:
     summary = [" ".join(str(c) for c in row if c is not None) for row in book["Summary"].iter_rows(values_only=True)]
     assert any("Awaiting Accept on Methodology review: Stationary combustion" in r for r in summary)
     assert not any("counted as 0" in r for r in summary if "Scope 1" in r)
+
+
+def test_a_closed_gate_reads_awaiting_methodology_not_no_evidence_and_keeps_every_line() -> None:
+    """17 Dec: with the gate closed the evidence was still worked. The rollup category says it waits for Accept (not
+    ``no_evidence``), every calculation line is still served with its Step 1 activity, and its CO2e is empty."""
+
+    result = _run(_gas_store(), gwp=False, ef=(), traces=False)
+    stationary = result["rollup"]["categories"]["stationary_combustion"]
+    assert stationary["status"] == "awaiting_methodology" and stationary["reason"] == "methodology_not_accepted"
+    assert stationary["message"].startswith("Awaiting Accept on Methodology review")
+    # a category with no evidence at all keeps its own word
+    assert result["rollup"]["categories"]["mobile_combustion"]["status"] == "no_evidence"
+    keys = {line["key"] for line in result["calculation_lines"]}
+    assert {GAS_KC, GAS_STL} <= keys
+    for key in (GAS_KC, GAS_STL):
+        line = _by_key(result)[key]
+        assert line["step1"]["total"]["quantity"] > 0 and line["step1"]["total"]["unit"]
+        assert line["results"]["total_co2e_t"] is None
+
+
+def test_an_open_gate_keeps_the_statuses_as_before() -> None:
+    result = _run(_gas_store(), gwp=True, ef=("s1", "s2"), traces=False)
+    assert result["rollup"]["categories"]["stationary_combustion"]["status"] in ("calculated", "partial")
+    assert not any(c["status"] == "awaiting_methodology" for c in result["rollup"]["categories"].values())

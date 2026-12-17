@@ -46,7 +46,7 @@ The engagement's emissions recalculated from the **reviewed** evidence. This is 
 | `documents_considered`, `documents_reviewed` | int | documents counted in the totals (on a calculation line), and of those the fully reviewed. Not "documents read": the export's Summary counts every uploaded document separately |
 | `uncounted_values` | object | accepted values whose document is on no calculation line (`accepted_records`, `documents`, `by_category`, `general_documents`, `excluded`) |
 | `quality_checks` | array | missing months, duplicates, overlaps, revised bills. Each finding has `id`, `record_refs[]`, `title` (2 to 5 words), `document_refs[] {document_id, file_name}`, an optional `summary` (the key fact in a few words: "Mar, Apr", "15 Jan – 2 Feb", "14 of 31 days in the period") and (BE-15c) the duplicate and overlap findings also `record_pairs`, `signature`, `resolved`, `open`; see [Possible duplicates and overlaps](#possible-duplicates-and-overlaps) |
-| `rollup` | object | the roll-up with `final_outputs` |
+| `rollup` | object | the roll-up with `final_outputs`. `rollup.categories[source].status` is `calculated`, `partial`, `awaiting_inputs`, `confirmed_absent`, `no_evidence`, `not_built`, `locked`, or `awaiting_methodology` (evidence worked, its CO2e waits for Accept on Methodology review: `reason` `methodology_not_accepted` and a `message`) |
 | `calculation_lines` | array | one per calculation line, with totals, `flags`, `counts_toward`, `inputs_incomplete`, `decisions`. A stationary line's `results` also carries `share_adjusted` (below) |
 | `calculation_unplaced` | array | records that could not be placed on a line |
 | `calculation_line_inputs` | array | |

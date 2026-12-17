@@ -1212,6 +1212,7 @@ class EngagementRecalculationService:
         # scope's emission factor source) is not shown. The lines were worked as before; what is served is empty.
         gate = methodology_gate.gate_of(gwp_choice, ef_choice)
         gated = {k: gate.for_category(k) for k in categories if gate.for_category(k)}
+        worked = {k for k in gated if categories[k] is not None}  # had evidence worked before the gate emptied it
         for name in gated:
             categories[name] = None
         totals = self._scope_totals(categories)
@@ -1292,6 +1293,7 @@ class EngagementRecalculationService:
             for k, v in gated.items()}}
         if gated:
             self._gate_response(response, gated)
+            self._mark_awaiting_methodology(response, gated, worked)
         for plain in [*built.lines, *built.unplaced]:  # Q2 and finding 2: no recomputed figure that waits, no 0 for none
             methodology_gate.mask_line(plain, gate)
             company_side.mark_line(plain, company_sides.get(str(plain.get("key"))) if plain.get("key") else None)
@@ -2694,6 +2696,21 @@ class EngagementRecalculationService:
                 check["reason"] = methodology_gate.REASON
         # rollup.categories[] carries no figure of its own (status and open items only): a waiting category was already
         # passed in as None, so it reads not built / incomplete there; nothing to empty.
+
+    @staticmethod
+    def _mark_awaiting_methodology(response: dict[str, Any], gated: Mapping[str, list[str]], worked: set[str]) -> None:
+        """A rollup category whose figure waits for Methodology review reads ``awaiting_methodology`` (with the gate's
+        message), not ``no_evidence``: its evidence was worked, only the CO2e is held back. A category with no evidence
+        at all keeps its status."""
+
+        for source in response["rollup"]["categories"].values():
+            names = [name for name in (source.get("backend_categories") or {}).values() if name in worked]
+            if not names or source.get("status") not in ("no_evidence", "awaiting_inputs"):
+                continue
+            waiting = sorted({c for name in names for c in gated[name]})
+            source["status"] = methodology_gate.AWAITING_STATUS
+            source["reason"] = methodology_gate.REASON
+            source["message"] = methodology_gate.message(waiting)
 
     @staticmethod
     def _scope_totals(categories: dict[str, calc.CategoryResult | None]) -> dict[str, Any]:

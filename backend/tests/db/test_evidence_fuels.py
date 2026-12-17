@@ -86,9 +86,22 @@ def test_rename_keeps_the_id_the_line_keys_and_where_documents_sit(store: FakeSt
     assert renamed_event["created_at"] and renamed_event["target_id"] == engagement_id
 
 
+def test_a_stored_natural_gas_1_rename_can_be_changed_back_to_the_built_in_name(store: FakeStore) -> None:
+    """17 Dec (Sky): the system never numbers a lone fuel folder, so "Natural Gas 1" can only be a stored rename. The
+    reviewer can name it back, and the tree then shows "Natural gas" with the same id and line keys."""
+
+    engagement_id = make_engagement(store, docs=2)
+    assert rename(engagement_id, "Natural Gas 1", "natural-gas").status_code == 200
+    assert fuels(engagement_id)["stationary:natural-gas"]["label"] == "Natural Gas 1"
+    assert rename(engagement_id, "Natural gas", "natural-gas").status_code == 200
+    node = fuels(engagement_id)["stationary:natural-gas"]
+    assert node["label"] == "Natural gas" and [n["line"]["key"] for n in node["lines"]] == [GAS_KENT]
+    assert node["lines"][0]["line"]["level2_label"] == "Natural gas"
+
+
 def test_rename_works_on_a_system_fuel_and_its_line_keeps_the_facility_name(store: FakeStore) -> None:
     engagement_id = make_engagement(store, docs=2)
-    assert fuels(engagement_id)["stationary:natural-gas"]["label"] == "Natural Gas"
+    assert fuels(engagement_id)["stationary:natural-gas"]["label"] == "Natural gas"
     assert rename(engagement_id, "Pipeline gas", "natural-gas").status_code == 200
     node = fuels(engagement_id)["stationary:natural-gas"]
     assert node["label"] == "Pipeline gas" and node["created_by_user"] is False

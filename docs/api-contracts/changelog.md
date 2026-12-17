@@ -1,5 +1,11 @@
 # Changelog
 
+## A category that waits for Methodology review says so (17 Dec 2026)
+
+No migration, no new route, no AI call. **No number changes.** While the GWP set or the emission factor source is not accepted, a rollup category whose evidence was worked (its CO2e is held back) now reads `rollup.categories[source].status = "awaiting_methodology"` with `reason: "methodology_not_accepted"` and `message` (the gate's words), instead of `no_evidence` or `awaiting_inputs`. A category with no evidence at all keeps `no_evidence`. Every `calculation_lines` item is still served with its Step 1 (`step1.rows`, `step1.total`) and empty CO2e. Frontend types: `SourceStatus` gains `awaiting_methodology`; `RollupCategory.message`; `Recalculation.methodology_gate`; `CalculationLine.recomputed_awaiting`. The workpaper's category status reads "Awaiting Accept on Methodology review".
+
+**Names.** The built-in Level 2 folder of stationary natural gas is "Natural gas" (was "Natural Gas", the EPA sheet's title case). The id (`natural-gas`) and every line key are unchanged; a stored rename still wins. The system never adds a "1" to a lone fuel folder (a clash numbers the later folder from 2).
+
 ## A line's company figures come from the company's workbook first (Sky 15 Dec, Claire 16 Dec 2026)
 
 No migration, no new route, no AI call. **No recomputed number changes.** A calculation line's company side (`reported_total_co2e_t`, `difference_t`, `status`, `company`, `results.company_total_co2e_t`, `results.difference_to_company_t`) now uses the company column's **accepted or edited** `total` and `activity.total` for the line before the figures typed in Setup (`reported_lines`, `reported_activity`); rejected and pending values are not used, and a revert restores what was before. One rule, `company_column/company_side.choose`; see [verification.md](verification.md#a-lines-company-side-workbook-first-then-setup).

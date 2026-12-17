@@ -137,12 +137,13 @@ describe("calculation panels in Verification results", () => {
     expect(within(region).queryByRole("button", { name: /Not on a calculation line/ })).toBeNull();
   });
 
-  it("opens no panel for Mobile combustion", async () => {
+  it("opens the Mobile combustion panel again, with its vehicle group lines", async () => {
     renderScreen();
     await panel(/Scope 1 › Stationary combustion/);
     const region = screen.getByRole("region", { name: "Calculation by line" });
-    expect(within(region).queryByRole("button", { name: /Mobile combustion/ })).toBeNull();
-    expect(within(region).queryByRole("button", { name: "Diesel trucks · gal" })).toBeNull();
+    expect(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ })).toBeTruthy();
+    fireEvent.click(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ }));
+    expect(within(region).getByRole("button", { name: "Diesel trucks · gal" })).toBeTruthy();
   });
 
   it("shows Claire's layout from the summary figures while the trace loads, never the old layout", async () => {

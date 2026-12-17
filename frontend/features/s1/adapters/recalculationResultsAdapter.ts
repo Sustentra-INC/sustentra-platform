@@ -1,6 +1,7 @@
 import {
   describeLeftOut,
   FLAG_NOTE,
+  isLockedLine,
   type CategoryKey,
   type CountedAsZeroKey,
   type MissingReason,
@@ -9,6 +10,7 @@ import {
   type RecalcCategory,
   type RecalcInput,
   type RecalcLine,
+  type CalculationLine,
   type RecalcStep,
   type Recalculation,
   type RollupCategory,
@@ -219,10 +221,28 @@ function noEvidenceDetail(result: Recalculation, sources: RollupSourceKey[]): st
     : "No reviewed evidence feeds this yet, so the totals count it as 0.";
 }
 
+const AWAITING_METHODOLOGY_DETAIL = "Awaiting Accept on Methodology review: accept the GWP set and the emission factor source there to calculate CO₂e.";
+
+/**
+ * The gate's message when these sources have evidence worked whose CO₂e waits for Accept on Methodology review
+ * (the rollup says so with `awaiting_methodology`); null otherwise. Said once, by the category or scope it covers.
+ */
+function awaitingMethodology(result: Recalculation, sources: RollupSourceKey[]): string | null {
+  const waiting = sources.map((s) => result.rollup?.categories[s]).filter((c): c is RollupCategory => c?.status === "awaiting_methodology");
+  if (!waiting.length) return null;
+  return Array.from(new Set(waiting.map((c) => c.message).filter(Boolean))).join(" ") || AWAITING_METHODOLOGY_DETAIL;
+}
+
+function awaitingState(detail: string): ResultState {
+  return { tone: "open", label: "Awaiting Methodology accept", detail };
+}
+
 /** A line's state from its node and sources; none when its numbers say it all. */
 function lineState(result: Recalculation, out: Output | null, node: NodeValue, sources: RollupSourceKey[]): ResultState | undefined {
   if (out?.locked || node.locked) return LOCKED_STATE;
   if (out?.status === "not_in_scope") return NOT_IN_SCOPE;
+  const awaiting = awaitingMethodology(result, sources);
+  if (awaiting) return awaitingState(awaiting);
   const words = listed(sources.map((s) => SOURCE_WORDS[s]));
   if (node.status === "not_available") {
     const reasons = new Set([...node.missing, ...node.countedAsZero].map((m) => m.reason));
@@ -309,6 +329,35 @@ function breakdown(result: Recalculation, key: CategoryKey, source: RollupSource
       note: REPORTED_SIDE_NOTE,
     };
   });
+}
+
+/**
+ * The calculation lines behind a row while its CO₂e waits for Methodology review: the category has no worked figures,
+ * but every line is still there with its Step 1 activity and no CO₂e, so a reviewer can open it.
+ */
+export function awaitingFacilities(lines: CalculationLine[], spec: { id: string; box: ResultBoxKey }, detail: string): FacilityResult[] {
+  const word = spec.id.slice(4); // "s2l-electricity" -> "electricity"
+  const towards =
+    spec.id === "s1-stationary" ? "stationary" : spec.id === "s1-mobile" ? "mobile" : spec.id === "s1-fugitive" ? "fugitive" : word === "steam" ? "steam" : "purchased_energy";
+  const own = lines.filter(
+    (l) =>
+      !isLockedLine(l) &&
+      l.category !== "biogenic" &&
+      l.counts_toward === towards &&
+      (spec.box === "scope1" || towards === "steam" || l.level2.trim().toLowerCase() === word),
+  );
+  return own.map((line) => ({
+    facilityId: line.key,
+    facility: line.label,
+    ...(spec.box === "scope1" ? { activity: line.level2 } : {}),
+    reported: null,
+    recomputed: null,
+    steps: [],
+    cause: detail,
+    causeBy: "system" as const,
+    causeTone: "note" as const,
+    note: `Step 1: ${amount(line.step1.total.quantity, line.step1.total.unit)}`,
+  }));
 }
 
 /* ---------------------------- the calculation, step by step ---------------------------- */
@@ -579,11 +628,16 @@ function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
   const state = lineState(result, out, node, spec.sources);
   const [key] = spec.categories;
   const locked = Boolean(out?.locked || node.locked);
-  const facilities = key && !locked ? breakdown(result, key, spec.sources[0], spec.box === "scope1") : [];
+  const waiting = locked ? null : awaitingMethodology(result, spec.sources);
+  const facilities = waiting
+    ? awaitingFacilities(result.calculation_lines ?? [], spec, waiting)
+    : key && !locked
+      ? breakdown(result, key, spec.sources[0], spec.box === "scope1")
+      : [];
   const reported = out ? out.reported : null;
   const activity =
     spec.box === "scope1"
-      ? facilities.map((f) => f.activity).join(", ") || (NO_FUEL[spec.category as Scope1Category] ?? sentence(SOURCE_WORDS[spec.sources[0]]))
+      ? Array.from(new Set(facilities.map((f) => f.activity))).join(", ") || (NO_FUEL[spec.category as Scope1Category] ?? sentence(SOURCE_WORDS[spec.sources[0]]))
       : spec.activity;
   // Nothing reported and nothing recalculated: a greyed row with its state, nothing to open.
   const empty = locked || (reported === null && node.co2e === null && facilities.length === 0);
@@ -658,9 +712,11 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   const open = node.missing.map((m) => m.source).filter((s): s is RollupSourceKey => s !== "biogenic_combustion");
   const locked = Boolean(out?.locked || node.locked);
   const excludes = out?.excludesLocked.length ? out.excludesLocked : node.excludesLocked;
+  const waiting = locked ? null : awaitingMethodology(result, spec.sources);
   let state: ResultState | undefined;
   if (locked) state = LOCKED_STATE;
   else if (out?.status === "not_in_scope") state = NOT_IN_SCOPE;
+  else if (waiting) state = awaitingState(waiting);
   else if (node.co2e === null || (node.co2e === 0 && spec.sources.every((s) => node.countedAsZero.some((z) => z.source === s)))) {
     state = { tone: "unverifiable", label: "No reviewed evidence", detail: "Nothing in this box is recalculated from reviewed evidence yet." };
   } else if (out?.status === "incomplete") {
