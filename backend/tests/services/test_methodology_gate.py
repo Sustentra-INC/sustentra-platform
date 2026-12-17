@@ -236,3 +236,11 @@ def test_a_scope1_factor_row_typed_but_not_accepted_keeps_stationary_empty() -> 
     assert result["methodology_gate"]["ef_source_accepted"]["s1"] is False
     assert _by_key(result)[GAS_KC]["results"]["total_co2e_t"] is None
     assert result["categories"]["stationary_combustion"] is None and result["scope_totals"]["scope1"] is None
+
+
+def test_the_rollup_waits_per_scope_so_scope1_shows_while_scope2_waits() -> None:
+    result = _run(_gas_store(), gwp=True, ef=("s1",), traces=False)
+    nodes = result["rollup"]["nodes"]
+    assert nodes["scope1_total"]["co2e_t"] is not None and nodes["stationary_combustion_total"]["co2e_t"] is not None
+    assert nodes["scope2_location_total"]["co2e_t"] is None and nodes["inventory_location_total"]["co2e_t"] is None
+    assert result["scope_totals"]["scope1"] is not None and result["scope_totals"]["scope2_location"] is None

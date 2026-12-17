@@ -2616,8 +2616,8 @@ class EngagementRecalculationService:
     @staticmethod
     def _gate_response(response: dict[str, Any], gated: Mapping[str, list[str]]) -> None:
         """Claire's Q2: the comparisons and the rollup figures that read a category waiting for Methodology review are
-        not recalculated, with the reason, never a 0. The rollup adds every source into the inventory totals, so all of
-        its figures wait while any category does."""
+        not recalculated, with the reason, never a 0. The rollup is emptied per scope: every node of a scope with a
+        waiting category, and the inventory totals that add that scope; a scope with nothing waiting keeps its figures."""
 
         waiting = sorted({c for v in gated.values() for c in v})
         text = methodology_gate.message(waiting)
@@ -2628,20 +2628,29 @@ class EngagementRecalculationService:
                 continue
             item["status"], item["reason"], item["message"] = "not_recalculated", methodology_gate.REASON, text
             item["recalculated"] = item["difference"] = item["difference_pct"] = None
-        for output in response["rollup"]["final_outputs"]:
-            if output["status"] != "not_in_scope":
-                output["status"], output["reason"] = "incomplete", methodology_gate.REASON
-                output["recalculated"] = output["difference"] = output["difference_pct"] = None
-                output["within_threshold"] = None
-                if "candidates" in output:
-                    output["candidates"] = {k: None for k in output["candidates"]}
-        for node in response["rollup"]["nodes"].values():
+        scopes = {name for name, names in SCOPE_CATEGORIES.items() if any(n in gated for n in names)}
+        if scopes & {"scope1", "scope2_location"}:
+            scopes.add("inventory_location")
+        if scopes & {"scope1", "scope2_market"}:
+            scopes.add("inventory_market")
+        emptied: set[str] = set()
+        for key, node in response["rollup"]["nodes"].items():
+            if node.get("scope") not in scopes:
+                continue
+            emptied.add(key)
             node["co2e_t"], node["status"], node["lower_bound"] = None, "incomplete", False
             if "mass_t" in node:
                 node["mass_t"] = None
             if isinstance(node.get("gases"), dict):
                 node["gases"] = {g: {k: None for k in v} if isinstance(v, dict) else None
                                  for g, v in node["gases"].items()}
+        for output in response["rollup"]["final_outputs"]:
+            if output["status"] != "not_in_scope" and output.get("node") in emptied:
+                output["status"], output["reason"] = "incomplete", methodology_gate.REASON
+                output["recalculated"] = output["difference"] = output["difference_pct"] = None
+                output["within_threshold"] = None
+                if "candidates" in output:
+                    output["candidates"] = {k: None for k in output["candidates"]}
         # rollup.categories[] carries no figure of its own (status and open items only): a waiting category was already
         # passed in as None, so it reads not built / incomplete there; nothing to empty.
 

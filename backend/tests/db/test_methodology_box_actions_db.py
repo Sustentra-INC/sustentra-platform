@@ -486,7 +486,7 @@ def test_the_gwp_box_leaves_two_general_sets_for_a_single_accept_and_the_calcula
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year"}))
     suggest(eid, row, sug({"set": "AR6", "horizon": "100-year"}))
     before = line_total(rows_of(eid))
-    assert before == (None, pytest.approx(3452.4425))  # the default AR5
+    assert before == (None, None)  # Claire's Q2: two suggestions, nothing accepted, so no figure (not the default AR5)
     body = accept_box(eid, "gwp")
     assert body.status_code == 409 and body.json()["detail"]["code"] == "nothing_to_accept"
     skipped = {x["field_id"]: x for x in body.json()["detail"]["skipped"]}
