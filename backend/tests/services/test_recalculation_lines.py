@@ -58,7 +58,7 @@ def test_stationary_lines_per_facility_add_up_to_the_category() -> None:
     assert set(lines) == {GAS_KC, GAS_STL}
     kc = lines[GAS_KC]
     assert (kc["scope"], kc["category"], kc["level2"], kc["label"], kc["facility_id"]) == (
-        "s1", "stationary", "Natural Gas", "Kansas City Plant", "fac-kc01")
+        "s1", "stationary", "Natural gas", "Kansas City Plant", "fac-kc01")
     assert [(r["document_id"], r["quantity"], r["share_in_period"], r["period_start"], r["review"])
             for r in kc["step1"]["rows"]] == [("GAS-KC-1", 30000, 1, "2025-01-01", "accepted"),
                                               ("GAS-KC-2", 35000, 1, "2025-02-01", "accepted")]

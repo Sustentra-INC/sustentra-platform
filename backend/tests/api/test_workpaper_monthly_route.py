@@ -74,7 +74,7 @@ def test_a_real_download_has_the_monthly_sheet_with_the_bill_split_by_days(act_a
     assert response.status_code == 200
     sheet = load_workbook(io.BytesIO(response.content))["Monthly"]
     rows = {(r[1].value, r[2].value): [c.value for c in r] for r in sheet.iter_rows(min_row=3)}
-    line = "Natural Gas, Kansas City Plant"
+    line = "Natural gas, Kansas City Plant"
     assert len(rows) == 6  # January to March, the engagement's period, then the three rows that tie to the total
     assert rows[(line, "Line total (activity, before ownership share)")][3] == pytest.approx(310, rel=1e-12)  # the one bill
     # the reviewed bill is 310 MMBtu for 16 Jan to 15 Feb, 31 days: 16 days in January, 15 in February
@@ -128,7 +128,7 @@ def test_the_months_and_the_rows_after_them_add_up_to_the_line_total_that_source
     assert rows["Line total (activity, before ownership share)"][4] == "MMBtu"
     sources = book["Sources"]
     counted = sum(r[7].value for r in sources.iter_rows(min_row=3)
-                  if str(r[1].value).startswith("Natural Gas, Kansas City") and isinstance(r[7].value, (int, float)))
+                  if str(r[1].value).startswith("Natural gas, Kansas City") and isinstance(r[7].value, (int, float)))
     assert counted == pytest.approx(total, rel=1e-12)  # the Sources sheet counts the same 520
 
 
@@ -155,7 +155,7 @@ def test_a_bill_in_a_unit_that_cannot_be_added_has_its_own_row_and_the_total_lis
     assert "ccf" in total[7] and "1250" not in total[7] and "1250" not in str(other[2])
     counted = {}
     for r in book["Sources"].iter_rows(min_row=3):
-        if str(r[1].value).startswith("Natural Gas, Kansas City") and isinstance(r[4].value, (int, float)):
+        if str(r[1].value).startswith("Natural gas, Kansas City") and isinstance(r[4].value, (int, float)):
             counted[r[5].value] = counted.get(r[5].value, 0) + r[4].value
     assert counted == {"MMBtu": pytest.approx(310), "ccf": pytest.approx(1250)}  # Sources counts both units
 
