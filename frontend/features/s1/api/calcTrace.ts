@@ -377,3 +377,39 @@ export function decideInput(engagementId: string, lineKey: string, inputId: stri
   const id = inputId.split("/").map(encodeURIComponent).join("/");
   return api(`${lineBase(engagementId, lineKey)}/inputs/${id}/${side}`, { method: "POST", body });
 }
+
+/* ------------------------------------------ line history ------------------------------------------ */
+/* GET .../calculation-lines/{line_key}/history (backend/app/api/calculation_line_review.py). */
+
+export interface LineHistoryEntry {
+  /** ISO time of the move, and the name of who made it. */
+  at: string;
+  by: string;
+  target: "choice" | "input" | "company";
+  id: string;
+  side: "company" | "recomputed" | null;
+  /** Counts up from 1 per decided box. */
+  seq: number;
+  /** "accept" | "edit" | "reject" | "revert" (choosing an option is saved as an "edit"). */
+  action: string;
+  old_status: string | null;
+  old_value: number | string | null;
+  old_unit: string | null;
+  new_status: string;
+  new_value: number | string | null;
+  new_unit: string | null;
+  reason: string | null;
+  /** On a revert: what it went back to. */
+  restored?: "previous" | "detected" | "empty";
+}
+
+export interface LineHistory {
+  line_key: string;
+  /** Newest first. Empty when nothing was ever decided on the line. */
+  history: LineHistoryEntry[];
+}
+
+/** One line's whole decision history, newest first: choices, inputs and company values. */
+export function getLineHistory(engagementId: string, lineKey: string): Promise<LineHistory> {
+  return api<LineHistory>(`${lineBase(engagementId, lineKey)}/history`);
+}

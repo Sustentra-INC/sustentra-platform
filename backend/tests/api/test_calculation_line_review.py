@@ -43,6 +43,9 @@ class Rows:
                 latest[(e["line_key"], e["stream"])] = e
         return list(latest.values())
 
+    async def all_events(self, db: Any, engagement_id: Any, line_key: str) -> list[dict[str, Any]]:
+        return [e for e in self.events if e["line_key"] == line_key]
+
     async def append(self, db: Any, **kw: Any) -> dict[str, Any]:
         seq = kw["previous_seq"] + 1
         if any(e["line_key"] == kw["line_key"] and e["stream"] == kw["stream"] and e["seq"] == seq
@@ -82,6 +85,7 @@ def rows(monkeypatch: pytest.MonkeyPatch, wired: FakeStore) -> Rows:  # noqa: F8
     monkeypatch.setattr(review_api, "_visible", visible)
     monkeypatch.setattr(calc_line_review, "current", store.current)
     monkeypatch.setattr(calc_line_review, "append", store.append)
+    monkeypatch.setattr(calc_line_review, "all_events", store.all_events)
     monkeypatch.setattr(calc_line_review, "lock", store.lock)
     monkeypatch.setattr(review_api, "write_audit_event", store.audit_event)
 
@@ -502,3 +506,91 @@ def test_a_blend_the_hub_lacks_is_counted_once_its_component_gwps_are_entered_th
         assert shown["inputs"]["component_gwp.HFO-1234yf"]["recomputed"]["decision"]["reason"] == \
             "Safety data sheet, section 12"
     assert len(rows.events) == 2
+
+
+def test_line_history_is_empty_for_a_line_never_decided(act_as, rows: Rows) -> None:  # noqa: ANN001
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        key, _ = trace_of(client)
+        got = client.get(f"{BASE}/{key}/history")
+        assert got.status_code == 200 and got.json() == {"line_key": key, "history": []}
+
+
+def test_line_history_lists_every_decision_newest_first_with_a_revert_chain(act_as, rows: Rows) -> None:  # noqa: ANN001
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        key, t = trace_of(client)
+        unit = t["inputs"]["activity.total"]["recomputed"]["unit"]
+        path = f"{BASE}/{key}/inputs/activity.total/recomputed"
+        choice = t["choices"][0]
+        assert client.post(path, json={"action": "edit", "value": 5, "unit": unit, "reason": "typo"}).status_code == 200
+        assert client.post(path, json={"action": "edit", "value": 6, "unit": unit, "reason": "again"}).status_code == 200
+        assert client.post(path, json={"action": "revert"}).status_code == 200  # back to 5
+        assert client.post(path, json={"action": "revert"}).status_code == 200  # nothing detected here: back to pending
+        assert client.post(f"{BASE}/{key}/choices/{choice['id']}",
+                           json={"action": "choose", "option_id": choice["chosen"]}).status_code == 200
+        history = client.get(f"{BASE}/{key}/history").json()["history"]
+    assert history[0]["target"] == "choice" and history[0]["new_value"] == choice["chosen"]
+    chain = [h for h in history if h["target"] == "input"]  # newest first
+    assert [h["seq"] for h in chain] == [4, 3, 2, 1]
+    assert [h["action"] for h in chain] == ["revert", "revert", "edit", "edit"]
+    assert [(h["old_value"], h["new_value"]) for h in chain] == [(5, None), (6, 5), (5, 6), (None, 5)]
+    assert [h["new_status"] for h in chain] == ["pending", "edited", "edited", "edited"]
+    assert [h.get("restored") for h in chain] == ["empty", "previous", None, None]
+    assert chain[3]["old_status"] is None and chain[3]["reason"] == "typo" and chain[2]["reason"] == "again"
+    assert all(h["by"] == "org_member.aaaaaaaa@example.com" and h["at"] for h in history)
+    assert all(h["side"] == "recomputed" and h["id"] == "activity.total" for h in chain)
+
+
+def test_line_history_is_that_lines_only_and_is_not_cut_at_fifty(act_as, rows: Rows) -> None:  # noqa: ANN001
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        key, t = trace_of(client)
+        unit = t["inputs"]["activity.total"]["recomputed"]["unit"]
+        path = f"{BASE}/{key}/inputs/activity.total/recomputed"
+        for n in range(1, 56):
+            assert client.post(path, json={"action": "edit", "value": n, "unit": unit, "reason": "r"}).status_code == 200
+        rows.events.append({"line_key": "s1:other:line", "stream": "choice|method|", "target": "choice",
+                            "target_id": "method", "side": None, "seq": 1,
+                            "record": {"decision": {"status": "edited", "value": "x"}, "history": []}})
+        history = client.get(f"{BASE}/{key}/history").json()["history"]
+    assert len(history) == 55 and history[0]["new_value"] == 55 and history[-1]["new_value"] == 1
+
+
+def test_line_history_roles_orgs_and_malformed_keys(act_as, rows: Rows) -> None:  # noqa: ANN001
+    with TestClient(app) as client:
+        act_as("org_member", ORG_A)
+        assert client.get(f"{BASE}/has space/history").status_code == 422
+        act_as("provider_admin")  # support reads
+        assert client.get(f"{BASE}/x/history").status_code == 200
+        act_as("org_member", ORG_B)  # another org's engagement: 404, rows never read
+        assert client.get(f"{BASE}/x/history").status_code == 404
+        assert client.get(f"{BASE}/has space/history").status_code == 404
+        act_as(None)
+        assert client.get(f"{BASE}/x/history").status_code == 401
+
+
+def _event(stream: str, target: str, seq: int, decision: dict[str, Any] | None, history: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"line_key": "L", "stream": stream, "target": target, "target_id": stream.split("|")[1], "side": target if target == "company" else None,
+            "seq": seq, "record": {"decision": decision, "history": history}}
+
+
+def test_history_lists_company_values_once_even_when_a_locate_rerun_copies_the_row() -> None:
+    by = {"name": "Dana", "login": "d@x"}
+    edit = {"at": "2026-12-16T10:00:00.000Z", "by": by, "action": "edit", "to": 5}
+    decision = {"status": "edited", "value": 5, "unit": "therm", "by": by, "at": edit["at"]}
+    events = [
+        _event("company|activity.total|", "company", 1, decision, [edit]),
+        _event("company|activity.total|", "company", 2, decision, [edit]),  # a rerun copied seq 1
+    ]
+    [entry] = calc_line_review.line_history(events)
+    assert entry["target"] == "company" and entry["seq"] == 1 and entry["old_value"] is None and entry["new_value"] == 5
+
+
+def test_history_shows_a_rejection_with_no_new_value_and_its_reason() -> None:
+    by = {"name": "Dana", "login": "d@x"}
+    reject = {"at": "2026-12-16T11:00:00.000Z", "by": by, "action": "reject"}
+    decision = {"status": "rejected", "value": None, "reason": "Not our bill", "by": by, "at": reject["at"]}
+    [entry] = calc_line_review.line_history([_event("input|a|company", "input", 1, decision, [reject])])
+    assert (entry["action"], entry["new_status"], entry["new_value"], entry["reason"]) == ("reject", "rejected", None, "Not our bill")
+    assert entry["old_status"] is None and entry["by"] == "Dana"
