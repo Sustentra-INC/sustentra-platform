@@ -433,6 +433,12 @@ export interface CompanyValueDecided {
 
 const workbookBase = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/company-workbook`;
 
+/** The engagement's Excel workbooks (.xlsx, .xls), from GET /engagements/{id}/documents: what Read workbook can be pointed at. */
+export async function listWorkbookDocuments(engagementId: string): Promise<{ document_id: string; file_name: string }[]> {
+  const res = await api<{ items?: { document_id: string; file_name: string }[] }>(`/engagements/${encodeURIComponent(engagementId)}/documents`);
+  return (res?.items ?? []).filter((d) => /\.xlsx?$/i.test(d.file_name ?? "")).map((d) => ({ document_id: d.document_id, file_name: d.file_name }));
+}
+
 /** POST .../company-workbook/locate. 404/422: not a workbook of this engagement; 409: no stationary lines or category locked. */
 export function locateCompanyWorkbook(engagementId: string, documentId: string): Promise<CompanyWorkbookLocated> {
   return api<CompanyWorkbookLocated>(`${workbookBase(engagementId)}/locate`, { method: "POST", body: { document_id: documentId } });

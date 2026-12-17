@@ -22,7 +22,7 @@ import { useVerificationStore } from "../verification/verificationStore";
 import calcLines from "./fixtures/calculationLines.json";
 import unplacedExample from "./fixtures/calculationUnplaced.json";
 import liveExample from "./fixtures/recalculationLive.json";
-import { choose } from "./dropdown";
+import { choose, optionsOf, shownIn, valueOf } from "./dropdown";
 import traceFixture from "../api/__fixtures__/calcTraceStationary.json";
 
 /*
@@ -195,8 +195,8 @@ describe("calculation panels in Verification results", () => {
     expect(headers).toEqual(["Record", "Company values", "Recomputed (accepted values)"]);
     expect(headers).not.toContain("Evidence");
     expect(headers).not.toContain("Review");
-    // The "+" is there but needs a workbook document id first.
-    expect((within(step1).getAllByRole("button", { name: /Add company value/ })[0] as HTMLButtonElement).disabled).toBe(true);
+    // Reading the workbook is one button in the header, not a "+" on every record.
+    expect(within(step1).queryByRole("button", { name: /Add company value/ })).toBeNull();
     expect(within(step1).getByText("Total").closest("tr")!.textContent).toContain("650,000");
 
     const step2 = block("Step 2 · Conversion");
@@ -575,7 +575,14 @@ describe("company workbook column on the stationary panel (placeholder controls)
     { id: "activity.total", level: "line", step: "activity", label: "Activity total", status: "accepted", value: 640000, unit: "therm", source: cell },
   ];
 
-  async function open(companyValues: unknown[] = values, canDecide = true, source: string | null = "workbook") {
+  const docsPath = "/engagements/ENG-1/documents";
+  const WB = { document_id: "DOC-WB", file_name: "company.xlsx" };
+  const PDF = { document_id: "DOC-PDF", file_name: "bill.pdf" };
+  const located = (extra: Record<string, unknown> = {}) => ({ document_id: "DOC-WB", file_name: "company.xlsx", ai: "used", read_in_part: false, lines: [{ line_key: STATIONARY, found: ["a", "b"], not_found: ["c"], ambiguous: [] }], engagement: { found: ["d"], not_found: [], ambiguous: ["e"] }, ...extra });
+
+  async function open(companyValues: unknown[] | null = values, canDecide = true, source: string | null = "workbook", documents: unknown[] = [WB, PDF], lastDocument: string | null = null) {
+    responses.byPath[docsPath] = { items: documents };
+    responses.byPath[base] = { document_id: lastDocument, located_at: null, lines: {}, engagement: [] };
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: { ...traceFixture, company_values: companyValues } };
     const lines = LINES.map((l) => (l.key === STATIONARY ? { ...l, company_source: source } : l));
     responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: lines };
@@ -588,15 +595,94 @@ describe("company workbook column on the stationary panel (placeholder controls)
     return block("Step 1 · Activity data");
   }
 
-  it("the + runs locate for the workbook document id typed beside it, then fetches the trace again", async () => {
+  const select = (step1: HTMLElement) => within(step1).getAllByLabelText("Company workbook").find((e) => e.tagName === "BUTTON")!;
+  const read = (step1: HTMLElement) => within(step1).getByRole("button", { name: "Read workbook" }) as HTMLButtonElement;
+
+  it("lists only the engagement's Excel workbooks by file name, and preselects the only one", async () => {
     const step1 = await open();
-    const plus = within(step1).getAllByRole("button", { name: /Add company value/ })[0] as HTMLButtonElement;
-    expect(plus.disabled).toBe(true);
-    fireEvent.change(within(step1).getByLabelText("Company workbook document id"), { target: { value: " DOC-WB " } });
+    await waitFor(() => expect(valueOf(select(step1))).toBe("DOC-WB"));
+    expect(optionsOf(select(step1)).map((o) => o.label)).toEqual(["company.xlsx"]);
+  });
+
+  it("preselects the last read workbook when there are several, and none when it is unknown", async () => {
+    const other = { document_id: "DOC-WB2", file_name: "older.xls" };
+    const step1 = await open(values, true, "workbook", [WB, other], "DOC-WB2");
+    await waitFor(() => expect(valueOf(select(step1))).toBe("DOC-WB2"));
+    cleanup();
+    const again = await open(values, true, "workbook", [WB, other], null);
+    await waitFor(() => expect(optionsOf(select(again))).toHaveLength(2));
+    expect(valueOf(select(again))).toBe("");
+    expect(read(again).disabled).toBe(true);
+  });
+
+  it("says No workbook uploaded, and keeps the picker and Read workbook disabled", async () => {
+    const step1 = await open(values, true, "workbook", [PDF]);
+    await waitFor(() => expect(shownIn(select(step1))).toBe("No workbook uploaded"));
+    expect((select(step1) as HTMLButtonElement).disabled).toBe(true);
+    expect(read(step1).disabled).toBe(true);
+  });
+
+  it("Read workbook calls locate once for the chosen workbook, fetches the trace again and says what it found", async () => {
+    const step1 = await open();
+    await waitFor(() => expect(valueOf(select(step1))).toBe("DOC-WB"));
+    expect(within(step1).queryByRole("button", { name: /Add company value/ })).toBeNull();
+    responses.byPath[`${base}/locate`] = located();
     vi.mocked(api).mockClear();
-    fireEvent.click(plus);
-    await waitFor(() => expect(api).toHaveBeenCalledWith(`${base}/locate`, { method: "POST", body: { document_id: "DOC-WB" } }));
+    fireEvent.click(read(step1));
+    expect((await within(step1).findByRole("status")).textContent).toBe("Found 3 values, 1 not found, 1 ambiguous.");
+    expect(vi.mocked(api).mock.calls.filter((c) => c[0] === `${base}/locate`)).toEqual([[`${base}/locate`, { method: "POST", body: { document_id: "DOC-WB" } }]]);
     await waitFor(() => expect(vi.mocked(api).mock.calls.some((c) => c[0] === traceUrl(STATIONARY))).toBe(true));
+  });
+
+  it("warns when Sustentra's AI failed, hit its limit, or the workbook was read in part", async () => {
+    const step1 = await open();
+    await waitFor(() => expect(valueOf(select(step1))).toBe("DOC-WB"));
+    responses.byPath[`${base}/locate`] = located({ ai: "failed", read_in_part: true });
+    fireEvent.click(read(step1));
+    const line = (await within(step1).findByRole("status")).textContent ?? "";
+    expect(line).toContain("Sustentra's AI could not read this workbook");
+    expect(line).toContain("Only part of the workbook was read.");
+    expect(line).not.toMatch(/Claude/);
+    responses.byPath[`${base}/locate`] = located({ ai: "limit_reached" });
+    fireEvent.click(read(step1));
+    await waitFor(() => expect(within(step1).getByRole("status").textContent).toContain("reached its limit"));
+  });
+
+  it("a second click while Read workbook is running is ignored", async () => {
+    const step1 = await open();
+    await waitFor(() => expect(valueOf(select(step1))).toBe("DOC-WB"));
+    let finish: (v: unknown) => void = () => {};
+    responses.byPath[`${base}/locate`] = new Promise((resolve) => (finish = resolve));
+    vi.mocked(api).mockClear();
+    fireEvent.click(read(step1));
+    await waitFor(() => expect(read(step1).disabled).toBe(true));
+    fireEvent.click(read(step1));
+    finish(located());
+    await within(step1).findByRole("status");
+    expect(vi.mocked(api).mock.calls.filter((c) => c[0] === `${base}/locate`)).toHaveLength(1);
+  });
+
+  it("shows the server's sentence when a read fails", async () => {
+    const step1 = await open();
+    await waitFor(() => expect(valueOf(select(step1))).toBe("DOC-WB"));
+    responses.byPath[`${base}/locate`] = new ApiError(422, "The workbook could not be read.", null, null);
+    fireEvent.click(read(step1));
+    expect((await within(step1).findByRole("alert")).textContent).toContain("The workbook could not be read.");
+  });
+
+  it("draws the column with no company values at all (null)", async () => {
+    const step1 = await open(null);
+    expect(within(step1).queryByRole("group", { name: /Company value/ })).toBeNull();
+    expect(within(step1).getByRole("button", { name: "Read workbook" })).toBeTruthy();
+  });
+
+  it("a 403 on a decision hides the controls", async () => {
+    const step1 = await open();
+    responses.byPath[decidePath("activity.record.1")] = new ApiError(403, "Forbidden", null, null);
+    fireEvent.click(within(step1).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(within(step1).queryByRole("button", { name: "Edit" })).toBeNull());
+    expect(within(step1).queryByRole("button", { name: "Read workbook" })).toBeNull();
+    delete responses.byPath[decidePath("activity.record.1")];
   });
 
   it("Accept, Edit, Reject and Revert post the right body for the line, and the trace is fetched again", async () => {
@@ -639,15 +725,6 @@ describe("company workbook column on the stationary panel (placeholder controls)
     delete responses.byPath[decidePath("activity.record.1")];
   });
 
-  it("shows the server's sentence when locate fails", async () => {
-    const step1 = await open();
-    responses.byPath[`${base}/locate`] = new ApiError(422, "Only an Excel workbook (.xlsx or .xls) can be read for the company column.", null, null);
-    fireEvent.change(within(step1).getByLabelText("Company workbook document id"), { target: { value: "DOC-PDF" } });
-    fireEvent.click(within(step1).getAllByRole("button", { name: /Add company value/ })[0]);
-    expect((await within(step1).findByRole("alert")).textContent).toContain("Only an Excel workbook");
-    delete responses.byPath[`${base}/locate`];
-  });
-
   it("says where the line's company figures came from, in plain words", async () => {
     expect((await open(values, true, "workbook")).textContent).toContain("From the workbook");
     cleanup();
@@ -660,7 +737,7 @@ describe("company workbook column on the stationary panel (placeholder controls)
     const step1 = await open(values, false);
     expect(within(step1).getByText(/Suggested: 640000 therm/)).toBeTruthy();
     for (const name of ["Accept", "Edit", "Reject", "Revert"]) expect(within(step1).queryByRole("button", { name })).toBeNull();
-    expect(within(step1).queryByLabelText("Company workbook document id")).toBeNull();
-    expect((within(step1).getAllByRole("button", { name: /Add company value/ })[0] as HTMLButtonElement).disabled).toBe(true);
+    expect(within(step1).queryByLabelText("Company workbook")).toBeNull();
+    expect(within(step1).queryByRole("button", { name: "Read workbook" })).toBeNull();
   });
 });
