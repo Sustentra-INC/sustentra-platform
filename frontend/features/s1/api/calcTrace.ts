@@ -284,6 +284,12 @@ export interface CompanyValue {
   value: number | string | null;
   unit: string | null;
   comparison?: { recomputed?: number; company?: number; difference?: number | null; difference_pct?: number | null; status?: string };
+  /** An accepted or edited value linked to its workbook cell (absent for a typed value, `entered_by_reviewer`). */
+  source?: TraceSourceRef;
+  entered_by_reviewer?: boolean;
+  /** What the locator found; `value` is read from the workbook and is not counted until accepted. */
+  suggestion?: { value?: number | string | null; unit?: string | null; source?: TraceSourceRef; [k: string]: unknown };
+  decision?: { status: string; by: string; at: string; value?: number | string | null; unit?: string | null; reason?: string | null; document_id?: string; sheet?: string; cell?: string; kind?: string } | null;
 }
 
 export interface LineTrace {
@@ -376,6 +382,70 @@ export function decideChoice(engagementId: string, lineKey: string, choiceId: st
 export function decideInput(engagementId: string, lineKey: string, inputId: string, side: "company" | "recomputed", body: InputDecisionBody): Promise<unknown> {
   const id = inputId.split("/").map(encodeURIComponent).join("/");
   return api(`${lineBase(engagementId, lineKey)}/inputs/${id}/${side}`, { method: "POST", body });
+}
+
+/* ------------------------------------------ company workbook ------------------------------------------ */
+/* backend/app/api/company_column.py; docs/api-contracts/verification.md (company-workbook). */
+
+export type CompanyValueAction = "accept" | "edit" | "reject" | "revert";
+
+/** POST .../company-workbook/locate answer: what the locator found per line. Nothing is decided by it. */
+export interface CompanyWorkbookLocated {
+  document_id: string;
+  file_name: string | null;
+  ai: "off" | "not_needed" | "used" | "limit_reached" | "failed";
+  read_in_part: boolean;
+  lines: { line_key: string; found: string[]; not_found: string[]; ambiguous: string[] }[];
+  engagement: { found?: string[]; not_found?: string[]; ambiguous?: string[] };
+}
+
+/** GET .../company-workbook answer: every company value, per line and engagement-wide. */
+export interface CompanyWorkbook {
+  document_id: string | null;
+  located_at: string | null;
+  lines: Record<string, CompanyValue[]>;
+  engagement: CompanyValue[];
+}
+
+export interface CompanyValueDecisionBody {
+  /** A line's value; leave out for an engagement-wide one. */
+  line_key?: string | null;
+  action: CompanyValueAction;
+  value?: number | string;
+  unit?: string;
+  /** edit: link the workbook cell the value sits in. */
+  document_id?: string;
+  sheet?: string;
+  cell?: string;
+  /** Required on reject. */
+  reason?: string;
+}
+
+export interface CompanyValueDecided {
+  line_key: string | null;
+  id: string;
+  seq: number;
+  suggestion: unknown;
+  decision: CompanyValue["decision"];
+  history: unknown[];
+  value_history: unknown[];
+}
+
+const workbookBase = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/company-workbook`;
+
+/** POST .../company-workbook/locate. 404/422: not a workbook of this engagement; 409: no stationary lines or category locked. */
+export function locateCompanyWorkbook(engagementId: string, documentId: string): Promise<CompanyWorkbookLocated> {
+  return api<CompanyWorkbookLocated>(`${workbookBase(engagementId)}/locate`, { method: "POST", body: { document_id: documentId } });
+}
+
+/** GET .../company-workbook. */
+export function getCompanyWorkbook(engagementId: string): Promise<CompanyWorkbook> {
+  return api<CompanyWorkbook>(workbookBase(engagementId));
+}
+
+/** POST .../company-workbook/values/{value_id}. 409: not located yet, nothing to accept or already decided; 422: the cell check or the input failed. */
+export function decideCompanyValue(engagementId: string, valueId: string, body: CompanyValueDecisionBody): Promise<CompanyValueDecided> {
+  return api<CompanyValueDecided>(`${workbookBase(engagementId)}/values/${encodeURIComponent(valueId)}`, { method: "POST", body });
 }
 
 /* ------------------------------------------ line history ------------------------------------------ */

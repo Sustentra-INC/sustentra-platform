@@ -13,7 +13,7 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 }));
 
 import type { CalculationLine, Recalculation, RecalculationReference } from "../api/recalculation";
-import { api } from "../../../lib/api";
+import { ApiError, api } from "../../../lib/api";
 import { SignOffContext } from "../components/SignOff";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { engagementConfig } from "../fixtures/engagementConfig";
@@ -195,7 +195,7 @@ describe("calculation panels in Verification results", () => {
     expect(headers).toEqual(["Record", "Company values", "Recomputed (accepted values)"]);
     expect(headers).not.toContain("Evidence");
     expect(headers).not.toContain("Review");
-    // The "+" is there but cannot be used yet.
+    // The "+" is there but needs a workbook document id first.
     expect((within(step1).getAllByRole("button", { name: /Add company value/ })[0] as HTMLButtonElement).disabled).toBe(true);
     expect(within(step1).getByText("Total").closest("tr")!.textContent).toContain("650,000");
 
@@ -563,5 +563,104 @@ describe("calculation panels in Verification results", () => {
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
     await screen.findByRole("region", { name: "Reported vs recomputed" });
     expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+  });
+});
+
+describe("company workbook column on the stationary panel (placeholder controls)", () => {
+  const base = `/engagements/ENG-1/company-workbook`;
+  const decidePath = (id: string) => `${base}/values/${encodeURIComponent(id)}`;
+  const cell = { kind: "workbook_cell", document_id: "DOC-WB", file_name: "company.xlsx", sheet: "Fuel", cell: "C4", quote: "640000" };
+  const values = [
+    { id: "activity.record.1", level: "line", step: "activity", label: "Record 1", status: "suggested", value: null, unit: null, suggestion: { value: 640000, unit: "therm", source: cell } },
+    { id: "activity.total", level: "line", step: "activity", label: "Activity total", status: "accepted", value: 640000, unit: "therm", source: cell },
+  ];
+
+  async function open(companyValues: unknown[] = values, canDecide = true, source: string | null = "workbook") {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: { ...traceFixture, company_values: companyValues } };
+    const lines = LINES.map((l) => (l.key === STATIONARY ? { ...l, company_source: source } : l));
+    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: lines };
+    responses.byPath["/reference/recalculation"] = REFERENCE;
+    const store = renderHook(() => useVerificationStore()).result;
+    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} canDecide={canDecide} />);
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    return block("Step 1 · Activity data");
+  }
+
+  it("the + runs locate for the workbook document id typed beside it, then fetches the trace again", async () => {
+    const step1 = await open();
+    const plus = within(step1).getAllByRole("button", { name: /Add company value/ })[0] as HTMLButtonElement;
+    expect(plus.disabled).toBe(true);
+    fireEvent.change(within(step1).getByLabelText("Company workbook document id"), { target: { value: " DOC-WB " } });
+    vi.mocked(api).mockClear();
+    fireEvent.click(plus);
+    await waitFor(() => expect(api).toHaveBeenCalledWith(`${base}/locate`, { method: "POST", body: { document_id: "DOC-WB" } }));
+    await waitFor(() => expect(vi.mocked(api).mock.calls.some((c) => c[0] === traceUrl(STATIONARY))).toBe(true));
+  });
+
+  it("Accept, Edit, Reject and Revert post the right body for the line, and the trace is fetched again", async () => {
+    const step1 = await open();
+    const record = () => within(step1).getByRole("group", { name: "Company value Record 1" });
+    const total = () => within(step1).getByRole("group", { name: "Company value Activity total" });
+    expect(record().textContent).toContain("Suggested: 640000 therm");
+    vi.mocked(api).mockClear();
+
+    fireEvent.click(within(record()).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "accept" } }));
+
+    fireEvent.click(within(record()).getByRole("button", { name: "Edit" }));
+    fireEvent.change(within(record()).getByLabelText("Value: Record 1"), { target: { value: "630,000" } });
+    fireEvent.change(within(record()).getByLabelText("Unit: Record 1"), { target: { value: "therm" } });
+    fireEvent.click(within(record()).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "edit", value: 630000, unit: "therm" } }));
+
+    fireEvent.click(within(record()).getByRole("button", { name: "Reject" }));
+    const rejectButton = () => within(record()).getByRole("button", { name: "Reject value" }) as HTMLButtonElement;
+    expect(rejectButton().disabled).toBe(true);
+    fireEvent.change(within(record()).getByLabelText("Reason: Record 1"), { target: { value: "Wrong row" } });
+    fireEvent.click(rejectButton());
+    await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "reject", reason: "Wrong row" } }));
+
+    // The accepted total has no Accept, and can be reverted.
+    expect(within(total()).queryByRole("button", { name: "Accept" })).toBeNull();
+    fireEvent.click(within(total()).getByRole("button", { name: "Revert" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.total"), { method: "POST", body: { line_key: STATIONARY, action: "revert" } }));
+    expect(vi.mocked(api).mock.calls.filter((c) => c[0] === traceUrl(STATIONARY)).length).toBeGreaterThan(1);
+  });
+
+  it("shows the server's sentence when a decision is refused, and the panel stays", async () => {
+    const step1 = await open();
+    const sentence = "The company workbook has not been read for this line yet. Run Locate first.";
+    responses.byPath[decidePath("activity.record.1")] = new ApiError(409, sentence, { detail: sentence }, null);
+    fireEvent.click(within(step1).getByRole("button", { name: "Accept" }));
+    expect((await within(step1).findByRole("alert")).textContent).toContain("Run Locate first.");
+    expect(within(step1).getByRole("group", { name: "Company value Record 1" })).toBeTruthy();
+    delete responses.byPath[decidePath("activity.record.1")];
+  });
+
+  it("shows the server's sentence when locate fails", async () => {
+    const step1 = await open();
+    responses.byPath[`${base}/locate`] = new ApiError(422, "Only an Excel workbook (.xlsx or .xls) can be read for the company column.", null, null);
+    fireEvent.change(within(step1).getByLabelText("Company workbook document id"), { target: { value: "DOC-PDF" } });
+    fireEvent.click(within(step1).getAllByRole("button", { name: /Add company value/ })[0]);
+    expect((await within(step1).findByRole("alert")).textContent).toContain("Only an Excel workbook");
+    delete responses.byPath[`${base}/locate`];
+  });
+
+  it("says where the line's company figures came from, in plain words", async () => {
+    expect((await open(values, true, "workbook")).textContent).toContain("From the workbook");
+    cleanup();
+    expect((await open(values, true, "typed")).textContent).toContain("Typed in Setup");
+    cleanup();
+    expect((await open(values, true, null)).textContent).not.toMatch(/From the workbook|Typed in Setup/);
+  });
+
+  it("a read-only user sees the status but no Accept, Edit, Reject, Revert or workbook field", async () => {
+    const step1 = await open(values, false);
+    expect(within(step1).getByText(/Suggested: 640000 therm/)).toBeTruthy();
+    for (const name of ["Accept", "Edit", "Reject", "Revert"]) expect(within(step1).queryByRole("button", { name })).toBeNull();
+    expect(within(step1).queryByLabelText("Company workbook document id")).toBeNull();
+    expect((within(step1).getAllByRole("button", { name: /Add company value/ })[0] as HTMLButtonElement).disabled).toBe(true);
   });
 });
