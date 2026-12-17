@@ -10,6 +10,7 @@ import type { VerificationStore } from "../../verification/verificationStore";
 import { SignOffContext, SignOffControl } from "../SignOff";
 import { ChoicePills } from "./ChoicePills";
 import { InputActions } from "./InputActions";
+import { LineHistory } from "./LineHistory";
 import { NotAppliedNote, NotAppliedProvider } from "./NotApplied";
 import { TraceSourceNote } from "./TraceSourceNote";
 import { OperandValue } from "./TracePanel";
@@ -518,12 +519,15 @@ export function StationaryTrace({
   lineKey,
   extras,
   onOpenDocument,
+  engagementId,
 }: {
   trace: LineTrace;
   decisions?: LineDecisions;
   lineKey: string;
   extras: StationaryExtras;
   onOpenDocument?: OpenDocument;
+  /** Set where the line's history can be read. */
+  engagementId?: string;
 }) {
   const { gwpSet } = extras;
   const ctx: Ctx = { inputs: trace.inputs ?? {}, onOpenDocument };
@@ -565,6 +569,7 @@ export function StationaryTrace({
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} />
         <Results blocks={blocks} ctx={ctx} />
 
+        {engagementId ? <LineHistory engagementId={engagementId} lineKey={lineKey} version={trace} /> : null}
         <StationaryFoot extras={extras} lineKey={lineKey} />
       </div>
     </NotAppliedProvider>

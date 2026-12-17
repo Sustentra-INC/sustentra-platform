@@ -254,6 +254,25 @@ describe("calculation panels in Verification results", () => {
     expect(saved[0]).toMatchObject({ reported_lines: { [STATIONARY]: 3300 } });
   });
 
+  it("History (placeholder) lists the line's decisions from the history route, and says when there are none", async () => {
+    const historyPath = `/engagements/ENG-1/calculation-lines/${encodeURIComponent(STATIONARY)}/history`;
+    await openStationaryTrace();
+    responses.byPath[historyPath] = { line_key: STATIONARY, history: [] };
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByText("No decisions have been made on this line yet.")).toBeTruthy();
+    responses.byPath[historyPath] = {
+      line_key: STATIONARY,
+      history: [{ at: "2026-12-16T10:00:00.000Z", by: "Dana", target: "input", id: "activity.total", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 640000, new_unit: "therm", reason: "Invoice shows less" }],
+    };
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const list = await screen.findByRole("list", { name: "History" });
+    expect(list.textContent).toContain("Dana");
+    expect(list.textContent).toContain("none → 640000 therm");
+    expect(list.textContent).toContain("Invoice shows less");
+    expect(api).toHaveBeenCalledWith(historyPath);
+  });
+
   it("Accept says so when the sign-off fails after the examination is recorded", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     const post = vi.fn(() => Promise.reject(new Error("offline")));

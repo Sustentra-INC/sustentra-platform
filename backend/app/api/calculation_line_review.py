@@ -6,6 +6,7 @@
       {action: accept | edit | reject | revert, value?, unit?, reason?, document_id?}
       (an input's row is ``input_id = "<input>/<row id>"``)
 * GET  /v1/engagements/{id}/calculation-lines/decisions     every current decision, and the orphaned ones (s1_reader)
+* GET  /v1/engagements/{id}/calculation-lines/{line_key}/history   one line's whole decision history, newest first
 
 The rules are ``services/review_field`` (the Methodology review's state machine) with ``services/calc_line_review``'s
 checks; a move they refuse answers 409 (state, or an option that is not available) or 422 (input) with a sentence
@@ -284,6 +285,23 @@ async def list_decisions(
     keys += [str(e["line_key"]) for e in events if category_lock.category_of_target(str(e["line_key"])) in locked]
     placed, orphaned = rules.split_orphans(events, keys)
     return {"decisions": placed, "orphaned_decisions": orphaned}
+
+
+@router.get("/engagements/{engagement_id}/calculation-lines/{line_key}/history", response_model=dict[str, Any])
+async def line_history(
+    line_key: str,
+    engagement_id: str,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """Claire's History for a calculation line: every accept, edit, reject and revert of its choices, inputs and
+    company values (who, when, old and new value, reason), newest first. Read from the stored add-only rows, so a
+    line that was renamed or deleted still shows what was decided on it, and a line never decided has an empty
+    list. Another org's engagement is 404; nothing is written."""
+
+    engagement = await _visible(db, engagement_id, user)
+    _line_key(line_key)
+    return {"line_key": line_key, "history": rules.line_history(await rules.all_events(db, engagement["id"], line_key))}
 
 
 # --- BE-11n: "try it out" ------------------------------------------------------------------------------------------
