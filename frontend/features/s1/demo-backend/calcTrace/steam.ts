@@ -9,23 +9,23 @@ import type { CalcGas, CalcLineGas, CalcLineSteam, CalcLineStep1Row, CalcQuantit
 import type { LineTrace, TraceBlock, TraceColumn, TraceInput, TraceOpSymbol, TraceOperand, TraceOperation, TraceSide, TraceStep } from "../../api/calcTrace";
 import type { ModelLine, ModelRecord } from "../linesModel";
 
-const HUB = "EPA GHG Emission Factors Hub 2025";
+const HUB = "2025 GHG Emission Factors Hub";
 const GASES: CalcGas[] = ["CO2", "CH4", "N2O"];
 const GAS_LABEL: Record<CalcGas, string> = { CO2: "CO₂", CH4: "CH₄", N2O: "N₂O" };
 const UNIT: Record<CalcGas, string> = { CO2: "kg/MMBtu", CH4: "g/MMBtu", N2O: "g/MMBtu" };
 const TO_T: Record<CalcGas, number> = { CO2: 0.001, CH4: 0.000001, N2O: 0.000001 };
-/** EPA Hub Table 7 (row 410) and, for fuel and efficiency, Table 1 natural gas (row 38). */
+/** 2025 GHG Emission Factors Hub, Table 7 (row 410) and, for fuel and efficiency, Table 1 natural gas (row 38). */
 const TABLE7: Record<CalcGas, number> = { CO2: 66.33, CH4: 1.25, N2O: 0.125 };
 const NATURAL_GAS: Record<CalcGas, number> = { CO2: 53.06, CH4: 1, N2O: 0.1 };
 const OPTIONS = [
   { id: "supplier_specific", label: "Supplier-specific", prefix: "supplier_ef.", what: "Factor stated by the supplier" },
   { id: "chp_allocated", label: "CHP allocated", prefix: "chp_ef.", what: "CHP allocation stated by the supplier" },
   { id: "fuel_and_efficiency", label: "Calculated from fuel and efficiency", prefix: "fuel_ef.", what: "" },
-  { id: "epa_table7", label: "EPA default", prefix: "table7.", what: "EPA Hub Table 7, steam and heat" },
+  { id: "epa_table7", label: "EPA default", prefix: "table7.", what: "2025 GHG Emission Factors Hub, Table 7, steam and heat" },
 ] as const;
 const ROUTE = "Location-based: steam energy (MMBtu) × emission factor, per gas, × GWP";
 const EQUATION = "Emissions (t CO₂e) = Σ per gas [ Steam energy (MMBtu) × emission factor × GWP ]";
-const TABLE7_NOTE = "EPA Table 7 is natural gas at 80% efficiency, rounded: 53.06 ÷ 0.80 = 66.325 kg CO₂ per MMBtu, printed as 66.33.";
+const TABLE7_NOTE = "2025 GHG Emission Factors Hub Table 7 is natural gas at 80% efficiency, rounded: 53.06 ÷ 0.80 = 66.325 kg CO₂ per MMBtu, printed as 66.33.";
 const HEAT_CONTENT_SOURCE = "Steam heat content entered under Recalculation inputs";
 const CONVERSION_UNIT = "lb·MMBtu/Mlb·Btu";
 /** The demo's Recalculation inputs: Kent Cannery's steam heat content, Btu per lb. */
@@ -167,7 +167,7 @@ export function steamTrace(line: CalculationLine): LineTrace | null {
       }
       const value = o.id === "epa_table7" ? TABLE7[g] : null;
       inputs[id] = o.id === "epa_table7"
-        ? { id, label: `EPA Table 7 ${GAS_LABEL[g]} factor`, symbol: "EF", kind: "reference", required_for: [o.id], recomputed: reference(TABLE7[g], UNIT[g], `${HUB}, Table 7, row 410`), decidable: false, why_not: why.reference }
+        ? { id, label: `2025 GHG Emission Factors Hub Table 7 ${GAS_LABEL[g]} factor`, symbol: "EF", kind: "reference", required_for: [o.id], recomputed: reference(TABLE7[g], UNIT[g], `${HUB}, Table 7, row 410`), decidable: false, why_not: why.reference }
         : { id, label: `${o.label} ${GAS_LABEL[g]} factor`, symbol: "EF", kind: "reviewer_entered", required_for: [o.id], source_hint: "supplier emission factor statement", recomputed: { value: null, unit: UNIT[g], status: "awaiting_review" }, decidable: true };
       const op = single("ef", value, UNIT[g], id);
       step3.push({ id: `ef.${o.id}.${g}`, label: `${o.label} · ${GAS_LABEL[g]}`, columns: [col("ef", o.what, UNIT[g], true, { sig: 6 })], recomputed: op, ...(o.id === "epa_table7" ? { company: op } : {}), ...(tag ? { tag } : {}) });

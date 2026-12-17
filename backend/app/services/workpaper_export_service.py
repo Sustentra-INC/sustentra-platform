@@ -37,7 +37,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.utils import get_column_letter
 
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
-from backend.app.services import methodology_review
+from backend.app.services import ef_source, methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
 from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
 from backend.app.services.reviewed_evidence import add_exact_copies, exact_copies, inherit_for_parts, set_aside_reason, superseded_ids
@@ -763,7 +763,7 @@ def _ef_source_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
                and i.get("kind") == "scope2_ef_source"]
     rows: list[list[Any]] = []
     for key, label in labels.items():
-        found = [str(e.get("label")) for e in used.get(key) or [] if isinstance(e, Mapping)]
+        found = [ef_source.current_name(str(e.get("label"))) for e in used.get(key) or [] if isinstance(e, Mapping)]
         rows.append([f"Emission factors, {label}", "; ".join(found) if found else "Not calculated"])
     if blocked:
         rows.append(["Scope 2 not calculated", " ".join(dict.fromkeys(str(i.get("message")) for i in blocked))])

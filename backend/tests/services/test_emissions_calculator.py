@@ -1,7 +1,7 @@
 """Recalculation checked against the worked examples in the GHG Required Data workbook.
 
 Expected values are the workbook's own numbers (Claire's examples) or are computed by
-hand in the test from EPA GHG Emission Factors Hub 2025 factors, never from the
+hand in the test from 2025 GHG Emission Factors Hub factors, never from the
 calculator itself.
 """
 
@@ -69,7 +69,7 @@ def test_location_based_reproduces_the_workbook_example() -> None:
 
 def test_location_based_with_exact_epa_factors() -> None:
     result = electricity_location_based(_facilities())
-    assert result.lines[0].steps[1].inputs["EF (NYUP)"]["source"] == "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+    assert result.lines[0].steps[1].inputs["EF (NYUP)"]["source"] == "2025 GHG Emission Factors Hub, Table 6, row 353"
     expected_co2 = (1200 * 240.99 + 800 * 594.74) / 2204.62
     assert result.total_mass_t["CO2"] == pytest.approx(expected_co2)
     assert round(result.total_co2e, 2) == 348.15
@@ -227,5 +227,5 @@ def test_every_step_cites_its_factor_source() -> None:
         for step in line.steps:
             for name, value in step.inputs.items():
                 if name.startswith("EF"):
-                    assert value["source"].startswith("EPA GHG Emission Factors Hub 2025")
+                    assert value["source"].startswith("2025 GHG Emission Factors Hub")
     assert all(g["source"] for g in result.gwp.values())

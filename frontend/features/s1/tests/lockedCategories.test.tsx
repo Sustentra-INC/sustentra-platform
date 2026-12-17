@@ -85,7 +85,7 @@ describe("the results read a locked category as not in scope, never 0", () => {
 describe("Verification on screen", () => {
   const ENGAGEMENT: EngagementConfig = { ...engagementConfig, engagementId: "ENG-1", engagementTeam: [{ name: "Dana", login: "dana" }], signedInLogin: "dana" };
   const REFERENCE: RecalculationReference = {
-    dataset: "EPA GHG Emission Factors Hub 2025", gwp_sets: ["AR5"], default_gwp_set: "AR5", egrid_subregions: [],
+    dataset: "2025 GHG Emission Factors Hub", gwp_sets: ["AR5"], default_gwp_set: "AR5", egrid_subregions: [],
     stationary_fuels: ["Natural Gas"], mobile_fuels: ["Diesel Fuel"], reported_data_points: [],
   };
 

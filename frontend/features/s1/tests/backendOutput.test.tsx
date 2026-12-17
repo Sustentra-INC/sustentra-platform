@@ -172,8 +172,8 @@ describe("the live statement", () => {
     const { unmount } = renderOutput({ ...RESULT, ef_sources_used: { scopes: { scope1: [hub, cfr], scope2_location: [hub], scope2_market: [] }, categories: {} } });
     // One line per scope, as the workpaper's Summary lists them.
     const scope1 = await screen.findByText("Emission factors, Scope 1");
-    expect(scope1.parentElement?.textContent).toContain("EPA GHG Emission Factors Hub 2024 (Hub 2024); EPA 40 CFR 98 Subpart C (Table C-1)");
-    expect((await screen.findByText("Emission factors, Scope 2 location-based")).parentElement?.textContent).toContain("EPA GHG Emission Factors Hub 2024 (Hub 2024)");
+    expect(scope1.parentElement?.textContent).toContain("EPA GHG Emission Factors Hub 2024; EPA 40 CFR 98 Subpart C");
+    expect((await screen.findByText("Emission factors, Scope 2 location-based")).parentElement?.textContent).toContain("EPA GHG Emission Factors Hub 2024");
     expect((await screen.findByText("Emission factors, Scope 2 market-based")).parentElement?.textContent).toContain("Not calculated");
     expect(screen.getByText(/recalculated from reviewed evidence on the EPA GHG Emission Factors Hub 2024, EPA 40 CFR 98 Subpart C\./)).toBeTruthy();
     expect(screen.queryByText(/Hub 2025/)).toBeNull();

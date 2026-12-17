@@ -39,7 +39,7 @@ HUB_2025_XLSX = EF_DIR / "source" / "ghg-emission-factors-hub-2025.xlsx"
 HUB_2024_XLSX = EF_DIR / "source" / "ghg-emission-factors-hub-2024.xlsx"
 SUBPART_C_XML = EF_DIR / "source" / "ecfr-40cfr98-subpartC-2026-11-25.xml"
 
-HUB_2025_JSON_SHA256 = "c5b2a92eab80ffb5c6b44a8cc0d72d79ccf5423b3a498171824cc25e7c81b3da"
+HUB_2025_JSON_SHA256 = "00c686a611c5366a6c370647d7dd7e608bb6039887251ec3165855c5f69dfc57"
 
 # (fuel, workbook row, HHV, kg CO2/mmBtu, g CH4/mmBtu, g N2O/mmBtu). Hub 2024 and 2025 Table 1 differ
 # only in row numbers (2025 has two fewer header rows above Table 1).
@@ -134,7 +134,7 @@ def test_three_sources_are_loadable_by_id() -> None:
     listed = {s["id"]: s for s in emission_factor_sources()}
     assert [s["id"] for s in emission_factor_sources() if s["default"]] == ["epa_ghg_hub_2025"]
     assert "epa_ghg_hub_2024" not in listed and "epa_40cfr98_subpart_c" not in listed
-    assert listed["epa_ghg_hub_2025"]["dataset"] == "EPA GHG Emission Factors Hub 2025"
+    assert listed["epa_ghg_hub_2025"]["dataset"] == "2025 GHG Emission Factors Hub"
     assert listed["epa_ghg_hub_2025"]["stationary_fuel_count"] == 63
     assert emission_factor_source("epa_ghg_hub_2024").dataset == "EPA GHG Emission Factors Hub 2024"
     assert emission_factor_source("epa_40cfr98_subpart_c").dataset.startswith("EPA 40 CFR Part 98 Subpart C")
@@ -152,7 +152,7 @@ def test_unknown_source_id_is_a_named_error() -> None:
 
 def test_default_stays_hub_2025_and_its_data_is_unchanged() -> None:
     default = default_emission_factor_reference()
-    assert default.dataset == "EPA GHG Emission Factors Hub 2025"
+    assert default.dataset == "2025 GHG Emission Factors Hub"
     assert default.data == emission_factor_source("epa_ghg_hub_2025").data
     # The committed 2025 JSON is byte-for-byte what it was before BE-11f, and a fresh build from the
     # unchanged workbook reproduces it exactly.
@@ -162,7 +162,7 @@ def test_default_stays_hub_2025_and_its_data_is_unchanged() -> None:
     # Existing lookups give the same figures and citations.
     ng = default.stationary_fuel("Natural Gas")
     assert ng["per_energy"] == {"co2_kg_per_mmbtu": 53.06, "ch4_g_per_mmbtu": 1, "n2o_g_per_mmbtu": 0.1}
-    assert default.cite(ng) == "EPA GHG Emission Factors Hub 2025, Table 1, row 38"
+    assert default.cite(ng) == "2025 GHG Emission Factors Hub, Table 1, row 38"
 
 
 def test_committed_jsons_match_a_fresh_build() -> None:
@@ -454,7 +454,7 @@ def test_subpart_c_ch4_and_n2o_cite_table_c2_and_hub_citations_are_unchanged(sub
     }
     # Hub 2025: every gas still cites Table 1, as before
     assert _ef_citations(stationary_combustion([fuel], ref=hub_2025)) == {
-        gas: "EPA GHG Emission Factors Hub 2025, Table 1, row 38" for gas in ("CO2", "CH4", "N2O")}
+        gas: "2025 GHG Emission Factors Hub, Table 1, row 38" for gas in ("CO2", "CH4", "N2O")}
     # same numbers from both sources for natural gas
     a = stationary_combustion([fuel], ref=subpart_c).lines[0].mass_t
     b = stationary_combustion([fuel], ref=hub_2025).lines[0].mass_t

@@ -78,7 +78,7 @@
         "GWP": {
          "value": 1924.0,
          "unit": "",
-         "source": "EPA GHG Emission Factors Hub 2025, Table 12, row 575 (IPCC AR5)"
+         "source": "2025 GHG Emission Factors Hub, Table 12, row 575 (IPCC AR5)"
         }
        },
        "result": 46.69007701358,
@@ -99,7 +99,7 @@
    "gwp": {
     "R-410A": {
      "value": 1924.0,
-     "source": "EPA GHG Emission Factors Hub 2025, Table 12, row 575 (IPCC AR5)"
+     "source": "2025 GHG Emission Factors Hub, Table 12, row 575 (IPCC AR5)"
     }
    },
    "biogenic_co2_t": 0.0,
@@ -442,7 +442,7 @@
   "steps": [
    {
     "key": "step_1a",
-    "label": "Step 1a \u00b7 Category results to Scope 1",
+    "label": "Step 1a · Category results to Scope 1",
     "order": 1,
     "after": [],
     "node_keys": [
@@ -464,7 +464,7 @@
    },
    {
     "key": "step_1b",
-    "label": "Step 1b \u00b7 Category results to Scope 2 (location-based and market-based)",
+    "label": "Step 1b · Category results to Scope 2 (location-based and market-based)",
     "order": 2,
     "after": [],
     "node_keys": [
@@ -496,7 +496,7 @@
    },
    {
     "key": "step_2",
-    "label": "Step 2 \u00b7 Inventory totals",
+    "label": "Step 2 · Inventory totals",
     "order": 3,
     "after": [
      "step_1a",

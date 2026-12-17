@@ -120,7 +120,7 @@ def test_scope_2_electricity_on_hub_2024_uses_the_hub_2024_rates() -> None:
     assert cited(kc) == ["EPA GHG Emission Factors Hub 2024, Table 6, row 347"] * 3  # NYUP, as the table lists it
     assert cited(stl) == ["EPA GHG Emission Factors Hub 2024, Table 6, row 349"] * 3  # RFCE
     default = run(mixed_store(), HUB25, **MIXED)["categories"]["purchased_electricity_location_based"]["lines"][0]
-    assert cited(default) == ["EPA GHG Emission Factors Hub 2025, Table 6, row 353"] * 3
+    assert cited(default) == ["2025 GHG Emission Factors Hub, Table 6, row 353"] * 3
 
 
 def test_market_based_with_certificates_uses_the_same_source() -> None:
@@ -162,7 +162,7 @@ def test_the_trace_cites_the_source_the_line_was_calculated_on() -> None:
     default = run(mixed_store(), HUB25, traces=True, **MIXED)
     line = next(ln for ln in default["calculation_lines"] if ln["key"].endswith("electricity:fac-kc01"))
     method = next(c for c in line["trace"]["choices"] if c["id"] == "method")
-    assert method["options"][0]["citation"]["citation"] == "EPA GHG Emission Factors Hub 2025"
+    assert method["options"][0]["citation"]["citation"] == "2025 GHG Emission Factors Hub"
 
 
 # --- Scope 1 and the default source do not move -------------------------------------------------------------------
@@ -219,7 +219,7 @@ def test_steam_and_heat_on_hub_2024_give_the_same_numbers_and_cite_hub_2024() ->
     line = run(thermal_store(), HUB24, facilities=ABC)["categories"]["purchased_steam_location_based"]["lines"][0]
     assert cited(line) == ["EPA GHG Emission Factors Hub 2024, Table 7, row 402"] * 3
     default = run(thermal_store(), HUB25, facilities=ABC)["categories"]["purchased_steam_location_based"]["lines"][0]
-    assert cited(default) == ["EPA GHG Emission Factors Hub 2025, Table 7, row 410"] * 3
+    assert cited(default) == ["2025 GHG Emission Factors Hub, Table 7, row 410"] * 3
 
 
 # --- a source with no Scope 2 table: never another source in its place --------------------------------------------
@@ -277,10 +277,10 @@ def test_steam_fuel_and_efficiency_cites_the_scope_2_sources_table_1() -> None:
     from backend.app.reference.emission_factor_loader import emission_factor_source
     from backend.app.services.calc_trace import _thermal_ef
 
-    for source, edition in ((HUB24, "2024"), (HUB25, "2025")):
+    for source, name in ((HUB24, "Hub 2024"), (HUB25, "2025 GHG Emission Factors Hub")):
         reference = emission_factor_source(source)
         view = scope2_source.view(emission_factor_source(HUB25), source)
         found = _thermal_ef.fuel_factors(view)
-        assert all(f"Hub {edition}" in str(cite.citation) for _, cite in found.values())
+        assert all(name in str(cite.citation) for _, cite in found.values())
         assert found["CO2"][0] == 53.06 == float(reference.stationary_fuel("Natural Gas")["per_energy"][
             "co2_kg_per_mmbtu"])

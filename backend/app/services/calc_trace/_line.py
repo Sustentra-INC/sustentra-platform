@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from backend.app.reference.emission_factor_loader import GWP_DATABASE
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._share import share_input
 from backend.app.services.calc_trace.model import (
@@ -38,6 +39,11 @@ def normalise_unit(text: str) -> str:
 def reference_source(text: str | None) -> SourceRef | None:
     if not text:
         return None
+    if text.startswith(GWP_DATABASE):
+        # The GWP file is one unnumbered table: no table or row. "(August 2024)" is part of its name, not an edition: the
+        # edition stays what it was before the file was named, "2025" for AR5 and none for AR4 and AR6.
+        return SourceRef(kind="reference", dataset=GWP_DATABASE, edition="2025" if text.endswith("AR5") else None,
+                         citation=text)
     found = _SOURCE.match(text)
     year = _YEAR.search(text)
     return SourceRef(kind="reference", dataset=(found.group("dataset") if found else text) or text,

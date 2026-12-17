@@ -22,9 +22,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     }
    ],
@@ -43,9 +43,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     }
    ],
@@ -64,9 +64,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     }
    ],
@@ -85,9 +85,9 @@
      "required_inputs": [],
      "citation": {
       "kind": "reference",
-      "dataset": "EPA GHG Emission Factors Hub",
+      "dataset": "2025 GHG Emission Factors Hub",
       "edition": "2025",
-      "citation": "EPA GHG Emission Factors Hub 2025"
+      "citation": "2025 GHG Emission Factors Hub"
      }
     }
    ],
@@ -186,11 +186,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "2025 GHG Emission Factors Hub",
      "table": "Table 2",
      "row": 107,
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 2, row 107"
+     "citation": "2025 GHG Emission Factors Hub, Table 2, row 107"
     }
    },
    "decidable": true
@@ -207,11 +207,9 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
-     "table": "Table 11",
-     "row": 524,
+     "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 11, row 524 (IPCC AR5)"
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
     }
    },
    "decidable": false,
@@ -229,11 +227,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "2025 GHG Emission Factors Hub",
      "table": "Table 4",
      "row": 256,
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 4, row 256"
+     "citation": "2025 GHG Emission Factors Hub, Table 4, row 256"
     }
    },
    "decidable": true
@@ -250,11 +248,9 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
-     "table": "Table 11",
-     "row": 525,
+     "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)"
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
     }
    },
    "decidable": false,
@@ -272,11 +268,11 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
+     "dataset": "2025 GHG Emission Factors Hub",
      "table": "Table 4",
      "row": 256,
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 4, row 256"
+     "citation": "2025 GHG Emission Factors Hub, Table 4, row 256"
     }
    },
    "decidable": true
@@ -293,11 +289,9 @@
     "status": "reference",
     "source": {
      "kind": "reference",
-     "dataset": "EPA GHG Emission Factors Hub 2025",
-     "table": "Table 11",
-     "row": 526,
+     "dataset": "GWP (Global-Warming-Potential) Values (August 2024)",
      "edition": "2025",
-     "citation": "EPA GHG Emission Factors Hub 2025, Table 11, row 526 (IPCC AR5)"
+     "citation": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
     }
    },
    "decidable": false,

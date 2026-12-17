@@ -36,7 +36,7 @@ const ELECTRICITY = "s2:purchased_energy:electricity:fac-kc01";
 
 const RESULT = { ...(liveExample as unknown as Recalculation), engagement_id: "ENG-1", calculation_lines: LINES, ...unplacedExample } as unknown as Recalculation;
 const REFERENCE: RecalculationReference = {
-  dataset: "EPA GHG Emission Factors Hub 2025",
+  dataset: "2025 GHG Emission Factors Hub",
   gwp_sets: ["AR4", "AR5", "AR6"],
   default_gwp_set: "AR5",
   egrid_subregions: [{ egrid_subregion: "NYUP", name: "NPCC Upstate NY" }],
@@ -88,7 +88,7 @@ function traceWithChoices() {
   t.choices = [
     ...t.choices.map((c) => (c.id === "equation:CH4" ? { ...c, options: (c.options ?? []).map((o) => (o.id === "eq_2" ? { ...o, available: true, why_unavailable: undefined } : o)) } : c)),
     { id: "unit_conversion", label: "Unit conversion", options: [opt("therm_to_mmbtu", "therms → mmBtu × 0.1"), opt("none", "No conversion × 1")], chosen: "therm_to_mmbtu", chosen_by: "default" },
-    { id: "ef_source", label: "Emission factor source", options: [opt("epa_2025", "EPA GHG Emission Factors Hub 2025"), opt("epa_2024", "EPA GHG Emission Factors Hub 2024")], chosen: "epa_2025", chosen_by: "default" },
+    { id: "ef_source", label: "Emission factor source", options: [opt("epa_2025", "2025 GHG Emission Factors Hub"), opt("epa_2024", "EPA GHG Emission Factors Hub 2024")], chosen: "epa_2025", chosen_by: "default" },
     { id: "hhv_source", label: "Heat content source", options: [opt("bill", "Heat content on the bills"), opt("default", "Typical heat content of the emission factor source")], chosen: "default", chosen_by: "default" },
   ];
   t.steps = t.steps.map((st) => ({ ...st, blocks: (st.blocks ?? []).map((b) => (b.id === "conversion" ? { ...b, choice_id: "unit_conversion" } : b)) }));
@@ -187,7 +187,7 @@ describe("calculation panels in Verification results", () => {
     fireEvent.click(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const method = screen.getByRole("region", { name: "Calculation method" });
-    expect(within(method).getByText(/EPA GHG Emission Factors Hub 2025/)).toBeTruthy();
+    expect(within(method).getByText(/2025 GHG Emission Factors Hub/)).toBeTruthy();
     expect(within(method).getByText(/equation chosen per gas/)).toBeTruthy();
 
     const step1 = block("Step 1 · Activity data");
@@ -238,7 +238,7 @@ describe("calculation panels in Verification results", () => {
 
   it("method pill names the backend's method and edition", async () => {
     await openStationaryTrace();
-    expect(within(block("Calculation method")).getByText(/Energy content × per-MMBtu factor \(Eq\. 1\) · EPA GHG Emission Factors Hub 2025/)).toBeTruthy();
+    expect(within(block("Calculation method")).getByText(/Energy content × per-MMBtu factor \(Eq\. 1\) · 2025 GHG Emission Factors Hub/)).toBeTruthy();
   });
 
   it("keeps Edit company figures on a stationary line, in the Step 1 header", async () => {

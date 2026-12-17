@@ -2091,7 +2091,7 @@ class EngagementRecalculationService:
             known = types.get((str(group["vehicle_type"]).lower(), str(group["factor_fuel_type"]).lower(), on_road))
             if known is None:
                 ask(f"no {'on-road' if on_road else 'non-road'} CH4/N2O factor for this vehicle type and fuel "
-                    f"in the EPA Hub ({'Tables 3-4' if on_road else 'Table 5'}).")
+                    f"in the 2025 GHG Emission Factors Hub ({'Tables 3-4' if on_road else 'Table 5'}).")
                 continue
             source = f"vehicle group: {label}"
             if on_road:

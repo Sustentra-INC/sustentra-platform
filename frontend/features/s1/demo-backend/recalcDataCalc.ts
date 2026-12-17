@@ -17,7 +17,7 @@ import { fugitiveLine } from "./calcTrace/fugitive";
 import { steamLine } from "./calcTrace/steam";
 import { DEFAULT_VEHICLE_GROUP, buildModel, engagementNow, recordsOn, shareInPeriod, type Model, type ModelLine, type ModelRecord } from "./linesModel";
 
-const HUB = "EPA GHG Emission Factors Hub 2025";
+const HUB = "2025 GHG Emission Factors Hub";
 export const GASES: CalcGas[] = ["CO2", "CH4", "N2O"];
 const LB_PER_T = 2204.62;
 
@@ -30,7 +30,7 @@ const GWPS: Record<string, { CO2: number; CH4: number; N2O: number; r404a: numbe
 };
 const GWP_ROW: Record<CalcGas, number> = { CO2: 524, CH4: 525, N2O: 526 };
 
-/** eGRID2023 total-output factors (EPA Hub Table 6), lb per MWh. */
+/** eGRID2023 total-output factors (2025 GHG Emission Factors Hub, Table 6), lb per MWh. */
 export const EGRID: Record<string, { name: string; row: number; CO2: number; CH4: number; N2O: number }> = {
   NWPP: { name: "WECC Northwest", row: 350, CO2: 631.705, CH4: 0.054, N2O: 0.008 },
   CAMX: { name: "WECC California", row: 342, CO2: 436.655, CH4: 0.025, N2O: 0.003 },
@@ -212,7 +212,7 @@ export function regionOf(facilityName: string, address: string | undefined, inpu
   if (chosen) return { region: chosen, source: "chosen under Recalculation inputs" };
   const zip = /(\d{5})(?:-\d{4})?\s*$/.exec(address ?? "")?.[1];
   const found = zip ? ZIP_SUBREGION[zip]?.[0] : undefined;
-  return found ? { region: found, source: `ZIP code ${zip} (EPA Power Profiler, eGRID2023)` } : { region: null, source: null };
+  return found ? { region: found, source: `ZIP code ${zip} (eGRID2023)` } : { region: null, source: null };
 }
 
 export function calculate(): Calculated {

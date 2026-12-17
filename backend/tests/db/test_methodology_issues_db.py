@@ -92,7 +92,7 @@ def test_a_factor_row_that_names_another_database_year_than_the_workbook_shows_a
 
 def test_a_scope_2_factor_row_never_has_a_mismatch_and_cannot_be_resolved() -> None:
     eid = create()["id"]
-    workbook(eid, {"ef_source": "EPA GHG Emission Factors Hub 2025"})
+    workbook(eid, {"ef_source": "2025 GHG Emission Factors Hub"})
     scope2 = add_row(eid, "factor:scope2").json()["field"]["field_id"]
     assert act(eid, scope2, "edit", {"value": {"database": "eGRID", "edition": "2023", "source_id": None}}).status_code == 200
     assert issue(eid, scope2) is None

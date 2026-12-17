@@ -99,7 +99,7 @@ export function summaryLines(data: MethodologyReviewData): string[] {
     .filter((d) => d.kind === "factor" && shown(d.fieldId))
     .map((d) => currentValue(rec.get(d.fieldId)))
     .filter(hasValue)
-    .map((v) => (isObject(v) && typeof v.database === "string" && v.database ? `${v.database}${typeof v.edition === "string" && v.edition ? ` (${v.edition})` : ""}` : valueText(v)));
+    .map((v) => (isObject(v) && typeof v.database === "string" && v.database ? v.database : valueText(v)));
   if (factors.length) methods.push(`Emission factors: ${factors.join(", ")}.`);
   const gwp = val("gwp");
   if (isObject(gwp) && typeof gwp.set === "string" && gwp.set) {

@@ -30,7 +30,7 @@ def _kc_gas_co2e(result: dict) -> dict[str, float]:
 
 
 def test_ar5_versus_ar6_changes_the_ch4_and_n2o_contribution_on_a_natural_gas_line() -> None:
-    # Kansas City Plant natural gas: 30,000 + 35,000 = 65,000 MMBtu (EPA Hub Table 1: 1 g CH4, 0.1 g N2O per MMBtu)
+    # Kansas City Plant natural gas: 30,000 + 35,000 = 65,000 MMBtu (2025 GHG Emission Factors Hub, Table 1: 1 g CH4, 0.1 g N2O per MMBtu)
     #   CH4 = 65,000 x 1 g   = 65,000 g   = 0.065 t      N2O = 65,000 x 0.1 g = 6,500 g = 0.0065 t
     #   CO2 = 65,000 x 53.06 kg = 3,448,900 kg = 3,448.9 t (no GWP, 1)
     ar5 = _run(choice_from_record(_record("accepted", "AR5")))

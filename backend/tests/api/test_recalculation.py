@@ -138,7 +138,7 @@ def test_reference_lists_the_input_choices(act_as) -> None:
         body = client.get("/v1/reference/recalculation").json()
     assert body["gwp_sets"] == ["AR4", "AR5", "AR6"] and body["default_gwp_set"] == "AR5"
     assert len(body["egrid_subregions"]) == 28 and len(body["stationary_fuels"]) == 63
-    assert body["dataset"] == "EPA GHG Emission Factors Hub 2025"  # the default stays Hub 2025
+    assert body["dataset"] == "2025 GHG Emission Factors Hub"  # the default stays Hub 2025
     # PRO-7 A1: Claire's four sources (retired ones are not offered); edition is deprecated (the Year column is dropped), the source's year
     assert [(s["id"], s["default"], s["available"]) for s in body["ef_sources"]] == [
         ("epa_ghg_hub_2025", True, True), ("green_e_residual_mix_2025", False, False),

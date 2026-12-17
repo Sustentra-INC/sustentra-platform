@@ -39,8 +39,8 @@ function methodLabel(trace: LineTrace): string {
   const option = method?.options.find((o) => o.id === method.chosen);
   if (!option) return DASH;
   const cite = option.citation;
-  const edition = cite?.citation ?? [cite?.dataset, cite?.edition].filter(Boolean).join(" ");
-  return edition ? `${option.label} · ${edition}` : option.label;
+  const source = cite?.citation ?? cite?.dataset;
+  return source ? `${option.label} · ${source}` : option.label;
 }
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -535,7 +535,7 @@ export function StationaryTrace({
   const step1 = blocks.find((b) => b.id === "activity");
   const step2 = blocks.find((b) => b.id === "conversion");
   const efSource = Object.values(trace.inputs ?? {}).find((i) => i.id.startsWith("ef."))?.recomputed?.source;
-  const efLabel = efSource ? (efSource.citation ?? [efSource.dataset, efSource.edition].filter(Boolean).join(" ")) || null : null;
+  const efLabel = efSource ? (efSource.citation ?? efSource.dataset) || null : null;
   // A not-applied decision is said on its input or choice; one whose target is gone is said on the line.
   const notApplied = decisions?.not_applied ?? [];
   const choices = trace.choices ?? [];

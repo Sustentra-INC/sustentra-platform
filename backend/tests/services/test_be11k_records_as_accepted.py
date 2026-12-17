@@ -3,7 +3,7 @@ an accepted value counts. Since 9 Dec 2026 a record counts only for the days of 
 reporting period: a bill across the boundary counts its share, one wholly outside counts zero (BE-11k had counted both
 in full). Expected values are worked by hand.
 
-Natural gas, Kansas City Plant, EPA Hub Table 1 (AR5): 53.06 kg CO2, 1 g CH4 and 0.1 g N2O per MMBtu."""
+Natural gas, Kansas City Plant, 2025 GHG Emission Factors Hub, Table 1 (AR5): 53.06 kg CO2, 1 g CH4 and 0.1 g N2O per MMBtu."""
 
 from __future__ import annotations
 

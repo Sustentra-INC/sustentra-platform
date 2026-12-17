@@ -1,4 +1,4 @@
-"""Stationary combustion trace: fuel (or energy) x per-unit factor, per gas (EPA Hub Table 1), and the equation
+"""Stationary combustion trace: fuel (or energy) x per-unit factor, per gas (2025 GHG Emission Factors Hub, Table 1), and the equation
 picker (C1): Eq. 1, Eq. 2 or Eq. 3 for each gas.
 
 * Eq. 1: fuel x EF1 (per unit of fuel, or per MMBtu when the fuel is measured in energy). What every line is

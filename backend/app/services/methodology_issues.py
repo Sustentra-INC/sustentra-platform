@@ -60,11 +60,11 @@ _GWP_SET_OF: dict[str, dict[float, str]] = {
 
 # The families of emission factor databases, for the words that ``ef_source.normalise`` does not map to a loaded source.
 _FAMILIES = (
-    ("EPA GHG Emission Factors Hub", re.compile(r"\b(emission\s+factors?\s+hub|ghg\s+emission\s+factors?|ghg\s+hub|epa\s+hub)\b", re.I)),
+    ("2025 GHG Emission Factors Hub", re.compile(r"\b(emission\s+factors?\s+hub|ghg\s+emission\s+factors?|ghg\s+hub|epa\s+hub)\b", re.I)),
     ("40 CFR Part 98", re.compile(r"\b(40\s*cfr|cfr\s*(part\s*)?98|part\s*98|subpart\s*c)\b", re.I)),
-    ("eGRID", re.compile(r"\begrid\b", re.I)),
-    ("Green-e residual mix", re.compile(r"\b(green-?e|residual\s+mix)\b", re.I)),
-    ("UK Government conversion factors", re.compile(r"\b(defra|desnz|beis|uk\s+government|government\s+ghg\s+conversion)\b", re.I)),
+    ("eGRID2023", re.compile(r"\begrid\b", re.I)),
+    ("2025 Green-e Residual Mix Emissions Rates (2023 Data)", re.compile(r"\b(green-?e|residual\s+mix)\b", re.I)),
+    ("2026 Government GHG Conversion Factors for Company Reporting", re.compile(r"\b(defra|desnz|beis|uk\s+government|government\s+ghg\s+conversion)\b", re.I)),
     ("The Climate Registry", re.compile(r"\bclimate\s+registry\b", re.I)),
     ("IPCC", re.compile(r"\bipcc\b", re.I)),
 )
