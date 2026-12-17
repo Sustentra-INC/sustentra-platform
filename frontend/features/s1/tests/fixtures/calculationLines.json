@@ -74,7 +74,7 @@
           "ef": {
             "value": 53.06,
             "unit": "kg CO₂/MMBtu",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 1"
+            "source": "2025 GHG Emission Factors Hub, Table 1"
           },
           "unit_conversion": 0.001,
           "mass_t": 3448.9,
@@ -96,7 +96,7 @@
           "ef": {
             "value": 0.001,
             "unit": "kg CH₄/MMBtu",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 3"
+            "source": "2025 GHG Emission Factors Hub, Table 3"
           },
           "unit_conversion": 0.001,
           "mass_t": 0.065,
@@ -118,7 +118,7 @@
           "ef": {
             "value": 0.0001,
             "unit": "kg N₂O/MMBtu",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 3"
+            "source": "2025 GHG Emission Factors Hub, Table 3"
           },
           "unit_conversion": 0.001,
           "mass_t": 0.0065,
@@ -183,7 +183,7 @@
             "ef": {
               "value": 53.06,
               "unit": "kg CO₂/MMBtu",
-              "source": "EPA GHG Emission Factors Hub 2025, Table 1"
+              "source": "2025 GHG Emission Factors Hub, Table 1"
             },
             "unit_conversion": 0.001,
             "mass_t": 3448.9,
@@ -203,7 +203,7 @@
             "ef": {
               "value": 0.001,
               "unit": "kg CH₄/MMBtu",
-              "source": "EPA GHG Emission Factors Hub 2025, Table 3"
+              "source": "2025 GHG Emission Factors Hub, Table 3"
             },
             "unit_conversion": 0.001,
             "mass_t": 0.065,
@@ -223,7 +223,7 @@
             "ef": {
               "value": 0.0001,
               "unit": "kg N₂O/MMBtu",
-              "source": "EPA GHG Emission Factors Hub 2025, Table 3"
+              "source": "2025 GHG Emission Factors Hub, Table 3"
             },
             "unit_conversion": 0.001,
             "mass_t": 0.0065,
@@ -325,7 +325,7 @@
           "ef": {
             "value": 93.8,
             "unit": "kg CO₂/MMBtu",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 1"
+            "source": "2025 GHG Emission Factors Hub, Table 1"
           },
           "unit_conversion": 0.001,
           "mass_t": 46.9,
@@ -345,7 +345,7 @@
           "ef": {
             "value": 0.0072,
             "unit": "kg CH₄/MMBtu",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 3"
+            "source": "2025 GHG Emission Factors Hub, Table 3"
           },
           "unit_conversion": 0.001,
           "mass_t": 0.0036,
@@ -365,7 +365,7 @@
           "ef": {
             "value": 0.0036,
             "unit": "kg N₂O/MMBtu",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 3"
+            "source": "2025 GHG Emission Factors Hub, Table 3"
           },
           "unit_conversion": 0.001,
           "mass_t": 0.0018,
@@ -474,7 +474,7 @@
           "ef": {
             "value": 10.21,
             "unit": "kg CO₂/gal",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 2"
+            "source": "2025 GHG Emission Factors Hub, Table 2"
           },
           "unit_conversion": 0.001,
           "mass_t": 122.52,
@@ -494,7 +494,7 @@
           "ef": {
             "value": 0.0051,
             "unit": "g CH₄/mi",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 5"
+            "source": "2025 GHG Emission Factors Hub, Table 5"
           },
           "unit_conversion": 0.000001,
           "mass_t": 0.000459,
@@ -514,7 +514,7 @@
           "ef": {
             "value": 0.0048,
             "unit": "g N₂O/mi",
-            "source": "EPA GHG Emission Factors Hub 2025, Table 5"
+            "source": "2025 GHG Emission Factors Hub, Table 5"
           },
           "unit_conversion": 0.000001,
           "mass_t": 0.000432,

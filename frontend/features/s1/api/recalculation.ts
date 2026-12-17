@@ -14,7 +14,7 @@ import type {
 /**
  * Emissions recalculation for an engagement (GET /engagements/{id}/recalculation).
  * The backend recalculates Scope 1 and Scope 2 from reviewed evidence only, on the
- * EPA GHG Emission Factors Hub 2025, following the equations in Claire's GHG Required
+ * 2025 GHG Emission Factors Hub, following the equations in Claire's GHG Required
  * Data workbook, and compares each reported data point to the recalculated value.
  * Its inputs live in the engagement's settings.recalculation.
  */
@@ -223,7 +223,7 @@ export function leftOutMessage(item: { record: string; period: string; reason?: 
       "Protocol reports these outside Scope 1, so it is not counted.";
   }
   if (reason === "purchased_cooling_not_calculated") {
-    return `${item.record}: purchased cooling (chilled water) is not calculated yet. The EPA Hub has no ` +
+    return `${item.record}: purchased cooling (chilled water) is not calculated yet. The 2025 GHG Emission Factors Hub has no ` +
       "default factor for it, so it is not counted.";
   }
   return reason === "outside_reporting_period"
@@ -830,7 +830,7 @@ export function efSourceRows(result: Pick<Recalculation, "ef_sources_used">): { 
   const names = { scope1: "Scope 1", scope2_location: "Scope 2 location-based", scope2_market: "Scope 2 market-based" } as const;
   return (Object.keys(names) as (keyof typeof names)[]).map((key) => ({
     label: `Emission factors, ${names[key]}`,
-    value: (scopes[key] ?? []).map((s) => `${s.label} (${s.edition})`).join("; ") || "Not calculated",
+    value: (scopes[key] ?? []).map((s) => s.label).join("; ") || "Not calculated",
   }));
 }
 
@@ -952,7 +952,7 @@ export function zipFromAddress(address: string | null | undefined): string | nul
   return match ? match[1] : null;
 }
 
-/** eGRID subregions for a ZIP code (EPA Power Profiler, eGRID2023); [] when EPA does not list it. */
+/** eGRID subregions for a ZIP code (eGRID2023); [] when EPA does not list it. */
 export function lookupEgridZip(zip: string): Promise<string[]> {
   return api<{ zip: string; subregions: string[] }>(`/reference/egrid-zip/${encodeURIComponent(zip)}`).then(
     (body) => body.subregions,
@@ -989,7 +989,7 @@ const SOURCES: Record<string, CategoryKey[]> = {
 };
 
 const THERMAL_FORMULA =
-  "Per facility: gas mass = MMBtu delivered × EF (EPA Hub Table 7: 66.33 kg CO₂, 1.25 g CH₄, 0.125 g N₂O per MMBtu; " +
+  "Per facility: gas mass = MMBtu delivered × EF (2025 GHG Emission Factors Hub, Table 7: 66.33 kg CO₂, 1.25 g CH₄, 0.125 g N₂O per MMBtu; " +
   "steam by weight × its heat content). CO₂e = Σ gas mass × GWP.";
 
 const FORMULA: Record<CategoryKey, string> = {
@@ -1002,8 +1002,8 @@ const FORMULA: Record<CategoryKey, string> = {
   fugitive_refrigerants:
     "Per refrigerant (simplified material balance): emissions = (P_N − C_N) + P_S + (C_D − R_D). P_S is " +
     "refrigerant added when servicing; P_N and C_N are refrigerant charged into new equipment and its full charge; " +
-    "C_D and R_D are the full charge of retired equipment and what was recovered. CO₂e = mass × GWP (EPA Hub " +
-    "Table 11, blends Table 12).",
+    "C_D and R_D are the full charge of retired equipment and what was recovered. CO₂e = mass × GWP (GWP (Global-Warming-Potential) " +
+    "Values (August 2024); blends 2025 GHG Emission Factors Hub, Table 12).",
   purchased_electricity_location_based:
     "Per facility: gas mass (t) = MWh × eGRID subregion factor (lb/MWh) ÷ 2,204.62. CO₂e = Σ gas mass × GWP.",
   purchased_electricity_market_based:
@@ -1034,7 +1034,7 @@ export const FLAG_NOTE: Record<string, string> = {
   model_year_older_than_table:
     "A vehicle older than the EPA table's first model year uses that first year's factor.",
   no_certificates_market_equals_location: "No certificates entered, so market-based equals location-based.",
-  grid_region_from_zip: "A facility's eGRID subregion came from its ZIP code (EPA Power Profiler, eGRID2023).",
+  grid_region_from_zip: "A facility's eGRID subregion came from its ZIP code (eGRID2023).",
   certificates_exceed_consumption: "Certificates exceed consumption; coverage was capped at 100%.",
   unit_converted: "Quantities were converted to the EPA factor's unit.",
   negative_refrigerant_emissions:
@@ -1482,7 +1482,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
 
   fuelRule(
     "COV-S1-STATIONARY",
-    "Fuel burned on site is recalculated from reviewed bills with EPA Hub Table 1 factors",
+    "Fuel burned on site is recalculated from reviewed bills with 2025 GHG Emission Factors Hub, Table 1 factors",
     result.categories.stationary_combustion,
     "CT-S1-FUELQTY",
     "stationary",
@@ -1490,7 +1490,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
   );
   fuelRule(
     "COV-S1-MOBILE",
-    "Vehicle fuel is recalculated from reviewed fuel records with EPA Hub Table 2 factors",
+    "Vehicle fuel is recalculated from reviewed fuel records with 2025 GHG Emission Factors Hub, Table 2 factors",
     result.categories.mobile_combustion,
     "CT-S1-MOBFUEL",
     "mobile",
@@ -1504,7 +1504,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
   if (regions.length || elecWaiting.length) {
     rules.push({
       ruleId: "COV-S2-LOCATION",
-      assertion: "Purchased electricity is recalculated with each facility's eGRID subregion factor (EPA Hub Table 6)",
+      assertion: "Purchased electricity is recalculated with each facility's eGRID subregion factor (2025 GHG Emission Factors Hub, Table 6)",
       appliesTo: elecAppliesTo,
       status: "inputs_missing",
       missingBecause: elecWaiting.length ? "awaiting_review" : "needs_input",
@@ -1517,7 +1517,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
   } else if (location) {
     rules.push({
       ruleId: "COV-S2-LOCATION",
-      assertion: "Purchased electricity is recalculated with each facility's eGRID subregion factor (EPA Hub Table 6)",
+      assertion: "Purchased electricity is recalculated with each facility's eGRID subregion factor (2025 GHG Emission Factors Hub, Table 6)",
       appliesTo: elecAppliesTo,
       status: "inputs_present",
       reason: `${location.lines.length} facilit${location.lines.length === 1 ? "y" : "ies"}: ${location.lines.map((l) => l.key).join(", ")}.`,
@@ -1525,7 +1525,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
   } else {
     rules.push({
       ruleId: "COV-S2-LOCATION",
-      assertion: "Purchased electricity is recalculated with each facility's eGRID subregion factor (EPA Hub Table 6)",
+      assertion: "Purchased electricity is recalculated with each facility's eGRID subregion factor (2025 GHG Emission Factors Hub, Table 6)",
       appliesTo: elecAppliesTo,
       ...nothingCounted(
         result,
@@ -1638,7 +1638,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
       reason: [
         category ? `Recalculated so far: ${category.lines.map((l) => l.key).join(", ")}` : "",
         waiting.length ? `${count(waiting.length, "record")} awaiting review (${listed(waiting)})` : "",
-        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key ?? ""))} (not in the EPA Hub)` : "",
+        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
         amounts.length ? amounts.map((a) => a.message).join(" ") : "",
       ].filter(Boolean).join(". ") + "." + hcfcNote,
     };

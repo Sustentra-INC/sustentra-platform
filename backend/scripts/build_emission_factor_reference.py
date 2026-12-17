@@ -250,7 +250,7 @@ def gwp_blends(rows: list[Row]) -> list[dict[str, Any]]:
 # Per edition: the dataset name and the eGRID vintage printed on the units line. Hub 2025 stays
 # byte-identical to the committed JSON; Hub 2024 is the edition EPA posted before it.
 EDITIONS: dict[str, dict[str, Any]] = {
-    "2025": {"dataset": "EPA GHG Emission Factors Hub 2025", "egrid": "eGRID2023", "zero_text": False},
+    "2025": {"dataset": "2025 GHG Emission Factors Hub", "egrid": "eGRID2023", "zero_text": False},
     "2024": {"dataset": "EPA GHG Emission Factors Hub 2024", "egrid": "eGRID2022", "zero_text": True},
 }
 

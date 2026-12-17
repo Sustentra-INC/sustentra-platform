@@ -199,9 +199,10 @@ type SourceRef =
 
 /** The kind of reference a citation names, read from its own words. */
 function referenceKind(entry: string): string {
-  if (/egrid/i.test(entry)) return "eGRID";
+  if (/^GWP \(Global/i.test(entry)) return "GWP (Global-Warming-Potential) Values (August 2024)";
+  if (/\bHub\b/i.test(entry)) return "2025 GHG Emission Factors Hub";
+  if (/egrid/i.test(entry)) return "eGRID2023";
   if (/ipcc|\bAR[4-6]\b/i.test(entry)) return "IPCC assessment report";
-  if (/\bEPA\b.*\bHub\b|\bHub\b/i.test(entry)) return "EPA Hub table";
   return "Reference entry";
 }
 

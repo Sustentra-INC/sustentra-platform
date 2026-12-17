@@ -190,7 +190,7 @@ Choices for the Setup and recalculation inputs.
 
 | Field | Type | Notes |
 |---|---|---|
-| `dataset` | string | the default emission factor dataset name (EPA GHG Emission Factors Hub 2025) |
+| `dataset` | string | the default emission factor dataset name (`2025 GHG Emission Factors Hub`; `dataset` of a factor citation is the source name exactly as its file is named, and a single gas's GWP is cited `GWP (Global-Warming-Potential) Values (August 2024), <gas>, <AR set>` with no table or row) |
 | `ef_sources` | array of `{id, name, edition (deprecated), available, supplies[], files[{name, sha256}], default}` (PRO-7 A1: `edition` is deprecated and still sent, the source's year, never empty; a source with `available: true` also has `dataset, source_file, source_sha256, stationary_fuel_count`) | the emission factor sources offered, by id, from `reference-data/emission-factors/sources.json`: `epa_ghg_hub_2025` (`default: true`, available), and `green_e_residual_mix_2025`, `egrid_2023`, `desnz_ghg_conversion_2026` (`available: false` until their values are loaded: listed with the `supplies` tables they will give, never used for a number). `name` is the source's file name without its extension. `supplies` is a list of `stationary`, `mobile`, `steam_heat`, `electricity_location`, `electricity_residual`. The retired `epa_ghg_hub_2024` and `epa_40cfr98_subpart_c` still load for engagements that accepted them but are not listed. A scope's source comes from the Methodology review and a stationary line can be moved to another (BE-11e: `ef_sources` on the Methodology and recalculation responses, the line choice `ef_source`). `stationary_fuels` still lists the Hub 2025 names |
 | `gwp_sets` | string[] | e.g. `["AR4","AR5","AR6"]` |
 | `default_gwp_set` | string | |
@@ -206,6 +206,6 @@ Choices for the Setup and recalculation inputs.
 ## GET /api/v1/reference/egrid-zip/{zip_code}  `[live on staging]`
 
 - Who: as above. Path: `zip_code`, 5 digits.
-- Response `200`: `{ "zip": "98032", "subregions": ["NWPP"], "dataset": "eGRID2023" }`. One subregion is definitive; several mean the utility decides.
+- Response `200`: `{ "zip": "98032", "subregions": ["NWPP"], "dataset": "eGRID2023" }` (the ZIP citation on a facility now reads `ZIP 98032 (eGRID2023)`, was `ZIP 98032 (EPA Power Profiler ZIP Code Tool v14.2 (eGRID2023 rev 1))`). One subregion is definitive; several mean the utility decides.
 - Errors: `422 A ZIP code is 5 digits.`, `404 ZIP code 98032 is not in the EPA lookup.` (the code is in the sentence), `401`.
 - UI notes: the facility "look up grid region" helper.

@@ -148,6 +148,26 @@ def label_of(source_id: str) -> str:
     return SHORT_LABEL.get(source_id, source_id)
 
 
+# Labels this system showed before the database names were adopted (Claire, 16 Dec 2026), by the name each is shown as now.
+# A stored value (a saved recalculation, a workpaper line, a trace citation) that still carries one is read as the new name.
+# The retired Hub 2024 and 40 CFR 98 sources are not among the five names and keep theirs.
+LEGACY_NAMES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:U\.?S\.?\s+)?EPA\s+GHG\s+Emission\s+Factors\s+Hub\s+2025\b", re.I), "2025 GHG Emission Factors Hub"),
+    (re.compile(r"\b(?:U\.?S\.?\s+)?EPA\s+GHG\s+Emission\s+Factors\s+Hub\b(?!\s+20\d\d)", re.I), "2025 GHG Emission Factors Hub"),
+    (re.compile(r"\bGreen-e\s+residual\s+mix\b(?!\s+emissions)", re.I), "2025 Green-e Residual Mix Emissions Rates (2023 Data)"),
+    (re.compile(r"\bEPA\s+Power\s+Profiler\s+ZIP\s+Code\s+Tool\s+v14\.2\s+\(eGRID2023\s+rev\s+1\)", re.I), "eGRID2023"),
+)
+
+
+def current_name(text: str) -> str:
+    """``text`` with any label this system used to show for an emission factor source replaced by its database name now
+    ("EPA GHG Emission Factors Hub 2025, Table 6, row 353" reads "2025 GHG Emission Factors Hub, Table 6, row 353")."""
+
+    for pattern, name in LEGACY_NAMES:
+        text = pattern.sub(name, text)
+    return text
+
+
 def edition_of(source_id: str) -> str:
     """The edition text a trace cites. Not part of any list payload (the Year column is dropped)."""
 

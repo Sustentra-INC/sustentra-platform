@@ -1,5 +1,5 @@
 {
-  "dataset": "EPA GHG Emission Factors Hub 2025",
+  "dataset": "2025 GHG Emission Factors Hub",
   "source_file": "ghg-emission-factors-hub-2025.xlsx",
   "source_sha256": "43afb91d79b2ae765b3a447549d9e1021a144a407cec5eb804be9fcf69a668a7",
   "sheet": "Emission Factors Hub",

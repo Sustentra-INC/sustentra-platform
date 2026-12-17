@@ -343,8 +343,8 @@ describe("the calculation panel on live data", () => {
     });
     expect(gas.steps[0].how[2].source).toMatchObject({
       kind: "basis",
-      title: "EPA GHG Emission Factors Hub 2025",
-      text: "EF = 53.06 kg CO₂ per mmBtu, cited from EPA GHG Emission Factors Hub 2025, Table 1, row 38.",
+      title: "2025 GHG Emission Factors Hub",
+      text: "EF = 53.06 kg CO₂ per mmBtu, cited from 2025 GHG Emission Factors Hub, Table 1, row 38.",
     });
     const gwp = gas.steps[3].how.find((c) => c.text === "GWP 28");
     expect(gwp?.source).toMatchObject({ kind: "basis", title: "GWP of CH₄ (AR5)" });
@@ -703,7 +703,7 @@ describe("the demo's boxes", () => {
 /* ------------------------------------ the screen ------------------------------------ */
 
 const REFERENCE: RecalculationReference = {
-  dataset: "EPA GHG Emission Factors Hub 2025",
+  dataset: "2025 GHG Emission Factors Hub",
   gwp_sets: ["AR5", "AR6"],
   default_gwp_set: "AR5",
   egrid_subregions: [{ egrid_subregion: "NYUP", name: "NPCC Upstate NY" }],

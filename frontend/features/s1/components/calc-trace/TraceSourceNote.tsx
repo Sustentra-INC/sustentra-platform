@@ -13,9 +13,10 @@ import type { TraceSourceRef } from "../../api/calcTrace";
  */
 
 const REFERENCE_KIND = (citation: string): string => {
-  if (/egrid/i.test(citation)) return "eGRID";
+  if (/^GWP \(Global/i.test(citation)) return "GWP (Global-Warming-Potential) Values (August 2024)";
+  if (/\bHub\b/i.test(citation)) return "2025 GHG Emission Factors Hub";
+  if (/egrid/i.test(citation)) return "eGRID2023";
   if (/ipcc|\bAR[4-6]\b/i.test(citation)) return "IPCC assessment report";
-  if (/\bEPA\b|\bHub\b/i.test(citation)) return "EPA Hub table";
   return "Reference entry";
 };
 

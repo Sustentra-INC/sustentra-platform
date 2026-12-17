@@ -337,3 +337,64 @@ def test_an_accepted_source_that_is_not_loaded_is_an_open_item_and_flags_the_lin
     response = _recalculate(only)
     assert response["ef_sources"]["open_items"][0]["kind"] == "ef_source_not_loaded"
     assert ef_source.not_loaded_items(ef_source.default_choice()) == []
+
+
+# --- the database names (Claire, 16 Dec 2026) ----------------------------------------------------------------------
+
+def test_the_five_database_names_are_shown_word_for_word() -> None:
+    names = {s["name"] for s in ef_source.source_catalog().values()}
+    assert {"2025 GHG Emission Factors Hub", "eGRID2023", "2025 Green-e Residual Mix Emissions Rates (2023 Data)",
+            "2026 Government GHG Conversion Factors for Company Reporting"} <= names
+    assert loader.GWP_DATABASE == "GWP (Global-Warming-Potential) Values (August 2024)"
+    ref = loader.load_emission_factor_reference()
+    assert ref.dataset == "2025 GHG Emission Factors Hub"
+
+
+def test_a_gwp_citation_names_a_place_the_file_has() -> None:
+    """The GWP file is one unnumbered table (AR4, AR5, AR6 columns): never "Table 11" or a row under its name. A blend is
+    not in it, so a blend keeps the Hub's own table and row."""
+
+    ref = loader.load_emission_factor_reference()
+    gases = [r["formula"] for r in ref.data["gwp"] if r.get("formula")]
+    assert {"CO2", "CH4", "N2O", "SF6"} <= set(gases)
+    for gas in gases:
+        source = ref.gwp(gas).source
+        assert source.startswith(loader.GWP_DATABASE + ", ") and source.endswith(", AR5")
+        assert "Table" not in source and "row" not in source
+    for gas in ("CO2", "CH4", "N2O"):
+        for gwp_set in ("AR4", "AR6"):
+            source = ref.gwp(gas, gwp_set).source
+            assert source.startswith(loader.GWP_DATABASE + ", ") and source.endswith(f", {gwp_set}")
+            assert "Table" not in source and "row" not in source
+    for row in ref.data["gwp_refrigerant_blends"]:
+        source = ref.gwp(row["ashrae"]).source
+        assert source.startswith("2025 GHG Emission Factors Hub, Table 12, row ") and not source.startswith(loader.GWP_DATABASE)
+
+
+def test_the_new_names_map_to_their_sources_and_old_labels_still_do() -> None:
+    for text, expected in (
+        ("2025 GHG Emission Factors Hub", "epa_ghg_hub_2025"),
+        ("EPA GHG Emission Factors Hub 2025", "epa_ghg_hub_2025"),
+        ("eGRID2023", "egrid_2023"),
+        ("2025 Green-e Residual Mix Emissions Rates (2023 Data)", "green_e_residual_mix_2025"),
+        ("Green-e residual mix", "green_e_residual_mix_2025"),
+        ("2026 Government GHG Conversion Factors for Company Reporting", "desnz_ghg_conversion_2026"),
+    ):
+        assert ef_source.normalise(text) == expected, text
+
+
+def test_a_stored_old_label_reads_as_the_new_name() -> None:
+    assert (ef_source.current_name("EPA GHG Emission Factors Hub 2025, Table 6, row 353")
+            == "2025 GHG Emission Factors Hub, Table 6, row 353")
+    assert ef_source.current_name("EPA GHG Emission Factors Hub 2024") == "EPA GHG Emission Factors Hub 2024"
+    assert ef_source.current_name("ZIP 12207 (eGRID2023)") == "ZIP 12207 (eGRID2023)"
+    assert ef_source.current_name("2025 GHG Emission Factors Hub") == "2025 GHG Emission Factors Hub"
+
+
+def test_gas_names_are_worded_as_the_gwp_file_words_them() -> None:
+    ref = loader.load_emission_factor_reference()
+    for gwp_set in ("AR4", "AR5", "AR6"):
+        assert ref.gwp("CH4", gwp_set).source.endswith(f", Methane – non-fossil (CH4), {gwp_set}")
+    for gas, name in (("PFC-318", "PFC-C-318 (PFC-318)"), ("PFC-31-10", "PFC-31-10 (n-C4F10)"),
+                      ("PFC-41-12", "PFC-41-12 (n-C5F12)"), ("PFC-51-14", "PFC-51-14 (n-C6F14)")):
+        assert ref.gwp(gas).source == f"{loader.GWP_DATABASE}, {name}, AR5"

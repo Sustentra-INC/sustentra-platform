@@ -20,8 +20,8 @@ Fugitive refrigerants and fire suppression (Simplified Material Balance, once pe
 
 Every gas result is in metric tons and converted to CO2e with GWP from Table 11. Each
 calculation records its steps (formula, inputs with units and sources, result), so the
-work can be shown next to the number. Factors come from the EPA GHG Emission Factors Hub
-2025 via ``EmissionFactorReference``; nothing is assumed: a missing factor raises.
+work can be shown next to the number. Factors come from the 2025 GHG Emission Factors Hub
+via ``EmissionFactorReference``; nothing is assumed: a missing factor raises.
 """
 
 from __future__ import annotations

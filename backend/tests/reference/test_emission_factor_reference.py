@@ -1,4 +1,4 @@
-"""The EPA GHG Emission Factors Hub 2025 reference data is faithful to the EPA workbook."""
+"""The 2025 GHG Emission Factors Hub reference data is faithful to the EPA workbook."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def test_egrid_factors_used_in_the_workbook_example(ref) -> None:
     # GHG Required Data workbook, Scope 2 example: NYUP and RFCE (eGRID2023, Hub 2025 Table 6)
     nyup = ref.electricity("NYUP")
     assert (nyup["CO2"].value, nyup["CH4"].value, nyup["N2O"].value) == (240.99, 0.011, 0.001)
-    assert nyup["CO2"].source == "EPA GHG Emission Factors Hub 2025, Table 6, row 353"
+    assert nyup["CO2"].source == "2025 GHG Emission Factors Hub, Table 6, row 353"
     rfce = ref.electricity("RFCE")
     assert (rfce["CO2"].value, rfce["CH4"].value, rfce["N2O"].value) == (594.74, 0.036, 0.005)
     assert len(ref.egrid_subregions()) == 28  # 27 subregions + US Average
@@ -65,13 +65,15 @@ def test_vehicle_descriptions_and_open_model_years_parse_correctly(ref) -> None:
 
 def test_gwp_sets(ref) -> None:
     assert [ref.gwp(g).value for g in ("CO2", "CH4", "N2O", "SF6", "NF3")] == [1, 28, 265, 23500, 16100]
-    assert "Table 11" in ref.gwp("CH4").source
+    assert ref.gwp("CH4").source == "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
+    assert ref.gwp("R-410A").source == "2025 GHG Emission Factors Hub, Table 12, row 575 (IPCC AR5)"
+    assert ref.gwp("CH4", "AR6").source == "GWP (Global-Warming-Potential) Values (August 2024), Methane \u2013 non-fossil (CH4), AR6"
     assert ref.gwp("R-410A").value == 1924  # Table 12 refrigerant blend
     assert [ref.gwp(g, "AR6").value for g in ("CO2", "CH4", "N2O")] == [1, 27.0, 273]
     with pytest.raises(EmissionFactorNotFoundError):
         ref.gwp("SF6", "AR6")  # the AR6 library set covers combustion gases only
     assert [ref.gwp(g, "AR4").value for g in ("CO2", "CH4", "N2O")] == [1, 25, 298]
-    assert "AR4 WG1 Table 2.14" in ref.gwp("CH4", "AR4").source
+    assert ref.gwp("CH4", "AR4").source == "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR4"
     with pytest.raises(EmissionFactorNotFoundError):
         ref.gwp("SF6", "AR4")  # no AR4 values for the fluorinated gases: the reviewer enters them
     with pytest.raises(EmissionFactorNotFoundError):

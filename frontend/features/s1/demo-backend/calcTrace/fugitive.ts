@@ -1,7 +1,7 @@
 /**
  * Demo fugitive lines (refrigerants, simplified material balance) and their traces, in the backend's shapes
  * (backend/app/services/calc_trace/fugitive.py). One line per refrigerant and facility: the demo's R-404A service
- * logs are service records (P_S) in kg. The blend GWP from EPA Table 12 counts; the split by component is shown
+ * logs are service records (P_S) in kg. The blend GWP from 2025 GHG Emission Factors Hub, Table 12 counts; the split by component is shown
  * beside it for reference (AR5 only: the reference data holds no AR4 or AR6 component GWPs).
  */
 import type { CalcLineSmb, CalcLineStep1Row, CalcQuantity, CalculationLine } from "../../api/recalculation";
@@ -10,7 +10,7 @@ import type { ModelLine, ModelRecord } from "../linesModel";
 import { type DemoDecided, screeningChoices, screeningInputs, screeningSteps, screeningUnits } from "./fugitiveScreening";
 import { materialInputs, materialSteps } from "./fugitiveMaterialBalance";
 
-const HUB = "EPA GHG Emission Factors Hub 2025";
+const HUB = "2025 GHG Emission Factors Hub";
 export const TERMS = ["P_N", "C_N", "P_S", "C_D", "R_D"] as const;
 type TermId = (typeof TERMS)[number];
 const TERM_LABEL: Record<TermId, string> = {
@@ -21,7 +21,7 @@ const EQUATION = "Emitted = (P_N − C_N) + P_S + (C_D − R_D)";
 const ROUTE = "Simplified material balance: (P_N − C_N) + P_S + (C_D − R_D), to metric tons, × GWP";
 const T_PER: Record<string, number> = { kg: 0.001, lb: 0.00045359237 };
 const GWP_UNIT = "t CO2e/t";
-/** EPA Hub Table 12, row 567, and its components' Table 11 AR5 GWPs. */
+/** 2025 GHG Emission Factors Hub, Table 12, row 567, and its components' Table 11 AR5 GWPs. */
 const R404A = { row: 567, composition: "44% HFC-125 , 4% HFC-134a , 52% HFC-143a", components: [
   { name: "HFC-125", share: 0.44, gwp: 3170, row: 530 },
   { name: "HFC-134a", share: 0.04, gwp: 1300, row: 532 },
@@ -133,7 +133,7 @@ function fugitiveWorking(line: CalculationLine, decided: DemoDecided): { trace: 
   const companyCo2e = companyT !== null ? operation(gwpTerms(companyT), "co2e", "t CO2e") : undefined;
   const step3: TraceBlock[] = [{ id: "co2e", label: `${gas} · blend GWP (counts)`, columns: gwpCols, recomputed: withDifference(co2e, companyCo2e), ...(companyCo2e ? { company: companyCo2e } : {}) }];
   const ar5 = smb.gwp_set === "AR5" && gas === "R-404A";
-  let note = `The ${gas} GWP (${smb.gwp.value.toLocaleString("en-US")}, EPA Table 12) counts in the totals. The split by component is not shown: Sustentra's reference data has no ${smb.gwp_set} GWP for its components.`;
+  let note = `The ${gas} GWP (${smb.gwp.value.toLocaleString("en-US")}, 2025 GHG Emission Factors Hub, Table 12) counts in the totals. The split by component is not shown: Sustentra's reference data has no ${smb.gwp_set} GWP for its components.`;
   if (ar5) {
     const sum: Term[] = [];
     for (const c of R404A.components) {
@@ -147,7 +147,7 @@ function fugitiveWorking(line: CalculationLine, decided: DemoDecided): { trace: 
     }
     step3.push({ id: "components.sum", label: "Components added", columns: [col("co2e", "CO₂e", "t CO2e"), col("sum", "Sum", "t CO2e", true, { dp: 2 })], recomputed: operation(sum, "sum", "t CO2e") });
     const effective = R404A.components.reduce((s, c) => s + c.share * c.gwp, 0);
-    note = `The ${gas} GWP (${smb.gwp.value.toLocaleString("en-US")}, EPA Table 12) counts in the totals. The split by component (${Number(effective.toPrecision(6)).toLocaleString("en-US")}: each component's share × GWP) is shown for reference.`;
+    note = `The ${gas} GWP (${smb.gwp.value.toLocaleString("en-US")}, 2025 GHG Emission Factors Hub, Table 12) counts in the totals. The split by component (${Number(effective.toPrecision(6)).toLocaleString("en-US")}: each component's share × GWP) is shown for reference.`;
   }
   const share = line.consolidated_share_pct;
   inputs.share = { id: "share", label: "Consolidated share", symbol: "share", kind: "methodology", required_for: [], recomputed: { ...side(share, "%", share !== 100 ? "accepted" : "derived"), source: { kind: "methodology", field: "consolidated_share", label: "Consolidated share" } }, decidable: false, why_not: "the consolidated share is set under Recalculation inputs" };

@@ -262,7 +262,7 @@ describe("the note icon and its popover", () => {
 describe("notes on Verification", () => {
   const ENGAGEMENT: EngagementConfig = { ...engagementConfig, engagementId: "ENG-1", engagementTeam: [{ name: "Dana", login: "dana" }], signedInLogin: "dana" };
   const REFERENCE: RecalculationReference = {
-    dataset: "EPA GHG Emission Factors Hub 2025",
+    dataset: "2025 GHG Emission Factors Hub",
     gwp_sets: ["AR5"],
     default_gwp_set: "AR5",
     egrid_subregions: [],

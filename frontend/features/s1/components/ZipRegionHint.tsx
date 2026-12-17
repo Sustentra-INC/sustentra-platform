@@ -40,7 +40,7 @@ export function ZipRegionHint({
 
   const current = found && found.zip === zip ? found.subregions : [];
   if (!zip || current.length === 0) return null;
-  const source = "EPA Power Profiler, eGRID2023";
+  const source = "eGRID2023";
   if (current.length === 1) {
     const [only] = current;
     return (

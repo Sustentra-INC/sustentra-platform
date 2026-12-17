@@ -173,7 +173,7 @@ describe("finding labels by kind, and the facility cause", () => {
   });
 
   it("lays the Recalculation inputs header out as a headline row with the factor set under it", () => {
-    render(<RecalculationInputs result={RESULT_FOR_HEADER as never} reference={{ dataset: "EPA GHG Emission Factors Hub 2025", egrid_subregions: [], reported_data_points: [], refrigerant_gwps: [], vehicle_types: [] } as never} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
+    render(<RecalculationInputs result={RESULT_FOR_HEADER as never} reference={{ dataset: "2025 GHG Emission Factors Hub", egrid_subregions: [], reported_data_points: [], refrigerant_gwps: [], vehicle_types: [] } as never} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
     const head = screen.getByRole("button", { name: /Recalculation inputs/ });
     expect(head.className).toContain("s1-rc__head--stack");
     const [headline, meta] = Array.from(head.children);
@@ -181,7 +181,7 @@ describe("finding labels by kind, and the facility cause", () => {
     expect(headline.textContent).toContain("Recalculation inputs");
     expect(headline.textContent).toContain("1 needed");
     expect(meta.className).toContain("s1-rc__meta--under");
-    expect(meta.textContent).toContain("EPA GHG Emission Factors Hub 2025");
+    expect(meta.textContent).toContain("2025 GHG Emission Factors Hub");
   });
 });
 

@@ -267,7 +267,7 @@ const REFERENCE: Record<string, string> = {
     "gives a negative-form conclusion: nothing has come to the verifier's attention that the statement is materially " +
     "misstated. Evidence is still traced to source for the lines the verification plan selects.",
   emission_factors:
-    "Factors used: EPA GHG Emission Factors Hub (2025) for fuels, for example natural gas 53.06 kg CO2, 1 g CH4 and 0.1 g N2O " +
+    "Factors used: 2025 GHG Emission Factors Hub for fuels, for example natural gas 53.06 kg CO2, 1 g CH4 and 0.1 g N2O " +
     "per MMBtu; diesel 10.21 kg CO2 per gallon. Electricity, location-based: eGRID2023 subregion factors (for example NWPP " +
     "for Oregon and Washington, CAMX for California). GWPs: IPCC AR5 (CH4 28, N2O 265).",
   refrigerants:

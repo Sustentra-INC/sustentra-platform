@@ -247,7 +247,7 @@ def test_unmapped_ambiguous_or_missing_methodology_text_is_flagged_on_the_line_a
             engagement, _own, None, with_traces=True)
 
     for text, flag in ((("DEFRA", "2023"), "ef_source_unconfirmed"),
-                       (("EPA GHG Emission Factors Hub 2025 (factors from 40 CFR Part 98 Subpart C)", ""),
+                       (("2025 GHG Emission Factors Hub (factors from 40 CFR Part 98 Subpart C)", ""),
                         "ef_source_ambiguous"),
                        (("EPA Hub", "2025 Table C-1"), "ef_source_ambiguous")):
         line = line_of(with_text(*text), NG)

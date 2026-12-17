@@ -18,7 +18,7 @@ from backend.tests.services.test_engagement_recalculation_service import FakeSto
 
 SCHEMA = json.loads((Path(__file__).parents[4] / "contracts" / "calculation_trace.schema.json").read_text())
 DIESEL = "s1:mobile:diesel-fuel:vg-heavy-trucks"
-# Natural gas per MMBtu (EPA Hub Table 1, AR5): 53.06 kg CO2 + 1 g CH4 x 28 + 0.1 g N2O x 265, in t CO2e.
+# Natural gas per MMBtu (2025 GHG Emission Factors Hub, Table 1, AR5): 53.06 kg CO2 + 1 g CH4 x 28 + 0.1 g N2O x 265, in t CO2e.
 NG_T_PER_MMBTU = 0.05306 + 0.001e-3 * 28 + 0.0001e-3 * 265
 
 
