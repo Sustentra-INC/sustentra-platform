@@ -92,6 +92,8 @@ def test_locate_review_and_the_trace(act_as, company: Rows) -> None:  # noqa: AN
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
         before = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{GAS_KC}/trace").json()["trace"]
+        lines_before = {ln["key"]: ln for ln in client.get("/v1/engagements/ENG-1/recalculation").json()[
+            "calculation_lines"]}
         assert {v["status"] for v in before["company_values"]} == {"not_searched"}
 
         located = client.post(f"{BASE}/locate", json={"document_id": "WB-1"})
@@ -127,6 +129,11 @@ def test_locate_review_and_the_trace(act_as, company: Rows) -> None:  # noqa: AN
         assert shown["gwp.CH4"]["status"] == "accepted" and shown["gwp.CH4"]["level"] == "engagement"
         assert shown["mass.CO2"]["status"] == "not_found"
         assert numbers(after) == numbers(before)  # the recomputed side did not move
+        lines_now = {ln["key"]: ln for ln in client.get("/v1/engagements/ENG-1/recalculation").json()[
+            "calculation_lines"]}
+        assert lines_now[GAS_KC]["results"]["total_co2e_t"] == lines_before[GAS_KC]["results"]["total_co2e_t"]
+        assert lines_now[GAS_KC]["step1"] == lines_before[GAS_KC]["step1"]
+        assert lines_now[GAS_KC]["company_source"] == "workbook"
         jsonschema.Draft202012Validator(SCHEMA).validate(after)
         decisions = client.get("/v1/engagements/ENG-1/calculation-lines/decisions").json()
         assert decisions == {"decisions": [], "orphaned_decisions": []}  # company rows are never line decisions

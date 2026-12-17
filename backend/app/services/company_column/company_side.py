@@ -92,8 +92,24 @@ def _activity_unit(unit: Any) -> str | None:
     return fuel_units.canonical_unit(unit) or fuel_units.find_unit(unit)
 
 
-def workbook_figures(state: Mapping[str, Any] | None) -> WorkbookFigures:
-    """One line's confirmed ``total`` and ``activity.total`` (``state`` as ``column.by_line`` gives it)."""
+def _fits(unit: str, line_units: Iterable[str]) -> bool:
+    """The activity's unit converts to at least one unit the line's records are counted in (none known: it fits)."""
+
+    known = [u for u in (_activity_unit(x) for x in line_units) if u is not None]
+    if not known:
+        return True
+    for target in known:
+        try:
+            fuel_units.convert_exact(1, unit, target)
+            return True
+        except fuel_units.UnitError:
+            continue
+    return False
+
+
+def workbook_figures(state: Mapping[str, Any] | None, line_units: Iterable[str] = ()) -> WorkbookFigures:
+    """One line's confirmed ``total`` and ``activity.total`` (``state`` as ``column.by_line`` gives it); ``line_units``:
+    the units the line's records are counted in, for the activity's kind."""
 
     out = WorkbookFigures()
     if not state:
@@ -101,7 +117,10 @@ def workbook_figures(state: Mapping[str, Any] | None) -> WorkbookFigures:
     total = _confirmed(state, TOTAL_ID)
     if total is not None:
         converted = _total_in_t(*total)
-        if converted is None:
+        if converted is not None and converted < 0:
+            out.unusable.append({"id": TOTAL_ID, "value": total[0], "unit": total[1],
+                                 "message": "The company's total from its workbook is below 0, so it is not used."})
+        elif converted is None:
             out.unusable.append({"id": TOTAL_ID, "value": total[0], "unit": total[1],
                                  "message": "The company's total from its workbook has no unit of CO2e mass "
                                             "(t CO2e, kg CO2e, ...), so it is not used. Edit it with its unit."})
@@ -110,10 +129,15 @@ def workbook_figures(state: Mapping[str, Any] | None) -> WorkbookFigures:
     activity = _confirmed(state, ACTIVITY_ID)
     if activity is not None:
         value, unit = activity
-        if value < 0 or _activity_unit(unit) is None:
+        canonical = _activity_unit(unit)
+        if value < 0 or canonical is None:
             out.unusable.append({"id": ACTIVITY_ID, "value": value, "unit": unit,
-                                 "message": "The company's activity from its workbook has no unit that can be "
-                                            "converted, so it is not used. Edit it with its unit."})
+                                 "message": "The company's activity from its workbook is below 0 or has no unit that "
+                                            "can be converted, so it is not used. Edit it with its unit."})
+        elif not _fits(canonical, line_units):
+            out.unusable.append({"id": ACTIVITY_ID, "value": value, "unit": unit,
+                                 "message": "The company's activity from its workbook is in a unit of another kind "
+                                            "than the line's, so it is not used. Edit it with its unit."})
         else:
             out.activity = {"quantity": value, "unit": str(unit).strip()}
     return out
@@ -133,13 +157,15 @@ def choose(typed_total: float | None, typed_activity: Mapping[str, Any] | None,
 
 
 def resolve(reported_lines: Mapping[str, float], reported_activity: Mapping[str, Mapping[str, Any]],
-            events: Iterable[Mapping[str, Any]] | None) -> dict[str, CompanySide]:
-    """Every line's company side, from the typed figures and the company column's current events."""
+            events: Iterable[Mapping[str, Any]] | None,
+            line_units: Mapping[str, Iterable[str]] | None = None) -> dict[str, CompanySide]:
+    """Every line's company side, from the typed figures and the company column's current events. ``line_units``:
+    per line key, the units its records are counted in."""
 
     states = column.by_line(events or [])
     states.pop(cv.ENGAGEMENT_KEY, None)  # engagement-wide values are no line's figure
     keys = set(reported_lines) | set(reported_activity) | set(states)
-    return {key: choose(reported_lines.get(key), reported_activity.get(key), workbook_figures(states.get(key)))
+    return {key: choose(reported_lines.get(key), reported_activity.get(key), workbook_figures(states.get(key), (line_units or {}).get(key, ())))
             for key in sorted(keys)}
 
 

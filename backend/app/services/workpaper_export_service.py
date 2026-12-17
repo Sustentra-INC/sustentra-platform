@@ -910,28 +910,36 @@ def _line_names(line: Mapping[str, Any]) -> tuple[str, str]:
     return category, (f"{level2}, {label}" if level2 and label and level2 != label else str(level2 or label or ""))
 
 
-COMPANY_HEADER = ["Category", "Line", "Company total (t CO2e)", "Recalculated total (t CO2e)",
-                  "Company total from its activity (t CO2e)", "Difference to company (t CO2e)", "Company figure from"]
+COMPANY_HEADER = ["Category", "Line", "Company's stated total (t CO2e)", "Recalculated total (t CO2e)",
+                  "Difference to the stated total (t CO2e)", "Company's activity", "Activity unit",
+                  "CO2e computed by Sustentra from the company's activity (t CO2e)",
+                  "Difference to the CO2e computed from the activity (t CO2e)", "Company figure from", "Note"]
+COMPANY_TONNES = (COMPANY_HEADER[2], COMPANY_HEADER[3], COMPANY_HEADER[4], COMPANY_HEADER[7], COMPANY_HEADER[8])
 COMPANY_SOURCE = {"workbook": "Company workbook (confirmed)", "typed": "Typed in Setup"}
 COMPANY_NOTE = ("The company's own figures for each calculation line that has any: from its workbook when a reviewer "
-                "confirmed them there, otherwise as typed in Setup. A company figure never stands in for a "
-                "recalculated one: a recalculated total that is not available is left empty. Display only.")
+                "confirmed them there, otherwise as typed in Setup. The stated total is the company's own figure; the "
+                "CO2e from its activity is computed by Sustentra with the line's factors. A company figure never "
+                "stands in for a recalculated one: a figure that is not available is left empty. Display only.")
 
 
 def _company_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
-    """One row per calculation line with company figures (``company_source``), in the calculation's order."""
+    """One row per calculation line with company figures (``company_source``) or an unusable workbook value."""
 
     rows: list[list[Any]] = []
     for line in recalculation.get("calculation_lines") or []:
-        if not isinstance(line, Mapping) or not line.get("company_source"):
+        if not isinstance(line, Mapping) or not (line.get("company_source") or line.get("company_workbook_unusable")):
             continue
         results = line.get("results") if isinstance(line.get("results"), Mapping) else {}
+        company = line.get("company") if isinstance(line.get("company"), Mapping) else {}
+        activity = (company or {}).get("activity") if isinstance((company or {}).get("activity"), Mapping) else {}
+        unusable = [u for u in line.get("company_workbook_unusable") or [] if isinstance(u, Mapping)]
+        note = "; ".join(str(u.get("message")) for u in unusable) or None
         category, name = _line_names(line)
+        source = line.get("company_source")
         rows.append([category, name, line.get("reported_total_co2e_t"), (results or {}).get("total_co2e_t"),
-                     (results or {}).get("company_total_co2e_t"),
-                     line.get("difference_t") if line.get("difference_t") is not None
-                     else (results or {}).get("difference_to_company_t"),
-                     COMPANY_SOURCE.get(str(line["company_source"]), line["company_source"])])
+                     line.get("difference_t"), (activity or {}).get("quantity"), (activity or {}).get("unit"),
+                     (results or {}).get("company_total_co2e_t"), (results or {}).get("difference_to_company_t"),
+                     COMPANY_SOURCE.get(str(source), source) if source else None, note])
     return rows
 
 
@@ -1333,8 +1341,8 @@ def build_workbook_with_fingerprint(
     )
     company_rows = _company_rows(recalculation)
     if company_rows:  # only when a line has company figures: the workbook is unchanged for an engagement with none
-        _sheet(book, "Company figures", COMPANY_HEADER, company_rows, [30, 40, 18, 18, 18, 18, 22],
-               note=COMPANY_NOTE, formats={h: _always_tonnes for h in COMPANY_HEADER[2:6]})
+        _sheet(book, "Company figures", COMPANY_HEADER, company_rows, [30, 40, 18, 18, 18, 16, 12, 22, 22, 24, 50],
+               note=COMPANY_NOTE, formats={h: _always_tonnes for h in COMPANY_TONNES})
     if monthly is None and monthly_unavailable:  # the schedules could not be read: say so, never leave it out silently
         _sheet(book, "Monthly", ["Category", "Line", "Month", "Quantity", "Unit", "Status", "Documents", "Notes"],
                [], [30, 40, 10, 16, 10, 18, 11, 50], note=MONTHLY_UNAVAILABLE)

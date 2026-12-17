@@ -166,7 +166,48 @@ _COUNTS_TOWARD_PANEL = {"stationary": "stationary", "mobile": "mobile", "purchas
 _EMPTY_KEYS = ("sum_co2e_t", "total_co2e_t", "difference_to_company_t")
 
 
+_COMPANY_COMPUTED_KEYS = ("company_total_co2e_t", "company_gas_co2e_t")  # the company's activity × our factors
+_GAS_ROW_KEYS = ("co2e_t", "difference_to_company_t")
+
+
+def _empty_gas_rows(rows: Any, keys: tuple[str, ...]) -> None:
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict):
+            for key in keys:
+                if key in row:
+                    row[key] = None
+
+
+def _empty_company_computed(line: dict[str, Any], *, mass_too: bool) -> None:
+    """The CO2e Sustentra works out from the company's activity with the line's factors waits too; the company's
+    own stated total (``reported_total_co2e_t``) is its figure and stays."""
+
+    results = line.get("results")
+    if isinstance(results, dict):
+        for key in _COMPANY_COMPUTED_KEYS:
+            if key in results:
+                results[key] = None
+    _empty_gas_rows((line.get("step3") or {}).get("gases") if isinstance(line.get("step3"), dict) else None,
+                    ("company_co2e_t",))
+    company = line.get("company")
+    if isinstance(company, dict):
+        inner = company.get("results")
+        if isinstance(inner, dict):
+            for key in ("sum_co2e_t", "total_co2e_t"):
+                if key in inner:
+                    inner[key] = None
+            for key in ("gas_co2e_t", *(("mass_t",) if mass_too else ())):
+                if isinstance(inner.get(key), dict):
+                    inner[key] = {g: None for g in inner[key]}
+        step3 = company.get("step3")
+        _empty_gas_rows(step3.get("gases") if isinstance(step3, dict) else None,
+                        ("co2e_t", *(("mass_t",) if mass_too else ())))
+
+
 def _empty_line_results(line: dict[str, Any], *, mass_too: bool) -> None:
+    step3 = line.get("step3")
+    _empty_gas_rows(step3.get("gases") if isinstance(step3, dict) else None,
+                    _GAS_ROW_KEYS + (("mass_t",) if mass_too else ()))
     results = line.get("results")
     if isinstance(results, dict):
         for key in _EMPTY_KEYS:
@@ -193,6 +234,7 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
     no_evidence = "no_evidence" in (line.get("flags") or [])
     if missing:
         _empty_line_results(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
+        _empty_company_computed(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
         line["recomputed_awaiting"] = {"reason": REASON, "awaiting": missing, "message": message(missing)}
         if line.get("status") in ("within", "above"):
             line["status"] = "awaiting_review"

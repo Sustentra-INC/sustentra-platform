@@ -929,8 +929,15 @@ class EngagementRecalculationService:
         self._apply_company_units(records + off_line, inputs)
         # Sky (15 Dec), Claire (16 Dec): a line's company figures come from the company's workbook (confirmed values),
         # else from Setup. Applied after the units above, so a company figure never changes what is counted.
+        line_units: dict[str, set[str]] = {}
+        for record in records:
+            quantity = record.fields.get("activity_quantity")
+            key = self._line_of(record)
+            if key and quantity is not None and getattr(quantity, "unit", None):
+                line_units.setdefault(str(key), set()).add(str(quantity.unit))
         company_sides = company_side.resolve(inputs.reported_lines, inputs.reported_activity,
-                                             engagement.get(company_side.ATTACHED))
+                                             engagement.get(company_side.ATTACHED), line_units)
+        workbook_keys = {k for k, s in company_sides.items() if s.source == company_side.WORKBOOK}
         inputs.reported_lines = {k: s.total_co2e_t for k, s in company_sides.items() if s.total_co2e_t is not None}
         inputs.reported_activity = {k: s.activity for k, s in company_sides.items() if s.activity is not None}
         self._ef_source_of: Callable[[ReviewedRecord], str] = self._source_of_record(filing, inputs.ef_source, overrides)
@@ -1132,6 +1139,11 @@ class EngagementRecalculationService:
                         "message": "The consolidated shares could not be applied because the calculation lines could "
                                    "not be built, so the totals are not share-adjusted. Try again."}
                         for source in sorted(set(share_totals.ROLLUP_SOURCE.values())))
+        if workbook_keys and isinstance(built.inputs.get("unknown_line_keys"), list):
+            # a key whose company figures came from the workbook is named as such, never as a Setup setting
+            renamed = {(("workbook" if e["key"] in workbook_keys else e["setting"]), e["key"])
+                       for e in built.inputs["unknown_line_keys"]}
+            built.inputs["unknown_line_keys"] = [{"setting": a, "key": k} for a, k in sorted(renamed)]
         self._flag_line_records([*built.lines, *built.unplaced], placed, findings)
         if built.decided:
             self._count_line_decisions(categories, built, tolerance, electricity, certificates)

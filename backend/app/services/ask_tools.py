@@ -327,10 +327,14 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
                                                                 "status", "reported_total_co2e_t", "difference_t")),
                       "activity_total": (ln.get("step1") or {}).get("total"),
                       "total_co2e_t": results.get("total_co2e_t"), "co2e_t_by_gas": results.get("gas_co2e_t"),
-                      # the company side: its figures and where they came from ("workbook" | "typed" | None)
+                      # the company side: where its figures came from ("workbook" | "typed" | None); the company's
+                      # own stated total is reported_total_co2e_t, apart from the CO2e Sustentra computed from the
+                      # company's activity with the line's factors
                       "company_source": ln.get("company_source"),
-                      "company_total_co2e_t": results.get("company_total_co2e_t"),
-                      "difference_to_company_t": results.get("difference_to_company_t"),
+                      "co2e_t_computed_by_sustentra_from_company_activity": results.get("company_total_co2e_t"),
+                      "difference_to_computed_from_company_activity_t": results.get("difference_to_company_t"),
+                      **({"company_workbook_unusable": ln["company_workbook_unusable"]}
+                         if ln.get("company_workbook_unusable") else {}),
                       **({"inputs_incomplete": True} if ln.get("inputs_incomplete") else {}),
                       # Claire's Q2: why the recomputed figures are empty (awaiting Accept on Methodology review)
                       **({"recomputed_awaiting": ln["recomputed_awaiting"]} if ln.get("recomputed_awaiting") else {}),

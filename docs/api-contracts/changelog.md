@@ -7,7 +7,9 @@ No migration, no new route, no AI call. **No recomputed number changes.** A calc
 - New on every line: `company_source`: `"workbook"` | `"typed"` | `null`.
 - A workbook value with a missing or unusable unit is not used: flag `company_workbook_unit_not_usable` and `company_workbook_unusable[]` on the line.
 - Workpaper: new **Company figures** sheet, only when a line has company figures. Sustentra's AI: `get_recalculation` lines carry `company_source`, `company_total_co2e_t`, `difference_to_company_t`.
-- The Methodology gate is unchanged: the recomputed side stays empty until accepted while the company side shows.
+- The Methodology gate now also empties the CO2e computed by Sustentra from the company's activity (`results.company_total_co2e_t`, `company_gas_co2e_t`, `difference_to_company_t`, `company.results`, `company.step3`) and the `step3.gases[]` CO2e figures until accepted; the company's stated total and activity still show. A no-evidence line's `step3.gases[].co2e_t` is `null`.
+- Negative workbook totals and activities in a unit of another kind than the line's are not used (`company_workbook_unusable`). Unknown workbook keys are listed with `setting: "workbook"`.
+- Ask fields are `co2e_t_computed_by_sustentra_from_company_activity` and `difference_to_computed_from_company_activity_t` (not `company_total_co2e_t`).
 
 ## Recomputed figures wait for Accept on Methodology review; one GWP set per engagement (Claire's Q2 and Q5, 16 Dec 2026)
 

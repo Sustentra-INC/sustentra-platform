@@ -21,7 +21,8 @@ from backend.app.services.company_column.values import Found, LineLocated
 from backend.app.services.methodology_gwp import choice_from_records, default_choice
 from backend.app.services.request_service import Actor
 from backend.app.services import workpaper_export_service
-from backend.tests.services.test_engagement_recalculation_service import _own
+from backend.tests.services.test_calculation_lines import _gas as _gas_record
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
 from backend.tests.services.test_methodology_gate import _ef_rows, _gwp_row
 from backend.tests.services.test_recalculation_lines import GAS_KC, GAS_STL, _by_key, _engagement, _gas_store, _service
 
@@ -182,7 +183,7 @@ def test_the_workpaper_lists_each_lines_company_figure_and_where_it_came_from() 
     located = _located(TOTAL)
     result = _run(_events(GAS_KC, located, total=_accepted_total(located)), reported_lines={GAS_STL: 5.0})
     rows = workpaper_export_service._company_rows(result)  # noqa: SLF001
-    by_source = {r[-1]: r for r in rows}
+    by_source = {r[-2]: r for r in rows}
     assert by_source["Company workbook (confirmed)"][2] == pytest.approx(1234.5)
     assert by_source["Typed in Setup"][2] == 5.0
     assert workpaper_export_service._company_rows(_run([])) == []  # noqa: SLF001 - no sheet for none
@@ -197,7 +198,7 @@ def test_the_workpaper_file_has_the_company_figures_sheet() -> None:
     book = load_workbook(io.BytesIO(content))
     sheet = book["Company figures"]
     values = [[c.value for c in row] for row in sheet.iter_rows(min_row=3)]
-    assert values[0][-1] == "Company workbook (confirmed)"
+    assert values[0][-2] == "Company workbook (confirmed)"
 
 
 def test_ask_sustentra_reads_the_company_figure_and_its_source(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -224,4 +225,60 @@ def test_ask_sustentra_reads_the_company_figure_and_its_source(monkeypatch: pyte
     lines = {ln["line_key"]: ln for ln in json.loads(text)["lines"]}
     assert lines[GAS_KC]["company_source"] == "workbook"
     assert lines[GAS_KC]["reported_total_co2e_t"] == pytest.approx(1234.5)
+    assert "co2e_t_computed_by_sustentra_from_company_activity" in lines[GAS_KC]
     assert lines[GAS_STL]["company_source"] == "typed"
+
+
+# --- review of #616 ------------------------------------------------------------------------------------------------
+def test_a_negative_total_or_an_activity_of_another_kind_than_the_line_is_not_used_and_falls_back() -> None:
+    located = _located(TOTAL, ACTIVITY)
+    total = _decide(column.seeded(None, "total", located), "total", "edit", value=-5, unit="t CO2e")
+    activity = _decide(column.seeded(None, "activity.total", located), "activity.total", "edit", value=7, unit="kg")
+    kc = _by_key(_run(_events(GAS_KC, located, total=total, activity_total=activity),
+                      reported_lines={GAS_KC: 3000.0}))[GAS_KC]
+    assert kc["reported_total_co2e_t"] == 3000.0 and kc["company_source"] == "typed"
+    reasons = {u["id"]: u["message"] for u in kc["company_workbook_unusable"]}
+    assert "below 0" in reasons["total"] and "another kind" in reasons["activity.total"]
+
+
+def test_before_methodology_accept_the_co2e_computed_from_the_companys_activity_is_empty_too() -> None:
+    located = _located(TOTAL, ACTIVITY)
+    activity = _decide(column.seeded(None, "activity.total", located), "activity.total", "accept")
+    kc = _by_key(_run(_events(GAS_KC, located, total=_accepted_total(located), activity_total=activity),
+                      gated=True))[GAS_KC]
+    assert kc["reported_total_co2e_t"] == pytest.approx(1234.5)  # the company's own stated figure stays
+    assert kc["results"]["company_total_co2e_t"] is None and kc["results"]["difference_to_company_t"] is None
+    assert kc["results"]["company_gas_co2e_t"] is None
+    assert kc["company"]["results"]["total_co2e_t"] is None
+    for row in kc["step3"]["gases"]:
+        assert row["co2e_t"] is None and row["company_co2e_t"] is None and row["difference_to_company_t"] is None
+    assert all(row["co2e_t"] is None for row in kc["company"]["step3"]["gases"])
+    assert kc["company"]["activity"] == {"quantity": 60000.0, "unit": "MMBtu"}  # the company's own activity stays
+
+
+@pytest.mark.parametrize("gated", [False, True])
+def test_a_line_with_only_workbook_figures_shows_no_recomputed_number_anywhere(gated: bool) -> None:
+    key = "s1:stationary:natural-gas:fac-stl2"
+    store = FakeStore()
+    store.add_document("OTHER", "CT-S1-FUELQTY", [_gas_record(10)])
+    located = _located(TOTAL)
+    engagement = _engagement(recalculation={})
+    if not gated:
+        engagement["methodology_gwp"] = choice_from_records({"gwp": _gwp_row()})
+        engagement["methodology_ef_sources"] = ef_source.choice_from_records(_ef_rows("s1", "s2"))
+    engagement[company_side.ATTACHED] = _events(key, located, total=_accepted_total(located))
+    line = _by_key(_service(store).recalculate(engagement, _own, with_traces=True))[key]
+    assert "no_evidence" in line["flags"] and line["company_source"] == "workbook"
+    assert line["reported_total_co2e_t"] == pytest.approx(1234.5)
+    assert line["results"]["total_co2e_t"] is None and line["results"]["sum_co2e_t"] is None
+    assert line["difference_t"] is None
+    assert all(row.get("co2e_t") is None for row in line["step3"]["gases"])
+    if line.get("trace"):
+        assert line["trace"]["result"]["recomputed"] is None
+
+
+def test_a_workbook_key_that_matches_no_line_is_named_workbook() -> None:
+    located = _located(TOTAL)
+    result = _run(_events("s1:stationary:natural-gas:fac-nowhere", located, total=_accepted_total(located)))
+    assert result["calculation_line_inputs"]["unknown_line_keys"] == [
+        {"setting": "workbook", "key": "s1:stationary:natural-gas:fac-nowhere"}]
