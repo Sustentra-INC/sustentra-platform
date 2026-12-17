@@ -855,6 +855,7 @@ function LineDetail({
       ),
       form: companyForm,
     },
+    companySource: line.company_source,
     registerFinding: onRegisterFinding ? () => onRegisterFinding(line) : undefined,
   };
 

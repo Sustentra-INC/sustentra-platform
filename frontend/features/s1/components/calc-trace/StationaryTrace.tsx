@@ -9,6 +9,7 @@ import { isExamined } from "../../types/verification";
 import type { VerificationStore } from "../../verification/verificationStore";
 import { SignOffContext, SignOffControl } from "../SignOff";
 import { ChoicePills } from "./ChoicePills";
+import { COMPANY_SOURCE_TEXT, CompanyValueControls, useWorkbookReader, WorkbookReader, WorkbookReadResult } from "./CompanyWorkbook";
 import { InputActions } from "./InputActions";
 import { LineHistory } from "./LineHistory";
 import { NotAppliedNote, NotAppliedProvider } from "./NotApplied";
@@ -191,7 +192,8 @@ function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = 
 const confirmed = (v: CompanyValue | undefined): v is CompanyValue & { value: number } =>
   Boolean(v) && (v?.status === "accepted" || v?.status === "edited") && isNumber(v?.value);
 
-function Step1({ block, ctx, trace, companyFigures }: { trace: LineTrace; block: TraceBlock; ctx: Ctx; companyFigures?: StationaryExtras["companyFigures"] }) {
+function Step1({ block, ctx, trace, companyFigures, companySource }: { trace: LineTrace; block: TraceBlock; ctx: Ctx; companyFigures?: StationaryExtras["companyFigures"]; companySource?: StationaryExtras["companySource"] }) {
+  const reader = useWorkbookReader();
   const shape = block.recomputed ?? block.company;
   const input = shape?.result.input_id ? ctx.inputs[shape.result.input_id] : undefined;
   const rows: TraceInputRow[] = input?.rows ?? [];
@@ -216,6 +218,7 @@ function Step1({ block, ctx, trace, companyFigures }: { trace: LineTrace; block:
       aside={
         <>
           {companyFigures?.button}
+          <WorkbookReader reader={reader} />
           <BlockNotes block={block} name="Step 1" />
         </>
       }
@@ -246,13 +249,11 @@ function Step1({ block, ctx, trace, companyFigures }: { trace: LineTrace; block:
               return (
                 <tr key={r.id}>
                   <td className="s1-cp-wrap">{r.label}</td>
-                  <td className="s1-sp-plus">
-                    {/* Disabled until a company value can be entered per record from here (needs backend work). */}
-                    <button className="s1-button s1-button--icon s1-sp-add" type="button" disabled aria-label={`Add company value for ${r.label}`}>
-                      +
-                    </button>
+                  <td className="s1-sp-plus" />
+                  <td>
+                    {co ? (confirmed(own) && own.source ? <TraceSourceNote label={co} side="company" source={own.source} onOpenDocument={ctx.onOpenDocument} /> : co) : <Missing />}
+                    {own ? <CompanyValueControls value={own} /> : null}
                   </td>
-                  <td>{co ?? <Missing />}</td>
                   <td className="s1-sp-shade">
                     {rc === null ? (
                       <em className="s1-muted">Awaiting review</em>
@@ -271,7 +272,11 @@ function Step1({ block, ctx, trace, companyFigures }: { trace: LineTrace; block:
             <tr className="s1-sp-t1__total">
               <td>Total</td>
               <td className="s1-sp-plus">=</td>
-              <td>{companyTotal ?? <Missing />}</td>
+              <td>
+                {companyTotal ? (confirmed(total) && total.source ? <TraceSourceNote label={companyTotal} side="company" source={total.source} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : <Missing />}
+                {total ? <CompanyValueControls value={total} /> : null}
+                {companySource ? <span className="s1-muted"> {COMPANY_SOURCE_TEXT[companySource]}</span> : null}
+              </td>
               <td className="s1-sp-shade is-result">
                 {input?.recomputed && block.recomputed ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{recomputedTotal}</InputActions> : recomputedTotal}
               </td>
@@ -279,6 +284,7 @@ function Step1({ block, ctx, trace, companyFigures }: { trace: LineTrace; block:
           </tbody>
         </table>
       </div>
+      <WorkbookReadResult reader={reader} />
       {companyFigures?.form}
     </Section>
   );
@@ -444,6 +450,8 @@ export interface StationaryExtras {
   accept: AcceptProps;
   /** "Edit company figures" until the "+" works: a small button in the Step 1 header, and its form under the table. */
   companyFigures?: { button: ReactNode; form: ReactNode };
+  /** The line's `company_source`: where its company figures came from; null or absent when it shows none. */
+  companySource?: "workbook" | "typed" | null;
   registerFinding?: () => void;
 }
 
@@ -564,7 +572,7 @@ export function StationaryTrace({
           </p>
         </Section>
 
-        {step1 ? <Step1 trace={trace} block={step1} ctx={ctx} companyFigures={extras.companyFigures} /> : null}
+        {step1 ? <Step1 trace={trace} block={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} /> : null}
         {step2 ? <Step2 trace={trace} block={step2} ctx={ctx} /> : null}
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} />
         <Results blocks={blocks} ctx={ctx} />

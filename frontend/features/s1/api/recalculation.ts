@@ -360,6 +360,8 @@ export interface CalculationLine {
   results: CalcLineResults;
   company: CalcLineCompany | null;
   reported_total_co2e_t: number | null;
+  /** Where the line's company figures came from; null when it shows none. */
+  company_source?: "workbook" | "typed" | null;
   difference_t: number | null;
   /** The backend's verdict on `difference_t`; the frontend applies no tolerance of its own. */
   status: CalcLineStatus;
