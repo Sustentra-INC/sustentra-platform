@@ -435,3 +435,24 @@ def test_a_gwp_row_edited_but_not_accepted_shows_no_line_or_scope_total(
     assert body["gwp_source"] == "default" and body["methodology_gate"]["gwp_set_accepted"] is False
     assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
     assert body["scope_totals"]["scope2_location"] is None
+
+
+def test_an_emission_factor_row_typed_but_not_accepted_shows_no_figure_of_its_scope(
+        act_as, wired: FakeStore, monkeypatch) -> None:
+    """Claire's Q2: a stored Scope 2 factor row nobody accepted is not accepted; nothing is worked on Hub 2025.
+    (Re-review of #615: the test fixture once opened the gate for it.)"""
+
+    typed = {"item_key": "factor:scope2:row1", "payload": {"history": [], "decision": {
+        "status": "edited", "value": {"database": "EPA GHG Emission Factors Hub", "edition": "2025"}}}}
+
+    async def list_items(db, engagement_id, kind=None):  # noqa: ANN001, ANN202
+        return [typed] if kind == "methodology" else []
+
+    monkeypatch.setattr(recalculation_api.workpaper_item_service, "list_items", list_items)
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+    assert body["methodology_gate"]["ef_source_accepted"]["s2"] is False
+    assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
+    assert body["categories"]["purchased_electricity_location_based"] is None
+    assert body["scope_totals"]["scope2_location"] is None

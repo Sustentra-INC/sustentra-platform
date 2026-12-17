@@ -110,8 +110,9 @@ def _no_methodology_choice_attached_calculates_as_before(request: pytest.Fixture
         keep = dict(engagement)
         if gwp["source"] != "default" or gwp.get("info") or await _gwp_row_stored(db, engagement["id"]):
             keep["methodology_gwp"] = gwp  # a stored GWP row, accepted or not, is the Q2 case: never opened
-        if not all(s.get("origin") == "default" and s.get("row") is None for s in ef.values()):
-            keep["methodology_ef_sources"] = ef
+        if not all(s.get("origin") == "default" and s.get("row") is None for s in ef.values()) \
+                or await _ef_row_stored(db, engagement["id"]):
+            keep["methodology_ef_sources"] = ef  # a stored factor row, accepted or not: never opened
         return keep
 
     async def _gwp_row_stored(db: Any, engagement_id: Any) -> bool:
@@ -120,6 +121,13 @@ def _no_methodology_choice_attached_calculates_as_before(request: pytest.Fixture
         rows = await workpaper_item_service.list_items(db, engagement_id, methodology_gwp.KIND)
         return any(str(r["item_key"]) == methodology_gwp.FIELD_ID
                    or str(r["item_key"]).startswith(f"{methodology_gwp.FIELD_ID}:") for r in rows)
+
+    async def _ef_row_stored(db: Any, engagement_id: Any) -> bool:
+        from backend.app.services import ef_source, workpaper_item_service
+
+        rows = await workpaper_item_service.list_items(db, engagement_id, ef_source.KIND)
+        prefixes = tuple(f"{p}:" for p in ef_source.ROW_PREFIX.values())
+        return any(str(r["item_key"]).startswith(prefixes) for r in rows)
 
     monkeypatch.setattr(methodology_gate, "gate_of", gate)
     monkeypatch.setattr(EngagementRecalculationService, "recalculate", open_when_nothing_attached)

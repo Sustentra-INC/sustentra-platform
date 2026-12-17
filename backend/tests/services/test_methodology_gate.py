@@ -224,3 +224,15 @@ def test_sustentra_ai_is_told_why_the_figures_are_empty(monkeypatch: pytest.Monk
     out = json.loads(text) if text.lstrip().startswith("{") else {}
     if out:
         assert "Awaiting Accept on Methodology review" in str(out.get("blocked"))
+
+
+def test_a_scope1_factor_row_typed_but_not_accepted_keeps_stationary_empty() -> None:
+    typed = {"factor:scope1:r": {"decision": {"status": "edited", "value": {
+        "database": "EPA GHG Emission Factors Hub", "edition": "2025", "source_id": "epa_ghg_hub_2025"}}}}
+    engagement = _engagement(recalculation={})
+    engagement["methodology_gwp"] = choice_from_records({"gwp": _gwp_row()})
+    engagement["methodology_ef_sources"] = ef_source.choice_from_records(typed)
+    result = _service(_gas_store()).recalculate(engagement, _own)
+    assert result["methodology_gate"]["ef_source_accepted"]["s1"] is False
+    assert _by_key(result)[GAS_KC]["results"]["total_co2e_t"] is None
+    assert result["categories"]["stationary_combustion"] is None and result["scope_totals"]["scope1"] is None
