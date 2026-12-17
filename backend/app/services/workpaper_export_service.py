@@ -54,6 +54,20 @@ _STATUS = {
     "incomplete": "Not concluded (the total is missing categories)",
     "needs_unit": "Could not check (reported unit not confirmed: t or t CO2e)",
 }
+_GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds (Claire's Q2 note)
+    "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),
+    "scope2_location": ("purchased_electricity_location", "purchased_steam_location", "purchased_heating_location"),
+    "scope2_market": ("purchased_electricity_market", "purchased_steam_market", "purchased_heating_market"),
+}
+_GATE_PREFIXES["inventory_location"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES["scope2_location"]
+_GATE_PREFIXES["inventory_market"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES["scope2_market"]
+
+
+def _category_words(key: str) -> str:
+    words = key.replace("_location_based", " (location-based)").replace("_market_based", " (market-based)")
+    return words.replace("_", " ").capitalize()
+
+
 _REASON = {
     "lower_bound": "Already above the reported value, and the missing categories can only add",
     "reported_zero": "Reported as 0",
@@ -1179,10 +1193,15 @@ def build_workbook_with_fingerprint(
         """R-6 (M11): under a total that includes categories counted as 0, say which, in words. No figure changes."""
 
         listed = (by_total.get(name) or {}).get("counted_as_zero") or []
-        if not listed:
-            return []
-        return [[f"  Note on {label}", "Includes categories counted as 0, not calculated: "
-                                       + _missing(listed, zero_labels)]]
+        rows = [[f"  Note on {label}", "Includes categories counted as 0, not calculated: "
+                                       + _missing(listed, zero_labels)]] if listed else []
+        # Claire's Q2: a total that waits for Methodology review says so, in words
+        waiting = [k for k in ((recalculation.get("methodology_gate") or {}).get("categories") or {})
+                   if any(k.startswith(p) for p in _GATE_PREFIXES.get(name, ()))]
+        if waiting:
+            rows.append([f"  Note on {label}", "Awaiting Accept on Methodology review: "
+                         + ", ".join(_category_words(k) for k in waiting)])
+        return rows
 
     summary: list[list[Any]] = [
         ["Engagement", engagement.get("name")],

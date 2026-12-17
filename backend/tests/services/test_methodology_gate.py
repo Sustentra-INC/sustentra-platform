@@ -244,3 +244,29 @@ def test_the_rollup_waits_per_scope_so_scope1_shows_while_scope2_waits() -> None
     assert nodes["scope1_total"]["co2e_t"] is not None and nodes["stationary_combustion_total"]["co2e_t"] is not None
     assert nodes["scope2_location_total"]["co2e_t"] is None and nodes["inventory_location_total"]["co2e_t"] is None
     assert result["scope_totals"]["scope1"] is not None and result["scope_totals"]["scope2_location"] is None
+
+
+def test_waiting_totals_have_no_check_sum_and_no_counted_as_zero_note() -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    from backend.app.services.workpaper_export_service import build_workbook
+
+    result = _run(_gas_store(), gwp=True, ef=("s1",), traces=False)
+    checks = {c["key"]: c for c in result["rollup"]["checks"]}
+    waiting = checks.get("inventory_location_equals_scope_sum")
+    if waiting is not None:
+        assert (waiting["total"], waiting["sum"], waiting["reason"]) == (None, None, "methodology_not_accepted")
+    assert all(c["total"] is None for k, c in checks.items() if k.startswith(("scope2_location", "inventory")))
+    assert checks["scope1_total_equals_gas_sum"]["total"] is not None  # Scope 1 is accepted: checked as before
+    zero = result["totals_counted_as_zero"]
+    assert zero["scope2_location"]["counted_as_zero"] == [] and not zero["scope2_location"]["includes_counted_as_zero"]
+    assert zero["inventory_location"]["counted_as_zero"] == []
+
+    nothing = _run(_gas_store(), gwp=False, ef=(), traces=False)
+    book = load_workbook(io.BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=nothing,
+                                                   register={}, items=[], exported_by="x")))
+    summary = [" ".join(str(c) for c in row if c is not None) for row in book["Summary"].iter_rows(values_only=True)]
+    assert any("Awaiting Accept on Methodology review: Stationary combustion" in r for r in summary)
+    assert not any("counted as 0" in r for r in summary if "Scope 1" in r)

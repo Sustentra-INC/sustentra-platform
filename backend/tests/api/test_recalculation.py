@@ -399,6 +399,8 @@ def test_with_nothing_accepted_on_methodology_review_results_and_the_trace_show_
     assert body["methodology_gate"]["awaiting"] == ["gwp_set", "ef_source_s1", "ef_source_s2"]
     assert body["categories"]["purchased_electricity_location_based"] is None
     assert body["scope_totals"]["scope2_location"] is None
+    assert all(c["total"] is None and c["reason"] == "methodology_not_accepted" for c in body["rollup"]["checks"])
+    assert not any(t["includes_counted_as_zero"] for t in body["totals_counted_as_zero"].values())
     assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
     assert trace["result"]["recomputed"] is None
     assert all(i["recomputed"]["value"] is None for k, i in trace["inputs"].items() if k.startswith(("ef.", "gwp.")))

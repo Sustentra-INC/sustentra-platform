@@ -256,6 +256,19 @@ SCOPE_CATEGORIES: dict[str, tuple[str, ...]] = {
     "scope2_market": ("purchased_electricity_market_based", "purchased_steam_market_based",
                       "purchased_heating_market_based"),
 }
+_CHECK_TOTALS = {"scope1_total_equals_gas_sum": "scope1_total",
+                 "scope2_location_total_equals_gas_sum": "scope2_location_total",
+                 "scope2_market_total_equals_gas_sum": "scope2_market_total",
+                 "inventory_location_equals_scope_sum": "inventory_location_total",
+                 "inventory_market_equals_scope_sum": "inventory_market_total"}
+
+
+def _check_total_node(key: str) -> str:
+    """The roll-up node a ``rollup.checks[]`` entry tests: a named total, else ``<node>_equals_gas_sum``."""
+
+    return _CHECK_TOTALS.get(key, key.removesuffix("_equals_gas_sum"))
+
+
 COMPARISON_CATEGORIES: dict[str, tuple[str, ...]] = {
     **{k: SCOPE_CATEGORIES["scope1"] for k in ("scope1_total", "scope1_co2", "scope1_ch4", "scope1_n2o", "biogenic_co2")},
     **{k: SCOPE_CATEGORIES["scope2_location"] for k in ("scope2_location_total", "scope2_co2", "scope2_ch4",
@@ -2639,6 +2652,9 @@ class EngagementRecalculationService:
                 continue
             emptied.add(key)
             node["co2e_t"], node["status"], node["lower_bound"] = None, "incomplete", False
+            # no total, so nothing in it is "counted as 0": it waits for Methodology review (R-6 notes read this)
+            node["counted_as_zero"], node["includes_counted_as_zero"] = [], False
+            node["reason"] = methodology_gate.REASON
             if "mass_t" in node:
                 node["mass_t"] = None
             if isinstance(node.get("gases"), dict):
@@ -2651,6 +2667,11 @@ class EngagementRecalculationService:
                 output["within_threshold"] = None
                 if "candidates" in output:
                     output["candidates"] = {k: None for k in output["candidates"]}
+        # A check of a total that waits compares nothing: no total, no sum, with the reason (never a sum counting 0)
+        for check in response["rollup"].get("checks") or []:
+            if _check_total_node(str(check.get("key"))) in emptied:
+                check["total"] = check["sum"] = check["ok"] = None
+                check["reason"] = methodology_gate.REASON
         # rollup.categories[] carries no figure of its own (status and open items only): a waiting category was already
         # passed in as None, so it reads not built / incomplete there; nothing to empty.
 
