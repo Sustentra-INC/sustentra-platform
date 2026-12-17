@@ -10,6 +10,10 @@ No migration, no new route, no AI call. **Numbers disappear until accepted:** a 
 - Sustentra's AI is told why: its recalculation lookup carries the `methodology_gate` messages in `blocked`, `reason`/`message` on comparisons and `recomputed_awaiting` on lines. The workpaper prints "Awaiting Accept on Methodology review (GWP set or emission factor source)" for `methodology_not_accepted`.
 - Frontend types: `CalcLineResults.sum_co2e_t`, `total_co2e_t` and the gas values of `mass_t`, `gas_co2e_t` are `number | null`; `formatGasTonnes(null)` prints a dash.
 
+## Calculation line History route (16 Dec 2026)
+
+No migration, no AI call, no number changes. New `GET /engagements/{id}/calculation-lines/{line_key}/history`: one line's full decision history (choices, inputs and company values), newest first, with who, when, action, old and new value and the reason. Read from the existing add-only `calc_line` rows, so it is complete past a decision's 50 stored events. Readers only; another org's engagement is `404`. See [verification.md](verification.md).
+
 ## Fleet fuel card reader: cycle-dated lines and B100 (16 Dec 2026)
 
 No API shape change, no migration, no AI call. Extraction values for fuel-card statements:

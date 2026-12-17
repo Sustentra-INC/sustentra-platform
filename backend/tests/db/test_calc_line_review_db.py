@@ -174,6 +174,22 @@ def test_another_orgs_engagement_is_404_and_rls_hides_the_rows() -> None:
                                    "VALUES ($1, $2::uuid, 'calc_line', 'k', '{}')", ORG_A, eid))
 
 
+def test_history_reads_every_row_of_the_line_and_another_org_is_denied() -> None:
+    eid = create()["id"]
+    assert call("GET", path(eid, f"{LINE}/history"), "a_member").json() == {"line_key": LINE, "history": []}
+    edit = {"action": "edit", "value": 640000, "unit": "therm", "reason": "Invoice shows less"}
+    target = path(eid, f"{LINE}/inputs/activity.total/recomputed")
+    call("POST", target, "a_member", edit)
+    call("POST", target, "a_admin", {**edit, "value": 641000})
+    call("POST", target, "a_member", {"action": "revert"})
+    shown = call("GET", path(eid, f"{LINE}/history"), "a_member").json()["history"]
+    assert [(h["action"], h["old_value"], h["new_value"]) for h in shown] == [
+        ("revert", 641000.0, 640000.0), ("edit", 640000.0, 641000.0), ("edit", None, 640000.0)]
+    assert call("GET", path(eid, f"{LINE}/history"), "provider").status_code == 200
+    assert call("GET", path(eid, f"{LINE}/history"), "b_member").status_code == 404
+    assert call("GET", path(eid, f"{LINE}/history"), None).status_code == 401
+
+
 def test_an_archived_engagement_takes_no_decision() -> None:
     eid = create()["id"]
     assert call("PATCH", f"{BASE}/{eid}", "a_member", {"status": "archived"}).status_code == 200

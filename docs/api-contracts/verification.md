@@ -203,6 +203,14 @@ Every current decision, and the orphaned ones (the line was deleted or renamed: 
 - Who: readers. Response `200`: `{ "decisions": [ { "line_key": "…", "target": "input", "id": "…", "side": "company", "suggestion": null, "decision": { … }, "history": [], "value_history": [] } ], "orphaned_decisions": [ ] }`
 
 
+### GET /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/history  `[new]`
+
+Claire's History for one calculation line: every accept, edit, reject and revert of its choices, inputs and company values, newest first. Read from the stored add-only decision rows, so it is not cut at the 50 events a decision's own `history` keeps, and a line that was renamed or deleted still shows what was decided on it. Nothing is written and no AI is called.
+
+- Who: readers (`org_admin`, `org_member`, `provider_admin`). Another org's engagement is `404`; no session `401`. A malformed `line_key` is `422` (`letters, digits and : . _ - only (max 200).`). A line nothing was ever decided on answers `200` with an empty `history`.
+- Response `200`: `{ "line_key": "…", "history": [ { "at": "2026-12-16T10:00:00.000Z", "by": "Dana Reyes", "target": "input" | "choice" | "company", "id": "activity.total", "side": "recomputed" | "company" | null, "seq": 2, "action": "accept" | "edit" | "reject" | "revert", "old_status": "edited" | null, "old_value": 640000, "old_unit": "therm", "new_status": "edited", "new_value": 641000, "new_unit": "therm", "reason": "Invoice shows less" | null, "restored": "previous" | "detected" | "empty" } ] }`
+- `old_*` is the decision before the move (`null` when there was none); `new_*` the decision after it (a rejection, or a revert to pending, has `new_value: null`). `seq` counts up from 1 per decided box. Choosing an option is stored and listed as `edit`. `restored` is present on a `revert` only. `by` is the name the decision was saved with: the person's full name, else first and last name, else their email (the same as every other history in the app); the login stays in the record.
+
 ## Company column (BE-11c, BE-11m)
 
 Stationary combustion only. The company's own value at each step of the panel (Claire's spec, columns G and H), read from the company's workbook and linked to the exact cell. Rules first, then Sustentra's AI for what the rules left empty; every value is checked against its cell, and a reviewer confirms it. Design: `docs/company-column.md`. **No number changes**: these values never feed a calculation, and their rows are kept out of the recalculation and out of `GET …/calculation-lines/decisions`.
