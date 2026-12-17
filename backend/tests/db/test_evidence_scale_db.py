@@ -87,7 +87,8 @@ def test_the_statement_count_does_not_grow_with_the_number_of_documents(get: Cal
     assert counts[50] == counts[500], counts
     for name, (queries, total) in counts[500].items():
         # the old code ran 1,000 to 2,500; B6 added one constant lookup (the exact copies) per cold read: 3 statements
-        assert queries <= 40 and total <= 64, (name, queries, total)
+        # the company side (16 Dec) reads the company column's events once per recalculation: one constant query
+        assert queries <= 41 and total <= 65, (name, queries, total)
 
 
 def test_a_kept_answer_runs_no_more_than_the_stamp(get: Callable[..., Any], engagement: str) -> None:
