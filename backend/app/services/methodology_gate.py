@@ -1,0 +1,205 @@
+"""Recomputed numbers wait for Accept on Methodology review (Claire's Q2, 16 Dec).
+
+A recomputed value that depends on a Methodology review choice is shown only once a reviewer accepted that choice:
+
+* the GWP set (``methodology_gwp.accepted``): every CO2e figure depends on it;
+* the emission factor source of the scope (``ef_source`` origin ``"methodology"``): Scope 1 stationary and mobile
+  combustion read the Scope 1 source, purchased electricity, steam, heating and cooling the Scope 2 source. Fugitive
+  refrigerants and purchased gases read no emission factor source, only GWPs.
+
+Until then the calculation still runs underneath (the arithmetic stays checked), but what is served is empty: the
+trace's dependent inputs read ``awaiting_review`` with no value, the dependent blocks and the Results carry no
+recomputed operation, the line's recomputed figures are null, and so are the categories, scope totals, comparisons and
+rollup figures they feed. ``reason`` says why in plain words. A company value never fills in for a missing one.
+
+Pure functions over the serialised shapes: nothing here reads the database or changes a number that is shown once
+both choices are accepted.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from backend.app.services import methodology_gwp
+from backend.app.services.methodology_gwp import GwpChoice
+
+GWP = "gwp_set"
+EF_S1, EF_S2 = "ef_source_s1", "ef_source_s2"
+REASON = "methodology_not_accepted"  # the status reason a gated figure carries
+
+MESSAGES = {
+    GWP: "Awaiting Accept on Methodology review: accept the GWP set there to calculate CO₂e.",
+    EF_S1: "Awaiting Accept on Methodology review: accept the Scope 1 emission factor source there to calculate this.",
+    EF_S2: "Awaiting Accept on Methodology review: accept the Scope 2 emission factor source there to calculate this.",
+}
+
+# The emission factor scope each trace panel (line family) reads; None: no emission factor source.
+FAMILY_EF: dict[str, str | None] = {
+    "stationary": EF_S1, "mobile": EF_S1, "fugitive": None, "purchased_gases": None,
+    "electricity": EF_S2, "steam": EF_S2, "heat": EF_S2, "cooling": EF_S2,
+}
+
+
+def category_needs(name: str) -> tuple[str, ...]:
+    """The Methodology choices a recalculated category's CO2e depends on."""
+
+    if name in ("stationary_combustion", "mobile_combustion"):
+        return (GWP, EF_S1)
+    if name.startswith("purchased_"):
+        return (GWP, EF_S2)
+    return (GWP,)  # fugitive refrigerants, and anything else that reports CO2e
+
+
+@dataclass
+class Gate:
+    """Which Methodology choices are not accepted yet (an empty ``missing``: every recomputed number may show)."""
+
+    missing: set[str] = field(default_factory=set)
+
+    def needs(self, choices: Iterable[str]) -> list[str]:
+        return [c for c in (GWP, EF_S1, EF_S2) if c in self.missing and c in set(choices)]
+
+    def for_family(self, family: str) -> list[str]:
+        ef = FAMILY_EF.get(family)
+        return self.needs([GWP, *([ef] if ef else [])])
+
+    def for_category(self, name: str) -> list[str]:
+        return self.needs(category_needs(name))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"gwp_set_accepted": GWP not in self.missing,
+                "ef_source_accepted": {"s1": EF_S1 not in self.missing, "s2": EF_S2 not in self.missing},
+                "awaiting": [c for c in (GWP, EF_S1, EF_S2) if c in self.missing],
+                "messages": [MESSAGES[c] for c in (GWP, EF_S1, EF_S2) if c in self.missing]}
+
+
+def gate_of(gwp_choice: GwpChoice, ef_choice: Mapping[str, Mapping[str, Any]]) -> Gate:
+    missing: set[str] = set()
+    if not methodology_gwp.accepted(gwp_choice):
+        missing.add(GWP)
+    for scope, code in (("s1", EF_S1), ("s2", EF_S2)):
+        if str((ef_choice.get(scope) or {}).get("origin")) != "methodology":
+            missing.add(code)
+    return Gate(missing)
+
+
+def message(missing: Iterable[str]) -> str:
+    return " ".join(MESSAGES[c] for c in missing)
+
+
+# --- a serialised trace -------------------------------------------------------------------------------------------
+_EF_INPUTS = ("ef.", "ef2.")
+_GWP_INPUTS = ("gwp.",)
+_EF_STEPS = {"emissions", "factor", "gwp", "results"}  # every step from the factor on reads the factor
+_GWP_STEPS = {"gwp", "results"}
+_GWP_BLOCKS = ("gwp.", "co2e", "component.", "components.")
+
+
+def _own_value(item: Mapping[str, Any]) -> bool:
+    """An input whose value a reviewer typed or decided on the line: it does not come from the Methodology choice."""
+
+    side = item.get("recomputed") or {}
+    return item.get("kind") == "reviewer_entered" or side.get("status") in ("edited", "accepted")
+
+
+def _await(item: dict[str, Any]) -> None:
+    side = item.get("recomputed") or {}
+    item["recomputed"] = {"value": None, "unit": side.get("unit"), "status": "awaiting_review"}
+    for key in ("difference", "differs"):
+        item.pop(key, None)
+
+
+def mask_trace(trace: dict[str, Any] | None, missing: list[str]) -> dict[str, Any] | None:
+    """The trace with every recomputed value that depends on an unaccepted choice emptied (in place, and returned)."""
+
+    if not trace or not missing:
+        return trace
+    ef_gated = any(c in (EF_S1, EF_S2) for c in missing)
+    gwp_gated = GWP in missing
+    for input_id, item in (trace.get("inputs") or {}).items():
+        if not isinstance(item, dict) or _own_value(item):
+            continue
+        if (ef_gated and input_id.startswith(_EF_INPUTS)) or (gwp_gated and input_id.startswith(_GWP_INPUTS)):
+            _await(item)
+    for step in trace.get("steps") or []:
+        step_id = str(step.get("id"))
+        for block in step.get("blocks") or []:
+            block_id = str(block.get("id")).removeprefix("market.")
+            gated = ((ef_gated and step_id in _EF_STEPS) or (gwp_gated and step_id in _GWP_STEPS)
+                     or (ef_gated and block_id.startswith(("emissions.", "ef.")))
+                     or (gwp_gated and block_id.startswith(_GWP_BLOCKS)))
+            if gated:
+                block.pop("recomputed", None)
+    result = trace.get("result")
+    if isinstance(result, dict):
+        result["recomputed"] = None
+        result["difference"] = None
+    blocking = trace.setdefault("blocking", [])
+    for code in missing:
+        if not any(b.get("input_id") == f"methodology.{code}" for b in blocking):
+            blocking.append({"input_id": f"methodology.{code}", "message": MESSAGES[code]})
+    return trace
+
+
+def empty_results(trace: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Finding 2: a line with no accepted activity (or none at all, only the company's figure) has no recomputed sum
+    or total: the Results blocks carry no recomputed operation and the result is null, never 0."""
+
+    if not trace:
+        return trace
+    for step in trace.get("steps") or []:
+        if step.get("id") == "results":
+            for block in step.get("blocks") or []:
+                block.pop("recomputed", None)
+    result = trace.get("result")
+    if isinstance(result, dict):
+        result["recomputed"] = None
+        result["difference"] = None
+    return trace
+
+
+# --- a calculation line -------------------------------------------------------------------------------------------
+_COUNTS_TOWARD_PANEL = {"stationary": "stationary", "mobile": "mobile", "purchased_energy": "electricity",
+                        "fugitive": "fugitive", "steam": "steam"}
+_EMPTY_KEYS = ("sum_co2e_t", "total_co2e_t", "difference_to_company_t")
+
+
+def _empty_line_results(line: dict[str, Any], *, mass_too: bool) -> None:
+    results = line.get("results")
+    if isinstance(results, dict):
+        for key in _EMPTY_KEYS:
+            if key in results:
+                results[key] = None
+        for key in ("gas_co2e_t", *(("mass_t",) if mass_too else ())):
+            if isinstance(results.get(key), dict):
+                results[key] = {g: None for g in results[key]}
+        if isinstance(results.get("share_adjusted"), dict):
+            results["share_adjusted"] = None
+    if line.get("difference_t") is not None:
+        line["difference_t"] = None
+    line.pop("difference_pct_of_base", None)
+
+
+def mask_line(line: dict[str, Any], gate: Gate) -> None:
+    """One calculation line as served: its recomputed figures emptied where they wait for Methodology review, and
+    (finding 2) a line with no evidence has no recomputed total, never 0."""
+
+    family = _COUNTS_TOWARD_PANEL.get(str(line.get("counts_toward") or ""), "")
+    missing = gate.for_family(family) if family in FAMILY_EF else gate.needs((GWP, EF_S1, EF_S2))
+    if (line.get("ef_source") or {}).get("chosen_by") == "reviewer":  # a source a reviewer pinned on the line itself
+        missing = [c for c in missing if c not in (EF_S1, EF_S2)]
+    no_evidence = "no_evidence" in (line.get("flags") or [])
+    if missing:
+        _empty_line_results(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
+        line["recomputed_awaiting"] = {"reason": REASON, "awaiting": missing, "message": message(missing)}
+        if line.get("status") in ("within", "above"):
+            line["status"] = "awaiting_review"
+        line["trace"] = mask_trace(line.get("trace"), missing) if "trace" in line else line.get("trace")
+    elif no_evidence:
+        _empty_line_results(line, mass_too=True)
+        if line.get("status") in ("within", "above"):  # nothing recomputed to judge against the company's figure
+            line["status"] = "awaiting_review"
+        if "trace" in line:
+            line["trace"] = empty_results(line.get("trace"))

@@ -58,6 +58,7 @@ test.setTimeout(60_000);
 test("create an engagement -> upload a bill -> accept a value -> see the recalculation", async ({ page }) => {
   expect(existsSync(ADMIN_STATE_FILE), "smoke.spec.ts must run first: it saves the admin's session").toBe(true);
 
+  let methodologyUrl = "";
   await test.step("create an engagement with one facility whose address matches the bill", async () => {
     await page.goto("/?view=setup");
     await page.getByLabel("New engagement name").fill("E2E core path");
@@ -78,7 +79,10 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     );
     await boundary.getByLabel("Facility name").fill(FACILITY);
     await boundary.getByLabel("Street address").fill(ADDRESS);
-    expect((await facilitySaved).ok(), "the save that carries the facility succeeded").toBe(true);
+    const saved = await facilitySaved;
+    expect(saved.ok(), "the save that carries the facility succeeded").toBe(true);
+    const engagementUrl = new URL(saved.url());
+    methodologyUrl = `${engagementUrl.origin}${engagementUrl.pathname}/methodology-review`;
     // The facilities list then settles on Saved for that save (not an earlier one).
     await expect(boundary.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
   });
@@ -120,6 +124,20 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     await expect(confirm).toBeHidden();
     await expect(page.getByRole("button", { name: /^Accept all/ })).toHaveCount(0, { timeout: 30_000 });
     await expect(page.getByRole("button", { name: /^Select Fuel type: natural_gas, accepted/ })).toBeVisible();
+  });
+
+  await test.step("accept the GWP set and the Scope 1 emission factor source on Methodology review", async () => {
+    // Claire's Q2 (16 Dec): no recomputed figure shows until both are accepted. Done through the API the screen uses.
+    const origin = new URL(page.url()).origin;
+    const post = (path: string, data?: unknown) =>
+      page.request.post(`${methodologyUrl}/${path}`, { data, headers: { Origin: origin } });
+    expect((await post("gwp/edit", { value: { set: "AR5", horizon: "100-year" } })).ok()).toBe(true);
+    expect((await post("gwp/accept")).ok()).toBe(true);
+    const row = await post("rows", { group: "factor:scope1" });
+    expect(row.ok()).toBe(true);
+    const fieldId = (await row.json()).field_id as string;
+    expect((await post(`${fieldId}/edit`, { value: { database: "EPA Hub 2025", source_id: "epa_ghg_hub_2025" } })).ok()).toBe(true);
+    expect((await post(`${fieldId}/accept`)).ok()).toBe(true);
   });
 
   await test.step("Verification recomputes the natural gas line", async () => {

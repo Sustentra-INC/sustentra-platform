@@ -16,6 +16,19 @@ from backend.tests.services.calc_trace.test_ef_source import (
 )
 from backend.tests.services.test_calculation_lines import KC, STL, _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
+from collections.abc import Iterator
+import pytest
+from backend.tests.methodology_gate_support import gate_open
+
+
+@pytest.fixture(autouse=True)
+def _gate_open_for_the_factor_arithmetic() -> Iterator[None]:
+    """These tests compare the factor arithmetic of a default and a chosen source; Claire's Q2 gate (a figure waits for
+    Accept on Methodology review) is tested in test_methodology_gate."""
+
+    with gate_open():
+        yield
+
 
 # The name is the source's file name without its extension; ``edition`` is deprecated (the Year column is dropped), the year, never empty.
 H25 = {"id": HUB25, "label": "2025 GHG Emission Factors Hub", "edition": "2025"}

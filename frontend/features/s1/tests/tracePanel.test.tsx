@@ -311,7 +311,7 @@ describe("demo trace", () => {
       const companyTotal = block(trace, "results.total").company?.result.value ?? null;
       expect(companyTotal).toBe(line.reported_total_co2e_t ?? null);
       const total = block(trace, "results.total").recomputed!.result.value as number;
-      expect(total).toBeCloseTo(line.results.total_co2e_t, 4);
+      expect(total).toBeCloseTo(line.results.total_co2e_t!, 4);
       expect(() => render(<TracePanel trace={trace} />)).not.toThrow();
       cleanup();
     }

@@ -7,7 +7,8 @@ Product rulings (Claire, C-M6 and after): the GWP set chosen on Methodology revi
   "primary", "unless otherwise stated"). A confirmed set whose note limits it to refrigerants or HFCs drives
   only the refrigerant GWPs. A set whose note says it is embedded in third-party factors drives nothing: it is
   shown as information. Two different general sets block ("keep one").
-- With no choice the calculation keeps its default, AR5, and every screen says so.
+- With no choice the calculation keeps its default, AR5, and every screen says so; ``accepted`` is False then, and
+  no recomputed number that depends on the GWP set is shown (Claire's Q2, 16 Dec: see ``methodology_gate``).
 - A horizon of "Not stated" is taken as 100-year (the GHG Protocol requires it) and labelled as assumed. The
   reference data holds 100-year values only (AR4, AR5 and AR6): a stated 20-year or 500-year horizon is
   blocked, never replaced by another set or horizon.
@@ -32,6 +33,12 @@ NOT_STATED = "Not stated"
 DEFAULT_LABEL = f"{DEFAULT_GWP_SET} (default — not set in Methodology review)"
 UNSUPPORTED = "not supported for calculation"
 KEEP_ONE = "Two GWP sets confirmed in Methodology review — keep one"
+# Q5 (Claire, 16 Dec): one GWP set for the whole engagement. A row limited to refrigerants never adds a second set.
+KEEP_ONE_REFRIGERANT = ("A GWP set limited to refrigerants was confirmed in Methodology review beside a different general "
+                        "set. One GWP set applies to the whole engagement — keep one")
+REFRIGERANT_ONLY = ("The only GWP set confirmed in Methodology review is limited to refrigerants. One GWP set applies "
+                    "to the whole engagement — confirm it there for every source")
+REFRIGERANT_ONLY_LABEL = "GWP set limited to refrigerants — one set applies to the whole engagement"
 
 GENERAL, REFRIGERANTS, EMBEDDED = "general", "refrigerants", "embedded"
 # Embedded in third-party factors: needs "embedded", "included in", "built into" or "inside", and a mention of factors.
@@ -67,7 +74,7 @@ class GwpChoice(TypedDict):
     label: str  # what Results, Output and the workpaper print
     message: str | None  # why it is blocked
     row: str | None  # the Methodology row that drove the choice (None: the default)
-    refrigerant_set: NotRequired[str]  # the set the refrigerant GWPs use (the same unless a row limits one to them)
+    refrigerant_set: NotRequired[str]  # deprecated (Q5): always equal to ``set``
     refrigerant_row: NotRequired[str | None]
     info: NotRequired[list[str]]  # confirmed sets that drive nothing, as sentences
 
@@ -145,29 +152,28 @@ def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> GwpChoice:
     main = _one(general) if general else None
     if general and main is None:
         return _blocked("", KEEP_ONE, KEEP_ONE)
-    sub = _one(fridge) if fridge else None
-    if fridge and sub is None:
-        return _blocked("", "Two GWP sets confirmed for refrigerants in Methodology review — keep one",
-                        "Two GWP sets confirmed for refrigerants — keep one")
-    if main is None and sub is None:  # only information rows
-        choice = default_choice()
-        choice["info"] = info
-        return choice
-    choice = default_choice()
-    if main is not None:
-        position, row, value = main
-        choice["set"], choice["source"], choice["row"] = str(value["set"]), "methodology", row
-        choice["label"], choice["refrigerant_set"], choice["refrigerant_row"] = _label(value, position), str(value["set"]), row
-    if sub is not None:
-        position, row, value = sub
-        fridge_label = _label(value, position)
-        choice["refrigerant_set"], choice["refrigerant_row"], choice["source"] = str(value["set"]), row, "methodology"
+    if fridge:  # Q5 (Claire, 16 Dec): one GWP set per engagement, so a set limited to refrigerants is never a second set
+        fridge_sets = {str(v["set"]) for _, _, v in fridge}
         if main is None:
-            choice["label"] = f"{DEFAULT_LABEL} for fuels and electricity; {fridge_label} for refrigerants"
-        elif value["set"] != main[2]["set"]:
-            choice["label"] = f"{choice['label']} for fuels and electricity; {fridge_label} for refrigerants"
+            return _blocked("", REFRIGERANT_ONLY, REFRIGERANT_ONLY_LABEL, fridge[0][1])
+        if fridge_sets != {str(main[2]["set"])}:
+            return _blocked("", KEEP_ONE_REFRIGERANT, KEEP_ONE, fridge[0][1])
+    choice = default_choice()
     choice["info"] = info
+    if main is None:  # only information rows
+        return choice
+    position, row, value = main
+    choice["set"], choice["source"], choice["row"] = str(value["set"]), "methodology", row
+    choice["label"], choice["refrigerant_set"], choice["refrigerant_row"] = _label(value, position), str(value["set"]), row
     return choice
+
+
+def accepted(choice: GwpChoice) -> bool:
+    """Whether the GWP set is one a reviewer accepted in Methodology review and the data can calculate with (Claire's
+    Q2, 16 Dec): only then may a recomputed number that depends on it be shown. The default (AR5, nothing accepted) and
+    a blocked choice are not."""
+
+    return bool(choice["supported"]) and choice["source"] == "methodology" and choice.get("row") is not None
 
 
 def choice_from_record(record: Mapping[str, Any] | None) -> GwpChoice:

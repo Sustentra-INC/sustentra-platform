@@ -380,7 +380,8 @@ def test_a_steam_line_with_company_figures_and_no_bill_resolves() -> None:
     response = run(FakeStore(), **HEAT, **COMPANY, reported_lines={KEY: 920.5})
     line = line_of(response, KEY)
     assert line["counts_toward"] == "steam" and "no_evidence" in line["flags"]
-    assert line["results"]["total_co2e_t"] == 0 and line["reported_total_co2e_t"] == 920.5
+    # 16 Dec (finding 2): no bill accepted, so no recomputed total, never 0
+    assert line["results"]["total_co2e_t"] is None and line["reported_total_co2e_t"] == 920.5
     assert line["company"]["results"]["mass_t"]["CO2"] == pytest.approx(15800 * 66.33 / 1000)
 
 

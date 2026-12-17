@@ -284,7 +284,8 @@ def test_a_line_accepted_before_issues_existed_keeps_its_red_box_but_does_not_bl
     workbook(eid, {"gwp.CH4": 25, "gwp.N2O": 298})
     seed(eid, "gwp", decided({"set": "AR5", "horizon": "100-year"}))
     row = "gwp:ab12cd34ef56"
-    suggest(eid, row, sug({"set": "AR6", "horizon": "100-year", "applies_to": "HFC refrigerants only"}))
+    # the same set as the general one (Claire's Q5: a different refrigerant set would be a second set, left unaccepted)
+    suggest(eid, row, sug({"set": "AR5", "horizon": "100-year", "applies_to": "HFC refrigerants only"}))
     assert issue(eid, "gwp")["resolved"] is False  # still shown
     done = accept_box(eid, "gwp")
     assert done.status_code == 200 and done.json()["accepted"] == [row]
@@ -300,12 +301,12 @@ def test_resolving_changes_no_number_and_the_calculation_never_reads_it() -> Non
     assert act(eid, "gwp", "edit", {"value": {"set": "AR5", "horizon": "100-year", "applies_to": ""}}).status_code == 200
     assert issue(eid, "gwp")["code"] == "mismatch"
     assert act(eid, "gwp", "accept").status_code == 409
-    before = gas_total(rows_of(eid))  # the default AR5: Resolve did not set a set
-    assert before == pytest.approx((3448.9, 1.82, 1.7225))
+    # nothing accepted: no CO2e (Claire's Q2), and Resolve does not accept
+    assert gas_total(rows_of(eid)) == (None, None, None)
     assert resolve(eid, "gwp").status_code == 200
-    assert gas_total(rows_of(eid)) == pytest.approx(before)  # resolved but not accepted: still the default
+    assert gas_total(rows_of(eid)) == (None, None, None)  # resolved but not accepted: still nothing
     assert act(eid, "gwp", "accept").status_code == 200
-    # the company's AR5 is what is accepted, whatever the workbook says: AR5 values, the same as the default
-    assert gas_total(rows_of(eid)) == pytest.approx(before)
+    # the company's AR5 is what is accepted, whatever the workbook says: AR5 values
+    assert gas_total(rows_of(eid)) == pytest.approx((3448.9, 1.82, 1.7225))
     without_history = {k: {**v, "history": [e for e in v["history"] if e.get("action") != "resolve"]} for k, v in rows_of(eid).items()}
     assert gas_total(without_history) == pytest.approx(gas_total(rows_of(eid)))

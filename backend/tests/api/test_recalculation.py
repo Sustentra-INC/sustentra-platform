@@ -385,3 +385,76 @@ def test_the_parts_of_a_withdrawn_or_superseded_file_do_not_count_and_come_back_
         items[:] = [item("PARENT-2", disposition="withdrawn",
                          relationships=[{"kind": "supersedes", "otherDocumentId": "PARENT-1"}])]
         assert _total(client) == pytest.approx(everything * 1300 / 1400, rel=1e-12)
+
+
+@pytest.mark.methodology_gate  # the gate as production runs it: nothing accepted on Methodology review
+def test_with_nothing_accepted_on_methodology_review_results_and_the_trace_show_no_recomputed_figure(
+        act_as, wired: FakeStore) -> None:
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+        key = body["calculation_lines"][0]["key"]
+        trace = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()["trace"]
+        exported = client.get("/v1/engagements/ENG-1/export")
+    assert body["methodology_gate"]["awaiting"] == ["gwp_set", "ef_source_s1", "ef_source_s2"]
+    assert body["categories"]["purchased_electricity_location_based"] is None
+    assert body["scope_totals"]["scope2_location"] is None
+    assert all(c["total"] is None and c["reason"] == "methodology_not_accepted" for c in body["rollup"]["checks"])
+    assert not any(t["includes_counted_as_zero"] for t in body["totals_counted_as_zero"].values())
+    assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
+    assert trace["result"]["recomputed"] is None
+    assert all(i["recomputed"]["value"] is None for k, i in trace["inputs"].items() if k.startswith(("ef.", "gwp.")))
+    assert exported.status_code == 200
+    import io
+
+    from openpyxl import load_workbook
+
+    book = load_workbook(io.BytesIO(exported.content))
+    outputs = list(book["Final outputs"].iter_rows(min_row=2, values_only=True))
+    reason = "Awaiting Accept on Methodology review (GWP set or emission factor source)"
+    texts = [str(c) for row in outputs for c in row if c is not None]
+    assert any(reason in t for t in texts)  # the plain reason, never a bare code
+    assert not any(t == "methodology_not_accepted" for t in texts)
+    scope2 = next(row for row in outputs if row and any("Scope 2" in str(c) for c in row if c))
+    assert not any(isinstance(c, (int, float)) and not isinstance(c, bool) and c != 0 for c in scope2[2:4])
+
+
+def test_a_gwp_row_edited_but_not_accepted_shows_no_line_or_scope_total(
+        act_as, wired: FakeStore, monkeypatch) -> None:
+    """Claire's Q2: a stored GWP row a reviewer edited but did not accept is not accepted; nothing is worked on AR5.
+    (Review of #615: the test fixture once opened the gate for it.)"""
+
+    edited = {"item_key": "gwp", "payload": {"field_id": "gwp", "history": [], "decision": {
+        "status": "edited", "value": {"set": "AR6", "horizon": "100-year"}}}}
+
+    async def list_items(db, engagement_id, kind=None):  # noqa: ANN001, ANN202
+        return [edited] if kind == "methodology" else []
+
+    monkeypatch.setattr(recalculation_api.workpaper_item_service, "list_items", list_items)
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+    assert body["gwp_source"] == "default" and body["methodology_gate"]["gwp_set_accepted"] is False
+    assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
+    assert body["scope_totals"]["scope2_location"] is None
+
+
+def test_an_emission_factor_row_typed_but_not_accepted_shows_no_figure_of_its_scope(
+        act_as, wired: FakeStore, monkeypatch) -> None:
+    """Claire's Q2: a stored Scope 2 factor row nobody accepted is not accepted; nothing is worked on Hub 2025.
+    (Re-review of #615: the test fixture once opened the gate for it.)"""
+
+    typed = {"item_key": "factor:scope2:row1", "payload": {"history": [], "decision": {
+        "status": "edited", "value": {"database": "EPA GHG Emission Factors Hub", "edition": "2025"}}}}
+
+    async def list_items(db, engagement_id, kind=None):  # noqa: ANN001, ANN202
+        return [typed] if kind == "methodology" else []
+
+    monkeypatch.setattr(recalculation_api.workpaper_item_service, "list_items", list_items)
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+    assert body["methodology_gate"]["ef_source_accepted"]["s2"] is False
+    assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
+    assert body["categories"]["purchased_electricity_location_based"] is None
+    assert body["scope_totals"]["scope2_location"] is None

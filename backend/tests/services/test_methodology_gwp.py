@@ -65,7 +65,8 @@ def test_no_confirmed_choice_keeps_ar5_and_says_so(record: dict | None) -> None:
     assert result["gwp_set"] == "AR5" and result["gwp_source"] == "default"
     assert result["gwp_label"] == DEFAULT_LABEL == "AR5 (default — not set in Methodology review)"
     assert result["gwp_blocked"] is None
-    assert _kc_gas_co2e(result)["CH4"] == pytest.approx(1.82)
+    # Claire's Q2 (16 Dec): the default is not accepted, so no CO2e is shown (it was 1.82 on AR5 before)
+    assert _kc_gas_co2e(result)["CH4"] is None and result["methodology_gate"]["gwp_set_accepted"] is False
 
 
 @pytest.mark.parametrize("horizon", ["500-year", "20-year"])
@@ -208,25 +209,26 @@ def test_the_general_set_drives_and_a_set_embedded_in_factors_is_information_onl
     assert _kc_gas_co2e(result)["CH4"] == pytest.approx(1.755)  # AR6 for the fuels
 
 
-def test_a_set_limited_to_refrigerants_drives_only_the_refrigerant_gwps() -> None:
+def test_a_set_limited_to_refrigerants_is_never_a_second_set() -> None:
+    """Claire's Q5 (16 Dec): one GWP set per engagement. Before, an AR6 row "for refrigerants" beside an AR5 general
+    row drove the refrigerant GWPs on AR6; now it blocks the choice, as two general sets do."""
+
     choice = choice_from_records({"gwp": _row("AR5"), "gwp:aa11bb": _row("AR6", "for refrigerants")})
-    assert (choice["set"], choice["refrigerant_set"], choice["refrigerant_row"]) == ("AR5", "AR6", "gwp:aa11bb")
-    assert choice["label"] == ("AR5 · 100-year (Methodology review) for fuels and electricity; "
-                               "AR6 · 100-year (Methodology review, GWP set row 2) for refrigerants")
+    assert choice["supported"] is False and choice["row"] == "gwp:aa11bb"
+    assert choice["message"].endswith("keep one") and "limited to refrigerants" in choice["message"]
     result = _run(choice)
-    assert result["gwp_set"] == "AR5" and result["gwp_refrigerant_set"] == "AR6"
-    assert result["gwp_refrigerant_row"] == "gwp:aa11bb"
-    assert _kc_gas_co2e(result)["CH4"] == pytest.approx(1.82)  # AR5 for the fuels
-    tagged = {"refrigerant_gwps": {"R-410A": {"value": 2256, "gwp_set": "AR6"}}}
-    used = _fridge(choice, **tagged)["categories"]["fugitive_refrigerants"]
-    assert used["gwp"]["R-410A"]["value"] == 2256  # AR6 for the HFCs
-    assert _fridge(choice)["categories"]["fugitive_refrigerants"] is None  # no AR6 HFC value in the data
+    assert result["gwp_set"] is None and result["gwp_refrigerant_set"] is None and result["gwp_blocked"]
+    assert _fridge(choice)["categories"]["fugitive_refrigerants"] is None
+    same = choice_from_records({"gwp": _row("AR5"), "gwp:aa11bb": _row("AR5", "for refrigerants")})
+    assert (same["set"], same["refrigerant_set"], same["refrigerant_row"]) == ("AR5", "AR5", "gwp")
+    assert same["label"] == "AR5 · 100-year (Methodology review)"
+    assert _fridge(same)["categories"]["fugitive_refrigerants"] is not None  # AR5 for the HFCs too
 
 
-def test_two_general_sets_block_but_a_general_and_a_refrigerant_set_do_not() -> None:
+def test_two_general_sets_block_and_so_does_a_different_refrigerant_set() -> None:
     both = choice_from_records({"gwp": _row("AR5", "default"), "gwp:aa11bb": _row("AR6")})
     assert both["supported"] is False and both["message"] == "Two GWP sets confirmed in Methodology review — keep one"
-    assert choice_from_records({"gwp": _row("AR5"), "gwp:aa11bb": _row("AR6", "HFCs only")})["supported"]
+    assert not choice_from_records({"gwp": _row("AR5"), "gwp:aa11bb": _row("AR6", "HFCs only")})["supported"]
 
 
 def test_an_embedded_set_with_an_unsupported_horizon_blocks_nothing() -> None:

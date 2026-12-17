@@ -30,7 +30,7 @@ describe("purchased steam: mass × net enthalpy and four emission factor options
     expect(line.step1.rows).toHaveLength(12);
     expect(line.step1.total.quantity).toBe(15800);
     expect(panelIds(recalc.calculation_lines ?? [])).toContain("steam");
-    expect(recalc.categories.purchased_steam_location_based!.total_co2e).toBeCloseTo(line.results.sum_co2e_t, 9);
+    expect(recalc.categories.purchased_steam_location_based!.total_co2e).toBeCloseTo(line.results.sum_co2e_t!, 9);
   });
 
   it("works 15,800 Mlb × 1,048 Btu/lb to 16,558.4 MMBtu and EPA Table 7 to 1,098.318672 t CO₂", async () => {
@@ -43,7 +43,7 @@ describe("purchased steam: mass × net enthalpy and four emission factor options
     expect(value(t, "emissions.CH4")).toBeCloseTo(0.020698, 12);
     expect(value(t, "emissions.N2O")).toBeCloseTo(0.0020698, 12);
     expect(t.result.recomputed).toBeCloseTo(1099.446713, 6);
-    expect(t.result.recomputed).toBeCloseTo(line.results.total_co2e_t, 9);
+    expect(t.result.recomputed).toBeCloseTo(line.results.total_co2e_t!, 9);
     expect(block(t, "ef.chp_allocated.CO2").tag).toBe("not_used_for_this_line");
     expect(t.steps.flatMap((s) => s.blocks).some((b) => b.id === "cost_only")).toBe(false);
     expect(t.steps.find((s) => s.n === 3)!.note).toContain("53.06 ÷ 0.80 = 66.325");

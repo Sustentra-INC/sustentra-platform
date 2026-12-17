@@ -18,6 +18,8 @@ has no electricity and no steam table."""
 
 from __future__ import annotations
 
+from backend.tests.methodology_gate_support import gate_open
+
 from typing import Any
 
 import pytest
@@ -61,7 +63,9 @@ def run(store: FakeStore, s2: str | None, s1: str | None = None, facilities: lis
                     "flag": None if source else ef_source.NO_DECISION}
         engagement["methodology_ef_sources"] = {"s1": scope(s1), "s2": scope(s2)}
     engagement = move_typed_shares(engagement)
-    return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None, with_traces=traces)
+    with gate_open():  # the factor arithmetic of each source; the Methodology gate is tested in test_methodology_gate
+        return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None,
+                                                                               with_traces=traces)
 
 
 def thermal_store() -> FakeStore:

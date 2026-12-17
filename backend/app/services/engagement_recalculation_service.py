@@ -57,6 +57,7 @@ from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source, ef_sources_used, scope2_source
+from backend.app.services import methodology_gate
 from backend.app.services.methodology_gwp import GwpChoice, default_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
@@ -247,6 +248,40 @@ def out_of_scope(settings: dict[str, Any] | None) -> frozenset[str]:
 # =========================================================================================
 # Engagement inputs (settings["recalculation"])
 # =========================================================================================
+# The categories each scope total and each comparison reads (Claire's Q2: one that waits for Methodology review empties it).
+SCOPE_CATEGORIES: dict[str, tuple[str, ...]] = {
+    "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),
+    "scope2_location": ("purchased_electricity_location_based", "purchased_steam_location_based",
+                        "purchased_heating_location_based"),
+    "scope2_market": ("purchased_electricity_market_based", "purchased_steam_market_based",
+                      "purchased_heating_market_based"),
+}
+_CHECK_TOTALS = {"scope1_total_equals_gas_sum": "scope1_total",
+                 "scope2_location_total_equals_gas_sum": "scope2_location_total",
+                 "scope2_market_total_equals_gas_sum": "scope2_market_total",
+                 "inventory_location_equals_scope_sum": "inventory_location_total",
+                 "inventory_market_equals_scope_sum": "inventory_market_total"}
+
+
+def _check_total_node(key: str) -> str:
+    """The roll-up node a ``rollup.checks[]`` entry tests: a named total, else ``<node>_equals_gas_sum``."""
+
+    return _CHECK_TOTALS.get(key, key.removesuffix("_equals_gas_sum"))
+
+
+COMPARISON_CATEGORIES: dict[str, tuple[str, ...]] = {
+    **{k: SCOPE_CATEGORIES["scope1"] for k in ("scope1_total", "scope1_co2", "scope1_ch4", "scope1_n2o", "biogenic_co2")},
+    **{k: SCOPE_CATEGORIES["scope2_location"] for k in ("scope2_location_total", "scope2_co2", "scope2_ch4",
+                                                         "scope2_n2o")},
+    "scope2_market_total": SCOPE_CATEGORIES["scope2_market"],
+    "stationary_combustion_total": ("stationary_combustion",), "mobile_combustion_total": ("mobile_combustion",),
+    "fugitive_total": ("fugitive_refrigerants",),
+    "purchased_electricity_total": ("purchased_electricity_location_based",),
+    "purchased_steam_total": ("purchased_steam_location_based",),
+    "purchased_heating_total": ("purchased_heating_location_based",),
+}
+
+
 @dataclass
 class RecalculationInputs:
     gwp_set: str = DEFAULT_GWP_SET
@@ -254,7 +289,7 @@ class RecalculationInputs:
     # Scope 2 (electricity, steam, heat) reads its own scope's choice (R-4: ``scope2_source``).
     ef_source: str = DEFAULT_SOURCE_ID
     ef_source_flag: str | None = None  # why it is the default / unconfirmed (``ef_source.line_flag``)
-    refrigerant_gwp_set: str = DEFAULT_GWP_SET  # a use note can limit a set to refrigerants (methodology_gwp)
+    refrigerant_gwp_set: str = DEFAULT_GWP_SET  # Q5 (Claire, 16 Dec): always the one set, ``gwp_set``
     grid_regions: dict[str, str] = field(default_factory=dict)  # facility key -> eGRID subregion
     fuel_choices: dict[str, str] = field(default_factory=dict)  # "stationary:fuel_oil" -> EPA name
     certificates: list[dict[str, Any]] = field(default_factory=list)  # [{label, mwh}]
@@ -814,7 +849,7 @@ class EngagementRecalculationService:
         self._allocation = period_allocation.allocation_of(engagement.get("settings"))
         gwp_choice = self._gwp_choice(engagement)
         inputs.gwp_set = gwp_choice["set"]
-        inputs.refrigerant_gwp_set = gwp_choice.get("refrigerant_set", gwp_choice["set"])
+        inputs.refrigerant_gwp_set = gwp_choice["set"]  # Q5: one GWP set per engagement, refrigerants included
         inputs.consolidation_basis = engagement.get(consolidation_basis.ATTACHED)
         ef_choice = {scope: ef_source.of_engagement(engagement, scope) for scope in ef_source.SCOPES}
         inputs.ef_source = str(ef_choice["s1"]["source_id"])
@@ -1154,15 +1189,25 @@ class EngagementRecalculationService:
                 ln["inputs_incomplete"] = True
                 if isinstance(ln.get("flags"), list):  # the reason is the open item, not a per-bill proration flag
                     ln["flags"] = [f for f in ln["flags"] if f != "no_reporting_period"]
+        # Claire's Q2 (16 Dec): a recomputed figure that depends on an unaccepted Methodology choice (the GWP set, the
+        # scope's emission factor source) is not shown. The lines were worked as before; what is served is empty.
+        gate = methodology_gate.gate_of(gwp_choice, ef_choice)
+        gated = {k: gate.for_category(k) for k in categories if gate.for_category(k)}
+        for name in gated:
+            categories[name] = None
         totals = self._scope_totals(categories)
+        for scope_name, names in SCOPE_CATEGORIES.items():
+            if any(n in gated for n in names):  # a scope total never leaves out a category that waits
+                totals[scope_name] = None
         incomplete = bool(needs_input or awaiting)
         not_in_scope = out_of_scope(engagement.get("settings"))
         response = {
             "engagement_id": engagement_id,
             "gwp_set": inputs.gwp_set if gwp_choice["supported"] else None,  # blocked: no set was used
             "gwp_row": gwp_choice["row"],
-            "gwp_refrigerant_set": inputs.refrigerant_gwp_set if gwp_choice["supported"] else None,
-            "gwp_refrigerant_row": gwp_choice.get("refrigerant_row"),
+            # deprecated (Q5: one GWP set per engagement): always equal to gwp_set / gwp_row
+            "gwp_refrigerant_set": inputs.gwp_set if gwp_choice["supported"] else None,
+            "gwp_refrigerant_row": gwp_choice["row"],
             "gwp_info": gwp_choice.get("info", []),
             "gwp_horizon": gwp_choice["horizon"],
             "gwp_label": gwp_choice["label"],
@@ -1223,6 +1268,13 @@ class EngagementRecalculationService:
             # stable: the builder's order of the other lines is kept; stubs fall into their category's place
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
         share_totals.null_unmapped(built)  # BE-11b: a facility with no entity yet shows no share-adjusted figure
+        response["methodology_gate"] = {**gate.to_dict(), "categories": {
+            k: {"reason": methodology_gate.REASON, "awaiting": v, "message": methodology_gate.message(v)}
+            for k, v in gated.items()}}
+        if gated:
+            self._gate_response(response, gated)
+        for plain in [*built.lines, *built.unplaced]:  # Q2 and finding 2: no recomputed figure that waits, no 0 for none
+            methodology_gate.mask_line(plain, gate)
         if period_blocked:  # no comparison is judged; no final output reads "within tolerance"; no figure is a 0
             response["status"] = "reporting_period_missing"
             for item in response["comparisons"]:
@@ -2574,6 +2626,55 @@ class EngagementRecalculationService:
     # =================================================================================
     # Totals and comparison
     # =================================================================================
+    @staticmethod
+    def _gate_response(response: dict[str, Any], gated: Mapping[str, list[str]]) -> None:
+        """Claire's Q2: the comparisons and the rollup figures that read a category waiting for Methodology review are
+        not recalculated, with the reason, never a 0. The rollup is emptied per scope: every node of a scope with a
+        waiting category, and the inventory totals that add that scope; a scope with nothing waiting keeps its figures."""
+
+        waiting = sorted({c for v in gated.values() for c in v})
+        text = methodology_gate.message(waiting)
+        for item in response["comparisons"]:
+            key = str(item.get("key"))
+            reads = COMPARISON_CATEGORIES.get(key, ())
+            if item["status"] in ("not_in_scope", "not_recalculated") or not any(n in gated for n in reads):
+                continue
+            item["status"], item["reason"], item["message"] = "not_recalculated", methodology_gate.REASON, text
+            item["recalculated"] = item["difference"] = item["difference_pct"] = None
+        scopes = {name for name, names in SCOPE_CATEGORIES.items() if any(n in gated for n in names)}
+        if scopes & {"scope1", "scope2_location"}:
+            scopes.add("inventory_location")
+        if scopes & {"scope1", "scope2_market"}:
+            scopes.add("inventory_market")
+        emptied: set[str] = set()
+        for key, node in response["rollup"]["nodes"].items():
+            if node.get("scope") not in scopes:
+                continue
+            emptied.add(key)
+            node["co2e_t"], node["status"], node["lower_bound"] = None, "incomplete", False
+            # no total, so nothing in it is "counted as 0": it waits for Methodology review (R-6 notes read this)
+            node["counted_as_zero"], node["includes_counted_as_zero"] = [], False
+            node["reason"] = methodology_gate.REASON
+            if "mass_t" in node:
+                node["mass_t"] = None
+            if isinstance(node.get("gases"), dict):
+                node["gases"] = {g: {k: None for k in v} if isinstance(v, dict) else None
+                                 for g, v in node["gases"].items()}
+        for output in response["rollup"]["final_outputs"]:
+            if output["status"] != "not_in_scope" and output.get("node") in emptied:
+                output["status"], output["reason"] = "incomplete", methodology_gate.REASON
+                output["recalculated"] = output["difference"] = output["difference_pct"] = None
+                output["within_threshold"] = None
+                if "candidates" in output:
+                    output["candidates"] = {k: None for k in output["candidates"]}
+        # A check of a total that waits compares nothing: no total, no sum, with the reason (never a sum counting 0)
+        for check in response["rollup"].get("checks") or []:
+            if _check_total_node(str(check.get("key"))) in emptied:
+                check["total"] = check["sum"] = check["ok"] = None
+                check["reason"] = methodology_gate.REASON
+        # rollup.categories[] carries no figure of its own (status and open items only): a waiting category was already
+        # passed in as None, so it reads not built / incomplete there; nothing to empty.
+
     @staticmethod
     def _scope_totals(categories: dict[str, calc.CategoryResult | None]) -> dict[str, Any]:
         def combine(names: tuple[str, ...]) -> dict[str, Any] | None:
