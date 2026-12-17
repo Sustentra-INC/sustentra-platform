@@ -369,6 +369,10 @@ export interface CalculationLine {
   difference_pct_of_base: number | null;
   /** The line's category still has open needs_input or awaiting_review items. */
   inputs_incomplete: boolean;
+  /** Present while a Methodology choice this line's CO2e depends on awaits Accept: the figures are empty. */
+  excluded_from_boundary?: boolean;
+  share_unmapped?: boolean;
+  recomputed_awaiting?: { reason: string; awaiting: string[]; message: string };
   flags: string[];
   /** Reviewer decisions on this line's working that were applied or not (only when it has decisions). */
   decisions?: LineDecisions;
@@ -597,6 +601,8 @@ export interface Recalculation {
   uncounted_values?: UncountedValues;
   /** Per-line calculations behind stationary, mobile and electricity. Absent from older results. */
   calculation_lines?: CalculationLine[];
+  /** Which Methodology choices are not accepted yet, and the categories whose CO2e waits for them. */
+  methodology_gate?: { awaiting: string[]; messages: string[]; categories: Record<string, { reason: string; awaiting: string[]; message: string }> };
   /** Decisions across lines: how many lines have them, those not applied (each with its line key), and orphaned ones. */
   calculation_line_decisions?: { lines_with_decisions: number; not_applied: (DecisionEntry & { line_key: string })[]; orphaned: unknown[] };
   /** Records on no calculation line, with why. */
@@ -688,6 +694,8 @@ export type SourceStatus =
   | "confirmed_absent"
   | "no_evidence"
   | "not_built"
+  /** Its evidence is worked but its CO2e waits for Accept on Methodology review (the GWP set, the factor source). */
+  | "awaiting_methodology"
   /** The category is not enabled for this engagement (locked-categories.md): no numbers. */
   | "locked";
 
@@ -726,6 +734,8 @@ export interface RollupCategory {
   flags: string[];
   /** Not in scope for this engagement (status "locked"). */
   locked?: boolean;
+  /** `awaiting_methodology`: what the reviewer accepts on Methodology review to calculate it. */
+  message?: string;
   /** Fugitive refrigerants: each line split into the 7 gases, and what falls outside them. */
   gas_split?: Record<string, { groups: Partial<Record<GasGroup, GasAmount>>; flags: string[]; excluded: GasAmount }>;
   /** Fugitive refrigerants: gases outside the 7 (HFOs, ammonia, a blend's HCFC share), in no total. */

@@ -28,6 +28,7 @@ from backend.app.services.methodology_gwp import GwpChoice
 GWP = "gwp_set"
 EF_S1, EF_S2 = "ef_source_s1", "ef_source_s2"
 REASON = "methodology_not_accepted"  # the status reason a gated figure carries
+AWAITING_STATUS = "awaiting_methodology"  # a rollup category whose evidence was worked and whose CO2e waits for Accept
 
 MESSAGES = {
     GWP: "Awaiting Accept on Methodology review: accept the GWP set there to calculate CO₂e.",

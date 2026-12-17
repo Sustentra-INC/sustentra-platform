@@ -542,6 +542,18 @@ MAX_LEVEL2_NAME = 80
 MAX_LEVEL2_NAMES = 400
 
 
+# The built-in Level 2 name of a fuel whose EPA name reads oddly as a folder ("Natural Gas": the sheet's title case).
+# Only the name shown changes: the id (``natural-gas``) and so every line key stay, and a reviewer can still rename it.
+FUEL_FOLDER_NAMES = {"natural gas": "Natural gas"}
+
+
+def fuel_folder_name(fuel: str) -> str:
+    """The Level 2 folder name of a system fuel: the EPA name, except where the built-in name is set above. Never
+    numbered: a number is only ever added by ``_distinct_level2_labels`` when two folders of a category clash."""
+
+    return FUEL_FOLDER_NAMES.get(folder_name_key(fuel.strip()), fuel)
+
+
 def level2_id(category: str, level2: str) -> str:
     return f"{category}:{level2}"
 
@@ -641,7 +653,8 @@ def _place_record(record: ReviewedRecord, ref: EmissionFactorReference, facility
         fuel = resolve_fuel_name(ref, source, code, quantity_unit, fuel_choices)[0] if code else None
         category = "biogenic" if fuel and fuel.lower() in calc.biogenic_fuel_names(ref) else source
         if source == "stationary":
-            return RecordPlacement(category, slug(fuel) if fuel else None, fuel, "facility", facility_anchor, facility)
+            return RecordPlacement(category, slug(fuel) if fuel else None, fuel_folder_name(fuel) if fuel else None,
+                                   "facility", facility_anchor, facility)
         anchor = None
         if fuel:
             using = [anchor_id for anchor_id, group in vehicle_group_anchors(vehicle_groups)

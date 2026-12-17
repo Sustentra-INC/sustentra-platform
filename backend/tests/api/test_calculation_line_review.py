@@ -359,6 +359,33 @@ def test_edit_then_revert_through_the_api_moves_the_totals_and_puts_them_back(ac
             assert back[part] == before[part], part
 
 
+@pytest.mark.methodology_gate
+def test_a_step1_edit_saves_and_moves_the_line_while_the_gate_is_closed(act_as, rows: Rows) -> None:  # noqa: ANN001
+    """17 Dec: the panel is editable before Methodology review accepts anything. The Step 1 edit saves through the
+    same decision endpoint, the refetched recalculation carries the new activity on the line (the CO2e stays empty),
+    and a revert puts it back."""
+
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        before = client.get("/v1/engagements/ENG-1/recalculation").json()
+        assert before["methodology_gate"]["awaiting"]  # the gate is closed
+        key, t = trace_of(client)
+        line = next(item for item in before["calculation_lines"] if item["key"] == key)
+        assert line["results"]["total_co2e_t"] is None and line["recomputed_awaiting"]["reason"] == "methodology_not_accepted"
+        old = t["inputs"]["activity.total"]["recomputed"]
+        path = f"{BASE}/{key}/inputs/activity.total/recomputed"
+        edited = client.post(path, json={"action": "edit", "value": old["value"] * 2, "unit": old["unit"], "reason": "Second meter"})
+        assert edited.status_code == 200, edited.text
+        moved = client.get("/v1/engagements/ENG-1/recalculation").json()
+        line_after = next(item for item in moved["calculation_lines"] if item["key"] == key)
+        assert line_after["step1"]["total"]["quantity"] == pytest.approx(2 * line["step1"]["total"]["quantity"], rel=1e-9)
+        assert line_after["results"]["total_co2e_t"] is None  # still waiting for Accept
+        assert client.post(path, json={"action": "revert"}).status_code == 200
+        back = client.get("/v1/engagements/ENG-1/recalculation").json()
+        line_back = next(item for item in back["calculation_lines"] if item["key"] == key)
+        assert line_back["step1"]["total"]["quantity"] == pytest.approx(line["step1"]["total"]["quantity"], rel=1e-9)
+
+
 def test_a_decision_the_working_cannot_take_is_refused_up_front_with_a_code(act_as, rows: Rows,  # noqa: ANN001
                                                                              wired: FakeStore) -> None:  # noqa: F811
     """409 ``{detail, code}`` and nothing written, instead of 200 and a refusal later in the totals."""

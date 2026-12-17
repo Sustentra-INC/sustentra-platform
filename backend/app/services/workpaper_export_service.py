@@ -94,6 +94,7 @@ _SOURCE_STATUS = {
     "confirmed_absent": "Confirmed absent (0)",
     "no_evidence": "No evidence",
     "not_built": "Not built yet",
+    "awaiting_methodology": "Awaiting Accept on Methodology review",
 }
 _NODE_STATUS = {"complete": "Complete", "partial": "Partial", "not_available": "Not available"}
 _LEFT_OUT = {

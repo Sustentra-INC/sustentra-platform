@@ -110,7 +110,7 @@ def test_documents_tree_has_block_one_scopes_categories_fuels_and_a_general_last
                         "requests": [], "openCount": 0, "closedCount": 0,  # always there, even when empty
                         "statusCounts": {"all": 0, "draft": 0, "awaiting_client": 0, "awaiting_review": 0, "closed": 0}}
     stationary = categories_["stationary"]["children"]
-    assert [(c["key"], c["label"]) for c in stationary] == [(GAS_NODE, "Natural Gas"), ("stationary:general", "General")]
+    assert [(c["key"], c["label"]) for c in stationary] == [(GAS_NODE, "Natural gas"), ("stationary:general", "General")]
     assert [n["label"] for n in body["nodes"][1]["children"]][:2] == ["Stationary combustion", "Mobile combustion"]
 
 

@@ -82,7 +82,10 @@ def _settled(value: Any) -> Any:
 
 def _digest(response: dict) -> str:
     settled = _settled(without_typed_share_echo(without_g2_step1(response)))
-    return hashlib.sha256(json.dumps(settled, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    text = json.dumps(settled, sort_keys=True, separators=(",", ":"), default=str)
+    # 17 Dec: the built-in natural gas folder is named "Natural gas" (was the EPA sheet's "Natural Gas"). A name only;
+    # the recorded digests were made with the old one, so it is read back as it was.
+    return hashlib.sha256(text.replace("Natural gas", "Natural Gas").encode()).hexdigest()
 
 
 @pytest.mark.parametrize("name", sorted(BEFORE))

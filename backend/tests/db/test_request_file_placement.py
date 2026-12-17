@@ -40,7 +40,7 @@ from backend.tests.services.test_calculation_lines import _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
 
 GAS_ITEMS = [{"field_name": k, "normalized_value": v, "unit": u} for k, (v, u) in _gas(plant="Kent Cannery").items()]
-KENT_PATH = ["Scope 1", "Stationary combustion", "Natural Gas", "Kent Cannery"]
+KENT_PATH = ["Scope 1", "Stationary combustion", "Natural gas", "Kent Cannery"]
 
 
 class FakePipeline:
@@ -200,7 +200,7 @@ def test_suggestion_from_the_category_the_source_document_and_the_read(world: Fa
     reply, file_id = reply_file(engagement)
     body = suggestions(engagement, reply, file_id).json()
     assert body["folder"]["key"] == GAS_KENT and body["folder"]["path"] == KENT_PATH
-    assert body["folder"]["reason"].startswith("The request sits under Natural Gas. The file reads as")
+    assert body["folder"]["reason"].startswith("The request sits under Natural gas. The file reads as")
     assert "Kent Cannery" in body["folder"]["reason"] and "Jan 2025" in body["folder"]["reason"]
     assert body["ai_used"] is False and "Sustentra's AI" not in body["folder"]["reason"]
     assert body["replace"]["document_id"] == "D0" and body["replace"]["file_name"] == "scan_0417.pdf"
@@ -453,7 +453,7 @@ def test_save_into_a_line_files_the_new_document_records_where_it_came_from_and_
     assert metadata["document_id"] == new_id and metadata["file_id"] == file_id and "modesto" not in event["metadata"]
     thread = call("GET", f"{BASE}/{engagement}/requests/ASK-1/thread").json()
     system = [r for r in thread["replies"] if r["authorKind"] == "system"]
-    assert len(system) == 1 and system[0]["body"].startswith("Saved to Scope 1 › Stationary combustion › Natural Gas")
+    assert len(system) == 1 and system[0]["body"].startswith("Saved to Scope 1 › Stationary combustion › Natural gas")
     assert system[0]["authorUserId"] is None
     assert thread["ask"]["replyCount"] == 1  # the line is no reply: the status and counts do not move
     refused = call("DELETE", f"{BASE}/{engagement}/requests/ASK-1/replies/{system[0]['id']}")

@@ -97,7 +97,7 @@ def _place(canonical: str, record: dict, decision: dict | None = None, groups: l
 def test_stationary_goes_to_its_fuel_and_matched_facility() -> None:
     placement = _place("CT-S1-FUELQTY", _gas())
     assert placement.line_key == GAS_KC
-    assert (placement.level2_label, placement.anchor_kind) == ("Natural Gas", "facility")
+    assert (placement.level2_label, placement.anchor_kind) == ("Natural gas", "facility")
 
 
 def test_facility_decision_wins_over_the_name_match() -> None:
@@ -338,10 +338,10 @@ def test_pro96_level_names_are_the_fuel_then_the_facility_not_the_fuel_twice() -
     tree = _tree(store, facilities=[halvorsen])
     stationary = tree["blocks"]["supporting"]["scopes"][0]["categories"][0]
     [gas] = stationary["level2s"]
-    assert gas["label"] == "Natural Gas"  # no "1", no number
+    assert gas["label"] == "Natural gas"  # no "1", no number
     [entry] = gas["lines"]
     assert entry["line"]["label"] == "Halvorsen Boise Depot"
-    assert entry["line"]["level2_label"] == "Natural Gas"
+    assert entry["line"]["level2_label"] == "Natural gas"
     assert entry["line"]["key"] == "s1:stationary:natural-gas:fac-boise"  # the stored key is untouched
     groups = [_group("Diesel Fuel", "Delivery trucks")]
     [vehicle] = [ln for ln in cl.default_lines(
@@ -359,6 +359,28 @@ def test_pro96_a_number_is_added_only_when_two_fuel_folders_would_share_a_name()
     assert merged == {"natural-gas": "Natural Gas", "natural-gas-2": "Natural Gas 2", "propane": "Propane"}
     alone = {ln.level2: ln.level2_label for ln in cl.merge_lines([one, lone], [])}
     assert alone == {"natural-gas": "Natural Gas", "propane": "Propane"}
+
+
+def test_17dec_natural_gas_is_the_built_in_name_and_a_lone_fuel_folder_is_never_numbered() -> None:
+    """Sky, 17 Dec: the stationary natural gas folder reads "Natural gas", never "Natural Gas 1". The system never makes
+    a "1" at all (a clash numbers from 2): a name ending in 1 is a stored rename a reviewer can change back."""
+
+    assert cl.fuel_folder_name("Natural Gas") == "Natural gas" and cl.fuel_folder_name(" natural gas ") == "Natural gas"
+    assert cl.fuel_folder_name("Propane") == "Propane" and cl.fuel_folder_name("Distillate Fuel Oil No. 2") == "Distillate Fuel Oil No. 2"
+    store = FakeStore()
+    store.add_document("G1", "CT-S1-FUELQTY", [_gas(plant="Halvorsen Boise Depot")])
+    halvorsen = {"facilityId": "fac-boise", "name": "Halvorsen Boise Depot", "address": "1 Depot Rd, Boise, ID 83702"}
+    stationary = _tree(store, facilities=[halvorsen])["blocks"]["supporting"]["scopes"][0]["categories"][0]
+    assert [(g["level2"], g["label"]) for g in stationary["level2s"]] == [("natural-gas", "Natural gas")]
+    # a stored rename wins over the built-in name, and renaming back shows the built-in name again
+    line = cl.make_line("stationary", "natural-gas", "Natural gas", "facility", "fac-a", "A", created_by_user=False)
+    renamed = cl.merge_lines([line], [], {"stationary:natural-gas": {"label": "Natural Gas 1"}})
+    assert [ln.level2_label for ln in renamed] == ["Natural Gas 1"]
+    back = cl.merge_lines([line], [], {"stationary:natural-gas": {"label": "Natural gas"}})
+    assert [ln.level2_label for ln in back] == ["Natural gas"]
+    # two folders that do clash: only the later one is numbered, from 2
+    other = cl.make_line("stationary", "natural-gas-2", "Natural gas", "facility", "fac-a", "A", created_by_user=True)
+    assert {ln.level2: ln.level2_label for ln in cl.merge_lines([line], [other])} == {"natural-gas": "Natural gas", "natural-gas-2": "Natural gas 2"}
 
 
 def test_default_lines_per_vehicle_group_and_user_lines_are_marked() -> None:
