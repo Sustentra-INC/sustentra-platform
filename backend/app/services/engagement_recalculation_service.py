@@ -1293,7 +1293,7 @@ class EngagementRecalculationService:
             for k, v in gated.items()}}
         if gated:
             self._gate_response(response, gated)
-            self._mark_awaiting_methodology(response, gated, worked)
+            self._mark_awaiting_methodology(response, gated, worked, [*built.lines, *built.unplaced])
         for plain in [*built.lines, *built.unplaced]:  # Q2 and finding 2: no recomputed figure that waits, no 0 for none
             methodology_gate.mask_line(plain, gate)
             company_side.mark_line(plain, company_sides.get(str(plain.get("key"))) if plain.get("key") else None)
@@ -2697,15 +2697,33 @@ class EngagementRecalculationService:
         # rollup.categories[] carries no figure of its own (status and open items only): a waiting category was already
         # passed in as None, so it reads not built / incomplete there; nothing to empty.
 
-    @staticmethod
-    def _mark_awaiting_methodology(response: dict[str, Any], gated: Mapping[str, list[str]], worked: set[str]) -> None:
-        """A rollup category whose figure waits for Methodology review reads ``awaiting_methodology`` (with the gate's
-        message), not ``no_evidence``: its evidence was worked, only the CO2e is held back. A category with no evidence
-        at all keeps its status."""
+    # the rollup source each calculation line feeds: (counts_toward, level2_key or None for any)
+    _SOURCE_OF_LINE = {"stationary_combustion": ("stationary", None), "mobile_combustion": ("mobile", None),
+                       "fugitive_refrigerants": ("fugitive", None), "purchased_steam": ("steam", None),
+                       "purchased_electricity": ("purchased_energy", "electricity"),
+                       "purchased_heating": ("purchased_energy", "heating"),
+                       "purchased_cooling": ("purchased_energy", "cooling")}
 
-        for source in response["rollup"]["categories"].values():
-            names = [name for name in (source.get("backend_categories") or {}).values() if name in worked]
+    @classmethod
+    def _mark_awaiting_methodology(cls, response: dict[str, Any], gated: Mapping[str, list[str]], worked: set[str],
+                                   lines: list[dict[str, Any]]) -> None:
+        """A rollup category whose figure waits for Methodology review reads ``awaiting_methodology`` (with the gate's
+        message), not ``no_evidence``: it has evidence (a category worked before the gate emptied it, or a calculation
+        line holding records even if no figure came out of it, or a period-blocked run), only the CO2e is held back.
+        A category with no evidence at all keeps its status."""
+
+        def has_records(source_key: str) -> bool:
+            towards, level2 = cls._SOURCE_OF_LINE.get(source_key, (None, None))
+            return towards is not None and any(
+                line.get("counts_toward") == towards and not line.get("locked")
+                and (level2 is None or str(line.get("level2_key") or "").lower() == level2)
+                and bool((line.get("step1") or {}).get("rows")) for line in lines)
+
+        for key, source in response["rollup"]["categories"].items():
+            names = [name for name in (source.get("backend_categories") or {}).values() if name in gated]
             if not names or source.get("status") not in ("no_evidence", "awaiting_inputs"):
+                continue
+            if not (any(name in worked for name in names) or has_records(key)):
                 continue
             waiting = sorted({c for name in names for c in gated[name]})
             source["status"] = methodology_gate.AWAITING_STATUS

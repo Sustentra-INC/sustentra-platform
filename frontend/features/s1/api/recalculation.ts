@@ -370,6 +370,8 @@ export interface CalculationLine {
   /** The line's category still has open needs_input or awaiting_review items. */
   inputs_incomplete: boolean;
   /** Present while a Methodology choice this line's CO2e depends on awaits Accept: the figures are empty. */
+  excluded_from_boundary?: boolean;
+  share_unmapped?: boolean;
   recomputed_awaiting?: { reason: string; awaiting: string[]; message: string };
   flags: string[];
   /** Reviewer decisions on this line's working that were applied or not (only when it has decisions). */

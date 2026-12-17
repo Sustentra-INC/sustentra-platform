@@ -290,6 +290,23 @@ def test_a_closed_gate_reads_awaiting_methodology_not_no_evidence_and_keeps_ever
         assert line["results"]["total_co2e_t"] is None
 
 
+def test_a_closed_gate_with_no_reporting_period_still_says_awaiting_where_evidence_exists() -> None:
+    """A period-blocked run produces no category figures at all, yet the gas bills are accepted evidence: the category
+    waits for Methodology review (not ``no_evidence``). A category with no records is not claimed."""
+
+    engagement = _engagement(recalculation={})
+    engagement["reporting_period_start"] = engagement["reporting_period_end"] = None
+    engagement["methodology_gwp"] = default_choice()
+    engagement["methodology_ef_sources"] = ef_source.choice_from_records({})
+    result = _service(_gas_store()).recalculate(engagement, _own)
+    assert result["period_blocked"]
+    categories = result["rollup"]["categories"]
+    assert categories["stationary_combustion"]["status"] == "awaiting_methodology"
+    # no records there: the gate does not claim them (a period-blocked run reads them as awaiting inputs)
+    assert categories["mobile_combustion"]["status"] != "awaiting_methodology"
+    assert categories["purchased_electricity"]["status"] != "awaiting_methodology"
+
+
 def test_an_open_gate_keeps_the_statuses_as_before() -> None:
     result = _run(_gas_store(), gwp=True, ef=("s1", "s2"), traces=False)
     assert result["rollup"]["categories"]["stationary_combustion"]["status"] in ("calculated", "partial")

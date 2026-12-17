@@ -335,17 +335,31 @@ function breakdown(result: Recalculation, key: CategoryKey, source: RollupSource
  * The calculation lines behind a row while its CO₂e waits for Methodology review: the category has no worked figures,
  * but every line is still there with its Step 1 activity and no CO₂e, so a reviewer can open it.
  */
+/** A line's Step 1 total in words; the backend serves no total when the records' units do not add (mixed units, steam by weight). */
+function step1Note(line: CalculationLine): string {
+  const total = line.step1?.total;
+  if (!total || total.quantity === null || total.quantity === undefined || !total.unit) return "Step 1: units differ";
+  return `Step 1: ${amount(total.quantity, total.unit)}`;
+}
+
 export function awaitingFacilities(lines: CalculationLine[], spec: { id: string; box: ResultBoxKey }, detail: string): FacilityResult[] {
   const word = spec.id.slice(4); // "s2l-electricity" -> "electricity"
   const towards =
     spec.id === "s1-stationary" ? "stationary" : spec.id === "s1-mobile" ? "mobile" : spec.id === "s1-fugitive" ? "fugitive" : word === "steam" ? "steam" : "purchased_energy";
-  const own = lines.filter(
-    (l) =>
+  const seen = new Set<string>();
+  const own = lines.filter((l) => {
+    if (!l.key || seen.has(l.key)) return false; // never a null or repeated React key
+    const wanted =
       !isLockedLine(l) &&
       l.category !== "biogenic" &&
       l.counts_toward === towards &&
-      (spec.box === "scope1" || towards === "steam" || l.level2.trim().toLowerCase() === word),
-  );
+      // a line outside the boundary or with no share yet counts nowhere, as in the open-gate rows
+      !l.excluded_from_boundary &&
+      !l.share_unmapped &&
+      (spec.box === "scope1" || towards === "steam" || String(l.level2_key ?? "").trim().toLowerCase() === word);
+    if (wanted) seen.add(l.key);
+    return wanted;
+  });
   return own.map((line) => ({
     facilityId: line.key,
     facility: line.label,
@@ -356,7 +370,7 @@ export function awaitingFacilities(lines: CalculationLine[], spec: { id: string;
     cause: detail,
     causeBy: "system" as const,
     causeTone: "note" as const,
-    note: `Step 1: ${amount(line.step1.total.quantity, line.step1.total.unit)}`,
+    note: step1Note(line),
   }));
 }
 

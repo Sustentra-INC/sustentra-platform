@@ -35,7 +35,7 @@ function gated(): Recalculation {
     recomputed_awaiting: { reason: "methodology_not_accepted", awaiting: ["ef_source_s1"], message: MESSAGE },
   }));
   const rollup = base.rollup!;
-  for (const key of ["stationary_combustion", "mobile_combustion"] as const) {
+  for (const key of ["stationary_combustion", "mobile_combustion", "purchased_electricity"] as const) {
     rollup.categories[key] = { ...rollup.categories[key], status: "awaiting_methodology", message: MESSAGE };
   }
   for (const node of Object.values(rollup.nodes)) if (node.scope === "scope1") Object.assign(node, { co2e_t: null, status: "incomplete" });
@@ -69,6 +69,31 @@ describe("the Verification table while Methodology review has not accepted the s
     }
     expect(stationary.recomputed).toBeNull();
     expect(line["s1-mobile"].facilities?.length).toBe(1);
+  });
+
+  it("does not crash on a Step 1 with no total, ignores renamed labels, and skips lines outside the boundary", () => {
+    const next = gated();
+    const base = next.calculation_lines!;
+    const elec = base.find((l) => l.counts_toward === "purchased_energy")!;
+    next.calculation_lines = [
+      ...base.map((l) =>
+        l.counts_toward === "stationary" && l.category !== "biogenic"
+          ? { ...l, step1: { ...l.step1, total: { quantity: null, unit: null } } }
+          : l.key === elec.key
+            ? { ...l, level2: "Power (renamed)" }
+            : l,
+      ),
+      { ...base.find((l) => l.counts_toward === "stationary" && l.category !== "biogenic")!, key: "s1:stationary:natural-gas:out", excluded_from_boundary: true },
+      { ...base.find((l) => l.counts_toward === "stationary" && l.category !== "biogenic")!, key: "s1:stationary:natural-gas:unmapped", share_unmapped: true },
+    ] as unknown as CalculationLine[];
+    const built = Object.fromEntries(liveResultsFromRecalculation(next).lines.map((l) => [l.id, l]));
+    const stationary = built["s1-stationary"].facilities ?? [];
+    expect(stationary.map((f) => f.facilityId)).not.toContain("s1:stationary:natural-gas:out");
+    expect(stationary.map((f) => f.facilityId)).not.toContain("s1:stationary:natural-gas:unmapped");
+    expect(new Set(stationary.map((f) => f.facilityId)).size).toBe(stationary.length);
+    expect(stationary[0].note).toBe("Step 1: units differ");
+    // the electricity line is found by its key, not by its renameable label
+    expect(built["s2l-electricity"].facilities?.map((f) => f.facilityId)).toContain(elec.key);
   });
 
   it("says Awaiting Methodology accept once per category, with the gate's message", () => {
