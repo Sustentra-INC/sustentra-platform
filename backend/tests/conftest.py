@@ -105,29 +105,31 @@ def _no_methodology_choice_attached_calculates_as_before(request: pytest.Fixture
             _GATE_OPEN.reset(token)
 
     async def attach_only_stored(db: Any, engagement: dict) -> dict:  # no stored Methodology row: nothing attached
-        out = await attach(db, engagement)
-        gwp, ef = out["methodology_gwp"], out["methodology_ef_sources"]
-        keep = dict(engagement)
-        if gwp["source"] != "default" or gwp.get("info") or await _gwp_row_stored(db, engagement["id"]):
-            keep["methodology_gwp"] = gwp  # a stored GWP row, accepted or not, is the Q2 case: never opened
-        if not all(s.get("origin") == "default" and s.get("row") is None for s in ef.values()) \
-                or await _ef_row_stored(db, engagement["id"]):
-            keep["methodology_ef_sources"] = ef  # a stored factor row, accepted or not: never opened
-        return keep
-
-    async def _gwp_row_stored(db: Any, engagement_id: Any) -> bool:
-        from backend.app.services import workpaper_item_service
-
-        rows = await workpaper_item_service.list_items(db, engagement_id, methodology_gwp.KIND)
-        return any(str(r["item_key"]) == methodology_gwp.FIELD_ID
-                   or str(r["item_key"]).startswith(f"{methodology_gwp.FIELD_ID}:") for r in rows)
-
-    async def _ef_row_stored(db: Any, engagement_id: Any) -> bool:
         from backend.app.services import ef_source, workpaper_item_service
 
-        rows = await workpaper_item_service.list_items(db, engagement_id, ef_source.KIND)
-        prefixes = tuple(f"{p}:" for p in ef_source.ROW_PREFIX.values())
-        return any(str(r["item_key"]).startswith(prefixes) for r in rows)
+        # the rows production reads anyway, seen on their way (no statement of our own: the scale test counts them)
+        seen: list[str] = []
+        list_items = workpaper_item_service.list_items
+
+        async def seeing(*args: Any, **kwargs: Any) -> Any:
+            rows = await list_items(*args, **kwargs)
+            seen.extend(str(r["item_key"]) for r in rows)
+            return rows
+
+        workpaper_item_service.list_items = seeing  # type: ignore[assignment]
+        try:
+            out = await attach(db, engagement)
+        finally:
+            workpaper_item_service.list_items = list_items  # type: ignore[assignment]
+        gwp, ef = out["methodology_gwp"], out["methodology_ef_sources"]
+        keep = dict(engagement)
+        if gwp["source"] != "default" or gwp.get("info") or any(
+                k == methodology_gwp.FIELD_ID or k.startswith(f"{methodology_gwp.FIELD_ID}:") for k in seen):
+            keep["methodology_gwp"] = gwp  # a stored GWP row, accepted or not, is the Q2 case: never opened
+        if not all(s.get("origin") == "default" and s.get("row") is None for s in ef.values()) or any(
+                k.startswith(tuple(f"{p}:" for p in ef_source.ROW_PREFIX.values())) for k in seen):
+            keep["methodology_ef_sources"] = ef  # a stored factor row, accepted or not: never opened
+        return keep
 
     monkeypatch.setattr(methodology_gate, "gate_of", gate)
     monkeypatch.setattr(EngagementRecalculationService, "recalculate", open_when_nothing_attached)

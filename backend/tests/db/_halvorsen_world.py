@@ -13,6 +13,7 @@ hand (``POST /documents/{id}/facility``): it shows what the totals do once place
 from __future__ import annotations
 
 import asyncio
+import json
 import mimetypes
 import os
 import tempfile
@@ -110,6 +111,28 @@ class Api:
         return response.json()
 
 
+ACCEPTED_METHODOLOGY = {  # Claire's Q2: figures show once the GWP set and both factor sources are accepted
+    "gwp": {"set": "AR5", "horizon": "100-year"},
+    "factor:scope1:halvorsen": {"database": "EPA GHG Emission Factors Hub", "edition": "2025",
+                                "source_id": "epa_ghg_hub_2025"},
+    "factor:scope2:halvorsen": {"database": "EPA GHG Emission Factors Hub", "edition": "2025",
+                                "source_id": "epa_ghg_hub_2025"},
+}
+
+
+async def _accept_methodology(eng: str) -> None:
+    """The reviewer accepts AR5 and Hub 2025 on Methodology review (the values the engine used before Accept was
+    required, so every hand-worked number below is unchanged)."""
+
+    for key, value in ACCEPTED_METHODOLOGY.items():
+        await _admin(
+            "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
+            "SELECT org_id, id, 'methodology', $2, $3::jsonb FROM engagements WHERE id = $1::uuid",
+            eng, key, json.dumps({"field_id": key, "suggestion": None, "history": [], "decision": {
+                "status": "accepted", "value": value, "by": {"name": "Reviewer", "login": "member@halvorsen.test"},
+                "at": "2026-12-16T10:00:00.000Z"}}))
+
+
 async def _snapshot(api: Api, eng: str) -> dict[str, Any]:
     return {"tree": await api.ok("GET", f"{BASE}/{eng}/evidence-tree"),
             "recalculation": await api.ok("GET", f"{BASE}/{eng}/recalculation")}
@@ -156,6 +179,7 @@ async def _build(hand_placement: dict[str, str] | None) -> dict[str, Any]:
                 "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31", "settings": SETUP})
             assert created.status_code == 201, created.text
             eng = created.json()["id"]
+            await _accept_methodology(eng)
             uploaded: dict[str, dict] = {}
             for path in sorted(DOCUMENTS.iterdir()):
                 mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"

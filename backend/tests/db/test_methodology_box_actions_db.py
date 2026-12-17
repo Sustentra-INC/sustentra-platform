@@ -230,12 +230,20 @@ def rows_of(eid: str) -> dict[str, dict[str, Any]]:
     return {r["item_key"]: (json.loads(r["payload"]) if isinstance(r["payload"], str) else r["payload"]) for r in out}
 
 
-def gas_total(records: dict[str, dict[str, Any]]) -> tuple[float, float, float]:
-    """Kansas City Plant natural gas, 65,000 MMBtu, through the engine, with the choices read from these records."""
+_HUB = {"database": "EPA GHG Emission Factors Hub", "edition": "2025", "source_id": "epa_ghg_hub_2025"}
+# Claire's Q2: a figure needs the factor sources accepted too. These tests move the GWP set or the share, so the sources
+# are taken as accepted (Hub 2025, what the engine used before Accept was required).
+ACCEPTED_SOURCES = {f"factor:scope{n}:accepted": {"decision": {"status": "accepted", "value": _HUB}} for n in (1, 2)}
+ACCEPTED_AR5 = {"gwp": {"decision": {"status": "accepted", "value": {"set": "AR5", "horizon": "100-year"}}}}
+
+
+def gas_total(records: dict[str, dict[str, Any]]) -> tuple[Any, Any, Any]:
+    """Kansas City Plant natural gas, 65,000 MMBtu, through the engine, with the choices read from these records (the
+    factor sources accepted). Each figure is None while the GWP set is not accepted (Claire's Q2)."""
 
     engagement = _engagement(recalculation={})
     engagement["methodology_gwp"] = methodology_gwp.choice_from_records(records)
-    engagement["methodology_ef_sources"] = ef_source.choice_from_records(records)
+    engagement["methodology_ef_sources"] = ef_source.choice_from_records({**records, **ACCEPTED_SOURCES})
     engagement[consolidation_basis.ATTACHED] = consolidation_basis.basis_from_records(records)
     gas = _by_key(_service(_gas_store()).recalculate(engagement, _own))[GAS_KC]["results"]["gas_co2e_t"]
     return gas["CO2"], gas["CH4"], gas["N2O"]
@@ -245,10 +253,8 @@ def test_box_accept_of_the_gwp_box_moves_the_calculation_exactly_as_accepting_th
     boxed, single = create()["id"], create(name="Second")["id"]
     for eid in (boxed, single):
         suggest(eid, "gwp", sug({"set": "AR4", "horizon": "100-year"}))
-    # a suggestion is not a choice: the line calculates on the default AR5
-    #   CO2 3,448.9 t   CH4 0.065 t x 28 = 1.82 t   N2O 0.0065 t x 265 = 1.7225 t   total 3,452.4425 t CO2e
-    co2, ch4, n2o = gas_total(rows_of(boxed))
-    assert (co2, ch4, n2o) == pytest.approx((3448.9, 1.82, 1.7225)) and co2 + ch4 + n2o == pytest.approx(3452.4425)
+    # a suggestion is not a choice, and (Claire's Q2) nothing is worked on the default AR5: no CO2e until Accept
+    assert gas_total(rows_of(boxed)) == (None, None, None)
     assert accept_box(boxed, "gwp").json()["accepted"] == ["gwp"]
     assert act(single, "gwp", "accept").status_code == 200
     # once accepted AR4 drives it: CH4 0.065 x 25 = 1.625 t, N2O 0.0065 x 298 = 1.937 t; 3,448.9 + 1.625 + 1.937 = 3,452.462 t
@@ -464,8 +470,9 @@ def line_total(records: dict[str, dict[str, Any]], kc_share: float | None = None
     if kc_share is not None:
         engagement["settings"]["facilities"] = [{**f, "sharePct": kc_share} if f["facilityId"] == "fac-kc01" else f
                                                 for f in engagement["settings"]["facilities"]]
-    engagement["methodology_gwp"] = methodology_gwp.choice_from_records(records)
-    engagement["methodology_ef_sources"] = ef_source.choice_from_records(records)
+    has_gwp = any(k == "gwp" or k.startswith("gwp:") for k in records)
+    engagement["methodology_gwp"] = methodology_gwp.choice_from_records(records if has_gwp else ACCEPTED_AR5)
+    engagement["methodology_ef_sources"] = ef_source.choice_from_records({**records, **ACCEPTED_SOURCES})
     found = consolidation_basis.basis_from_records(records)
     engagement[consolidation_basis.ATTACHED] = found and {
         **found, "facility_shares": consolidation_basis.facility_shares(engagement["settings"])}
