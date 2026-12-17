@@ -1,5 +1,16 @@
 # Changelog
 
+## A line's company figures come from the company's workbook first (Sky 15 Dec, Claire 16 Dec 2026)
+
+No migration, no new route, no AI call. **No recomputed number changes.** A calculation line's company side (`reported_total_co2e_t`, `difference_t`, `status`, `company`, `results.company_total_co2e_t`, `results.difference_to_company_t`) now uses the company column's **accepted or edited** `total` and `activity.total` for the line before the figures typed in Setup (`reported_lines`, `reported_activity`); rejected and pending values are not used, and a revert restores what was before. One rule, `company_column/company_side.choose`; see [verification.md](verification.md#a-lines-company-side-workbook-first-then-setup).
+
+- New on every line: `company_source`: `"workbook"` | `"typed"` | `null`.
+- A workbook value with a missing or unusable unit is not used: flag `company_workbook_unit_not_usable` and `company_workbook_unusable[]` on the line.
+- Workpaper: new **Company figures** sheet, only when a line has company figures. Sustentra's AI: `get_recalculation` lines carry `company_source`, `company_total_co2e_t`, `difference_to_company_t`.
+- The Methodology gate now also empties the CO2e computed by Sustentra from the company's activity (`results.company_total_co2e_t`, `company_gas_co2e_t`, `difference_to_company_t`, `company.results`, `company.step3`) and the `step3.gases[]` CO2e figures until accepted; the company's stated total and activity still show. A no-evidence line's `step3.gases[].co2e_t` is `null`.
+- Negative workbook totals and activities in a unit of another kind than the line's are not used (`company_workbook_unusable`). Unknown workbook keys are listed with `setting: "workbook"`.
+- Ask fields are `co2e_t_computed_by_sustentra_from_company_activity` and `difference_to_computed_from_company_activity_t` (not `company_total_co2e_t`).
+
 ## Recomputed figures wait for Accept on Methodology review; one GWP set per engagement (Claire's Q2 and Q5, 16 Dec 2026)
 
 No migration, no new route, no AI call. **Numbers disappear until accepted:** a recomputed figure that depends on a Methodology review choice the reviewer has not accepted is now `null`, never worked on the default (AR5, Hub 2025). Once the GWP set and the scope's emission factor source are accepted, every figure is what it was before. See [verification.md](verification.md#recomputed-figures-wait-for-methodology-review).
