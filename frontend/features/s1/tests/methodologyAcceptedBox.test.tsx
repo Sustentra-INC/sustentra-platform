@@ -1,0 +1,110 @@
+/* @vitest-environment jsdom */
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({ data: null as unknown, after: null as unknown }));
+vi.mock("../../../lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/api")>()),
+  // A write answers, and the next read gives what the server holds after it.
+  api: vi.fn((_path: string, options?: { method?: string }) => {
+    if (!options?.method) return Promise.resolve(mock.data);
+    mock.data = mock.after;
+    return Promise.resolve({ accepted: [], skipped: [], fields: [] });
+  }),
+}));
+
+import { api } from "../../../lib/api";
+import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
+
+/** PRO-45 (Claire, 17 Dec): an accepted box says "Accepted" in the done colour; an edit in it switches both back. */
+
+const by = { name: "M. Osei", login: "mosei" };
+const at = "2026-12-17T10:00:00Z";
+const accepted = (value: unknown, edited = false) => ({ status: "accepted", value, by, at, ...(edited ? { edited: true } : {}) });
+const edited = (value: unknown) => ({ status: "edited", edited: true, value, by, at });
+const suggestion = (value: unknown) => ({ value, quote: null, document_id: "d1", file_name: "GHG report.pdf", source_reference: null, origin: "ai", request_id: "r", suggested_at: at });
+
+type Line = { decision?: unknown; suggestion?: unknown; issue?: unknown };
+/** One box, "Base year and recalculation" or "GWP source", with the lines given. */
+function page(lines: Record<string, Line>) {
+  const gwp = "gwp" in lines;
+  const [box, label] = gwp ? ["gwp", "GWP source"] : ["base_year", "Base year and recalculation"];
+  const names: Record<string, string> = { "base_year:year": "Base year", "base_year:policy": "Recalculation policy", gwp: "GWP set" };
+  return {
+    ai: { enabled: true, reason_code: null, reason: null },
+    groups: [{ group: box, label }],
+    row_groups: [],
+    boxes: [{ box, label, field_ids: Object.keys(lines), row_groups: [], shown: true, notes_key: box, request_key: `box:${box}` }],
+    unplaced_notes: [],
+    catalog: Object.keys(lines).map((id) => ({ field_id: id, group: box, group_label: label, box, label: names[id], kind: id === "gwp" ? "gwp" : id === "base_year:year" ? "year" : "text", user_added: false, required: true })),
+    fields: Object.entries(lines).map(([id, l]) => ({ field_id: id, shown: true, suggestion: null, decision: null, history: [], ...l })),
+  };
+}
+
+const BOX = "Base year and recalculation";
+const card = (label = BOX) => screen.getByRole("region", { name: label });
+const shows = (word: "Accept" | "Accepted", label = BOX) => within(card(label)).findByRole("button", { name: `${word}: ${label}` });
+
+async function open(data: unknown, label = BOX) {
+  mock.data = data;
+  render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
+  await screen.findByRole("region", { name: label });
+}
+
+beforeEach(() => vi.mocked(api).mockClear());
+afterEach(cleanup);
+
+describe("an accepted Methodology box (PRO-45)", () => {
+  it("reads Accepted after Accept, switches back on an edit, and reads Accepted again after the next Accept", async () => {
+    await open(page({ "base_year:year": { suggestion: suggestion(2019) }, "base_year:policy": { suggestion: suggestion("Five percent") } }));
+    expect(await shows("Accept")).toBeEnabled();
+    expect(card()).not.toHaveClass("is-accepted");
+
+    mock.after = page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": { decision: accepted("Five percent") } });
+    fireEvent.click(await shows("Accept"));
+    const done = await shows("Accepted");
+    expect(done).toBeDisabled();
+    expect(done).toHaveTextContent(/^Accepted$/);
+    expect(card()).toHaveClass("is-accepted");
+
+    mock.after = page({ "base_year:year": { decision: edited(2020) }, "base_year:policy": { decision: accepted("Five percent") } });
+    fireEvent.click(within(card()).getByText("2019"));
+    const input = await within(card()).findByRole("spinbutton");
+    fireEvent.change(input, { target: { value: "2020" } });
+    fireEvent.click(within(card()).getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(card()).not.toHaveClass("is-accepted"));
+    const again = await shows("Accept");
+    await waitFor(() => expect(again).toBeEnabled());
+    expect(again).toHaveTextContent(/^Accept$/);
+    expect(within(card()).getByText("Edited")).toBeInTheDocument();
+
+    mock.after = page({ "base_year:year": { decision: accepted(2020, true) }, "base_year:policy": { decision: accepted("Five percent") } });
+    fireEvent.click(again);
+    expect(await shows("Accepted")).toBeDisabled();
+    expect(card()).toHaveClass("is-accepted");
+    expect(within(card()).getByText("Edited")).toBeInTheDocument();
+  });
+
+  it("is not accepted while an issue is open, even on an accepted line", async () => {
+    const issue = { code: "not_100_year", message: "The horizon is 20-year.", resolved: false, resolved_by: null, resolved_at: null };
+    await open(page({ gwp: { decision: accepted({ set: "AR5", horizon: "20-year" }), issue } }), "GWP source");
+    expect(await shows("Accept", "GWP source")).toBeDisabled();
+    expect(card("GWP source")).not.toHaveClass("is-accepted");
+  });
+
+  it("is not accepted while only some lines are: a suggestion on another line still waits", async () => {
+    await open(page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": { suggestion: suggestion("Five percent") } }));
+    expect(await shows("Accept")).toBeEnabled();
+    expect(card()).not.toHaveClass("is-accepted");
+  });
+
+  it("ignores a line with no value, and a box with no value at all stays on Accept", async () => {
+    await open(page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": {} }));
+    expect(await shows("Accepted")).toBeDisabled();
+    cleanup();
+    await open(page({ "base_year:year": {}, "base_year:policy": {} }));
+    expect(await shows("Accept")).toBeEnabled();
+    expect(card()).not.toHaveClass("is-accepted");
+  });
+});
