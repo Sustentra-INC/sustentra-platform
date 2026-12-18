@@ -99,7 +99,7 @@ const isKnownOrigin = (origin: string | undefined) => origin === "setup" || orig
 export const GWP_ASSUMED = "100-year (assumed — not stated)";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
-const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:scope1": "Add source", "factor:scope2": "Add source", gwp: "Add GWP set" };
+const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:scope1": "Add source", "factor:scope2": "Add source" };
 /** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box of each section. */
 const SECTION_OF: Record<string, string> = {
   boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
@@ -118,7 +118,6 @@ const ADD_ROW_LABEL: Record<string, string> = {
   entities: "Add entity",
   "factor:scope1": "Add Scope 1 factor row",
   "factor:scope2": "Add Scope 2 factor row",
-  gwp: "Add GWP set",
 };
 
 /** Options that stand alone (the server's STANDALONE_OPTIONS): the explicit answer when nothing is named. */
@@ -1521,7 +1520,6 @@ export function BackendMethodologyReview({
     if (box === "gwp") {
       return (
         <>
-          {data?.rowGroups.includes("gwp") ? <div className="s1-mb-subhead s1-mb-subhead--end">{addButton("gwp")}</div> : null}
           {tableOf(["GWP set", "Time horizon", "Issue", "Actions"], kind("gwp").map((d) => rowFor(d, "gwp", skipped)), ["s1-mb-col-fname", "s1-mb-col-horizon", "s1-mb-col-issue", "s1-mb-col-actions-sm"])}
           {genericTable(box, plain, skipped)}
         </>
