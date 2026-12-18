@@ -215,7 +215,7 @@ describe("Methodology review after the staging cleanup", () => {
     const r = line("Gases covered", "CO₂");
     expect(within(r).queryByRole("button", { name: /^Accept: / })).toBeNull();
     expect(within(r).queryByRole("button", { name: /^Reject: / })).toBeNull();
-    expect(within(card("Gases covered")).getByRole("button", { name: "Accept: Gases covered" })).toBeEnabled(); // box Accept
+    expect(within(card("Base year and recalculation")).getByRole("button", { name: "Accept: Base year and recalculation" })).toBeEnabled(); // box Accept
     fireEvent.click(within(card("Gases covered")).getByRole("button", { name: "Choose: Gas: CO2" })); // in-place edit
     fireEvent.click(await screen.findByRole("option", { name: "Declared absent" }));
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/gas%3Aco2/edit`, expect.objectContaining({ method: "POST" })]));

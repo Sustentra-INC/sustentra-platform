@@ -285,10 +285,10 @@ describe("a box's header", () => {
 
   it("shows the busy message and keeps the page", async () => {
     const message = "Someone else is saving this section. Try again.";
-    mock.fail[`POST ${BASE}/boxes/gases/accept`] = new ApiError(409, message, { detail: { code: "busy_try_again", message } }, null);
+    mock.fail[`POST ${BASE}/boxes/boundary/accept`] = new ApiError(409, message, { detail: { code: "busy_try_again", message } }, null);
     await open();
-    fireEvent.click(within(card("Gases covered")).getByRole("button", { name: "Accept: Gases covered" }));
-    expect(await within(card("Gases covered")).findByRole("alert")).toHaveTextContent(message);
+    fireEvent.click(within(card("Organizational boundary")).getByRole("button", { name: "Accept: Organizational boundary" }));
+    expect(await within(card("Organizational boundary")).findByRole("alert")).toHaveTextContent(message);
   });
 
   it("reverts a line through its own route", async () => {
