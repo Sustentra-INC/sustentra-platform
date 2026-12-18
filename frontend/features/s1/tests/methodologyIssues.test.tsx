@@ -159,6 +159,13 @@ describe("GWP source (sheet row 20)", () => {
     fireEvent.click(within(gwp).getByRole("button", { name: "Resolve: GWP set" }));
     await waitFor(() => expect(posts()).toContain(`${BASE}/gwp/resolve`));
   });
+
+  it("has no add button, while each emission factors list keeps its own (PRO-27)", async () => {
+    await open(fixture());
+    expect(within(card("GWP source")).queryByRole("button", { name: /^Add (?!a note)/ })).toBeNull();
+    expect(within(card(S1_LABEL)).getByRole("button", { name: "Add Scope 1 factor row" })).toHaveTextContent("+ Add source");
+    expect(within(card(S2_LABEL)).getByRole("button", { name: "Add Scope 2 factor row" })).toHaveTextContent("+ Add source");
+  });
 });
 
 describe("Biogenic box and per-line notes", () => {
