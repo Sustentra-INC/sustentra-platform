@@ -664,10 +664,10 @@ export function FieldRow({
   // It stays after the edit is accepted (the server keeps `decision.edited`).
   const wasEdited = waiting || (status === "accepted" && decision?.edited === true);
   const editedTitle = waiting ? (decidedTip ?? "Edited") : `Edited · ${decidedTip}`;
-  // On the Methodology page the mark is a labelled chip in the line's actions (design standard 7: say who did it, in words);
+  // On the Methodology page the mark is the word "Edited" in small, light text in the line's actions, with who and when on hover;
   // the document page's side panel keeps its small corner marker.
   const editedMark = wasEdited && layout === "list" ? <span className="s1-mb-edited" role="img" aria-label="Edited" title={editedTitle} /> : null;
-  const editedChip = wasEdited && layout !== "list" ? <span className="s1-mr-chip s1-mr-chip--corrected" title={editedTitle}>Edited</span> : null;
+  const editedLabel = wasEdited && layout !== "list" ? <span className="s1-mb-editedlabel" title={editedTitle}>Edited</span> : null;
   // A line with an open issue (an emission factor or GWP row) shows a red box and a Resolve button.
   const issue = layout !== "list" ? openIssue(record) : null;
   const skipNote = skipReason ? <span className="s1-mr-muted s1-mb-skip">{skipReason}</span> : null;
@@ -790,7 +790,7 @@ export function FieldRow({
   const lineActions =
     mode === "view" ? (
       <span className="s1-mr-actions s1-mb-actions">
-        {editedChip}
+        {editedLabel}
         {issue ? (
           <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Resolve: ${def.label}`} onClick={() => finish(() => resolveField(engagementId, def.fieldId))}>
             Resolve
