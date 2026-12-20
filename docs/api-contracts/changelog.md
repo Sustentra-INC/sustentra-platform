@@ -1,5 +1,9 @@
 # Changelog
 
+## Stationary combustion gases come as CO₂, CH₄, N₂O (PRO-108, 20 Dec 2026)
+
+No migration, no new route, no AI call. **No number changes.** The per-gas lists on the stationary panel were CH₄, N₂O, CO₂; they are now CO₂, CH₄, N₂O: `results.share_adjusted.mass_t` and `.co2e_t` (key order), the trace blocks `results.gas.<gas>.mass` / `.co2e` (and `results.gas.CO2.biogenic`, which now follows the CO₂ `co2e` block at the head of the list), and the terms of `results.gas_total`. See [verification.md](verification.md#get-apiv1engagementsengagement_idrecalculationlinesline_keytrace).
+
 ## A category that waits for Methodology review says so (17 Dec 2026)
 
 No migration, no new route, no AI call. **No number changes.** While the GWP set or the emission factor source is not accepted, a rollup category whose evidence was worked (its CO2e is held back) now reads `rollup.categories[source].status = "awaiting_methodology"` with `reason: "methodology_not_accepted"` and `message` (the gate's words), instead of `no_evidence` or `awaiting_inputs`. A category with no evidence at all keeps `no_evidence`. Every `calculation_lines` item is still served with its Step 1 (`step1.rows`, `step1.total`) and empty CO2e. Frontend types: `SourceStatus` gains `awaiting_methodology`; `RollupCategory.message`; `Recalculation.methodology_gate`; `CalculationLine.recomputed_awaiting`. The workpaper's category status reads "Awaiting Accept on Methodology review".

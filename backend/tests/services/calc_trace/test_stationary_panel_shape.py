@@ -1,4 +1,4 @@
-"""BE-11a: the stationary panel's shape. Per gas, the mass and the mtCO2e after the consolidated share (CH4, N2O, CO2),
+"""BE-11a: the stationary panel's shape. Per gas, the mass and the mtCO2e after the consolidated share (CO2, CH4, N2O),
 the total block named from the line, mt and mtCO2e as the output units, the values that follow a Methodology Review
 decision marked, differences on outputs only. Purely additive: every number the engine gave before is unchanged."""
 
@@ -27,7 +27,7 @@ from backend.tests.services.test_engagement_recalculation_service import _own
 # Written from the engine before BE-11a. BE-11b changed only the entries whose facility is below 100%
 # (coal_eq2_share_50, coal_eq3_share_0 and share): their category, scope and comparison figures are now share-adjusted.
 GOLDEN = Path(__file__).parent / "golden" / "stationary_recalculation_before_be11a.json"
-ORDER = ["CH4", "N2O", "CO2"]
+ORDER = ["CO2", "CH4", "N2O"]
 HUB_GWP = {"CH4": 28, "N2O": 265, "CO2": 1}  # AR5, the engagement default
 
 # What each equation gives, worked by hand (see the arithmetic beside each), before the consolidated share.
@@ -84,7 +84,7 @@ def test_share_adjusted_mass_and_co2e_per_gas_and_the_total(case: str, share: fl
     spec, want = CASES[case], _expected(CASES[case], share)
     line = line_of(_response(case, share), spec["line"])
     shaped, results = line["results"]["share_adjusted"], line["results"]
-    assert list(shaped["mass_t"]) == ORDER and list(shaped["co2e_t"]) == ORDER  # always CH4, N2O, CO2
+    assert list(shaped["mass_t"]) == ORDER and list(shaped["co2e_t"]) == ORDER  # always CO2, CH4, N2O
     for gas in ORDER:
         assert shaped["mass_t"][gas] == pytest.approx(want["mass"][gas], rel=1e-12, abs=0)
         assert shaped["co2e_t"][gas] == pytest.approx(want["co2e"][gas], rel=1e-12, abs=0)
@@ -250,7 +250,7 @@ def test_a_biogenic_co2_term_stays_zero() -> None:
     blocks = _results_blocks(line["trace"])
     assert _value(blocks["results.gas.CO2.co2e"]) == 0.0
     total_terms = blocks["results.gas_total"]["recomputed"]["terms"]
-    assert total_terms[-1]["operand"]["value"] == 0.0
+    assert total_terms[0]["operand"]["value"] == 0.0
     assert _value(blocks["results.gas_total"]) == pytest.approx(line["results"]["total_co2e_t"], rel=1e-9)
     # the CO2 mass block matches share_adjusted.mass_t.CO2 (0): biogenic mass is never ordinary CO2 mass
     mass_block = blocks["results.gas.CO2.mass"]
