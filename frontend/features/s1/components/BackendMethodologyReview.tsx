@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { userFacingApiError } from "../api/s1Backend";
 import {
   acceptBox,
+  boxAccepted,
   acceptField,
   addRow,
   getBoxHistory,
@@ -1584,6 +1585,8 @@ export function BackendMethodologyReview({
         // Accept is unavailable while any line of the box still has an issue (red box).
         const issueLines = defs.filter((d) => openIssue(records.get(d.fieldId)));
         const issueNote = issueLines.length ? `Resolve the issue on ${issueLines.map((d) => itemLabel(d)).join(", ")} first.` : undefined;
+        // PRO-45: an accepted box says so; an edit (or anything else waiting) brings Accept back.
+        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)));
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
         const sources = defs.flatMap((d) => {
           const r = records.get(d.fieldId);
@@ -1594,7 +1597,7 @@ export function BackendMethodologyReview({
         return (
           <Fragment key={box.box}>
           {newSection ? <h2 className="s1-mb-section">{section}</h2> : null}
-          <section className={`s1-mr-card s1-mb-box${open ? " is-open" : ""}`} data-box={box.box} aria-labelledby={`s1-mb-box-${box.box}`}>
+          <section className={`s1-mr-card s1-mb-box${open ? " is-open" : ""}${accepted ? " is-accepted" : ""}`} data-box={box.box} aria-labelledby={`s1-mb-box-${box.box}`}>
             <div className="s1-mr-card__head s1-mb-boxhead">
               <h2 id={`s1-mb-box-${box.box}`} className="s1-mr-card__title">
                 <button
@@ -1665,8 +1668,8 @@ export function BackendMethodologyReview({
                 <button type="button" className="s1-button s1-button--compact" aria-expanded={historyOpen} aria-label={`History: ${box.label}`} onClick={() => setHistoryOf(historyOpen ? null : box.box)}>
                   History
                 </button>
-                <button type="button" className="s1-button s1-button--compact" disabled={busy || issueLines.length > 0} title={issueNote} aria-label={`Accept: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
-                  Accept
+                <button type="button" className="s1-button s1-button--compact" disabled={busy || accepted || issueLines.length > 0} title={issueNote} aria-label={`${accepted ? "Accepted" : "Accept"}: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
+                  {accepted ? "Accepted" : "Accept"}
                 </button>
               </span>
             </div>
