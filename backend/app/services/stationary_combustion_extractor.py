@@ -1700,9 +1700,11 @@ class StationaryCombustionExtractor:
             located, number[1], self._clean_number(normalized.value), normalized.unit, document_id, evidence_id,
             record_key, record_index, parser_output, flags))
         printed = str((primary.get("source_reference") or {}).get("text_snippet") or "")
-        billed = re.search(r"\bbilled\b", located.context or "", re.IGNORECASE) is not None \
-            and re.search(r"\bbilled\b", printed, re.IGNORECASE) is None
-        default = alternate_bill.ALTERNATE if billed else alternate_bill.PRIMARY
+        # PRO-115: gas utilities bill in therms (the CCF is only the meter reading), so the therms count unless the
+        # volume is the one the bill calls "billed" and the therms are not.
+        billed_volume = re.search(r"\bbilled\b", printed, re.IGNORECASE) is not None \
+            and re.search(r"\bbilled\b", located.context or "", re.IGNORECASE) is None
+        default = alternate_bill.PRIMARY if billed_volume else alternate_bill.ALTERNATE
         outcome.candidates.append(self._candidate(
             {"field_id": alternate_bill.BASIS_FIELD, "field_label": alternate_bill.BASIS_LABEL},
             located, default, default, None, document_id, evidence_id, record_key, record_index, parser_output,
