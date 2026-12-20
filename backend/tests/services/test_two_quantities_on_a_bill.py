@@ -32,8 +32,8 @@ HEAD = [("Natural Gas Statement", 0.147, 0.135, 0.38, 0.014), ("Customer", 0.077
 USAGE = [("Usage", 0.077, 0.30, 0.05, 0.013), ("1,000 CCF", 0.293, 0.30, 0.09, 0.013)]
 
 
-def _read(extra: list[tuple[str, float, float, float, float]]) -> dict[str, dict[str, Any]]:
-    out = StationaryCombustionExtractor().extract(_measured_output(HEAD + USAGE + extra), TARGETS, "EV")
+def _read(extra: list[tuple[str, float, float, float, float]], usage: Any = USAGE) -> dict[str, dict[str, Any]]:
+    out = StationaryCombustionExtractor().extract(_measured_output(HEAD + usage + extra), TARGETS, "EV")
     return {c["field_name"]: c for c in out.candidates}
 
 
@@ -60,9 +60,9 @@ def test_therms_count_by_default_when_neither_says_billed() -> None:
 
 
 def test_the_volume_counts_when_only_the_volume_is_called_billed() -> None:
-    fields = _read([("Billed Usage", 0.077, 0.30, 0.05, 0.013), ("1,000 CCF", 0.293, 0.30, 0.09, 0.013)]
-                   + _row("Total Therms", "1,037"))
-    assert "quantity_basis" not in fields or fields["quantity_basis"]["normalized_value"] == "primary"
+    billed = [("Billed Usage", 0.077, 0.30, 0.05, 0.013), ("1,000 CCF", 0.293, 0.30, 0.09, 0.013)]
+    fields = _read(_row("Total Therms", "1,037"), usage=billed)
+    assert fields["quantity_basis"]["normalized_value"] == "primary"
 
 
 def test_the_inline_form_is_read_too() -> None:

@@ -707,3 +707,11 @@ def test_the_source_field_names_every_offered_id() -> None:
     source = next(f for f in m._PARTS["factor"] if f["key"] == "source_id")
     assert set(source["allowed_labels"]) == set(source["allowed"])
     assert all(label and label not in source["allowed"] for label in source["allowed_labels"].values())
+
+
+def test_a_none_database_is_filled_and_the_old_edition_is_not_joined_onto_a_catalog_name() -> None:
+    factor = m.row_field("factor:scope1:abcd1234")
+    none = m.validate_value(factor, {"database": None, "source_id": "epa_ghg_hub_2025"})  # type: ignore[arg-type]
+    assert none["database"].strip()
+    old = m.validate_value(factor, {"database": "", "edition": "2024", "source_id": "epa_ghg_hub_2025"})  # type: ignore[arg-type]
+    assert old["database"] == none["database"]
