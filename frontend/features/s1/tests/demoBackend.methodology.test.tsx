@@ -101,10 +101,8 @@ describe("the demo backend's methodology review", () => {
     const gwpRows = async () => ((await get()).fields as unknown as WireField[]).filter((f) => f.field_id.startsWith("gwp:"));
 
 
-    it("Add GWP set adds a blank row that takes the 500-year horizon and refuses an unknown one", async () => {
-      await open();
-      fireEvent.click(screen.getByRole("button", { name: "Add GWP set" }));
-      await waitFor(() => expect(screen.getAllByText("GWP set")[0]).toBeTruthy());
+    it("an added GWP row takes the 500-year horizon and refuses an unknown one", async () => {
+      await demoApi(`${BASE}/rows`, { method: "POST", body: { group: "gwp" } });
       const [added] = await gwpRows();
       expect(added.user_added).toBe(true);
       const edit = (value: unknown) => demoApi(`${BASE}/${encodeURIComponent(added.field_id)}/edit`, { method: "POST", body: { value } });

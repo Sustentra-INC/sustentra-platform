@@ -30,7 +30,9 @@ const box = (id: string, label: string, field_ids: string[], row_groups: string[
 const issue = (code: string, message: string, resolved = false) => ({ code, message, resolved, resolved_by: resolved ? by : null, resolved_at: resolved ? "2026-12-10T10:00:00Z" : null });
 const accepted = (value: unknown) => ({ status: "accepted", value, by, at: "2026-11-02T10:00:00Z" });
 
-function fixture(over: { s1?: unknown; gwp?: unknown } = {}) {
+function fixture(over: { s1?: unknown; gwp?: unknown; waiting?: boolean } = {}) {
+  // `waiting`: the factor rows were edited and wait for Accept (an accepted box has no Accept to press, PRO-45).
+  const factor = (value: unknown) => (over.waiting ? { ...accepted(value), status: "edited", edited: true } : accepted(value));
   return {
     ai: { enabled: true, reason_code: null, reason: null },
     groups: [
@@ -53,8 +55,8 @@ function fixture(over: { s1?: unknown; gwp?: unknown } = {}) {
       { ...def, field_id: "category:biogenic:direct", group: "biogenic", box: "biogenic", label: "Direct biogenic", kind: "enum", allowed: ["Yes", "No", "Not detected"] },
     ],
     fields: [
-      { field_id: "factor:scope1:a", suggestion: null, decision: accepted({ database: "2024 GHG Emission Factors Hub" }), history: [], issue: over.s1 ?? null },
-      { field_id: "factor:scope2:a", suggestion: null, decision: accepted({ database: "eGRID2023" }), history: [], issue: null },
+      { field_id: "factor:scope1:a", suggestion: null, decision: factor({ database: "2024 GHG Emission Factors Hub" }), history: [], issue: over.s1 ?? null },
+      { field_id: "factor:scope2:a", suggestion: null, decision: factor({ database: "eGRID2023" }), history: [], issue: null },
       { field_id: "gwp", suggestion: null, decision: accepted({ set: "AR5", horizon: "20-year" }), history: [], issue: over.gwp ?? null },
       { field_id: "category:biogenic:direct", suggestion: null, decision: null, history: [] },
     ],
@@ -115,18 +117,18 @@ describe("Emission factors source (sheet row 19)", () => {
   });
 
   it("blocks the box's Accept while a line has an open issue, and allows it once resolved", async () => {
-    await open(fixture({ s1: MISMATCH }));
+    await open(fixture({ s1: MISMATCH, waiting: true }));
     const accept = within(card("Scope 1 emission factors source")).getByRole("button", { name: "Accept: Scope 1 emission factors source" });
     expect(accept).toBeDisabled();
     expect(within(card("Scope 2 emission factors source")).getByRole("button", { name: "Accept: Scope 2 emission factors source" })).toBeEnabled();
     expect(accept.getAttribute("title")).toMatch(/Resolve the issue on .*first/);
     cleanup();
-    await open(fixture({ s1: { ...MISMATCH, resolved: true } }));
+    await open(fixture({ s1: { ...MISMATCH, resolved: true }, waiting: true }));
     expect(within(card("Scope 1 emission factors source")).getByRole("button", { name: "Accept: Scope 1 emission factors source" })).toBeEnabled();
   });
 
   it("keeps the box footer: Add to request, Note, History and Accept", async () => {
-    await open(fixture(), withNotes);
+    await open(fixture({ waiting: true }), withNotes);
     for (const label of [S1_LABEL, S2_LABEL]) {
       const f = card(label);
       for (const name of [`History: ${label}`, `Accept: ${label}`, `Add a note on ${label}`]) expect(within(f).getByRole("button", { name })).toBeInTheDocument();
@@ -158,6 +160,13 @@ describe("GWP source (sheet row 20)", () => {
     expect(within(gwp).getByRole("button", { name: "Accept: GWP source" })).toBeDisabled();
     fireEvent.click(within(gwp).getByRole("button", { name: "Resolve: GWP set" }));
     await waitFor(() => expect(posts()).toContain(`${BASE}/gwp/resolve`));
+  });
+
+  it("has no add button, while each emission factors list keeps its own (PRO-27)", async () => {
+    await open(fixture());
+    expect(within(card("GWP source")).queryByRole("button", { name: /^Add (?!a note)/ })).toBeNull();
+    expect(within(card(S1_LABEL)).getByRole("button", { name: "Add Scope 1 factor row" })).toHaveTextContent("+ Add source");
+    expect(within(card(S2_LABEL)).getByRole("button", { name: "Add Scope 2 factor row" })).toHaveTextContent("+ Add source");
   });
 });
 

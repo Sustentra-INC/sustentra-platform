@@ -865,7 +865,6 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
     expect(within(factors).getByText("EPA GHG Emission Factors Hub")).toBeTruthy();
     expect(within(factors).getAllByRole("button", { name: /^Add (Scope [12] factor row)$/ })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Add Scope 2 factor row" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Add GWP set" })).toHaveLength(1);
   });
 
   it("shows the GWP set and a missing horizon as 100-year, assumed", async () => {

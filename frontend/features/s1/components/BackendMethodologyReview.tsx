@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { userFacingApiError } from "../api/s1Backend";
 import {
   acceptBox,
+  boxAccepted,
   acceptField,
   addRow,
   getBoxHistory,
@@ -99,7 +100,7 @@ const isKnownOrigin = (origin: string | undefined) => origin === "setup" || orig
 export const GWP_ASSUMED = "100-year (assumed — not stated)";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
-const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:scope1": "Add source", "factor:scope2": "Add source", gwp: "Add GWP set" };
+const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:scope1": "Add source", "factor:scope2": "Add source" };
 /** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box of each section. */
 const SECTION_OF: Record<string, string> = {
   boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
@@ -118,7 +119,6 @@ const ADD_ROW_LABEL: Record<string, string> = {
   entities: "Add entity",
   "factor:scope1": "Add Scope 1 factor row",
   "factor:scope2": "Add Scope 2 factor row",
-  gwp: "Add GWP set",
 };
 
 /** Options that stand alone (the server's STANDALONE_OPTIONS): the explicit answer when nothing is named. */
@@ -1521,7 +1521,6 @@ export function BackendMethodologyReview({
     if (box === "gwp") {
       return (
         <>
-          {data?.rowGroups.includes("gwp") ? <div className="s1-mb-subhead s1-mb-subhead--end">{addButton("gwp")}</div> : null}
           {tableOf(["GWP set", "Time horizon", "Issue", "Actions"], kind("gwp").map((d) => rowFor(d, "gwp", skipped)), ["s1-mb-col-fname", "s1-mb-col-horizon", "s1-mb-col-issue", "s1-mb-col-actions-sm"])}
           {genericTable(box, plain, skipped)}
         </>
@@ -1586,6 +1585,8 @@ export function BackendMethodologyReview({
         // Accept is unavailable while any line of the box still has an issue (red box).
         const issueLines = defs.filter((d) => openIssue(records.get(d.fieldId)));
         const issueNote = issueLines.length ? `Resolve the issue on ${issueLines.map((d) => itemLabel(d)).join(", ")} first.` : undefined;
+        // PRO-45: an accepted box says so; an edit (or anything else waiting) brings Accept back.
+        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)));
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
         const sources = defs.flatMap((d) => {
           const r = records.get(d.fieldId);
@@ -1596,7 +1597,7 @@ export function BackendMethodologyReview({
         return (
           <Fragment key={box.box}>
           {newSection ? <h2 className="s1-mb-section">{section}</h2> : null}
-          <section className={`s1-mr-card s1-mb-box${open ? " is-open" : ""}`} data-box={box.box} aria-labelledby={`s1-mb-box-${box.box}`}>
+          <section className={`s1-mr-card s1-mb-box${open ? " is-open" : ""}${accepted ? " is-accepted" : ""}`} data-box={box.box} aria-labelledby={`s1-mb-box-${box.box}`}>
             <div className="s1-mr-card__head s1-mb-boxhead">
               <h2 id={`s1-mb-box-${box.box}`} className="s1-mr-card__title">
                 <button
@@ -1667,8 +1668,8 @@ export function BackendMethodologyReview({
                 <button type="button" className="s1-button s1-button--compact" aria-expanded={historyOpen} aria-label={`History: ${box.label}`} onClick={() => setHistoryOf(historyOpen ? null : box.box)}>
                   History
                 </button>
-                <button type="button" className="s1-button s1-button--compact" disabled={busy || issueLines.length > 0} title={issueNote} aria-label={`Accept: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
-                  Accept
+                <button type="button" className="s1-button s1-button--compact" disabled={busy || accepted || issueLines.length > 0} title={issueNote} aria-label={`${accepted ? "Accepted" : "Accept"}: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
+                  {accepted ? "Accepted" : "Accept"}
                 </button>
               </span>
             </div>
