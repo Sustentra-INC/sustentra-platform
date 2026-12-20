@@ -256,7 +256,9 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
         # this is blank the calculation maps them (``ef_source.normalise``) and, if they name no source that is
         # loaded, keeps the default (Hub 2025), saying so.
         {"key": "source_id", "label": "Emission factor source used", "kind": "enum",
-         "allowed": list(EF_SOURCE_OFFERED), "optional": True},
+         "allowed": list(EF_SOURCE_OFFERED), "optional": True,
+         # PRO-115: the name each offered id is shown as (the catalog's name), so no screen shows the raw id.
+         "allowed_labels": {sid: emission_factor_loader.source_catalog()[sid]["name"] for sid in EF_SOURCE_OFFERED}},
     ],
     "multiselect": [
         {"key": "option", "label": "Option", "kind": "text"},
@@ -760,7 +762,14 @@ def validate_value(field: Mapping[str, Any], value: Any, *, restoring: bool = Fa
         data = _only(field, value, ("database", *(("edition",) if legacy else ()), *(("source_id",) if has_source else ())))
         if legacy and not isinstance(data["edition"], str):
             raise _fail(field, "the edition must be text.")
-        out = {"database": _text(field, data["database"], required=True, limit=200, name="the database")}
+        database = data["database"]
+        if (has_source and data["source_id"] in EF_SOURCE_IDS and isinstance(database, str) and not database.strip()):
+            # PRO-115: choosing a listed source names the database too (the catalog's own name), so a row whose
+            # database was left blank saves instead of failing with "the database can't be blank".
+            from backend.app.services import ef_source  # late: ef_source imports the loader, not this module
+
+            database = ef_source.label_of(data["source_id"])
+        out = {"database": _text(field, database, required=True, limit=200, name="the database")}
         if legacy:
             # No part keeps the edition, but the year the company gave is part of its words for the source ("EPA Hub"
             # + "2024" is Hub 2024): it is joined to the name, so an older suggestion or edit still names the same

@@ -689,3 +689,21 @@ def test_a_quoted_operational_control_is_a_separate_optional_part_of_an_entity()
             m.validate_value(entity, {**base, "control_quoted": bad})  # type: ignore[arg-type]
     with pytest.raises(m.MethodologyInvalid):
         m.validate_value(entity, {**base, "control_quoted": "Yes", "other": 1})  # type: ignore[arg-type]
+
+
+def test_choosing_a_listed_source_fills_a_blank_database_with_its_catalog_name() -> None:
+    # PRO-115: picking epa_ghg_hub_2025 with the database left blank saved as "the database can't be blank".
+    factor = m.row_field("factor:scope1:abcd1234")
+    out = m.validate_value(factor, {"database": "", "source_id": "epa_ghg_hub_2025"})  # type: ignore[arg-type]
+    assert out["source_id"] == "epa_ghg_hub_2025" and out["database"].strip() and out["database"] != "epa_ghg_hub_2025"
+    # the company's own words are never replaced
+    kept = m.validate_value(factor, {"database": "EPA Hub", "source_id": "epa_ghg_hub_2025"})  # type: ignore[arg-type]
+    assert kept["database"] == "EPA Hub"
+    with pytest.raises(m.MethodologyInvalid):  # no source chosen: still required
+        m.validate_value(factor, {"database": " "})  # type: ignore[arg-type]
+
+
+def test_the_source_field_names_every_offered_id() -> None:
+    source = next(f for f in m._PARTS["factor"] if f["key"] == "source_id")
+    assert set(source["allowed_labels"]) == set(source["allowed"])
+    assert all(label and label not in source["allowed"] for label in source["allowed_labels"].values())
