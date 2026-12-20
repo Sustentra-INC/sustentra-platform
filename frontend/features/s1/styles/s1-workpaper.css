@@ -4975,6 +4975,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Methodology review, box by box: the header's buttons, the box's history, the marker on an edited field. */
 .s1-mb-boxhead { justify-content: space-between; }
 .s1-mb-boxactions { justify-content: flex-end; }
+/* Every value in the box is accepted: the done tint. The button's "Accepted" says it in words. */
+.s1-mb-box.is-accepted { background: var(--state-resolved-bg); outline: var(--hairline-width) solid var(--state-resolved-line); }
 .s1-mb-boxfoot { display: flex; justify-content: flex-end; padding: var(--sp-3) var(--sp-5); border-top: var(--border-hairline); }
 .s1-mb-boxnotice { margin: var(--sp-3) var(--sp-5) 0; }
 .s1-mb-history { padding: var(--sp-3) var(--sp-5) 0; }
