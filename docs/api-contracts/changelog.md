@@ -1,5 +1,9 @@
 # Changelog
 
+## AI-first also reads documents the rule reader halted on (21 Dec 2026)
+
+No migration, no new route, no response shape change. **Off by default: with `AI_FIRST_TYPES` empty (or `AI_SUGGESTIONS_ENABLED` off) nothing changes.** For a type switched on, a document the rules halted on (a layout they do not know, for example a gas bill with only a heat unit) is now read by Sustentra's AI as well. There is no rules check, so every value carries `ai_suggested` (a person accepts it one by one; Accept all never takes it) and a quote not found on the page keeps its value flagged `ai_quote_not_found`. The halt (`halt_reason`) is dropped only when the AI reads the document as this kind of bill and finds records; otherwise (another kind, no records, the AI unavailable or the read stopped) the halt stands exactly as before, plus the usual `ai_first_unavailable` / `ai_read_in_part` warning. New run warning on a read halted document: `ai_first_halted_rules: ...`. No new flag codes.
+
 ## Data point review rules: every value links to its source (PRO-107, 21 Dec 2026)
 
 No migration, no AI call. **No number changes.** In `accepted_values.rows[]` (schedule) each quantity in `activity_quantity` and each entry of `other_values` now carries `source` (`{document_id, file_name, candidate_id, page, sheet, cell, line, highlight}`, or `null` when the record has no field for it), from Claire's "Data Point Review" rule G10/H10 ("Each value stores its document, page and highlight location"). The row's `source` is unchanged. Line history (G7/H7) is the schedule's existing `history[]`; the page is read only (G6/H6): no write route. See [verification.md](verification.md#get-apiv1engagementsengagement_idcalculation-linesline_keyschedule--live-on-staging).
