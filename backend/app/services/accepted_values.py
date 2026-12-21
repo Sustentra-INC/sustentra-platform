@@ -60,14 +60,15 @@ def _held(location: dict[str, Any] | None, document_id: str, file_name: str | No
 
 
 def _with_source(pair: dict[str, Any] | None, field_name: str | None, place_of: Any, held: dict[str, Any] | None,
-                 unit_held: dict[str, Any] | None) -> dict[str, Any] | None:
+                 unit_held: dict[str, Any] | None, unit_field: str | None = None) -> dict[str, Any] | None:
     """The value with where it was read (``place_of(field name)``: the document, page, sheet and cell, and the highlight;
     else ``held``, the location the record holds for it); ``source`` is None when neither exists. A pair's unit has its
-    own ``unit_source``: the location the record holds for the unit (PRO-102)."""
+    own ``unit_source``, as ``source`` is: where the unit's field was read or reviewed (``unit_field``, the quantity's
+    ``activity_unit``), else the location the record holds for the unit (PRO-102)."""
 
     if pair is None:
         return None
-    return {**pair, "source": (place_of(field_name) if field_name else None) or held, "unit_source": unit_held}
+    return {**pair, "source": (place_of(field_name) if field_name else None) or held, "unit_source": (place_of(unit_field) if unit_field else None) or unit_held}
 
 
 def row_of(document_id: str, file_name: str | None, source: Any, found: dict[str, Any],
@@ -83,7 +84,7 @@ def row_of(document_id: str, file_name: str | None, source: Any, found: dict[str
     def quantity(name: str, field_name: str) -> dict[str, Any] | None:
         pair = draft.get(name) or {}
         return _with_source(_pair(draft.get(name)), field_name, place_of, held(pair.get("number_location")),
-                            held(pair.get("unit_location")))
+                            held(pair.get("unit_location")), "activity_unit" if name == "quantity" else None)
 
     quantities = [p for p in (quantity("quantity", "activity_quantity"), quantity("quantity_second", ALTERNATE_FIELD))
                   if p is not None]

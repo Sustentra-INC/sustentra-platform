@@ -166,6 +166,7 @@ def _with_checked_places(record: dict[str, Any], held: dict[str, Any], document:
         return record
     _doc, path = added.stored_file(document_id, user)
     checked: dict[str, dict[str, Any]] = {}
+    memo: dict[Any, Any] = {}  # the file's page count and content, worked out once for the whole PUT
 
     def check(place: dict[str, Any]) -> dict[str, Any]:
         key = repr(sorted(place.items(), key=str))
@@ -173,7 +174,7 @@ def _with_checked_places(record: dict[str, Any], held: dict[str, Any], document:
             return place
         if key not in checked:
             parsed: Any = TypeAdapter(added.Location).validate_python(place)
-            checked[key] = rec.from_place(added.validated_location(parsed, document, path))
+            checked[key] = rec.from_place(added.validated_location(parsed, document, path, memo))
         return checked[key]
 
     return rec.map_places(record, check)
@@ -439,10 +440,10 @@ async def save_record(
         raise _refuse(422, str(exc)) from None
     if record == _current(state, loaded):  # nothing changed: nothing is un-accepted, taken back or written
         return _shown(state, loaded)
+    await run_in_threadpool(added._guard_writable, db, loaded.document, user)  # a locked document: its code, before any file is read
     record = await run_in_threadpool(_with_checked_places, record, _current(state, loaded), loaded.document, document_id, user)
     if record == _current(state, loaded):
         return _shown(state, loaded)
-    await run_in_threadpool(added._guard_writable, db, loaded.document, user)
     ids = _ids_of(state)
     if ids:  # editing an accepted record un-accepts it: its decisions are taken back first
         await run_in_threadpool(_take_back, loaded, ids, _removed_of(state), request, user)

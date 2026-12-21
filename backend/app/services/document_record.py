@@ -198,15 +198,33 @@ def _standing(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> d
     return out
 
 
+def _places(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, dict[str, Any] | None]:
+    """Field name -> the highlight location (in the record's form) of the decision that stands on it, as the reviewer gave
+    it (``reviewed_location``); None where the standing decision has none."""
+
+    out: dict[str, dict[str, Any] | None] = {}
+    for item, resolved in zip(items, resolve_decisions(items, decisions)):
+        name = str(item.get("field_name"))
+        place = resolved.decision.get("reviewed_location") if resolved.decision is not None \
+            and resolved.decision.get("decision") in REVIEWED else None
+        if name not in out or (out[name] is None and isinstance(place, dict) and place):
+            out[name] = from_place(place) if isinstance(place, dict) and place.get("kind") else None
+    return out
+
+
 def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, Any]:
     """The record as the read and the decisions so far give it (when the reviewer has not changed it in the boxes)."""
 
     config = TYPES[canonical_type_id]
     stand = _standing(items, decisions)
+    places = _places(items, decisions)
 
     def value(name: str | None) -> Any:
         found = stand.get(name or "")
         return None if found is None or _blank(found[0]) else found[0]
+
+    def place(name: str | None) -> dict[str, Any] | None:
+        return places.get(name or "") if value(name) is not None else None
 
     start, end = (value(n) for n in config["dates"])
     single = value(config["date"])
@@ -221,12 +239,13 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
             if named in HAS_UNIT:
                 others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
                                "number": _number(found[0]), "unit": found[1] if not _blank(found[1]) else None,
-                               "value": None, "number_location": None, "unit_location": None, "location": None})
+                               "value": None, "number_location": place(FIELD_OF_OTHER[named]), "unit_location": None,
+                               "location": None})
             else:
                 others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
                                "number": None, "unit": None, "value": str(found[0]).strip(),
-                               "number_location": None, "unit_location": None, "location": None})
-    reference = [{"id": f"ref-{name}", "label": label, "value": str(value(name)), "location": None}
+                               "number_location": None, "unit_location": None, "location": place(FIELD_OF_OTHER[named])})
+    reference = [{"id": f"ref-{name}", "label": label, "value": str(value(name)), "location": place(name)}
                  for name, label in _reference_of(canonical_type_id) if value(name) is not None]
     return {
         "fuel": None if value(config["fuel"]) is None else str(value(config["fuel"])),
@@ -234,12 +253,14 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
         "period_start": None if kind == DATE or start is None else str(start)[:10],
         "period_end": None if kind == DATE or end is None else str(end)[:10],
         "date": None if kind == PERIOD or single is None else str(single)[:10],
-        "fuel_location": None, "period_location": None, "date_location": None,
+        "fuel_location": place(config["fuel"]),
+        "period_location": None if kind == DATE else (place(config["dates"][0]) or place(config["dates"][1])),
+        "date_location": None if kind == PERIOD else place(config["date"] or config["dates"][0]),
         "quantity": {"number": _number(quantity[0]), "unit": None if _blank(unit) else str(unit),
-                     "number_location": None, "unit_location": None},
+                     "number_location": place("activity_quantity"), "unit_location": place("activity_unit")},
         "quantity_second": None if second is None or _blank(second[0]) else
         {"number": _number(second[0]), "unit": None if _blank(second[1]) else str(second[1]),
-         "number_location": None, "unit_location": None},
+         "number_location": place(ALTERNATE_FIELD), "unit_location": None},
         "other_values": others,
         "description": None,
         "reference": reference,
@@ -582,10 +603,14 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
     config = TYPES[canonical_type_id]
     stand = _standing(items, decisions)
     current = derived(canonical_type_id, items, decisions)
+    places = _places(items, decisions)  # a value decided one by one takes the place of that decision, not the draft's
 
     def value(name: str) -> Any:
         found = stand.get(name)
         return None if found is None or _blank(found[0]) else found[0]
+
+    def place(name: str) -> dict[str, Any] | None:
+        return places.get(name) if value(name) is not None else None
 
     out = {**draft, "quantity": {**draft["quantity"]}}
     changed: list[str] = []
@@ -593,6 +618,7 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
     for name in sorted(fields):
         if name == config["fuel"]:
             out["fuel"] = None if value(name) is None else str(value(name))
+            out["fuel_location"] = place(name)
             changed.append("fuel")
         elif name in config["dates"] or name == config["date"]:
             key = None
@@ -604,15 +630,21 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
                 key = "date"
             if key is not None:
                 out[key] = None if value(name) is None else str(value(name))[:10]
+                if key == "period_start" or (key == "period_end" and config["dates"][0] not in fields):
+                    out["period_location"] = place(name)  # the period's one highlight: its start's, else its end's
+                elif key == "date":
+                    out["date_location"] = place(name)
                 changed.append(key)
         elif name == "activity_quantity":
             out["quantity"]["number"] = _number(value(name))
+            out["quantity"]["number_location"] = place(name)
             found = stand.get(name)
             if found is not None and not _blank(found[1]):
                 out["quantity"]["unit"] = str(found[1])
             changed.append("quantity.number")
         elif name == "activity_unit":
             out["quantity"]["unit"] = None if value(name) is None else str(value(name))
+            out["quantity"]["unit_location"] = place(name)
             changed.append("quantity.unit")
         elif name == ALTERNATE_FIELD:
             out["quantity_second"] = current["quantity_second"]

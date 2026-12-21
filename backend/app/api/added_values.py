@@ -288,11 +288,15 @@ def _region(region: Region) -> dict[str, float]:
     return {"x": x, "y": y, "width": min(width, 1 - x), "height": min(height, 1 - y)}
 
 
-def validated_location(location: Any, document: dict[str, Any], path: Path) -> dict[str, Any]:
+def validated_location(location: Any, document: dict[str, Any], path: Path,
+                       memo: dict[Any, Any] | None = None) -> dict[str, Any]:
     """The place in source-reference form, checked against the stored file. 422 ``location_invalid`` when the kind does
     not suit the file or a number is out of range; 404 ``page_not_found`` (a page the file does not have); and the
     codes of ``GET /documents/{id}/content`` for a sheet or cell it does not have (404 ``sheet_not_found``, 422
-    ``invalid_cell``, ``cell_not_found``, ``sheet_required``)."""
+    ``invalid_cell``, ``cell_not_found``, ``sheet_required``). ``memo``: a dict kept by a caller that checks several
+    places in the same file, so the page count and the parsed content are worked out once."""
+
+    memo = {} if memo is None else memo
 
     mime = document.get("mime_type")
     kind = ParserService.parser_kind(path, mime)
@@ -303,7 +307,9 @@ def validated_location(location: Any, document: dict[str, Any], path: Path) -> d
     try:
         if location.kind == "page":
             try:
-                count = int(str(renderer.pages(path, document.get("file_name"))["pages"]))
+                if "pages" not in memo:
+                    memo["pages"] = int(str(renderer.pages(path, document.get("file_name"))["pages"]))
+                count = memo["pages"]
             except renderer.RenderError as exc:
                 raise HTTPException(status_code=exc.status, detail=exc.reason) from None
             if location.page < 1 or location.page > count:
@@ -314,17 +320,23 @@ def validated_location(location: Any, document: dict[str, Any], path: Path) -> d
                 if location.sheet is not None:
                     raise _refuse(422, "location_invalid")
                 row, column = parse_cell(location.cell)
-                sheets = document_content(path, mime).get("sheets") or []  # inside the data the file has
+                if "content" not in memo:
+                    memo["content"] = document_content(path, mime)
+                sheets = memo["content"].get("sheets") or []  # inside the data the file has
                 rows = sheets[0].get("rows") if sheets else None
                 if not rows or row > max(r["number"] for r in rows) or column >= int(sheets[0].get("columns") or 0):
                     raise _refuse(422, "cell_not_found")
             else:
                 if location.sheet is None:
                     raise _refuse(422, "sheet_required")
-                document_content_at(path, mime, location.sheet, location.cell)  # sheet and cell must exist
+                if ("at", location.sheet, location.cell) not in memo:
+                    document_content_at(path, mime, location.sheet, location.cell)  # sheet and cell must exist
+                    memo[("at", location.sheet, location.cell)] = True
                 row, column = parse_cell(location.cell)
             return {"kind": "cell", "sheet_name": location.sheet, "cell_or_range": f"{_column_letters(column)}{row}"}
-        lines = document_content(path, mime).get("lines") or []
+        if "content" not in memo:
+            memo["content"] = document_content(path, mime)
+        lines = memo["content"].get("lines") or []
         if location.line < 1 or location.line > len(lines):
             raise _refuse(422, "location_invalid")
         return {"kind": "line", "line": location.line}

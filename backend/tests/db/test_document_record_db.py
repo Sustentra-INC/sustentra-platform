@@ -449,14 +449,16 @@ def test_the_generic_document_save_cannot_overwrite_the_record_or_its_sign_off(s
     assert record_of(engagement_id)["accepted"] == signed
 
 
-def decided(store: FakeStore, engagement_id: str, field: str, value: Any, unit: str | None = None) -> None:
+def decided(store: FakeStore, engagement_id: str, field: str, value: Any, unit: str | None = None,
+            place: dict | None = None) -> None:
     """A decision made one by one on a field of the record (the per-field review route's decision)."""
 
     items = store.results[DOC][0]["items"]
     item = next(i for i in items if i["field_name"] == field)
     with scoped(S1Scope.tenant(ORG_A)):
         reviews_api.current_service().submit_decision(candidate_of(item), "edited", "member@acme.test", value, unit,
-                                                      "checked on the bill", str(ORG_A))
+                                                      "checked on the bill", str(ORG_A),
+                                                      extra={"reviewed_location": place} if place else None)
 
 
 def test_plain_numbers_are_kept_and_others_are_refused(store: FakeStore) -> None:
@@ -715,6 +717,59 @@ def test_the_rebase_replaces_only_the_value_that_was_decided_one_by_one(store: F
     assert record_of(engagement_id)["record"] == {**kept, "quantity": {"number": 250, "unit": "therms", "number_location": None,
                                                                           "unit_location": None}}
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+
+
+def test_a_value_decided_one_by_one_brings_its_own_location_to_the_record_and_to_accept(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    put(engagement_id, {**record, "fuel_location": NUMBER_AT, "quantity": {**record["quantity"], "number_location": NUMBER_AT}})
+    decided(store, engagement_id, "fuel_type", "propane", place=place_of(UNIT_AT))  # picked on page 2 in the old screen
+    decided(store, engagement_id, "activity_quantity", "250", "MMBtu")  # no place given: the old highlight is not this value's
+    assert call("POST", url(engagement_id, "/accept"), "a_member").json()["detail"] == "record_out_of_date"
+    shown = record_of(engagement_id)["record"]
+    assert shown["fuel"] == "propane" and shown["fuel_location"] == UNIT_AT  # the decision's page 2, not the draft's page 1
+    assert shown["quantity"]["number"] == 250 and shown["quantity"]["number_location"] is None
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    fuel = [d for d in decisions() if d["field_name"] == "fuel_type" and d["decision"] != "retracted"][-1]
+    assert fuel["reviewed_value"] == "propane" and fuel["reviewed_location"] == place_of(UNIT_AT)
+
+
+def test_a_record_with_no_draft_shows_the_places_of_the_decisions_that_stand(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    decided(store, engagement_id, "fuel_type", "propane", place=place_of(UNIT_AT))
+    decided(store, engagement_id, "activity_unit", "therms", place=place_of(NUMBER_AT))
+    decided(store, engagement_id, "service_period_start", "2025-01-05", place=place_of(NUMBER_AT))
+    shown = record_of(engagement_id)["record"]
+    assert (shown["fuel_location"], shown["period_location"], shown["quantity"]["unit_location"]) == (UNIT_AT, NUMBER_AT, NUMBER_AT)
+    assert shown["quantity"]["number_location"] is None and shown["date_location"] is None
+
+
+def test_a_location_in_a_locked_or_archived_document_gives_its_lock_code_before_the_file_is_read(
+        store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    reads: list[str] = []
+    monkeypatch.setattr(added_values, "stored_file", lambda *a: reads.append("read") or (_ for _ in ()).throw(AssertionError))
+    store.documents[0]["processing_status"] = "in_progress"
+    response = put(engagement_id, {**record, "fuel_location": NUMBER_AT})
+    assert response.status_code == 409 and response.json() == {"detail": "document_processing"} and reads == []
+
+
+def test_several_locations_in_one_put_read_the_file_once(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services import file_renderer
+
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    counted: list[int] = []
+    real = file_renderer.pages
+    monkeypatch.setattr(file_renderer, "pages", lambda *a, **k: counted.append(1) or real(*a, **k))
+    saved = put(engagement_id, {**record, "fuel_location": NUMBER_AT, "period_location": UNIT_AT,
+                                "quantity": {**record["quantity"], "number_location": NUMBER_AT, "unit_location": UNIT_AT}})
+    assert saved.status_code == 200 and len(counted) == 1
 
 
 def test_a_change_to_a_value_the_draft_does_not_hold_does_not_refuse_the_accept(store: FakeStore) -> None:

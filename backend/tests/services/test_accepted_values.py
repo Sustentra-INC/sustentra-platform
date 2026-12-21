@@ -53,7 +53,8 @@ def test_one_row_per_accepted_record_sorted_by_period_with_the_sheets_columns() 
     place = {"document_id": "BILL-A", "file_name": "BILL-A.pdf", "candidate_id": "BILL-A:1:activity_quantity", "page": 1,
              "sheet": None, "cell": None, "line": None, "highlight": None}
     # each value carries its own source; the second quantity here has no field on the read, so no place is stored
-    assert first["activity_quantity"] == [{"number": 310, "unit": "MMBtu", "source": place, "unit_source": None},
+    assert first["activity_quantity"] == [{"number": 310, "unit": "MMBtu", "source": place,
+                                           "unit_source": {**place, "candidate_id": "BILL-A:1:activity_unit"}},
                                           {"number": 3100, "unit": "therm", "source": None, "unit_source": None}]
     assert first["other_values"] == [] and first["description"] is None
     assert second["other_values"] == [{"label": "Heat content (HHV)", "number": 1036, "unit": "Btu/scf", "value": None,
@@ -134,12 +135,24 @@ def test_a_pairs_number_and_unit_and_a_hand_added_value_show_the_locations_the_r
     row = _table(store, {"BILL-A": _signed(store, "BILL-A", draft)})["rows"][0]
     first, second = row["activity_quantity"]
     assert first["source"]["candidate_id"] == "BILL-A:1:activity_quantity" and first["source"]["page"] == 1  # the read's place
-    assert (first["unit_source"]["page"], first["unit_source"]["highlight"]) == (2, unit_box)
+    assert (first["unit_source"]["page"], first["unit_source"]["highlight"]) == (1, None)  # the unit's own field wins
     assert (second["source"]["page"], second["source"]["highlight"], second["source"]["candidate_id"]) == (1, box, None)
     assert (second["unit_source"]["page"], second["unit_source"]["highlight"]) == (1, unit_box)
     carbon, note = row["other_values"]  # no field on the read: the location is the record's own
     assert (carbon["source"]["sheet"], carbon["source"]["cell"], carbon["unit_source"]["cell"]) == ("Bill", "B4", "C4")
     assert note["source"]["line"] == 7 and note["unit_source"] is None
+
+
+def test_a_value_the_reviewer_highlighted_again_shows_the_reviewers_location_as_its_source() -> None:
+    store = _store(("BILL-A", _gas(310, "2025-01-16", "2025-02-15")))
+    box = {"x": 0.4, "y": 0.6, "width": 0.2, "height": 0.03}
+    for review in store.reviews["BILL-A"]:  # the read found the quantity; the reviewer drew it elsewhere
+        if review["field_name"] == "activity_quantity":
+            review["reviewed_location"] = {"kind": "page", "page_number": 4, "bounding_box": box}
+    draft = _draft(store, "BILL-A", "2025-01-16", "2025-02-15", 310)
+    quantity = _table(store, {"BILL-A": _signed(store, "BILL-A", draft)})["rows"][0]["activity_quantity"][0]
+    assert (quantity["source"]["page"], quantity["source"]["highlight"]) == (4, box)
+    assert quantity["source"]["candidate_id"] == "BILL-A:1:activity_quantity"
 
 
 def test_the_line_history_lists_every_accept_with_who_and_when() -> None:
