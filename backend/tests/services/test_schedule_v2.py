@@ -36,7 +36,7 @@ def test_rows_carry_every_value_and_flag_the_unaccepted() -> None:
     assert [r["document_id"] for r in schedule["rows"]] == ["BILL-C", "BILL-A", "BILL-B"]
     assert [rows[d]["accepted"] for d in ("BILL-A", "BILL-B", "BILL-C")] == [True, False, True]
     a = rows["BILL-A"]
-    assert a["date"] == {"start": "2025-01-16", "end": "2025-02-15", "days": 31, "label": "Service period"}
+    assert a["date"] == {"start": "2025-01-16", "end": "2025-02-15", "label": "Service period"}
     assert a["activity_quantity"] == {"value": 310, "unit": "MMBtu", "candidate_id": "BILL-A:1:activity_quantity",
                                       "page": 1, "sheet": None, "cell": None} and a["cells"] == {}
     assert a["saved_by"] == {"name": "Ana Reyes", "at": "2025-04-02T10:00:00Z"}

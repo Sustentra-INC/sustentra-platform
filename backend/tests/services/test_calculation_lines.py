@@ -629,7 +629,7 @@ def test_schedule_values_and_history_newest_first_with_names() -> None:
     values = {v["document_id"]: v for v in schedule["values"]}
     assert [v["document_id"] for v in schedule["values"]] == ["BILL-C", "BILL-A", "BILL-B"]  # by service period
     assert values["BILL-A"] | {"candidate_id": None} == {
-        "service_period_start": "2025-01-16", "service_period_end": "2025-02-15", "days": 31, "quantity": 310,
+        "service_period_start": "2025-01-16", "service_period_end": "2025-02-15", "quantity": 310,
         "unit": "MMBtu", "document_id": "BILL-A", "file_name": "BILL-A.pdf", "page": 1, "candidate_id": None,
         "decided_by": "Ana Reyes", "decided_at": "2025-04-02T10:00:00Z", "decision": "accepted", "waiting_on": [],
         "rejected_fields": [], "date_missing": False,

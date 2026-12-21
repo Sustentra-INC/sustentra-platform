@@ -271,7 +271,7 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
         refs.append(Ref(ref, "document", f"{clip(v.get('file_name'), 80) or 'Document'}"
                         + (f", p. {v['page']}" if v.get("page") else ""), document_id=did,
                         page=v.get("page") if isinstance(v.get("page"), int) else None, line_key=key))
-        values.append({"ref": ref, **_pick(v, ("service_period_start", "service_period_end", "days", "quantity", "unit",
+        values.append({"ref": ref, **_pick(v, ("service_period_start", "service_period_end", "quantity", "unit",
                                                "file_name", "decided_by", "decided_at", "decision", "waiting_on",
                                                "rejected_fields", "ai_check", "counted_share", "counted_quantity")),
                        **({"ai_read": clip((v.get("ai_read") or {}).get("value"), 200)}
