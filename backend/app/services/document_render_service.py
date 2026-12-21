@@ -538,7 +538,13 @@ def _render(path: Path, mime_type: str | None) -> dict[str, Any]:
     kind = ParserService.parser_kind(path, mime_type)
     if kind not in ("docx", "email"):
         raise UnsupportedContent("Only Word and email files are shown in their original layout; use the content view.")
-    content = document_content(path, mime_type)  # the bounded readers first: zip budgets, DOCTYPE, size caps
+    package: EmailPackage | None = None
+    if kind == "email":  # read once: the content view and the render share it (html_to_text runs once)
+        try:
+            package = read_email_file(path)
+        except EmailError as exc:
+            raise UnreadableContent(exc.message) from exc
+    content = document_content(path, mime_type, email=package)  # the bounded readers first: zip budgets, DOCTYPE, size caps
     lines: list[str] = list(content["lines"])
     images: dict[str, str] = {}
     skip: dict[int, str] = {}
@@ -549,10 +555,7 @@ def _render(path: Path, mime_type: str | None) -> dict[str, Any]:
             raise UnreadableContent(str(exc)) from exc
         raw = _docx_html(path)
     else:
-        try:
-            package = read_email_file(path)
-        except EmailError as exc:
-            raise UnreadableContent(exc.message) from exc
+        assert package is not None
         _email_images(package, images, [0])
         raw = _email_html(package)
     _check_depth(raw)
