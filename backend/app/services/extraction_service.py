@@ -10,6 +10,9 @@ from backend.app.services.stationary_combustion_extractor import StationaryCombu
 from backend.app.services.thermal_extractor import ThermalExtractor
 
 
+AI_MAY_READ = "halt_ai_may_read"
+
+
 class ExtractionService:
     """Orchestrates extraction target planning and candidate generation."""
 
@@ -76,6 +79,8 @@ class ExtractionService:
                 result["notes"] = list(outcome.notes)  # plain warnings for the reviewer (the pipeline shows them)
             if outcome.halt_reason is not None:
                 result["halt_reason"] = outcome.halt_reason
+                if getattr(outcome, "ai_may_read", False):
+                    result[AI_MAY_READ] = True  # an unknown layout: AI-first may read it (the pipeline removes this)
             return result
 
         candidates = self._candidate_service.generate_candidates(

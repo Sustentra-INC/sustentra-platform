@@ -51,7 +51,7 @@ from backend.app.services.electricity_extractor import (
 from backend.app.services.electricity_extractor import (
     ElectricityExtractor,
 )
-from backend.app.services.extraction_service import ExtractionService
+from backend.app.services.extraction_service import AI_MAY_READ, ExtractionService
 from backend.app.services.thermal_extractor import CANONICAL_TYPE_ID as THERMAL_TYPE_ID
 from backend.app.services.thermal_extractor import ThermalExtractor
 from backend.app.services.extraction_target_service import (
@@ -850,7 +850,7 @@ class PipelineOrchestrationService:
                                                        parser_output)):
                     # A rules halt on a type switched on for AI-first: the AI reads the document too. The halt stands
                     # unless the AI confirms the kind and finds records (then every value is an AI-only suggestion).
-                    halted_rules = extraction_result
+                    halted_rules = {k: v for k, v in extraction_result.items() if k != AI_MAY_READ}
                     halted_first = self._ai_first_reader().run(
                         parser_output=parser_output, rule_result=halted_rules, targets=extraction_targets,
                         canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
@@ -860,6 +860,8 @@ class PipelineOrchestrationService:
                         halted_first = None
                     else:
                         extraction_result = halted_first.outcome.result
+                        overall_status = "partial"  # only the AI read it: nobody has checked its values
+                extraction_result = {k: v for k, v in extraction_result.items() if k != AI_MAY_READ}
                 if extraction_result.get("halt_reason"):
                     halt_reason = dict(extraction_result["halt_reason"])
                     stage_statuses.candidate_generation = "skipped"
