@@ -72,7 +72,7 @@ class OtherValueIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: StrictStr | None = Field(default=None, max_length=60)
-    type: Literal["heat_content", "carbon_content", "other_value", "other_value_unit"]
+    type: Literal["heat_content", "carbon_content", "vehicle_type", "model_year", "distance", "other_value", "other_value_unit"]
     label: StrictStr | None = None
     number: Scalar | None = None
     unit: StrictStr | None = None
@@ -132,9 +132,13 @@ def _load(engagement_id: str, document_id: str, user: CurrentUser) -> Loaded:
     return Loaded(document, latest, items, record_items, decisions)
 
 
-def _state(payload: dict[str, Any] | None) -> dict[str, Any]:
+def _state(payload: dict[str, Any] | None, canonical: str) -> dict[str, Any]:
     stored = (payload or {}).get(rec.KEY)
-    return stored if isinstance(stored, dict) else {}
+    if not isinstance(stored, dict):
+        return {}
+    if isinstance(stored.get("draft"), dict):  # a draft saved before PRO-103 holds mobile vehicle type / model year as pairs
+        return {**stored, "draft": rec.upgraded(canonical, stored["draft"])}
+    return stored
 
 
 def _standing(loaded: Loaded, exclude: set[str] | None = None) -> dict[str, str]:
@@ -193,6 +197,7 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "document_id": str(loaded.document["document_id"]),
         "record": _current(state, loaded),
         "accepted": {"by": signed["by"], "at": signed["at"]} if signed else None,
+        "fields": rec.fields_of(loaded.canonical),
     }
 
 
@@ -368,7 +373,7 @@ async def get_record(
 ) -> dict[str, Any]:
     engagement = await _visible(db, engagement_id, user)
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
-    return _shown(_state(await _stored(db, engagement, document_id, lock=False)), loaded)
+    return _shown(_state(await _stored(db, engagement, document_id, lock=False), loaded.canonical), loaded)
 
 
 @router.put("/engagements/{engagement_id}/documents/{document_id}/record")
@@ -384,11 +389,14 @@ async def save_record(
     engagement = await _locked(db, engagement_id, document_id)
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
     try:
-        record = rec.checked(body.model_dump())
+        payload = await _stored(db, engagement, document_id, lock=True)
+        state = _state(payload, loaded.canonical)
+        held = state.get("draft")
+        kept = {str(o.get("type")) for o in (held.get("other_values") or [] if isinstance(held, dict) else [])
+                if isinstance(o, dict)}
+        record = rec.checked(body.model_dump(), loaded.canonical, kept)
     except rec.RecordInvalid as exc:
         raise _refuse(422, str(exc)) from None
-    payload = await _stored(db, engagement, document_id, lock=True)
-    state = _state(payload)
     if record == _current(state, loaded):  # nothing changed: nothing is un-accepted, taken back or written
         return _shown(state, loaded)
     await run_in_threadpool(added._guard_writable, db, loaded.document, user)
@@ -415,7 +423,7 @@ async def accept_record(
     engagement = await _locked(db, engagement_id, document_id)
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
     payload = await _stored(db, engagement, document_id, lock=True)
-    state = _state(payload)
+    state = _state(payload, loaded.canonical)
     if _accepted(state, loaded) is not None:  # a second click changes nothing and is not logged twice
         return _shown(state, loaded)
     old_ids = set(_ids_of(state))
@@ -471,7 +479,7 @@ async def undo_accept(
     engagement = await _locked(db, engagement_id, document_id)
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
     payload = await _stored(db, engagement, document_id, lock=True)
-    state = _state(payload)
+    state = _state(payload, loaded.canonical)
     ids = _ids_of(state)
     if not isinstance(state.get("accepted"), dict):
         raise _refuse(409, "not_accepted")
