@@ -4987,6 +4987,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-box .s1-mb-actionscell .s1-mr-actions { flex-wrap: wrap; }
 .s1-mb-row { position: relative; }
 .s1-mb-edited { position: absolute; top: var(--sp-1); right: var(--sp-1); width: var(--sp-1-5); height: var(--sp-1-5); border-radius: var(--r-pill); background: var(--dot-neutral); opacity: 0.5; }
+.s1-mb-editedlabel { font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; }
 /* A line with an open issue (emission factor or GWP row): the row is tinted and its Issue cell holds a red box with the reason. */
 .s1-mb-emptylist { margin: 0; padding: var(--sp-2) var(--sp-3); }
 .s1-mb-col-fname { width: 24%; }

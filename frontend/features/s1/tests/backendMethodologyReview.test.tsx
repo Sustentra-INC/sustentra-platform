@@ -877,12 +877,14 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
 });
 
 describe("the Status column is gone", () => {
-  it("has no Status column or chip: an edited line carries the labelled Edited chip", async () => {
+  it("has no Status column or chip: an edited line carries the word Edited as plain text, not a chip (PRO-36)", async () => {
     await open();
     const boundary = screen.getByRole("heading", { name: "Organizational boundary" }).closest("section") as HTMLElement;
     expect(within(boundary).getAllByRole("columnheader").map((h) => h.textContent)).not.toContain("Status");
     expect(within(row("Reporting period")).queryByRole("img", { name: "Edited" })).toBeNull();
-    expect(within(row("Reporting period")).getByText("Edited")).toBeTruthy();
+    const edited = within(row("Reporting period")).getByText("Edited");
+    expect(edited.closest("[class*=chip]")).toBeNull();
+    expect(edited.getAttribute("title")).toMatch(/^Edited/); // who and when are on hover only
   });
 
   it("gives the long-text expand control an accessible name", async () => {
