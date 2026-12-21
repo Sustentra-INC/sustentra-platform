@@ -599,6 +599,7 @@ def _blocks(records: list[UsageRecord]) -> list[list[UsageRecord]]:
 class ElectricityExtractor(StationaryCombustionExtractor):
     """Builds CT-S2-ELEC candidates: one record per metered usage line (or one per bill)."""
 
+    _tou_headings: dict[int, str] = {}  # id of a table's only record -> the time-of-use label on the row above its header
     _hold_note: str | None = None  # why an electricity bill was held (set while reading, read when nothing was read)
 
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
@@ -1070,6 +1071,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                              re.IGNORECASE)
 
     SITES_UNCLEAR = "several sites, layout not clear"
+    TABLES_UNCLEAR = "several meter tables that are neither parts of one usage nor different meters"
     PLAIN_RUN = "a figure written as three or more groups separated by plain spaces (\"12 345 678\") is not clearly one number"
     DIFFERENT_USAGE_LINES = "it has several usage lines with different figures and nothing says which is this bill's"
     OTHER_PERIOD_USAGE = "its usage lines are under a heading for another period, so none is this period's"
@@ -1145,6 +1147,244 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 record.start, record.end = own
             out.append(record)
         return out
+
+    # "Site: Cobalt Street Warehouse | 2275 Cobalt Street, Aurora, CO": a summary bill heads each site's block with its
+    # name and address, and gives the site its own meter table under it. Only a site or service label counts: a
+    # "Facility:" or "Location:" line (a head office, a billing contact) does not make a bill one of several sites.
+    _SITE_BLOCK_HEADING = re.compile(
+        r"^(?:(?:service\s+)?site|service\s+(?:address|location))\s*:\s*(?P<name>.+)$", re.IGNORECASE)
+    _TOTAL_ROW = re.compile(r"^(?:(?:site|bill|facility|grand|account)\s+)?total\b")
+
+    def _site_block_heading(self, row: Row) -> tuple[Cell, str, Cell, str] | None:
+        """(name cell, name, address cell, address) when the row heads a site's block: the site's name after "Site:" and
+        a street address, in the row's next cell or after a bar in the same cell. None for anything else."""
+
+        for at, cell in enumerate(row.cells):
+            matched = self._SITE_BLOCK_HEADING.match(" ".join(cell.text.split()))
+            if matched is None:
+                continue
+            name = matched.group("name").strip()
+            address_cell, address = cell, ""
+            if " | " in name:
+                name, address = (part.strip() for part in name.split(" | ", 1))
+            elif at + 1 < len(row.cells):
+                address_cell, address = row.cells[at + 1], " ".join(row.cells[at + 1].text.split())
+            if name and address and not _STREET_LINE_RE.match(name) and _STREET_LINE_RE.match(address):
+                return cell, name, address_cell, address
+        return None
+
+    def _usage_table_records(self, rows: Sequence[Row], csv_two_columns: bool = False) -> list[UsageRecord]:
+        """A bill that heads each of several sites ("Site: name | address") and gives each its own meter table is one
+        record per site and meter, each with its own site name, address and period. The shared read stops at the first
+        table, which left every site after the first unread. A bill of one site is read as it was. A bill of several
+        sites is held when one site has no meter table of its own, or its tables cannot be told apart (see
+        ``_site_records``): one site of several is never taken for the bill, nor the first table for the site."""
+
+        self._tou_headings = {}
+        headings = [(position, found) for position, row in enumerate(rows)
+                    if not row.hidden and (found := self._site_block_heading(row)) is not None]
+        if len(set(_site_keys([found[3] for _, found in headings]).values())) < 2:
+            # One site: several meter tables follow the same rules as a site's (summed time-of-use parts, one record per
+            # meter, anything else held). The first table alone is never taken for the bill.
+            tables = [] if csv_two_columns else self._site_tables(rows, -1, len(rows), set())
+            if len(tables) < 2:
+                return super()._usage_table_records(rows, csv_two_columns)
+            records = self._combined_tables(tables)
+            return records if records else self._hold(self.TABLES_UNCLEAR)
+        names = {_name_key(found[1]) for _, found in headings}
+        out: list[UsageRecord] = []
+        ends = [position for position, _ in headings[1:]] + [len(rows)]
+        for (position, (name_cell, name, address_cell, address)), end in zip(headings, ends):
+            block = self._site_records(rows, position, end, names)
+            if not block:
+                return self._hold(self.SITES_UNCLEAR)
+            clear, period = self._site_period(rows, position, end, block)
+            if not clear:
+                return self._hold(self.SITES_UNCLEAR)  # two different periods inside one site's block
+            for record in block:
+                record.extra["site"] = Located(name, [name_cell], rows[position], CONF_SAME_CELL, context=name_cell.text)
+                record.extra["address"] = Located(address, [address_cell], rows[position], CONF_SAME_CELL,
+                                                  context=address_cell.text)
+                if period is not None and period[0] is not None and period[1] is not None:
+                    record.start, record.end = period
+            out.extend(block)
+        return out
+
+    def _site_tables(self, rows: Sequence[Row], start: int, end: int, names: set[str]) -> list[list[UsageRecord]]:
+        """The usage tables of this reader's kind between a site's heading and the next heading (across a page break).
+        Left out: a table that lists the sites or a combined total (the bill's summary), and a table that only prices
+        usage already read (the charges table: its header has a rate, price, amount or $ column, and every figure is one
+        already read, or the sum of those). Equal figures alone never leave a table out: two meters, or an on-peak and
+        an off-peak part, can read the same. A one-cell time-of-use label ("On-peak") on the row directly above a
+        table's header is kept for ``_sum_parts``."""
+
+        tables: list[list[UsageRecord]] = []
+        seen: list[float] = []
+        for position in range(start + 1, end):
+            header = self._usage_header(rows[position])
+            if header is None:
+                continue
+            records = self._table_records(rows, rows[position], header)
+            if not records or not self._table_fits(records) or self._lists_sites(records, names):
+                continue
+            figures = [n[0] if (n := parse_number(r.quantity.raw)) is not None else None for r in records]
+            if tables and self._prices(rows[position]) and None not in figures and all(
+                    any(abs(v - w) <= TOU_TOLERANCE * max(abs(w), 1e-9) for w in (*seen, sum(seen))) for v in figures):  # type: ignore[operator]
+                continue
+            read_rows = {id(r.quantity.row) for t in tables for r in t}
+            if tables and all(r.quantity.row is not None and id(r.quantity.row) in read_rows for r in records):
+                continue  # its rows were read with an earlier table (that table ran on past this header)
+            label = self._tou_heading(rows[position - 1]) if position > start + 1 else None
+            if label is None and tables and all(self._repeats(r, [k for t in tables for k in t]) for r in records) \
+                    and not self._new_period(rows, start, records):
+                continue  # the same meter's same reading printed again (a repeated block): not a second usage
+            if label is not None:
+                self._tou_headings[id(records[0])] = label
+            tables.append(records)
+            seen.extend(v for v in figures if v is not None)
+        return tables
+
+    _PRICE_HEADER = re.compile(r"\$|(?<![a-z])(?:rate|price|amount|cost|charges?)(?![a-z])")
+
+    def _prices(self, row: Row) -> bool:
+        """A header row with a rate, price, amount or $ column: a charges table's."""
+
+        return any(self._PRICE_HEADER.search(_norm(cell.text)) for cell in row.cells)
+
+    def _new_period(self, rows: Sequence[Row], start: int, records: list[UsageRecord]) -> bool:
+        """Whether two different periods are printed from the block's start to this table's last line: the same meter
+        and figure in another month is a second reading, not a reprint."""
+
+        own = {id(r.quantity.row) for r in records if r.quantity.row is not None}
+        last = max((i for i, row in enumerate(rows) if id(row) in own), default=len(rows) - 1)
+        found = {self._iso_period(p) for i in range(max(start + 1, 0), last + 1)
+                 if (p := self._document_period([rows[i]])) != (None, None)}
+        return len(found) > 1
+
+    def _repeats(self, record: UsageRecord, kept: list[UsageRecord]) -> bool:
+        """The record is one already kept, printed again: the same meter id, column and figure, no time-of-use part."""
+
+        def tou(r: UsageRecord) -> bool:
+            return _is_part(r) or bool(_COMPONENT_RE.search(_norm(r.quantity_header or ""))) or id(r) in self._tou_headings
+
+        figure = parse_number(record.quantity.raw)
+        if not record.hint or record.hint_kind != "meter" or figure is None or tou(record):
+            return False
+        for other in kept:
+            seen = parse_number(other.quantity.raw)
+            if (other.hint_kind == "meter" and _norm(other.hint or "") == _norm(record.hint) and seen is not None
+                    and not tou(other) and _norm(other.quantity_header or "") == _norm(record.quantity_header or "")
+                    and abs(seen[0] - figure[0]) <= TOU_TOLERANCE * max(abs(figure[0]), 1e-9)):
+                return True
+        return False
+
+    @staticmethod
+    def _tou_heading(row: Row) -> str | None:
+        """"On-peak": a row of one text cell that only names a time-of-use part."""
+
+        texts = [_norm(cell.text) for cell in row.cells if cell.text.strip()]
+        if len(texts) != 1 or re.search(r"\d", texts[0]) or len(texts[0]) > 30 or not _COMPONENT_RE.search(texts[0]):
+            return None
+        return texts[0]
+
+    @staticmethod
+    def _lists_sites(records: Sequence[UsageRecord], names: set[str]) -> bool:
+        """A summary of the whole bill: a row names a site, or is a combined or overall total."""
+
+        for record in records:
+            for label in _labels(record):
+                if _name_key(label) in names or re.search(r"\b(?:combined|all sites|grand total)\b", label):
+                    return True
+        return False
+
+    def _site_records(self, rows: Sequence[Row], start: int, end: int, names: set[str]) -> list[UsageRecord]:
+        """One site's usage lines; empty (the bill is held) when the site has no table or its tables are not clear.
+
+        Several tables are read only when they are clearly one usage in parts (one line each, each labelled on-peak,
+        off-peak, shoulder or peak, in one unit: their sum is the site's usage, flagged as summed) or the tables of
+        different meters (each with its own id). A total line of a table is not a record of its own: it must equal the
+        sum of the lines it totals."""
+
+        tables = self._site_tables(rows, start, end, names)
+        if not tables:
+            return []
+        return self._combined_tables(tables)
+
+    def _combined_tables(self, tables: list[list[UsageRecord]]) -> list[UsageRecord]:
+        """The records of several usage tables of one site: different meters each a record, time-of-use parts summed;
+        [] (held) for anything else."""
+
+        if len(tables) == 1:
+            records = tables[0]
+        else:
+            flat = [r for table in tables for r in table]
+            hints = [_norm(r.hint) for r in flat if r.hint and r.hint_kind == "meter"]
+            if len(hints) == len(flat) and len(set(hints)) == len(hints):
+                records = flat
+            else:
+                summed = self._sum_parts(tables)
+                if summed is None:
+                    return []
+                records = [summed]
+        return self._without_total_rows(records)
+
+    def _sum_parts(self, tables: list[list[UsageRecord]]) -> UsageRecord | None:
+        flat = [table[0] for table in tables if len(table) == 1]
+        if len(flat) != len(tables):
+            return None
+        for record in flat:
+            tag = " ".join([*_labels(record), _norm(record.quantity_header or ""), self._tou_headings.get(id(record), "")])
+            if not _COMPONENT_RE.search(tag) or _join_spaced(record.quantity.raw) is None:
+                return None
+        units = {self._record_unit(r, None) for r in flat}
+        figures = [parse_number(r.quantity.raw) for r in flat]
+        if len(units) != 1 or None in units or None in figures or len({THOUSANDS_KEY in r.extra for r in flat}) != 1:
+            return None
+        total = sum(n[0] for n in figures if n is not None)
+        raw = f"{total:.6f}".rstrip("0").rstrip(".")
+        first = flat[0]
+        quantity = Located(raw, [c for r in flat for c in r.quantity.cells], first.quantity.row,
+                           first.quantity.confidence, context=first.quantity.context)
+        hints = {_norm(r.hint) for r in flat if r.hint}
+        return replace(first, quantity=quantity, summed_tou=True, hint=first.hint if len(hints) == 1 else None,
+                       hint_kind=first.hint_kind if len(hints) == 1 else None)
+
+    def _without_total_rows(self, records: list[UsageRecord]) -> list[UsageRecord]:
+        """Records without the table's own "Total" lines (no double count). [] (held) when a total is not the sum of the
+        lines read. Time-of-use parts keep their total: the time-of-use rule settles those."""
+
+        totals = [r for r in records if not _is_part(r) and any(self._TOTAL_ROW.match(label) for label in _labels(r))]
+        others = [r for r in records if r not in totals]
+        if not totals or not others or all(_is_part(r) for r in others):
+            return records
+        wanted = [n[0] if (n := parse_number(r.quantity.raw)) is not None else None for r in others]
+        if None in wanted:
+            return []
+        for total in totals:
+            figure = parse_number(total.quantity.raw)
+            if figure is None or abs(figure[0] - sum(w for w in wanted if w is not None)) > TOU_TOLERANCE * max(abs(figure[0]), 1e-9):
+                return []
+        return others
+
+    def _site_period(self, rows: Sequence[Row], start: int, end: int,
+                     block: list[UsageRecord]) -> tuple[bool, tuple[Located | None, Located | None] | None]:
+        """(clear, period): the period printed inside a site's block (under its heading, or under its table, before its
+        total line); None when the block prints none (the bill's period is used); not clear when it prints two
+        different ones."""
+
+        last = max((r.quantity.row.index for r in block if r.quantity.row is not None), default=start)
+        stop = end
+        for position in range(last + 1, end):
+            if rows[position].cells and self._TOTAL_ROW.match(_norm(rows[position].cells[0].text)):
+                stop = position  # the site's own total line closes its block
+                break
+        found = [period for position in range(start + 1, stop)
+                 if (period := self._document_period([rows[position]])) != (None, None)]
+        if not found:
+            return True, None
+        if len({self._iso_period(p) for p in found}) > 1 or self._iso_period(found[0]) is None:
+            return False, None
+        return True, found[0]
 
     def _hold(self, note: str) -> list[UsageRecord]:
         self._hold_note = note
