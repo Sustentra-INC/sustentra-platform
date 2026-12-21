@@ -151,6 +151,8 @@ _FUEL_SYNONYMS = {"natural gas": "natural_gas", "nat gas": "natural_gas", "ng": 
 # A fuel name with one of these in it is another fuel (biodiesel, renewable natural gas): never matched by a part. A
 # blend rate (B20) counts only beside diesel ("Diesel B20"); "Rate B1" on a gas bill is no blend.
 _BLENDED = re.compile(r"(?<![a-z0-9])(?:bio(?!mass)\w*|renewable|blend\w*)(?![a-z0-9])")
+# A printed fuel that is a total ("All fuels", "Total", "Grand total", "Subtotal"): the row sums others, it is no record.
+_TOTAL_FUEL = re.compile(r"^(?:all\s+fuels?|(?:grand\s+|sub\s*-?\s*)?totals?(?:\s+(?:all\s+)?fuels?)?)$", re.IGNORECASE)
 _BLEND_RATE = re.compile(r"(?<![a-z0-9])b\d{1,3}(?![a-z0-9])")
 
 
@@ -486,6 +488,7 @@ class Value:
     located: bool
     printed_unit: str | None = None  # activity_quantity: the unit as printed (the activity unit's raw value)
     converted: bool = False
+    flags: tuple[str, ...] = ()  # validation flags the reading carries (a fuel the catalog does not list)
 
 
 def _place(reading: Any, lines: Sequence[DocumentLine]) -> Located | NotLocated:
@@ -695,7 +698,10 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
             fuel = fuel_of(raw, ())
         if fuel is None:
             return "fuel_not_recognised"
-        return Value(name, raw, fuel, None, reference, confidence, located)
+        # The rules flag a fuel outside the catalog's list the same way: it is kept for a person, never defaulted.
+        listed = not allowed or fuel in allowed
+        return Value(name, raw, fuel, None, reference, confidence, located,
+                     flags=() if listed else ("value_not_in_allowed_values",))
     return Value(name, raw, raw, None, reference, confidence, located)
 
 
@@ -797,7 +803,8 @@ def _unpack(entry: Mapping[str, Any]) -> _PartRead:
 
     def value(raw: Mapping[str, Any]) -> Value:
         return Value(str(raw["field"]), raw["raw"], raw["normalized"], raw["unit"], dict(raw["source_reference"]),
-                     float(raw["confidence"]), bool(raw["located"]), raw["printed_unit"], bool(raw["converted"]))
+                     float(raw["confidence"]), bool(raw["located"]), raw["printed_unit"], bool(raw["converted"]),
+                     tuple(str(f) for f in raw.get("flags") or ()))
 
     return _PartRead([(str(kind[0]), str(kind[1]), str(kind[2]))], [value(v) for v in document],
                      [[value(v) for v in values] for values in records],
@@ -1177,9 +1184,14 @@ class AiFirstExtraction:
                 return verdict
 
             document_values = [v for v in (checked(r) for r in output.document_values) if v is not None]
+            sums = [raw for raw in output.records if any(
+                str(r.field_name) == "fuel_type" and _TOTAL_FUEL.match(" ".join(str(r.value).split()))
+                for r in raw.readings)]
+            dropped_here["total_row"] += len(sums)  # a total row is counted as dropped, never read as a record
             record_values = [[v for v in (checked(r, {**printed_once, **{str(x.field_name): str(x.value)
                                                                               for x in raw.readings}})
-                                          for r in raw.readings) if v is not None] for raw in output.records]
+                                          for r in raw.readings) if v is not None]
+                             for raw in output.records if not any(raw is total for total in sums)]
             entry = _roundtrip(_pack(
                 (str(output.document_kind), str(output.kind_quote), str(output.kind_line)), document_values,
                 record_values, dropped_here, numbered - serial))
@@ -1356,7 +1368,7 @@ class AiFirstExtraction:
             return _keyed(item, key)
         carried = [f for f in (rule_item or {}).get("validation_flags") or [] if f not in _DROP_FLAGS] \
             if _has_value(rule_item) else []
-        flags = carried + (["unit_converted"] if value.converted else [])
+        flags = carried + (["unit_converted"] if value.converted else []) + list(value.flags)
         item = {**base, "raw_value": value.raw, "normalized_value": value.normalized, "unit": value.unit,
                 "confidence": round(value.confidence, 4), "source_reference": copy.deepcopy(value.source_reference)}
         if rule_item is not None and _has_value(rule_item):

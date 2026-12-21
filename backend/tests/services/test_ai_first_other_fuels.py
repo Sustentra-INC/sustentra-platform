@@ -229,14 +229,17 @@ def test_a_multi_fuel_table_is_one_record_per_fuel_row_and_the_total_row_is_no_r
     assert len([c for c in plan.accept if c["field_name"] == "activity_quantity"]) == 3
 
 
-def test_a_total_row_the_ai_reads_as_a_record_holds_the_document_and_is_never_accepted() -> None:
-    reply = table_reply(FUEL_TABLE, 2, unit_col=3, last=5)  # the "Total" row read as a fourth record
-    outcome, _ = table_run(FUEL_TABLE, reply)
-    assert outcome.held and "fuel other than" in outcome.held  # "All fuels" is no fuel: the document is held
-    assert accept_all(outcome.outcome.result).accept == []
+@pytest.mark.parametrize("total", ["All fuels", "Total", "Grand total", "Subtotal", "Sub-total", "Total fuel"])
+def test_a_total_row_the_ai_reads_as_a_record_is_dropped_and_the_others_stand(total: str) -> None:
+    rows = [r if i != 5 else (1, f"Total | {total} | 1,080 | gal") for i, r in enumerate(FUEL_TABLE)]
+    reply = table_reply(rows, 2, unit_col=3, last=5)  # the "Total" row read as a fourth record
+    outcome, _ = table_run(rows, reply)
+    assert outcome.held is None and outcome.outcome.result["record_count"] == 3
     items = outcome.outcome.result["items"]
-    total = next(i for i in items if i["field_name"] == "activity_quantity" and i["raw_value"] == "1,080")
-    assert AI_SUGGESTED in total["validation_flags"]
+    assert not any(i["raw_value"] == "1,080" for i in items if i["field_name"] == "activity_quantity")
+    assert {q["normalized_value"] for q in by(items, "activity_quantity").values()} == {300, 500, 280}
+    assert any("total_row 1" in w for w in outcome.outcome.warnings)  # counted among the dropped readings
+    assert len(accept_all(outcome.outcome.result).accept) > 0
 
 
 def test_each_record_keeps_its_own_fuel_a_record_of_a_disallowed_fuel_holds_the_document() -> None:
@@ -452,3 +455,13 @@ def test_an_unknown_fuel_on_a_gas_bill_is_still_dropped_as_before() -> None:
     target = next(t for t in ExtractionTargetService().get_targets_for_canonical_type(GAS) if t["field_id"] == "fuel_type")
     allowed = [str(a) for a in (target.get("normalization") or {}).get("allowed_values") or []]
     assert allowed and af.fuel_of("Gasoline", allowed) is None  # only a several-fuels spec keeps it, to hold
+
+
+@pytest.mark.parametrize(("fuel", "listed"), [("Gasoline", False), ("Diesel B20", False), ("Propane", True),
+                                              ("Kerosene", False), ("Dyed Diesel", True)])
+def test_a_fuel_outside_the_catalog_s_list_carries_value_not_in_allowed_values(fuel: str, listed: bool) -> None:
+    rows, reply = _table_with(fuel)
+    outcome, _ = table_run(rows, reply)
+    flags = next(i["validation_flags"] for i in outcome.outcome.result["items"]
+                 if i["field_name"] == "fuel_type" and i["raw_value"] == fuel)
+    assert ("value_not_in_allowed_values" in flags) is (not listed)

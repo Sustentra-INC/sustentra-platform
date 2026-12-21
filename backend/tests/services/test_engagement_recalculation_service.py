@@ -478,6 +478,26 @@ def test_a_stationary_record_that_cannot_be_calculated_stays_on_its_line_and_nam
     assert shown == {("P-GAL", "gal"), ("P-LB", "lb")}
 
 
+def test_an_accepted_fuel_the_catalog_does_not_know_is_set_aside_never_defaulted_or_zeroed() -> None:
+    """A fuel an AI read kept as printed (gasoline, diesel_b20, all_fuels) has no emission factor: it counts in no total,
+    asks for a fuel choice, and the valid fuel beside it still counts."""
+
+    store = FakeStore()
+    store.add_document("P-GAL", "CT-S1-FUELQTY", [_gas(1000, "gal", fuel="propane")])
+    for name, fuel in (("G-1", "gasoline"), ("G-2", "diesel_b20"), ("G-3", "all_fuels")):
+        store.add_document(name, "CT-S1-FUELQTY", [_gas(500, "gal", fuel=fuel)])
+    service = _service(store)
+    result = service.recalculate(_engagement(), _own)
+    stationary = result["categories"]["stationary_combustion"]
+    assert len(stationary["lines"]) == 1 and stationary["lines"][0]["mass_t"]["CO2"] == pytest.approx(
+        1000 * 5.72 / 1000, rel=1e-12)
+    # each unknown fuel is an open item asking a person to choose the EPA fuel (never a default factor, never a zero)
+    choices = {i["key"]: i["message"] for i in result["needs_input"] if i["kind"] == "fuel_choice"}
+    assert set(choices) == {"stationary:gasoline", "stationary:diesel_b20", "stationary:all_fuels"}
+    assert all("Choose the EPA fuel" in m for m in choices.values())
+    assert stationary["total_co2e"] == pytest.approx(5.74081, rel=1e-12)  # the propane alone: nothing from the three
+
+
 def test_a_credit_in_an_unusable_unit_does_not_take_the_valid_records_with_it() -> None:
     store = FakeStore()
     store.add_document("P-GAL", "CT-S1-FUELQTY", [_gas(1000, "gal", fuel="propane")])
