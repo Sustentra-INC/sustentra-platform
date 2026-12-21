@@ -78,6 +78,9 @@ class Figures:
     # per gas: activity, ef, mass_t, co2e_t (a gas worked on Eq. 2 or Eq. 3 also: activity_unit, ef_unit, ef_source,
     # unit_conversion, as its legacy Step 3 row shows them)
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # PRO-114 (stationary): Step 2's factor and the consolidated share, when a reviewer decided them for the line
+    step2_factor: float | None = None
+    share_pct: float | None = None
 
 
 @dataclass
@@ -146,10 +149,18 @@ def _source(decision: Mapping[str, Any], record: Mapping[str, Any]) -> SourceRef
                      document_id=decision.get("document_id") if isinstance(decision.get("document_id"), str) else None)
 
 
-def not_decidable(input_id: str) -> str | None:
-    """None when the input can be decided for a line, else why not."""
+# PRO-114: a stationary line also takes its Step 2 conversion factor, its consolidated share and the per-energy
+# emission factors of Eq. 2 (``ef2.<gas>``); no other panel's working reads them
+STATIONARY_ALSO = ("unit_conversion", "share")
+
+
+def not_decidable(input_id: str, panel: str | None = None) -> str | None:
+    """None when the input can be decided for a line, else why not. ``panel``: the line's panel, for the inputs only
+    one panel's working reads (None: as before)."""
 
     base = input_id.split("/", 1)[0]
+    if panel == "stationary" and (base in STATIONARY_ALSO or base.startswith("ef2.")):
+        return None
     if base in SET_ELSEWHERE:
         return SET_ELSEWHERE[base]
     if base.startswith("gwp."):
@@ -174,7 +185,7 @@ def mark_decidable(trace: LineTrace) -> None:
 
     mixed = _multi_run(trace)
     for input_id, item in trace.inputs.items():
-        why = not_decidable(input_id)
+        why = not_decidable(input_id, trace.panel)
         # A fugitive line blocked on a GWP still has its working: its terms and missing component GWPs can be decided.
         if why is None and trace.panel == "fugitive" and fugitive.MIXED_FLAG in trace.flags:
             why = MIXED_REFRIGERANTS
@@ -216,7 +227,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         if side != "recomputed":
             continue  # the company's side is shown, never an operand
-        why = not_decidable(target_id)
+        why = not_decidable(target_id, panel)
         found = _find(out, target_id)
         if found is None:
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="not_on_this_line",
@@ -274,6 +285,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         implausible: str | None = None
         if panel == "stationary" and target_id in stationary.SITE_INPUTS:
             implausible = stationary.check_site(target_id, number, out, context, bool(decision.get("reason")))
+        elif panel == "stationary" and target_id == "share" and number > 100:
+            implausible = "Not applied: a consolidated share is at most 100%."
         elif panel == "mobile" and target_id == mobile.FUEL_ECONOMY:
             implausible = mobile.check_economy(number, out)
         elif panel == "fugitive":
@@ -618,6 +631,20 @@ def _equation_overrides(trace: LineTrace, values: dict[str, Any], outcome: Outco
     """A factor decided for a gas that a chosen equation works another way is not used: that equation has no such
     factor (Eq. 2 and Eq. 3 do not take the per-unit one). Reported, never half applied."""
 
+    for gas in ("CO2", "CH4", "N2O"):  # the per-energy factor is Eq. 2's: any other equation does not take it
+        route = outcome.routes.get(f"equation:{gas}")
+        input_id = f"ef2.{gas}"
+        if input_id in values and (route is None or route[1] != stationary.EQ2):
+            values.pop(input_id)
+            used = stationary.EQUATION[route[1]][0] if route is not None else "Eq. 1"
+            for item in list(outcome.applied):
+                if item["id"] == input_id:
+                    outcome.applied.remove(item)
+                    outcome.not_applied.append({**{k: v for k, v in item.items() if k != "value"},
+                                                "reason": "equation_not_used",
+                                                "message": f"Not applied: this gas is worked by {used}, which does "
+                                                           "not use this emission factor. Choose Eq. 2 for the gas "
+                                                           "first."})
     for choice_id, (_, option) in outcome.routes.items():
         input_id = f"ef.{choice_id.split(':', 1)[1]}"
         if input_id in values:
@@ -941,7 +968,11 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
         activity_input.difference, activity_input.differs = d, ops.differs(d, total)
 
     # Step 2: the conversion
-    conversion = _redo(conversion_block.recomputed, [total, conversion_block.recomputed.terms[1].operand.value])
+    factor = values.get("unit_conversion")
+    if factor is not None and "unit_conversion" in trace.inputs:  # PRO-114: Step 2's factor, decided for the line
+        trace.inputs["unit_conversion"].recomputed = _decided_side(trace.inputs["unit_conversion"].recomputed, *factor)
+    conversion = _redo(conversion_block.recomputed, [
+        total, factor[0] if factor is not None else conversion_block.recomputed.terms[1].operand.value])
     _set(conversion_block, conversion)
     converted = _f(conversion.result.value)
 
@@ -979,6 +1010,10 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
             item = trace.inputs[f"ef.{gas}"]
             item.recomputed = _decided_side(item.recomputed, *ef)
         extra: dict[str, Any] = {}
+        ef2 = values.get(f"ef2.{gas}")
+        if ef2 is not None and route is not None and f"ef2.{gas}" in trace.inputs:  # PRO-114: Eq. 2's own factor
+            item2 = trace.inputs[f"ef2.{gas}"]
+            item2.recomputed = _decided_side(item2.recomputed, *ef2)
         if route is not None:  # a chosen Eq. 2 or Eq. 3 (stationary): the gas worked on that equation
             made = stationary.worked(trace, gas, route[1], converted, site or {}, context)
             emitted, block.columns, extra = made.operation, made.columns, made.row
@@ -1009,11 +1044,16 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
         co2e[t.operand.step_ref.split(".", 1)[1]] if t.operand.step_ref and t.operand.step_ref.startswith("gwp.")
         else t.operand.value for t in sum_block.recomputed.terms])
     _set(sum_block, summed)
-    scaled = _redo(total_block.recomputed, [summed.result.value, total_block.recomputed.terms[1].operand.value])
+    share = values.get("share")
+    if share is not None and "share" in trace.inputs:  # PRO-114: the line's consolidated share, decided for it
+        trace.inputs["share"].recomputed = _decided_side(trace.inputs["share"].recomputed, *share)
+    scaled = _redo(total_block.recomputed, [
+        summed.result.value, share[0] / 100.0 if share is not None else total_block.recomputed.terms[1].operand.value])
     _set(total_block, scaled)
     line_total = _f(scaled.result.value)
     company = trace.result.company
     trace.result = TraceResult(trace.result.unit, company, line_total,
                                ops.difference(line_total, company, "t CO2e", "t CO2e"))
     return Figures(mass_t=mass, gas_co2e_t=co2e, sum_co2e_t=_f(summed.result.value), total_co2e_t=line_total, biogenic_co2_t=biogenic, activity=converted, activity_total=total,
-                   rows=rows_out)
+                   rows=rows_out, step2_factor=factor[0] if factor is not None else None,
+                   share_pct=share[0] if share is not None else None)

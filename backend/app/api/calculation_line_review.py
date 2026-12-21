@@ -155,7 +155,8 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
         return rules.decide_input(record, item, row, side, action, value=inputs.get("value"),
                                   unit=inputs.get("unit"), reason=inputs.get("reason"),
                                   document_id=inputs.get("document_id"), actor=actor, now=now,
-                                  basis=rules.basis_of(trace, row if row is not None else item))
+                                  basis=rules.basis_of(trace, row if row is not None else item),
+                                  panel=str(trace.get("panel") or "") or None)
 
     return make
 

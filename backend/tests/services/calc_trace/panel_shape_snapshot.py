@@ -142,7 +142,27 @@ def without_new(value: Any) -> Any:
     """``value`` as the engine gave it before BE-11a (and BE-11b's source fields): the new fields, blocks and the
     share-adjusted results taken out, the share's source worded as it was."""
 
-    return _strip(restore_share_source(without_g2_step1(value)))
+    return _strip(restore_share_source(without_pro114(without_g2_step1(value))))
+
+
+PRO114_WHY_NOT = {"share": "the consolidated share is set under Recalculation inputs",
+                  "unit_conversion": "the unit conversion comes from the conversion table"}
+
+
+def without_pro114(value: Any) -> Any:
+    """PRO-114: a stationary line's share, Step 2 factor and per-energy factors are now decidable; as they were, they
+    were not (the figures are untouched)."""
+
+    if isinstance(value, dict):
+        out = {k: without_pro114(v) for k, v in value.items()}
+        input_id = str(out.get("id", ""))
+        if out.get("decidable") is True and (input_id in PRO114_WHY_NOT or input_id.startswith("ef2.")):
+            out = {**out, "decidable": False,
+                   "why_not": PRO114_WHY_NOT.get(input_id, "this input cannot be decided for a line")}
+        return out
+    if isinstance(value, list):
+        return [without_pro114(v) for v in value]
+    return value
 
 
 if __name__ == "__main__":

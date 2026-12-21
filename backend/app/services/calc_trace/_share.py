@@ -17,6 +17,8 @@ def source_ref(line: dict[str, Any]) -> SourceRef:
         label = (f"{source.get('approach')}: every facility in the boundary counts in full"
                  if source.get("basis") == "control" else f"{source.get('approach')}: the share entered for this facility")
         return SourceRef("methodology", field=str(source.get("field") or "consolidation_approach"), label=label)
+    if source.get("kind") == "reviewer":  # PRO-114: decided for this line (the decision's own source replaces this one)
+        return SourceRef("derived", label="Decided by a reviewer for this line", from_=["reviewer decision"])
     if source.get("kind") == "none":
         return SourceRef("derived", label="No facility on this line: counted in full",
                          from_=["no facility on this line"])

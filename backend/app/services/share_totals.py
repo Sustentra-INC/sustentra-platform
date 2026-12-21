@@ -104,6 +104,8 @@ def _source_text(line: Mapping[str, Any]) -> str:
     if source.get("kind") == "methodology":
         return (f"Methodology review, {source.get('approach')}: "
                 + ("every facility counts in full" if source.get("basis") == "control" else "the facility's entered share"))
+    if source.get("kind") == "reviewer":
+        return "decided by a reviewer for this line"
     if source.get("kind") == "none":
         return "no facility on this line, counted in full"
     if source.get("kind") == "unmapped":

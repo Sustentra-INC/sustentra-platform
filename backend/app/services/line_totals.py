@@ -203,7 +203,7 @@ def _shift(line: calc.LineResult, item: DecidedLine) -> None:
 
 
 _LABELS = {"activity.total": "Activity", "distance": "Distance", "fuel_economy": "Fuel economy",
-           "hhv": "Site heat content (HHV)", "cc": "Carbon content", "mass": "Steam by weight",
+           "hhv": "Site heat content (HHV)", "unit_conversion": "Unit conversion", "share": "Consolidated share", "cc": "Carbon content", "mass": "Steam by weight",
            "energy": "Steam as energy", "net_enthalpy": "Net steam enthalpy", "pressure_psig": "Steam pressure",
            "condensate_f": "Condensate return temperature", "efficiency": "Boiler thermal efficiency"}
 
@@ -211,6 +211,8 @@ _LABELS = {"activity.total": "Activity", "distance": "Distance", "fuel_economy":
 def _label(input_id: str) -> str:
     if input_id.startswith("ef."):
         return f"{input_id[3:]} emission factor"
+    if input_id.startswith("ef2."):
+        return f"{input_id[4:]} emission factor per MMBtu"
     if input_id.startswith("activity.total/"):
         return "Activity (one record)"
     if input_id.startswith("component_gwp."):

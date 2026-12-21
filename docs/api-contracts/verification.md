@@ -203,6 +203,23 @@ Choice `unit_conversion` (BE-11g): `option_id` is one of the trace's `unit_conve
 - Body (unknown fields rejected): `{ "action": "edit", "value": 1250, "unit": "gal", "reason": null, "document_id": null }`; `action` is `accept`, `edit`, `reject` or `revert`; `value` a number or text the rules check against the input; `unit` max 200; `document_id` max 1024; `reason` max 2000; the input id in the path (and a preview change's `id`) max 1024, since a Step 1 record's id is `activity.total/<document id>/<candidate id>`, 230+ characters on a real line; a text `value` stays at 200. A `document_id` must be a document of this engagement the caller can see (`404 Document not found.`).
 - Response `200`: as above.
 
+**Which inputs of a stationary line a reviewer can change (PRO-114).** An input is editable for the line when `trace.inputs[<id>].decidable` is `true` (and `why_not` says why when it is `false`); post it to the route above with `side: "recomputed"` and a `reason` (required for every recomputed edit). Every edit is saved with who and when (`decision.by`, `decision.at`), audited (`calc_line_decision`), shown on the input as `recomputed.status: "edited"` with its `source` (who, when, why), counted into the line and its category and Scope 1 totals by the same recalculation, and undone with `action: "revert"` (or `reject`). A decision made on the value that was automatic at the time goes `stale` (reported in `decisions.not_applied`) when that value later changes; enter it again.
+
+| Input id (stationary line) | Shown as | Editable | Unit to send | Notes |
+|---|---|---|---|---|
+| `activity.total`, `activity.total/<row id>` | Step 1 total, one record | yes (before) | the input's unit | a record may be negative; a decided total wins over its records |
+| `unit_conversion` | Step 2 factor | **yes (new)** | the input's unit, e.g. `therm/therm` | above 0; moves Step 2's converted quantity, so every gas; `line.step2.factor` follows it. The choice `unit_conversion` (which conversion applies) is unchanged |
+| `ef.<gas>` | per-unit emission factor, Eq. 1 | yes (before) | `kg/gal`, `g/short_ton`, ... | used while the gas is on Eq. 1 |
+| `ef2.<gas>` | per-MMBtu emission factor, Eq. 2 | **yes (new)** | `kg/MMBtu` (CO2), `g/MMBtu` (CH4, N2O) | only while that gas is on Eq. 2 (choice `equation:<gas>`); else `not_applied` with `reason: "equation_not_used"` and the decision is kept. Needs the site heat content `hhv` as before |
+| `hhv` | site heat content | yes (before) | `MMBtu/<unit>` | within 0.5x to 2x of the Hub's, or with a reason |
+| `cc` | carbon content, Eq. 3 | yes (before) | `% by mass` | |
+| `share` | consolidated share of the line | **yes (new)** | `%` | above 0, at most 100. Replaces the share from Methodology review or Setup for this line only; `line.consolidated_share_pct` follows it and `line.consolidated_share_source` is `{kind: "reviewer", approach: null}`; the category and Scope 1 totals add the line at this share. Goes `stale` if the automatic share changes |
+| `gwp.<gas>` | GWP | no | | the GWP set is chosen once per engagement on Methodology review (`why_not` says so); a category's CO2e is its mass times that one GWP |
+| `fuel_to_kg`, `co2_per_c` | Eq. 3 constants (kg per unit, 44/12) | no | | constants (`why_not`) |
+| results (`mass`, CO2e, sums, line total, converted quantity) | worked outputs | no | | they follow from the inputs above; there is nothing to edit |
+
+The same ids on any other panel keep their old rules (`share`, `unit_conversion` and `ef2.*` are `decidable: false` there). The `company` side of every input was and is editable (it is never counted).
+
 ### POST /api/v1/engagements/{engagement_id}/recalculation/lines/{line_key}/preview  `[new, BE-11n]`
 
 "Try it out": what the line would be with these changes accepted. **It saves nothing**: no decision row, no audit event, no stale mark; it may warm the same Results cache `GET /recalculation` keeps (when nothing has changed), and writes no other cache. Nothing is kept until the same changes are accepted through the decision routes above (add-only, audited), and then the numbers are the ones the preview showed, bit for bit (same engine, same rules).
