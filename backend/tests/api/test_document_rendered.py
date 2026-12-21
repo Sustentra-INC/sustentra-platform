@@ -503,3 +503,44 @@ def test_a_normal_html_email_is_not_caught_by_the_tag_cap(env: dict) -> None:  #
     html = b"<table>" + b"<tr><td>cell</td><td>1</td></tr>" * 2000 + b"</table>"
     document = env["upload"]("big-table.eml", eml_html(html), "message/rfc822")
     assert rendered(env, document).status_code == 200
+
+
+# --- html_to_text runs once per render --------------------------------------------------------------
+def _spy_html_to_text(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    from backend.app.adapters.parsers import email_reader
+
+    calls: list[int] = []
+    real = email_reader.html_to_text
+    monkeypatch.setattr(email_reader, "html_to_text", lambda html: calls.append(len(html)) or real(html))
+    return calls
+
+
+def test_a_render_converts_the_email_html_once(env: dict, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    calls = _spy_html_to_text(monkeypatch)
+    render._cache.clear()
+    html = b"<h2>Your bill</h2><table><tr><td>Usage</td><td>42 therms</td></tr></table>"
+    document = env["upload"]("once.eml", eml_html(html), "message/rfc822")
+    assert rendered(env, document).status_code == 200
+    assert len(calls) == 1  # one HTML body, one conversion (it was two: content view, then the reader again)
+
+
+def test_the_content_is_the_same_whether_the_email_was_read_before_or_not(env: dict, tmp_path: Path) -> None:  # noqa: F811
+    from backend.app.adapters.parsers.email_parser import read_email_file
+    from backend.app.services.document_content_service import document_content
+
+    nested = (b"Content-Type: message/rfc822\r\n\r\nFrom: a@x.example\r\nSubject: inner\r\n"
+              b"Content-Type: text/html\r\n\r\n<p>inner <b>text</b></p>\r\n")
+    cases = {
+        "plain": eml_plain(),
+        "html": eml_html(b"<h2>Bill</h2><p>Pay <a href='https://p.example'>now</a></p>"),
+        "nested": eml_html(b"<p>outer</p>", extra_parts=b"--BOUND\r\n" + nested),
+        "malformed": eml_html(b"<div><p>unclosed <b>bold<table><td>x</tr></div></i>&bogus; &#xZZ;"),
+        "hostile": eml_html(b"<script>alert(1)</script><img src='http://t.example/p.gif'><a href='javascript:x()'>j</a>"),
+    }
+    for name, data in cases.items():
+        path = tmp_path / f"{name}.eml"
+        path.write_bytes(data)
+        alone = document_content(path, "message/rfc822")
+        assert document_content(path, "message/rfc822", email=read_email_file(path)) == alone, name
+        body = rendered(env, env["upload"](f"{name}.eml", data, "message/rfc822")).json()
+        assert body["lines"] == len(alone["lines"]) and body["truncated"] == alone["truncated"], name
