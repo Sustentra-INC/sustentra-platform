@@ -128,3 +128,51 @@ ELECTRICITY = [
 def test_utility_tables_with_a_blank_last_column_match_the_workbook(canonical: str, tmp_path: Path) -> None:
     xlsx, csv_ = _both(ELECTRICITY, canonical, tmp_path)
     assert csv_ == xlsx
+
+
+# --- a value that holds the parser's own separator or a line break, or whose edge looks like one --------------------
+PIPE_VALUES = [
+    ["Account", "Fuel", "Quantity (gal)", "Notes"],
+    ["Acct | 123", "Diesel", 100, ""],
+    ["Acct | 456", "Propane", 50, "a | b"],
+    ["|", "Fuel Oil", 75, "ends |"],
+    ["| lead", "Diesel", 20, "x"],
+]
+
+
+@pytest.mark.parametrize("canonical", ["CT-S1-FUELQTY", "CT-S2-ELEC", "CT-S2-THERMAL", "CT-S1-MOBFUEL", "CT-S1-REFRSVC"])
+def test_every_reader_matches_the_workbook_for_pipe_values(canonical: str, tmp_path: Path) -> None:
+    xlsx, csv_ = _both(PIPE_VALUES, canonical, tmp_path)
+    assert csv_ == xlsx
+
+
+def test_pipe_values_do_not_add_columns_for_the_fuel_reader(tmp_path: Path) -> None:
+    xlsx, csv_ = _both(PIPE_VALUES, "CT-S1-FUELQTY", tmp_path)
+    assert _count(csv_, "activity_quantity") == 4
+    assert csv_ == xlsx
+
+
+def test_quoted_multiline_value_stays_one_row_with_its_columns(tmp_path: Path) -> None:
+    rows = [["Fuel", "Quantity (gal)", "Notes"], ["Diesel", 100, "line one\nline two"],
+            ["Propane", 50, "ok"], ["Fuel Oil", 75, "a\n\nb\nc"]]
+    xlsx, csv_ = _both(rows, "CT-S1-FUELQTY", tmp_path)
+    assert _count(csv_, "activity_quantity") == 3
+    assert csv_ == xlsx
+
+
+def test_multiline_value_in_the_first_column_does_not_shift_the_quantity(tmp_path: Path) -> None:
+    rows = [["Fuel", "Quantity (gal)"], ["Diesel\n(on site)", 100], ["Propane", 50]]
+    xlsx, csv_ = _both(rows, "CT-S1-FUELQTY", tmp_path)
+    assert _count(csv_, "activity_quantity") == 2
+    assert csv_ == xlsx
+
+
+def test_source_reference_names_the_real_column_after_a_pipe_value(tmp_path: Path) -> None:
+    book = [["Account", "Fuel", "Quantity (gal)"], ["Acct | 1", "Diesel", 100], ["Acct | 2", "Propane", 50]]
+    (tmp_path / "t.csv").write_text("\n".join(",".join(f'"{v}"' for v in r) for r in book), encoding="utf-8")
+    output = CsvParser().parse(tmp_path / "t.csv", "DOC-1", "R")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-FUELQTY")
+    found = StationaryCombustionExtractor().extract(output, targets, "EV-1").candidates
+    qty = [c for c in found if c["field_name"] == "activity_quantity"]
+    assert len(qty) == 2
+    assert {c["source_reference"].get("cell_or_range") for c in qty} == {"C2", "C3"}
