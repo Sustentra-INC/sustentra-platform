@@ -358,3 +358,30 @@ def test_a_sixty_record_log_is_read_across_passes_on_the_real_store(engine: Engi
     assert outcome.result == single.result and outcome.warnings == single.warnings  # JSON round trip included
     row = run(_admin, "SELECT status, parts_done, parts_total, passes FROM s1_ai_reads WHERE run_id = 'RUN-1'")[0]
     assert (row["status"], row["parts_done"], row["parts_total"], row["passes"]) == ("complete", 3, 3, 3)
+
+
+def test_an_ai_first_read_stops_and_resumes_on_the_real_store() -> None:
+    """The AI-first read (feature ``ai_first``, migration 0061) keeps its parts, and the next pass calls only the rest."""
+
+    from backend.tests.services.test_ai_first_extraction import ORG
+    from backend.tests.services.test_ai_first_resume_parts import MONTHS, Pass, Ticking, full_read, replies
+    from backend.tests.services.test_ai_routing import FakeLedger
+
+    assert len(MONTHS) == 5
+    run(_admin, "INSERT INTO organizations (id, name, slug) VALUES ($1, 'Org F', 'reads-org-f')", uuid.UUID(ORG))
+    engine = create_engine(to_sync_url(APP_URL or ""), pool_size=6, max_overflow=0)
+    try:
+        repo = AiReadRepository(engine)
+        ledger, clock = FakeLedger(), [0.0]
+        with scoped(S1Scope.tenant(ORG)):
+            Pass(repo, ledger).go(Ticking(*replies(), clock=clock, stop_after=2), clock)  # type: ignore[arg-type]
+            saved = [row for row in run(_admin, "SELECT feature, parts_done, status FROM s1_ai_reads")]
+            assert [(r["feature"], r["parts_done"], r["status"]) for r in saved] == [("ai_first", 2, "reading")]
+            second = Ticking(*replies(2, 5), clock=[0.0])
+            resumed = Pass(repo, ledger).go(second)  # type: ignore[arg-type]
+        assert len(second.calls) == 3 and len(ledger.rows) == 5
+        assert resumed.outcome.result == full_read().outcome.result
+        assert [(r["parts_done"], r["status"]) for r in run(_admin, "SELECT parts_done, status FROM s1_ai_reads")] \
+            == [(5, "complete")]
+    finally:
+        engine.dispose()

@@ -38,8 +38,8 @@ from backend.app.repositories.ai_read_repository import COMPLETE, READING, STOPP
 
 logger = logging.getLogger("sustentra.ai_read_progress")
 
-ROUTING, FACILITY, EXTRACTION = "routing", "facility", "extraction"
-FEATURES = (ROUTING, FACILITY, EXTRACTION)
+ROUTING, FACILITY, EXTRACTION, AI_FIRST = "routing", "facility", "extraction", "ai_first"
+FEATURES = (ROUTING, FACILITY, EXTRACTION, AI_FIRST)
 
 # Stop reasons recorded on a stopped read.
 LIMIT, FAILED, PASSES, ENDED = "limit", "failed", "passes", "ended"
@@ -223,7 +223,7 @@ def summary(states: list[ReadState]) -> dict[str, Any] | None:
         state = STOPPED
     else:
         state = COMPLETE
-    main = next((s for s in ordered if s.feature == EXTRACTION), None) or max(ordered, key=lambda s: s.parts_total)
+    main = next((s for s in ordered if s.feature in (AI_FIRST, EXTRACTION)), None) or max(ordered, key=lambda s: s.parts_total)
     stopped = next((s for s in ordered if s.status == STOPPED), None)
     reason = stopped.stop_reason if stopped else None
     return {"state": state, "parts_done": main.parts_done, "parts_total": main.parts_total,

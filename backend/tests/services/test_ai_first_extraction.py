@@ -395,11 +395,12 @@ def test_large_document_is_read_in_parts_and_merged() -> None:
     assert outcome.outcome.cost_microusd == 27_000
 
 
-def test_read_that_stops_keeps_the_rules_result_and_says_read_in_part() -> None:
+def test_read_that_stops_keeps_the_parts_read_and_says_read_in_part() -> None:
     rows = gas_statement(pages=12)
-    outcome, ctx = run(GAS, rows, FakeAI(gas_reply(rows), fail_at=1), ai_window_pages=5)
-    assert outcome.ran and outcome.outcome.result == ctx["rules"]
+    outcome, ctx = run(GAS, rows, FakeAI(gas_reply(rows, months=range(0, 5)), fail_at=1), ai_window_pages=5)
+    assert outcome.ran and outcome.outcome.windows_read == 1
     assert any(w.startswith("ai_read_in_part") for w in outcome.outcome.warnings)
+    assert sorted(by(outcome.outcome.result["items"], "activity_quantity")) == [1, 2, 3, 4, 5]  # part 1's five months; the rules read the first page
 
 
 def test_monthly_limit_stops_before_the_first_call() -> None:

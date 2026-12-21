@@ -216,6 +216,16 @@ only suggests.
   from the last committed part. The values are merged in part order exactly as one pass would, so the result is
   identical. The facility read waits until the values are read. Inline reads, and a multi-record file filled record by
   record (`ai_record_fill`), are still one pass and keep the honest "Read in part" ending.
+- **AI-first reads resume too (feature `ai_first`, migration 0061).** `ai_first_extraction._read` keeps each part's
+  checked readings (the document's kind, the values printed once, each record's values in reading order, what was
+  dropped) in `s1_ai_reads` as the part is read. A read that stops no longer returns the rules' result alone: the values
+  of the parts read are merged and checked against the rules as for a whole read, and the warning names the pages not read
+  (`ai_read_in_part`, or `ai_reading` when queued and the next pass will go on, which also queues the run again). The next
+  pass replays the saved parts (no call, no new `ai_usage` row, no new cost) and reads from the first unread part; a
+  fresh part and a replayed one go through the same code, so the merge equals a full read. The row's digest holds the
+  document's text, the system prompt, the model, the document id and the part size: any change starts the read again.
+  Only the monthly limit, a failed call or an invalid reply close the read (kept parts stay in use); time stops resume.
+  A rules-halted document keeps its halt on a stopped read. A new processing run (a re-read) starts clean.
 - **What is asked.** Fields whose document-level candidate is empty (`normalized_value` and
   `raw_value` null), each as an enum value with its label and allowed units, plus the known-gap
   fields of the type (extraction-config rows with `ai_only: true`: `heat_content`
