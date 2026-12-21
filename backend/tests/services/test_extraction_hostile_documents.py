@@ -261,6 +261,12 @@ def test_every_document_value_with_no_quote_on_the_page_carries_the_flag_and_no_
 # --- size and cost ----------------------------------------------------------------------------------------------------
 
 
+def _values_of(result: dict[str, Any]) -> set[tuple[str, Any]]:
+    """The (field, value) pairs a result holds, whatever record they sit in."""
+
+    return {(i["field_name"], i.get("normalized_value")) for i in result["items"] if i.get("normalized_value") is not None}
+
+
 def _long_statement(pages: int) -> list[tuple[int, str]]:
     rows = gas_statement()
     for page in range(2, pages + 1):
@@ -295,7 +301,7 @@ def test_the_monthly_limit_stops_a_300_page_read_between_parts_and_says_read_in_
     outcome, ctx = run(GAS, rows, ai, ledger=ledger, ai_window_pages=5, ai_monthly_cap_usd=0.05)  # 50,000 micro-USD
     assert len(ai.calls) == 6  # 6 x 9,000 = 54,000 >= 50,000: no seventh call starts
     assert len(ledger.rows) == len(ai.calls)  # every paid call is recorded
-    assert outcome.outcome.result == ctx["rules"]  # the rules' values stand; the partial AI read is not mixed in
+    assert _values_of(outcome.outcome.result) == _values_of(ctx["rules"])  # the six parts found nothing: the rules' values
     assert any(w.startswith(dp.READ_IN_PART) for w in outcome.outcome.warnings)
     assert outcome.outcome.cost_microusd == 54_000 and outcome.outcome.windows_read == 6
     assert outcome.outcome.not_read  # the pages left unread are named
@@ -345,7 +351,7 @@ def test_the_run_time_budget_stops_a_long_read_without_sleeping() -> None:
         fallback=lambda: AssistOutcome(rule_result),
     )
     assert 1 <= len(ai.calls) < 12  # the budget ran out well before the 12 parts
-    assert outcome.outcome.result == rule_result
+    assert _values_of(outcome.outcome.result) == _values_of(rule_result)
     assert any(w.startswith(dp.READ_IN_PART) and dp.TIME_REASON in w for w in outcome.outcome.warnings)
 
 
@@ -555,19 +561,25 @@ class _InvalidThenOk(FakeAI):
 
 
 @pytest.mark.parametrize("bad_at", [0, 1])
-def test_an_invalid_reply_stops_the_read_keeps_the_rules_values_and_flags_nothing_as_read(bad_at: int) -> None:
+def test_an_invalid_reply_stops_the_read_keeps_the_parts_already_read_and_the_rules_values(bad_at: int) -> None:
     rows = gas_statement(pages=12)
     ai = _InvalidThenOk(gas_reply(rows, months=range(0, 3)), bad_at)
     ledger = FakeLedger()
     outcome, ctx = run(GAS, rows, ai, ledger=ledger, ai_window_pages=5)
     assert outcome.ran and outcome.held is None
-    assert outcome.outcome.result == ctx["rules"]  # the rules' values, untouched
+    if bad_at == 0:
+        assert outcome.outcome.result == ctx["rules"]  # nothing was read: the rules' values, untouched
+    else:  # part 1 was read and is kept: its three months are in the result, with the warning naming the rest
+        assert outcome.outcome.windows_read == 1 and outcome.outcome.not_read
+        assert len({i["record_index"] for i in outcome.outcome.result["items"] if i["field_name"] == "activity_quantity"
+                    and i.get("raw_value") is not None}) >= 3
     assert len(ai.calls) == bad_at + 1  # the read stops at the bad reply: no retry loop, no later part
     assert any(w.startswith(af.UNAVAILABLE) and "invalid" in w for w in outcome.outcome.warnings)
     assert any(w.startswith(dp.READ_IN_PART) for w in outcome.outcome.warnings)
     assert len(ledger.rows) == bad_at + 1 and ledger.rows[-1]["outcome"] == "invalid"  # the spend is still recorded
-    for item in outcome.outcome.result["items"]:
-        assert not {AI_SUGGESTED, AI_DISAGREES, af.AI_DID_NOT_READ} & set(item["validation_flags"])
+    if bad_at == 0:
+        for item in outcome.outcome.result["items"]:
+            assert not {AI_SUGGESTED, AI_DISAGREES, af.AI_DID_NOT_READ} & set(item["validation_flags"])
 
 
 def test_a_client_that_raises_on_a_malformed_reply_leaves_the_rules_result() -> None:

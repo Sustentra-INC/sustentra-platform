@@ -175,7 +175,7 @@
       }
     },
     "ai_read": {
-      "description": "Only when Sustentra's AI read the document in parts and kept its progress (a long document read by the background reader, RD-1). `state` is `reading` while reader passes continue (the run is `queued` again between passes), `complete` when every part is read, `stopped` when the monthly limit, a failed call or the pass limit ended it early (`stop_reason`: `limit`, `failed`, `passes`; `ended` when the run itself ended first). `parts_done` / `parts_total` are the values read's (else the longest read's). `features` has each read's own progress.",
+      "description": "Only when Sustentra's AI read the document in parts and kept its progress (a long document read by the background reader, RD-1). `state` is `reading` while reader passes continue (the run is `queued` again between passes), `complete` when every part is read, `stopped` when the monthly limit, the one document's own AI limit, a failed call or the pass limit ended it early (`stop_reason`: `limit`, `document_limit`, `failed`, `passes`; `ended` when the run itself ended first). `parts_done` / `parts_total` are the values read's (else the longest read's). `features` has each read's own progress.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -210,6 +210,7 @@
           ],
           "enum": [
             "limit",
+            "document_limit",
             "failed",
             "passes",
             "ended",
@@ -268,6 +269,7 @@
                 ],
                 "enum": [
                   "limit",
+                  "document_limit",
                   "failed",
                   "passes",
                   "ended",

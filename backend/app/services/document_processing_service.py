@@ -611,10 +611,17 @@ class DocumentProcessingService:
         return True
 
 
-def reading_on(pipeline_run: dict[str, Any]) -> bool:
-    """Whether a recorded pipeline run left an AI read going (its warnings say ``ai_reading``) with nothing halted."""
+HALT_REOPENED = "unsupported_document"  # the halt AI-first may reopen (a layout the rules do not know)
 
-    return not pipeline_run.get("halt_reason") and pipeline_run.get("status") != "failed" and any(
+
+def reading_on(pipeline_run: dict[str, Any]) -> bool:
+    """Whether a recorded pipeline run left an AI read going (its warnings say ``ai_reading``). A halted run counts
+    only when the halt is the rules' "unsupported document" one: AI-first reads that kind of document too, and when
+    that read stops for time the halt stands while the next pass finishes the read (``halted_reading``)."""
+
+    halt = pipeline_run.get("halt_reason")
+    reopened = not halt or (isinstance(halt, dict) and halt.get("code") == HALT_REOPENED)
+    return reopened and pipeline_run.get("status") != "failed" and any(
         str(w).startswith(READING) for w in pipeline_run.get("warnings") or [])
 
 

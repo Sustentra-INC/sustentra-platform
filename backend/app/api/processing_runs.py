@@ -11,7 +11,8 @@
 * A long document is read by Sustentra's AI in parts across reader passes (RD-1): a run (and a document) whose AI reads
   kept progress carries ``ai_read: {state, parts_done, parts_total, stop_reason, stop_reason_text, features}``.
   ``state`` is ``reading`` while passes continue (the run is ``queued`` again between passes), ``complete`` when every
-  part is read, ``stopped`` when the monthly limit, a failed call or the pass limit ended it (``stop_reason`` says which).
+  part is read, ``stopped`` when the monthly limit, the document's own AI limit (``document_limit``), a failed call or the pass limit
+  ended it (``stop_reason`` says which).
 * GET /engagements/{id}/processing-runs: each document's latest run, the one call the
   workspace polls while reads are in flight.
 """

@@ -38,8 +38,8 @@ from backend.app.repositories.ai_read_repository import COMPLETE, READING, STOPP
 
 logger = logging.getLogger("sustentra.ai_read_progress")
 
-ROUTING, FACILITY, EXTRACTION = "routing", "facility", "extraction"
-FEATURES = (ROUTING, FACILITY, EXTRACTION)
+ROUTING, FACILITY, EXTRACTION, AI_FIRST = "routing", "facility", "extraction", "ai_first"
+FEATURES = (ROUTING, FACILITY, EXTRACTION, AI_FIRST)
 
 # Stop reasons recorded on a stopped read.
 LIMIT, FAILED, PASSES, ENDED = "limit", "failed", "passes", "ended"
@@ -115,11 +115,12 @@ class PartLog:
             logger.warning("ai read commit failed (%s)", type(exc).__name__)
             return False
 
-    def stop(self, reason: str) -> None:
-        """End the read for good (``limit``, ``failed`` or ``passes``). Never raises."""
+    def stop(self, reason: str, cost_microusd: int = 0) -> None:
+        """End the read for good (``limit``, ``failed`` or ``passes``). ``cost_microusd``: what a paid call that gave
+        no usable part cost, added to the row so later passes report the true cost. Never raises."""
 
         try:
-            self._store.finish(self.state, self.worker, STOPPED, reason)
+            self._store.finish(self.state, self.worker, STOPPED, reason, cost_microusd)
         except Exception as exc:
             logger.warning("ai read finish failed (%s)", type(exc).__name__)
 
@@ -225,7 +226,7 @@ def summary(states: list[ReadState]) -> dict[str, Any] | None:
         state = STOPPED
     else:
         state = COMPLETE
-    main = next((s for s in ordered if s.feature == EXTRACTION), None) or max(ordered, key=lambda s: s.parts_total)
+    main = next((s for s in ordered if s.feature in (AI_FIRST, EXTRACTION)), None) or max(ordered, key=lambda s: s.parts_total)
     stopped = next((s for s in ordered if s.status == STOPPED), None)
     reason = stopped.stop_reason if stopped else None
     return {"state": state, "parts_done": main.parts_done, "parts_total": main.parts_total,
