@@ -145,12 +145,11 @@ def without_new(value: Any) -> Any:
     return _strip(restore_share_source(without_pro114(without_g2_step1(value))))
 
 
-PRO114_WHY_NOT = {"share": "the consolidated share is set under Recalculation inputs",
-                  "unit_conversion": "the unit conversion comes from the conversion table"}
+PRO114_WHY_NOT = {"unit_conversion": "the unit conversion comes from the conversion table"}
 
 
 def without_pro114(value: Any) -> Any:
-    """PRO-114: a stationary line's share, Step 2 factor and per-energy factors are now decidable; as they were, they
+    """PRO-114: a stationary line's Step 2 factor and per-energy factors are now decidable; as they were, they
     were not (the figures are untouched)."""
 
     if isinstance(value, dict):

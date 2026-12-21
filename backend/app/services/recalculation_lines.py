@@ -109,10 +109,6 @@ class DecidedLine:
         results["gas_co2e_t"] = {g: figures.gas_co2e_t.get(g, results["gas_co2e_t"].get(g, 0.0)) for g in calc.GASES}
         results["sum_co2e_t"], results["total_co2e_t"] = figures.sum_co2e_t, figures.total_co2e_t
         results["biogenic_co2_t"] = figures.biogenic_co2_t
-        if figures.share_pct is not None:  # PRO-114: the share a reviewer decided for this line, which the category
-            # totals (``share_totals``) then apply
-            out["consolidated_share_pct"] = figures.share_pct
-            out["consolidated_share_source"] = {"kind": "reviewer", "approach": None}
         if self.family == "stationary":
             results["share_adjusted"] = share_adjusted(
                 results["mass_t"], results["gas_co2e_t"], float(out["consolidated_share_pct"]),

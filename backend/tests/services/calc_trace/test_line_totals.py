@@ -359,7 +359,7 @@ def test_every_input_says_whether_a_line_can_decide_it() -> None:
     assert trace["inputs"]["activity.total"]["decidable"] is True and "why_not" not in trace["inputs"]["activity.total"]
     assert trace["inputs"]["ef.CO2"]["decidable"] is True
     assert trace["inputs"]["gwp.CH4"]["decidable"] is False and "Methodology" in trace["inputs"]["gwp.CH4"]["why_not"]
-    assert trace["inputs"]["share"]["decidable"] is True  # a stationary line takes its own share (PRO-114)
+    assert trace["inputs"]["share"]["decidable"] is False  # the share is Methodology review's, on every panel
     assert trace["inputs"]["unit_conversion"]["decidable"] is True
 
 

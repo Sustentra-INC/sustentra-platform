@@ -213,12 +213,12 @@ Choice `unit_conversion` (BE-11g): `option_id` is one of the trace's `unit_conve
 | `ef2.<gas>` | per-MMBtu emission factor, Eq. 2 | **yes (new)** | `kg/MMBtu` (CO2), `g/MMBtu` (CH4, N2O) | only while that gas is on Eq. 2 (choice `equation:<gas>`); else `not_applied` with `reason: "equation_not_used"` and the decision is kept. Needs the site heat content `hhv` as before |
 | `hhv` | site heat content | yes (before) | `MMBtu/<unit>` | within 0.5x to 2x of the Hub's, or with a reason |
 | `cc` | carbon content, Eq. 3 | yes (before) | `% by mass` | |
-| `share` | consolidated share of the line | **yes (new)** | `%` | above 0, at most 100. Replaces the share from Methodology review or Setup for this line only; `line.consolidated_share_pct` follows it and `line.consolidated_share_source` is `{kind: "reviewer", approach: null}`; the category and Scope 1 totals add the line at this share. Goes `stale` if the automatic share changes |
+| `share` | consolidated share of the line | no | | set on Methodology review (the facility's share under the consolidation approach, or Setup when none is confirmed); a share edit could bring a facility outside the boundary back into Scope 1. Asking Claire first |
 | `gwp.<gas>` | GWP | no | | the GWP set is chosen once per engagement on Methodology review (`why_not` says so); a category's CO2e is its mass times that one GWP |
 | `fuel_to_kg`, `co2_per_c` | Eq. 3 constants (kg per unit, 44/12) | no | | constants (`why_not`) |
 | results (`mass`, CO2e, sums, line total, converted quantity) | worked outputs | no | | they follow from the inputs above; there is nothing to edit |
 
-The same ids on any other panel keep their old rules (`share`, `unit_conversion` and `ef2.*` are `decidable: false` there). The `company` side of every input was and is editable (it is never counted).
+The same ids on any other panel keep their old rules (`unit_conversion` and `ef2.*` are `decidable: false` there). The `company` side of every input was and is editable (it is never counted).
 
 ### POST /api/v1/engagements/{engagement_id}/recalculation/lines/{line_key}/preview  `[new, BE-11n]`
 

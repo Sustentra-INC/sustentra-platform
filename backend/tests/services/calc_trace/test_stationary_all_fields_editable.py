@@ -1,6 +1,6 @@
 """PRO-114: every number on the stationary calculation panel a reviewer can change for one line. Besides the ones that
 were already decidable (the activity and its records, the per-unit emission factors, the site heat content and carbon
-content), the Step 2 conversion factor, the consolidated share and Eq. 2's per-energy emission factors: each is
+content), the Step 2 conversion factor and Eq. 2's per-energy emission factors: each is
 audited and reversible like the others (it is one more decision stream), flows into the line and its category, and is
 reported when it cannot be used. Fictional data."""
 
@@ -14,7 +14,7 @@ import pytest
 from backend.app.services import calc_line_review as review
 from backend.app.services.calc_trace import decisions
 from backend.app.services.request_service import Actor
-from backend.tests.services.calc_trace.test_calc_trace_decisions import block, event, line_of
+from backend.tests.services.calc_trace.test_calc_trace_decisions import event, line_of
 from backend.tests.services.calc_trace.test_stationary_equations import (
     COAL, COAL_KW, HHV, PROPANE, SCHEMA, coal_store, hhv, mass, pick, propane_store, run, worked,
 )
@@ -42,19 +42,17 @@ def reasons(response: dict, key: str = COAL) -> dict[str, str]:
 def test_the_panels_inputs_are_marked_editable_and_other_panels_keep_their_rules() -> None:
     trace = trace_of(worked(coal_store(), COAL, []))
     editable = {i for i, item in trace["inputs"].items() if item["decidable"]}
-    assert {"activity.total", "ef.CO2", "ef.CH4", "ef.N2O", "hhv", "cc", "unit_conversion", "share",
+    assert {"activity.total", "ef.CO2", "ef.CH4", "ef.N2O", "hhv", "cc", "unit_conversion",
             "ef2.CO2", "ef2.CH4", "ef2.N2O"} <= editable
-    for fixed in ("gwp.CO2", "fuel_to_kg", "co2_per_c"):  # set for the whole engagement, or a constant
+    for fixed in ("gwp.CO2", "share", "fuel_to_kg", "co2_per_c"):  # set for the whole engagement, or a constant
         assert trace["inputs"][fixed]["decidable"] is False and trace["inputs"][fixed]["why_not"]
-    assert decisions.not_decidable("share") is not None and decisions.not_decidable("share", "steam") is not None
-    assert decisions.not_decidable("share", "stationary") is None
     assert decisions.not_decidable("unit_conversion", "mobile") is not None
     assert decisions.not_decidable("ef2.CO2", "stationary") is None and decisions.not_decidable("ef2.CO2") is not None
 
 
 def test_the_decision_post_takes_the_new_inputs_with_a_reason_and_refuses_them_on_another_panel() -> None:
     trace = trace_of(worked(coal_store(), COAL, []))
-    for input_id, value, unit in (("share", 80.0, "%"), ("unit_conversion", 1.1, "short_ton/short_ton"),
+    for input_id, value, unit in (("unit_conversion", 1.1, "short_ton/short_ton"),
                                   ("ef2.CO2", 90.0, "kg/MMBtu")):
         item = trace["inputs"][input_id]
         made = review.decide_input({}, item, None, "recomputed", "edit", value=value, unit=unit,
@@ -112,42 +110,17 @@ def test_a_conversion_factor_that_is_not_above_zero_is_never_used() -> None:
     assert reasons(wrong)["unit_conversion"] == "unit_mismatch"
 
 
-# --- the consolidated share --------------------------------------------------------------------------------------------
-def test_a_decided_share_moves_the_line_and_the_category_by_that_share() -> None:
+# --- the consolidated share stays Methodology review's ---------------------------------------------------------------
+def test_the_share_stays_not_editable_on_every_panel_and_a_stored_decision_is_not_used() -> None:
     store = coal_store()
+    trace = trace_of(worked(store, COAL, []))
+    assert trace["inputs"]["share"]["decidable"] is False and "Methodology" in trace["inputs"]["share"]["why_not"]
+    for panel in (None, "stationary", "mobile", "steam"):
+        assert decisions.not_decidable("share", panel) is not None
     default = run(store, **COAL_KW)
-    full = line_of(default, COAL)["results"]["sum_co2e_t"]
     after = worked(store, COAL, [event(COAL, SHARE, "edited", 60, "%")])
-    line, trace = line_of(after, COAL), trace_of(after)
-    assert line["consolidated_share_pct"] == 60 and line["consolidated_share_source"]["kind"] == "reviewer"
-    assert line["results"]["total_co2e_t"] == pytest.approx(full * 0.6, rel=1e-12)
-    assert trace["result"]["recomputed"] == pytest.approx(full * 0.6, rel=1e-12)
-    assert line["results"]["sum_co2e_t"] == pytest.approx(full, rel=1e-12)  # the pre-share figure is untouched
-    assert after["categories"][CAT]["total_co2e"] == pytest.approx(full * 0.6, rel=1e-12)
-    assert after["categories"][CAT]["total_mass_t"]["CO2"] == pytest.approx(2325.0 * 0.6, rel=1e-12)
-    assert block(trace, "results.total")["recomputed"]["result"]["value"] == pytest.approx(full * 0.6, rel=1e-12)
-    side = trace["inputs"]["share"]["recomputed"]
-    assert side["value"] == 60 and side["source"]["by"] == "Rev Iewer" and side["source"]["reason"]
-    jsonschema.validate(trace, SCHEMA)
-
-
-def test_a_decided_share_replaces_the_setups_share_and_reverting_gives_it_back() -> None:
-    store = coal_store()
-    kw = {**COAL_KW, "consolidated_shares": {"fac-kc01": 40.0}}
-    setup = line_of(worked(store, COAL, [], **kw), COAL)["results"]["total_co2e_t"]
-    decided = worked(store, COAL, [event(COAL, SHARE, "edited", 90, "%")], **kw)
-    assert line_of(decided, COAL)["results"]["total_co2e_t"] == pytest.approx(setup / 0.4 * 0.9, rel=1e-9)
-    back = worked(store, COAL, [event(COAL, SHARE, "pending", None)], **kw)
-    assert line_of(back, COAL)["results"]["total_co2e_t"] == pytest.approx(setup, rel=1e-12)
-    assert back["categories"][CAT]["total_co2e"] == pytest.approx(setup, rel=1e-9)
-
-
-def test_a_share_above_100_is_never_used() -> None:
-    store = coal_store()
-    after = worked(store, COAL, [event(COAL, SHARE, "edited", 120, "%")])
-    assert line_of(after, COAL)["consolidated_share_pct"] == 100.0 and reasons(after)["share"] == "invalid_value"
-    assert after["categories"][CAT]["total_co2e"] == pytest.approx(
-        line_of(run(store, **COAL_KW), COAL)["results"]["total_co2e_t"], rel=1e-12)
+    assert line_of(after, COAL)["consolidated_share_pct"] == 100.0 and reasons(after)["share"] == "set_elsewhere"
+    assert after["categories"][CAT]["total_co2e"] == default["categories"][CAT]["total_co2e"]
 
 
 # --- Eq. 2's per-energy emission factors -----------------------------------------------------------------------------

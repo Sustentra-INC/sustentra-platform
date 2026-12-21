@@ -78,9 +78,8 @@ class Figures:
     # per gas: activity, ef, mass_t, co2e_t (a gas worked on Eq. 2 or Eq. 3 also: activity_unit, ef_unit, ef_source,
     # unit_conversion, as its legacy Step 3 row shows them)
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # PRO-114 (stationary): Step 2's factor and the consolidated share, when a reviewer decided them for the line
+    # PRO-114 (stationary): Step 2's factor, when a reviewer decided it for the line
     step2_factor: float | None = None
-    share_pct: float | None = None
 
 
 @dataclass
@@ -149,9 +148,9 @@ def _source(decision: Mapping[str, Any], record: Mapping[str, Any]) -> SourceRef
                      document_id=decision.get("document_id") if isinstance(decision.get("document_id"), str) else None)
 
 
-# PRO-114: a stationary line also takes its Step 2 conversion factor, its consolidated share and the per-energy
+# PRO-114: a stationary line also takes its Step 2 conversion factor and the per-energy
 # emission factors of Eq. 2 (``ef2.<gas>``); no other panel's working reads them
-STATIONARY_ALSO = ("unit_conversion", "share")
+STATIONARY_ALSO = ("unit_conversion",)
 
 
 def not_decidable(input_id: str, panel: str | None = None) -> str | None:
@@ -285,8 +284,6 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         implausible: str | None = None
         if panel == "stationary" and target_id in stationary.SITE_INPUTS:
             implausible = stationary.check_site(target_id, number, out, context, bool(decision.get("reason")))
-        elif panel == "stationary" and target_id == "share" and number > 100:
-            implausible = "Not applied: a consolidated share is at most 100%."
         elif panel == "mobile" and target_id == mobile.FUEL_ECONOMY:
             implausible = mobile.check_economy(number, out)
         elif panel == "fugitive":
@@ -1044,16 +1041,11 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
         co2e[t.operand.step_ref.split(".", 1)[1]] if t.operand.step_ref and t.operand.step_ref.startswith("gwp.")
         else t.operand.value for t in sum_block.recomputed.terms])
     _set(sum_block, summed)
-    share = values.get("share")
-    if share is not None and "share" in trace.inputs:  # PRO-114: the line's consolidated share, decided for it
-        trace.inputs["share"].recomputed = _decided_side(trace.inputs["share"].recomputed, *share)
-    scaled = _redo(total_block.recomputed, [
-        summed.result.value, share[0] / 100.0 if share is not None else total_block.recomputed.terms[1].operand.value])
+    scaled = _redo(total_block.recomputed, [summed.result.value, total_block.recomputed.terms[1].operand.value])
     _set(total_block, scaled)
     line_total = _f(scaled.result.value)
     company = trace.result.company
     trace.result = TraceResult(trace.result.unit, company, line_total,
                                ops.difference(line_total, company, "t CO2e", "t CO2e"))
     return Figures(mass_t=mass, gas_co2e_t=co2e, sum_co2e_t=_f(summed.result.value), total_co2e_t=line_total, biogenic_co2_t=biogenic, activity=converted, activity_total=total,
-                   rows=rows_out, step2_factor=factor[0] if factor is not None else None,
-                   share_pct=share[0] if share is not None else None)
+                   rows=rows_out, step2_factor=factor[0] if factor is not None else None)
