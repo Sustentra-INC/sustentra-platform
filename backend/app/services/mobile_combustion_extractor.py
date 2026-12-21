@@ -79,14 +79,35 @@ def biodiesel_blend_fuel(pct: int | float) -> str:
 # --- fuel vocabulary ------------------------------------------------------------------
 # Non-fuel lines, even when they name a fuel ("Federal excise tax - diesel", "DEF"):
 # a line matching these is never a fuel line.
-NON_FUEL_PATTERNS = re.compile(
+_HARD_NON_FUEL = (
     r"diesel exhaust fluid|exhaust fluid|exh\.? ?fluid|\bdef\b|\bdef(?=\d)|ad ?blue|\burea\b|car ?wash|\bwash\b|"
     r"oil change|motor oil|engine oil|lubricant|washer fluid|windshield|"
     r"fuel filter|coolant|antifreeze|grease|"
-    r"merchandise|snacks?|convenience|tank rental|cylinder deposit|"
-    r"\bfees?\b|\btax(?:es)?\b|\bexcise\b|surcharge|\bdeposit\b|\bdiscount\b|\brebate\b",
+    r"merchandise|snacks?|convenience|tank rental|cylinder deposit"
+)
+_MONEY = r"\bfees?\b|\btax(?:es)?\b|\bexcise\b|surcharge|\bdeposit\b|\bdiscount\b|\brebate\b"
+HARD_NON_FUEL_PATTERNS = re.compile(_HARD_NON_FUEL, re.IGNORECASE)  # never a fuel line, whatever else the line has
+MONEY_PATTERNS = re.compile(_MONEY, re.IGNORECASE)  # a fee, tax or discount line, unless the line is a fuel purchase
+NON_FUEL_PATTERNS = re.compile(f"{_HARD_NON_FUEL}|{_MONEY}", re.IGNORECASE)
+# How a fuel line describes its own tax or fee status ("Diesel - tax exempt", "Off-road Diesel Tax Free", "Unleaded
+# (incl. excise)", "Diesel w/ discount"): the fuel is still the fuel, so these phrases are left out before the words
+# above are looked for. "Federal excise tax - diesel" and "Fuel surcharge" have none of them and stay non-fuel.
+_TAX_STATUS = re.compile(
+    r"\b(?:tax(?:es)?|excise|duty|fees?)[\s-]*(?:exempt|free|paid|included|incl\.?|inclusive)\b|"
+    r"\bnon[\s-]?taxable\b|"
+    r"(?<![a-z0-9])(?:incl(?:uding|uded|udes)?\.?|with|w/|plus|less|excl(?:uding|uded)?\.?|without|w/o|no|before|after)\s*"
+    r"(?:the\s+)?(?:federal\s+|state\s+|road\s+)?(?:excise\s+)?(?:tax(?:es)?|excise|fees?|surcharges?|discounts?|rebates?)\b",
     re.IGNORECASE,
 )
+
+
+def is_non_fuel(text: Any) -> bool:
+    """The text names a non-fuel item (DEF, a car wash, oil, merchandise, a tax or a fee line), a fuel's own tax-status
+    wording left aside. Every reader of the lines uses this, never ``NON_FUEL_PATTERNS`` directly."""
+
+    return NON_FUEL_PATTERNS.search(_TAX_STATUS.sub(" ", str(text))) is not None
+
+
 # (pattern, fuel_type) - most specific first; patterns are matched on normalized lower text.
 MOBILE_FUELS: tuple[tuple[str, str], ...] = (
     (r"renewable diesel|\bhvo\b|\br99\b|\br100\b", "renewable_diesel"),
@@ -511,7 +532,7 @@ def parse_biofuel_blend(text: str, fuel: str | None = None) -> dict[str, Any] | 
     bare code that is not a fuel ("Bay B12") is not a blend. A fuel quantity is never read here."""
 
     low = _spaced_codes(_without_ruled_out(_norm(str(text))))
-    if NON_FUEL_PATTERNS.search(low):
+    if is_non_fuel(low):
         return None
     candidates: list[tuple[str, int | float]] = []
     for regex in _BIODIESEL_PCT_RE:
@@ -597,7 +618,7 @@ def _normalize_core(text: str) -> tuple[str, int | None, str] | None:
     non-fuel item (DEF/AdBlue, car wash, motor oil, taxes, fees...) are never fuel.
     """
 
-    if NON_FUEL_PATTERNS.search(str(text)):
+    if is_non_fuel(text):
         return None
     low = re.sub(r"\b([be])-(\d{1,3})\b", r"\1\2", _without_ruled_out(_norm(str(text))))  # "B-5" is the B5 code ("BD5" stays no fuel line)
     codes = _stated_blend_codes(low)
@@ -1037,7 +1058,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     def _cell_fuels(self, text: str) -> set[str]:
         """Every fuel one cell names ("gasoline pickups, a diesel truck"), a fuel it only rules out left aside."""
 
-        if NON_FUEL_PATTERNS.search(text):
+        if is_non_fuel(text):
             return set()
         low = _without_ruled_out(_norm(text))
         found: set[str] = set()
@@ -2174,7 +2195,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         for row in rows:
             line = row.text
             match = self._DELIVERY_LINE_RE.search(line)
-            if match is None or NON_FUEL_PATTERNS.search(line) or self._names_fuel_and_additive(line):
+            if match is None or is_non_fuel(line) or self._names_fuel_and_additive(line):
                 continue
             label = line[:match.start()].strip()
             qty, price, amount = (float(match.group(g).replace(",", "")) for g in ("qty", "price", "amount"))
@@ -2206,7 +2227,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 above = rows[position - 1] if position > 0 and rows[position - 1].page == row.page else None
                 if above is not None and not any(_RECEIPT_QTY_RE.search(c.text) for c in above.cells):
                     product_cells += above.cells
-                if any(NON_FUEL_PATTERNS.search(c.text) or self._names_fuel_and_additive(c.text) for c in product_cells):
+                if any(is_non_fuel(c.text) or self._names_fuel_and_additive(c.text) for c in product_cells):
                     continue
                 fuel_cell = next((c for c in product_cells if self._fuel(c.text) is not None), None)
                 fuel = None

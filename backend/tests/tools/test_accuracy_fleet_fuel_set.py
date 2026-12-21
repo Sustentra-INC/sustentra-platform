@@ -77,9 +77,26 @@ def test_a_record_is_never_taken_by_two_rows_and_an_extra_one_is_counted(built: 
     assert all(p[1] is not None for p in pairs) and extra == 1  # the third record belongs to no row
 
 
-def test_a_wrong_vehicle_with_the_right_quantity_is_wrong_and_a_wrong_fuel_too(built: Path) -> None:
+def test_a_wrong_fuel_on_the_right_vehicle_is_wrong_and_a_wrong_vehicle_is_unpaired(built: Path) -> None:
     rows = cmp.read_key(built / "key.csv")["pump_receipt_quayside.pdf"]
-    record = _record("2025-06-18", "Unit 9", "12.75", fuel="diesel")
-    score, _ = cmp.score_document(rows, cmp.Reading(records=[record]), "p.pdf", "ai_first")
-    assert score.fields["vehicle_or_equipment_id"] == {cmp.WRONG: 1} and score.fields["fuel_type"] == {cmp.WRONG: 1}
+    score, _ = cmp.score_document(rows, cmp.Reading(records=[_record("2025-06-18", "Unit 5", "12.75", fuel="diesel")]),
+                                  "p.pdf", "ai_first")
+    assert score.fields["fuel_type"] == {cmp.WRONG: 1} and score.fields["vehicle_or_equipment_id"] == {cmp.MATCH: 1}
     assert score.fields["activity_quantity"] == {cmp.MATCH: 1} and score.fields["transaction_date"] == {cmp.MATCH: 1}
+
+
+def test_a_row_is_never_paired_with_a_record_of_another_vehicle(built: Path) -> None:
+    rows = cmp.read_key(built / "key.csv")["pump_receipt_quayside.pdf"]
+    wrong = _record("2025-06-18", "Unit 9", "12.75", fuel="gasoline")
+    pairs, extra = cmp.pair_rows(rows, [wrong])
+    assert pairs[0][1] is None and extra == 1  # one record, one row: unpaired both ways, not scored twice
+    score, _ = cmp.score_document(rows, cmp.Reading(records=[wrong]), "p.pdf", "ai_first")
+    assert score.fields["activity_quantity"] == {cmp.MISSED: 1} and score.extra_records == 1
+    day = [r for r in cmp.read_key(built / "key.csv")["card_statement_ironbridge.pdf"] if r.date == "2025-03-03"]
+    mixed = [_record("2025-03-03", "Unit 99", "14.2"), _record("2025-03-03", "Unit 12", "8"),
+             _record("2025-03-03", "Unit 07", "31.5")]
+    got, _ = cmp.pair_rows(day, mixed)
+    assert all(r is not mixed[0] for _, r in got)  # the Unit 99 record is no key row's: no row takes it
+    assert got[2][1] is mixed[2]
+    one = cmp.pair_rows(day[:1], [_record("2025-03-03", "Unit 12", "14.2")])[0]
+    assert one[0][1] is not None

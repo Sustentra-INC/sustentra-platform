@@ -72,8 +72,11 @@ from backend.app.services import printed_numbers as pn
 from backend.app.services.extraction_service import AI_MAY_READ
 from backend.app.services.mobile_combustion_extractor import (
     MOBILE_FUELS,
-    NON_FUEL_PATTERNS,
+    HARD_NON_FUEL_PATTERNS,
+    MONEY_PATTERNS,
     biodiesel_blend_fuel,
+    is_non_fuel,
+    mask_card_numbers,
     normalize_mobile_fuel,
 )
 from backend.app.services.ai_extraction import (
@@ -216,6 +219,10 @@ class TypeSpec:
     # False: two records are one only when their quantity was read from the same source line (a row repeated across a
     # page break or part overlap); two genuine rows with the same keys (two fill-ups on one day) stay two.
     merge: bool = True
+    # The fields that decide whether two records of one day can be one (the first both sides print: equal or the same
+    # place). Default the meter, then the facility; fleet fuel: the vehicle, then the card.
+    fit_fields: tuple[str, ...] = ("meter_number", "facility_name")
+    mask_cards: bool = False  # a card number in a stored value or its source text is masked (****1234) before it is kept
     keep_order: bool = False  # records are listed by day, then in the order they are printed (default: by day, then identity)
     pair_last: bool = True  # one record left on each side after matching are paired (off for many-row documents)
     contradictions: tuple[str, ...] = CONTRADICTIONS
@@ -633,14 +640,23 @@ def mobile_fuel_of(text: str) -> str | None:
 
 
 def drop_non_fuel_line(readings: Mapping[str, str]) -> str | None:
-    """A card statement line that is no fuel purchase: a car wash, DEF, oil, merchandise, a fee or tax (the rules skip the
-    same lines), or a total on the vehicle column."""
+    """A card statement line that is no fuel purchase: a car wash, DEF, oil, merchandise, a fee or a tax (the rules skip
+    the same lines), or a total on the vehicle column. A line that names a fuel and has a fuel quantity ("Diesel - tax
+    exempt", "Unleaded (incl. excise)", 31.5 gal) is a purchase whatever tax or fee words it carries; DEF and the like
+    never are."""
 
     if _TOTAL_FUEL.match(readings.get("vehicle_or_equipment_id", "")):
         return "total_row"
-    if NON_FUEL_PATTERNS.search(readings.get("fuel_type", "").lower()):
-        return "non_fuel_line"
-    return None
+    text = readings.get("fuel_type", "")
+    if not is_non_fuel(text):
+        return None
+    unit = readings.get("activity_quantity:unit", "")
+    money_only = HARD_NON_FUEL_PATTERNS.search(text) is None
+    if money_only and fuel_units.canonical_unit(unit) is not None and normalize_mobile_fuel(MONEY_PATTERNS.sub(" ", text)):
+        return None
+    return "non_fuel_line"
+
+
 
 
 def canonical_quantity(canonical_type_id: str, number: float, unit: str, record: Mapping[str, Any] | None = None,
@@ -752,6 +768,18 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
         return Value(name, raw, fuel, None, reference, confidence, located,
                      flags=() if listed else ("value_not_in_allowed_values",))
     return Value(name, raw, raw, None, reference, confidence, located)
+
+
+def _masked(value: Value) -> Value:
+    """The value with every card number in it, in what it reads or in the text it was found in, as ****1234: a card
+    number is never stored (the mobile rules mask the same fields the same way)."""
+
+    reference = copy.deepcopy(value.source_reference)
+    for key in ("text_snippet", "context", "quote"):
+        if key in reference:
+            reference[key] = mask_card_numbers(reference.get(key))
+    return replace(value, raw=mask_card_numbers(value.raw), normalized=mask_card_numbers(value.normalized),
+                   source_reference=reference)
 
 
 # --- records -----------------------------------------------------------------------------------------------------
@@ -944,13 +972,15 @@ def _overlap(a: tuple[Any, Any], b: tuple[Any, Any]) -> bool:
     return str(s1) <= str(e2) and str(s2) <= str(e1)
 
 
-def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any]) -> bool:
-    meter_a, meter_b = a("meter_number"), b("meter_number")
-    if meter_a and meter_b:
-        return _code(meter_a) == _code(meter_b)
-    site_a, site_b = a("facility_name"), b("facility_name")
-    if site_a and site_b:
-        return same_place(site_a, site_b)
+def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any],
+                    fields: Sequence[str] = ("meter_number", "facility_name")) -> bool:
+    """Two records can be one record: the first of ``fields`` both print is the same (a place: the same or inside the
+    other); when one side prints none of them, nothing says they differ."""
+
+    for name in fields:
+        left, right = a(name), b(name)
+        if left and right:
+            return same_place(left, right) if name == "facility_name" else _code(left) == _code(right)
     return True
 
 
@@ -971,6 +1001,11 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
 
     period, identity = (spec.period, spec.identity) if spec is not None else (PERIOD, IDENTITY)
 
+    fields = spec.fit_fields if spec is not None else ("meter_number", "facility_name")
+
+    def fit(x: Callable[[str], Any], y: Callable[[str], Any]) -> bool:
+        return _identities_fit(x, y, fields)
+
     def ident(get: Callable[[str], Any]) -> str:
         return _identity(get, identity)
 
@@ -988,7 +1023,7 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
         if not (start and end):
             continue
         same = [j for j in free_rules if gets[j](period[0]) == start and gets[j](period[-1]) == end
-                and _identities_fit(ai[i].get, gets[j])]
+                and fit(ai[i].get, gets[j])]
         if len(same) > 1:
             same = [j for j in same if ident(gets[j]) and ident(gets[j]) == ident(ai[i].get)] or same[:0]
         if len(same) == 1:
@@ -1002,6 +1037,7 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
             if not (start and end and quantity is not None):
                 continue
             alike = [j for j in free_rules if gets[j](period[0]) == start and gets[j](period[-1]) == end
+                     and fit(ai[i].get, gets[j])
                      and _same_quantity(quantity, rules[j].get("activity_quantity"))]
             own = ident(ai[i].get)
             best = [j for j in alike if own and ident(gets[j]) == own] or alike
@@ -1012,8 +1048,8 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
             day = ai[i].get(edge)
             if not day:
                 continue
-            same = [j for j in free_rules if gets[j](edge) == day and _identities_fit(ai[i].get, gets[j])]
-            mine = [k for k in free_ai if ai[k].get(edge) == day and _identities_fit(ai[k].get, gets[same[0]])] \
+            same = [j for j in free_rules if gets[j](edge) == day and fit(ai[i].get, gets[j])]
+            mine = [k for k in free_ai if ai[k].get(edge) == day and fit(ai[k].get, gets[same[0]])] \
                 if len(same) == 1 else []
             if len(same) == 1 and mine == [i]:
                 take(i, same[0])
@@ -1251,12 +1287,13 @@ class AiFirstExtraction:
                 if isinstance(verdict, str):
                     dropped_here[verdict] += 1
                     return None
-                return verdict
+                return _masked(verdict) if spec.mask_cards else verdict
 
             document_values = [v for v in (checked(r) for r in output.document_values) if v is not None]
             kept_records = []
             for raw in output.records:
                 readings = {str(r.field_name): " ".join(str(r.value).split()) for r in raw.readings}
+                readings.update({f"{r.field_name}:unit": str(r.unit) for r in raw.readings if r.unit})
                 reason = "total_row" if _TOTAL_FUEL.match(readings.get("fuel_type", "")) else (
                     spec.drop_record(readings) if spec.drop_record is not None else None)
                 if reason:
@@ -1628,7 +1665,8 @@ FLEET_FUEL_SPEC = register(TypeSpec(
     noun="card statement, log or receipt", document_kinds=("fuel_card_statement", "fuel_log", "other"),
     kinds=frozenset({"fuel_card_statement", "fuel_log"}), kind_field="fuel_type", kind_value=FROM_RECORD,
     allowed_kind_values=MOBILE_FUEL_VALUES, quantity=quantity_as_mobile_fuel, fuel_reader=mobile_fuel_of,
-    drop_record=drop_non_fuel_line, opt_in=True, merge=False, keep_order=True, pair_last=False, period=("transaction_date",),
+    drop_record=drop_non_fuel_line, opt_in=True, merge=False, keep_order=True, pair_last=False, mask_cards=True,
+    fit_fields=("vehicle_or_equipment_id", "card_number"), period=("transaction_date",),
     reopens_halts=False,  # every halt of the mobile rules stays (EV charging, no vehicle fuel named, unreadable): none is marked reopenable
     identity=("vehicle_or_equipment_id", "card_number"),
     key_fields=("vehicle_or_equipment_id", "card_number", "transaction_id"),

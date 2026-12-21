@@ -463,10 +463,62 @@ def test_identical_same_day_rows_pair_in_order_and_an_extra_one_stays_alone() ->
     assert pairs[:2] == [(0, 0), (1, 1)] and pairs[2:] == [(2, None)]  # no "one left on each side" pairing
 
 
-def test_a_vehicle_read_differently_still_pairs_on_the_day_and_quantity() -> None:
+def test_a_vehicle_printed_differently_is_never_paired_across_the_difference() -> None:
     ai = [_ai_row("2025-03-03", "12", 14.2, "a")]
     rule = [_rule_row("2025-03-03", "Unit 12", 14.2), _rule_row("2025-03-03", "Unit 07", 31.5)]
+    assert sorted(af.match(ai, rule, af.FLEET_FUEL_SPEC), key=str) == sorted(
+        [(0, None), (None, 0), (None, 1)], key=str)  # two ids that differ: two records, each flagged by a person
+
+
+def test_a_record_with_no_vehicle_on_one_side_still_pairs_on_day_and_quantity() -> None:
+    ai = [_ai_row("2025-03-03", "", 14.2, "a")]
+    rule = [_rule_row("2025-03-03", "Unit 12", 14.2), _rule_row("2025-03-03", "Unit 07", 31.5)]
     assert af.match(ai, rule, af.FLEET_FUEL_SPEC)[0] == (0, 0)
+
+
+def test_fleet_rows_of_one_day_never_pair_across_two_different_vehicles() -> None:
+    ai = [_ai_row("2025-03-03", "U07", 20, "a"), _ai_row("2025-03-03", "U12", 10, "b"),
+          _ai_row("2025-03-03", "U12", 20, "c"), _ai_row("2025-03-03", "U07", 30, "d")]
+    rule = [_rule_row("2025-03-03", "U12", 10), _rule_row("2025-03-03", "U12", 20),
+            _rule_row("2025-03-03", "U07", 10), _rule_row("2025-03-03", "U07", 30)]
+    pairs = dict(af.match(ai, rule, af.FLEET_FUEL_SPEC))
+    assert pairs[1] == 0 and pairs[2] == 1 and pairs[3] == 3
+    assert pairs.get(0) in (None, 2)  # U07 20 is never U12 20 (rule 1)
+    assert 1 not in [j for i, j in pairs.items() if i == 0]
+
+
+def test_a_vehicle_the_rules_did_not_read_does_not_pull_another_vehicles_row() -> None:
+    ai = [_ai_row("2025-03-03", "U07", 99, "a"), _ai_row("2025-03-03", "U12", 5, "b")]
+    rule = [_rule_row("2025-03-03", "U12", 5)]
+    pairs = af.match(ai, rule, af.FLEET_FUEL_SPEC)
+    assert (1, 0) in pairs and (0, None) in pairs
+
+
+def _facility_row(facility: str, quantity: float, line: str) -> af.AiRecord:
+    record = af.AiRecord()
+    for name, value in (("service_period_start", "2025-02-10"), ("service_period_end", "2025-02-10"),
+                        ("facility_name", facility), ("fuel_type", "propane")):
+        record.add(af.Value(name, str(value), value, None, {}, 0.8, True))
+    record.add(af.Value("activity_quantity", str(quantity), quantity, "gal", {"source_reference_id": line}, 0.8, True))
+    return record
+
+
+def _facility_rule(facility: str, quantity: float) -> dict[str, dict[str, Any]]:
+    def item(value: Any, unit: str | None = None) -> dict[str, Any]:
+        return {"normalized_value": value, "unit": unit, "raw_value": str(value), "validation_flags": []}
+
+    return {"service_period_start": item("2025-02-10"), "service_period_end": item("2025-02-10"),
+            "facility_name": item(facility), "fuel_type": item("propane"), "activity_quantity": item(quantity, "gal")}
+
+
+def test_other_fuels_same_day_rows_never_pair_across_two_different_sites() -> None:
+    ai = [_facility_row("North", 500, "a"), _facility_row("North", 300, "b"), _facility_row("South", 500, "c"),
+          _facility_row("South", 200, "d")]
+    rule = [_facility_rule("North", 450), _facility_rule("North", 300), _facility_rule("South", 500),
+            _facility_rule("South", 200)]
+    pairs = dict(af.match(ai, rule, af.OTHER_FUELS_SPEC))
+    assert pairs[1] == 1 and pairs[2] == 2 and pairs[3] == 3
+    assert pairs[0] != 2  # North 500 is not South 500
 
 
 def test_a_quantity_read_differently_pairs_with_the_one_row_left_so_the_difference_is_flagged_not_doubled() -> None:
@@ -499,3 +551,81 @@ def test_the_spec_is_in_the_harness_run() -> None:
 
     assert "fleet_fuel" in cmp.switched_on().split(",")
     assert "fleet_fuel" in af.chosen_specs(settings(ai_first_types=cmp.switched_on()))
+
+
+# --- a card number is never stored ---------------------------------------------------------------------------------
+
+LUHN_CARD = "4111111111111111"  # a Luhn-valid test number: fictional
+
+
+def test_a_full_card_number_the_ai_reads_is_stored_masked_with_its_source_text() -> None:
+    rows = [*HEAD, (1, f"03/03/2025 | {LUHN_CARD} | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | 49.70")]
+    doc = Doc(rows)
+    reply = statement_reply(rows, [FIRST])
+    outcome, _ = statement_run(rows, reply)
+    card = next(i for i in items_of(outcome, "card_number") if i["record_index"] in (None, 1))
+    assert card["normalized_value"] == "****1111" and card["raw_value"] == "****1111"
+    assert LUHN_CARD not in str(outcome.outcome.result)
+    assert doc.cells[(FIRST, 1)][0] == LUHN_CARD  # the document does print it: only the stored record is masked
+
+
+def test_a_card_number_inside_another_value_or_its_quote_is_masked_too() -> None:
+    rows = [*HEAD, (1, f"03/03/2025 | 4417 | Unit 12 card {LUHN_CARD} | Pinecrest Fuel | Unleaded | 14.2 | 49.70")]
+    outcome, _ = statement_run(rows, statement_reply(rows, [FIRST]))
+    assert LUHN_CARD not in str(outcome.outcome.result)
+
+
+def test_other_specs_keep_their_values_as_printed() -> None:
+    assert not af.OTHER_FUELS_SPEC.mask_cards and not af.NATURAL_GAS.mask_cards and af.FLEET_FUEL_SPEC.mask_cards
+
+
+# --- fuel lines with tax or fee wording are fuel; DEF and fuel surcharges are not ------------------------------------
+
+REAL_FUEL = ["Diesel - tax exempt", "Off-road Diesel Tax Free", "Unleaded (incl. excise)", "Diesel incl. federal excise tax",
+             "Regular Unleaded w/ discount", "Diesel (tax paid)"]
+NOT_FUEL = ["DEF", "Diesel Exhaust Fluid", "Fuel Surcharge", "Federal excise tax - diesel", "Car Wash", "Processing fee",
+            "Discount", "Motor oil"]
+
+
+@pytest.mark.parametrize("text", REAL_FUEL)
+def test_the_rules_reader_reads_a_fuel_line_with_tax_wording_as_fuel(text: str) -> None:
+    from backend.app.services.mobile_combustion_extractor import is_non_fuel, normalize_mobile_fuel
+
+    assert not is_non_fuel(text) and normalize_mobile_fuel(text) is not None
+
+
+@pytest.mark.parametrize("text", NOT_FUEL)
+def test_the_rules_reader_still_skips_non_fuel_lines(text: str) -> None:
+    from backend.app.services.mobile_combustion_extractor import is_non_fuel, normalize_mobile_fuel
+
+    assert is_non_fuel(text) and normalize_mobile_fuel(text) is None
+
+
+@pytest.mark.parametrize("text", REAL_FUEL)
+def test_the_ai_never_drops_a_fuel_line_for_its_tax_wording(text: str) -> None:
+    assert af.drop_non_fuel_line({"fuel_type": text, "activity_quantity:unit": "gal"}) is None
+    assert af.drop_non_fuel_line({"fuel_type": text}) is None
+
+
+@pytest.mark.parametrize("text", NOT_FUEL)
+def test_the_ai_drops_non_fuel_lines_with_no_fuel_quantity(text: str) -> None:
+    assert af.drop_non_fuel_line({"fuel_type": text}) == "non_fuel_line"
+
+
+@pytest.mark.parametrize("text", ["DEF", "Diesel Exhaust Fluid", "Car Wash"])
+def test_def_and_the_like_drop_even_with_gallons(text: str) -> None:
+    assert af.drop_non_fuel_line({"fuel_type": text, "activity_quantity:unit": "gal"}) == "non_fuel_line"
+
+
+def test_a_fuel_with_a_fee_word_and_gallons_is_a_purchase() -> None:
+    assert af.drop_non_fuel_line({"fuel_type": "Diesel fuel surcharge", "activity_quantity:unit": "gal"}) is None
+    assert af.drop_non_fuel_line({"fuel_type": "Diesel fuel surcharge"}) == "non_fuel_line"
+
+
+def test_a_statement_with_a_tax_exempt_line_reads_that_purchase_in_both_readers() -> None:
+    rows = [*HEAD, (1, "03/03/2025 | 4417 | Unit 12 | Pinecrest Fuel | Diesel - tax exempt | 14.2 | 40.00")]
+    reply = statement_reply(rows, [FIRST])
+    outcome, ctx = statement_run(rows, reply)
+    assert [i["normalized_value"] for i in ctx["rules"]["items"] if i["field_name"] == "activity_quantity"] == [14.2]
+    assert [i["normalized_value"] for i in items_of(outcome, "activity_quantity")] == [14.2]
+    assert outcome.held is None

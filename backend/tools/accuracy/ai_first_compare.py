@@ -259,7 +259,7 @@ def pair_rows(rows: Sequence[KeyRow], records: Sequence[Mapping[str, Mapping[str
     """Each key row with its record (None: no record), and how many records no key row took.
 
     A row is paired by its day or period. A day taken by several records (a fleet fuel statement: two fill-ups on one
-    day) is narrowed by the meter, then the vehicle, then the quantity; of the records that still fit, the first free one is
+    day) is narrowed by the meter, then the vehicle (never a record that names another vehicle), then the quantity; of the records that still fit, the first free one is
     taken, so rows that read alike (same day, vehicle and quantity) pair in order and no record is taken twice."""
 
     free = list(range(len(records)))
@@ -270,19 +270,21 @@ def pair_rows(rows: Sequence[KeyRow], records: Sequence[Mapping[str, Mapping[str
         same = [i for i in free if days[i] == want]
         if row.meter and len(same) > 1:
             same = [i for i in same if _code(_value(records[i].get("meter_number"))) == _code(row.meter)]
+        if row.vehicle and row.date:  # never across a different vehicle: an error is then one error, not two
+            same = [i for i in same if not _value(records[i].get("vehicle_or_equipment_id"))
+                    or _code(_value(records[i].get("vehicle_or_equipment_id"))) == _code(row.vehicle)]
         pick = same[0] if len(same) == 1 else None
         if len(same) > 1 and row.date:  # many purchases on one day
-            if row.vehicle:
-                by_vehicle = [i for i in same if _code(_value(records[i].get("vehicle_or_equipment_id"))) == _code(row.vehicle)]
-                same = by_vehicle or same
+            named = [i for i in same if _value(records[i].get("vehicle_or_equipment_id"))]
+            same = named or same  # a record naming the vehicle first, then one that names none
             by_quantity = [i for i in same if quantity_matches(row, records[i])]
             same = by_quantity or same
             pick = same[0]
         out.append((row, records[pick] if pick is not None else None))
         if pick is not None:
             free.remove(pick)
-    if len(rows) == 1 and len(records) == 1 and out[0][1] is None:
-        out, free = [(rows[0], records[0])], []
+    if len(rows) == 1 and len(records) == 1 and out[0][1] is None and not rows[0].date:
+        out, free = [(rows[0], records[0])], []  # a period read differently: still the one record (not a purchase)
     return out, len(free)
 
 
