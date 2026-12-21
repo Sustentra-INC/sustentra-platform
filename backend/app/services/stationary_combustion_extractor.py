@@ -2509,7 +2509,9 @@ class StationaryCombustionExtractor:
         # is split exactly as the CSV parser joined it (" | "), so each part keeps its column.
         for cell in (c for c in cells if not c.box):
             if str(cell.block_id or "").startswith(_CSV_BLOCK_PREFIX):
-                numbered = [(i, " ".join(p.split())) for i, p in enumerate(cell.text.split(" | "), start=1)]
+                # The text was stripped, which cut the separator off a row whose first or last cell is empty ("4.2 |",
+                # "| 4.2"): put the spaces back so an empty edge cell is still a cell and every column keeps its place.
+                numbered = [(i, " ".join(p.split())) for i, p in enumerate(f" {cell.text} ".split(" | "), start=1)]
             else:
                 numbered = list(enumerate((" ".join(p.split()) for p in _LINE_PARTS_RE.split(cell.text)), start=1))
             parts = [(i, p) for i, p in numbered if p]
