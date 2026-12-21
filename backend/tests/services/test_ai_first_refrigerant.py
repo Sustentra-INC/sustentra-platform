@@ -155,10 +155,10 @@ def test_labour_parts_and_a_total_row_the_ai_reads_as_records_are_dropped_and_th
     doc = Doc(INVOICE)
     labour = {"readings": [doc.reading("service_date", FIRST + 3, 0), doc.reading("equipment_id", FIRST + 3, 1),
                            doc.reading("refrigerant_type", FIRST + 3, 2, value="Labour"),
-                           doc.reading("refrigerant_added", FIRST + 3, 2, "lb", value="5.5")
+                           doc.reading("refrigerant_added", FIRST + 3, 2, "hrs", value="5.5")
                            | {"quote": "Technician labour 5.5 hrs", "line": "L1"}]}
     parts = {"readings": [doc.reading("refrigerant_type", FIRST + 4, 2, value="Filter drier x2"),
-                          doc.reading("refrigerant_added", FIRST + 4, 2, "lb", value="2")]}
+                          doc.reading("refrigerant_added", FIRST + 4, 2, "ea", value="2")]}
     total = {"readings": [doc.reading("equipment_id", FIRST + 5, 0, value="Total"),
                           doc.reading("refrigerant_added", FIRST + 5, 1, "lb")]}
     reply = invoice_reply(INVOICE, [FIRST, FIRST + 1, FIRST + 2], extra=[labour, parts, total])
@@ -565,3 +565,48 @@ def test_the_spec_is_in_the_harness_run() -> None:
 
     assert "refrigerant" in cmp.switched_on().split(",")
     assert "refrigerant" in af.chosen_specs(settings(ai_first_types=cmp.switched_on()))
+
+
+# --- nothing is silently lost -------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("printed", ["—", "??", "n/a", "-"])
+def test_a_gas_text_that_is_no_word_is_kept_as_printed_flagged_and_holds_the_document(printed: str) -> None:
+    rows = [*HEAD, RTU1, (1, f"03/09/2025 | RTU-9 | {printed} | Top-off | 5.0 | 0")]
+    outcome, _ = invoice_run(rows, invoice_reply(rows, [FIRST, FIRST + 1]))
+    gas = by(outcome.outcome.result["items"], "refrigerant_type")[2]
+    assert gas["raw_value"] == printed and gas["normalized_value"] == printed
+    assert "value_not_in_allowed_values" in gas["validation_flags"]
+    assert outcome.held and "refrigerant other than" in outcome.held
+    assert "fuel_not_recognised" not in " ".join(str(w) for w in outcome.outcome.warnings)
+    assert accept_all(outcome.outcome.result).accept == []
+
+
+def test_a_truly_empty_gas_cell_stays_empty() -> None:
+    doc = Doc(INVOICE)
+    record = service(doc, FIRST)
+    record["readings"] = [r for r in record["readings"] if r["field_name"] != "refrigerant_type"]
+    record["readings"].append({**doc.reading("refrigerant_type", FIRST, 2), "value": " "})
+    outcome, _ = invoice_run(INVOICE, {**GOOD, "records": [record]})
+    assert "empty_value 1" in " ".join(str(w) for w in outcome.outcome.warnings)
+    assert not any(i["field_name"] == "refrigerant_type" and i["normalized_value"] == " " for i in outcome.outcome.result["items"])
+
+
+@pytest.mark.parametrize("readings", [
+    {"refrigerant_type": "R-410A top-up incl. parts", "refrigerant_added": "4.2", "refrigerant_added:unit": "lb"},
+    {"refrigerant_type": "Parts incl. R-22 charge"}, {"refrigerant_type": "Labour + HFC-134a"},
+    {"refrigerant_type": "Fee for HFO-1234yf"}, {"refrigerant_type": "Freight SF6 cylinder"},
+    {"refrigerant_type": "Parts and FM-200"}, {"refrigerant_type": "R-9999 labour"},
+    {"refrigerant_type": "Parts", "refrigerant_added": "4.2", "refrigerant_added:unit": "lb"},
+    {"refrigerant_type": "Travel", "refrigerant_recovered": "2", "refrigerant_recovered:unit": "kg"},
+])
+def test_a_line_with_a_gas_token_or_a_weight_of_gas_is_never_dropped(readings: dict[str, str]) -> None:
+    assert af.drop_non_refrigerant_line(readings) is None
+
+
+@pytest.mark.parametrize("readings", [
+    {"refrigerant_type": "Parts - filter drier"}, {"refrigerant_type": "Parts – filter drier"},
+    {"refrigerant_type": "Labour", "refrigerant_added": "5.5", "refrigerant_added:unit": "hrs"},
+    {"refrigerant_type": "Travel"}, {"refrigerant_type": "Sales tax"}, {"refrigerant_type": "Environmental fee"},
+])
+def test_only_pure_labour_parts_fee_tax_and_travel_lines_are_dropped(readings: dict[str, str]) -> None:
+    assert af.drop_non_refrigerant_line(readings) == "non_refrigerant_line"

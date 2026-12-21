@@ -754,15 +754,24 @@ _NOT_REFRIGERANT = re.compile(
     r"cylinder\s+(?:deposit|rental))(?![a-z0-9])", re.IGNORECASE)
 
 
+_GAS_TOKEN = re.compile(r"(?<![a-z0-9])(?:(?:r|hfc|hcfc|hfo|cfc|pfc)[- ]?\d|sf6|fm[- ]?200)", re.IGNORECASE)
+_MASS_UNITS = frozenset({"lb", "lbs", "kg", "oz", "g", "pound", "pounds", "kilogram", "kilograms"})
+
+
 def drop_non_refrigerant_line(readings: Mapping[str, str]) -> str | None:
     """A line that is no refrigerant: a total (in the gas or the equipment column), or labour, parts, travel, fees, tax and
-    the like that name no gas. A line that names a gas is a refrigerant line whatever else it says ("R-410A (labour
+    the like that name no gas and carry no amount of gas by weight. A line that names a gas is a refrigerant line whatever else it says ("R-410A (labour
     included)"). An unknown gas ("Nitrogen") is no such line: it is kept as printed and holds the document."""
 
     if _TOTAL_FUEL.match(readings.get("equipment_id", "")) or _TOTAL_FUEL.match(readings.get("refrigerant_type", "")):
         return "total_row"
     text = readings.get("refrigerant_type", "")
-    if text and find_refrigerant(text) is None and _NOT_REFRIGERANT.search(text):
+    if _GAS_TOKEN.search(text) or find_refrigerant(text) is not None:
+        return None
+    if any(readings.get(f"{name}:unit", "").strip().lower().rstrip(".") in _MASS_UNITS and readings.get(name, "").strip()
+           for name in ("refrigerant_added", "refrigerant_recovered")):
+        return None  # an amount of gas by weight is a refrigerant amount whatever the line is called
+    if text and _NOT_REFRIGERANT.search(text):
         return "non_refrigerant_line"
     return None
 
@@ -891,6 +900,8 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
             # A spec of several fuels: a fuel it cannot map (gasoline, biodiesel B20, a name of its own) is kept as the
             # fuel the record prints, outside the spec's fuels, so the document is held, never read without its fuel.
             fuel = fuel_of(raw, ())
+            if fuel is None and spec.kind_ok is not None:
+                fuel = raw  # text that is no word ("—", garbled): kept as printed, flagged, and the document is held
         if fuel is None:
             return "fuel_not_recognised"
         # The rules flag a fuel outside the catalog's list the same way: it is kept for a person, never defaulted.
