@@ -655,8 +655,9 @@ def test_the_last_four_are_the_whole_numbers_true_last_four_and_a_number_over_19
 def test_a_luhn_number_in_the_card_column_of_a_fleet_statement_is_masked_and_other_columns_are_not() -> None:
     rows = [*HEAD, (1, f"03/03/2025 | {LUHN_CARD} | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | 49.70")]
     assert "****1111" in _texts(pdf(rows)) and LUHN_CARD not in _texts(pdf(rows))
-    elsewhere = [*HEAD, (1, f"03/03/2025 | 4417 | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | {LUHN_CARD}")]
-    assert LUHN_CARD in _texts(pdf(elsewhere))  # the amount column is no card column
+    elsewhere = [*HEAD[:3], (1, "Date | Card | Vehicle | Account | Product | Gallons | Amount"),
+                 (1, f"03/03/2025 | 4417 | Unit 12 | {LUHN_CARD} | Unleaded | 14.2 | 49.70")]
+    assert LUHN_CARD in _texts(pdf(elsewhere))  # an Account column keeps its number, whatever the document is
 
 
 def test_a_luhn_number_in_the_card_column_of_a_csv_and_an_xlsx_is_masked() -> None:
@@ -678,6 +679,59 @@ def test_a_luhn_number_in_the_card_column_of_a_csv_and_an_xlsx_is_masked() -> No
     sheet = _sheet({("Log", 1): ["Date", "Card", "Vehicle", "Account"], ("Log", 2): ["2025-04-02", LUHN_CARD, "VAN-4", LUHN_CARD]})
     shown = _texts(sheet)
     assert "2025-04-02 | ****1111 | VAN-4 | " + LUHN_CARD in shown
+
+
+def test_a_header_line_of_column_names_with_card_makes_every_16_digit_number_of_the_document_a_card() -> None:
+    rows = [(1, "Ironbridge Fleet Fuel - Statement"), (1, "Date Card Vehicle Fuel Gallons"),
+            (1, f"03/03/2025 {LUHN_CARD} Unit 12 Unleaded 14.2"), (1, f"03/04/2025 {GROUPED} Unit 07 Diesel 31.5")]
+    shown = _texts(pdf(rows))
+    assert LUHN_CARD not in shown and GROUPED not in shown and shown.count("****1111") >= 2
+    assert "Date Card Vehicle Fuel Gallons" in shown
+
+
+def test_a_card_header_on_page_one_covers_the_rows_of_page_two_and_a_later_part() -> None:
+    rows = [*HEAD, (1, "03/03/2025 | 4417 | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | 49.70"),
+            (2, f"Unit 07 trip card record {LUHN_CARD} Diesel 31.5"), (3, f"{GROUPED} Unit 03 Diesel 22.0")]
+    shown = _texts(pdf(rows))
+    assert LUHN_CARD not in shown and GROUPED not in shown
+
+
+def test_a_document_with_no_card_header_keeps_every_number_whatever_its_digits() -> None:
+    bill = pdf([(1, "Northwind Electric - Bill"), (1, "Pay by credit card or cheque"), (1, f"Reference {LUHN_CARD}"),
+                (1, f"Barcode {GROUPED}"), (1, LUHN_CARD)])
+    shown = _texts(bill)
+    assert LUHN_CARD in shown and GROUPED in shown
+    labelled = pdf([(1, "Ironbridge Fleet Fuel - Statement"), (1, "Date | Card | Vehicle | Account"),
+                    (1, f"Account Number {LUHN_CARD}"), (1, f"Customer {GROUPED}"), (1, f"Invoice {LUHN_CARD}")])
+    assert _texts(labelled).count(LUHN_CARD) >= 2 and GROUPED in _texts(labelled)  # card document, account wording: kept
+
+
+def test_a_csv_header_with_a_digit_is_a_header_and_a_section_row_does_not_replace_it() -> None:
+    import csv
+    import tempfile
+    from pathlib import Path
+
+    from backend.app.adapters.parsers.csv_parser import CsvParser
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "log.csv"
+        with path.open("w", newline="") as handle:
+            csv.writer(handle).writerows([["Date", "Card # (16)", "Vehicle", "Litres"], ["Truck A", "", "", ""],
+                                          ["2025-04-02", LUHN_CARD, "VAN-4", "58.2"]])
+        parsed = CsvParser().parse(str(path), document_id="D", processing_run_id="R")
+    output = parsed.model_dump() if hasattr(parsed, "model_dump") else parsed
+    shown = _texts(output)
+    assert "****1111" in shown and LUHN_CARD not in shown
+    from backend.app.services.ai_locator import _is_card_label
+
+    assert _is_card_label("Card # (16)") and _is_card_label("Card No. 16") and not _is_card_label("Truck A")
+
+
+@pytest.mark.parametrize("label", ["Acct/Card", "Account / Card", "Card/Acct", "Account/Card Number"])
+def test_a_label_that_pairs_account_and_card_is_a_card_label(label: str) -> None:
+    assert LUHN_CARD not in _texts(pdf([(1, f"{label} {LUHN_CARD}")]))
+    sheet = _texts(_sheet({("Log", 1): ["Date", label, "Vehicle"], ("Log", 2): ["2025-04-02", LUHN_CARD, "VAN-4"]}))
+    assert LUHN_CARD not in sheet and "****1111" in sheet
 
 
 def test_gas_and_electricity_bills_with_grouped_account_numbers_read_exactly_as_before() -> None:
