@@ -1321,7 +1321,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 "code": HALT_UNSUPPORTED,
                 "message": "No electricity quantity in kWh or MWh was found, so this is not purchased-"
                 "electricity evidence (for example a gas, fuel or water bill).",
-            })
+            }, ai_may_read=self._hold_note is None)
         if (other := self._other_service_note(rows)) is not None:
             notes.append(other)
         outcome = self._statement_bundle(rows, parser_output, targets, evidence_id, document_id, unit_hint,

@@ -200,7 +200,10 @@ def test_wanted_only_for_switched_on_types_and_gas_bills() -> None:
     assert not af.wanted(settings(ai_first_types=""), GAS, gas_rules, gas_output)
     assert not af.wanted(settings(ai_first_types="electricity"), GAS, gas_rules, gas_output)
     assert not af.wanted(settings(ai_suggestions_enabled=False), GAS, gas_rules, gas_output)
-    assert not af.wanted(settings(), GAS, {**gas_rules, "halt_reason": {"code": "unsupported_document"}}, gas_output)
+    halt = {**gas_rules, "halt_reason": {"code": "unsupported_document"}}
+    assert not af.wanted(settings(), GAS, halt, gas_output)  # a halt not marked as an unknown layout stays closed
+    assert af.wanted(settings(), GAS, {**halt, "halt_ai_may_read": True}, gas_output)
+    assert not af.wanted(settings(ai_first_types=""), GAS, {**gas_rules, "halt_reason": {"code": "x"}, "halt_ai_may_read": True}, gas_output)
     propane = copy.deepcopy(gas_rules)
     for item in propane["items"]:
         if item["field_name"] == "fuel_type":
@@ -481,3 +484,130 @@ def test_setting_on_runs_ai_first_in_the_pipeline(tmp_path: Any) -> None:
     held = _pipeline(tmp_path, settings(), None, FakeAI(gas_reply(rows, kind="electricity_bill")))
     assert held["pipeline_run"]["status"] == "partial"
     assert any(str(w).startswith(af.HELD) for w in held["pipeline_run"].get("warnings") or [])
+
+
+# --- a document the rules halted on: the AI reads it too -------------------------------------------------------------
+
+UNSEEN = [(1, "Northwind Statement"), (1, "Month | Dth used"), (1, "January 2025 | 1,840"),
+          (1, "February 2025 | 1,620")]  # no fuel named, only a heat unit: the gas reader halts
+
+
+def unseen_reply(*, quote: str = "1,840", kind: str = "natural_gas_bill") -> dict[str, Any]:
+    at = aliases(UNSEEN)
+    return {"document_kind": kind, "kind_quote": "Dth used", "kind_line": at["Dth used"], "document_values": [],
+            "records": [{"readings": [rd("service_period_start", "01/01/2025", "January 2025", at["January 2025"]),
+                                      rd("service_period_end", "01/31/2025", "January 2025", at["January 2025"]),
+                                      rd("activity_quantity", "1,840", quote, at["1,840"], "dth")]}]}
+
+
+def halted(rule_result: dict[str, Any]) -> None:
+    rule_result["items"] = []
+    rule_result["candidate_count"] = 0
+    rule_result["halt_reason"] = {"code": "unsupported_document", "message": "No therm quantity was found."}
+
+
+def test_halted_rules_and_ai_first_on_store_ai_suggested_records_and_drop_the_halt() -> None:
+    ai = FakeAI(unseen_reply())
+    outcome, _ = run(GAS, UNSEEN, ai, rules_edit=halted)
+    result = outcome.outcome.result
+    assert outcome.ran and len(ai.calls) == 1 and "halt_reason" not in result
+    quantity = by(result["items"], "activity_quantity")[None]
+    assert quantity["raw_value"] == "1,840" and quantity["validation_flags"].count(AI_SUGGESTED) == 1
+    assert af.AI_QUOTE_NOT_FOUND not in quantity["validation_flags"]  # located on the page
+    assert any(w.startswith(f"{af.SUMMARY}_halted_rules") for w in outcome.outcome.warnings)
+    assert accept_all(result).count == 0  # Accept all never takes an AI-only value
+
+
+def test_halted_rules_with_a_quote_not_on_the_page_is_flagged_and_never_bulk_accepted() -> None:
+    outcome, _ = run(GAS, UNSEEN, FakeAI(unseen_reply(quote="1,840 Dth used in January")), rules_edit=halted)
+    quantity = by(outcome.outcome.result["items"], "activity_quantity")[None]
+    assert af.AI_QUOTE_NOT_FOUND in quantity["validation_flags"] and AI_SUGGESTED in quantity["validation_flags"]
+    assert accept_all(outcome.outcome.result).count == 0
+
+
+def test_halted_rules_and_ai_confirming_another_kind_keeps_the_halt() -> None:
+    outcome, _ = run(GAS, UNSEEN, FakeAI(unseen_reply(kind="other")), rules_edit=halted)
+    assert outcome.outcome.result["halt_reason"]["code"] == "unsupported_document"
+    assert outcome.outcome.result["items"] == [] and outcome.held is None
+
+
+def test_halted_rules_and_ai_that_fails_keeps_the_halt_with_its_warning() -> None:
+    outcome, _ = run(GAS, UNSEEN, FakeAI(unseen_reply(), fail_at=0), rules_edit=halted)
+    assert outcome.outcome.result["halt_reason"]["code"] == "unsupported_document"
+    assert any(w.startswith(af.UNAVAILABLE) for w in outcome.outcome.warnings)
+
+
+def _halted_pipeline(tmp_path: Any, ai_settings: Settings, client: Any, rows: list[tuple[int, str]] | None = None,
+                     type_id: str = GAS) -> dict[str, Any]:
+    from backend.tests.services.test_pipeline_orchestration_service import (
+        FakeClassificationService,
+        FakeParserService,
+        _write_temp_text_file,
+    )
+
+    classified = {"status": "classified", "primary_canonical_type_id": type_id, "candidate_matches": [],
+                  "confidence": 0.9, "threshold": 0.5}
+    service = PipelineOrchestrationService(
+        parser_service=FakeParserService(pdf(rows or UNSEEN)),
+        classification_service=FakeClassificationService(classified),
+        pipeline_repository=InMemoryPipelineRunRepository(),
+        ai_extraction=AiExtraction(settings=ai_settings, client_factory=lambda s: client, ledger=FakeLedger()),
+        clock=lambda: "2026-12-15T00:00:00+00:00",
+        id_factory=lambda prefix, seed: f"{prefix}::{seed}",
+    )
+    return service.process_local_document(local_file_path=_write_temp_text_file(tmp_path), engagement_id="ENG-1",
+                                          org_id=ORG, persist_run=False)
+
+
+def test_pipeline_reads_a_halted_document_ai_first_and_leaves_it_halted_when_off(tmp_path: Any) -> None:
+    assert rules(GAS, pdf(UNSEEN)).get("halt_reason"), "the fictional layout must halt the rules"
+    on = _halted_pipeline(tmp_path, settings(), FakeAI(unseen_reply()))
+    assert not on["pipeline_run"].get("halt_reason") and on["pipeline_run"]["status"] == "partial"
+    assert any("No combusted fuel" in str(w) for w in on["pipeline_run"]["warnings"])  # the rules' own message stays
+    assert any(str(w).startswith(f"{af.SUMMARY}_halted_rules") for w in on["pipeline_run"]["warnings"])
+    assert "halt_ai_may_read" not in on["extraction_result"]
+    assert AI_SUGGESTED in by(on["extraction_result"]["items"], "activity_quantity")[None]["validation_flags"]
+    off = _halted_pipeline(tmp_path, settings(ai_first_types=""), FakeAI(unseen_reply()))
+    assert off["pipeline_run"]["halt_reason"]["code"] == "unsupported_document"
+    assert off["extraction_result"]["items"] == []
+    failed = _halted_pipeline(tmp_path, settings(), FakeAI(unseen_reply(), fail_at=0))
+    assert failed["pipeline_run"]["halt_reason"]["code"] == "unsupported_document"
+    assert any(str(w).startswith(af.UNAVAILABLE) for w in failed["pipeline_run"]["warnings"])
+
+
+# --- halts that stay closed: only "unknown layout / no quantity found" is reopened ---------------------------------------
+
+CLOSED = {
+    "plain_spaced_figure": (ELEC, [(1, "Harborview Electric Cooperative - Electricity Bill"), (1, "Usage | kWh"),
+                                   (1, "March 2025 | 12 345 678 kWh")]),
+    "forklift_title": (GAS, [(1, "Forklift propane log 2025"), (1, "Month | Gallons"), (1, "January 2025 | 120"),
+                             (1, "February 2025 | 100"), (1, "March 2025 | 90")]),
+    "mixed_fuel_columns": (GAS, [(1, "Fuel table"), (1, "Month | Diesel gal | Propane gal"),
+                                 (1, "Jan 2025 | 100 gal | 200 gal")]),
+    "steam": (GAS, [(1, "Metro District Steam Co purchased steam statement"), (1, "Month | Usage"),
+                    (1, "January 2025 | 1,840 therms")]),
+    "steam_no_unit": (GAS, [(1, "Metro District Steam Co purchased steam statement"), (1, "Month | Usage"),
+                            (1, "January 2025 | 1,840 units")]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CLOSED))
+def test_deliberate_holds_stay_halted_with_ai_first_on(tmp_path: Any, name: str) -> None:
+    type_id, rows = CLOSED[name]
+    halt = rules(type_id, pdf(rows))
+    assert halt.get("halt_reason") and not halt.get("halt_ai_may_read")
+    assert not af.wanted(settings(), type_id, halt, pdf(rows))
+    if name == "forklift_title":
+        return  # the pipeline re-types a forklift document as mobile fuel before this: no halt reaches AI-first
+    ai = FakeAI(unseen_reply())
+    result = _halted_pipeline(tmp_path, settings(), ai, rows, type_id)
+    assert not [c for c in ai.calls if "A rule-based reader checks what you give" in c["system"]]  # no AI-first read
+    assert result["pipeline_run"]["halt_reason"]["code"] == "unsupported_document"
+    assert result["extraction_result"]["items"] == [] and "halt_ai_may_read" not in result["extraction_result"]
+
+
+def test_only_unknown_layouts_are_marked_reopenable() -> None:
+    assert rules(GAS, pdf(UNSEEN))["halt_ai_may_read"] is True
+    no_quantity = rules(ELEC, pdf([(1, "Harborview Electric Bill"), (1, "Month | Consumed"),
+                                   (1, "March 2025 | see attached")]))
+    assert no_quantity["halt_ai_may_read"] is True

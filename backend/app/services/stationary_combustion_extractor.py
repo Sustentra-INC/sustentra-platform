@@ -811,6 +811,9 @@ class ExtractionOutcome:
     halt_reason: dict[str, str] | None = None
     records: int = 0
     notes: list[str] = field(default_factory=list)
+    # True only for a halt that means "this layout was not recognised / no quantity found". AI-first may read such a
+    # document; every other halt (a deliberate hold, steam, mixed fuels, no text) stays closed.
+    ai_may_read: bool = False
 
     def __post_init__(self) -> None:
         # A display-only field the bill does not print is left out, not kept as a missing placeholder.
@@ -1795,6 +1798,7 @@ class StationaryCombustionExtractor:
                         "named anywhere in the document, so it is not stationary-combustion evidence "
                         "(for example a water or electricity bill).",
                     },
+                    ai_may_read=not self._steam_bill(rows),
                 )
             # Run hours and fuel added, but no fuel named: leave the fuel empty for the reviewer.
             doc_fuel = Located("", [], None, 0.0)

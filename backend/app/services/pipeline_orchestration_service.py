@@ -25,7 +25,7 @@ from backend.app.repositories.extraction_result_repository import InMemoryExtrac
 from backend.app.repositories.type_confirmation_repository import InMemoryTypeConfirmationRepository
 from backend.app.services.type_confirmation import hold_values, lift_confirmed
 from backend.app.services import document_split as ds
-from backend.app.services.ai_extraction import AiExtraction
+from backend.app.services.ai_extraction import AiExtraction, AssistOutcome
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
 from backend.app.services import ai_fill_policy, ai_first_extraction, ai_read_progress, ai_value_check
@@ -51,7 +51,7 @@ from backend.app.services.electricity_extractor import (
 from backend.app.services.electricity_extractor import (
     ElectricityExtractor,
 )
-from backend.app.services.extraction_service import ExtractionService
+from backend.app.services.extraction_service import AI_MAY_READ, ExtractionService
 from backend.app.services.thermal_extractor import CANONICAL_TYPE_ID as THERMAL_TYPE_ID
 from backend.app.services.thermal_extractor import ThermalExtractor
 from backend.app.services.extraction_target_service import (
@@ -843,6 +843,25 @@ class PipelineOrchestrationService:
                 )
                 stage_statuses.candidate_generation = "completed"
                 overall_status = "partial" if unread_pages else "completed"
+                halted_first: Any = None
+                first_settings = getattr(self._ai_extraction, "settings", None) or get_settings()
+                if (extraction_result.get("halt_reason") and narrowed_to is None
+                        and ai_first_extraction.wanted(first_settings, canonical_type_id, extraction_result,
+                                                       parser_output)):
+                    # A rules halt on a type switched on for AI-first: the AI reads the document too. The halt stands
+                    # unless the AI confirms the kind and finds records (then every value is an AI-only suggestion).
+                    halted_rules = {k: v for k, v in extraction_result.items() if k != AI_MAY_READ}
+                    halted_first = self._ai_first_reader().run(
+                        parser_output=parser_output, rule_result=halted_rules, targets=extraction_targets,
+                        canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
+                        engagement_id=engagement_id, started=started, fallback=lambda: AssistOutcome(halted_rules))
+                    if halted_first.outcome.result.get("halt_reason"):
+                        warnings.extend(halted_first.outcome.warnings)
+                        halted_first = None
+                    else:
+                        extraction_result = halted_first.outcome.result
+                        overall_status = "partial"  # only the AI read it: nobody has checked its values
+                extraction_result = {k: v for k, v in extraction_result.items() if k != AI_MAY_READ}
                 if extraction_result.get("halt_reason"):
                     halt_reason = dict(extraction_result["halt_reason"])
                     stage_statuses.candidate_generation = "skipped"
@@ -877,8 +896,11 @@ class PipelineOrchestrationService:
                         )
 
                     ai_first_ran = False
-                    first_settings = getattr(self._ai_extraction, "settings", None) or get_settings()
-                    if ai_first_extraction.wanted(first_settings, canonical_type_id, extraction_result, parser_output):
+                    if halted_first is not None:
+                        # The rules halted and the AI read the document (above): its result is the reading.
+                        assist, ai_first_ran = halted_first.outcome, halted_first.ran
+                    elif ai_first_extraction.wanted(first_settings, canonical_type_id, extraction_result,
+                                                    parser_output):
                         # AI-first (AI_FIRST_TYPES): Sustentra's AI reads the values, the rules check them.
                         first = self._ai_first_reader().run(
                             parser_output=parser_output, rule_result=extraction_result, targets=extraction_targets,

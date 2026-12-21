@@ -31,6 +31,12 @@ a steam bill or an ambiguous thousands separator, stays a hold: the pipeline nev
    AI does not read the document as this kind of bill at all, every value is flagged ``ai_rules_contradict`` (never
    accepted in bulk) and the run gets a plain warning (``ai_first_held``); the document stays partial.
 
+**A document the rules halted on** (``halt_reason``: a layout they do not know) is read by the AI too, for a switched-on
+type. There is no rules check then: every value is ``ai_suggested`` (a person accepts it one by one, Accept all never
+takes it) and a quote not found on the page keeps its value flagged ``ai_quote_not_found``. The halt is dropped only when
+the AI reads the document as this kind of bill and finds records; when it does not (the kinds contradict, no records), the
+read stops, or the AI is unavailable, the halt stands as it was (a failed or stopped read adds its usual warning).
+
 A read that stops in the document (the monthly limit, the time, a failed call) keeps nothing the AI read: the rule
 result is returned as it was, with the usual "Read in part" warning. With the AI off, no organisation or no client,
 today's read (``AiExtraction.assist``) runs instead.
@@ -57,6 +63,7 @@ from backend.app.core.config import Settings
 from backend.app.domain import fuel_units
 from backend.app.services import document_parts as dp
 from backend.app.services import printed_numbers as pn
+from backend.app.services.extraction_service import AI_MAY_READ
 from backend.app.services.ai_extraction import (
     AI_CONFLICT,
     AI_DISAGREES,
@@ -172,13 +179,17 @@ def is_gas_bill(rule_result: Mapping[str, Any], parser_output: Mapping[str, Any]
 
 def wanted(settings: Settings, canonical_type_id: str | None, rule_result: Mapping[str, Any],
            parser_output: Mapping[str, Any]) -> bool:
-    """Whether this document is read AI-first. False (today's read) unless the type is switched on, the AI is on and
-    the rules did not hold the document."""
+    """Whether this document is read AI-first. False (today's read) unless the type is switched on and the AI is on.
+    A document the rules halted on is read too only when the halt is marked ``halt_ai_may_read`` (a layout they do not
+    know, no quantity found); every other halt stays. ``run`` keeps the halt unless the AI confirms the kind of document
+    and finds records (see the module docstring)."""
 
     if not canonical_type_id or canonical_type_id not in chosen_types(settings):
         return False
-    if not settings.ai_suggestions_enabled or rule_result.get("halt_reason"):
+    if not settings.ai_suggestions_enabled:
         return False
+    if rule_result.get("halt_reason") and not rule_result.get(AI_MAY_READ):
+        return False  # a deliberate hold, steam, mixed fuels, no text: only an unknown layout is reopened
     if canonical_type_id == GAS_TYPE:
         return is_gas_bill(rule_result, parser_output)
     return True
@@ -661,6 +672,19 @@ class AiFirstExtraction:
                 return AiFirstOutcome(AssistOutcome(rule_result, read.warnings, 0, dict(read.dropped),
                                                     read.cost_microusd, read.parts, read.not_read), ran=True)
             result, counts, held, records = self.combine(read, rule_result, targets, canonical_type_id, lines)
+            if rule_result.get("halt_reason"):
+                if held or not read.records:  # the AI does not confirm a readable bill of this kind: the halt stands
+                    logger.info("ai first: halt kept records=%d held=%s", len(read.records), bool(held))
+                    return AiFirstOutcome(AssistOutcome(rule_result, list(read.warnings), 0, dict(read.dropped),
+                                                        read.cost_microusd, read.parts), ran=True)
+                original = str((rule_result.get("halt_reason") or {}).get("message") or "")
+                result.pop("halt_reason", None)
+                result.pop(AI_MAY_READ, None)
+                if original:
+                    read.warnings.append(original)  # what the rules said stays visible beside the AI's read
+                read.warnings.append(f"{SUMMARY}_halted_rules: The rule-based reader could not read this document's "
+                                     "layout; Sustentra's AI read it and nobody has checked its values, so each one "
+                                     "needs a person.")
             warnings = [*read.warnings, _summary(read, counts, records)]
             if held:
                 warnings.append(f"{HELD}: {held}")
