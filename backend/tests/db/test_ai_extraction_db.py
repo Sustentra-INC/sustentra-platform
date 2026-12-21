@@ -117,3 +117,5 @@ def test_each_part_is_recorded_under_its_document_and_the_document_cost_is_their
     with tenant_transaction(S1Scope.tenant(ORG), ENGINE) as conn:
         assert ai_usage.document_spend_microusd_sync(conn, ORG, "DOC-1") == sum(r["cost_microusd"] for r in rows)
         assert ai_usage.document_spend_microusd_sync(conn, ORG, "DOC-2") == 0
+        assert ai_usage.document_usage_sync(conn, ORG, "DOC-1") == (sum(r["cost_microusd"] for r in rows), 3)
+        assert ai_usage.document_usage_sync(conn, ORG, "DOC-2") == (0, 0)

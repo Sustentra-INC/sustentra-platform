@@ -285,7 +285,7 @@ class AiFacility:
             return None if kept.get("none") else _from_record(kept)
         org_id = uuid.UUID(org_text)
         ledger = self._ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, document_id or str(parser_output.get("document_id") or "") or None)
         capped = spend.reached(fresh=False)
         try:
             engagement_uuid: uuid.UUID | None = uuid.UUID(engagement_id)
@@ -303,7 +303,7 @@ class AiFacility:
                                         sum(1 for _ in make_parts()), check=_check_saved)
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
-                log.stop(ai_read_progress.LIMIT)
+                log.stop(spend.stop_code)
             return None
         candidates: list[tuple[FacilitySuggestion, Any]] = []  # each part's verified site, with its reply
         not_read: str | None = None
@@ -320,12 +320,13 @@ class AiFacility:
                 continue
             if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call)
                 not_read = dp.not_read(lines, part) if lines else None
-                reason = dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)
+                reason = dp.STOP_REASONS.get(str(log.stop_reason), spend.stop_reason)
                 break
             if (read and spend.reached()) or (not read and capped):
                 not_read = dp.not_read(lines, part) if lines else None
+                reason = spend.stop_reason
                 if log is not None:
-                    log.stop(ai_read_progress.LIMIT)
+                    log.stop(spend.stop_code)
                 break
             if deadline is not None and not deadline.allows(CALL_WORST_CASE_S):
                 not_read, reason = (dp.not_read(lines, part) if lines else None), dp.TIME_REASON  # inline: the upload

@@ -133,3 +133,19 @@ def document_spend_microusd_sync(conn: Connection, org_id: uuid.UUID, document_i
     """What Sustentra's AI has cost for one document, all its parts and features together, in micro-USD."""
 
     return int(conn.execute(_DOCUMENT_SPEND, {"org_id": org_id, "document_id": document_id}).scalar_one())
+
+
+_DOCUMENT_USAGE = text(
+    """
+    SELECT COALESCE(SUM(cost_microusd), 0)::bigint AS cost, COUNT(*)::bigint AS calls
+    FROM ai_usage WHERE org_id = :org_id AND document_id = :document_id
+    """
+)
+
+
+def document_usage_sync(conn: Connection, org_id: uuid.UUID, document_id: str) -> tuple[int, int]:
+    """(micro-USD, calls) the ledger holds for one document, all its parts, features and passes together: what the
+    per-document limits are checked against."""
+
+    row = conn.execute(_DOCUMENT_USAGE, {"org_id": org_id, "document_id": document_id}).one()
+    return int(row.cost), int(row.calls)
