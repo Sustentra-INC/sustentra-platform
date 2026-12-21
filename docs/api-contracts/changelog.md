@@ -1,5 +1,9 @@
 # Changelog
 
+## Read workbook lists every kind of Excel file (21 Dec 2026)
+
+Front end only; no migration, no route or response change. The workbook picker for the company column (`GET /engagements/{id}/documents`, filtered in the client) now lists a file when its name ends `.xlsx`, `.xlsm` or `.xls` in any case, or when its stored `mime_type` is a spreadsheet type (a file with no extension). It matches what `POST .../company-workbook/locate` already accepts, so a workbook the server would read is no longer left out of the list.
+
 ## Per-document limits on Sustentra's AI reads (21 Dec 2026)
 
 No migration, no new route, no response shape change. New settings `AI_MAX_USD_PER_DOCUMENT` (default 10 USD, 40% of the monthly default) and `AI_MAX_PARTS_PER_DOCUMENT` (default 300 calls), both deployable from Parameter Store like `AI_MONTHLY_CAP_USD`. Before each AI call for a document, the document's total in the `ai_usage` ledger (all features and passes) is checked; at either limit the read stops the way the monthly cap stops it: what was read is kept and the existing `ai_read_in_part` warning names the pages not read, in the document's own words ("the limit on Sustentra's AI for one document is reached"; saved-read stop code `document_limit`). Monthly stops keep the monthly wording. `ai_read.stop_reason` (and each feature's) gains the value `document_limit` (contracts/processing_run.schema.json); its `stop_reason_text` is "the limit on Sustentra's AI for one document is reached". A client that switches on the value should treat an unknown one as a stop. All AI features share the document's budget; at the default, about 1,250 pages of one feature's read fit, so a very large document (2,000 pages) can stop before its end. Raising the limit later does not reopen a document already stopped; a re-upload gets a new budget. A normal bill or statement never reaches them. One huge file can no longer use up the organization's monthly cap.
