@@ -25,7 +25,7 @@ import copy
 import dataclasses
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -98,6 +98,158 @@ def norm(text: str) -> str:
     return " ".join(_DASHES.sub("-", text).casefold().split())
 
 
+# A card number is never shown to Sustentra's AI nor kept in a line it quotes. A number is a card only when it is Luhn-valid
+# (13-19 digits, grouped or not) AND the line, the cell or the table column it sits in is labelled as a card ("Card",
+# "Fuel card", "Card number", "Cardholder", "PAN"). An account, meter, NMI, MPAN, ESI ID, statement, invoice or PO number is
+# never masked, grouped or not, whatever else the document says.
+_CARD_LABEL = re.compile(r"\bcard(?:holder)?s?\b|\bpan\b", re.IGNORECASE)
+_NOT_CARD_LABEL = re.compile(
+    r"\b(?:account|acct|a/c|meter|nmi|mpan|mprn|esi|esiid|statement|invoice|inv|po|purchase\s+order|reference|ref|"
+    r"customer|contract|policy|order)\b", re.IGNORECASE)
+# "Acct/Card", "Account / Card": a label that pairs the two is a card label (the card wins).
+_PAIRED = re.compile(r"\b(?:acct|account|a/c)\s*[/&]\s*(?:fuel\s+)?card\b|\bcard\s*[/&]\s*(?:acct|account)\b", re.IGNORECASE)
+_PAIRED_HEADER = re.compile(
+    r"(?:(?:acct|account|a/c)\s*[/&]\s*(?:fuel\s+)?card|card\s*[/&]\s*(?:acct|account))(?:\s*(?:number|no\.?|num|#))?",
+    re.IGNORECASE)
+_COLUMN_WORDS = frozenset({"date", "vehicle", "unit", "driver", "fuel", "product", "gallons", "litres", "liters", "quantity",
+                           "qty", "merchant", "amount", "odometer", "plate", "truck", "station", "location"})
+_CARD_SHAPE = re.compile(
+    r"(?<![\d/.-])(?:\d{13,19}|\d{4}([ -])(?:\d{4}\1){1,3}\d{1,4}|\d{4}([ -])\d{6}\2\d{5})(?![\d/.-])")
+_ROW_SEPARATOR = " | "
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for position, char in enumerate(reversed(digits)):
+        n = int(char)
+        if position % 2:
+            n = n * 2 - 9 if n > 4 else n * 2
+        total += n
+    return total % 10 == 0
+
+
+def mask_cards(text: str, lengths: range = range(13, 20)) -> str:
+    """Each Luhn-valid card-shaped number in the text as ``****`` and the last four digits of the whole number
+    (``lengths``: the digit counts that count as a card)."""
+
+    def mask(match: re.Match[str]) -> str:
+        digits = re.sub(r"\D", "", match.group(0))
+        return "****" + digits[-4:] if len(digits) in lengths and _luhn(digits) else match.group(0)
+
+    return _CARD_SHAPE.sub(mask, text)
+
+
+_CARD_HEADER = re.compile(
+    r"(?:(?:fuel|fleet|credit|debit|payment|company)\s+)?card(?:\s*(?:number|no\.?|num|#|holder))?|cardholder|pan", re.IGNORECASE)
+
+
+def _is_card_label(text: str) -> bool:
+    """A cell that is a card header and nothing else ("Card", "Fuel Card #", "Card # (16)", "Acct/Card"): a title that
+    merely speaks of a card is not."""
+
+    plain = re.sub(r"\([^)]*\)", " ", text)  # "Card # (16)": the note in brackets is no part of the name
+    plain = re.sub(r"[\s:#.\d]+$", "", plain.strip())
+    return _CARD_HEADER.fullmatch(plain.strip(" :#")) is not None or _PAIRED_HEADER.fullmatch(plain.strip()) is not None
+
+
+def _not_card(text: str) -> bool:
+    """The text labels its number as an account, meter, statement... (a label that pairs it with a card is a card's)."""
+
+    return _NOT_CARD_LABEL.search(_PAIRED.sub(" ", text)) is not None
+
+
+def _is_card_header_line(text: str) -> bool:
+    """A whole line of column names that includes Card ("Date Card Vehicle Fuel Gallons"): no figure, a card word and
+    two or more of the usual fuel-card column names. A title that only speaks of a card is not."""
+
+    if re.search(r"\d", text) or _CARD_LABEL.search(text) is None:
+        return False
+    return len(set(re.findall(r"[a-z]+", text.lower())) & _COLUMN_WORDS) >= 2
+
+
+def _column_of(block: Mapping[str, Any], reference: Mapping[str, Any]) -> tuple[str, Any] | None:
+    """Where a block stands in a table: a sheet column, or the left edge on the page."""
+
+    cell = re.fullmatch(r"([A-Za-z]+)(\d+)", str(reference.get("cell_or_range") or "").strip())
+    if cell and reference.get("sheet_name"):
+        return f"sheet:{reference.get('sheet_name')}:{cell.group(1).upper()}", int(cell.group(2))
+    box = block.get("bounding_box")
+    if isinstance(box, Mapping) and isinstance(box.get("left"), (int, float)) and isinstance(box.get("top"), (int, float)):
+        return f"page:{block.get('page_number') or reference.get('page_number')}", (float(box["left"]), float(box["top"]))
+    return None
+
+
+def _header_columns(blocks: Sequence[Mapping[str, Any]], references: Mapping[str, Mapping[str, Any]],
+                    is_header: Callable[[str], bool]) -> dict[str, list[Any]]:
+    """The headers (cells that are a header and nothing else) of the columns ``is_header`` names:
+    ``{column key: [header position, ...]}``."""
+
+    found: dict[str, list[Any]] = {}
+    for block in blocks:
+        text = " ".join(str(block.get("text") or "").split())
+        if len(text) > 60 or _ROW_SEPARATOR in text or not is_header(text):
+            continue
+        place = _column_of(block, references.get(block.get("source_reference_id") or "") or {})
+        if place is not None:
+            found.setdefault(place[0], []).append(place[1])
+    return found
+
+
+def _is_other_label(text: str) -> bool:
+    """A cell that heads an account, meter, statement... column: its numbers are never a card's."""
+
+    return _not_card(text) and not _is_card_label(text) and len(text.split()) <= 4
+
+
+def _in_card_column(place: tuple[str, Any] | None, columns: Mapping[str, list[Any]]) -> bool:
+    if place is None or place[0] not in columns:
+        return False
+    key, position = place
+    for header in columns[key]:
+        if key.startswith("sheet:"):
+            if position > header:
+                return True
+        elif abs(position[0] - header[0]) <= 0.02 and position[1] > header[1]:
+            return True
+    return False
+
+
+def _mask_row(text: str, header_cells: Sequence[str] | None, card_document: bool = False) -> str:
+    """A row of ``" | "``-joined cells (a CSV row, a sheet row): the cells under a card header, and any cell labelled a
+    card, are masked; on a card document every other cell too, for a 15-16 digit number."""
+
+    cells = text.split(_ROW_SEPARATOR)
+    out = []
+    for index, cell in enumerate(cells):
+        under = header_cells is not None and index < len(header_cells) and _is_card_label(header_cells[index])
+        if under or _is_card_label_line(cell):
+            out.append(mask_cards(cell))
+        elif card_document and not _not_card(cell) and not (
+                header_cells is not None and index < len(header_cells) and _not_card(header_cells[index])
+                and not _is_card_label(header_cells[index])):
+            out.append(mask_cards(cell, range(15, 17)))
+        else:
+            out.append(cell)
+    return _ROW_SEPARATOR.join(out)
+
+
+def _is_card_label_line(text: str) -> bool:
+    """A line that labels its own number as a card ("Card Number 4111 ..."): a card word, no account-like word."""
+
+    return (_CARD_LABEL.search(text) is not None or _PAIRED.search(text) is not None) and not _not_card(text)
+
+
+def _card_document(blocks: Sequence[Mapping[str, Any]]) -> bool:
+    """The document has a card label or a card header somewhere (any page or part): a cell that is a card header, a
+    row of cells with one, or a header line of column names with Card among them. A bill has none."""
+
+    for block in blocks:
+        text = " ".join(str(block.get("text") or "").split())
+        if any(_is_card_label(cell) for cell in text.split(_ROW_SEPARATOR)) or _is_card_header_line(text):
+            return True
+    return False
+
+
 def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
     """The parser's text blocks as numbered lines, each tied to its parser source_reference.
 
@@ -113,6 +265,11 @@ def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
         if isinstance(reference, Mapping) and reference.get("source_reference_id")
     }
     hidden = {str(name) for name in parser_output.get("hidden_sheets") or []}  # not what the client saw: never read
+    all_blocks = [b for b in parser_output.get("text_blocks") or [] if isinstance(b, Mapping)]
+    card_columns = _header_columns(all_blocks, references, _is_card_label)
+    other_columns = _header_columns(all_blocks, references, _is_other_label)
+    card_document = _card_document(all_blocks)
+    row_header: list[str] | None = None  # the last row of " | "-joined cells before this one (a CSV or sheet header)
     lines: list[DocumentLine] = []
     for block in parser_output.get("text_blocks") or []:
         if not isinstance(block, Mapping) or not block.get("block_id"):
@@ -124,6 +281,18 @@ def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
         if not text:
             continue
         text = raw if text == raw else text  # the block's own string when it is already clean (kept once)
+        place = _column_of(block, references.get(block.get("source_reference_id") or "") or {})
+        if _ROW_SEPARATOR in text:  # a row of cells: masked by the header row above it
+            masked = _mask_row(text, row_header, card_document)
+            cells = text.split(_ROW_SEPARATOR)
+            if any(_is_card_label(c) for c in cells) or (
+                    not re.search(r"\d", text) and sum(1 for c in cells if c.strip(" |")) >= 2):
+                row_header = cells  # a header row: one with a card header, or names only (a section row has one name)
+            text = masked
+        elif _is_card_label_line(text) or (not _not_card(text) and _in_card_column(place, card_columns)):
+            text = mask_cards(text)
+        elif card_document and not _not_card(text) and not _in_card_column(place, other_columns):
+            text = mask_cards(text, range(15, 17))
         reference = _contract_reference(block, references.get(block.get("source_reference_id") or ""), document_id)
         cut = snippet(text)
         reference["text_snippet"] = text if cut == text else cut

@@ -1,0 +1,212 @@
+{
+ "documents": [
+  {
+   "file": "card_statement_ironbridge.pdf",
+   "lines": [
+    [
+     "Ironbridge Fleet Fuel Card - Monthly Statement"
+    ],
+    [
+     "Account Number FC-90417"
+    ],
+    [
+     "Statement Period 03/01/2025 - 03/31/2025"
+    ],
+    [
+     "Date",
+     "Card",
+     "Vehicle",
+     "Merchant",
+     "Product",
+     "Gallons",
+     "Amount"
+    ],
+    [
+     "03/03/2025",
+     "4417",
+     "Unit 12",
+     "Pinecrest Fuel",
+     "Unleaded",
+     "14.2",
+     "49.70"
+    ],
+    [
+     "03/03/2025",
+     "4417",
+     "Unit 12",
+     "Pinecrest Fuel",
+     "Unleaded",
+     "8.0",
+     "28.00"
+    ],
+    [
+     "03/03/2025",
+     "4418",
+     "Unit 07",
+     "Harbor Truck Stop",
+     "Diesel",
+     "31.5",
+     "118.12"
+    ],
+    [
+     "03/05/2025",
+     "4418",
+     "Unit 07",
+     "Harbor Truck Stop",
+     "Car Wash",
+     "1",
+     "9.00"
+    ],
+    [
+     "03/07/2025",
+     "4419",
+     "Unit 03",
+     "Pinecrest Fuel",
+     "Diesel B20",
+     "22.0",
+     "80.00"
+    ],
+    [
+     "03/07/2025",
+     "4417",
+     "Unit 12",
+     "Quayside Gas",
+     "Unleaded",
+     "11.4",
+     "40.10"
+    ],
+    [
+     "03/12/2025",
+     "4418",
+     "Unit 07",
+     "Harbor Truck Stop",
+     "Diesel",
+     "29.8",
+     "111.75"
+    ],
+    [
+     "03/12/2025",
+     "4418",
+     "Unit 07",
+     "Harbor Truck Stop",
+     "Diesel",
+     "29.8",
+     "111.75"
+    ],
+    [
+     "Total",
+     "",
+     "",
+     "",
+     "",
+     "148.7",
+     "539.42"
+    ]
+   ]
+  },
+  {
+   "file": "fuel_log_depot_litres.csv",
+   "lines": [
+    [
+     "Date",
+     "Vehicle",
+     "Fuel",
+     "Litres",
+     "Odometer"
+    ],
+    [
+     "2025-04-02",
+     "VAN-4",
+     "Diesel",
+     "58.2",
+     "41210"
+    ],
+    [
+     "2025-04-02",
+     "VAN-4",
+     "Diesel",
+     "12.5",
+     "41388"
+    ],
+    [
+     "2025-04-09",
+     "VAN-9",
+     "Unleaded",
+     "44.0",
+     "10231"
+    ],
+    [
+     "2025-04-16",
+     "VAN-4",
+     "Diesel",
+     "60.1",
+     "41822"
+    ]
+   ]
+  },
+  {
+   "file": "fuel_log_yard_gallons.xlsx",
+   "lines": [
+    [
+     "Date",
+     "Unit",
+     "Fuel",
+     "Gallons"
+    ],
+    [
+     "05/05/2025",
+     "TRK-21",
+     "Diesel",
+     "41.0"
+    ],
+    [
+     "05/05/2025",
+     "TRK-22",
+     "Diesel",
+     "38.5"
+    ],
+    [
+     "05/06/2025",
+     "FRK-2",
+     "Propane",
+     "9.5"
+    ],
+    [
+     "05/13/2025",
+     "BUS-1",
+     "CNG",
+     "32.0"
+    ],
+    [
+     "05/13/2025",
+     "TRK-21",
+     "Diesel",
+     "40.0"
+    ]
+   ]
+  },
+  {
+   "file": "pump_receipt_quayside.pdf",
+   "lines": [
+    [
+     "Quayside Gas - Pump Receipt"
+    ],
+    [
+     "Date 06/18/2025"
+    ],
+    [
+     "Vehicle Unit 5"
+    ],
+    [
+     "Product Regular Unleaded"
+    ],
+    [
+     "Gallons 12.75"
+    ],
+    [
+     "Total Sale 44.63"
+    ]
+   ]
+  }
+ ]
+}

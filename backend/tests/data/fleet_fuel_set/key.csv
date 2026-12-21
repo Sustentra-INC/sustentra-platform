@@ -1,0 +1,18 @@
+file,record_index,document_type,transaction_date,vehicle_or_equipment_id,activity_quantity,unit,account_number,fuel_type,notes
+card_statement_ironbridge.pdf,1,fleet_fuel,2025-03-03,Unit 12,14.2,gal,FC-90417,gasoline,unleaded
+card_statement_ironbridge.pdf,2,fleet_fuel,2025-03-03,Unit 12,8,gal,FC-90417,gasoline,a second fill-up of the same vehicle the same day
+card_statement_ironbridge.pdf,3,fleet_fuel,2025-03-03,Unit 07,31.5,gal,FC-90417,diesel,
+card_statement_ironbridge.pdf,4,fleet_fuel,2025-03-07,Unit 03,22,gal,FC-90417,b20,"a B20 blend: the fuel is the blend, a person chooses"
+card_statement_ironbridge.pdf,5,fleet_fuel,2025-03-07,Unit 12,11.4,gal,FC-90417,gasoline,
+card_statement_ironbridge.pdf,6,fleet_fuel,2025-03-12,Unit 07,29.8,gal,FC-90417,diesel,two identical fill-ups the same day are two records
+card_statement_ironbridge.pdf,7,fleet_fuel,2025-03-12,Unit 07,29.8,gal,FC-90417,diesel,the car wash and the Total row are no records
+fuel_log_depot_litres.csv,1,fleet_fuel,2025-04-02,VAN-4,58.2,L,,diesel,litres stay litres; the odometer is no quantity
+fuel_log_depot_litres.csv,2,fleet_fuel,2025-04-02,VAN-4,12.5,L,,diesel,a second fill-up the same day
+fuel_log_depot_litres.csv,3,fleet_fuel,2025-04-09,VAN-9,44,L,,gasoline,
+fuel_log_depot_litres.csv,4,fleet_fuel,2025-04-16,VAN-4,60.1,L,,diesel,
+fuel_log_yard_gallons.xlsx,1,fleet_fuel,2025-05-05,TRK-21,41,gal,,diesel,
+fuel_log_yard_gallons.xlsx,2,fleet_fuel,2025-05-05,TRK-22,38.5,gal,,diesel,
+fuel_log_yard_gallons.xlsx,3,fleet_fuel,2025-05-06,FRK-2,9.5,gal,,propane,
+fuel_log_yard_gallons.xlsx,4,fleet_fuel,2025-05-13,BUS-1,32,gal,,cng,
+fuel_log_yard_gallons.xlsx,5,fleet_fuel,2025-05-13,TRK-21,40,gal,,diesel,
+pump_receipt_quayside.pdf,1,fleet_fuel,2025-06-18,Unit 5,12.75,gal,,gasoline,

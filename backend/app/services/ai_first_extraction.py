@@ -70,6 +70,15 @@ from backend.app.services import document_parts as dp
 from backend.app.services import ai_read_cache, ai_read_progress
 from backend.app.services import printed_numbers as pn
 from backend.app.services.extraction_service import AI_MAY_READ
+from backend.app.services.mobile_combustion_extractor import (
+    MOBILE_FUELS,
+    HARD_NON_FUEL_PATTERNS,
+    MONEY_PATTERNS,
+    biodiesel_blend_fuel,
+    is_non_fuel,
+    mask_card_numbers,
+    normalize_mobile_fuel,
+)
 from backend.app.services.ai_extraction import (
     AI_CONFLICT,
     AI_DISAGREES,
@@ -210,6 +219,11 @@ class TypeSpec:
     # False: two records are one only when their quantity was read from the same source line (a row repeated across a
     # page break or part overlap); two genuine rows with the same keys (two fill-ups on one day) stay two.
     merge: bool = True
+    # The fields that decide whether two records of one day can be one (the first both sides print: equal or the same
+    # place). Default the meter, then the facility; fleet fuel: the vehicle, then the card.
+    fit_fields: tuple[str, ...] = ("meter_number", "facility_name")
+    mask_cards: bool = False  # a card number in a stored value or its source text is masked (****1234) before it is kept
+    keep_order: bool = False  # records are listed by day, then in the order they are printed (default: by day, then identity)
     pair_last: bool = True  # one record left on each side after matching are paired (off for many-row documents)
     contradictions: tuple[str, ...] = CONTRADICTIONS
     fuel_field: str | None = None  # the field the ``fuel`` contradiction compares; None: ``kind_field``
@@ -219,6 +233,12 @@ class TypeSpec:
     # True: ``AI_FIRST_TYPES`` switches it on only by its spec id or alias, never by its type id (which stays gas and the
     # specs registered before it): a rollout of the type does not reach a spec nobody has measured yet.
     opt_in: bool = False
+    # How a printed fuel becomes the stored fuel (default ``fuel_of``: the catalog's list). Fleet fuel maps it as the
+    # mobile rule reader does; what it maps to nothing is kept as printed (``FROM_RECORD``), so the document is held.
+    fuel_reader: Callable[[str], str | None] | None = None
+    # A record the AI read that is no record: (its readings as printed, field -> text) -> the reason it is dropped and
+    # counted, or None. A total row (fuel "Total") is always dropped, whatever this says.
+    drop_record: Callable[[Mapping[str, str]], str | None] | None = None
     reopens_halts: bool = True  # a halt the rules mark ``halt_ai_may_read`` (an unknown layout) is read by the AI
     derived: frozenset[str] = DERIVED  # target fields never asked: the unit comes with the quantity, the kind with the kind
 
@@ -594,6 +614,51 @@ def quantity_as_stationary_fuel(number: float, unit: str, record: Mapping[str, A
     return quantity_as_fuel(number, unit, record)
 
 
+def quantity_as_mobile_fuel(number: float, unit: str, record: Mapping[str, Any]) -> tuple[int | float, str, bool]:
+    """Fleet fuel: the mobile rule reader's policy (``fuel_units.normalize_quantity``: energy in MMBtu, a volume or a mass
+    kept in its own unit: gal, L, kg, lb, GGE), so the rules check compares like for like. Electricity (EV charging) is
+    Scope 2, never a fuel quantity; a distance is no quantity of fuel (the catalog's units for it are volumes, masses and
+    energy only)."""
+
+    return quantity_as_stationary_fuel(number, unit, record)
+
+
+MOBILE_FUEL_VALUES = frozenset({fuel for _, fuel in MOBILE_FUELS} | {f"b{n}" for n in range(1, 100)}
+                               | {"biodiesel_blend"})
+
+
+def mobile_fuel_of(text: str) -> str | None:
+    """A printed fuel as the mobile rule reader stores it: "Unleaded" is gasoline, "ULSD" diesel, "Diesel B20" the blend
+    "b20" (the catalog has no blend: a person chooses), "B100" biodiesel. A fuel it does not know is kept as printed
+    ("Hydrogen" is "hydrogen"), outside the spec's fuels, so the document is held."""
+
+    hit = normalize_mobile_fuel(" ".join(str(text).split()))
+    if hit is None:
+        return fuel_of(text, ())
+    fuel, blend, _ = hit
+    return biodiesel_blend_fuel(blend) if fuel == "diesel" and blend is not None and blend <= 100 else fuel
+
+
+def drop_non_fuel_line(readings: Mapping[str, str]) -> str | None:
+    """A card statement line that is no fuel purchase: a car wash, DEF, oil, merchandise, a fee or a tax (the rules skip
+    the same lines), or a total on the vehicle column. A line that names a fuel and has a fuel quantity ("Diesel - tax
+    exempt", "Unleaded (incl. excise)", 31.5 gal) is a purchase whatever tax or fee words it carries; DEF and the like
+    never are."""
+
+    if _TOTAL_FUEL.match(readings.get("vehicle_or_equipment_id", "")):
+        return "total_row"
+    text = readings.get("fuel_type", "")
+    if not is_non_fuel(text):
+        return None
+    unit = readings.get("activity_quantity:unit", "")
+    money_only = HARD_NON_FUEL_PATTERNS.search(text) is None
+    if money_only and fuel_units.canonical_unit(unit) is not None and normalize_mobile_fuel(MONEY_PATTERNS.sub(" ", text)):
+        return None
+    return "non_fuel_line"
+
+
+
+
 def canonical_quantity(canonical_type_id: str, number: float, unit: str, record: Mapping[str, Any] | None = None,
                        spec: TypeSpec | None = None) -> tuple[int | float, str, bool]:
     """The quantity in the unit the rule reader stores, by the spec's ``quantity`` policy. ``record``: the readings of
@@ -691,7 +756,7 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
             return "invalid_date"
         return Value(name, raw, day.isoformat(), None, reference, confidence, located)
     if name == "fuel_type":
-        fuel = fuel_of(raw, allowed)
+        fuel = spec.fuel_reader(raw) if spec is not None and spec.fuel_reader is not None else fuel_of(raw, allowed)
         if fuel is None and spec is not None and spec.kind_value == FROM_RECORD and spec.allowed_kind_values:
             # A spec of several fuels: a fuel it cannot map (gasoline, biodiesel B20, a name of its own) is kept as the
             # fuel the record prints, outside the spec's fuels, so the document is held, never read without its fuel.
@@ -703,6 +768,18 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
         return Value(name, raw, fuel, None, reference, confidence, located,
                      flags=() if listed else ("value_not_in_allowed_values",))
     return Value(name, raw, raw, None, reference, confidence, located)
+
+
+def _masked(value: Value) -> Value:
+    """The value with every card number in it, in what it reads or in the text it was found in, as ****1234: a card
+    number is never stored (the mobile rules mask the same fields the same way)."""
+
+    reference = copy.deepcopy(value.source_reference)
+    for key in ("text_snippet", "context", "quote"):
+        if key in reference:
+            reference[key] = mask_card_numbers(reference.get(key))
+    return replace(value, raw=mask_card_numbers(value.raw), normalized=mask_card_numbers(value.normalized),
+                   source_reference=reference)
 
 
 # --- records -----------------------------------------------------------------------------------------------------
@@ -732,11 +809,32 @@ def _same(name: str, a: Any, unit_a: Any, b: Any, unit_b: Any) -> bool:
     return values_agree(name, None, a, unit_a, b, unit_b)
 
 
+_ASSET_WORDS = frozenset({"unit", "truck", "veh", "vehicle", "no", "number"})
+
+
+def vehicle_code(text: Any) -> str:
+    """A vehicle id as it is compared (never as it is stored): case, punctuation and a leading unit / truck / veh /
+    vehicle / no / # word dropped, and leading zeros, but only when what is left is digits ("Unit 012" is "12"). "12A"
+    stays "12a" and "Trailer 12" stays "trailer12": two different assets are never one."""
+
+    words = [w for w in re.split(r"[\W_]+", norm(str(text or ""))) if w]
+    while words and words[0] in _ASSET_WORDS:
+        words = words[1:]
+    rest = "".join(words)
+    return str(int(rest)) if rest.isdigit() else _code(text)
+
+
+def _compared(name: str, value: Any) -> str:
+    if name in FUEL_FIELDS:
+        return fuel_family(value)
+    return vehicle_code(value) if name == "vehicle_or_equipment_id" else _code(value)
+
+
 def _identity(get: Callable[[str], Any], identity: Sequence[str] = IDENTITY) -> str:
     for name in identity:
         value = get(name)
         if value not in (None, ""):
-            return f"{name}:{fuel_family(value) if name in FUEL_FIELDS else _code(value)}"
+            return f"{name}:{_compared(name, value)}"
     return ""
 
 
@@ -895,14 +993,23 @@ def _overlap(a: tuple[Any, Any], b: tuple[Any, Any]) -> bool:
     return str(s1) <= str(e2) and str(s2) <= str(e1)
 
 
-def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any]) -> bool:
-    meter_a, meter_b = a("meter_number"), b("meter_number")
-    if meter_a and meter_b:
-        return _code(meter_a) == _code(meter_b)
-    site_a, site_b = a("facility_name"), b("facility_name")
-    if site_a and site_b:
-        return same_place(site_a, site_b)
+def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any],
+                    fields: Sequence[str] = ("meter_number", "facility_name")) -> bool:
+    """Two records can be one record: the first of ``fields`` both print is the same (a place: the same or inside the
+    other); when one side prints none of them, nothing says they differ."""
+
+    for name in fields:
+        left, right = a(name), b(name)
+        if left and right:
+            return same_place(left, right) if name == "facility_name" else _compared(name, left) == _compared(name, right)
     return True
+
+
+def _same_quantity(value: Value, rule_item: Mapping[str, Any] | None) -> bool:
+    if rule_item is None or not _has_value(rule_item):
+        return False
+    return _same("activity_quantity", value.normalized, value.unit, rule_item.get("normalized_value"),
+                 rule_item.get("unit"))
 
 
 def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]]], spec: TypeSpec | None = None
@@ -914,6 +1021,11 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
     never two records that would count the same usage twice)."""
 
     period, identity = (spec.period, spec.identity) if spec is not None else (PERIOD, IDENTITY)
+
+    fields = spec.fit_fields if spec is not None else ("meter_number", "facility_name")
+
+    def fit(x: Callable[[str], Any], y: Callable[[str], Any]) -> bool:
+        return _identities_fit(x, y, fields)
 
     def ident(get: Callable[[str], Any]) -> str:
         return _identity(get, identity)
@@ -932,18 +1044,33 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
         if not (start and end):
             continue
         same = [j for j in free_rules if gets[j](period[0]) == start and gets[j](period[-1]) == end
-                and _identities_fit(ai[i].get, gets[j])]
+                and fit(ai[i].get, gets[j])]
         if len(same) > 1:
             same = [j for j in same if ident(gets[j]) and ident(gets[j]) == ident(ai[i].get)] or same[:0]
         if len(same) == 1:
             take(i, same[0])
+    if spec is not None and not spec.merge:
+        # Many rows on one day (two fill-ups of one vehicle): a row is the rules' when the day and the quantity are the
+        # same, the same vehicle (or site) first; rows that read alike are interchangeable, so they pair in order.
+        for i in list(free_ai):
+            start, end = ai[i].get(period[0]), ai[i].get(period[-1])
+            quantity = ai[i].values.get("activity_quantity")
+            if not (start and end and quantity is not None):
+                continue
+            alike = [j for j in free_rules if gets[j](period[0]) == start and gets[j](period[-1]) == end
+                     and fit(ai[i].get, gets[j])
+                     and _same_quantity(quantity, rules[j].get("activity_quantity"))]
+            own = ident(ai[i].get)
+            best = [j for j in alike if own and ident(gets[j]) == own] or alike
+            if best:
+                take(i, best[0])
     for edge in dict.fromkeys(period):  # one side read the other end of the period differently: the same start (or end) pairs them
         for i in list(free_ai):
             day = ai[i].get(edge)
             if not day:
                 continue
-            same = [j for j in free_rules if gets[j](edge) == day and _identities_fit(ai[i].get, gets[j])]
-            mine = [k for k in free_ai if ai[k].get(edge) == day and _identities_fit(ai[k].get, gets[same[0]])] \
+            same = [j for j in free_rules if gets[j](edge) == day and fit(ai[i].get, gets[j])]
+            mine = [k for k in free_ai if ai[k].get(edge) == day and fit(ai[k].get, gets[same[0]])] \
                 if len(same) == 1 else []
             if len(same) == 1 and mine == [i]:
                 take(i, same[0])
@@ -1181,17 +1308,22 @@ class AiFirstExtraction:
                 if isinstance(verdict, str):
                     dropped_here[verdict] += 1
                     return None
-                return verdict
+                return _masked(verdict) if spec.mask_cards else verdict
 
             document_values = [v for v in (checked(r) for r in output.document_values) if v is not None]
-            sums = [raw for raw in output.records if any(
-                str(r.field_name) == "fuel_type" and _TOTAL_FUEL.match(" ".join(str(r.value).split()))
-                for r in raw.readings)]
-            dropped_here["total_row"] += len(sums)  # a total row is counted as dropped, never read as a record
+            kept_records = []
+            for raw in output.records:
+                readings = {str(r.field_name): " ".join(str(r.value).split()) for r in raw.readings}
+                readings.update({f"{r.field_name}:unit": str(r.unit) for r in raw.readings if r.unit})
+                reason = "total_row" if _TOTAL_FUEL.match(readings.get("fuel_type", "")) else (
+                    spec.drop_record(readings) if spec.drop_record is not None else None)
+                if reason:
+                    dropped_here[reason] += 1  # a total row or a non-fuel line is counted as dropped, never read as a record
+                else:
+                    kept_records.append(raw)
             record_values = [[v for v in (checked(r, {**printed_once, **{str(x.field_name): str(x.value)
                                                                               for x in raw.readings}})
-                                          for r in raw.readings) if v is not None]
-                             for raw in output.records if not any(raw is total for total in sums)]
+                                          for r in raw.readings) if v is not None] for raw in kept_records]
             entry = _roundtrip(_pack(
                 (str(output.document_kind), str(output.kind_quote), str(output.kind_line)), document_values,
                 record_values, dropped_here, numbered - serial))
@@ -1243,6 +1375,8 @@ class AiFirstExtraction:
         pairs = match(read.records, rules, spec)
         reasons = self._contradiction(read, rules, pairs, spec)
         rows = [(read.records[i] if i is not None else None, j) for i, j in pairs]
+        # Where each row stands in the document (the rules' row, else the AI's): many rows on one day keep their order.
+        where = {id(read.records[i]): (j if j is not None else i) for i, j in pairs if i is not None}
 
         def get_of(row: tuple[AiRecord | None, int | None]) -> Callable[[str], Any]:
             ai, j = row
@@ -1250,7 +1384,12 @@ class AiFirstExtraction:
 
         def order(row: tuple[AiRecord | None, int | None]) -> tuple[str, str, str]:
             get = get_of(row)
-            return str(get(spec.start) or "9999"), str(get(spec.end) or ""), _identity(get, spec.identity)
+            ai, j = row
+            if not spec.keep_order:
+                third = _identity(get, spec.identity)
+            else:  # a purchase log: the day, then the order the rows are printed in
+                third = f"{(where.get(id(ai)) if ai is not None else j) or 0:08d}"
+            return str(get(spec.start) or "9999"), str(get(spec.end) or ""), third
 
         rows.sort(key=order)
         doubles = _possible_doubles(rows, rules, spec.period)
@@ -1465,6 +1604,8 @@ def _ai_value(name: str, ai: AiRecord | None) -> Value | None:
 
 
 def _agrees(name: str, target: Mapping[str, Any], rule_item: Mapping[str, Any], value: Value) -> bool:
+    if name == "vehicle_or_equipment_id" and vehicle_code(rule_item.get("normalized_value")) == vehicle_code(value.normalized):
+        return True
     if name == "activity_unit":
         return norm(str(rule_item.get("normalized_value"))) == norm(str(value.normalized))
     return values_agree(name, str(target.get("value_type") or "") or None, rule_item.get("normalized_value"),
@@ -1540,6 +1681,30 @@ OTHER_FUELS_SPEC = register(TypeSpec(
   buildings, boilers, heaters or generators: leave out fuel for vehicles, forklifts, a fleet or mobile equipment,
   electricity, natural gas, steam, charges, taxes, prices, surcharges, subtotals, totals and year-to-date rows, budgets,
   forecasts, tank capacity or level, and figures for another period unless that period is delivered on this document"""))
+FLEET_FUEL_ID = "fleet_fuel"
+MOBILE_TYPE = "CT-S1-MOBFUEL"
+FLEET_FUEL_SPEC = register(TypeSpec(
+    type_id=MOBILE_TYPE, spec_id=FLEET_FUEL_ID, version=1, aliases=(FLEET_FUEL_ID,), utility="vehicle fuel",
+    noun="card statement, log or receipt", document_kinds=("fuel_card_statement", "fuel_log", "other"),
+    kinds=frozenset({"fuel_card_statement", "fuel_log"}), kind_field="fuel_type", kind_value=FROM_RECORD,
+    allowed_kind_values=MOBILE_FUEL_VALUES, quantity=quantity_as_mobile_fuel, fuel_reader=mobile_fuel_of,
+    drop_record=drop_non_fuel_line, opt_in=True, merge=False, keep_order=True, pair_last=False, mask_cards=True,
+    fit_fields=("vehicle_or_equipment_id", "card_number"), period=("transaction_date",),
+    reopens_halts=False,  # every halt of the mobile rules stays (EV charging, no vehicle fuel named, unreadable): none is marked reopenable
+    identity=("vehicle_or_equipment_id", "card_number"),
+    key_fields=("vehicle_or_equipment_id", "card_number", "transaction_id"),
+    contradictions=("kind", "kind_value", "fuel"),
+    # A purchase has its transaction date, not a period: the rules read none, so none is asked.
+    derived=DERIVED | {"service_period_start", "service_period_end"},
+    records_rule="""one record per fuel purchase (a fill-up, a transaction line of a card statement, a row of a fuel log),
+  of one fuel each. Two fill-ups on one day are two records. Each record holds its own readings: transaction_date, the
+  date of that purchase, fuel_type, the fuel as that record prints it (unleaded, regular, gasoline, diesel, ULSD, B20,
+  biodiesel, CNG, LNG, propane, autogas), its quantity with its unit (gallons, litres, as printed), and its
+  vehicle_or_equipment_id (the vehicle, unit, truck or equipment number), card_number, merchant_or_supplier,
+  fueling_location and transaction_id when that record prints its own. Read only fuel bought or used for vehicles and mobile equipment: leave out car washes, DEF,
+  oil, antifreeze, snacks and other merchandise, fees, taxes, discounts, payments, credits, balances, prices and amounts
+  of money, odometer or distance readings, subtotals, totals and year-to-date rows, and a total per vehicle or per card.
+  A statement's own period or date is a document value, not a record's date"""))
 # Kept for callers that read them as constants: derived from the registry, never listed by hand.
 SUPPORTED_TYPES = supported_types()
 ALIASES = aliases()
