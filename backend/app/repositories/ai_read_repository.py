@@ -107,7 +107,8 @@ _COMMIT = text(
     "RETURNING parts_done, parts_total, passes, status"
 )
 _FINISH = text(
-    "UPDATE s1_ai_reads SET status = :status, stop_reason = :reason, claim_index = NULL, claim_by = NULL, "
+    "UPDATE s1_ai_reads SET status = :status, stop_reason = :reason, cost_microusd = cost_microusd + :cost, "
+    "claim_index = NULL, claim_by = NULL, "
     "claim_expires_at = NULL, updated_at = now() "
     "WHERE run_id = :run_id AND feature = :feature AND status = 'reading' AND input_digest = :digest "
     "AND (claim_by IS NULL OR claim_expires_at < now() OR claim_by = :worker) "
@@ -193,11 +194,11 @@ class AiReadRepository:
                        {"parts_total": row.parts_total, "passes": row.passes})
         return row is not None
 
-    def finish(self, state: ReadState, worker: str, status: str, reason: str | None) -> bool:
+    def finish(self, state: ReadState, worker: str, status: str, reason: str | None, cost_microusd: int = 0) -> bool:
         with self._of(state.org_id) as connection:
             row = connection.execute(_FINISH, {"run_id": state.run_id, "feature": state.feature, "status": status,
                                                "reason": reason, "worker": worker,
-                                               "digest": state.input_digest}).first()
+                                               "cost": int(cost_microusd), "digest": state.input_digest}).first()
             if row is not None and status == COMPLETE and row.passes > 1:
                 _audit(connection, "ai_read_resumed_completed", state,
                        {"parts_total": row.parts_total, "passes": row.passes})
@@ -305,7 +306,7 @@ class InMemoryAiReadRepository:
             row.claim_index = row.claim_by = row.claim_expires_at = None
             return True
 
-    def finish(self, state: ReadState, worker: str, status: str, reason: str | None) -> bool:
+    def finish(self, state: ReadState, worker: str, status: str, reason: str | None, cost_microusd: int = 0) -> bool:
         with self._lock:
             row = self._row(state)
             if row is None or row.state.status != READING or row.state.input_digest != state.input_digest:
@@ -313,7 +314,8 @@ class InMemoryAiReadRepository:
             if row.claim_by not in (None, worker) and row.claim_expires_at is not None \
                     and row.claim_expires_at >= self._clock():
                 return False
-            row.state = replace(row.state, status=status, stop_reason=reason, updated_at=self._clock())
+            row.state = replace(row.state, status=status, stop_reason=reason,
+                                cost_microusd=row.state.cost_microusd + int(cost_microusd), updated_at=self._clock())
             row.claim_index = row.claim_by = row.claim_expires_at = None
             return True
 

@@ -784,7 +784,9 @@ class AiFirstExtraction:
         deadline = dp.deadline_for(settings, started, self._ai.clock)
         # Saved progress (RD-1): the parts an earlier pass of this run read are replayed, not asked again. The digest
         # holds everything the AI is shown (the document's text, the prompt, the model, the part size), so a changed
-        # document or prompt starts the read again instead of reusing parts of another read.
+        # document or prompt starts the read again instead of reusing parts of another read. A saved part also holds
+        # what ``check_value`` made of the reply (units, conversions): bump ``VERSION`` when that logic changes, or
+        # parts saved by the older code would be replayed.
         log = ai_read_progress.open_log(
             progress, ai_read_progress.AI_FIRST,
             ai_read_cache.digest(FEATURE, settings, ["ai_first_parts", VERSION, canonical_type_id, file_name, system,
@@ -864,7 +866,7 @@ class AiFirstExtraction:
                 read.warnings += [f"{UNAVAILABLE}: Sustentra's AI gave no usable answer ({reply.outcome}) for part "
                                   f"{part.index}.", dp.read_in_part(stop_after(part), dp.FAILED_REASON)]
                 if log is not None:
-                    log.stop(ai_read_progress.FAILED)
+                    log.stop(ai_read_progress.FAILED, cost)  # the paid call that gave nothing is part of the cost
                 break
             output = reply.output
             dropped_here: Counter[str] = Counter()

@@ -114,11 +114,12 @@ class PartLog:
             logger.warning("ai read commit failed (%s)", type(exc).__name__)
             return False
 
-    def stop(self, reason: str) -> None:
-        """End the read for good (``limit``, ``failed`` or ``passes``). Never raises."""
+    def stop(self, reason: str, cost_microusd: int = 0) -> None:
+        """End the read for good (``limit``, ``failed`` or ``passes``). ``cost_microusd``: what a paid call that gave
+        no usable part cost, added to the row so later passes report the true cost. Never raises."""
 
         try:
-            self._store.finish(self.state, self.worker, STOPPED, reason)
+            self._store.finish(self.state, self.worker, STOPPED, reason, cost_microusd)
         except Exception as exc:
             logger.warning("ai read finish failed (%s)", type(exc).__name__)
 

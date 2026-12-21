@@ -5,6 +5,7 @@ Fake client and in-memory store only: no network, no paid call, no database. Eve
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from backend.app.repositories.ai_read_repository import COMPLETE, READING, STOPPED, InMemoryAiReadRepository
@@ -195,3 +196,86 @@ def test_a_saved_part_replays_to_the_values_it_was_made_from() -> None:
     saved = af._unpack(entry)
     assert saved.document == values and saved.records == [values, []] and saved.dropped == {"invalid_date": 2}
     assert saved.checked == 5 and saved.kinds == [("natural_gas_bill", "q", "L1")]
+
+
+# --- a rules-halted document whose AI-first read stops for time goes on in the next pass ------------------------------
+
+LONG_UNSEEN = [(1, "Northwind Statement"), (1, "Month | Dth used"), (1, "January 2025 | 1,840"),
+               (2, "February 2025 | 1,620"), (3, "March 2025 | 1,410")]  # no fuel named: the gas rules halt it
+
+
+def _unseen_part(month: str, number: str, first: bool, kind: str = "natural_gas_bill") -> dict[str, Any]:
+    from backend.tests.services.test_ai_first_extraction import aliases, rd
+
+    at = aliases(LONG_UNSEEN)
+    start = {"January": "01/01/2025", "February": "02/01/2025", "March": "03/01/2025"}[month]
+    end = {"January": "01/31/2025", "February": "02/28/2025", "March": "03/31/2025"}[month]
+    return {"document_kind": kind, "kind_quote": "Dth used", "kind_line": at["Dth used"], "document_values": [],
+            "records": [{"readings": [rd("service_period_start", start, f"{month} 2025", at[f"{month} 2025"]),
+                                      rd("service_period_end", end, f"{month} 2025", at[f"{month} 2025"]),
+                                      rd("activity_quantity", number, number, at[number], "dth")]}]}
+
+
+def _halted_pass(tmp_path: Any, store: InMemoryAiReadRepository, ai: FakeAI, clock: list[float],
+                 monkeypatch: Any, kind_ok: bool = True) -> dict[str, Any]:
+    from backend.app.repositories.pipeline_repository import InMemoryPipelineRunRepository
+    from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
+    from backend.tests.services.test_pipeline_orchestration_service import (
+        FakeClassificationService,
+        FakeParserService,
+        _write_temp_text_file,
+    )
+
+    monkeypatch.setattr(progress, "resumable", lambda s: True)
+    classified = {"status": "classified", "primary_canonical_type_id": GAS, "candidate_matches": [],
+                  "confidence": 0.9, "threshold": 0.5}
+    service = PipelineOrchestrationService(
+        parser_service=FakeParserService(pdf(LONG_UNSEEN)), classification_service=FakeClassificationService(classified),
+        pipeline_repository=InMemoryPipelineRunRepository(),
+        ai_extraction=AiExtraction(settings=settings(ai_window_pages=1), client_factory=lambda s: ai,
+                                   ledger=FakeLedger(), clock=lambda: clock[0]),
+        ai_progress_store=store, clock=lambda: "2026-12-21T00:00:00+00:00",
+        id_factory=lambda prefix, seed: f"{prefix}::{seed}")
+    return service.process_local_document(local_file_path=_write_temp_text_file(tmp_path), engagement_id="ENG-1",
+                                          org_id=ORG, persist_run=True, resume=True, document_id="DOC-1",
+                                          processing_run_id="RUN-H")
+
+
+def test_a_halted_document_whose_read_stops_for_time_is_queued_again_and_the_next_pass_lifts_the_halt(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    store, clock = InMemoryAiReadRepository(), [time.monotonic()]  # the pipeline's own start is the real clock
+    parts = [_unseen_part("January", "1,840", True), _unseen_part("February", "1,620", False),
+             _unseen_part("March", "1,410", False)]
+    first_ai = Ticking(*parts, clock=clock, stop_after=1)
+    first = _halted_pass(tmp_path, store, first_ai, clock, monkeypatch)
+    assert len(first_ai.calls) == 1
+    assert first["pipeline_run"]["halt_reason"]["code"] == "unsupported_document"  # the halt stands for now
+    assert first.get("ai_reading") is True  # ... and the run is queued again, no attempt used
+    assert any(str(w).startswith(dp.READING) for w in first["pipeline_run"]["warnings"])
+    assert "facility_suggestion" not in first["extraction_result"]  # no facility read or agreement check meanwhile
+    second_ai = Ticking(*parts[1:], clock=[time.monotonic()])
+    second = _halted_pass(tmp_path, store, second_ai, [time.monotonic()], monkeypatch)
+    assert len(second_ai.calls) == 2 and "Part 2 of 3" in second_ai.calls[0]["content"]  # parts 2-3 only
+    assert not second["pipeline_run"].get("halt_reason") and not second.get("ai_reading")
+    assert len(by(second["extraction_result"]["items"], "activity_quantity")) == 3
+
+
+def test_a_halted_document_the_ai_does_not_confirm_ends_normally_with_no_false_reading_warning(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    store, clock = InMemoryAiReadRepository(), [time.monotonic()]  # the pipeline's own start is the real clock
+    parts = [_unseen_part("January", "1,840", True, "other"), _unseen_part("February", "1,620", False, "other"),
+             _unseen_part("March", "1,410", False, "other")]
+    first = _halted_pass(tmp_path, store, Ticking(*parts, clock=clock, stop_after=1), clock, monkeypatch)
+    assert first.get("ai_reading") is True
+    second = _halted_pass(tmp_path, store, Ticking(*parts[1:], clock=[time.monotonic()]), [time.monotonic()],
+                         monkeypatch)
+    assert second["pipeline_run"]["halt_reason"]["code"] == "unsupported_document"  # the AI did not confirm the kind
+    assert not second.get("ai_reading")
+    assert not any(str(w).startswith(dp.READING) for w in second["pipeline_run"]["warnings"])
+
+
+def test_an_invalid_reply_adds_its_cost_to_the_row() -> None:
+    store, ledger = InMemoryAiReadRepository(), FakeLedger()
+    Pass(store, ledger).go(Ticking(*replies(), clock=[0.0], invalid_at=2))
+    saved = store.get("RUN-1", progress.AI_FIRST)
+    assert saved is not None and saved.cost_microusd == 18_000 + 7_000  # two parts and the paid call that gave nothing
