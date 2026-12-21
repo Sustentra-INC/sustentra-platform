@@ -2714,10 +2714,23 @@ class EngagementRecalculationService:
 
         def has_records(source_key: str) -> bool:
             towards, level2 = cls._SOURCE_OF_LINE.get(source_key, (None, None))
-            return towards is not None and any(
-                line.get("counts_toward") == towards and not line.get("locked")
-                and (level2 is None or str(line.get("level2_key") or "").lower() == level2)
-                and bool((line.get("step1") or {}).get("rows")) for line in lines)
+            if towards is None:
+                return False
+            seen: set[str] = set()
+            for line in lines:
+                # the lines the verification panel lists: its adapter skips the rest, so the status must too
+                key = line.get("key")
+                if not key or key in seen:  # never a missing or repeated key
+                    continue
+                if (line.get("counts_toward") != towards or line.get("locked") or line.get("category") == "biogenic"
+                        or line.get("excluded_from_boundary") or line.get("share_unmapped")):
+                    continue
+                if level2 is not None and cl.level2_base(str(line.get("level2_key") or "")) != level2:
+                    continue
+                seen.add(str(key))
+                if (line.get("step1") or {}).get("rows"):
+                    return True
+            return False
 
         for key, source in response["rollup"]["categories"].items():
             names = [name for name in (source.get("backend_categories") or {}).values() if name in gated]

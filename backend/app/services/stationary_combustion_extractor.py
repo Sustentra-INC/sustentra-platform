@@ -439,7 +439,9 @@ DELIVERY_DATE_LABELS: tuple[tuple[str, ...], ...] = (("delivery date", "date del
 QUANTITY_LABELS: tuple[tuple[str, ...], ...] = (
     ("total usage", "billed usage", "total consumption", "gas used", "net gallons", "gallons delivered",
      "total gallons", "quantity delivered", "litres delivered", "liters delivered", "usage", "consumption",
-     "quantity"),
+     "quantity",
+     # a gas bill's label-value row that names the billed volume by its unit: "Billed CCF | 1,000"
+     "billed ccf", "billed hcf", "billed mcf", "billed volume"),
 )
 DOCUMENT_TITLE_WORDS = ("invoice", "statement", "bill", "ticket", "receipt", "notice", "summary", "report",
                         "usage", "record", "overview", "delivery", "history")
@@ -1702,7 +1704,8 @@ class StationaryCombustionExtractor:
         printed = str((primary.get("source_reference") or {}).get("text_snippet") or "")
         # PRO-115: gas utilities bill in therms (the CCF is only the meter reading), so the therms count unless the
         # volume is the one the bill calls "billed" and the therms are not.
-        billed_volume = re.search(r"\bbilled\b", printed, re.IGNORECASE) is not None \
+        # "Billed CCF | 1,000" only names the meter volume by its unit, so it does not make the volume the billed one.
+        billed_volume = re.search(r"\bbilled\b(?!\s+(?:ccf|hcf|mcf|volume)\b)", printed, re.IGNORECASE) is not None \
             and re.search(r"\bbilled\b", located.context or "", re.IGNORECASE) is None
         default = alternate_bill.PRIMARY if billed_volume else alternate_bill.ALTERNATE
         outcome.candidates.append(self._candidate(

@@ -331,10 +331,6 @@ function breakdown(result: Recalculation, key: CategoryKey, source: RollupSource
   });
 }
 
-/**
- * The calculation lines behind a row while its CO₂e waits for Methodology review: the category has no worked figures,
- * but every line is still there with its Step 1 activity and no CO₂e, so a reviewer can open it.
- */
 /** A line's Step 1 total in words; the backend serves no total when the records' units do not add (mixed units, steam by weight). */
 function step1Note(line: CalculationLine): string {
   const total = line.step1?.total;
@@ -342,6 +338,10 @@ function step1Note(line: CalculationLine): string {
   return `Step 1: ${amount(total.quantity, total.unit)}`;
 }
 
+/**
+ * The calculation lines behind a row while its CO₂e waits for Methodology review: the category has no worked figures,
+ * but every line is still there with its Step 1 activity and no CO₂e, so a reviewer can open it.
+ */
 export function awaitingFacilities(lines: CalculationLine[], spec: { id: string; box: ResultBoxKey }, detail: string): FacilityResult[] {
   const word = spec.id.slice(4); // "s2l-electricity" -> "electricity"
   const towards =

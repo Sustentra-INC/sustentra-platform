@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from backend.app.services import ef_source, methodology_gate, methodology_gwp
+from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.app.services.methodology_gwp import choice_from_records, default_choice
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own, _refrigerant
 from backend.tests.services.test_engagement_recalculation_service import _engagement as _plain_engagement
@@ -311,3 +312,36 @@ def test_an_open_gate_keeps_the_statuses_as_before() -> None:
     result = _run(_gas_store(), gwp=True, ef=("s1", "s2"), traces=False)
     assert result["rollup"]["categories"]["stationary_combustion"]["status"] in ("calculated", "partial")
     assert not any(c["status"] == "awaiting_methodology" for c in result["rollup"]["categories"].values())
+
+
+def _awaiting_status(lines: list[dict[str, Any]], source: str = "purchased_electricity",
+                     backend: str = "purchased_electricity_location_based") -> str:
+    """The rollup status a category reads when the gate is closed and only ``lines`` could say it has records."""
+
+    response: dict[str, Any] = {"rollup": {"categories": {source: {
+        "status": "no_evidence", "backend_categories": {"location": backend}}}}}
+    EngagementRecalculationService._mark_awaiting_methodology(response, {backend: [methodology_gate.EF_S2]}, set(), lines)
+    return response["rollup"]["categories"][source]["status"]
+
+
+def _record_line(key: str = "s2:purchased_energy:electricity:fac-a", **over: Any) -> dict[str, Any]:
+    return {"key": key, "counts_toward": "purchased_energy", "category": "purchased_energy",
+            "level2_key": "electricity", "step1": {"rows": [{"quantity": 100.0}]}, **over}
+
+
+def test_a_line_the_panel_skips_does_not_make_a_category_read_has_records() -> None:
+    assert _awaiting_status([_record_line()]) == "awaiting_methodology"
+    for skipped in ({"locked": True}, {"excluded_from_boundary": True}, {"share_unmapped": True}, {"key": None},
+                    {"key": ""}, {"category": "biogenic"}, {"step1": {"rows": []}}):
+        assert _awaiting_status([_record_line(**skipped)]) == "no_evidence", skipped
+    # a skipped line next to a listed one: the listed one still counts
+    assert _awaiting_status([_record_line("a", locked=True), _record_line("b")]) == "awaiting_methodology"
+
+
+def test_a_second_electricity_folder_counts_as_electricity_records() -> None:
+    """A folder named like the built-in one is numbered ("electricity-2"): still Scope 2 electricity."""
+
+    assert _awaiting_status([_record_line(level2_key="electricity-2")]) == "awaiting_methodology"
+    assert _awaiting_status([_record_line(level2_key="Electricity-12")]) == "awaiting_methodology"
+    assert _awaiting_status([_record_line(level2_key="electricity-2024")]) == "no_evidence"
+    assert _awaiting_status([_record_line(level2_key="solar-2")]) == "no_evidence"

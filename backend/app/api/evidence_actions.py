@@ -460,9 +460,14 @@ async def rename_fuel(
            for ln in loaded.lines):
         raise _refuse(409, "level2_name_taken", f"{name} already exists in this category. Use another name.")
     fuel_id = cl.level2_id(category, level2)
-    if fuel_id not in names and len(names) >= cl.MAX_LEVEL2_NAMES:
-        raise HTTPException(status_code=422, detail=f"An engagement can have at most {cl.MAX_LEVEL2_NAMES} renamed fuels.")
-    names = {**names, fuel_id: {"label": name, "renamed_by": str(user.id), "renamed_at": _now()}}
+    builtin = next((ln.level2_label for ln in loaded.system if ln.category == category and ln.level2 == level2), None)
+    if name == builtin:  # back to the built-in name: no entry says it better than none, so drop it
+        names = {k: v for k, v in names.items() if k != fuel_id}
+    else:
+        if fuel_id not in names and len(names) >= cl.MAX_LEVEL2_NAMES:
+            raise HTTPException(status_code=422,
+                                detail=f"An engagement can have at most {cl.MAX_LEVEL2_NAMES} renamed fuels.")
+        names = {**names, fuel_id: {"label": name, "renamed_by": str(user.id), "renamed_at": _now()}}
     settings = {**(engagement.get("settings") or {}), cl.LEVEL2_NAMES_KEY: names}
     await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
     await _audit(db, request, user, LEVEL2_RENAMED, engagement,
