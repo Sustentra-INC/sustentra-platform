@@ -554,13 +554,6 @@ def fuel_folder_name(fuel: str) -> str:
     return FUEL_FOLDER_NAMES.get(folder_name_key(fuel.strip()), fuel)
 
 
-def level2_base(level2: str) -> str:
-    """A Level 2 id without the number a second folder of the same name carries ("electricity-2" -> "electricity"),
-    lowercase and trimmed, so a numbered folder is matched as the built-in one."""
-
-    return re.sub(r"-\d{1,3}$", "", level2.strip().lower())
-
-
 def level2_id(category: str, level2: str) -> str:
     return f"{category}:{level2}"
 

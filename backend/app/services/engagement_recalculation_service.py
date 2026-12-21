@@ -2725,7 +2725,7 @@ class EngagementRecalculationService:
                 if (line.get("counts_toward") != towards or line.get("locked") or line.get("category") == "biogenic"
                         or line.get("excluded_from_boundary") or line.get("share_unmapped")):
                     continue
-                if level2 is not None and cl.level2_base(str(line.get("level2_key") or "")) != level2:
+                if level2 is not None and str(line.get("level2_key") or "").lower() != level2:
                     continue
                 seen.add(str(key))
                 if (line.get("step1") or {}).get("rows"):

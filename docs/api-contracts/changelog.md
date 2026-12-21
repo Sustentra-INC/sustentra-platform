@@ -2,7 +2,7 @@
 
 ## Follow-ups to the Verification panel, rename and gas bills (20 Dec 2026)
 
-No migration, no new route, no AI call. **No number changes.** (1) `rollup.categories.<source>.status` reads `awaiting_methodology` (gate closed) only when a calculation line the panel would list holds records: lines that are locked, biogenic, outside the boundary, with no share mapped, or with a missing or repeated `key` no longer count. (2) A numbered Scope 2 folder (`electricity-2`, `heating-3`) counts as its built-in folder there. (3) `PATCH .../evidence-fuels/{category}/{level2}` with the folder's built-in name removes its entry from `evidenceLevel2Names` instead of storing one (the answer is the same shape). (4) A gas bill that prints "Billed CCF | 1,000" with "Total Therms | 1,037" now reads `activity_quantity` (1,000 ccf) with `alternate_quantity` (1,037 therms) and `quantity_basis` `alternate` (therms count by default).
+No migration, no new route, no AI call. **No number changes.** (1) `rollup.categories.<source>.status` reads `awaiting_methodology` (gate closed) only when a calculation line the panel would list holds records: lines that are locked, biogenic, outside the boundary, with no share mapped, or with a missing or repeated `key` no longer count. (2) `PATCH .../evidence-fuels/{category}/{level2}` with the folder's built-in name (any case or spacing) removes its entry from `evidenceLevel2Names` instead of storing one (the answer is the same shape). (3) A gas bill that prints "Billed CCF | 1,000" with "Total Therms | 1,037" now reads `activity_quantity` (1,000 ccf) with `alternate_quantity` (1,037 therms) and `quantity_basis` `alternate` (therms count by default).
 
 ## More of the stationary calculation panel is editable (PRO-114, 20 Dec 2026)
 

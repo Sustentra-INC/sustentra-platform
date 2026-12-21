@@ -112,6 +112,8 @@ def test_naming_a_fuel_back_to_its_built_in_name_drops_the_stored_entry(store: F
     assert set(back.json()["evidenceLevel2Names"]) == {"stationary:propane"}  # the entry is gone, not rewritten
     assert fuels(engagement_id)["stationary:natural-gas"]["label"] == "Natural gas"
     assert rename(engagement_id, "Pipeline gas", "natural-gas").status_code == 200  # and it can be renamed again
+    # the same name in another case or with extra spaces is the built-in name too
+    assert rename(engagement_id, "  NATURAL   gas ", "natural-gas").json()["evidenceLevel2Names"].keys() == {"stationary:propane"}
     # a folder the reviewer made has no built-in name: naming it back is a rename like any other, and is stored
     assert "stationary:propane" in rename(engagement_id, "Propane", "propane").json()["evidenceLevel2Names"]
 

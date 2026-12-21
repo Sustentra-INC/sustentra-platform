@@ -461,7 +461,8 @@ async def rename_fuel(
         raise _refuse(409, "level2_name_taken", f"{name} already exists in this category. Use another name.")
     fuel_id = cl.level2_id(category, level2)
     builtin = next((ln.level2_label for ln in loaded.system if ln.category == category and ln.level2 == level2), None)
-    if name == builtin:  # back to the built-in name: no entry says it better than none, so drop it
+    if builtin is not None and cl.folder_name_key(name) == cl.folder_name_key(builtin):
+        name = builtin  # back to the built-in name (any case): no entry says it better than none, so drop it
         names = {k: v for k, v in names.items() if k != fuel_id}
     else:
         if fuel_id not in names and len(names) >= cl.MAX_LEVEL2_NAMES:

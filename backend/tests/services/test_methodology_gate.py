@@ -336,12 +336,3 @@ def test_a_line_the_panel_skips_does_not_make_a_category_read_has_records() -> N
         assert _awaiting_status([_record_line(**skipped)]) == "no_evidence", skipped
     # a skipped line next to a listed one: the listed one still counts
     assert _awaiting_status([_record_line("a", locked=True), _record_line("b")]) == "awaiting_methodology"
-
-
-def test_a_second_electricity_folder_counts_as_electricity_records() -> None:
-    """A folder named like the built-in one is numbered ("electricity-2"): still Scope 2 electricity."""
-
-    assert _awaiting_status([_record_line(level2_key="electricity-2")]) == "awaiting_methodology"
-    assert _awaiting_status([_record_line(level2_key="Electricity-12")]) == "awaiting_methodology"
-    assert _awaiting_status([_record_line(level2_key="electricity-2024")]) == "no_evidence"
-    assert _awaiting_status([_record_line(level2_key="solar-2")]) == "no_evidence"
