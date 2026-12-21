@@ -244,4 +244,10 @@ describe("every control is a shared part", () => {
     });
     expect(odd.map((c) => `${c.where} ${c.className || "(no class)"}`)).toEqual([]);
   });
+
+  it("the primary button is declared once: one .s1-button--pri rule on its own", () => {
+    const css = readFileSync(STYLES[1], "utf8");
+    const bare = css.match(/^\.s1-button--pri\s*\{/gm) ?? [];
+    expect(bare).toHaveLength(1);
+  });
 });
