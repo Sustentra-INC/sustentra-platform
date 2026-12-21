@@ -61,6 +61,8 @@ APPLIED_FLAG = "reviewer_decisions_applied"
 REJECTED_FLAG = "reviewer_rejected_input"
 GROUP_FUEL_FLAG = "decided_ch4_n2o_use_vehicle_group"
 DECIDED = ("accepted", "edited")
+OPERATOR_SIDE = "operator"  # PRO-112: the stream side of a Step 1 record's + / − (stationary panel)
+PLUS, MINUS = "+", "−"
 
 
 @dataclass
@@ -131,6 +133,20 @@ def _record_number(value: Any) -> float | None:
     if not math.isfinite(number) or number == 0 or abs(number) > MAX_NUMBER:
         return None
     return number
+
+
+def operator_of(value: Any) -> str | None:
+    """A Step 1 record's operator as the trace writes it: ``+`` or ``−`` (the ASCII ``-`` and the other minus
+    signs are read as ``−``), or None when the value is neither."""
+
+    if not isinstance(value, str):
+        return None
+    sign = value.strip()
+    if sign == PLUS:
+        return PLUS
+    if sign in (MINUS, "-", "–", "﹣", "－"):
+        return MINUS
+    return None
 
 
 def is_record_input(input_id: str) -> bool:
@@ -210,6 +226,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
     rejected: list[str] = []
     chosen: list[tuple[str, Mapping[str, Any]]] = []  # read after the inputs: a route needs its site values
     region_pick: tuple[str, Mapping[str, Any], Mapping[str, Any]] | None = None
+    operators: dict[str, tuple[str, Mapping[str, Any], Mapping[str, Any]]] = {}  # PRO-112: row id -> (+ | −, ...)
     multi_run = _multi_run(out)
 
     for stream, record in sorted(records.items()):
@@ -223,6 +240,9 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         if target == "choice":
             chosen.append((target_id, decision))
+            continue
+        if side == OPERATOR_SIDE:
+            _operator_decision(out, target_id, decision, record, panel, multi_run, operators, outcome)
             continue
         if side != "recomputed":
             continue  # the company's side is shown, never an operand
@@ -364,23 +384,29 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         for input_id in [i for i in values if i.startswith("activity.total/")]:
             values.pop(input_id)
             for item in outcome.applied:
-                if item["id"] == input_id:
+                if item["id"] == input_id and item.get("side") != OPERATOR_SIDE:
                     outcome.applied.remove(item)
                     outcome.not_applied.append({**item, "reason": "total_decided",
                                                 "message": "Not applied: the line's activity total is decided."})
                     break
+        for input_id in [i for i in operators]:
+            operators.pop(input_id)
+            _move_to_not_applied(outcome, f"activity.total/{input_id}", "total_decided",
+                                 "Not applied: the line's activity total is decided.", side=OPERATOR_SIDE)
     if "fuel_economy" in values and "distance" in values:  # the fuel economy gives the distance (calc_trace/mobile.py)
         values.pop("distance")
         _move_to_not_applied(outcome, "distance", "fuel_economy_decided",
                              "Not applied: the fuel economy is decided, and the distance follows from it.")
     regional = _region_values(out, region_pick, values, outcome, (context or {}).get("ref")) if region_pick else {}
-    if (not values and not outcome.routes) or out.state == "blocked" or not out.steps:
-        if values:
-            for input_id in values:
-                _move_to_not_applied(outcome, input_id, "line_has_no_working",
-                                     "Not applied: this line has no working to calculate from.")
+    if (not values and not operators and not outcome.routes) or out.state == "blocked" or not out.steps:
+        for input_id in values:
+            _move_to_not_applied(outcome, input_id, "line_has_no_working",
+                                 "Not applied: this line has no working to calculate from.")
+        for input_id in operators:
+            _move_to_not_applied(outcome, f"activity.total/{input_id}", "line_has_no_working",
+                                 "Not applied: this line has no working to calculate from.", side=OPERATOR_SIDE)
         return out, outcome, None
-    figures = _rework(out, values, panel, outcome.routes, site, context)
+    figures = _rework(out, values, panel, outcome.routes, site, context, operators)
     if region_pick is not None and regional:
         _region_worked(out, region_pick, regional, values)
     if outcome.applied:  # the company's own default is not a reviewer's decision
@@ -576,9 +602,44 @@ def _thermal(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any],
         activity_total=float(worked["activity_total"]), rows=rows)
 
 
-def _move_to_not_applied(outcome: Outcome, input_id: str, reason: str, message: str) -> None:
+def _operator_decision(trace: LineTrace, input_id: str, decision: Mapping[str, Any], record: Mapping[str, Any],
+                       panel: str, multi_run: bool, operators: dict[str, tuple[str, Mapping[str, Any], Mapping[str, Any]]],
+                       outcome: Outcome) -> None:
+    """PRO-112: a reviewer's + or − on one Step 1 record (``activity.total/<row>``, stationary panel). Read in like a
+    value: the record then counts as ``+size`` or ``−size``, the total and everything after it follow."""
+
+    status = str(decision.get("status"))
+    if status not in DECIDED:
+        return  # pending (a revert back to the default) or a rejection: the record keeps its own sign
+    entry = {"target": "input", "id": input_id, "side": OPERATOR_SIDE, "status": status}
+    base, _, row_id = input_id.partition("/")
+    if panel != "stationary" or base != "activity.total" or not row_id:
+        outcome.not_applied.append({**entry, "reason": "set_elsewhere", "message": (
+            "Not applied: the operator of a Step 1 record can be switched on the stationary combustion panel only.")})
+        return
+    row = _find(trace, input_id)
+    if row is None:
+        outcome.not_applied.append({**entry, "reason": "not_on_this_line",
+                                    "message": "This input is no longer part of the line's working."})
+        return
+    if multi_run:
+        outcome.not_applied.append({**entry, "reason": "line_mixes_runs", "message": (
+            "Not applied: this line mixes fuels or units. Move the other records to their own line first.")})
+        return
+    sign = operator_of(decision.get("value"))
+    if sign is None:
+        outcome.not_applied.append({**entry, "reason": "invalid_value",
+                                    "message": "Not applied: the operator is + or −."})
+        return
+    operators[row_id] = (sign, decision, record)
+    outcome.applied.append({**entry, "value": sign, "decided_by": _by(decision),
+                            "decided_at": str(decision.get("at") or ""),
+                            "reason_given": str(decision.get("reason") or "")})
+
+
+def _move_to_not_applied(outcome: Outcome, input_id: str, reason: str, message: str, side: str | None = None) -> None:
     for item in list(outcome.applied):
-        if item["id"] == input_id:
+        if item["id"] == input_id and (item.get("side") == OPERATOR_SIDE) == (side == OPERATOR_SIDE):
             outcome.applied.remove(item)
             outcome.not_applied.append({**{k: v for k, v in item.items() if k != "value"}, "reason": reason,
                                         "message": message})
@@ -918,7 +979,8 @@ def _decided_side(side: Side | None, value: float, decision: Mapping[str, Any], 
 
 def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any], Mapping[str, Any]]],
             panel: str, routes: Mapping[str, tuple[str, str]] | None = None, site: Mapping[str, float] | None = None,
-            context: dict[str, Any] | None = None) -> Figures:
+            context: dict[str, Any] | None = None,
+            operators: Mapping[str, tuple[str, Mapping[str, Any], Mapping[str, Any]]] | None = None) -> Figures:
     """Steps 1 to 4 and the results worked again, in order, with the decided values. Units never change: every
     operand keeps its unit and ``make_operation`` re-checks them."""
 
@@ -942,17 +1004,24 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
     else:
         rows = activity_input.rows or []
         total = old_activity
-        if activity_block.recomputed is not None and any(f"activity.total/{r.id}" in values for r in rows):
+        switched = operators or {}
+        if activity_block.recomputed is not None and any(
+                f"activity.total/{r.id}" in values or r.id in switched for r in rows):
             parts_signed: list[float] = []
             for row, term in zip(rows, activity_block.recomputed.terms, strict=True):
                 found = values.get(f"activity.total/{row.id}")
                 if found is not None:
                     row.recomputed = _decided_side(row.recomputed, found[0], found[1], found[2])
                     row.operator = "−" if found[0] < 0 else None
-                    parts_signed.append(found[0])
+                    signed = found[0]
                 else:  # as found: a "−" term holds the size of a negative record
                     size = _f(term.operand.value)
-                    parts_signed.append(-size if term.op == "−" else size)
+                    signed = -size if term.op == "−" else size
+                chosen_sign = switched.get(row.id)
+                if chosen_sign is not None:  # PRO-112: the reviewer's + or −: the record counts at its size, so signed
+                    signed = -abs(signed) if chosen_sign[0] == MINUS else abs(signed)
+                    row.operator = chosen_sign[0]
+                parts_signed.append(signed)
             op = signed_sum(parts_signed, activity_block.recomputed.result.unit or "")
             _set(activity_block, op)
             total = _f(op.result.value)

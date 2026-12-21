@@ -18,9 +18,10 @@ so it can run after a reviewer's decisions were worked in.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
-from backend.app.services.calc_trace import ops
+from backend.app.services.calc_trace import ops, panel_equations
 from backend.app.services.calc_trace import stationary_unit as unit_source
 from backend.app.services.calc_trace._line import GAS_LABEL
 from backend.app.services.calc_trace.model import Column, LineTrace, Operand, Operation, Term, TraceBlock
@@ -101,6 +102,8 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
         for block in step.blocks:
             for column in block.columns:
                 column.display_unit = DISPLAY_UNITS.get(column.unit or "")
+    _step1_records(trace, line)
+    trace.box_equations = panel_equations.build(trace)
     results = next((s for s in trace.steps if s.id == "results"), None)
     if results is None:
         return
@@ -113,6 +116,41 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
         for column in block.columns:
             column.display_unit = DISPLAY_UNITS.get(column.unit or "")
     results.blocks.extend(added)
+
+
+def _day(value: Any) -> str | None:
+    """An ISO date as the panel writes it: MM/DD/YY."""
+
+    try:
+        return date.fromisoformat(str(value)[:10]).strftime("%m/%d/%y")
+    except ValueError:
+        return None
+
+
+def period_text(start: Any, end: Any) -> str | None:
+    """A record's Period / Date: "MM/DD/YY", or "MM/DD/YY – MM/DD/YY" for a range; None when it has no date."""
+
+    first, last = _day(start), _day(end)
+    first, last = first or last, last or first
+    if first is None or last is None:
+        return None
+    return first if first == last else f"{first} – {last}"
+
+
+def _step1_records(trace: LineTrace, line: dict[str, Any]) -> None:
+    """Step 1's records, each with its Period / Date and its operator (PRO-112): ``+`` unless the record is
+    subtracted (a negative accepted value, or the reviewer's switch)."""
+
+    item = trace.inputs.get("activity.total")
+    if item is None or not item.rows:
+        return
+    parts = [r for r in line["step1"]["rows"] if r.get("counted_in_base") is not None]
+    ids = {f"{r['document_id']}/{r['candidate_id'] or i}": r for i, r in enumerate(parts)}
+    for row in item.rows:
+        row.operator = "−" if row.operator == "−" else "+"
+        source = ids.get(row.id)
+        row.period = None if source is None or row.date_missing else period_text(
+            source.get("period_start"), source.get("period_end"))
 
 
 def _runs(trace: LineTrace) -> dict[str, tuple[list[TraceBlock], list[TraceBlock]]]:

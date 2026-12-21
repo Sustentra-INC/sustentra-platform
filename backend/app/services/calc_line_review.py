@@ -43,7 +43,7 @@ from backend.app.services import review_field
 from backend.app.services.calc_trace import fugitive, steam
 from backend.app.services.calc_trace._line import normalise_unit
 from backend.app.services.calc_trace import stationary_unit as unit_choices
-from backend.app.services.calc_trace.decisions import not_decidable
+from backend.app.services.calc_trace.decisions import not_decidable, operator_of
 from backend.app.services.request_service import Actor
 from backend.app.services.review_field import ReviewConflict, ReviewInvalid
 from backend.app.services.workpaper_item_service import MAX_PAYLOAD_BYTES, _row, insert_item, payload_size
@@ -51,6 +51,7 @@ from backend.app.services.workpaper_item_service import MAX_PAYLOAD_BYTES, _row,
 KIND = "calc_line"
 CHOICE, INPUT = "choice", "input"
 SIDES = ("company", "recomputed")
+OPERATOR = "operator"  # PRO-112: a Step 1 record's + or −, its own stream (stationary panel)
 CHOICE_ACTIONS = ("accept", "choose", "reject", "revert")
 INPUT_ACTIONS = ("accept", "edit", "reject", "revert")
 MAX_TEXT = 200  # a text value
@@ -344,6 +345,12 @@ def with_decisions(trace: Mapping[str, Any], records: Mapping[str, Mapping[str, 
                 record = records.get(stream_of(INPUT, f"{input_id}/{row['id']}", side))
                 if record:
                     _decide(_side(row, side), record)
+            if input_id == "activity.total":
+                for row in item.get("rows") or []:  # PRO-112: who switched a record's operator, when and why
+                    record = records.get(stream_of(INPUT, f"{input_id}/{row['id']}", OPERATOR))
+                    decision = wire_decision((record or {}).get("decision"))
+                    if decision is not None:
+                        row["operator_decision"] = decision
     return out
 
 
@@ -461,8 +468,11 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
     """accept (the AI's suggestion) | edit | reject | revert, on one side of an input (or of one of its rows).
     ``basis`` (``basis_of``): what a recomputed decision replaces, stored with it to tell later when it is stale."""
 
+    if side == OPERATOR:
+        return decide_operator(record, item, row, action, value=value, reason=reason, actor=actor, now=now,
+                               panel=panel)
     if side not in SIDES:
-        raise ReviewInvalid("The side is company or recomputed.")
+        raise ReviewInvalid("The side is company, recomputed or operator.")
     holder: Mapping[str, Any] = row if row is not None else item
     label = f"{item.get('label') or item.get('id')}{' · ' + str(row.get('label') or row.get('id')) if row else ''}" \
             f" ({side})"
@@ -536,6 +546,37 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
     if action == "revert":
         return review_field.revert(record, label, validate, lambda: None, actor, now, extras=EXTRAS)
     raise ReviewInvalid(f"'{action}' is not an action on an input.")
+
+
+def decide_operator(record: Mapping[str, Any], item: Mapping[str, Any], row: Mapping[str, Any] | None, action: str, *,
+                    value: Any = None, reason: Any = None, actor: Actor, now: datetime, panel: str | None = None
+                    ) -> dict[str, Any]:
+    """PRO-112: switch one Step 1 record between + and − (``inputs/activity.total/<row>/operator``). A decision like any
+    other of the recomputed side: it needs a reason, is saved with who and when, is audited and ``revert`` goes back
+    to the record's own sign. Only a record of the stationary panel's Step 1 has an operator to switch."""
+
+    label = f"{item.get('label') or item.get('id')} · {(row or {}).get('label') or (row or {}).get('id')} (operator)"
+    if row is None or str(item.get("id") or "") != "activity.total":
+        raise ReviewInvalid("An operator belongs to one record of Step 1: use activity.total/<record>.")
+    if panel != "stationary":
+        raise Refused("not_decidable", f"'{label}' can't be switched: the operator of a Step 1 record is only on "
+                                       "the stationary combustion panel.")
+    if action not in ("edit", "revert"):
+        raise ReviewInvalid(f"'{action}' is not an action on an operator: edit it to + or −, or revert it.")
+
+    def validate(given: Any) -> str:
+        sign = operator_of(given)
+        if sign is None:
+            raise ReviewInvalid(f"'{label}': the operator is + or −.")
+        return sign
+
+    if action == "edit":
+        entered = validate(value)
+        why = review_field.clean_reason(
+            reason, missing=f"Say why the operator of '{label}' is changed: a reason is required.")
+        return review_field.edit(record, validate, entered, actor, now,
+                                 extra={"kind": REVIEWER_ENTERED, **({"reason": why} if why else {})})
+    return review_field.revert(record, label, validate, lambda: None, actor, now, extras=EXTRAS)
 
 
 def _shown(value: Any) -> str:

@@ -94,7 +94,10 @@ class InputRow:
     # BE-11k, a Step 1 record (left out when it is the usual case): "−" when the accepted value is negative (a credit,
     # a correction, a stock change), True when the record has no date (it still counts: the user accepted it), True
     # when its service period crosses the reporting-period boundary, with the dates in ``period_boundary``.
-    operator: str | None = None
+    operator: str | None = None  # stationary (PRO-112): always "+" or "−", the reviewer's switch or the record's sign
+    # stationary (PRO-112): the record's Period / Date as the panel writes it, "MM/DD/YY" or "MM/DD/YY – MM/DD/YY";
+    # left out when the record has no date (``date_missing``)
+    period: str | None = None
     date_missing: bool | None = None
     crosses_period: bool | None = None
     outside_period: bool | None = None  # the bill lies wholly outside the reporting period; it counts zero
@@ -249,6 +252,8 @@ class LineTrace:
     steps: list[TraceStep] = field(default_factory=list)
     method_mismatch: bool = False
     flags: list[str] = field(default_factory=list)
+    # stationary (PRO-112): the equation of each box as terms and operators (``calc_trace/panel_equations``)
+    box_equations: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = to_plain(self)

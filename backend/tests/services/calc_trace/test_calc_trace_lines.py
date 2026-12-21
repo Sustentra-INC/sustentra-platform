@@ -257,7 +257,7 @@ def test_a_line_trace_stays_small_enough_to_fetch_on_expanding_a_line() -> None:
     line = _line(run(store, reported_activity={GAS_KC: {"quantity": 13000, "unit": "MMBtu"}}), GAS_KC)
     size = len(json.dumps(line["trace"], separators=(",", ":")).encode())
     assert len(line["trace"]["inputs"]["activity.total"]["rows"]) == 12
-    assert size < 35_000, size
+    assert size < 40_000, size  # PRO-112: + the equations of the five boxes (~4 KB)
 
 
 def test_the_frontend_fixture_is_the_backends_current_trace() -> None:

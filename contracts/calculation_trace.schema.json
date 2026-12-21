@@ -107,6 +107,72 @@
             "$ref": "#/$defs/CompanyValue"
           }
         },
+        "box_equations": {
+          "type": "object",
+          "description": "Stationary lines only (PRO-112): the equation in each box of the calculation panel (Claire's Equations tab) as terms and operators. See docs/api-contracts/verification.md.",
+          "additionalProperties": false,
+          "required": [
+            "step1",
+            "step2",
+            "step3",
+            "results",
+            "total"
+          ],
+          "properties": {
+            "step1": {
+              "$ref": "#/$defs/EquationBox"
+            },
+            "step2": {
+              "$ref": "#/$defs/EquationBox"
+            },
+            "step3": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "templates",
+                "selected"
+              ],
+              "properties": {
+                "templates": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "eq_1",
+                    "eq_2",
+                    "eq_3"
+                  ],
+                  "properties": {
+                    "eq_1": {
+                      "$ref": "#/$defs/EquationBox"
+                    },
+                    "eq_2": {
+                      "$ref": "#/$defs/EquationBox"
+                    },
+                    "eq_3": {
+                      "$ref": "#/$defs/EquationBox"
+                    }
+                  }
+                },
+                "selected": {
+                  "type": "object",
+                  "description": "The equation each gas's Step 3 row uses (its Equation dropdown).",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            },
+            "results": {
+              "$ref": "#/$defs/EquationBox"
+            },
+            "total": {
+              "$ref": "#/$defs/EquationBox"
+            }
+          }
+        },
         "unplaced_notes": {
           "type": "array",
           "description": "G2: box notes whose key is not a box of the trace now (a line that goes from one calculation to two, or back). Added by the trace endpoint and the decision preview only. Counts only, never note text.",
@@ -120,6 +186,85 @@
               "latest_note_at": {"type": ["string", "null"]}
             }
           }
+        }
+      }
+    },
+    "EquationBox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tokens"
+      ],
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "description": "In reading order.",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "field",
+                  "role"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "term"
+                  },
+                  "field": {
+                    "type": "string",
+                    "description": "The field name of the Stationary Combustion tab."
+                  },
+                  "role": {
+                    "enum": [
+                      "input",
+                      "calculated",
+                      "unit_conversion"
+                    ],
+                    "description": "calculated: blue (the equation's result); unit_conversion: green."
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "Where the term's value is in the trace: an input id (activity.total/<record> for a Step 1 record) or block:<block id>; {gas} stands for the gas the box is worked for."
+                  },
+                  "row_id": {
+                    "type": "string",
+                    "description": "Step 1 record terms: the record's row id."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "symbol"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "operator"
+                  },
+                  "symbol": {
+                    "enum": [
+                      "+",
+                      "−",
+                      "×",
+                      "="
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "gases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Step 3 template only: the gases it applies to when not all (Eq3: CO2)."
         }
       }
     },
@@ -652,9 +797,18 @@
         },
         "operator": {
           "enum": [
+            "+",
             "−"
           ],
-          "description": "Step 1 record only, left out when +: the accepted value is negative (a credit, a correction, a stock change), so it is subtracted at its size."
+          "description": "Step 1 record. Stationary panel: always present, + or −: the record's own sign, or the reviewer's switch (POST .../inputs/activity.total/<record>/operator, a decision with a reason). Other panels: left out when +, and then only −: the accepted value is negative (a credit, a correction, a stock change), so it is subtracted at its size."
+        },
+        "period": {
+          "type": "string",
+          "description": "Stationary Step 1 record: its Period / Date as MM/DD/YY, or MM/DD/YY – MM/DD/YY for a range. Left out when the record has no date (date_missing)."
+        },
+        "operator_decision": {
+          "$ref": "#/$defs/Decision",
+          "description": "Stationary Step 1 record: who switched the operator, when and why. Added by the trace endpoint only, when the operator was decided."
         },
         "date_missing": {
           "enum": [
