@@ -1,5 +1,5 @@
-"""Side-by-side: today's rule reader against the AI-first path, on natural gas and electricity bills and on other fuels
-(propane, diesel, fuel oil: delivery tickets, invoices, fuel tables).
+"""Side-by-side: today's rule reader against the AI-first path, on natural gas and electricity bills, on other fuels
+(propane, diesel, fuel oil: delivery tickets, invoices, fuel tables) and on fleet fuel (fuel card statements, fuel logs).
 
     python -m backend.tools.accuracy.ai_first_compare DOCS_DIR KEY_CSV --out DIR
         # free: the rules only; prints the plan (documents, parts, estimated cost, cap) and makes no AI call
@@ -9,10 +9,15 @@
     python -m backend.tools.accuracy.ai_first_compare DOCS_DIR KEY_CSV --out DIR --replay DIR
         # free: answers from saved replies, no key, no network
 
-The answer key (CSV): ``file, record_index, document_type (natural_gas | electricity | other_fuels: a label only),
+The answer key (CSV): ``file, record_index, document_type (natural_gas | electricity | other_fuels | fleet_fuel: a label only),
 service_period_start, service_period_end (YYYY-MM-DD), activity_quantity (as printed for that period: no thousands separator, decimal
 point, no unit conversion), unit, facility_or_service_address, account_number, meter_number, notes``, and optionally ``fuel_type`` (propane, diesel, fuel_oil, kerosene...: scored when
-filled, so a diesel row read as propane is wrong whatever its gallons). In ``notes``:
+filled, so a diesel row read as propane is wrong whatever its gallons). A fleet fuel row (document_type fleet_fuel) is
+one purchase: it has ``transaction_date`` (YYYY-MM-DD, no period) and ``vehicle_or_equipment_id`` (as printed) instead of
+a period, and the document has many rows, often the same day. Such a row is paired with a record by its date, vehicle
+and quantity, in that order of narrowing; rows that read alike (the same date, vehicle and quantity) are
+interchangeable, so they pair in order. A document with more same-day rows that read alike than that cannot be told
+apart row by row: the counts stay right and no record is scored twice. In ``notes``:
 "ALT ACCEPTED: <value> <unit>" is another quantity that also counts as right (a bill printing CCF and therms); a row
 with no quantity whose notes start "HOLD:" means the right outcome is that the document is held, not read.
 
@@ -52,8 +57,8 @@ from backend.app.domain import fuel_units
 MICRO = 1_000_000
 DEFAULT_MAX_USD = 10.0
 TYPES = {"natural_gas": "CT-S1-FUELQTY", "electricity": "CT-S2-ELEC"}
-FIELDS = ("service_period_start", "service_period_end", "activity_quantity", "facility_or_service_address",
-          "account_number", "meter_number", "fuel_type")
+FIELDS = ("service_period_start", "service_period_end", "transaction_date", "activity_quantity",
+          "facility_or_service_address", "account_number", "meter_number", "fuel_type", "vehicle_or_equipment_id")
 MATCH, WRONG, MISSED = "match", "wrong", "missed"
 CORRECT_HOLD, WRONG_READ, MISSED_HOLD, UNNEEDED_HOLD = "correct_hold", "wrong_read", "missed_hold", "unneeded_hold"
 INFORMATIONAL = frozenset({"field_not_found", "unit_converted", "biofuel_blend"})
@@ -79,6 +84,8 @@ class KeyRow:
     meter: str
     hold: bool
     fuel: str = ""  # the key's fuel (other_fuels rows; empty: not scored), as propane, diesel, fuel_oil, kerosene...
+    date: str = ""  # a fleet fuel purchase's transaction date (empty: the row has a period)
+    vehicle: str = ""  # a fleet fuel purchase's vehicle or equipment id, as printed (empty: not scored)
 
 
 def _number(text: Any) -> Decimal | None:
@@ -112,7 +119,7 @@ def read_key(path: Path) -> dict[str, list[KeyRow]]:
                 row.get("service_period_start", ""), row.get("service_period_end", ""), quantity, row.get("unit", ""),
                 alternates, row.get("facility_or_service_address", ""), row.get("account_number", ""),
                 row.get("meter_number", ""), quantity is None and notes.upper().startswith("HOLD:"),
-                row.get("fuel_type", "")))
+                row.get("fuel_type", ""), row.get("transaction_date", ""), row.get("vehicle_or_equipment_id", "")))
     return dict(rows)
 
 
@@ -196,12 +203,19 @@ def quantity_matches(row: KeyRow, record: Mapping[str, Mapping[str, Any]]) -> bo
     return False
 
 
+def expected_text(name: str, row: KeyRow) -> str:
+    """What the key says for one field of a row ("" when it says nothing)."""
+
+    return {"service_period_start": row.start, "service_period_end": row.end, "transaction_date": row.date,
+            "account_number": row.account, "meter_number": row.meter, "facility_or_service_address": row.facility,
+            "fuel_type": row.fuel, "vehicle_or_equipment_id": row.vehicle,
+            "activity_quantity": "" if row.quantity is None else str(row.quantity)}[name]
+
+
 def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]] | None) -> tuple[str, str, bool] | None:
     """(outcome, the reader's value, flagged) for one key cell, or None when the key leaves the cell empty."""
 
-    expected = {"service_period_start": row.start, "service_period_end": row.end, "account_number": row.account,
-                "meter_number": row.meter, "facility_or_service_address": row.facility, "fuel_type": row.fuel,
-                "activity_quantity": "" if row.quantity is None else str(row.quantity)}[name]
+    expected = expected_text(name, row)
     if not expected:
         return None
     if record is None:
@@ -226,25 +240,47 @@ def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]
         from backend.app.services.ai_first_extraction import fuel_family
 
         return (MATCH if fuel_family(actual) == fuel_family(expected) else WRONG), actual, _flagged(item)
-    if name.startswith("service_period"):
+    if name.startswith("service_period") or name == "transaction_date":
         return (MATCH if actual[:10] == expected[:10] else WRONG), actual, _flagged(item)
     return (MATCH if _code(actual) == _code(expected) else WRONG), actual, _flagged(item)
 
 
+def _record_days(record: Mapping[str, Mapping[str, Any]]) -> tuple[str, str]:
+    """A record's start and end day: its period, or its transaction date for both (a fuel purchase has one date)."""
+
+    start = str(_value(record.get("service_period_start")) or _value(record.get("transaction_date")) or "")[:10]
+    end = str(_value(record.get("service_period_end")) or "")[:10] or (
+        start if not _value(record.get("service_period_start")) else "")
+    return start, end
+
+
 def pair_rows(rows: Sequence[KeyRow], records: Sequence[Mapping[str, Mapping[str, Any]]]
               ) -> tuple[list[tuple[KeyRow, Mapping[str, Mapping[str, Any]] | None]], int]:
-    """Each key row with its record (None: no record), and how many records no key row took."""
+    """Each key row with its record (None: no record), and how many records no key row took.
+
+    A row is paired by its day or period. A day taken by several records (a fleet fuel statement: two fill-ups on one
+    day) is narrowed by the meter, then the vehicle, then the quantity; of the records that still fit, the first free one is
+    taken, so rows that read alike (same day, vehicle and quantity) pair in order and no record is taken twice."""
 
     free = list(range(len(records)))
+    days = [_record_days(r) for r in records]
     out: list[tuple[KeyRow, Mapping[str, Mapping[str, Any]] | None]] = []
     for row in rows:
-        same = [i for i in free if str(_value(records[i].get("service_period_start")) or "")[:10] == row.start
-                and str(_value(records[i].get("service_period_end")) or "")[:10] == row.end]
+        want = (row.start or row.date, row.end or row.date)
+        same = [i for i in free if days[i] == want]
         if row.meter and len(same) > 1:
             same = [i for i in same if _code(_value(records[i].get("meter_number"))) == _code(row.meter)]
-        out.append((row, records[same[0]] if len(same) == 1 else None))
-        if len(same) == 1:
-            free.remove(same[0])
+        pick = same[0] if len(same) == 1 else None
+        if len(same) > 1 and row.date:  # many purchases on one day
+            if row.vehicle:
+                by_vehicle = [i for i in same if _code(_value(records[i].get("vehicle_or_equipment_id"))) == _code(row.vehicle)]
+                same = by_vehicle or same
+            by_quantity = [i for i in same if quantity_matches(row, records[i])]
+            same = by_quantity or same
+            pick = same[0]
+        out.append((row, records[pick] if pick is not None else None))
+        if pick is not None:
+            free.remove(pick)
     if len(rows) == 1 and len(records) == 1 and out[0][1] is None:
         out, free = [(rows[0], records[0])], []
     return out, len(free)
@@ -308,10 +344,7 @@ def score_document(rows: Sequence[KeyRow], reading: Reading, filename: str, read
             score.fields[name][outcome] += 1
             if outcome == WRONG and not flagged:
                 score.silent_wrong[name] += 1
-            expected = {"activity_quantity": f"{row.quantity} {row.unit}".strip()}.get(name) or str(
-                {"service_period_start": row.start, "service_period_end": row.end, "account_number": row.account,
-                 "meter_number": row.meter, "facility_or_service_address": row.facility,
-                 "fuel_type": row.fuel}.get(name, ""))
+            expected = f"{row.quantity} {row.unit}".strip() if name == "activity_quantity" else expected_text(name, row)
             cells.append(Cell(filename, reader, name, outcome, expected, actual, flagged))
     return score, cells
 
@@ -618,7 +651,7 @@ def main(argv: list[str] | None = None, *, client_factory: Callable[[Any], Any] 
         if out is None:
             run.note = f"reader error {reading.error}"
         elif name not in chosen:
-            run.note = "not a document of a type read AI-first (natural gas, electricity, other fuels): read as today"
+            run.note = "not a document of a type read AI-first (natural gas, electricity, other fuels, fleet fuel): read as today"
         elif first is not None:
             print(f"  AI-first: {name}", file=sys.stderr, flush=True)
             run.ai, cost = read_ai_first(first, ledger, out, canonical, name)

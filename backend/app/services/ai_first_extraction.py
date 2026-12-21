@@ -70,6 +70,12 @@ from backend.app.services import document_parts as dp
 from backend.app.services import ai_read_cache, ai_read_progress
 from backend.app.services import printed_numbers as pn
 from backend.app.services.extraction_service import AI_MAY_READ
+from backend.app.services.mobile_combustion_extractor import (
+    MOBILE_FUELS,
+    NON_FUEL_PATTERNS,
+    biodiesel_blend_fuel,
+    normalize_mobile_fuel,
+)
 from backend.app.services.ai_extraction import (
     AI_CONFLICT,
     AI_DISAGREES,
@@ -210,6 +216,7 @@ class TypeSpec:
     # False: two records are one only when their quantity was read from the same source line (a row repeated across a
     # page break or part overlap); two genuine rows with the same keys (two fill-ups on one day) stay two.
     merge: bool = True
+    keep_order: bool = False  # records are listed by day, then in the order they are printed (default: by day, then identity)
     pair_last: bool = True  # one record left on each side after matching are paired (off for many-row documents)
     contradictions: tuple[str, ...] = CONTRADICTIONS
     fuel_field: str | None = None  # the field the ``fuel`` contradiction compares; None: ``kind_field``
@@ -219,6 +226,12 @@ class TypeSpec:
     # True: ``AI_FIRST_TYPES`` switches it on only by its spec id or alias, never by its type id (which stays gas and the
     # specs registered before it): a rollout of the type does not reach a spec nobody has measured yet.
     opt_in: bool = False
+    # How a printed fuel becomes the stored fuel (default ``fuel_of``: the catalog's list). Fleet fuel maps it as the
+    # mobile rule reader does; what it maps to nothing is kept as printed (``FROM_RECORD``), so the document is held.
+    fuel_reader: Callable[[str], str | None] | None = None
+    # A record the AI read that is no record: (its readings as printed, field -> text) -> the reason it is dropped and
+    # counted, or None. A total row (fuel "Total") is always dropped, whatever this says.
+    drop_record: Callable[[Mapping[str, str]], str | None] | None = None
     reopens_halts: bool = True  # a halt the rules mark ``halt_ai_may_read`` (an unknown layout) is read by the AI
     derived: frozenset[str] = DERIVED  # target fields never asked: the unit comes with the quantity, the kind with the kind
 
@@ -594,6 +607,42 @@ def quantity_as_stationary_fuel(number: float, unit: str, record: Mapping[str, A
     return quantity_as_fuel(number, unit, record)
 
 
+def quantity_as_mobile_fuel(number: float, unit: str, record: Mapping[str, Any]) -> tuple[int | float, str, bool]:
+    """Fleet fuel: the mobile rule reader's policy (``fuel_units.normalize_quantity``: energy in MMBtu, a volume or a mass
+    kept in its own unit: gal, L, kg, lb, GGE), so the rules check compares like for like. Electricity (EV charging) is
+    Scope 2, never a fuel quantity; a distance is no quantity of fuel (the catalog's units for it are volumes, masses and
+    energy only)."""
+
+    return quantity_as_stationary_fuel(number, unit, record)
+
+
+MOBILE_FUEL_VALUES = frozenset({fuel for _, fuel in MOBILE_FUELS} | {f"b{n}" for n in range(1, 100)}
+                               | {"biodiesel_blend"})
+
+
+def mobile_fuel_of(text: str) -> str | None:
+    """A printed fuel as the mobile rule reader stores it: "Unleaded" is gasoline, "ULSD" diesel, "Diesel B20" the blend
+    "b20" (the catalog has no blend: a person chooses), "B100" biodiesel. A fuel it does not know is kept as printed
+    ("Hydrogen" is "hydrogen"), outside the spec's fuels, so the document is held."""
+
+    hit = normalize_mobile_fuel(" ".join(str(text).split()))
+    if hit is None:
+        return fuel_of(text, ())
+    fuel, blend, _ = hit
+    return biodiesel_blend_fuel(blend) if fuel == "diesel" and blend is not None and blend <= 100 else fuel
+
+
+def drop_non_fuel_line(readings: Mapping[str, str]) -> str | None:
+    """A card statement line that is no fuel purchase: a car wash, DEF, oil, merchandise, a fee or tax (the rules skip the
+    same lines), or a total on the vehicle column."""
+
+    if _TOTAL_FUEL.match(readings.get("vehicle_or_equipment_id", "")):
+        return "total_row"
+    if NON_FUEL_PATTERNS.search(readings.get("fuel_type", "").lower()):
+        return "non_fuel_line"
+    return None
+
+
 def canonical_quantity(canonical_type_id: str, number: float, unit: str, record: Mapping[str, Any] | None = None,
                        spec: TypeSpec | None = None) -> tuple[int | float, str, bool]:
     """The quantity in the unit the rule reader stores, by the spec's ``quantity`` policy. ``record``: the readings of
@@ -691,7 +740,7 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
             return "invalid_date"
         return Value(name, raw, day.isoformat(), None, reference, confidence, located)
     if name == "fuel_type":
-        fuel = fuel_of(raw, allowed)
+        fuel = spec.fuel_reader(raw) if spec is not None and spec.fuel_reader is not None else fuel_of(raw, allowed)
         if fuel is None and spec is not None and spec.kind_value == FROM_RECORD and spec.allowed_kind_values:
             # A spec of several fuels: a fuel it cannot map (gasoline, biodiesel B20, a name of its own) is kept as the
             # fuel the record prints, outside the spec's fuels, so the document is held, never read without its fuel.
@@ -905,6 +954,13 @@ def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any]) -> bool:
     return True
 
 
+def _same_quantity(value: Value, rule_item: Mapping[str, Any] | None) -> bool:
+    if rule_item is None or not _has_value(rule_item):
+        return False
+    return _same("activity_quantity", value.normalized, value.unit, rule_item.get("normalized_value"),
+                 rule_item.get("unit"))
+
+
 def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]]], spec: TypeSpec | None = None
           ) -> list[tuple[int | None, int | None]]:
     """Pairs (AI record, rule record) by position; None on one side: a record only the other side found.
@@ -937,6 +993,20 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
             same = [j for j in same if ident(gets[j]) and ident(gets[j]) == ident(ai[i].get)] or same[:0]
         if len(same) == 1:
             take(i, same[0])
+    if spec is not None and not spec.merge:
+        # Many rows on one day (two fill-ups of one vehicle): a row is the rules' when the day and the quantity are the
+        # same, the same vehicle (or site) first; rows that read alike are interchangeable, so they pair in order.
+        for i in list(free_ai):
+            start, end = ai[i].get(period[0]), ai[i].get(period[-1])
+            quantity = ai[i].values.get("activity_quantity")
+            if not (start and end and quantity is not None):
+                continue
+            alike = [j for j in free_rules if gets[j](period[0]) == start and gets[j](period[-1]) == end
+                     and _same_quantity(quantity, rules[j].get("activity_quantity"))]
+            own = ident(ai[i].get)
+            best = [j for j in alike if own and ident(gets[j]) == own] or alike
+            if best:
+                take(i, best[0])
     for edge in dict.fromkeys(period):  # one side read the other end of the period differently: the same start (or end) pairs them
         for i in list(free_ai):
             day = ai[i].get(edge)
@@ -1184,14 +1254,18 @@ class AiFirstExtraction:
                 return verdict
 
             document_values = [v for v in (checked(r) for r in output.document_values) if v is not None]
-            sums = [raw for raw in output.records if any(
-                str(r.field_name) == "fuel_type" and _TOTAL_FUEL.match(" ".join(str(r.value).split()))
-                for r in raw.readings)]
-            dropped_here["total_row"] += len(sums)  # a total row is counted as dropped, never read as a record
+            kept_records = []
+            for raw in output.records:
+                readings = {str(r.field_name): " ".join(str(r.value).split()) for r in raw.readings}
+                reason = "total_row" if _TOTAL_FUEL.match(readings.get("fuel_type", "")) else (
+                    spec.drop_record(readings) if spec.drop_record is not None else None)
+                if reason:
+                    dropped_here[reason] += 1  # a total row or a non-fuel line is counted as dropped, never read as a record
+                else:
+                    kept_records.append(raw)
             record_values = [[v for v in (checked(r, {**printed_once, **{str(x.field_name): str(x.value)
                                                                               for x in raw.readings}})
-                                          for r in raw.readings) if v is not None]
-                             for raw in output.records if not any(raw is total for total in sums)]
+                                          for r in raw.readings) if v is not None] for raw in kept_records]
             entry = _roundtrip(_pack(
                 (str(output.document_kind), str(output.kind_quote), str(output.kind_line)), document_values,
                 record_values, dropped_here, numbered - serial))
@@ -1243,6 +1317,8 @@ class AiFirstExtraction:
         pairs = match(read.records, rules, spec)
         reasons = self._contradiction(read, rules, pairs, spec)
         rows = [(read.records[i] if i is not None else None, j) for i, j in pairs]
+        # Where each row stands in the document (the rules' row, else the AI's): many rows on one day keep their order.
+        where = {id(read.records[i]): (j if j is not None else i) for i, j in pairs if i is not None}
 
         def get_of(row: tuple[AiRecord | None, int | None]) -> Callable[[str], Any]:
             ai, j = row
@@ -1250,7 +1326,12 @@ class AiFirstExtraction:
 
         def order(row: tuple[AiRecord | None, int | None]) -> tuple[str, str, str]:
             get = get_of(row)
-            return str(get(spec.start) or "9999"), str(get(spec.end) or ""), _identity(get, spec.identity)
+            ai, j = row
+            if not spec.keep_order:
+                third = _identity(get, spec.identity)
+            else:  # a purchase log: the day, then the order the rows are printed in
+                third = f"{(where.get(id(ai)) if ai is not None else j) or 0:08d}"
+            return str(get(spec.start) or "9999"), str(get(spec.end) or ""), third
 
         rows.sort(key=order)
         doubles = _possible_doubles(rows, rules, spec.period)
@@ -1540,6 +1621,29 @@ OTHER_FUELS_SPEC = register(TypeSpec(
   buildings, boilers, heaters or generators: leave out fuel for vehicles, forklifts, a fleet or mobile equipment,
   electricity, natural gas, steam, charges, taxes, prices, surcharges, subtotals, totals and year-to-date rows, budgets,
   forecasts, tank capacity or level, and figures for another period unless that period is delivered on this document"""))
+FLEET_FUEL_ID = "fleet_fuel"
+MOBILE_TYPE = "CT-S1-MOBFUEL"
+FLEET_FUEL_SPEC = register(TypeSpec(
+    type_id=MOBILE_TYPE, spec_id=FLEET_FUEL_ID, version=1, aliases=(FLEET_FUEL_ID,), utility="vehicle fuel",
+    noun="card statement, log or receipt", document_kinds=("fuel_card_statement", "fuel_log", "other"),
+    kinds=frozenset({"fuel_card_statement", "fuel_log"}), kind_field="fuel_type", kind_value=FROM_RECORD,
+    allowed_kind_values=MOBILE_FUEL_VALUES, quantity=quantity_as_mobile_fuel, fuel_reader=mobile_fuel_of,
+    drop_record=drop_non_fuel_line, opt_in=True, merge=False, keep_order=True, pair_last=False, period=("transaction_date",),
+    reopens_halts=False,  # every halt of the mobile rules stays (EV charging, no vehicle fuel named, unreadable): none is marked reopenable
+    identity=("vehicle_or_equipment_id", "card_number"),
+    key_fields=("vehicle_or_equipment_id", "card_number", "transaction_id"),
+    contradictions=("kind", "kind_value", "fuel"),
+    # A purchase has its transaction date, not a period: the rules read none, so none is asked.
+    derived=DERIVED | {"service_period_start", "service_period_end"},
+    records_rule="""one record per fuel purchase (a fill-up, a transaction line of a card statement, a row of a fuel log),
+  of one fuel each. Two fill-ups on one day are two records. Each record holds its own readings: transaction_date, the
+  date of that purchase, fuel_type, the fuel as that record prints it (unleaded, regular, gasoline, diesel, ULSD, B20,
+  biodiesel, CNG, LNG, propane, autogas), its quantity with its unit (gallons, litres, as printed), and its
+  vehicle_or_equipment_id (the vehicle, unit, truck or equipment number), card_number, merchant_or_supplier,
+  fueling_location and transaction_id when that record prints its own. Read only fuel bought or used for vehicles and mobile equipment: leave out car washes, DEF,
+  oil, antifreeze, snacks and other merchandise, fees, taxes, discounts, payments, credits, balances, prices and amounts
+  of money, odometer or distance readings, subtotals, totals and year-to-date rows, and a total per vehicle or per card.
+  A statement's own period or date is a document value, not a record's date"""))
 # Kept for callers that read them as constants: derived from the registry, never listed by hand.
 SUPPORTED_TYPES = supported_types()
 ALIASES = aliases()
