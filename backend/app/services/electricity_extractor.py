@@ -1146,6 +1146,71 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             out.append(record)
         return out
 
+    # "Site: Cobalt Street Warehouse | 2275 Cobalt Street, Aurora, CO": a summary bill heads each site's block with its
+    # name and address, and gives the site its own meter table under it.
+    _SITE_BLOCK_HEADING = re.compile(r"^(?:service\s+)?(?:site|location|facility)\s*:\s*(?P<name>.+)$", re.IGNORECASE)
+
+    def _site_block_heading(self, row: Row) -> tuple[Cell, str, Cell, str] | None:
+        """(name cell, name, address cell, address) when the row heads a site's block: the site's name after "Site:" and
+        a street address, in the row's next cell or after a bar in the same cell. None for anything else."""
+
+        for at, cell in enumerate(row.cells):
+            matched = self._SITE_BLOCK_HEADING.match(" ".join(cell.text.split()))
+            if matched is None:
+                continue
+            name = matched.group("name").strip()
+            address_cell, address = cell, ""
+            if " | " in name:
+                name, address = (part.strip() for part in name.split(" | ", 1))
+            elif at + 1 < len(row.cells):
+                address_cell, address = row.cells[at + 1], " ".join(row.cells[at + 1].text.split())
+            if name and address and not _STREET_LINE_RE.match(name) and _STREET_LINE_RE.match(address):
+                return cell, name, address_cell, address
+        return None
+
+    def _usage_table_records(self, rows: Sequence[Row], csv_two_columns: bool = False) -> list[UsageRecord]:
+        """A bill that heads each of several sites ("Site: name | address") and gives each its own meter table is one
+        record per site and meter, each with its own site name and address. The shared read stops at the first table,
+        which left every site after the first unread. A bill of one site is read as it was. A bill of several sites
+        where one has no meter table of its own, on its page, is held: one site of several is never taken for the bill."""
+
+        headings = [(position, found) for position, row in enumerate(rows)
+                    if not row.hidden and (found := self._site_block_heading(row)) is not None]
+        if len(set(_site_keys([found[3] for _, found in headings]).values())) < 2:
+            return super()._usage_table_records(rows, csv_two_columns)
+        out: list[UsageRecord] = []
+        ends = [position for position, _ in headings[1:]] + [len(rows)]
+        for (position, (name_cell, name, address_cell, address)), end in zip(headings, ends):
+            block = self._block_table(rows, position, end)
+            if not block:
+                return self._hold(self.SITES_UNCLEAR)
+            own = block[0].quantity.row
+            period = self._block_period(rows, position, own.index) if own is not None else None
+            for record in block:
+                record.extra["site"] = Located(name, [name_cell], rows[position], CONF_SAME_CELL, context=name_cell.text)
+                record.extra["address"] = Located(address, [address_cell], rows[position], CONF_SAME_CELL,
+                                                  context=address_cell.text)
+                if period is not None and period[0] is not None and period[1] is not None:
+                    record.start, record.end = period
+            out.extend(block)
+        return out
+
+    def _block_table(self, rows: Sequence[Row], start: int, end: int) -> list[UsageRecord]:
+        """The records of the first usage table of this reader's kind between a site's heading and the next, on the
+        heading's page."""
+
+        for position in range(start + 1, end):
+            row = rows[position]
+            if row.page != rows[start].page:
+                break
+            header = self._usage_header(row)
+            if header is None:
+                continue
+            records = self._table_records(rows, row, header)
+            if records and self._table_fits(records):
+                return records
+        return []
+
     def _hold(self, note: str) -> list[UsageRecord]:
         self._hold_note = note
         return []
