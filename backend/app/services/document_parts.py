@@ -46,11 +46,12 @@ READ_IN_PART = "ai_read_in_part"
 # A read that is still going: the reader's next pass reads the rest (RD-1). Not an ending: never "Read in part".
 READING = "ai_reading"
 LIMIT_REASON = "this month's limit on Sustentra's AI and scans is reached"
+DOCUMENT_LIMIT_REASON = "the limit on Sustentra's AI for one document is reached"
 TIME_REASON = "the time for one read ran out"
 FAILED_REASON = "Sustentra's AI could not be reached or gave no usable answer"
 PASSES_REASON = "the read needed too many passes"
 # Why a saved read ended early (``ai_read_progress``: limit, failed, passes), in the words of ``read_in_part``.
-STOP_REASONS = {"limit": LIMIT_REASON, "failed": FAILED_REASON, "passes": PASSES_REASON,
+STOP_REASONS = {"limit": LIMIT_REASON, "document_limit": DOCUMENT_LIMIT_REASON, "failed": FAILED_REASON, "passes": PASSES_REASON,
                 "ended": "the read ended before every part was read"}
 
 _NUMBER = re.compile(r"\d[\d,.]*")
@@ -286,6 +287,7 @@ class Spend:
         self.at_start = ledger.month_spend_microusd(org_id)
         self.cost = 0  # micro-USD this read has spent
         self.calls = 0  # replies this read has paid for
+        self.stop_code = "limit"  # which limit ``reached()`` last found: "limit" (monthly) or "document_limit"
         self._doc_cost_at_start, self._doc_calls_at_start = self._document_usage()
 
     def _document_usage(self) -> tuple[int, int]:
@@ -300,6 +302,7 @@ class Spend:
         if fresh:
             spent = max(spent, self._ledger.month_spend_microusd(self._org_id))
         if ai_usage.cap_reached(spent, self._cap):
+            self.stop_code = "limit"
             return True
         if self._document_id is None:
             return False
@@ -307,8 +310,17 @@ class Spend:
         if fresh:
             seen_cost, seen_calls = self._document_usage()
             doc_cost, doc_calls = max(doc_cost, seen_cost), max(doc_calls, seen_calls)
-        return ((self._document_cap is not None and doc_cost >= round(self._document_cap * ai_usage.MICRO))
-                or (self._max_parts is not None and doc_calls >= self._max_parts))
+        if ((self._document_cap is not None and doc_cost >= round(self._document_cap * ai_usage.MICRO))
+                or (self._max_parts is not None and doc_calls >= self._max_parts)):
+            self.stop_code = "document_limit"
+            return True
+        return False
+
+    @property
+    def stop_reason(self) -> str:
+        """The words for the limit ``reached()`` last found (the monthly one unless the document's own tripped)."""
+
+        return STOP_REASONS[self.stop_code]
 
     def add(self, reply: Any) -> None:
         self.cost += int(getattr(reply, "cost_microusd", 0) or 0)

@@ -541,7 +541,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
             continue
         if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call): it stays so
             not_read = left(batch)
-            warnings.append(dp.read_in_part(not_read, dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)))
+            warnings.append(dp.read_in_part(not_read, dp.STOP_REASONS.get(str(log.stop_reason), spend.stop_reason)))
             break
         if not deadline.allows(worst_case_s):
             stop = "read_stopped"
@@ -556,11 +556,11 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
             stop = "cap_reached"
             not_read = left(batch)
             if not calls and not replayed:
-                warnings.append(dp.read_in_part(NO_VALUES, dp.LIMIT_REASON))  # C-1: partly read (the ruling names the limit)
+                warnings.append(dp.read_in_part(NO_VALUES, spend.stop_reason))  # C-1: partly read (the ruling names the limit)
             else:
-                warnings.append(dp.read_in_part(not_read))
+                warnings.append(dp.read_in_part(not_read, spend.stop_reason))
             if log is not None:
-                log.stop(ai_read_progress.LIMIT)
+                log.stop(spend.stop_code)
             break
         if log is not None and not log.claim(number):  # another worker holds this call: it is being read
             not_read = left(batch)

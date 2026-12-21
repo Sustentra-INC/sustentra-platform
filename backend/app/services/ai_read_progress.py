@@ -43,6 +43,7 @@ FEATURES = (ROUTING, FACILITY, EXTRACTION)
 
 # Stop reasons recorded on a stopped read.
 LIMIT, FAILED, PASSES, ENDED = "limit", "failed", "passes", "ended"
+DOCUMENT_LIMIT = "document_limit"  # the one document's own limit (AI_MAX_USD_PER_DOCUMENT / AI_MAX_PARTS_PER_DOCUMENT)
 MAX_PASSES = 100  # a 5,000-page document is about 17 passes; more means something is wrong, so the read stops
 # A claim on a part lasts as long as one call can (a timeout and its retries) plus room for the commit: a reader that
 # dies mid-call frees the part for the next pass after this.
@@ -193,6 +194,7 @@ def _stopped(state: ReadState, reason: str) -> ReadState:
 
 REASON_TEXT = {
     LIMIT: "this month's limit on Sustentra's AI and scans is reached",
+    DOCUMENT_LIMIT: "the limit on Sustentra's AI for one document is reached",
     FAILED: "Sustentra's AI could not be reached or gave no usable answer",
     PASSES: "the read needed too many passes",
     ENDED: "the read ended before every part was read",

@@ -334,8 +334,8 @@ class AiRouting:
             sum(1 for _ in dp.iter_parts(lines, max_chars=max_chars)), check=_saved_verdict)
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
-                log.stop(ai_read_progress.LIMIT)
-            return RoutingResult("off", warning=f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is reached, so the type was not read by Sustentra's AI.")
+                log.stop(spend.stop_code)
+            return RoutingResult("off", warning=f"{CAP_REACHED}: {spend.stop_reason}, so the type was not read by Sustentra's AI.")
 
         verdicts: list[RoutingResult] = []
         not_read: str | None = None
@@ -357,14 +357,15 @@ class AiRouting:
                 continue
             if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call)
                 not_read = dp.not_read(lines, part)
-                stop_reason = dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)
+                stop_reason = dp.STOP_REASONS.get(str(log.stop_reason), spend.stop_reason)
                 if log.stop_reason == ai_read_progress.FAILED:
                     failure = RoutingResult("unavailable", warning=f"{UNAVAILABLE}: Sustentra's AI could not be reached.")
                 break
             if (read and spend.reached()) or (not read and capped):
                 not_read = dp.not_read(lines, part)
+                stop_reason = spend.stop_reason
                 if log is not None:
-                    log.stop(ai_read_progress.LIMIT)
+                    log.stop(spend.stop_code)
                 break
             if deadline is not None and not deadline.allows(worst_case):
                 # Out of time (inline: inside the upload request): what was read decides, the rest is said

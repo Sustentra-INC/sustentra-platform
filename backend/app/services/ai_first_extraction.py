@@ -733,7 +733,7 @@ class AiFirstExtraction:
             if not deadline.allows(CALL_WORST_CASE_S):
                 reason = dp.TIME_REASON
             elif spend.reached(fresh=read.parts > 0):
-                reason = dp.LIMIT_REASON
+                reason = spend.stop_reason
             if reason is not None:
                 read.stopped, read.not_read = True, dp.not_read(lines, part)
                 read.warnings.append(dp.read_in_part(read.not_read, reason))

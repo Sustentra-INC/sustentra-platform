@@ -28,6 +28,8 @@ from backend.tests.services.test_whole_document_reads import (
 USAGE = "Total usage 12,400 kWh this period"
 LIMIT_WARNING = ("ai_read_in_part: Read in part: {pages} not read because this month's limit on Sustentra's AI and "
                  "scans is reached.")
+DOCUMENT_WARNING = ("ai_read_in_part: Read in part: {pages} not read because the limit on Sustentra's AI for one "
+                    "document is reached.")
 
 
 class DocLedger(Ledger):
@@ -56,7 +58,7 @@ def _read(document_id: str, ledger: Ledger, **over: Any) -> tuple[Any, Scripted]
 
 def test_the_defaults_leave_a_normal_document_alone_and_are_conservative() -> None:
     built = settings()
-    assert built.ai_max_usd_per_document == 2.0 and built.ai_max_parts_per_document == 300
+    assert built.ai_max_usd_per_document == 10.0 and built.ai_max_parts_per_document == 300
     outcome, claude = _read("DOC-1", DocLedger())  # a 60-page bundle: 12 parts
     assert len(claude.calls) == 12 and outcome.not_read is None
     assert not any("Read in part" in w for w in outcome.warnings)
@@ -67,7 +69,8 @@ def test_a_document_at_its_cost_ceiling_stops_with_read_in_part_and_other_docume
     outcome, claude = _read("DOC-1", ledger, ai_max_usd_per_document=3 * COST / 1_000_000)  # the third call reaches it
     assert len(claude.calls) == 3 and len(ledger.rows) == 3
     assert outcome.not_read == "pages 16–60"
-    assert LIMIT_WARNING.format(pages="pages 16–60") in outcome.warnings  # the monthly stop's words
+    assert DOCUMENT_WARNING.format(pages="pages 16–60") in outcome.warnings  # says it is the document's limit
+    assert not any("this month" in w for w in outcome.warnings)
     (item,) = [i for i in outcome.result["items"] if i["field_name"] == "activity_quantity"]
     assert item["normalized_value"] == 12400  # what was read is kept
     assert len(ledger.rows) == 3  # nothing extra is recorded for the stop
@@ -87,7 +90,7 @@ def test_the_part_cap_stops_at_n_parts() -> None:
     ledger = DocLedger()
     outcome, claude = _read("DOC-1", ledger, ai_max_parts_per_document=4)
     assert len(claude.calls) == 4 and outcome.not_read == "pages 21–60"
-    assert LIMIT_WARNING.format(pages="pages 21–60") in outcome.warnings
+    assert DOCUMENT_WARNING.format(pages="pages 21–60") in outcome.warnings
     both = DocLedger(rows=[("DOC-1", COST)] * 3)  # calls of other features count toward the same cap
     _, second = _read("DOC-1", both, ai_max_parts_per_document=4)
     assert len(second.calls) == 1
@@ -96,6 +99,7 @@ def test_the_part_cap_stops_at_n_parts() -> None:
 def test_the_monthly_limit_still_stops_first_and_a_ledger_without_document_numbers_is_unchanged() -> None:
     outcome, claude = _read("DOC-1", DocLedger(spent=1_000_000 - 3 * COST))
     assert len(claude.calls) == 3 and outcome.not_read == "pages 16–60"  # the monthly stop, as before
+    assert LIMIT_WARNING.format(pages="pages 16–60") in outcome.warnings  # with the monthly wording
     plain, plain_claude = _read("DOC-1", Ledger(), ai_max_parts_per_document=4)  # no document_usage: this read's own count
     assert len(plain_claude.calls) == 4 and plain.not_read == "pages 21–60"
 
@@ -116,6 +120,18 @@ def test_the_facility_read_stops_at_the_part_cap_and_says_it_read_in_part() -> N
                     canonical_type_id=STATIONARY, file_name="generator-log.csv", org_id=ORG,
                     engagement_id=str(uuid.uuid4()), document_id="DOC-1", warnings=warnings)
     assert len(claude.calls) == 1
-    assert any(w.startswith("ai_read_in_part: Read in part:") for w in warnings)
+    assert any(w.startswith("ai_read_in_part: Read in part:") and "for one document" in w for w in warnings)
 
 
+
+
+def test_the_stop_code_names_the_limit_that_tripped_and_maps_to_its_words() -> None:
+    from backend.app.services import ai_read_progress
+
+    ledger = DocLedger(rows=[("DOC-1", COST)] * 3)
+    own = dp.spend_for(ledger, uuid.UUID(ORG), settings(ai_max_parts_per_document=3), "DOC-1")
+    assert own.reached() and own.stop_code == ai_read_progress.DOCUMENT_LIMIT == "document_limit"
+    assert dp.STOP_REASONS[own.stop_code] == dp.DOCUMENT_LIMIT_REASON == own.stop_reason
+    month = dp.spend_for(DocLedger(spent=10**9), uuid.UUID(ORG), settings(), "DOC-1")
+    assert month.reached() and month.stop_code == ai_read_progress.LIMIT and month.stop_reason == dp.LIMIT_REASON
+    assert ai_read_progress.REASON_TEXT[ai_read_progress.DOCUMENT_LIMIT] == dp.DOCUMENT_LIMIT_REASON
