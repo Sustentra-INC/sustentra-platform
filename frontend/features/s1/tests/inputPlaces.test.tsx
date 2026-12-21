@@ -20,14 +20,14 @@ describe("where a missing input is entered now", () => {
     });
   });
 
-  it("sends a missing category total to its row, and vehicle groups to Engagement setup", () => {
+  it("sends a missing category total to its row, and names no place for vehicle groups", () => {
     const r = base();
     const missing = { reported: null, status: "not_reported", inputs_incomplete: false, reason: undefined };
     r.comparisons = r.comparisons.map((c) => ({ ...c, ...missing }) as typeof c);
     const reason = (key: string) => recalculationRows(r).find((row) => row.methodologyFieldId === key) as unknown as Record<string, unknown>;
     expect(JSON.stringify(reason("stationary_combustion_total"))).toContain("Enter the reported value in the inputs on its row on Verification.");
     expect(JSON.stringify(reason("scope1_total"))).toContain("Accept the client's reported total on its summary document in Supporting documents.");
-    expect(FLAG_NOTE.ch4_n2o_need_vehicle_groups).toBe("CH₄ and N₂O are not included for a fuel without vehicle groups: add them in Engagement setup.");
+    expect(FLAG_NOTE.ch4_n2o_need_vehicle_groups).toBe("CH₄ and N₂O are not included for a fuel without vehicle groups.");
   });
 
   it("names the removed box in no message of the results", () => {

@@ -1112,7 +1112,7 @@ export const FLAG_NOTE: Record<string, string> = {
   service_period_reversed: "A bill's service period ends before it starts; all of it was counted.",
   biogenic_co2_reported_separately: "Biomass CO₂ is reported separately as biogenic, not in the total.",
   ch4_n2o_need_vehicle_groups:
-    "CH₄ and N₂O are not included for a fuel without vehicle groups: add them in Engagement setup.",
+    "CH₄ and N₂O are not included for a fuel without vehicle groups.",
   ch4_n2o_need_vehicle_data:
     "A record lacks its vehicle data, so its CH₄ and N₂O are not included.",
   model_year_newer_than_table:
