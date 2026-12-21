@@ -433,10 +433,26 @@ export interface CompanyValueDecided {
 
 const workbookBase = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/company-workbook`;
 
-/** The engagement's Excel workbooks (.xlsx, .xls), from GET /engagements/{id}/documents: what Read workbook can be pointed at. */
+const SPREADSHEET_MIME_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel.sheet.macroenabled.12",
+  "application/vnd.ms-excel",
+]);
+
+/** Whether a stored file is an Excel workbook: its name ends .xlsx, .xlsm or .xls in any case, or (a file with no
+ *  such name) its stored MIME type is a spreadsheet type. Mirrors the backend's own check (ParserService.parser_kind). */
+export function isWorkbookFile(fileName: string | null | undefined, mimeType?: string | null): boolean {
+  if (/\.(xlsx|xlsm|xls)$/i.test((fileName ?? "").trim())) return true;
+  const mime = (mimeType ?? "").split(";", 1)[0].trim().toLowerCase();
+  return SPREADSHEET_MIME_TYPES.has(mime);
+}
+
+/** The engagement's Excel workbooks (.xlsx, .xlsm, .xls, or a spreadsheet MIME type), from GET /engagements/{id}/documents: what Read workbook can be pointed at. */
 export async function listWorkbookDocuments(engagementId: string): Promise<{ document_id: string; file_name: string }[]> {
-  const res = await api<{ items?: { document_id: string; file_name: string }[] }>(`/engagements/${encodeURIComponent(engagementId)}/documents`);
-  return (res?.items ?? []).filter((d) => /\.xlsx?$/i.test(d.file_name ?? "")).map((d) => ({ document_id: d.document_id, file_name: d.file_name }));
+  const res = await api<{ items?: { document_id: string; file_name: string; mime_type?: string | null }[] }>(`/engagements/${encodeURIComponent(engagementId)}/documents`);
+  return (res?.items ?? [])
+    .filter((d) => isWorkbookFile(d.file_name, d.mime_type))
+    .map((d) => ({ document_id: d.document_id, file_name: d.file_name }));
 }
 
 /** POST .../company-workbook/locate. 404/422: not a workbook of this engagement; 409: no stationary lines or category locked. */

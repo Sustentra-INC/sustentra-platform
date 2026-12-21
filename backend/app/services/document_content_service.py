@@ -30,7 +30,7 @@ from backend.app.adapters.parsers.doc_parser import doc_text
 from backend.app.adapters.parsers.doc_reader import DocError
 from backend.app.adapters.parsers.docx_parser import MAX_DOCX_TEXT_BYTES, DocxError, docx_text
 from backend.app.adapters.parsers.email_parser import email_text, read_email_file
-from backend.app.adapters.parsers.email_reader import EmailError
+from backend.app.adapters.parsers.email_reader import EmailError, EmailPackage
 from backend.app.adapters.parsers.excel_parser import (
     WorkbookTooLarge,
     WorkbookUnsafe,
@@ -264,8 +264,9 @@ def _docx_text_size(path: Path) -> int:
         raise UnreadableContent("The file is not a valid .docx (it could not be opened).") from exc
 
 
-def document_content(path: Path, mime_type: str | None = None) -> dict[str, Any]:
-    """The file's content as sheets (Excel, CSV) or lines (Word, text, email)."""
+def document_content(path: Path, mime_type: str | None = None, *, email: EmailPackage | None = None) -> dict[str, Any]:
+    """The file's content as sheets (Excel, CSV) or lines (Word, text, email). ``email`` is the
+    already-read package of an email file, so a caller that also needs it reads (and converts) it once."""
 
     kind = ParserService.parser_kind(path, mime_type)
     budget = _Budget()
@@ -291,7 +292,7 @@ def document_content(path: Path, mime_type: str | None = None) -> dict[str, Any]
         return _lines(_decoded(path), budget)
     if kind == "email":
         try:
-            return _lines(email_text(read_email_file(path)), budget)
+            return _lines(email_text(email if email is not None else read_email_file(path)), budget)
         except EmailError as exc:
             raise UnreadableContent(exc.message) from exc
     raise UnsupportedContent("This file is shown as pages, not as content.")
