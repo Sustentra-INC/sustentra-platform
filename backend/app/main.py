@@ -18,6 +18,7 @@ from .api import (
     quality_findings,
     client_contacts,
     document_batches,
+    document_record,
     documents,
     engagement_activity,
     engagement_comments,
@@ -74,6 +75,7 @@ S1_ROUTERS = (
     review_bulk.router,
     type_confirmation.router,  # DB-5: confirm a document's type after the AI double-check disagreed
     partial_acceptance.router,  # C-1: mark a partly read document "reviewed as is"
+    document_record.router,  # PRO-101: one record per document, one Accept
     recalculation.router,
     calculation_line_review.router,
     company_column.router,  # BE-11c/BE-11m: the company column of the stationary panel

@@ -47,3 +47,30 @@ def test_the_same_objects_come_back_in_order() -> None:
     first, second = decision(1, "accepted", 1), decision(2, "accepted", 2)
     kept = without_retracted([first, second])
     assert kept[0] is first and kept[1] is second
+
+
+def test_a_retraction_taken_back_gives_the_decision_back_and_a_later_decision_still_wins() -> None:
+    rejected, accepted = decision(1, "rejected"), decision(2, "accepted", 100)
+    removal = decision(3, "retracted", retracts_review_decision_id="rd-2")
+    undo = decision(4, "retracted", retracts_review_decision_id="rd-3")
+    assert applying([rejected, accepted, removal]) == "rd-1"
+    assert applying([rejected, accepted, removal, undo]) == "rd-2"  # the accept stands again
+    assert [d["review_decision_id"] for d in without_retracted([rejected, accepted, removal, undo])] == ["rd-1", "rd-2"]
+    assert retracted_ids([rejected, accepted, removal, undo]) == {"rd-3"}
+    later = decision(5, "rejected")
+    assert applying([rejected, accepted, removal, later, undo]) == "rd-5"
+    again = decision(6, "retracted", retracts_review_decision_id="rd-4")  # undoing the undo removes it once more
+    assert retracted_ids([accepted, removal, undo, again]) == {"rd-2", "rd-4"}
+
+
+def test_a_decision_given_back_by_an_undo_is_live_and_not_marked_removed() -> None:
+    from backend.app.api.reviews import with_location_keys
+
+    accepted = decision(1, "accepted", 100)
+    removal = decision(2, "retracted", retracts_review_decision_id="rd-1")
+    undo = decision(3, "retracted", retracts_review_decision_id="rd-2")
+    shown = {d["review_decision_id"]: d for d in with_location_keys([accepted, removal, undo])}
+    assert shown["rd-1"]["live"] and "removed_by_decision_id" not in shown["rd-1"]
+    assert shown["rd-2"]["removed_by_decision_id"] == "rd-3"  # the removal itself was taken back by the undo
+    removed = {d["review_decision_id"]: d for d in with_location_keys([accepted, removal])}
+    assert removed["rd-1"]["removed_by_decision_id"] == "rd-2" and not removed["rd-1"]["live"]
