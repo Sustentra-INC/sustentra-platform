@@ -630,8 +630,8 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
                 key = "date"
             if key is not None:
                 out[key] = None if value(name) is None else str(value(name))[:10]
-                if key == "period_start" or (key == "period_end" and config["dates"][0] not in fields):
-                    out["period_location"] = place(name)  # the period's one highlight: its start's, else its end's
+                if key in ("period_start", "period_end"):
+                    out["period_location"] = place(config["dates"][0]) or place(config["dates"][1])  # as derived() picks it
                 elif key == "date":
                     out["date_location"] = place(name)
                 changed.append(key)

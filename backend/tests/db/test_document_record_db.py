@@ -711,6 +711,7 @@ def test_the_rebase_replaces_only_the_value_that_was_decided_one_by_one(store: F
     assert response.status_code == 409 and response.json() == {"detail": "record_out_of_date", "fields": ["period_start"]}
     kept = record_of(engagement_id)["record"]
     assert kept == {**record, "period_start": "2025-01-05"}  # the end date and the 250 are still the reviewer's
+    assert kept["period_location"] is None  # the decision has no place: the same pick as a record with no draft makes
     decided(store, engagement_id, "activity_unit", "therms")
     again = call("POST", url(engagement_id, "/accept"), "a_member")
     assert again.json() == {"detail": "record_out_of_date", "fields": ["quantity.unit"]}
