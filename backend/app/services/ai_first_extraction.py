@@ -41,6 +41,10 @@ A read that stops in the document (the monthly limit, the time, a failed call) k
 result is returned as it was, with the usual "Read in part" warning. With the AI off, no organisation or no client,
 today's read (``AiExtraction.assist``) runs instead.
 
+Each type is one ``TypeSpec`` in the registry at the end of this module (``SPECS``): what differs between types (the
+prompt's words, the kinds that confirm it, the field its kind fills, the unit policy, the is-this-type gate, how
+records are keyed, which contradictions hold) is there, and the code is the same for every type.
+
 Nothing here accepts a value: a person accepts every value, as before. No prompt, document text, quote or value is
 logged: counts, codes, cost and duration only.
 """
@@ -108,12 +112,8 @@ logger = logging.getLogger(__name__)
 
 GAS_TYPE = "CT-S1-FUELQTY"
 ELECTRICITY_TYPE = "CT-S2-ELEC"
-SUPPORTED_TYPES = (GAS_TYPE, ELECTRICITY_TYPE)
-ALIASES = {"natural_gas": GAS_TYPE, "gas": GAS_TYPE, "electricity": ELECTRICITY_TYPE, "electric": ELECTRICITY_TYPE}
-UTILITY = {GAS_TYPE: "natural gas", ELECTRICITY_TYPE: "electricity"}
+# The document kinds the AI may say (the reply schema's enum, shared by every type, in this order).
 KINDS = ("natural_gas_bill", "electricity_bill", "gas_and_electricity_bill", "other")
-ACCEPTED_KINDS = {GAS_TYPE: frozenset({"natural_gas_bill", "gas_and_electricity_bill"}),
-                  ELECTRICITY_TYPE: frozenset({"electricity_bill", "gas_and_electricity_bill"})}
 
 # Flags (validation_flags). None is informational: Accept all leaves each of these values for a person.
 AI_DID_NOT_READ = "ai_did_not_read"  # the rules read the value; Sustentra's AI did not
@@ -142,6 +142,66 @@ _FUEL_SYNONYMS = {"natural gas": "natural_gas", "nat gas": "natural_gas", "ng": 
                   "fuel oil": "fuel_oil", "heating oil": "fuel_oil", "lp gas": "propane", "lpg": "propane"}
 
 
+# --- one spec per document type ------------------------------------------------------------------------------------
+# Everything that differs between the types read AI-first is in a ``TypeSpec``; the reading, combining and checking
+# code below is the same for every type and reads only the spec. The fields asked, their labels, units and value types
+# are the catalog's extraction targets (``ExtractionTargetService``), not the spec: the spec says what is special about
+# the type. Adding a type: docs/backend_services.md, "Adding a document type to AI-first".
+
+QuantityPolicy = Callable[[float, str], tuple[int | float, str, bool]]
+TypeGate = Callable[[Mapping[str, Any], Mapping[str, Any]], bool]
+# The contradictions that hold a document (``AiFirstExtraction._contradiction``):
+#   kind      the AI does not read every part as one of the spec's ``kinds``
+#   kind_value  a record's ``kind_field`` is not the spec's ``kind_value`` (the AI read another fuel)
+#   fuel      the two readers read a different ``kind_field`` on a matched record
+#   facility  the two readers read a different facility on a matched record
+#   meter     the two readers read a different meter on a matched record
+CONTRADICTIONS = ("kind", "kind_value", "fuel", "facility", "meter")
+
+
+@dataclass(frozen=True)
+class TypeSpec:
+    """One document type read AI-first.
+
+    ``version`` is in the saved-progress digest: bump it when anything here that changes what the AI is asked or what
+    is made of its reply changes, so parts saved under the old spec are read again, not replayed."""
+
+    type_id: str  # canonical type id (``AI_FIRST_TYPES`` names it or one of its ``aliases``)
+    version: int
+    aliases: tuple[str, ...]
+    utility: str  # the prompt's words for it: "You read a {utility} bill", "one record per billing period of {utility}"
+    kinds: frozenset[str]  # the document kinds (of ``KINDS``) that confirm the type; any other holds the document
+    kind_field: str  # the field the confirmed kind fills on every record when the AI did not read it (fuel or energy)
+    kind_value: str  # the value the kind gives that field; a record with another value holds the document
+    quantity: QuantityPolicy  # (number, allowed unit) -> (value, the unit the rule reader stores, converted?)
+    gate: TypeGate | None = None  # (rule result, parser output) -> is this document of the type? None: always
+    period: tuple[str, str] = PERIOD  # how records are keyed and matched: the period,
+    identity: tuple[str, ...] = IDENTITY  # then the first of these the record holds (meter, site, address)
+    contradictions: tuple[str, ...] = CONTRADICTIONS
+    reopens_halts: bool = True  # a halt the rules mark ``halt_ai_may_read`` (an unknown layout) is read by the AI
+    derived: frozenset[str] = DERIVED  # target fields never asked: the unit comes with the quantity, the kind with the kind
+
+    def __post_init__(self) -> None:
+        if not self.kinds <= set(KINDS):
+            raise ValueError(f"{self.type_id}: kinds must be among KINDS")
+        if unknown := set(self.contradictions) - set(CONTRADICTIONS):
+            raise ValueError(f"{self.type_id}: unknown contradictions {sorted(unknown)}")
+
+
+SPECS: dict[str, TypeSpec] = {}
+
+
+def register(spec: TypeSpec) -> TypeSpec:
+    if spec.type_id in SPECS:
+        raise ValueError(f"{spec.type_id} is already registered")
+    SPECS[spec.type_id] = spec
+    return spec
+
+
+def spec_for(canonical_type_id: str | None) -> TypeSpec | None:
+    return SPECS.get(str(canonical_type_id or ""))
+
+
 # --- the setting -------------------------------------------------------------------------------------------------
 
 def chosen_types(settings: Settings) -> frozenset[str]:
@@ -152,10 +212,18 @@ def chosen_types(settings: Settings) -> frozenset[str]:
         token = token.strip()
         if not token:
             continue
-        type_id = ALIASES.get(token.lower(), token.upper())
-        if type_id in SUPPORTED_TYPES:
+        type_id = aliases().get(token.lower(), token.upper())
+        if type_id in SPECS:
             chosen.add(type_id)
     return frozenset(chosen)
+
+
+def supported_types() -> tuple[str, ...]:
+    return tuple(SPECS)
+
+
+def aliases() -> dict[str, str]:
+    return {alias: spec.type_id for spec in SPECS.values() for alias in spec.aliases}
 
 
 def _has_value(item: Mapping[str, Any] | None) -> bool:
@@ -186,14 +254,15 @@ def wanted(settings: Settings, canonical_type_id: str | None, rule_result: Mappi
     know, no quantity found); every other halt stays. ``run`` keeps the halt unless the AI confirms the kind of document
     and finds records (see the module docstring)."""
 
-    if not canonical_type_id or canonical_type_id not in chosen_types(settings):
+    spec = spec_for(canonical_type_id)
+    if spec is None or canonical_type_id not in chosen_types(settings):
         return False
     if not settings.ai_suggestions_enabled:
         return False
-    if rule_result.get("halt_reason") and not rule_result.get(AI_MAY_READ):
+    if rule_result.get("halt_reason") and not (spec.reopens_halts and rule_result.get(AI_MAY_READ)):
         return False  # a deliberate hold, steam, mixed fuels, no text: only an unknown layout is reopened
-    if canonical_type_id == GAS_TYPE:
-        return is_gas_bill(rule_result, parser_output)
+    if spec.gate is not None:
+        return spec.gate(rule_result, parser_output)
     return True
 
 
@@ -218,12 +287,13 @@ def output_model(names: tuple[str, ...]) -> type[BaseModel]:
         document_values=(list[reading], ...), records=(list[record], ...))  # type: ignore[valid-type]
 
 
-def asked_fields(targets: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    return [t for t in targets if t.get("field_id") and str(t["field_id"]) not in DERIVED]
+def asked_fields(targets: Sequence[Mapping[str, Any]], spec: TypeSpec | None = None) -> list[Mapping[str, Any]]:
+    derived = spec.derived if spec is not None else DERIVED
+    return [t for t in targets if t.get("field_id") and str(t["field_id"]) not in derived]
 
 
 def system_prompt(canonical_type_id: str, fields: Sequence[Mapping[str, Any]], sheets: bool = False) -> str:
-    utility = UTILITY[canonical_type_id]
+    utility = SPECS[canonical_type_id].utility
     asked = "\n".join(
         f"- {f['field_id']}: {f.get('field_label') or f['field_id']}"
         + (f" (unit, one of: {', '.join(str(u) for u in f.get('expected_units') or ())})"
@@ -357,16 +427,25 @@ def _clean(number: float) -> int | float:
     return int(number) if float(number).is_integer() else round(float(number), 6)
 
 
-def canonical_quantity(canonical_type_id: str, number: float, unit: str) -> tuple[int | float, str, bool]:
-    """The quantity in the unit the rule reader stores: MWh for electricity (grid factors are per MWh); for fuel, the
-    extraction policy of ``fuel_units.normalize_quantity`` (energy in MMBtu, a volume kept in its unit)."""
+def quantity_in_mwh(number: float, unit: str) -> tuple[int | float, str, bool]:
+    """Electricity: MWh, the unit the rule reader stores (grid factors are per MWh)."""
 
-    if canonical_type_id == ELECTRICITY_TYPE:
-        if unit == "MWh":
-            return _clean(number), "MWh", False
-        return _clean(fuel_units.convert_exact(number, unit, "MWh")), "MWh", True
+    if unit == "MWh":
+        return _clean(number), "MWh", False
+    return _clean(fuel_units.convert_exact(number, unit, "MWh")), "MWh", True
+
+
+def quantity_as_fuel(number: float, unit: str) -> tuple[int | float, str, bool]:
+    """Fuel: the extraction policy of ``fuel_units.normalize_quantity`` (energy in MMBtu, a volume kept in its unit)."""
+
     normalized = fuel_units.normalize_quantity(number, unit)
     return _clean(normalized.value), normalized.unit, normalized.converted
+
+
+def canonical_quantity(canonical_type_id: str, number: float, unit: str) -> tuple[int | float, str, bool]:
+    """The quantity in the unit the rule reader stores, by the type's spec (``TypeSpec.quantity``)."""
+
+    return SPECS[canonical_type_id].quantity(number, unit)
 
 
 def fuel_of(text: str, allowed: Sequence[str]) -> str | None:
@@ -471,17 +550,17 @@ def _same(name: str, a: Any, unit_a: Any, b: Any, unit_b: Any) -> bool:
     return values_agree(name, None, a, unit_a, b, unit_b)
 
 
-def _identity(get: Callable[[str], Any]) -> str:
-    for name in IDENTITY:
+def _identity(get: Callable[[str], Any], identity: Sequence[str] = IDENTITY) -> str:
+    for name in identity:
         value = get(name)
         if value not in (None, ""):
             return f"{name}:{_code(value)}"
     return ""
 
 
-def _record_key(record: AiRecord) -> tuple[str, str, str]:
-    return str(record.get("service_period_start") or ""), str(record.get("service_period_end") or ""), \
-        _identity(record.get)
+def _record_key(record: AiRecord, period: Sequence[str] = PERIOD, identity: Sequence[str] = IDENTITY
+                ) -> tuple[str, str, str]:
+    return str(record.get(period[0]) or ""), str(record.get(period[1]) or ""), _identity(record.get, identity)
 
 
 @dataclass
@@ -548,15 +627,16 @@ def _unpack(entry: Mapping[str, Any]) -> _PartRead:
                      {str(code): int(n) for code, n in dropped.items()}, int(entry["checked"]))
 
 
-def merge_records(parts: Sequence[Sequence[AiRecord]]) -> list[AiRecord]:
+def merge_records(parts: Sequence[Sequence[AiRecord]], spec: TypeSpec | None = None) -> list[AiRecord]:
     """The records of every part as one list: a record read in two parts (an overlap, a period continued on the next
     page) is one record when its period and meter or site are the same."""
 
+    period, identity = (spec.period, spec.identity) if spec is not None else (PERIOD, IDENTITY)
     out: list[AiRecord] = []
     by_key: dict[tuple[str, str, str], AiRecord] = {}
     for records in parts:
         for record in records:
-            key = _record_key(record)
+            key = _record_key(record, period, identity)
             if any(key) and key in by_key:
                 for value in record.values.values():
                     by_key[key].add(value)
@@ -624,12 +704,18 @@ def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any]) -> bool:
     return True
 
 
-def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]]]) -> list[tuple[int | None, int | None]]:
+def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]]], spec: TypeSpec | None = None
+          ) -> list[tuple[int | None, int | None]]:
     """Pairs (AI record, rule record) by position; None on one side: a record only the other side found.
 
     By the same period and a meter or site that fits; then a leftover pair with the same meter or site; then, when one
     record is left on each side, those two (a single bill whose period one side read differently is still one record:
     never two records that would count the same usage twice)."""
+
+    period, identity = (spec.period, spec.identity) if spec is not None else (PERIOD, IDENTITY)
+
+    def ident(get: Callable[[str], Any]) -> str:
+        return _identity(get, identity)
 
     pairs: list[tuple[int | None, int | None]] = []
     free_ai, free_rules = list(range(len(ai))), list(range(len(rules)))
@@ -641,16 +727,16 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
         free_rules.remove(j)
 
     for i in list(free_ai):
-        start, end = ai[i].get("service_period_start"), ai[i].get("service_period_end")
+        start, end = ai[i].get(period[0]), ai[i].get(period[1])
         if not (start and end):
             continue
-        same = [j for j in free_rules if gets[j]("service_period_start") == start and gets[j]("service_period_end") == end
+        same = [j for j in free_rules if gets[j](period[0]) == start and gets[j](period[1]) == end
                 and _identities_fit(ai[i].get, gets[j])]
         if len(same) > 1:
-            same = [j for j in same if _identity(gets[j]) and _identity(gets[j]) == _identity(ai[i].get)] or same[:0]
+            same = [j for j in same if ident(gets[j]) and ident(gets[j]) == ident(ai[i].get)] or same[:0]
         if len(same) == 1:
             take(i, same[0])
-    for edge in PERIOD:  # one side read the other end of the period differently: the same start (or end) pairs them
+    for edge in period:  # one side read the other end of the period differently: the same start (or end) pairs them
         for i in list(free_ai):
             day = ai[i].get(edge)
             if not day:
@@ -661,11 +747,11 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
             if len(same) == 1 and mine == [i]:
                 take(i, same[0])
     for i in list(free_ai):
-        ident = _identity(ai[i].get)
-        if not ident:
+        own = ident(ai[i].get)
+        if not own:
             continue
-        same = [j for j in free_rules if _identity(gets[j]) == ident]
-        if len(same) == 1 and sum(1 for k in free_ai if _identity(ai[k].get) == ident) == 1:
+        same = [j for j in free_rules if ident(gets[j]) == own]
+        if len(same) == 1 and sum(1 for k in free_ai if ident(ai[k].get) == own) == 1:
             take(i, same[0])
     if len(free_ai) == 1 and len(free_rules) == 1:
         take(free_ai[0], free_rules[0])
@@ -712,7 +798,7 @@ class AiFirstExtraction:
         try:
             client = self._ai.client_factory(settings) if org_id and settings.ai_suggestions_enabled else None
             lines = row_lines(parser_output)
-            if client is None or not lines or canonical_type_id not in SUPPORTED_TYPES:
+            if client is None or not lines or spec_for(canonical_type_id) is None:
                 return AiFirstOutcome(fallback(), ran=False)
             began = self._ai.clock() if started is None else started
             read = self._read(settings, client, lines, parser_output, rule_result, targets, canonical_type_id,
@@ -771,8 +857,9 @@ class AiFirstExtraction:
         def parts() -> Iterator[dp.Part]:
             return dp.iter_parts(lines, max_chars=max_chars, max_pages=settings.ai_window_pages)
 
+        spec = SPECS[canonical_type_id]
         read = Read(planned=sum(1 for _ in parts()))
-        fields = asked_fields(targets)
+        fields = asked_fields(targets, spec)
         by_name = {str(t["field_id"]): t for t in fields}
         output_type = output_model(tuple(by_name))
         system = system_prompt(canonical_type_id, fields, sheets=any(isinstance(ln, RowLine) for ln in lines))
@@ -789,7 +876,8 @@ class AiFirstExtraction:
         # parts saved by the older code would be replayed.
         log = ai_read_progress.open_log(
             progress, ai_read_progress.AI_FIRST,
-            ai_read_cache.digest(FEATURE, settings, ["ai_first_parts", VERSION, canonical_type_id, file_name, system,
+            ai_read_cache.digest(FEATURE, settings, ["ai_first_parts", VERSION, spec.version, canonical_type_id, file_name,
+                                                     system,
                                                      header, document_id, settings.ai_part_tokens,
                                                      settings.ai_window_pages, [[ln.alias, ln.text] for ln in lines],
                                                      list(by_name)]),
@@ -901,7 +989,7 @@ class AiFirstExtraction:
         read.cost_microusd = (log.cost_at_open if log is not None else 0) + spend.cost
         if not read.parts:
             return read  # nothing was read: there is nothing to merge
-        records = merge_records(part_records)
+        records = merge_records(part_records, spec)
         if not records and "activity_quantity" in read.document.values:
             records = [AiRecord()]  # a bill printing its usage once, among the document's values
         kept: list[AiRecord] = []
@@ -925,6 +1013,7 @@ class AiFirstExtraction:
         """The extraction result built from the AI's records, each value checked against the rules' (see the module
         docstring), the counts, the hold reason (None: not held), and (AI records, rule records, matched)."""
 
+        spec = SPECS[canonical_type_id]
         names = [str(t["field_id"]) for t in targets if t.get("field_id")]
         by_name = {str(t["field_id"]): t for t in targets if t.get("field_id")}
         indexed, others = rule_records(rule_result.get("items") or [], set(names))
@@ -932,11 +1021,9 @@ class AiFirstExtraction:
         rules = [r for _, r in indexed]
         kind_value = self._kind_value(read, canonical_type_id, lines, str(rule_result.get("document_id") or ""))
         for record in read.records:
-            if canonical_type_id == ELECTRICITY_TYPE and "energy_type" in by_name and kind_value is not None:
-                record.values.setdefault("energy_type", kind_value)
-            if canonical_type_id == GAS_TYPE and "fuel_type" in by_name and kind_value is not None:
-                record.values.setdefault("fuel_type", kind_value)
-        pairs = match(read.records, rules)
+            if spec.kind_field in by_name and kind_value is not None:
+                record.values.setdefault(spec.kind_field, kind_value)
+        pairs = match(read.records, rules, spec)
         reasons = self._contradiction(read, rules, pairs, canonical_type_id)
         rows = [(read.records[i] if i is not None else None, j) for i, j in pairs]
 
@@ -946,7 +1033,7 @@ class AiFirstExtraction:
 
         def order(row: tuple[AiRecord | None, int | None]) -> tuple[str, str, str]:
             get = get_of(row)
-            return str(get("service_period_start") or "9999"), str(get("service_period_end") or ""), _identity(get)
+            return str(get(spec.period[0]) or "9999"), str(get(spec.period[1]) or ""), _identity(get, spec.identity)
 
         rows.sort(key=order)
         doubles = _possible_doubles(rows, rules)
@@ -998,19 +1085,20 @@ class AiFirstExtraction:
     @staticmethod
     def _kind_value(read: Read, canonical_type_id: str, lines: Sequence[DocumentLine], document_id: str
                     ) -> Value | None:
-        """The energy type (electricity) or fuel (natural gas) the document's kind says, placed on the kind's quote."""
+        """The value the document's kind gives the spec's ``kind_field`` (the energy type of an electricity bill, the fuel
+        of a natural gas bill), placed on the kind's quote."""
 
-        accepted = ACCEPTED_KINDS[canonical_type_id]
+        spec = SPECS[canonical_type_id]
         for kind, quote, line_alias in read.kinds:
-            if kind not in accepted:
+            if kind not in spec.kinds:
                 continue
-            value = "electricity" if canonical_type_id == ELECTRICITY_TYPE else "natural_gas"
+            value = spec.kind_value
             found = locate_quote(quote, line_alias or None, lines) if quote.strip() else NotLocated("quote_not_on_document")
             if isinstance(found, DocumentLine):
-                return Value("energy_type" if canonical_type_id == ELECTRICITY_TYPE else "fuel_type", quote.strip(),
-                             value, None, copy.deepcopy(found.source_reference), 0.6, True)
-            return Value("energy_type" if canonical_type_id == ELECTRICITY_TYPE else "fuel_type", quote.strip() or value,
-                         value, None, _unlocated_reference(document_id, "kind", 0), UNLOCATED_CONFIDENCE, False)
+                return Value(spec.kind_field, quote.strip(), value, None, copy.deepcopy(found.source_reference), 0.6,
+                             True)
+            return Value(spec.kind_field, quote.strip() or value, value, None,
+                         _unlocated_reference(document_id, "kind", 0), UNLOCATED_CONFIDENCE, False)
         return None
 
     @staticmethod
@@ -1018,26 +1106,27 @@ class AiFirstExtraction:
                        pairs: Sequence[tuple[int | None, int | None]], canonical_type_id: str) -> list[str]:
         """The plain reasons to hold the document (empty: none). No value is put in a reason."""
 
-        utility = UTILITY[canonical_type_id]
+        spec = SPECS[canonical_type_id]
+        checks = set(spec.contradictions)
+        utility = spec.utility
         reasons: list[str] = []
-        if not read.kinds or any(kind not in ACCEPTED_KINDS[canonical_type_id] for kind, _, _ in read.kinds):
+        if "kind" in checks and (not read.kinds or any(kind not in spec.kinds for kind, _, _ in read.kinds)):
             reasons.append(f"Sustentra's AI did not read all of this document as a {utility} bill")
-        fuel_field = "energy_type" if canonical_type_id == ELECTRICITY_TYPE else "fuel_type"
-        expected = "electricity" if canonical_type_id == ELECTRICITY_TYPE else "natural_gas"
-        if any(r.get(fuel_field) not in (None, expected) for r in read.records):
+        fuel_field = spec.kind_field
+        if "kind_value" in checks and any(r.get(fuel_field) not in (None, spec.kind_value) for r in read.records):
             reasons.append(f"Sustentra's AI read a fuel other than {utility}")
         for i, j in pairs:
             if i is None or j is None:
                 continue
             ai, rule = read.records[i], _rule_get(rules[j])
-            if ai.get(fuel_field) and rule(fuel_field) and not text_agrees("fuel_type", str(ai.get(fuel_field)),
-                                                                           str(rule(fuel_field))):
+            if "fuel" in checks and ai.get(fuel_field) and rule(fuel_field) and not text_agrees(
+                    "fuel_type", str(ai.get(fuel_field)), str(rule(fuel_field))):
                 reasons.append("the two readers read a different fuel")
-            if ai.get("facility_name") and rule("facility_name") and not same_facility(ai.get("facility_name"),
-                                                                                       rule("facility_name")):
+            if "facility" in checks and ai.get("facility_name") and rule("facility_name") and not same_facility(
+                    ai.get("facility_name"), rule("facility_name")):
                 reasons.append("the two readers read a different facility")
-            if ai.get("meter_number") and rule("meter_number") and _code(ai.get("meter_number")) != _code(
-                    rule("meter_number")):
+            if "meter" in checks and ai.get("meter_number") and rule("meter_number") and _code(
+                    ai.get("meter_number")) != _code(rule("meter_number")):
                 reasons.append("the two readers read a different meter for the same record")
         return list(dict.fromkeys(reasons))
 
@@ -1204,3 +1293,21 @@ def _summary(read: Read, counts: Counts, records: tuple[int, int, int]) -> str:
             f"{AI_DID_NOT_READ} {counts.rules_only}, {AI_QUOTE_NOT_FOUND} {counts.unlocated}, dropped "
             f"{sum(read.dropped.values())}" + (f" ({reasons})" if reasons else "") +
             f", parts {read.parts} of {read.planned}.")
+
+
+# --- the registered types ----------------------------------------------------------------------------------------
+
+NATURAL_GAS = register(TypeSpec(
+    type_id=GAS_TYPE, version=1, aliases=("natural_gas", "gas"), utility="natural gas",
+    kinds=frozenset({"natural_gas_bill", "gas_and_electricity_bill"}), kind_field="fuel_type", kind_value="natural_gas",
+    quantity=quantity_as_fuel,
+    gate=is_gas_bill))  # CT-S1-FUELQTY is every fuel: only natural gas bills are read AI-first; propane, diesel... are not
+ELECTRICITY = register(TypeSpec(
+    type_id=ELECTRICITY_TYPE, version=1, aliases=("electricity", "electric"), utility="electricity",
+    kinds=frozenset({"electricity_bill", "gas_and_electricity_bill"}), kind_field="energy_type",
+    kind_value="electricity", quantity=quantity_in_mwh))
+# Kept for callers that read them as constants: derived from the registry, never listed by hand.
+SUPPORTED_TYPES = supported_types()
+ALIASES = aliases()
+UTILITY = {type_id: spec.utility for type_id, spec in SPECS.items()}
+ACCEPTED_KINDS = {type_id: spec.kinds for type_id, spec in SPECS.items()}

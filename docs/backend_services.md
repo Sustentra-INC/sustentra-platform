@@ -226,6 +226,23 @@ only suggests.
   document's text, the system prompt, the model, the document id and the part size: any change starts the read again.
   Only the monthly limit, a failed call or an invalid reply close the read (kept parts stay in use); time stops resume.
   A rules-halted document keeps its halt on a stopped read; if it stopped for time, the run is queued again (`_reading_marker(halted_reading)`) and the next pass finishes the read, then lifts or keeps the halt (`reading_on` treats such a halted pass as still reading, so a worker that dies after recording it retries and resumes). An invalid paid reply adds its cost to the row when it closes it. Bump `ai_first_extraction.VERSION` when `check_value` or unit conversion changes. A new processing run (a re-read) starts clean.
+- **Adding a document type to AI-first.** Each type is one `TypeSpec` registered at the bottom of
+  `ai_first_extraction.py` (`register(TypeSpec(...))`); `SUPPORTED_TYPES`, the `AI_FIRST_TYPES` aliases and the
+  prompt wording all come from the registry, and the read, combine and check code has no per-type branch. A new spec
+  needs: `type_id` (the canonical type); `version` (start at 1; it is in the resume digest, so bump it whenever the
+  spec's prompt, fields or reply handling change); `aliases` for `AI_FIRST_TYPES`; `utility`, the prompt's words for it
+  ("You read a {utility} bill"); `kinds`, the `KINDS` values that confirm the type (any other kind holds the document;
+  a new kind word means adding it to `KINDS`, which changes every type's reply schema, so bump every spec's version);
+  `kind_field` and `kind_value`, the field the confirmed kind fills on every record and the value it gives (a record
+  read with another value holds the document); `quantity`, the unit policy (`(number, unit) -> (value, stored unit,
+  converted)`, matching what the type's rule extractor stores); and, when needed, `gate` (is this document of the type,
+  like `is_gas_bill` for `CT-S1-FUELQTY`), `period` and `identity` (how records are keyed and matched against the
+  rules), `contradictions` (which of `kind`, `kind_value`, `fuel`, `facility`, `meter` hold the document),
+  `reopens_halts` (whether a rules halt marked `halt_ai_may_read` is read) and `derived` (target fields never asked).
+  The fields asked, their labels, units and value types are the catalog's extraction targets for the type, not the
+  spec. Also: tests that run the type through `AiFirstExtraction.run` with a fake AI (agree, disagree, AI only, rules
+  only, a contradiction, a halted document, a resume), and a golden prompt/schema entry in
+  `backend/tests/services/fixtures/ai_first_prompts_golden.json` (`test_ai_first_type_specs.py`).
 - **What is asked.** Fields whose document-level candidate is empty (`normalized_value` and
   `raw_value` null), each as an enum value with its label and allowed units, plus the known-gap
   fields of the type (extraction-config rows with `ai_only: true`: `heat_content`
