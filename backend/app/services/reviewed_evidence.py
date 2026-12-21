@@ -775,6 +775,8 @@ class ReviewedField:
     # The id of the review decision that applies to this value (None when none does): what a document record's
     # sign-off is checked against (``accepted_values``).
     decision_id: str | None = None
+    # The place a reviewer gave when saving this value (``reviewed_location`` of the decision that applies), else None.
+    reviewed_location: dict[str, Any] | None = None
 
     @property
     def counts_as_value(self) -> bool:
@@ -1552,6 +1554,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             reviewer=review.get("reviewer_id") if review else None,
             reviewed_at=review.get("reviewed_at") if review else None,
             decision_id=str(review["review_decision_id"]) if review and review.get("review_decision_id") else None,
+            reviewed_location=review.get("reviewed_location") if review and isinstance(review.get("reviewed_location"), dict) else None,
             history=list(resolved.history) if with_history else [],
             reread_changed=resolved.reread_changed,
             flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
