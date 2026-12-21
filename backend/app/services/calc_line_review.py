@@ -457,7 +457,7 @@ def _with_basis(record: dict[str, Any], basis: str | None) -> dict[str, Any]:
 
 def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mapping[str, Any] | None, side: str,
                  action: str, *, value: Any = None, unit: Any = None, reason: Any = None, document_id: Any = None,
-                 actor: Actor, now: datetime, basis: str | None = None) -> dict[str, Any]:
+                 actor: Actor, now: datetime, basis: str | None = None, panel: str | None = None) -> dict[str, Any]:
     """accept (the AI's suggestion) | edit | reject | revert, on one side of an input (or of one of its rows).
     ``basis`` (``basis_of``): what a recomputed decision replaces, stored with it to tell later when it is stale."""
 
@@ -495,7 +495,7 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
 
     if operand and action in ("accept", "edit"):
         target = str(item.get("id") or "") + (f"/{row.get('id')}" if row is not None else "")
-        why = not_decidable(target)
+        why = not_decidable(target, panel)
         if why is not None:
             raise Refused("not_decidable", f"'{label}' can't be changed for one line: {why}.")
     if not operand:

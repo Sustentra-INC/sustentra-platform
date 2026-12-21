@@ -123,6 +123,8 @@ class DecidedLine:
             out["status"] = "within" if verdict["status"] == "within_tolerance" else "above"
         out["step1"]["total"]["quantity"] = figures.activity_total
         out["step2"]["result"]["quantity"] = figures.activity
+        if figures.step2_factor is not None:  # PRO-114: Step 2's factor, decided for the line
+            out["step2"]["factor"] = figures.step2_factor
         for row in out["step3"]["gases"]:
             worked = figures.rows.get(row["gas"])
             if worked is None:
