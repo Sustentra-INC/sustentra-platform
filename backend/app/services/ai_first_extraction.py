@@ -66,10 +66,18 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.app.core.config import Settings
 from backend.app.domain import fuel_units
+from backend.app.domain.refrigerants import find_refrigerant
 from backend.app.services import document_parts as dp
 from backend.app.services import ai_read_cache, ai_read_progress
 from backend.app.services import printed_numbers as pn
 from backend.app.services.extraction_service import AI_MAY_READ
+from backend.app.services.refrigerant_extractor import (
+    PURCHASE_NOTE,
+    RECOVERED_ONLY_NOTE,
+    RECOVERY_BILLING_NOTE,
+    RECOVERY_HELD_NOTE,
+    classify_service,
+)
 from backend.app.services.mobile_combustion_extractor import (
     MOBILE_FUELS,
     HARD_NON_FUEL_PATTERNS,
@@ -239,6 +247,24 @@ class TypeSpec:
     # A record the AI read that is no record: (its readings as printed, field -> text) -> the reason it is dropped and
     # counted, or None. A total row (fuel "Total") is always dropped, whatever this says.
     drop_record: Callable[[Mapping[str, str]], str | None] | None = None
+    # The fields read as a quantity by ``quantity`` (default: the one ``activity_quantity``). ``measures``: the ones among
+    # them that make a record and tell two records apart (refrigerant: gas added or recovered; the equipment's full charge
+    # is a quantity, but no record of its own). None: every quantity field.
+    quantity_fields: tuple[str, ...] = ("activity_quantity",)
+    measures: tuple[str, ...] | None = None
+    quantity_units: tuple[str, ...] | None = None  # the units asked for every quantity field, when the catalog's list is not it
+    # ``kind_value=FROM_RECORD`` with no list to enumerate (every gas the rules know): is this ``kind_field`` value one the
+    # type allows? A value that is not is kept as printed, flagged, and holds the document.
+    kind_ok: Callable[[str], bool] | None = None
+    # A printed value as the rules store it, by field (refrigerant: the service type). None: not a value of that field, so
+    # it is dropped and counted (``<field>_not_recognised``), never kept as printed.
+    field_readers: Mapping[str, Callable[[str], str | None]] = field(default_factory=dict)
+    private: frozenset[str] = frozenset()  # fields never asked of the AI (a person's name): the rules' reading stays as it is
+    fuel_word: str = "fuel"  # what the ``kind_field`` is called in a hold reason ("fuel", "refrigerant")
+    meter_word: str = "meter"  # what the ``meter_field`` is called in a hold reason ("meter", "equipment")
+    # The reasons the rules' own result gives to hold the document (a deliberate rules choice the AI must not override),
+    # from the rules' result: [] when none.
+    rule_holds: Callable[[Mapping[str, Any]], Sequence[str]] | None = None
     reopens_halts: bool = True  # a halt the rules mark ``halt_ai_may_read`` (an unknown layout) is read by the AI
     derived: frozenset[str] = DERIVED  # target fields never asked: the unit comes with the quantity, the kind with the kind
 
@@ -261,6 +287,22 @@ class TypeSpec:
     @property
     def end(self) -> str:
         return self.period[-1]
+
+    @property
+    def quantities(self) -> tuple[str, ...]:
+        return self.quantity_fields
+
+    @property
+    def record_measures(self) -> tuple[str, ...]:
+        return self.measures if self.measures is not None else self.quantity_fields
+
+    def allows(self, value: Any) -> bool:
+        """The ``kind_field`` value is one the spec allows (any value when it lists none)."""
+
+        if self.kind_ok is not None:
+            return self.kind_ok(str(value))
+        allowed = self.kind_values()
+        return allowed is None or value in allowed
 
     @property
     def compared_fuel(self) -> str:
@@ -441,8 +483,12 @@ def output_model(names: tuple[str, ...], kinds: tuple[str, ...] = KINDS) -> type
 
 
 def asked_fields(targets: Sequence[Mapping[str, Any]], spec: TypeSpec | None = None) -> list[Mapping[str, Any]]:
-    derived = spec.derived if spec is not None else DERIVED
-    return [t for t in targets if t.get("field_id") and str(t["field_id"]) not in derived]
+    derived = (spec.derived | spec.private) if spec is not None else DERIVED
+    asked = [t for t in targets if t.get("field_id") and str(t["field_id"]) not in derived]
+    if spec is not None and spec.quantity_units is not None:
+        return [{**t, "expected_units": list(spec.quantity_units)} if str(t["field_id"]) in spec.quantity_fields else t
+                for t in asked]
+    return asked
 
 
 def _or_list(words: Sequence[str]) -> str:
@@ -659,6 +705,84 @@ def drop_non_fuel_line(readings: Mapping[str, str]) -> str | None:
 
 
 
+REFRIGERANT_ID = "refrigerant"
+REFRIGERANT_TYPE = "CT-S1-REFRSVC"
+REFRIGERANT_QUANTITIES = ("refrigerant_added", "refrigerant_recovered", "equipment_capacity")
+
+
+def refrigerant_of(text: str) -> str | None:
+    """A printed gas as the refrigerant rule reader stores it ("R410A" is "R-410A", "R-134a" "HFC-134a", "FM-200"
+    "HFC-227ea", a trade name its gas). A name it does not know is None: kept as printed, outside the allowed gases."""
+
+    found = find_refrigerant(" ".join(str(text).split()))
+    return found.name if found is not None else None
+
+
+def refrigerant_allowed(value: str) -> bool:
+    """The gases the rules read: exactly the names ``find_refrigerant`` gives (HFCs, HCFCs and CFCs, blends, natural
+    refrigerants, fire-suppression gases). A name it gives back unchanged is one of them; a kept-as-printed word is not."""
+
+    found = find_refrigerant(value)
+    return found is not None and found.name == value
+
+
+def quantity_as_refrigerant(number: float, unit: str, record: Mapping[str, Any]) -> tuple[int | float, str, bool]:
+    """Refrigerant: the rule reader's policy (``refrigerants.parse_mass``): lb and kg kept, ounces become lb and grams
+    kg, so the rules check compares like for like. Any other unit (hours, each, gal) is no refrigerant amount."""
+
+    key = norm(unit)
+    if key in ("lb", "lbs"):
+        return _clean(number), "lb", False
+    if key == "kg":
+        return _clean(number), "kg", False
+    if key == "oz":
+        return _clean(number / 16), "lb", True
+    if key in ("g", "gram", "grams"):
+        return _clean(number / 1000), "kg", True
+    raise ValueError(f"{unit} is not a refrigerant mass")
+
+
+def service_type_reader(text: str) -> str | None:
+    """A printed service type as the rules store it (service, installation, disposal), or None: not read."""
+
+    return classify_service(text)
+
+
+_NOT_REFRIGERANT = re.compile(
+    r"(?<![a-z0-9])(?:labou?r|parts?|filters?|dr[iy]ers?|travel|trip|mileage|surcharges?|freight|shipping|delivery|"
+    r"taxe?s?|supplies|diagnostics?|call[- ]?out|hours?|hrs?|fees?|sub\s*-?\s*totals?|oil|dye|sealant|"
+    r"cylinder\s+(?:deposit|rental))(?![a-z0-9])", re.IGNORECASE)
+
+
+def drop_non_refrigerant_line(readings: Mapping[str, str]) -> str | None:
+    """A line that is no refrigerant: a total (in the gas or the equipment column), or labour, parts, travel, fees, tax and
+    the like that name no gas. A line that names a gas is a refrigerant line whatever else it says ("R-410A (labour
+    included)"). An unknown gas ("Nitrogen") is no such line: it is kept as printed and holds the document."""
+
+    if _TOTAL_FUEL.match(readings.get("equipment_id", "")) or _TOTAL_FUEL.match(readings.get("refrigerant_type", "")):
+        return "total_row"
+    text = readings.get("refrigerant_type", "")
+    if text and find_refrigerant(text) is None and _NOT_REFRIGERANT.search(text):
+        return "non_refrigerant_line"
+    return None
+
+
+def refrigerant_rule_holds(rule_result: Mapping[str, Any]) -> list[str]:
+    """What the refrigerant rules decided on purpose and the AI must not undo: a document of gas recovered with none added
+    (or one that bills the recovered gas), and a supplier invoice (gas bought, not yet in equipment). Said by the rules'
+    own notes."""
+
+    notes = {str(n) for n in rule_result.get("notes") or []}
+    reasons = []
+    if notes & {RECOVERED_ONLY_NOTE, RECOVERY_BILLING_NOTE, RECOVERY_HELD_NOTE}:
+        reasons.append("the rule-based reader found refrigerant recovered, or a line billing it, and does not read it as "
+                       "gas added to equipment")
+    if PURCHASE_NOTE in notes:
+        reasons.append("the rule-based reader read this as a supplier invoice: refrigerant bought, not charged into "
+                       "equipment")
+    return reasons
+
+
 def canonical_quantity(canonical_type_id: str, number: float, unit: str, record: Mapping[str, Any] | None = None,
                        spec: TypeSpec | None = None) -> tuple[int | float, str, bool]:
     """The quantity in the unit the rule reader stores, by the spec's ``quantity`` policy. ``record``: the readings of
@@ -725,7 +849,7 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
     confidence = min(MAX_CONFIDENCE, confidence_of(line)) if line is not None else UNLOCATED_CONFIDENCE
     value_type = str(target.get("value_type") or "")
     allowed = [str(a) for a in (target.get("normalization") or {}).get("allowed_values") or []]
-    if name == "activity_quantity":
+    if name in (spec.quantity_fields if spec is not None else ("activity_quantity",)):
         unit = _allowed_unit(str(reading.unit), [str(u) for u in target.get("expected_units") or ()])
         if unit is None:
             return "unit_not_allowed"
@@ -755,16 +879,22 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
         if day is None:
             return "invalid_date"
         return Value(name, raw, day.isoformat(), None, reference, confidence, located)
-    if name == "fuel_type":
+    if spec is not None and name in spec.field_readers:
+        read = spec.field_readers[name](raw)
+        if read is None:
+            return f"{name}_not_recognised"
+        return Value(name, raw, read, None, reference, confidence, located)
+    if name == (spec.kind_field if spec is not None else "fuel_type"):
         fuel = spec.fuel_reader(raw) if spec is not None and spec.fuel_reader is not None else fuel_of(raw, allowed)
-        if fuel is None and spec is not None and spec.kind_value == FROM_RECORD and spec.allowed_kind_values:
+        if fuel is None and spec is not None and spec.kind_value == FROM_RECORD and (
+                spec.allowed_kind_values or spec.kind_ok is not None):
             # A spec of several fuels: a fuel it cannot map (gasoline, biodiesel B20, a name of its own) is kept as the
             # fuel the record prints, outside the spec's fuels, so the document is held, never read without its fuel.
             fuel = fuel_of(raw, ())
         if fuel is None:
             return "fuel_not_recognised"
         # The rules flag a fuel outside the catalog's list the same way: it is kept for a person, never defaulted.
-        listed = not allowed or fuel in allowed
+        listed = (not allowed or fuel in allowed) and (spec is None or spec.kind_ok is None or spec.kind_ok(fuel))
         return Value(name, raw, fuel, None, reference, confidence, located,
                      flags=() if listed else ("value_not_in_allowed_values",))
     return Value(name, raw, raw, None, reference, confidence, located)
@@ -803,6 +933,16 @@ class AiRecord:
             self.values[value.field] = value
         elif not _same(value.field, have.normalized, have.unit, value.normalized, value.unit):
             self.conflicts.add(value.field)  # two readings of one record's field: the first is kept, a person decides
+
+
+def _measure(record: AiRecord, spec: TypeSpec | None) -> Value | None:
+    """The quantity that makes a record: the first of the spec's measures it holds."""
+
+    for name in (spec.record_measures if spec is not None else ("activity_quantity",)):
+        found = record.values.get(name)
+        if found is not None:
+            return found
+    return None
 
 
 def _same(name: str, a: Any, unit_a: Any, b: Any, unit_b: Any) -> bool:
@@ -919,7 +1059,7 @@ def merge_records(parts: Sequence[Sequence[AiRecord]], spec: TypeSpec | None = N
         by_line: dict[str, AiRecord] = {}
         for records in parts:
             for record in records:
-                quantity = record.values.get("activity_quantity")
+                quantity = _measure(record, spec)
                 line = str(quantity.source_reference.get("source_reference_id") or "") \
                     if quantity is not None and quantity.located else ""
                 if line and line in by_line:  # the same printed row, read again in the next part
@@ -1008,8 +1148,23 @@ def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any],
 def _same_quantity(value: Value, rule_item: Mapping[str, Any] | None) -> bool:
     if rule_item is None or not _has_value(rule_item):
         return False
-    return _same("activity_quantity", value.normalized, value.unit, rule_item.get("normalized_value"),
-                 rule_item.get("unit"))
+    return _same(value.field, value.normalized, value.unit, rule_item.get("normalized_value"), rule_item.get("unit"))
+
+
+def _alike(ai: AiRecord, rule: Mapping[str, Mapping[str, Any]], spec: TypeSpec) -> bool:
+    """Every measure either reader read is read by both, and the two agree (a refrigerant record: the gas added and the gas
+    recovered); at least one is read."""
+
+    seen = False
+    for name in spec.record_measures:
+        mine, theirs = ai.values.get(name), rule.get(name)
+        theirs_read = theirs is not None and _has_value(theirs)
+        if mine is None and not theirs_read:
+            continue
+        if mine is None or not _same_quantity(mine, theirs):
+            return False
+        seen = True
+    return seen
 
 
 def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]]], spec: TypeSpec | None = None
@@ -1054,12 +1209,10 @@ def match(ai: Sequence[AiRecord], rules: Sequence[Mapping[str, Mapping[str, Any]
         # same, the same vehicle (or site) first; rows that read alike are interchangeable, so they pair in order.
         for i in list(free_ai):
             start, end = ai[i].get(period[0]), ai[i].get(period[-1])
-            quantity = ai[i].values.get("activity_quantity")
-            if not (start and end and quantity is not None):
+            if not (start and end and _measure(ai[i], spec) is not None):
                 continue
             alike = [j for j in free_rules if gets[j](period[0]) == start and gets[j](period[-1]) == end
-                     and fit(ai[i].get, gets[j])
-                     and _same_quantity(quantity, rules[j].get("activity_quantity"))]
+                     and fit(ai[i].get, gets[j]) and _alike(ai[i], rules[j], spec)]
             own = ident(ai[i].get)
             best = [j for j in alike if own and ident(gets[j]) == own] or alike
             if best:
@@ -1315,7 +1468,7 @@ class AiFirstExtraction:
             for raw in output.records:
                 readings = {str(r.field_name): " ".join(str(r.value).split()) for r in raw.readings}
                 readings.update({f"{r.field_name}:unit": str(r.unit) for r in raw.readings if r.unit})
-                reason = "total_row" if _TOTAL_FUEL.match(readings.get("fuel_type", "")) else (
+                reason = "total_row" if _TOTAL_FUEL.match(readings.get(spec.kind_field, "")) else (
                     spec.drop_record(readings) if spec.drop_record is not None else None)
                 if reason:
                     dropped_here[reason] += 1  # a total row or a non-fuel line is counted as dropped, never read as a record
@@ -1338,7 +1491,7 @@ class AiFirstExtraction:
         if not read.parts:
             return read  # nothing was read: there is nothing to merge
         records = merge_records(part_records, spec)
-        if not records and "activity_quantity" in read.document.values:
+        if not records and any(name in read.document.values for name in spec.record_measures):
             records = [AiRecord()]  # a bill printing its usage once, among the document's values
         kept: list[AiRecord] = []
         for record in records:
@@ -1346,7 +1499,7 @@ class AiFirstExtraction:
                 record.values.setdefault(name, value)
                 if name in read.document.conflicts:
                     record.conflicts.add(name)
-            if "activity_quantity" in record.values:
+            if _measure(record, spec) is not None:
                 kept.append(record)
             else:
                 read.dropped["record_without_quantity"] += 1
@@ -1374,6 +1527,8 @@ class AiFirstExtraction:
                 record.values.setdefault(spec.kind_field, kind_value)
         pairs = match(read.records, rules, spec)
         reasons = self._contradiction(read, rules, pairs, spec)
+        if spec.rule_holds is not None:
+            reasons += [r for r in spec.rule_holds(rule_result) if r not in reasons]
         rows = [(read.records[i] if i is not None else None, j) for i, j in pairs]
         # Where each row stands in the document (the rules' row, else the AI's): many rows on one day keep their order.
         where = {id(read.records[i]): (j if j is not None else i) for i, j in pairs if i is not None}
@@ -1392,7 +1547,7 @@ class AiFirstExtraction:
             return str(get(spec.start) or "9999"), str(get(spec.end) or ""), third
 
         rows.sort(key=order)
-        doubles = _possible_doubles(rows, rules, spec.period)
+        doubles = _possible_doubles(rows, rules, spec.period, spec.record_measures)
         multi = len(rows) > 1
         evidence_id = str(rule_result.get("evidence_id") or "")
         document_id = str(rule_result.get("document_id") or "")
@@ -1407,7 +1562,8 @@ class AiFirstExtraction:
             if j is not None:
                 placed[indexed[j][0]] = (index, key)
             for name in names:
-                item = self._item(name, by_name[name], ai, rule, evidence_id, document_id, index, key, counts)
+                item = self._item(name, by_name[name], ai, rule, evidence_id, document_id, index, key, counts,
+                                  name in spec.private)
                 if position - 1 in doubles and _has_value(item) and POSSIBLE_DOUBLE_COUNT not in item["validation_flags"]:
                     item["validation_flags"] = [*item["validation_flags"], POSSIBLE_DOUBLE_COUNT]
                 items.append(item)
@@ -1467,27 +1623,27 @@ class AiFirstExtraction:
         reasons: list[str] = []
         if "kind" in checks and (not read.kinds or any(kind not in spec.kinds for kind, _, _ in read.kinds)):
             reasons.append(f"Sustentra's AI did not read all of this document as a {utility} {spec.noun}")
-        allowed = spec.kind_values()
-        if "kind_value" in checks and allowed is not None and any(
-                r.get(spec.kind_field) is not None and r.get(spec.kind_field) not in allowed for r in read.records):
-            reasons.append(f"Sustentra's AI read a fuel other than {utility}")
+        if "kind_value" in checks and (spec.kind_ok is not None or spec.kind_values() is not None) and any(
+                r.get(spec.kind_field) is not None and not spec.allows(r.get(spec.kind_field)) for r in read.records):
+            reasons.append(f"Sustentra's AI read a {spec.fuel_word} other than {utility}")
         for i, j in pairs:
             if i is None or j is None:
                 continue
             ai, rule = read.records[i], _rule_get(rules[j])
             fuel, facility, meter = spec.compared_fuel, spec.facility_field, spec.meter_field
             if "fuel" in checks and ai.get(fuel) and rule(fuel) and not fuels_agree(ai.get(fuel), rule(fuel)):
-                reasons.append("the two readers read a different fuel")
+                reasons.append(f"the two readers read a different {spec.fuel_word}")
             if "facility" in checks and ai.get(facility) and rule(facility) and not same_facility(
                     ai.get(facility), rule(facility)):
                 reasons.append("the two readers read a different facility")
             if "meter" in checks and ai.get(meter) and rule(meter) and _code(ai.get(meter)) != _code(rule(meter)):
-                reasons.append("the two readers read a different meter for the same record")
+                reasons.append(f"the two readers read a different {spec.meter_word} for the same record")
         return list(dict.fromkeys(reasons))
 
     @staticmethod
     def _item(name: str, target: Mapping[str, Any], ai: AiRecord | None, rule: Mapping[str, Mapping[str, Any]] | None,
-              evidence_id: str, document_id: str, index: int | None, key: str | None, counts: Counts) -> dict[str, Any]:
+              evidence_id: str, document_id: str, index: int | None, key: str | None, counts: Counts,
+              private: bool = False) -> dict[str, Any]:
         rule_item = (rule or {}).get(name)
         value = _ai_value(name, ai)
         suffix = f"::r{index}" if index is not None else ""
@@ -1497,7 +1653,7 @@ class AiFirstExtraction:
         if value is None:
             if rule_item is not None:
                 item = {**copy.deepcopy(dict(rule_item)), **base}
-                if _has_value(rule_item):
+                if _has_value(rule_item) and not private:  # a private field was never asked: nothing to say about it
                     item["validation_flags"] = [*(rule_item.get("validation_flags") or []), AI_DID_NOT_READ]
                     counts.rules_only += 1
             else:
@@ -1538,22 +1694,25 @@ class AiFirstExtraction:
         return _keyed(item, key)
 
 
-def _quantity_cells(ai: AiRecord | None, rule: Mapping[str, Mapping[str, Any]] | None) -> set[str]:
-    """The source cells a record's quantity is read from (either reader); an unplaced value has none."""
+def _quantity_cells(ai: AiRecord | None, rule: Mapping[str, Mapping[str, Any]] | None,
+                    measures: Sequence[str] = ("activity_quantity",)) -> set[str]:
+    """The source cells a record's quantities are read from (either reader); an unplaced value has none."""
 
     cells: set[str] = set()
-    value = ai.values.get("activity_quantity") if ai is not None else None
-    if value is not None and value.located:
-        cells.add(str(value.source_reference.get("source_reference_id") or ""))
-    item = (rule or {}).get("activity_quantity")
-    if item is not None and _has_value(item):
-        cells.add(str((item.get("source_reference") or {}).get("source_reference_id") or ""))
+    for name in measures:
+        value = ai.values.get(name) if ai is not None else None
+        if value is not None and value.located:
+            cells.add(str(value.source_reference.get("source_reference_id") or ""))
+        item = (rule or {}).get(name)
+        if item is not None and _has_value(item):
+            cells.add(str((item.get("source_reference") or {}).get("source_reference_id") or ""))
     cells.discard("")
     return cells
 
 
 def _possible_doubles(rows: Sequence[tuple[AiRecord | None, int | None]],
-                      rules: Sequence[Mapping[str, Mapping[str, Any]]], period_fields: Sequence[str] = PERIOD) -> set[int]:
+                      rules: Sequence[Mapping[str, Mapping[str, Any]]], period_fields: Sequence[str] = PERIOD,
+                      measures: Sequence[str] = ("activity_quantity",)) -> set[int]:
     """The positions of records only one reader found whose usage may already be in another record: a period that
     overlaps another record's, or a quantity read from the same cell. They are flagged ``possible_double_count`` (never
     accepted in bulk), so the same usage is never counted twice unless a person chooses it."""
@@ -1571,11 +1730,11 @@ def _possible_doubles(rows: Sequence[tuple[AiRecord | None, int | None]],
         ai, j = row
         if ai is not None and j is not None:
             continue  # both readers found it
-        cells = _quantity_cells(ai, rule_of(j))
+        cells = _quantity_cells(ai, rule_of(j), measures)
         for other_position, other in enumerate(rows):
             if other_position == position:
                 continue
-            if _overlap(period(row), period(other)) or cells & _quantity_cells(other[0], rule_of(other[1])):
+            if _overlap(period(row), period(other)) or cells & _quantity_cells(other[0], rule_of(other[1]), measures):
                 out.add(position)
                 break
     return out
@@ -1705,6 +1864,33 @@ FLEET_FUEL_SPEC = register(TypeSpec(
   oil, antifreeze, snacks and other merchandise, fees, taxes, discounts, payments, credits, balances, prices and amounts
   of money, odometer or distance readings, subtotals, totals and year-to-date rows, and a total per vehicle or per card.
   A statement's own period or date is a document value, not a record's date"""))
+REFRIGERANT_SPEC = register(TypeSpec(
+    type_id=REFRIGERANT_TYPE, spec_id=REFRIGERANT_ID, version=1, aliases=(REFRIGERANT_ID,), utility="refrigerant",
+    noun="service record, work order, invoice or log",
+    document_kinds=("service_record", "refrigerant_log", "supplier_invoice", "other"),
+    kinds=frozenset({"service_record", "refrigerant_log"}), kind_field="refrigerant_type", kind_value=FROM_RECORD,
+    kind_ok=refrigerant_allowed, quantity=quantity_as_refrigerant, quantity_fields=REFRIGERANT_QUANTITIES,
+    measures=("refrigerant_added", "refrigerant_recovered"), quantity_units=("lb", "kg", "oz", "g"),
+    fuel_reader=refrigerant_of, field_readers={"service_type": service_type_reader},
+    drop_record=drop_non_refrigerant_line, opt_in=True, merge=False, keep_order=True, pair_last=False,
+    period=("service_date",), identity=("equipment_id",), fit_fields=("equipment_id",),
+    key_fields=("equipment_id", "facility_name"), contradictions=("kind", "kind_value", "fuel", "meter"),
+    fuel_word="refrigerant", meter_word="equipment", meter_field="equipment_id", private=frozenset({"technician"}),
+    rule_holds=refrigerant_rule_holds,
+    reopens_halts=False,  # every halt of the refrigerant rules stays (no refrigerant named, unreadable, a tab-separated file)
+    records_rule="""one record per refrigerant service event of one piece of equipment (a row of a service log, a line of a
+  work order or invoice, a work order's one event): the gas, the amount of it added (charged, topped up) and the amount of
+  it recovered (removed, reclaimed) are readings of the same record when they belong to the same event on the same
+  equipment, never two records. Each record holds its own readings: service_date, the date of that service,
+  refrigerant_type, the gas as that record prints it (R-410A, R-22, R-134a, R-404A, HFC and HFO names, blends, SF6),
+  refrigerant_added and refrigerant_recovered with their unit (lb, kg, oz or g, as printed; an amount's unit may be
+  printed only in its column heading, such as Added (lb), or in a note such as "all quantities in kg": give that
+  unit), and equipment_id (the unit, system, asset or serial number), facility_name and service_type when that record
+  prints its own. Read only refrigerant put into or taken out of equipment: leave out labour, parts, filters, travel,
+  fees, taxes, prices and amounts of money, hours, the equipment's rated or full charge as an amount added, a refrigerant
+  recovered with none added in a work order, refrigerant bought in cylinders on a supplier's invoice, subtotals, totals
+  and year-to-date rows. A date at the top of a work order is a document value, not a record's date unless that record
+  prints no date of its own"""))
 # Kept for callers that read them as constants: derived from the registry, never listed by hand.
 SUPPORTED_TYPES = supported_types()
 ALIASES = aliases()

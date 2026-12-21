@@ -22,9 +22,10 @@ from backend.tests.services.test_ai_first_extraction import FakeAI, gas_reply, g
 GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "ai_first_prompts_golden.json").read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("spec_id", [af.GAS_TYPE, af.ELECTRICITY_TYPE, af.OTHER_FUELS_ID, af.FLEET_FUEL_ID])
+@pytest.mark.parametrize("spec_id", [af.GAS_TYPE, af.ELECTRICITY_TYPE, af.OTHER_FUELS_ID, af.FLEET_FUEL_ID,
+                                     af.REFRIGERANT_ID])
 def test_prompt_and_schema_are_byte_for_byte_the_golden_ones(spec_id: str) -> None:
-    """Gas and electricity: captured before the refactor. Other fuels and fleet fuel: captured when each was added (tasks 6 and 7)."""
+    """Gas and electricity: captured before the refactor. Other fuels, fleet fuel and refrigerant: captured when each was added (tasks 6, 7 and 9)."""
 
     spec = af.SPECS[spec_id]
     type_id = spec.type_id
@@ -46,16 +47,17 @@ def test_reply_schema_stays_strict() -> None:
 
 
 def test_supported_types_and_aliases_come_from_the_registry() -> None:
-    assert af.SUPPORTED_TYPES == (af.GAS_TYPE, af.ELECTRICITY_TYPE, af.MOBILE_TYPE)
-    assert tuple(af.SPECS) == (af.GAS_TYPE, af.ELECTRICITY_TYPE, "other_fuels", "fleet_fuel")
+    assert af.SUPPORTED_TYPES == (af.GAS_TYPE, af.ELECTRICITY_TYPE, af.MOBILE_TYPE, af.REFRIGERANT_TYPE)
+    assert tuple(af.SPECS) == (af.GAS_TYPE, af.ELECTRICITY_TYPE, "other_fuels", "fleet_fuel", "refrigerant")
     assert af.ALIASES == {"natural_gas": af.GAS_TYPE, "gas": af.GAS_TYPE, "electricity": af.ELECTRICITY_TYPE,
                           "electric": af.ELECTRICITY_TYPE, "other_fuels": af.GAS_TYPE,
-                          "fleet_fuel": af.MOBILE_TYPE}
+                          "fleet_fuel": af.MOBILE_TYPE, "refrigerant": af.REFRIGERANT_TYPE}
     assert af.UTILITY == {af.GAS_TYPE: "natural gas", af.ELECTRICITY_TYPE: "electricity",
-                          af.MOBILE_TYPE: "vehicle fuel"}
+                          af.MOBILE_TYPE: "vehicle fuel", af.REFRIGERANT_TYPE: "refrigerant"}
     assert af.ACCEPTED_KINDS == {af.GAS_TYPE: frozenset({"natural_gas_bill", "gas_and_electricity_bill"}),
                                  af.ELECTRICITY_TYPE: frozenset({"electricity_bill", "gas_and_electricity_bill"}),
-                                 af.MOBILE_TYPE: frozenset({"fuel_card_statement", "fuel_log"})}
+                                 af.MOBILE_TYPE: frozenset({"fuel_card_statement", "fuel_log"}),
+                                 af.REFRIGERANT_TYPE: frozenset({"service_record", "refrigerant_log"})}
 
 
 def test_quantity_policies_are_the_old_ones() -> None:
@@ -149,7 +151,7 @@ def test_several_specs_of_one_type_are_chosen_by_their_gate(toy: af.TypeSpec) ->
     assert af.spec_for(af.GAS_TYPE, PROPANE_RULES, {}) is toy
     assert af.spec_for(af.GAS_TYPE) is af.NATURAL_GAS  # without the document: the type's first spec
     assert af.specs_of(af.GAS_TYPE) == [af.NATURAL_GAS, toy]
-    assert af.supported_types() == (af.GAS_TYPE, af.ELECTRICITY_TYPE, af.MOBILE_TYPE)  # one type, two specs
+    assert af.supported_types() == (af.GAS_TYPE, af.ELECTRICITY_TYPE, af.MOBILE_TYPE, af.REFRIGERANT_TYPE)  # one type, two specs
     assert af.wanted(settings(), af.GAS_TYPE, PROPANE_RULES, {})
 
 
@@ -298,6 +300,8 @@ GATE_SAMPLES: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
     (af.ELECTRICITY_TYPE, {"items": []}, {}),
     (af.MOBILE_TYPE, {"items": []}, {}),
     (af.MOBILE_TYPE, {"items": [{"field_name": "fuel_type", "normalized_value": "diesel"}]}, {}),
+    (af.REFRIGERANT_TYPE, {"items": []}, {}),
+    (af.REFRIGERANT_TYPE, {"items": [{"field_name": "refrigerant_type", "normalized_value": "R-410A"}]}, {}),
 ]
 
 
