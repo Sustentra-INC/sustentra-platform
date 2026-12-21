@@ -325,20 +325,31 @@ def test_the_lease_is_renewed_while_reading(tmp_path: Path) -> None:
 def test_a_failed_heartbeat_is_tried_again_and_does_not_stop_the_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    world = make_world(tmp_path, BlockingPipeline(delay=0.3))
+    # The read is held until the heartbeat has failed once and then landed, so no sleep or wall
+    # clock decides whether a heartbeat got its turn.
+    world = make_world(tmp_path, BlockingPipeline(block=True))
     world.queue()
     heartbeat = world.runs.heartbeat
-    failures = []
+    failures: list[int] = []
+    landed = threading.Event()
 
     def flaky(run: ProcessingRun, worker_id: str, lease_seconds: int) -> ProcessingRun | None:
         if not failures:
             failures.append(1)
             raise RuntimeError("connection reset password=hunter2")
-        return heartbeat(run, worker_id, lease_seconds)
+        renewed = heartbeat(run, worker_id, lease_seconds)
+        landed.set()
+        return renewed
 
     monkeypatch.setattr(world.runs, "heartbeat", flaky)
 
-    done = world.reader.run_once()
+    reading, result = read_in_background(world.reader)
+    assert world.pipeline.started.wait(30)
+    assert landed.wait(30)  # the failed heartbeat was tried again and went through
+    world.pipeline.unblock()
+    reading.join(30)
+    assert not reading.is_alive()
+    done = result["run"]
 
     assert done is not None and done.status == "completed"
     [warning] = logged(caplog, "processing_run_heartbeat_failed")
