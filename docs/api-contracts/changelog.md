@@ -1,5 +1,9 @@
 # Changelog
 
+## A request can be raised from a calculation line (PRO-109, 20 Dec 2026)
+
+No migration, no new route, no AI call. **No number changes.** `POST /api/v1/engagements/{id}/requests` accepts `source.origin: "calculation_line"` with `source.lineKey` (required) and `source.inputId` (optional); both are kept on the request, returned in the request and in the Requests tree/thread summaries, and written as ids to the `request_created` audit event. Other origins reject both fields (422). The frontend's "Add to request" button after Accept calls this; see [requests.md](requests.md).
+
 ## More of the stationary calculation panel is editable (PRO-114, 20 Dec 2026)
 
 No migration, no new route, no AI call. **No number changes until a reviewer edits one.** Stationary lines only. The input decision route (`POST .../calculation-lines/{line_key}/inputs/{input_id}/{side}`) now also takes, for a stationary line, `unit_conversion` (Step 2's factor) and `ef2.<gas>` (Eq. 2's per-MMBtu factor of a gas). They carry `decidable: true` on the trace (before `false` with a `why_not`), need a `reason` like every recomputed edit, are saved with who and when, audited and revertible, and flow into the line (`results`, `step2.factor`, the Step 3 rows) and from it into the category and Scope 1 totals. `ef2.<gas>` on a gas that is not on Eq. 2 is reported in `decisions.not_applied` (`reason: "equation_not_used"`), kept, and used once the gas is on Eq. 2. `share` (the consolidated share comes from Methodology review's facility share) stays not editable, as does `gwp.<gas>` (one GWP set per engagement), the Eq. 3 constants (`fuel_to_kg`, `co2_per_c`) and the worked results stay not editable. Table of every value: [verification.md, Line decisions](verification.md#line-decisions). Frontend: show the edit control when `decidable` is true; nothing else changes.
