@@ -239,6 +239,14 @@ only suggests.
   like `is_gas_bill` for `CT-S1-FUELQTY`), `period` and `identity` (how records are keyed and matched against the
   rules), `contradictions` (which of `kind`, `kind_value`, `fuel`, `facility`, `meter` hold the document),
   `reopens_halts` (whether a rules halt marked `halt_ai_may_read` is read) and `derived` (target fields never asked).
+  A type may have several specs (`spec_id` tells them apart; `spec_for(type, rule_result, parser_output)` takes the
+  first registered whose gate passes, e.g. natural gas and other fuels of `CT-S1-FUELQTY`). Options for the types to
+  come: `document_kinds` (the spec's own kind enum and prompt list; default `KINDS`), `noun`, `period_words` and
+  `records_rule` (the prompt's wording), `kind_value` as a set or `FROM_RECORD` (several fuels: nothing filled, each
+  record's own fuel kept), a one-field `period` (a transaction date), `merge=False` (two records are never one),
+  `pair_last=False` (no "one left on each side" pairing), and `fuel_field` / `facility_field` / `meter_field` for the
+  contradictions. `quantity` gets the record's printed readings as its third argument. `version` joins the resume
+  digest only from 2 on.
   The fields asked, their labels, units and value types are the catalog's extraction targets for the type, not the
   spec. Also: tests that run the type through `AiFirstExtraction.run` with a fake AI (agree, disagree, AI only, rules
   only, a contradiction, a halted document, a resume), and a golden prompt/schema entry in
