@@ -1,0 +1,323 @@
+"""PRO-101: one record per document, with one Accept.
+
+The record is what Claire's "Document review" sheet (rows 11-29) lists in the Record and Reference information boxes:
+the fuel, the period or date, the activity quantity (number and unit stored separately), a second quantity, other
+values, a description and Reference information (label and value pairs).
+
+Where it lives. The values the read found, and the reviewer's decisions on them, are the existing candidates and review
+decisions: the record is built on them, not beside them. What the reviewer changes in the boxes is kept as the draft on
+the document's saved decision (kind ``document``, key ``documentRecord``) until Accept. Accept writes the same review
+decisions a field-by-field accept writes (``accepted``, or ``edited`` where the reviewer changed the value), so every
+reader of reviewed evidence (the recalculation, the Evidence tree, Verification) sees an accepted record as it saw the
+accepted fields. Undo accept (and any edit after Accept) takes those decisions back (``retracted``).
+
+This module is pure: it reads no store and writes none.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+from typing import Any
+from uuid import uuid4
+
+from backend.app.services.bill_alternate import ALTERNATE_FIELD
+from backend.app.services.reviewed_evidence import (
+    ELECTRICITY,
+    MOBILE,
+    REVIEWED,
+    STATIONARY,
+    resolve_decisions,
+    to_number,
+)
+
+KEY = "documentRecord"  # on the document's saved decision (kind ``document``)
+
+PERIOD, DATE = "period", "date"
+HEAT_CONTENT, CARBON_CONTENT, OTHER_VALUE, OTHER_VALUE_UNIT = "heat_content", "carbon_content", "other_value", "other_value_unit"
+OTHER_TYPES = (HEAT_CONTENT, CARBON_CONTENT, OTHER_VALUE, OTHER_VALUE_UNIT)
+NAMED_LABELS = {HEAT_CONTENT: "Heat content (HHV)", CARBON_CONTENT: "Carbon content (CC)"}
+HAS_UNIT = (HEAT_CONTENT, CARBON_CONTENT, OTHER_VALUE_UNIT)
+
+MAX_TEXT = 200
+MAX_DESCRIPTION = 2000
+MAX_OTHER_VALUES = 30
+MAX_REFERENCE = 50
+
+# The fields of a document type that make up its record. ``fuel``: the field the Fuel box shows; ``reference``: the named
+# Reference information pairs the read can fill (field name, label) from the sheet's "Fields by emission category" table.
+# Purchased energy (electricity) lists no Reference information there. Types the sheet does not cover have no record.
+TYPES: dict[str, dict[str, Any]] = {
+    STATIONARY: {
+        "fuel": "fuel_type", "dates": ("service_period_start", "service_period_end"), "date": None,
+        "other": (HEAT_CONTENT,),
+        "reference": (("supplier_name", "Supplier"), ("facility_name", "Facility"),
+                      ("service_address", "Service address"), ("account_number", "Account number"),
+                      ("meter_number", "Meter number")),
+    },
+    MOBILE: {
+        "fuel": "fuel_type", "dates": ("service_period_start", "service_period_end"), "date": "transaction_date",
+        "other": (HEAT_CONTENT,),
+        "reference": (("vehicle_type", "Vehicle type"), ("model_year", "Model year")),
+    },
+    ELECTRICITY: {
+        "fuel": "energy_type", "dates": ("service_period_start", "service_period_end"), "date": None,
+        "other": (), "reference": (),
+    },
+}
+
+FIELD_OF_OTHER = {HEAT_CONTENT: "heat_content"}  # the other values the read has a field for (carbon content has none)
+
+
+class RecordInvalid(ValueError):
+    """A value the record cannot hold; the message is the code the route answers with (422)."""
+
+
+def supported(canonical_type_id: Any) -> bool:
+    return str(canonical_type_id or "") in TYPES
+
+
+def record_index_of(items: list[dict[str, Any]]) -> Any:
+    """The one record of the document the record is built on: the read's first record (None for a single-record read)."""
+
+    indexes: list[int] = [i["record_index"] for i in items if isinstance(i.get("record_index"), int)]
+    return min(indexes) if indexes else None
+
+
+def _blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _standing(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, tuple[Any, Any]]:
+    """Field name -> (value, unit) as the document stands now: the reviewer's accepted or edited value, else what the
+    read found. A rejected or more-evidence decision leaves the field empty."""
+
+    out: dict[str, tuple[Any, Any]] = {}
+    for item, resolved in zip(items, resolve_decisions(items, decisions)):
+        name = str(item.get("field_name"))
+        decision = resolved.decision
+        if decision is not None and decision.get("decision") in REVIEWED:
+            value, unit = decision.get("reviewed_value"), decision.get("reviewed_unit") or item.get("unit")
+        elif decision is not None:
+            value, unit = None, None
+        else:
+            value, unit = item.get("normalized_value"), item.get("unit")
+        if name not in out or (_blank(out[name][0]) and not _blank(value)):
+            out[name] = (value, unit)
+    return out
+
+
+def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, Any]:
+    """The record as the read and the decisions so far give it (when the reviewer has not changed it in the boxes)."""
+
+    config = TYPES[canonical_type_id]
+    stand = _standing(items, decisions)
+
+    def value(name: str | None) -> Any:
+        found = stand.get(name or "")
+        return None if found is None or _blank(found[0]) else found[0]
+
+    start, end = (value(n) for n in config["dates"])
+    single = value(config["date"])
+    kind = DATE if single is not None and start is None and end is None else PERIOD
+    quantity = stand.get("activity_quantity", (None, None))
+    unit = quantity[1] if not _blank(quantity[1]) else value("activity_unit")
+    second = stand.get(ALTERNATE_FIELD)
+    others = []
+    for named in config["other"]:
+        found = stand.get(FIELD_OF_OTHER[named])
+        if found is not None and not _blank(found[0]):
+            others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
+                           "number": _number(found[0]), "unit": found[1] if not _blank(found[1]) else None,
+                           "value": None})
+    reference = [{"id": f"ref-{name}", "label": label, "value": str(value(name))}
+                 for name, label in config["reference"] if value(name) is not None]
+    return {
+        "fuel": None if value(config["fuel"]) is None else str(value(config["fuel"])),
+        "date_kind": kind,
+        "period_start": None if kind == DATE or start is None else str(start)[:10],
+        "period_end": None if kind == DATE or end is None else str(end)[:10],
+        "date": None if kind == PERIOD or single is None else str(single)[:10],
+        "quantity": {"number": _number(quantity[0]), "unit": None if _blank(unit) else str(unit)},
+        "quantity_second": None if second is None or _blank(second[0]) else
+        {"number": _number(second[0]), "unit": None if _blank(second[1]) else str(second[1])},
+        "other_values": others,
+        "description": None,
+        "reference": reference,
+    }
+
+
+def _number(value: Any) -> Any:
+    if _blank(value):
+        return None
+    number = to_number(value)
+    if number is None or not math.isfinite(number):
+        return None
+    return int(number) if float(number).is_integer() and not isinstance(value, float) else number
+
+
+def _text(value: Any, limit: int = MAX_TEXT) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) > limit or any(ord(c) < 32 and c not in "\n\t" for c in text):
+        raise RecordInvalid("value_invalid")
+    return text
+
+
+def _checked_number(value: Any) -> Any:
+    if _blank(value):
+        return None
+    if isinstance(value, str) and "_" in value:
+        raise RecordInvalid("value_invalid")
+    number = to_number(value)
+    if number is None or not math.isfinite(number):
+        raise RecordInvalid("value_invalid")
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else number
+
+
+def _checked_date(value: Any) -> str | None:
+    text = _text(value)
+    if text is None:
+        return None
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        raise RecordInvalid("value_invalid") from None
+    return text
+
+
+def _pair(raw: Any) -> dict[str, Any]:
+    raw = raw or {}
+    return {"number": _checked_number(raw.get("number")), "unit": _text(raw.get("unit"), 40)}
+
+
+def checked(raw: dict[str, Any], taken: set[str] | None = None) -> dict[str, Any]:
+    """The record the reviewer sent, trimmed and validated, with an id on every other value and reference pair that has
+    none. Empty fields are kept (the reviewer may be half way through): Accept is what needs them filled. Raises
+    ``RecordInvalid`` (``value_invalid``, ``duplicate_value``, ``too_many_values``, ``id_repeated``)."""
+
+    others_in = raw.get("other_values") or []
+    reference_in = raw.get("reference") or []
+    if len(others_in) > MAX_OTHER_VALUES or len(reference_in) > MAX_REFERENCE:
+        raise RecordInvalid("too_many_values")
+    used: set[str] = set()
+
+    def identity(given: Any, prefix: str) -> str:
+        if given:
+            text = str(given)
+            if text in used:
+                raise RecordInvalid("id_repeated")
+            used.add(text)
+            return text
+        while True:
+            fresh = f"{prefix}-{uuid4().hex[:8]}"
+            if fresh not in used:
+                used.add(fresh)
+                return fresh
+
+    kind = raw.get("date_kind") or PERIOD
+    others: list[dict[str, Any]] = []
+    named_seen: set[str] = set()
+    for one in others_in:
+        kind_of = one.get("type")
+        if kind_of in NAMED_LABELS:
+            if kind_of in named_seen:
+                raise RecordInvalid("duplicate_value")
+            named_seen.add(kind_of)
+        pair = _pair(one) if kind_of in HAS_UNIT else {"number": None, "unit": None}
+        others.append({
+            "id": identity(one.get("id"), "v"), "type": kind_of,
+            "label": NAMED_LABELS.get(kind_of) or _text(one.get("label")),
+            **pair,
+            "value": _text(one.get("value")) if kind_of == OTHER_VALUE else None,
+        })
+    second = raw.get("quantity_second")
+    return {
+        "fuel": _text(raw.get("fuel")),
+        "date_kind": kind,
+        "period_start": _checked_date(raw.get("period_start")) if kind == PERIOD else None,
+        "period_end": _checked_date(raw.get("period_end")) if kind == PERIOD else None,
+        "date": _checked_date(raw.get("date")) if kind == DATE else None,
+        "quantity": _pair(raw.get("quantity")),
+        "quantity_second": None if second is None else _pair(second),
+        "other_values": others,
+        "description": _text(raw.get("description"), MAX_DESCRIPTION),
+        "reference": [{"id": identity(one.get("id"), "r"), "label": _text(one.get("label")),
+                       "value": _text(one.get("value"))} for one in reference_in],
+    }
+
+
+def missing_fields(record: dict[str, Any]) -> list[str]:
+    """What Accept needs and the record lacks (sheet rows 18-22 and the mockup): the fuel, the period's two dates or the
+    date, the quantity's number and unit, the second quantity's number and unit when it is shown, and each other value's
+    label and value (number and unit when it has a unit). Reference information and the description are not required."""
+
+    out: list[str] = []
+    if record["fuel"] is None:
+        out.append("fuel")
+    if record["date_kind"] == PERIOD:
+        out += [f for f in ("period_start", "period_end") if record[f] is None]
+    elif record["date"] is None:
+        out.append("date")
+    for name in ("quantity", "quantity_second"):
+        pair = record[name]
+        if pair is None:
+            continue
+        out += [f"{name}.{part}" for part in ("number", "unit") if pair[part] is None]
+    for one in record["other_values"]:
+        if one["label"] is None:
+            out.append(f"other_values.{one['id']}.label")
+        if one["type"] == OTHER_VALUE:
+            if one["value"] is None:
+                out.append(f"other_values.{one['id']}.value")
+        else:
+            out += [f"other_values.{one['id']}.{part}" for part in ("number", "unit") if one[part] is None]
+    return out
+
+
+def decision_values(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, Any, str | None]]:
+    """(field name, value, unit) for each value of the record the read has a field for: what Accept decides on. Other
+    values and pairs the reviewer made have no field, and the description has none: they are kept with the record."""
+
+    config = TYPES[canonical_type_id]
+    out: list[tuple[str, Any, str | None]] = []
+    if record["fuel"] is not None:
+        out.append((config["fuel"], record["fuel"], None))
+    if record["date_kind"] == PERIOD:
+        for name, key in zip(config["dates"], ("period_start", "period_end")):
+            if record[key] is not None:
+                out.append((name, record[key], None))
+    elif record["date"] is not None:
+        out.append((str(config["date"] or config["dates"][0]), record["date"], None))
+    quantity = record["quantity"]
+    if quantity["number"] is not None:
+        out.append(("activity_quantity", quantity["number"], quantity["unit"]))
+    if quantity["unit"] is not None:
+        out.append(("activity_unit", quantity["unit"], None))
+    second = record["quantity_second"]
+    if second is not None and second["number"] is not None:
+        out.append((ALTERNATE_FIELD, second["number"], second["unit"]))
+    for one in record["other_values"]:
+        field = FIELD_OF_OTHER.get(one["type"])
+        if field and one["number"] is not None:
+            out.append((field, one["number"], one["unit"]))
+    named = dict(config["reference"])
+    for pair in record["reference"]:
+        name = str(pair["id"]).removeprefix("ref-") if str(pair["id"]).startswith("ref-") else ""
+        if name in named and pair["value"] is not None:
+            out.append((name, pair["value"], None))
+    return out
+
+
+def same_value(a: Any, b: Any) -> bool:
+    """Whether two values are the same figure or the same words (a number against its text, case and spaces aside)."""
+
+    if _blank(a) and _blank(b):
+        return True
+    x, y = to_number(a), to_number(b)
+    if x is not None and y is not None:
+        return math.isclose(x, y, rel_tol=0, abs_tol=1e-12)
+    return str(a).strip().casefold() == str(b).strip().casefold()

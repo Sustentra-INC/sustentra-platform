@@ -66,6 +66,8 @@ EVENT_LABELS: dict[str, str] = {
     "document_type_confirmed": "Document type confirmed",  # DB-5
     "document_exact_copy_set_aside": "Document set aside as an exact copy",  # B6
     "document_partial_accepted": "Partly read document accepted as is",  # C-1
+    "document_record_accepted": "Document record accepted",  # PRO-101
+    "document_record_accept_undone": "Document record Accept undone",  # PRO-101
     # value review
     "review_value_accepted": "Value accepted",
     "review_value_edited": "Value edited",
@@ -663,6 +665,10 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} confirmed the type of {doc()}"
         case "document_partial_accepted":
             return f"{a} accepted {doc()} as read, though Sustentra's AI read it only in part"
+        case "document_record_accepted":
+            return f"{a} accepted the record of {doc()}"
+        case "document_record_accept_undone":
+            return f"{a} undid the Accept of the record of {doc()}"
         case "review_value_accepted" | "review_value_edited" | "review_value_rejected" | \
                 "review_value_more_evidence_requested":
             verb = {"review_value_accepted": "accepted", "review_value_edited": "edited",

@@ -1,5 +1,9 @@
 # Changelog
 
+## One record per document, with one Accept (PRO-101, 21 Dec 2026)
+
+No migration, no AI call. **No number changes.** New: `GET` and `PUT /api/v1/engagements/{id}/documents/{document_id}/record`, `POST …/record/accept` and `POST …/record/undo-accept` (see [supporting-documents.md](supporting-documents.md#document-record-one-record-per-document-one-accept-pro-101)). The record is the document's values as Claire's sheet lists them (fuel, period or date, quantity and a second quantity with number and unit apart, other values, description, Reference information pairs), built on the existing read and review decisions. Accept needs the required fields (`422 record_incomplete` names the missing ones), signs the record off (`accepted: { by, at }`) and writes the same review decisions a field-by-field accept writes, so totals are unchanged; editing an accepted record or undoing the Accept takes those decisions back. The per-field review routes and accept all are unchanged. The record is kept on the document's saved decision (`documentRecord`), which `PUT …/workpaper-items/document/{key}` never overwrites. Audit: `document_record_accepted`, `document_record_accept_undone` (document id only), shown in the activity log.
+
 ## A request can be raised from a calculation line (PRO-109, 20 Dec 2026)
 
 No migration, no new route, no AI call. **No number changes.** `POST /api/v1/engagements/{id}/requests` accepts `source.origin: "calculation_line"` with `source.lineKey` (required) and `source.inputId` (optional); both are kept on the request, returned in the request and in the Requests tree/thread summaries, and written as ids to the `request_created` audit event. Other origins reject both fields (422). The frontend's "Add to request" button after Accept calls this; see [requests.md](requests.md).
