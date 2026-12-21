@@ -295,13 +295,13 @@ def _pair(raw: Any) -> dict[str, Any]:
     return {"number": _checked_number(raw.get("number")), "unit": _text(raw.get("unit"), 40)}
 
 
-def checked(raw: dict[str, Any], canonical_type_id: str) -> dict[str, Any]:
+def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None = None) -> dict[str, Any]:
     """The record the reviewer sent, trimmed and validated, with an id on every other value and reference pair that has
     none. Empty fields are kept (the reviewer may be half way through): Accept is what needs them filled. Only the other
-    values the document's category offers are accepted. Raises ``RecordInvalid`` (``value_invalid``, ``duplicate_value``,
+    values the document's category offers are accepted, and those the stored version already holds (``kept``). Raises ``RecordInvalid`` (``value_invalid``, ``duplicate_value``,
     ``too_many_values``, ``id_repeated``)."""
 
-    allowed = allowed_other_types(TYPES[canonical_type_id]["category"])
+    allowed = {*allowed_other_types(TYPES[canonical_type_id]["category"]), *(kept or set())}
 
     others_in = raw.get("other_values") or []
     reference_in = raw.get("reference") or []
@@ -354,6 +354,27 @@ def checked(raw: dict[str, Any], canonical_type_id: str) -> dict[str, Any]:
         "reference": [{"id": identity(one.get("id"), "r"), "label": _text(one.get("label")),
                        "value": _text(one.get("value"))} for one in reference_in],
     }
+
+
+def upgraded(canonical_type_id: str, draft: dict[str, Any]) -> dict[str, Any]:
+    """A draft saved under PRO-101 held a mobile document's vehicle type and model year as Reference pairs
+    (``ref-vehicle_type``, ``ref-model_year``); they are other values now, with the same value."""
+
+    if not isinstance(draft.get("reference"), list) or not isinstance(draft.get("other_values"), list):
+        return draft
+    allowed = allowed_other_types(TYPES[canonical_type_id]["category"])
+    moved = [p for p in draft["reference"] if isinstance(p, dict) and p.get("id") in ("ref-vehicle_type", "ref-model_year")
+             and str(p["id"])[4:] in allowed]
+    if not moved:
+        return draft
+    have = {o.get("type") for o in draft["other_values"] if isinstance(o, dict)}
+    others = list(draft["other_values"])
+    for pair in moved:
+        kind = str(pair["id"])[4:]
+        if kind not in have:
+            others.append({"id": f"other-{kind}", "type": kind, "label": NAMED_LABELS[kind], "number": None, "unit": None,
+                           "value": pair.get("value")})
+    return {**draft, "other_values": others, "reference": [p for p in draft["reference"] if p not in moved]}
 
 
 def missing_fields(record: dict[str, Any]) -> list[str]:

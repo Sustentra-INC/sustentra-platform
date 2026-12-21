@@ -657,3 +657,67 @@ def test_a_category_refuses_other_values_it_does_not_offer(store: FakeStore) -> 
     assert refused.status_code == 422 and refused.json() == {"detail": "value_invalid"}
     ok = put(engagement_id, {**record, "other_values": [{"type": "carbon_content", "number": 2, "unit": "kg/gal"}]})
     assert ok.status_code == 200
+
+
+def store_draft(engagement_id: str, draft: dict, document_id: str = DOC) -> None:
+    """A saved version written by hand, as an earlier release (PRO-101) left it."""
+
+    asyncio.run(_admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) VALUES "
+        "($1::uuid, $2::uuid, 'document', $3, $4::jsonb) ON CONFLICT (engagement_id, kind, item_key) "
+        "DO UPDATE SET payload = EXCLUDED.payload", str(ORG_A), engagement_id, document_id,
+        json.dumps({"documentId": document_id, "documentRecord": {"draft": draft}})))
+
+
+def test_a_mobile_draft_saved_before_shows_vehicle_type_and_model_year_as_other_values_and_accepts_them(
+        store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_mobile_document(store, engagement_id)
+    legacy = record_of(engagement_id)["record"]
+    legacy["other_values"] = []
+    legacy["reference"] = [{"id": "ref-vehicle_type", "label": "Vehicle type", "value": "Box truck"},
+                           {"id": "ref-model_year", "label": "Model year", "value": "2019"},
+                           {"id": "r-1", "label": "Fleet", "value": "North"}]
+    store_draft(engagement_id, legacy)
+    shown = record_of(engagement_id)["record"]
+    assert [(o["id"], o["type"], o["label"], o["value"]) for o in shown["other_values"]] == [
+        ("other-vehicle_type", "vehicle_type", "Vehicle type", "Box truck"), ("other-model_year", "model_year", "Model year", "2019")]
+    assert shown["reference"] == [{"id": "r-1", "label": "Fleet", "value": "North"}]
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    written = {d["field_name"] for d in decisions() if d.get("decision") in ("accepted", "edited")}
+    assert {"vehicle_type", "model_year"} <= written
+
+
+def test_accepting_a_mobile_draft_saved_before_retracts_nothing_it_already_counted(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_mobile_document(store, engagement_id)
+    decided(store, engagement_id, "vehicle_type", "Box truck")
+    decided(store, engagement_id, "model_year", "2019")
+    legacy = record_of(engagement_id)["record"]
+    legacy["other_values"] = []
+    legacy["reference"] = [{"id": "ref-vehicle_type", "label": "Vehicle type", "value": "Box truck"},
+                           {"id": "ref-model_year", "label": "Model year", "value": "2019"}]
+    store_draft(engagement_id, legacy)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert [d for d in decisions() if d.get("decision") == "retracted"] == []
+    shown = record_of(engagement_id)
+    assert [o["type"] for o in shown["record"]["other_values"]] == ["vehicle_type", "model_year"]
+    assert shown["record"]["reference"] == [] and shown["accepted"] is not None
+
+
+def test_a_value_type_already_in_the_saved_version_is_kept_and_new_ones_follow_the_category(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id, canonical="CT-S2-ELEC")
+    held = record_of(engagement_id)["record"]
+    held["other_values"] = [{"id": "other-heat_content", "type": "heat_content", "label": "Heat content (HHV)",
+                             "number": 1, "unit": "MMBtu/Mcf", "value": None}]
+    store_draft(engagement_id, held)
+    kept = put(engagement_id, {**held, "description": "checked"})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["record"]["other_values"][0]["type"] == "heat_content"
+    new = put(engagement_id, {**held, "other_values": [*held["other_values"], {"type": "carbon_content"}]})
+    assert new.status_code == 422 and new.json() == {"detail": "value_invalid"}
+    gone = put(engagement_id, {**held, "other_values": []})  # removing it is allowed, and then it is no longer kept
+    assert gone.status_code == 200
+    again = put(engagement_id, {**held})
+    assert again.status_code == 422
