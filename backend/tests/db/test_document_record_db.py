@@ -397,7 +397,7 @@ def test_accept_refuses_a_draft_older_than_a_decision_made_one_by_one(store: Fak
     put(engagement_id, record)
     decided(store, engagement_id, "activity_quantity", 300, "MMBtu")
     response = call("POST", url(engagement_id, "/accept"), "a_member")
-    assert response.status_code == 409 and response.json() == {"detail": "record_out_of_date", "fields": ["quantity"]}
+    assert response.status_code == 409 and response.json() == {"detail": "record_out_of_date", "fields": ["quantity.number"]}
     assert [d["decision"] for d in decisions()] == ["edited"]  # nothing of the record was written
     assert record_of(engagement_id)["record"]["quantity"] == {"number": 300, "unit": "MMBtu"}  # the page reloads this
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
@@ -474,3 +474,76 @@ def test_unchanged_dates_and_units_are_accepted_as_read(store: FakeStore) -> Non
             item["unit"] = None
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
     assert {d["decision"] for d in decisions()} == {"accepted"}
+
+
+def other_accepts(store: FakeStore, field: str) -> None:
+    """Another reviewer accepts one field one by one (the per-field review route's decision)."""
+
+    item = next(i for i in store.results[DOC][0]["items"] if i["field_name"] == field)
+    with scoped(S1Scope.tenant(ORG_A)):
+        reviews_api.current_service().submit_decision(candidate_of(item), "accepted", "other@acme.test", org_id=str(ORG_A))
+
+
+def other_counts(field: str) -> bool:
+    from backend.app.services.reviewed_evidence import without_retracted
+
+    with scoped(S1Scope.tenant(ORG_A)):
+        stored = reviews_api.current_service().list_by_document(DOC)
+    return any(d["field_name"] == field and d["reviewer_id"] == "other@acme.test" for d in without_retracted(stored))
+
+
+def remove_facility(engagement_id: str) -> None:
+    record = record_of(engagement_id)["record"]
+    record["reference"] = [p for p in record["reference"] if p["id"] != "ref-facility_name"]
+    assert put(engagement_id, record).status_code == 200
+
+
+def test_undo_accept_gives_back_a_decision_that_accepting_took_back_for_a_removed_value(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    other_accepts(store, "facility_name")
+    remove_facility(engagement_id)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert not other_counts("facility_name")  # the removed value stops counting
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    assert other_counts("facility_name")  # and the other reviewer's accept counts again
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 409  # nothing is given back twice
+    assert [d["reviewer_id"] for d in decisions() if d["decision"] == "accepted" and d["field_name"] == "facility_name"] == [
+        "other@acme.test", "other@acme.test"]
+
+
+def test_a_failed_accept_gives_back_the_decision_it_took_back(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    other_accepts(store, "facility_name")
+    remove_facility(engagement_id)
+
+    async def fails(*args: Any, **kwargs: Any) -> None:
+        raise HTTPException(status_code=409, detail="too_many_saved_changes")
+
+    original = record_api._save
+    monkeypatch.setattr(record_api, "_save", fails)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 409
+    monkeypatch.setattr(record_api, "_save", original)
+    assert other_counts("facility_name") and co2(store, engagement_id) == pytest.approx(0)
+
+
+def test_the_rebase_replaces_only_the_value_that_was_decided_one_by_one(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    record["period_end"] = "2025-02-28"
+    record["quantity"]["number"] = 250
+    put(engagement_id, record)
+    decided(store, engagement_id, "service_period_start", "2025-01-05")
+    response = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert response.status_code == 409 and response.json() == {"detail": "record_out_of_date", "fields": ["period_start"]}
+    kept = record_of(engagement_id)["record"]
+    assert kept == {**record, "period_start": "2025-01-05"}  # the end date and the 250 are still the reviewer's
+    decided(store, engagement_id, "activity_unit", "therms")
+    again = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert again.json() == {"detail": "record_out_of_date", "fields": ["quantity.unit"]}
+    assert record_of(engagement_id)["record"] == {**kept, "quantity": {"number": 250, "unit": "therms"}}
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200

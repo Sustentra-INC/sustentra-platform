@@ -43,6 +43,7 @@ from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import document_record as rec
 from backend.app.services import engagement_service, request_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.review_decision_service import EXTRA_KEYS
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
     REVIEWED,
@@ -50,6 +51,7 @@ from backend.app.services.reviewed_evidence import (
     items_with_added,
     resolve_decisions,
     retracted_ids,
+    without_retracted,
 )
 
 register_coded_errors(__name__)
@@ -178,14 +180,13 @@ def _current(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
     """The record as the page should show it: the saved draft, with any field decided one by one since taken from the
     decisions."""
 
-    derived = rec.derived(loaded.canonical, loaded.record_items, loaded.decisions)
     draft = state.get("draft")
     if not isinstance(draft, dict):
-        return derived
+        return rec.derived(loaded.canonical, loaded.record_items, loaded.decisions)
     signed = state.get("accepted")
     exclude = {str(i) for i in signed.get("decision_ids", [])} if isinstance(signed, dict) else set()
     changed = _changed_since(state, loaded, exclude)
-    return rec.overlay(loaded.canonical, draft, derived, changed)[0] if changed else draft
+    return rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)[0] if changed else draft
 
 
 def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
@@ -294,11 +295,26 @@ def _removed_entries(loaded: Loaded, present: set[str], merged: list[dict[str, A
     return out
 
 
-def _take_back_entries(ids: list[str], decisions: list[dict[str, Any]], user: CurrentUser) -> list[dict[str, Any]]:
+def _take_back_entries(ids: list[str], removed: list[str], decisions: list[dict[str, Any]],
+                       user: CurrentUser) -> list[dict[str, Any]]:
+    """Undo what an Accept wrote: take back its decisions (``ids``, those still standing), and give back the decisions it
+    took back because a value was removed from the record (``removed``): each is written again as it was made, by the
+    same reviewer, unless another decision has been made on that value since (that one stands)."""
+
     gone = retracted_ids(decisions)
-    return [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email, "org_id": org_of(user),
-             "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
-            for d in decisions if str(d.get("review_decision_id")) in set(ids) and str(d.get("review_decision_id")) not in gone]
+    out = [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email, "org_id": org_of(user),
+            "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
+           for d in decisions if str(d.get("review_decision_id")) in set(ids) and str(d.get("review_decision_id")) not in gone]
+    standing = [d for d in without_retracted(decisions) if str(d.get("review_decision_id")) not in set(ids)]
+    busy = {str(d.get("candidate_id")) for d in standing}
+    for d in decisions:
+        if str(d.get("review_decision_id")) not in set(removed) or str(d.get("candidate_id")) in busy:
+            continue
+        out.append({"candidate": d["candidate_snapshot"], "decision": d["decision"], "reviewer_id": d["reviewer_id"],
+                    "org_id": d.get("org_id"), "reviewed_value": d.get("reviewed_value"),
+                    "reviewed_unit": d.get("reviewed_unit"), "reviewer_note": d.get("reviewer_note"),
+                    "extra": {k: d[k] for k in EXTRA_KEYS if k in d and k != "retracts_review_decision_id"}})
+    return out
 
 
 def _write(document: dict[str, Any], request: Request, user: CurrentUser, plan: Any, evidence_id: str) -> list[dict[str, Any]]:
@@ -319,13 +335,20 @@ def _ids_of(state: dict[str, Any]) -> list[str]:
     return [str(i) for i in signed.get("decision_ids", [])] if isinstance(signed, dict) else []
 
 
-def _take_back(loaded: Loaded, ids: list[str], request: Request, user: CurrentUser) -> None:
-    """Take back the decisions an Accept wrote (those still standing: a retraction is never written twice)."""
+def _removed_of(state: dict[str, Any]) -> list[str]:
+    signed = state.get("accepted")
+    return [str(i) for i in signed.get("removed_ids", [])] if isinstance(signed, dict) else []
 
-    if not ids:
+
+def _take_back(loaded: Loaded, ids: list[str], removed: list[str], request: Request, user: CurrentUser) -> None:
+    """Reverse an Accept: its decisions are taken back (those still standing: a retraction is never written twice) and the
+    decisions it took back for removed values are given back."""
+
+    if not ids and not removed:
         return
     evidence_id = str(loaded.document.get("evidence_id") or "")
-    _write(loaded.document, request, user, lambda stored: _take_back_entries(ids, visible(stored, user), user), evidence_id)
+    _write(loaded.document, request, user,
+           lambda stored: _take_back_entries(ids, removed, visible(stored, user), user), evidence_id)
 
 
 def _reload(loaded: Loaded, user: CurrentUser) -> Loaded:
@@ -376,7 +399,7 @@ async def save_record(
     await run_in_threadpool(added._guard_writable, db, loaded.document, user)
     ids = _ids_of(state)
     if ids:  # editing an accepted record un-accepts it: its decisions are taken back first
-        await run_in_threadpool(_take_back, loaded, ids, request, user)
+        await run_in_threadpool(_take_back, loaded, ids, _removed_of(state), request, user)
         loaded = await run_in_threadpool(_reload, loaded, user)
     state = {"draft": record, "basis": _standing(loaded)}
     await _save(db, engagement, user, document_id, payload, state)
@@ -405,8 +428,7 @@ async def accept_record(
     if isinstance(draft, dict):
         changed = _changed_since(state, loaded, old_ids)
         if changed:  # decided one by one since the draft: refuse, and keep the draft with those values taken from the decisions
-            record, names = rec.overlay(loaded.canonical, draft,
-                                        rec.derived(loaded.canonical, loaded.record_items, loaded.decisions), changed)
+            record, names = rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)
             await _save(db, engagement, user, document_id, payload,
                         {"draft": record, "basis": _standing(loaded, old_ids)})
             return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": names})
@@ -423,18 +445,19 @@ async def accept_record(
         _write, loaded.document, request, user,
         lambda stored: _acceptance_entries(loaded, record, user, visible(stored, user)), evidence_id)
     written = [str(d["review_decision_id"]) for d in saved if d.get("decision") != "retracted"]
+    removed = [str(d["retracts_review_decision_id"]) for d in saved if d.get("decision") == "retracted"]
     try:
         after = await run_in_threadpool(_reload, loaded, user)
         actor = request_service.actor_of(user)
         state = {"draft": record, "basis": _standing(after, set(written)), "accepted": {
             "by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
-            "decision_ids": written}}
+            "decision_ids": written, "removed_ids": removed}}
         await _save(db, engagement, user, document_id, payload, state)
         await _audit(db, request, user, ACCEPTED_EVENT, engagement, document_id)
     except BaseException:
         # the decisions are written and the record could not be signed off: take them back, so no value counts that the
         # record does not show as accepted
-        await run_in_threadpool(_take_back, loaded, written, request, user)
+        await run_in_threadpool(_take_back, loaded, written, removed, request, user)
         raise
     return _shown(state, after)
 
@@ -457,12 +480,11 @@ async def undo_accept(
         raise _refuse(409, "not_accepted")
     await run_in_threadpool(added._guard_writable, db, loaded.document, user)
     changed = _changed_since(state, loaded, set(ids))  # decided one by one since: the record takes those values
-    await run_in_threadpool(_take_back, loaded, ids, request, user)
+    await run_in_threadpool(_take_back, loaded, ids, _removed_of(state), request, user)
     loaded = await run_in_threadpool(_reload, loaded, user)
     draft = state.get("draft")
     if isinstance(draft, dict) and changed:
-        draft = rec.overlay(loaded.canonical, draft, rec.derived(loaded.canonical, loaded.record_items, loaded.decisions),
-                            changed)[0]
+        draft = rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)[0]
     state = {"draft": draft, "basis": _standing(loaded)} if isinstance(draft, dict) else {}
     await _save(db, engagement, user, document_id, payload, state)
     await _audit(db, request, user, UNDONE_EVENT, engagement, document_id)

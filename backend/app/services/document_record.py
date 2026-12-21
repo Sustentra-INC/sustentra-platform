@@ -355,36 +355,56 @@ def record_fields(canonical_type_id: str) -> set[str]:
     return names
 
 
-def overlay(canonical_type_id: str, draft: dict[str, Any], current: dict[str, Any],
+def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str, Any]], decisions: list[dict[str, Any]],
             fields: set[str]) -> tuple[dict[str, Any], list[str]]:
-    """The draft with the values of ``fields`` (decided one by one since the draft was saved) taken from ``current``, the
-    record the decisions give now, and the names of the record's values that changed (``fuel``, ``period_start``,
-    ``period_end``, ``date``, ``quantity``, ``quantity_second``, ``other-heat_content``, ``ref-<field>``)."""
+    """The draft with the value of each field in ``fields`` (decided one by one since the draft was saved) taken from the
+    decisions as they stand, and the names of the record's values that changed: ``fuel``, ``period_start``,
+    ``period_end``, ``date``, ``quantity.number``, ``quantity.unit``, ``quantity_second``, ``other-heat_content``,
+    ``ref-<field>``. Only the exact value of each field is replaced: every other value of the draft is kept."""
 
     config = TYPES[canonical_type_id]
-    out = {**draft}
+    stand = _standing(items, decisions)
+    current = derived(canonical_type_id, items, decisions)
+
+    def value(name: str) -> Any:
+        found = stand.get(name)
+        return None if found is None or _blank(found[0]) else found[0]
+
+    out = {**draft, "quantity": {**draft["quantity"]}}
     changed: list[str] = []
+    kind = out["date_kind"]
     for name in sorted(fields):
         if name == config["fuel"]:
-            out["fuel"] = current["fuel"]
+            out["fuel"] = None if value(name) is None else str(value(name))
             changed.append("fuel")
         elif name in config["dates"] or name == config["date"]:
-            for key in ("date_kind", "period_start", "period_end", "date"):
-                out[key] = current[key]
-            key = ("period_start", "period_end")[config["dates"].index(name)] if name in config["dates"] else "date"
-            changed.append(key)
-        elif name in ("activity_quantity", "activity_unit"):
-            out["quantity"] = current["quantity"]
-            if "quantity" not in changed:
-                changed.append("quantity")
+            key = None
+            if name == config["dates"][0]:
+                key = "period_start" if kind == PERIOD else ("date" if kind == DATE and config["date"] is None else None)
+            elif name == config["dates"][1]:
+                key = "period_end" if kind == PERIOD else None
+            elif kind == DATE:
+                key = "date"
+            if key is not None:
+                out[key] = None if value(name) is None else str(value(name))[:10]
+                changed.append(key)
+        elif name == "activity_quantity":
+            out["quantity"]["number"] = _number(value(name))
+            found = stand.get(name)
+            if found is not None and not _blank(found[1]):
+                out["quantity"]["unit"] = str(found[1])
+            changed.append("quantity.number")
+        elif name == "activity_unit":
+            out["quantity"]["unit"] = None if value(name) is None else str(value(name))
+            changed.append("quantity.unit")
         elif name == ALTERNATE_FIELD:
             out["quantity_second"] = current["quantity_second"]
             changed.append("quantity_second")
         elif name in FIELD_OF_OTHER.values():
-            kind = next(k for k, v in FIELD_OF_OTHER.items() if v == name)
-            out["other_values"] = [o for o in out["other_values"] if o["type"] != kind] + \
-                [o for o in current["other_values"] if o["type"] == kind]
-            changed.append(f"other-{kind}")
+            other = next(k for k, v in FIELD_OF_OTHER.items() if v == name)
+            out["other_values"] = [o for o in out["other_values"] if o["type"] != other] + \
+                [o for o in current["other_values"] if o["type"] == other]
+            changed.append(f"other-{other}")
         else:
             pair_id = f"ref-{name}"
             out["reference"] = [p for p in out["reference"] if p["id"] != pair_id] + \
