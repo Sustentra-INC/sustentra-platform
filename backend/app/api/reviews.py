@@ -35,6 +35,7 @@ from backend.app.services.reviewed_evidence import (
     mark_review_targets,
     resolve_decisions,
     reviews_for_latest_type,
+    retracted_ids,
     without_retracted,
 )
 
@@ -269,8 +270,10 @@ def with_location_keys(decisions: list[dict], live: set[str] | None = None) -> l
     before B-1), ``added_by_reviewer``, ``reviewer_entered`` and ``retracts_review_decision_id``; a decision a reviewer
     removed also carries ``removed_by_decision_id``. Copies; the stored decisions are not changed."""
 
+    undone = retracted_ids(decisions)  # a retraction taken back (an undone Accept's removal) no longer removes anything
     taken_back = {str(d["retracts_review_decision_id"]): d.get("review_decision_id") for d in decisions
-                  if d.get("decision") == "retracted" and d.get("retracts_review_decision_id")}
+                  if d.get("decision") == "retracted" and d.get("retracts_review_decision_id")
+                  and str(d.get("review_decision_id")) not in undone}
     live = latest_per_candidate(decisions) if live is None else live
     out = []
     for d in decisions:
