@@ -981,7 +981,8 @@ class AiFirstExtraction:
               progress: ai_read_progress.ReadScope | None = None, spec: TypeSpec | None = None) -> Read:
         org_id = uuid.UUID(org_text)
         ledger = self._ai.ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
+        document_id = str(rule_result.get("document_id") or parser_output.get("document_id") or "")
+        spend = dp.spend_for(ledger, org_id, settings, document_id or None)
         max_chars = dp.part_chars(settings.ai_part_tokens, RESERVED_TOKENS)
 
         def parts() -> Iterator[dp.Part]:
@@ -999,7 +1000,6 @@ class AiFirstExtraction:
         confidence_of = _confidence_of(parser_output)
         decimal_comma = pn.convention_of(line.text for line in lines).decimal_comma
         scaled = scaled_units(lines)
-        document_id = str(rule_result.get("document_id") or parser_output.get("document_id") or "")
         deadline = dp.deadline_for(settings, started, self._ai.clock)
         # Saved progress (RD-1): the parts an earlier pass of this run read are replayed, not asked again. The digest
         # holds everything the AI is shown (the document's text, the prompt, the model, the part size), so a changed
@@ -1049,7 +1049,7 @@ class AiFirstExtraction:
                 continue
             if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call): it stays so
                 read.warnings.append(dp.read_in_part(
-                    stop_after(part), dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)))
+                    stop_after(part), dp.STOP_REASONS.get(str(log.stop_reason), spend.stop_reason)))
                 break
             if not deadline.allows(CALL_WORST_CASE_S):
                 if log is not None:  # out of time, not out of parts: the next pass goes on from here
@@ -1059,9 +1059,9 @@ class AiFirstExtraction:
                     read.warnings.append(dp.read_in_part(stop_after(part), dp.TIME_REASON))
                 break
             if spend.reached(fresh=read.called > 0):
-                read.warnings.append(dp.read_in_part(stop_after(part), dp.LIMIT_REASON))
+                read.warnings.append(dp.read_in_part(stop_after(part), spend.stop_reason))
                 if log is not None:
-                    log.stop(ai_read_progress.LIMIT)
+                    log.stop(spend.stop_code)
                 break
             if log is not None and not log.claim(part.index):  # another worker holds this part: it is being read
                 read.reading = True

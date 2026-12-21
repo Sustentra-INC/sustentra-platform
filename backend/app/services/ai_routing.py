@@ -173,6 +173,10 @@ class DbLedger:
         with tenant_transaction(S1Scope.tenant(org_id), self._engine) as conn:
             return ai_usage.month_spend_microusd_sync(conn, org_id)
 
+    def document_usage(self, org_id: uuid.UUID, document_id: str) -> tuple[int, int]:
+        with tenant_transaction(S1Scope.tenant(org_id), self._engine) as conn:
+            return ai_usage.document_usage_sync(conn, org_id, document_id)
+
     def record(self, *, org_id: uuid.UUID, engagement_id: uuid.UUID | None, provider: str,
                reply: StructuredReply[Any], document_id: str | None = None) -> None:
         with tenant_transaction(S1Scope.tenant(org_id), self._engine) as conn:
@@ -321,7 +325,7 @@ class AiRouting:
         if not lines:
             return RoutingResult("off")
         # The cap check: its own short transaction, closed before the call; again before every later part.
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, document_id)
         capped = spend.reached(fresh=False)
         max_chars = part_chars(settings)
         log = ai_read_progress.open_log(
@@ -330,8 +334,8 @@ class AiRouting:
             sum(1 for _ in dp.iter_parts(lines, max_chars=max_chars)), check=_saved_verdict)
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
-                log.stop(ai_read_progress.LIMIT)
-            return RoutingResult("off", warning=f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is reached, so the type was not read by Sustentra's AI.")
+                log.stop(spend.stop_code)
+            return RoutingResult("off", warning=f"{CAP_REACHED}: {spend.stop_reason}, so the type was not read by Sustentra's AI.")
 
         verdicts: list[RoutingResult] = []
         not_read: str | None = None
@@ -353,14 +357,15 @@ class AiRouting:
                 continue
             if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call)
                 not_read = dp.not_read(lines, part)
-                stop_reason = dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)
+                stop_reason = dp.STOP_REASONS.get(str(log.stop_reason), spend.stop_reason)
                 if log.stop_reason == ai_read_progress.FAILED:
                     failure = RoutingResult("unavailable", warning=f"{UNAVAILABLE}: Sustentra's AI could not be reached.")
                 break
             if (read and spend.reached()) or (not read and capped):
                 not_read = dp.not_read(lines, part)
+                stop_reason = spend.stop_reason
                 if log is not None:
-                    log.stop(ai_read_progress.LIMIT)
+                    log.stop(spend.stop_code)
                 break
             if deadline is not None and not deadline.allows(worst_case):
                 # Out of time (inline: inside the upload request): what was read decides, the rest is said

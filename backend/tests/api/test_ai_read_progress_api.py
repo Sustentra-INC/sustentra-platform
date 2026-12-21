@@ -64,6 +64,17 @@ def test_a_read_stopped_by_the_limit_is_final_and_says_why(env: dict, store: InM
     assert view["stop_reason_text"] == "this month's limit on Sustentra's AI and scans is reached"
 
 
+def test_a_read_stopped_by_the_documents_own_limit_says_so_and_matches_the_schema(env: dict, store: InMemoryAiReadRepository) -> None:  # noqa: F811
+    doc = env["upload"]()
+    run = env["client"].post(runs_url(doc), json={}).json()
+    state = open_read(store, run, arp.EXTRACTION, total=40, done=5)
+    assert store.finish(state, "w", "stopped", arp.DOCUMENT_LIMIT)
+    got = assert_contract(env["client"].get(f"/v1/processing-runs/{run['run_id']}").json())["ai_read"]
+    assert (got["state"], got["stop_reason"]) == ("stopped", "document_limit")
+    assert got["stop_reason_text"] == "the limit on Sustentra's AI for one document is reached"
+    assert got["features"][0]["stop_reason"] == "document_limit"  # the per-feature enum accepts it too
+
+
 def test_another_orgs_run_and_document_are_404_not_the_progress(env: dict, store: InMemoryAiReadRepository) -> None:  # noqa: F811
     doc = env["upload"]()
     run = env["client"].post(runs_url(doc), json={}).json()

@@ -961,7 +961,8 @@ class AiExtraction:
         if not asked:
             return AssistOutcome(extraction_result, check=None if check is None else CheckCoverage(stop="not_asked"))
         ledger = self._ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd if check is None else check.cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, str(extraction_result.get("document_id") or parser_output.get("document_id") or "") or None,
+                             None if check is None else check.cap_usd)
         capped = spend.reached(fresh=False)
         max_chars = part_chars(settings)
 
@@ -984,10 +985,10 @@ class AiExtraction:
             header = log.header  # the header the first pass showed, carried so every part sees the same
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
-                log.stop(ai_read_progress.LIMIT)
+                log.stop(spend.stop_code)
             if check is not None:
                 return AssistOutcome(original, check=CheckCoverage(stop="cap_reached"))
-            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
+            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, spend.stop_reason)],
                                 not_read=ai_record_fill.NO_VALUES)  # C-1: partly read
         system = system_prompt(asked, sheets=any(isinstance(line, RowLine) for line in lines))
         output_type = reading_output(tuple(by_name))
@@ -1013,7 +1014,7 @@ class AiExtraction:
                 continue
             if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call): it stays so
                 not_read = dp.not_read(lines, part)
-                warnings.append(dp.read_in_part(not_read, dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)))
+                warnings.append(dp.read_in_part(not_read, dp.STOP_REASONS.get(str(log.stop_reason), spend.stop_reason)))
                 break
             if check is not None and read >= check.max_calls:
                 stop = "check_limit"
@@ -1030,9 +1031,9 @@ class AiExtraction:
             if (read and spend.reached()) or (not read and capped):
                 stop = "cap_reached"
                 not_read = dp.not_read(lines, part)
-                warnings.append(dp.read_in_part(not_read))
+                warnings.append(dp.read_in_part(not_read, spend.stop_reason))
                 if log is not None:
-                    log.stop(ai_read_progress.LIMIT)
+                    log.stop(spend.stop_code)
                 break
             if log is not None and not log.claim(part.index):  # another worker holds this part: it is being read
                 not_read = dp.not_read(lines, part)
@@ -1122,7 +1123,8 @@ class AiExtraction:
             if gap.get("field_id") and str(gap["field_id"]) not in fields:
                 fields[str(gap["field_id"])] = _ask(gap, "missing")
         ledger = self._ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd if check is None else check.cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, str(extraction_result.get("document_id") or parser_output.get("document_id") or "") or None,
+                             None if check is None else check.cap_usd)
         confidence_of = _confidence_of(parser_output)
         convention = pn.convention_of(line.text for line in lines)
         decimal_comma = convention.decimal_comma
@@ -1142,7 +1144,7 @@ class AiExtraction:
                                                  ai_only=ai_only, allow=None if independent else allow)
             if not asks:
                 return AssistOutcome(extraction_result)
-            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
+            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, spend.stop_reason)],
                                 not_read=ai_record_fill.NO_VALUES)
         filled = ai_record_fill.run(
             settings=settings, client=client, ledger=ledger, org_id=org_id, engagement_id=_uuid_or_none(engagement_id),
