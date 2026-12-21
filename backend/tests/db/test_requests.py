@@ -644,3 +644,40 @@ def test_a_reopen_racing_mark_for_follow_up_leaves_one_open_request() -> None:
 
         asyncio.run(together())
         assert _open_count(engagement) == 1
+
+
+# --- PRO-109: a request raised from a calculation line ---------------------------------------------
+
+LINE = "scope1:stationary:natural-gas:kent"
+
+
+def test_a_request_can_be_raised_from_a_calculation_line_and_input() -> None:
+    engagement = create()
+    source = {"origin": "calculation_line", "itemLabel": "Kent natural gas", "lineKey": LINE, "inputId": "doc::1:p2"}
+    created = raise_request(engagement["id"], source=source)
+    assert created.status_code == 201, created.text
+    ask = created.json()
+    assert ask["state"] == "not_yet_sent"
+    assert ask["source"]["origin"] == "calculation_line"
+    assert (ask["source"]["lineKey"], ask["source"]["inputId"]) == (LINE, "doc::1:p2")
+    audit = [json.loads(e["metadata"]) for e in events() if e["event_type"] == "request_created"][-1]
+    assert audit["line_key"] == LINE and audit["input_id"] == "doc::1:p2"
+    assert "Kent natural gas" not in json.dumps(audit)  # ids only
+    # it is a draft like any other: it can be sent together with another one
+    other = raise_request(engagement["id"], "ASK-2")
+    assert other.status_code == 201
+    assert send(engagement["id"], ["ASK-1", "ASK-2"]).status_code == 200
+
+
+def test_a_calculation_line_request_needs_a_valid_line_key() -> None:
+    engagement = create()
+    for source in ({"origin": "calculation_line", "itemLabel": "x"},
+                   {"origin": "calculation_line", "itemLabel": "x", "lineKey": "bad key/"},
+                   {"origin": "requests_tab", "itemLabel": "x", "lineKey": LINE}):
+        assert raise_request(engagement["id"], source=source).status_code == 422
+
+
+def test_a_calculation_line_request_follows_the_normal_guards() -> None:
+    engagement = create()
+    source = {"origin": "calculation_line", "itemLabel": "x", "lineKey": LINE}
+    assert raise_request(engagement["id"], source=source, token="provider").status_code == 403

@@ -59,6 +59,7 @@ from backend.app.api.request_categories import valid_category
 from backend.app.api.s1_access import s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
+from backend.app.services.calculation_lines import LINE_KEY
 from backend.app.services import methodology_review, request_service, workpaper_item_service
 from backend.app.services import request_reply_service as replies
 from backend.app.services.upload_validation import UploadRejected
@@ -84,7 +85,7 @@ AskId = Annotated[str, AfterValidator(_item_key)]
 RequestType = Literal["missing_document", "replace_document", "missing_data", "clarify", "confirm_or_restate"]
 # ``requests_tab``: a free-text request raised from the Requests tab itself, with no document or value behind it.
 AskOrigin = Literal["workspace_document", "review_value", "expected_item", "data_point", "methodology_row",
-                    "requests_tab"]
+                    "requests_tab", "calculation_line"]
 # Text a person writes: surrounding spaces removed; the required ones must not be blank.
 WhatIsNeeded = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 ItemLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -98,6 +99,10 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# A calculation input's id, e.g. "activity.total/<row>", "ef.CO2", "ef2.CH4", "gwp.CH4": never free text (it is audited).
+INPUT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._/\-]{0,299}$")
+
+
 class AskSourceIn(_Body):
     origin: AskOrigin
     documentId: Ref | None = None
@@ -107,6 +112,21 @@ class AskSourceIn(_Body):
     period: Short | None = None
     sourcePage: Annotated[int, Field(ge=1)] | None = None
     arrival: Short | None = None
+    # PRO-109: ``calculation_line`` only. The line the request was raised from (its key, as in the calculation-lines
+    # routes) and, optionally, the one input of that line (its input id).
+    lineKey: Ref | None = None
+    inputId: Ref | None = None
+
+    @model_validator(mode="after")
+    def _calculation_line(self) -> "AskSourceIn":
+        if self.origin == "calculation_line":
+            if not self.lineKey or not LINE_KEY.fullmatch(self.lineKey):
+                raise ValueError("lineKey: a calculation line's key is required (letters, digits and : . _ - only).")
+        elif self.lineKey is not None or self.inputId is not None:
+            raise ValueError("lineKey and inputId are for origin calculation_line only.")
+        if self.inputId is not None and not INPUT_ID.fullmatch(self.inputId):
+            raise ValueError("inputId: an input id (letters, digits and : . _ / - only, max 300).")
+        return self
 
 
 class RequestCreate(_Body):
@@ -568,6 +588,8 @@ async def _create(
         "ask_id": body.id,
         "type": body.type,
         "origin": body.source.origin,
+        **({"line_key": body.source.lineKey, **({"input_id": body.source.inputId} if body.source.inputId else {})}
+           if body.source.origin == "calculation_line" else {}),  # ids only
         "follow_up_of": body.linkedFromAskId,
         **({"category": body.category} if body.category else {}),  # the node it was filed under, when one was given
         **({"has_files": True} if has_files else {}),
