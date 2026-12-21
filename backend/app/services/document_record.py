@@ -11,6 +11,11 @@ decisions a field-by-field accept writes (``accepted``, or ``edited`` where the 
 reader of reviewed evidence (the recalculation, the Evidence tree, Verification) sees an accepted record as it saw the
 accepted fields. Undo accept (and any edit after Accept) takes those decisions back (``retracted``).
 
+PRO-102: each value can carry the highlight location the reviewer gave on the document (the shapes of
+``api/added_values``: page box, sheet cell, line), a pair's number and unit each their own. They are kept in the request's
+shape (``kind`` ``page`` with ``page`` and ``region``, ``cell`` with ``sheet`` and ``cell``, ``line`` with ``line``) and
+become the decisions' ``reviewed_location`` when the record is accepted (``to_place``).
+
 This module is pure: it reads no store and writes none.
 """
 
@@ -216,11 +221,12 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
             if named in HAS_UNIT:
                 others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
                                "number": _number(found[0]), "unit": found[1] if not _blank(found[1]) else None,
-                               "value": None})
+                               "value": None, "number_location": None, "unit_location": None, "location": None})
             else:
                 others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
-                               "number": None, "unit": None, "value": str(found[0]).strip()})
-    reference = [{"id": f"ref-{name}", "label": label, "value": str(value(name))}
+                               "number": None, "unit": None, "value": str(found[0]).strip(),
+                               "number_location": None, "unit_location": None, "location": None})
+    reference = [{"id": f"ref-{name}", "label": label, "value": str(value(name)), "location": None}
                  for name, label in _reference_of(canonical_type_id) if value(name) is not None]
     return {
         "fuel": None if value(config["fuel"]) is None else str(value(config["fuel"])),
@@ -228,9 +234,12 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
         "period_start": None if kind == DATE or start is None else str(start)[:10],
         "period_end": None if kind == DATE or end is None else str(end)[:10],
         "date": None if kind == PERIOD or single is None else str(single)[:10],
-        "quantity": {"number": _number(quantity[0]), "unit": None if _blank(unit) else str(unit)},
+        "fuel_location": None, "period_location": None, "date_location": None,
+        "quantity": {"number": _number(quantity[0]), "unit": None if _blank(unit) else str(unit),
+                     "number_location": None, "unit_location": None},
         "quantity_second": None if second is None or _blank(second[0]) else
-        {"number": _number(second[0]), "unit": None if _blank(second[1]) else str(second[1])},
+        {"number": _number(second[0]), "unit": None if _blank(second[1]) else str(second[1]),
+         "number_location": None, "unit_location": None},
         "other_values": others,
         "description": None,
         "reference": reference,
@@ -290,9 +299,16 @@ def _checked_date(value: Any) -> str | None:
     return text
 
 
+def _place(raw: Any) -> dict[str, Any] | None:
+    """A highlight location as the route validated it (the request's shape), or None."""
+
+    return dict(raw) if isinstance(raw, dict) and raw else None
+
+
 def _pair(raw: Any) -> dict[str, Any]:
     raw = raw or {}
-    return {"number": _checked_number(raw.get("number")), "unit": _text(raw.get("unit"), 40)}
+    return {"number": _checked_number(raw.get("number")), "unit": _text(raw.get("unit"), 40),
+            "number_location": _place(raw.get("number_location")), "unit_location": _place(raw.get("unit_location"))}
 
 
 def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None = None) -> dict[str, Any]:
@@ -333,12 +349,14 @@ def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None =
             if kind_of in named_seen:
                 raise RecordInvalid("duplicate_value")
             named_seen.add(kind_of)
-        pair = _pair(one) if kind_of in HAS_UNIT else {"number": None, "unit": None}
+        pair = _pair(one) if kind_of in HAS_UNIT else {"number": None, "unit": None, "number_location": None,
+                                                        "unit_location": None}
         others.append({
             "id": identity(one.get("id"), "v"), "type": kind_of,
             "label": NAMED_LABELS.get(kind_of) or _text(one.get("label")),
             **pair,
             "value": _text(one.get("value")) if kind_of in VALUE_ONLY else None,
+            "location": _place(one.get("location")) if kind_of in VALUE_ONLY else None,
         })
     second = raw.get("quantity_second")
     return {
@@ -347,12 +365,90 @@ def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None =
         "period_start": _checked_date(raw.get("period_start")) if kind == PERIOD else None,
         "period_end": _checked_date(raw.get("period_end")) if kind == PERIOD else None,
         "date": _checked_date(raw.get("date")) if kind == DATE else None,
+        "fuel_location": _place(raw.get("fuel_location")),
+        "period_location": _place(raw.get("period_location")) if kind == PERIOD else None,
+        "date_location": _place(raw.get("date_location")) if kind == DATE else None,
         "quantity": _pair(raw.get("quantity")),
         "quantity_second": None if second is None else _pair(second),
         "other_values": others,
         "description": _text(raw.get("description"), MAX_DESCRIPTION),
         "reference": [{"id": identity(one.get("id"), "r"), "label": _text(one.get("label")),
-                       "value": _text(one.get("value"))} for one in reference_in],
+                       "value": _text(one.get("value")), "location": _place(one.get("location"))}
+                      for one in reference_in],
+    }
+
+
+def places_of(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every highlight location the record holds."""
+
+    found = [record.get(k) for k in ("fuel_location", "period_location", "date_location")]
+    for name in ("quantity", "quantity_second"):
+        pair = record.get(name)
+        found += [pair.get("number_location"), pair.get("unit_location")] if isinstance(pair, dict) else []
+    for one in record.get("other_values") or []:
+        found += [one.get("number_location"), one.get("unit_location"), one.get("location")]
+    found += [one.get("location") for one in record.get("reference") or []]
+    return [p for p in found if isinstance(p, dict)]
+
+
+def map_places(record: dict[str, Any], change: Any) -> dict[str, Any]:
+    """The record with every highlight location it holds replaced by ``change(location)``."""
+
+    def one(place: Any) -> Any:
+        return change(place) if isinstance(place, dict) else place
+
+    def pair(value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        return {**value, "number_location": one(value.get("number_location")),
+                "unit_location": one(value.get("unit_location"))}
+
+    return {
+        **record,
+        **{k: one(record.get(k)) for k in ("fuel_location", "period_location", "date_location")},
+        "quantity": pair(record.get("quantity")), "quantity_second": pair(record.get("quantity_second")),
+        "other_values": [{**o, "number_location": one(o.get("number_location")),
+                          "unit_location": one(o.get("unit_location")), "location": one(o.get("location"))}
+                         for o in record.get("other_values") or []],
+        "reference": [{**r, "location": one(r.get("location"))} for r in record.get("reference") or []],
+    }
+
+
+def to_place(location: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A location of the record in the form a review decision keeps as ``reviewed_location`` (and the read's source
+    reference): the same as ``validated_location`` of ``api/added_values`` answers."""
+
+    if not location:
+        return None
+    if location.get("kind") == "page":
+        return {"kind": "page", "page_number": location["page"], "bounding_box": dict(location["region"])}
+    if location.get("kind") == "cell":
+        return {"kind": "cell", "sheet_name": location.get("sheet"), "cell_or_range": location["cell"]}
+    return {"kind": "line", "line": location["line"]}
+
+
+def from_place(place: dict[str, Any]) -> dict[str, Any]:
+    """The inverse of ``to_place``: what the record keeps."""
+
+    if place.get("kind") == "page":
+        return {"kind": "page", "page": place["page_number"], "region": dict(place["bounding_box"])}
+    if place.get("kind") == "cell":
+        return {"kind": "cell", "sheet": place.get("sheet_name"), "cell": place["cell_or_range"]}
+    return {"kind": "line", "line": place["line"]}
+
+
+def _located(draft: dict[str, Any]) -> dict[str, Any]:
+    """A draft saved before PRO-102 holds no highlight locations: each slot is there, empty."""
+
+    def pair(value: Any) -> Any:
+        return value if not isinstance(value, dict) else {"number_location": None, "unit_location": None, **value}
+
+    return {
+        **{k: None for k in ("fuel_location", "period_location", "date_location")}, **draft,
+        "quantity": pair(draft.get("quantity")), "quantity_second": pair(draft.get("quantity_second")),
+        "other_values": [{"number_location": None, "unit_location": None, "location": None, **o} if isinstance(o, dict)
+                         else o for o in draft.get("other_values") or []],
+        "reference": [{"location": None, **r} if isinstance(r, dict) else r for r in draft.get("reference") or []],
     }
 
 
@@ -360,6 +456,7 @@ def upgraded(canonical_type_id: str, draft: dict[str, Any]) -> dict[str, Any]:
     """A draft saved under PRO-101 held a mobile document's vehicle type and model year as Reference pairs
     (``ref-vehicle_type``, ``ref-model_year``); they are other values now, with the same value."""
 
+    draft = _located(draft)
     if not isinstance(draft.get("reference"), list) or not isinstance(draft.get("other_values"), list):
         return draft
     allowed = allowed_other_types(TYPES[canonical_type_id]["category"])
@@ -373,7 +470,8 @@ def upgraded(canonical_type_id: str, draft: dict[str, Any]) -> dict[str, Any]:
         kind = str(pair["id"])[4:]
         if kind not in have:
             others.append({"id": f"other-{kind}", "type": kind, "label": NAMED_LABELS[kind], "number": None, "unit": None,
-                           "value": pair.get("value")})
+                           "value": pair.get("value"), "number_location": None, "unit_location": None,
+                           "location": pair.get("location")})
     return {**draft, "other_values": others, "reference": [p for p in draft["reference"] if p not in moved]}
 
 
@@ -405,39 +503,41 @@ def missing_fields(record: dict[str, Any]) -> list[str]:
     return out
 
 
-def decision_values(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, Any, str | None]]:
-    """(field name, value, unit) for each value of the record the read has a field for: what Accept decides on. Other
-    values and pairs the reviewer made have no field, and the description has none: they are kept with the record."""
+def decision_values(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, Any, str | None, dict[str, Any] | None]]:
+    """(field name, value, unit, place) for each value of the record the read has a field for: what Accept decides on.
+    ``place`` is the highlight location the record holds for that value (the decision's ``reviewed_location``), or None:
+    a pair's number is on its own field, the unit of the activity quantity on ``activity_unit``. Other values and pairs
+    the reviewer made have no field, and the description has none: they are kept with the record."""
 
     config = TYPES[canonical_type_id]
-    out: list[tuple[str, Any, str | None]] = []
+    out: list[tuple[str, Any, str | None, dict[str, Any] | None]] = []
     if record["fuel"] is not None:
-        out.append((config["fuel"], record["fuel"], None))
+        out.append((config["fuel"], record["fuel"], None, to_place(record.get("fuel_location"))))
     if record["date_kind"] == PERIOD:
         for name, key in zip(config["dates"], ("period_start", "period_end")):
             if record[key] is not None:
-                out.append((name, record[key], None))
+                out.append((name, record[key], None, to_place(record.get("period_location"))))
     elif record["date"] is not None:
-        out.append((str(config["date"] or config["dates"][0]), record["date"], None))
+        out.append((str(config["date"] or config["dates"][0]), record["date"], None, to_place(record.get("date_location"))))
     quantity = record["quantity"]
     if quantity["number"] is not None:
-        out.append(("activity_quantity", quantity["number"], quantity["unit"]))
+        out.append(("activity_quantity", quantity["number"], quantity["unit"], to_place(quantity.get("number_location"))))
     if quantity["unit"] is not None:
-        out.append(("activity_unit", quantity["unit"], None))
+        out.append(("activity_unit", quantity["unit"], None, to_place(quantity.get("unit_location"))))
     second = record["quantity_second"]
     if second is not None and second["number"] is not None:
-        out.append((ALTERNATE_FIELD, second["number"], second["unit"]))
+        out.append((ALTERNATE_FIELD, second["number"], second["unit"], to_place(second.get("number_location"))))
     for one in record["other_values"]:
         field = FIELD_OF_OTHER.get(one["type"])
         if field and one["type"] in HAS_UNIT and one["number"] is not None:
-            out.append((field, one["number"], one["unit"]))
+            out.append((field, one["number"], one["unit"], to_place(one.get("number_location"))))
         elif field and one["type"] in VALUE_ONLY and one["value"] is not None:
-            out.append((field, one["value"], None))
+            out.append((field, one["value"], None, to_place(one.get("location"))))
     named = dict(_reference_of(canonical_type_id))
     for pair in record["reference"]:
         name = str(pair["id"]).removeprefix("ref-") if str(pair["id"]).startswith("ref-") else ""
         if name in named and pair["value"] is not None:
-            out.append((name, pair["value"], None))
+            out.append((name, pair["value"], None, to_place(pair.get("location"))))
     return out
 
 

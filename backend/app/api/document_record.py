@@ -16,6 +16,12 @@ refuses: 409 ``engagement_archived``, ``document_processing``, ``document_set_as
 ``category_locked``, ``busy_try_again``. Also 404 (another org's engagement or document, or a document not in this
 engagement), 409 ``document_not_read``, 409 ``no_record_for_type`` (a document type the sheet gives no record),
 422 ``value_invalid``, ``duplicate_value``, ``too_many_values``, ``id_repeated``, 409 ``too_many_saved_changes``.
+PRO-102: each value can carry a highlight location (``fuel_location``, ``period_location``, ``date_location``, a pair's
+``number_location`` and ``unit_location``, an other value's ``location``, a reference pair's ``location``), in the shapes of the
+highlighter (``added_values.Location``: page box, sheet cell, line), checked against the stored file on PUT (the highlighter's
+codes: 422 ``location_invalid``, 404 ``page_not_found``, ...); a location that is not of those shapes is a 422 from the body
+check. A location sent replaces the one held; none sent clears it. Accept passes each value's location to the decision it
+writes as its ``reviewed_location``.
 Audit events ``document_record_accepted`` and ``document_record_accept_undone`` (the document id only).
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
@@ -27,7 +33,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, TypeAdapter
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,6 +72,8 @@ class PairIn(BaseModel):
 
     number: Scalar | None = None
     unit: StrictStr | None = None
+    number_location: added.Location | None = None
+    unit_location: added.Location | None = None
 
 
 class OtherValueIn(BaseModel):
@@ -77,6 +85,9 @@ class OtherValueIn(BaseModel):
     number: Scalar | None = None
     unit: StrictStr | None = None
     value: StrictStr | None = None
+    number_location: added.Location | None = None
+    unit_location: added.Location | None = None
+    location: added.Location | None = None
 
 
 class ReferenceIn(BaseModel):
@@ -85,6 +96,7 @@ class ReferenceIn(BaseModel):
     id: StrictStr | None = Field(default=None, max_length=60)
     label: StrictStr | None = None
     value: StrictStr | None = None
+    location: added.Location | None = None
 
 
 class RecordIn(BaseModel):
@@ -95,6 +107,9 @@ class RecordIn(BaseModel):
     period_start: StrictStr | None = None
     period_end: StrictStr | None = None
     date: StrictStr | None = None
+    fuel_location: added.Location | None = None
+    period_location: added.Location | None = None
+    date_location: added.Location | None = None
     quantity: PairIn = PairIn()
     quantity_second: PairIn | None = None
     other_values: list[OtherValueIn] = []
@@ -139,6 +154,29 @@ def _state(payload: dict[str, Any] | None, canonical: str) -> dict[str, Any]:
     if isinstance(stored.get("draft"), dict):  # a draft saved before PRO-103 holds mobile vehicle type / model year as pairs
         return {**stored, "draft": rec.upgraded(canonical, stored["draft"])}
     return stored
+
+
+def _with_checked_places(record: dict[str, Any], held: dict[str, Any], document: dict[str, Any], document_id: str,
+                         user: CurrentUser) -> dict[str, Any]:
+    """The record with each highlight location checked against the stored file as the highlighter checks one (a place
+    the record already holds is not checked again) and kept in the form the answer shows."""
+
+    new = [p for p in rec.places_of(record) if p not in rec.places_of(held)]
+    if not new:
+        return record
+    _doc, path = added.stored_file(document_id, user)
+    checked: dict[str, dict[str, Any]] = {}
+
+    def check(place: dict[str, Any]) -> dict[str, Any]:
+        key = repr(sorted(place.items(), key=str))
+        if place not in new:
+            return place
+        if key not in checked:
+            parsed: Any = TypeAdapter(added.Location).validate_python(place)
+            checked[key] = rec.from_place(added.validated_location(parsed, document, path))
+        return checked[key]
+
+    return rec.map_places(record, check)
 
 
 def _standing(loaded: Loaded, exclude: set[str] | None = None) -> dict[str, str]:
@@ -231,7 +269,7 @@ def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUse
                         decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The decisions Accept writes: for each value of the record the read has a field for, ``accepted`` when it is what
     the read found, else ``edited`` with the reviewer's value; a field the read has no candidate for gets one the
-    server builds (the highlighter's phase 2), with no place. Values on a twin reading (a conflict) are saved on each."""
+    server builds (the highlighter's phase 2). Each decision carries the value's highlight location as its ``reviewed_location``. Values on a twin reading (a conflict) are saved on each."""
 
     document, latest, items, index = loaded.document, loaded.latest, loaded.items, loaded.index
     document_id = str(document["document_id"])
@@ -239,9 +277,9 @@ def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUse
     known = added_candidates(decisions)
     numbers = added.added_record_numbers(merged)
     entries: list[dict[str, Any]] = []
-    present = {name for name, _value, _unit in rec.decision_values(loaded.canonical, record)}
+    present = {name for name, _value, _unit, _place in rec.decision_values(loaded.canonical, record)}
     entries += _removed_entries(loaded, present, merged, decisions, user)
-    for field_name, value, unit in rec.decision_values(loaded.canonical, record):
+    for field_name, value, unit, place in rec.decision_values(loaded.canonical, record):
         if not added._field_on_type(items, loaded.canonical, field_name):
             continue
         request = added.AddedValueRequest(field_name=field_name, record_index=index, value=value if value is not None else "",
@@ -265,17 +303,19 @@ def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUse
                 same = rec.same_value(stored_value, item.get("normalized_value")) and (
                     unit is None or rec.same_value(unit, read_unit))
                 entry: dict[str, Any] = {"candidate": candidate, "reviewer_id": user.email, "org_id": org_of(user)}
+                if place is not None:  # the highlight the reviewer gave this value
+                    entry["extra"] = {"reviewed_location": place}
                 if same and not rec._blank(item.get("normalized_value")):
                     entries.append({**entry, "decision": "accepted"})
                 else:
                     entries.append({**entry, "decision": "edited", "reviewed_value": stored_value, "reviewed_unit": unit or None})
             continue
-        place_less = {"reviewed_location": None, "added_by_reviewer": True, "reviewer_entered": True,
-                      "added_record": target.identity, "entered_group": uuid4().hex[:12]}
+        built = {"reviewed_location": place, "added_by_reviewer": True, "reviewer_entered": True,
+                 "added_record": target.identity, "entered_group": uuid4().hex[:12]}
         candidate = target.candidate or added._new_candidate(
-            document, latest, items, target, field_name, stored_value, unit, None, numbers.get(target.identity or "", None))
+            document, latest, items, target, field_name, stored_value, unit, place, numbers.get(target.identity or "", None))
         entries.append({"candidate": candidate, "decision": "edited", "reviewer_id": user.email, "org_id": org_of(user),
-                        "reviewed_value": stored_value, "reviewed_unit": unit or None, "extra": place_less})
+                        "reviewed_value": stored_value, "reviewed_unit": unit or None, "extra": built})
     return entries
 
 
@@ -398,6 +438,9 @@ async def save_record(
     except rec.RecordInvalid as exc:
         raise _refuse(422, str(exc)) from None
     if record == _current(state, loaded):  # nothing changed: nothing is un-accepted, taken back or written
+        return _shown(state, loaded)
+    record = await run_in_threadpool(_with_checked_places, record, _current(state, loaded), loaded.document, document_id, user)
+    if record == _current(state, loaded):
         return _shown(state, loaded)
     await run_in_threadpool(added._guard_writable, db, loaded.document, user)
     ids = _ids_of(state)

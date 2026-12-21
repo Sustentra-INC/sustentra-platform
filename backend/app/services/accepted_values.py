@@ -47,13 +47,27 @@ def _pair(pair: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"number": pair.get("number"), "unit": pair.get("unit")}
 
 
-def _with_source(pair: dict[str, Any] | None, field_name: str | None, place_of: Any) -> dict[str, Any] | None:
-    """The value with where it was read (``place_of(field name)``: the document, page, sheet and cell, and the highlight);
-    ``source`` is None for a value the read has no field for (the reviewer made it) or no place was stored for."""
+def _held(location: dict[str, Any] | None, document_id: str, file_name: str | None) -> dict[str, Any] | None:
+    """The highlight location the record holds for a value (PRO-102), shown as a value's ``source`` is."""
+
+    place = rec.to_place(location)
+    if place is None:
+        return None
+    box = place.get("bounding_box")
+    return {"document_id": document_id, "file_name": file_name, "candidate_id": None, "page": place.get("page_number"),
+            "sheet": place.get("sheet_name") or None, "cell": place.get("cell_or_range") or None,
+            "line": place.get("line"), "highlight": box if isinstance(box, dict) else None}
+
+
+def _with_source(pair: dict[str, Any] | None, field_name: str | None, place_of: Any, held: dict[str, Any] | None,
+                 unit_held: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The value with where it was read (``place_of(field name)``: the document, page, sheet and cell, and the highlight;
+    else ``held``, the location the record holds for it); ``source`` is None when neither exists. A pair's unit has its
+    own ``unit_source``: the location the record holds for the unit (PRO-102)."""
 
     if pair is None:
         return None
-    return {**pair, "source": place_of(field_name) if field_name else None}
+    return {**pair, "source": (place_of(field_name) if field_name else None) or held, "unit_source": unit_held}
 
 
 def row_of(document_id: str, file_name: str | None, source: Any, found: dict[str, Any],
@@ -63,12 +77,23 @@ def row_of(document_id: str, file_name: str | None, source: Any, found: dict[str
         period = period_text(draft.get("date"), draft.get("date"))
     else:
         period = period_text(draft.get("period_start"), draft.get("period_end"))
-    quantities = [p for p in (_with_source(_pair(draft.get("quantity")), "activity_quantity", place_of),
-                              _with_source(_pair(draft.get("quantity_second")), ALTERNATE_FIELD, place_of))
+    def held(location: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _held(location, document_id, file_name)
+
+    def quantity(name: str, field_name: str) -> dict[str, Any] | None:
+        pair = draft.get(name) or {}
+        return _with_source(_pair(draft.get(name)), field_name, place_of, held(pair.get("number_location")),
+                            held(pair.get("unit_location")))
+
+    quantities = [p for p in (quantity("quantity", "activity_quantity"), quantity("quantity_second", ALTERNATE_FIELD))
                   if p is not None]
-    others = [{"label": o.get("label"), "number": o.get("number"), "unit": o.get("unit"), "value": o.get("value"),
-               "source": place_of(rec.FIELD_OF_OTHER[o["type"]]) if o.get("type") in rec.FIELD_OF_OTHER else None}
-              for o in draft.get("other_values") or []]
+    others = []
+    for o in draft.get("other_values") or []:
+        others.append({
+            "label": o.get("label"), "number": o.get("number"), "unit": o.get("unit"), "value": o.get("value"),
+            "source": (place_of(rec.FIELD_OF_OTHER[o["type"]]) if o.get("type") in rec.FIELD_OF_OTHER else None)
+            or held(o.get("location") if o.get("type") in rec.VALUE_ONLY else o.get("number_location")),
+            "unit_source": held(o.get("unit_location"))})
     return {
         "period_date": period,
         "activity_quantity": quantities,

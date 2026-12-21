@@ -24,6 +24,7 @@ from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.repositories.review_repository import PostgresReviewDecisionRepository
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.evidence_tree_service import EvidenceTreeService
+from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.review_bulk_service import candidate_of
 from backend.app.services.review_decision_service import ReviewDecisionService
 from backend.tests.added_values_support import EVIDENCE, extraction_result, gas_bill_items, make_pdf
@@ -137,8 +138,11 @@ def test_the_record_is_built_from_the_read_with_number_and_unit_apart(store: Fak
     assert shown["accepted"] is None
     assert shown["record"] == {
         "fuel": "natural_gas", "date_kind": "period", "period_start": "2025-01-01", "period_end": "2025-01-31",
-        "date": None, "quantity": {"number": 100, "unit": "MMBtu"}, "quantity_second": None, "other_values": [],
-        "description": None, "reference": [{"id": "ref-facility_name", "label": "Facility or site name", "value": "Kent Cannery"}]}
+        "date": None, "fuel_location": None, "period_location": None, "date_location": None,
+        "quantity": {"number": 100, "unit": "MMBtu", "number_location": None, "unit_location": None},
+        "quantity_second": None, "other_values": [], "description": None,
+        "reference": [{"id": "ref-facility_name", "label": "Facility or site name", "value": "Kent Cannery",
+                       "location": None}]}
 
 
 def test_the_reviewers_changes_are_kept_whole_and_get_ids(store: FakeStore) -> None:
@@ -155,7 +159,7 @@ def test_the_reviewers_changes_are_kept_whole_and_get_ids(store: FakeStore) -> N
     assert saved.status_code == 200, saved.text
     body = saved.json()["record"]
     assert body["description"] == "Gas bill for January"
-    assert body["quantity_second"] == {"number": 1037, "unit": "therms"}
+    assert body["quantity_second"] == {"number": 1037, "unit": "therms", "number_location": None, "unit_location": None}
     heat, peak, rate = body["other_values"]
     assert heat["label"] == "Heat content (HHV)" and heat["number"] == 1.026 and heat["unit"] == "MMBtu/Mcf"
     assert peak["label"] == "Peak demand" and peak["number"] == 12 and peak["unit"] == "kW" and peak["value"] is None
@@ -258,6 +262,124 @@ def test_a_value_the_read_did_not_find_is_added_when_the_record_is_accepted(stor
     added = [d for d in decisions() if d["field_name"] == "heat_content"]
     assert [(d["decision"], d["reviewed_value"], d["reviewed_unit"], d["reviewer_entered"]) for d in added] == [
         ("edited", 1.026, "MMBtu/Mcf", True)]
+
+
+# --- highlight locations (PRO-102) -------------------------------------------------------------------------------------
+BOX = {"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.05}
+NUMBER_AT = {"kind": "page", "page": 1, "region": BOX}
+UNIT_AT = {"kind": "page", "page": 2, "region": {**BOX, "x": 0.5}}
+
+
+def place_of(location: dict) -> dict:
+    return {"kind": "page", "page_number": location["page"], "bounding_box": location["region"]}
+
+
+def test_a_pairs_number_and_unit_keep_their_own_locations_and_a_new_one_replaces_the_old(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    record["fuel_location"] = NUMBER_AT
+    record["period_location"] = UNIT_AT
+    record["quantity"] = {**record["quantity"], "number_location": NUMBER_AT, "unit_location": UNIT_AT}
+    record["quantity_second"] = {"number": 1037, "unit": "therms", "number_location": UNIT_AT, "unit_location": None}
+    record["other_values"] = [
+        {"type": "carbon_content", "number": 14, "unit": "kg/MMBtu", "number_location": NUMBER_AT, "unit_location": UNIT_AT},
+        {"type": "other_value", "label": "Rate class", "value": "GS-2", "location": {"kind": "page", "page": 1, "region": BOX}}]
+    record["reference"][0]["location"] = UNIT_AT
+    saved = put(engagement_id, record)
+    assert saved.status_code == 200, saved.text
+    body = saved.json()["record"]
+    assert body["fuel_location"] == NUMBER_AT and body["period_location"] == UNIT_AT and body["date_location"] is None
+    assert body["quantity"] == {"number": 100, "unit": "MMBtu", "number_location": NUMBER_AT, "unit_location": UNIT_AT}
+    assert body["quantity_second"]["number_location"] == UNIT_AT and body["quantity_second"]["unit_location"] is None
+    carbon, rate = body["other_values"]
+    assert (carbon["number_location"], carbon["unit_location"], carbon["location"]) == (NUMBER_AT, UNIT_AT, None)
+    assert (rate["location"], rate["number_location"]) == (NUMBER_AT, None)
+    assert body["reference"][0]["location"] == UNIT_AT
+    assert record_of(engagement_id)["record"] == body  # what was saved is what is read
+    assert decisions() == []
+    replaced = {**body, "quantity": {**body["quantity"], "number_location": UNIT_AT}}  # picked again: the old one goes
+    assert put(engagement_id, replaced).json()["record"]["quantity"]["number_location"] == UNIT_AT
+    cleared = {**replaced, "quantity": {**replaced["quantity"], "unit_location": None}}
+    assert record_of(engagement_id)["record"]["quantity"]["unit_location"] == UNIT_AT
+    assert put(engagement_id, cleared).json()["record"]["quantity"] == {
+        "number": 100, "unit": "MMBtu", "number_location": UNIT_AT, "unit_location": None}
+
+
+def test_a_location_the_file_does_not_have_or_that_is_not_a_location_is_refused(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    before = record_of(engagement_id)["record"]
+    refused = [
+        ({"kind": "page", "page": 9, "region": BOX}, 404, "page_not_found"),  # the bill has two pages
+        ({"kind": "page", "page": 1, "region": {**BOX, "width": 0.95}}, 422, "location_invalid"),
+        ({"kind": "cell", "sheet": "S", "cell": "A1"}, 422, "location_invalid"),  # a cell is not a place in a PDF
+        ({"kind": "line", "line": 1}, 422, "location_invalid")]
+    for location, status, code in refused:
+        response = put(engagement_id, {**record, "fuel_location": location})
+        assert (response.status_code, response.json()["detail"]) == (status, code), (location, response.text)
+    for location in ({"kind": "page", "page": 1}, {"kind": "circle"}, {"x": 1}, "page 1"):
+        assert put(engagement_id, {**record, "quantity": {**record["quantity"], "unit_location": location}}).status_code == 422
+    assert record_of(engagement_id)["record"] == before
+
+
+def test_accept_gives_each_decision_the_location_of_its_value_and_keeps_the_rest_on_the_record(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    record["fuel_location"] = NUMBER_AT
+    record["period_location"] = UNIT_AT
+    record["quantity"] = {**record["quantity"], "number_location": NUMBER_AT, "unit_location": UNIT_AT}
+    record["reference"][0]["location"] = UNIT_AT
+    record["quantity_second"] = {"number": 1037, "unit": "therms", "number_location": NUMBER_AT, "unit_location": UNIT_AT}
+    record["other_values"] = [
+        {"type": "heat_content", "number": 1.026, "unit": "MMBtu/Mcf", "number_location": UNIT_AT, "unit_location": NUMBER_AT},
+        {"type": "carbon_content", "number": 14, "unit": "kg/MMBtu", "number_location": NUMBER_AT, "unit_location": UNIT_AT}]
+    assert put(engagement_id, record).status_code == 200
+    accepted = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert accepted.status_code == 200, accepted.text
+    placed = {d["field_name"]: d for d in decisions() if d["decision"] != "retracted"}
+    assert placed["fuel_type"]["reviewed_location"] == place_of(NUMBER_AT)
+    assert placed["service_period_start"]["reviewed_location"] == place_of(UNIT_AT) == placed["service_period_end"]["reviewed_location"]
+    assert placed["activity_quantity"]["reviewed_location"] == place_of(NUMBER_AT)  # the number
+    assert placed["activity_unit"]["reviewed_location"] == place_of(UNIT_AT)  # the unit, on its own
+    assert placed["facility_name"]["reviewed_location"] == place_of(UNIT_AT)
+    assert placed["heat_content"]["reviewed_location"] == place_of(UNIT_AT)  # no read candidate: made by the server, with the place
+    assert placed["heat_content"]["candidate_snapshot"]["source_reference"]["page_number"] == 2
+    assert {d["decision"] for d in placed.values()} == {"accepted", "edited"}
+    assert [name for name, d in placed.items() if d["decision"] == "accepted"] == [
+        "fuel_type", "service_period_start", "service_period_end", "activity_quantity", "activity_unit", "facility_name"]
+    assert ALTERNATE_FIELD in placed and placed[ALTERNATE_FIELD]["reviewed_location"] == place_of(NUMBER_AT)
+    shown = record_of(engagement_id)
+    assert shown["accepted"] and shown["record"]["quantity_second"]["unit_location"] == UNIT_AT  # kept on the record
+    carbon = shown["record"]["other_values"][1]  # carbon content has no read field: no decision, the record holds its places
+    assert "carbon_content" not in placed and (carbon["number_location"], carbon["unit_location"]) == (NUMBER_AT, UNIT_AT)
+
+
+def test_a_location_replaced_or_edited_after_accept_un_accepts_and_undo_keeps_the_locations(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    record["quantity"] = {**record["quantity"], "number_location": NUMBER_AT}
+    put(engagement_id, record)
+    call("POST", url(engagement_id, "/accept"), "a_member")
+    assert co2(store, engagement_id) == pytest.approx(100 * KG_PER_MMBTU / 1000, rel=1e-12)
+    assert put(engagement_id, record_of(engagement_id)["record"]).json()["accepted"]  # nothing changed: still accepted
+    edited = record_of(engagement_id)["record"]
+    edited["quantity"] = {**edited["quantity"], "number": 120}  # an edit keeps the highlight
+    response = put(engagement_id, edited)
+    assert response.json()["accepted"] is None and response.json()["record"]["quantity"]["number_location"] == NUMBER_AT
+    call("POST", url(engagement_id, "/accept"), "a_member")
+    moved = record_of(engagement_id)["record"]
+    moved["quantity"] = {**moved["quantity"], "number_location": UNIT_AT}  # a replace moves it: the record is un-accepted
+    response = put(engagement_id, moved)
+    assert response.json()["accepted"] is None and response.json()["record"]["quantity"]["number_location"] == UNIT_AT
+    call("POST", url(engagement_id, "/accept"), "a_member")
+    assert [d for d in decisions() if d["field_name"] == "activity_quantity"][-1]["reviewed_location"] == place_of(UNIT_AT)
+    before = record_of(engagement_id)["record"]
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").json()["record"] == before
+    assert co2(store, engagement_id) == pytest.approx(0)
 
 
 # --- editing and undoing -------------------------------------------------------------------------------------------
@@ -399,7 +521,8 @@ def test_accept_refuses_a_draft_older_than_a_decision_made_one_by_one(store: Fak
     response = call("POST", url(engagement_id, "/accept"), "a_member")
     assert response.status_code == 409 and response.json() == {"detail": "record_out_of_date", "fields": ["quantity.number"]}
     assert [d["decision"] for d in decisions()] == ["edited"]  # nothing of the record was written
-    assert record_of(engagement_id)["record"]["quantity"] == {"number": 300, "unit": "MMBtu"}  # the page reloads this
+    assert record_of(engagement_id)["record"]["quantity"] == {"number": 300, "unit": "MMBtu", "number_location": None,
+                                                              "unit_location": None}  # the page reloads this
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
     assert co2(store, engagement_id) == pytest.approx(300 * KG_PER_MMBTU / 1000, rel=1e-12)
 
@@ -589,7 +712,8 @@ def test_the_rebase_replaces_only_the_value_that_was_decided_one_by_one(store: F
     decided(store, engagement_id, "activity_unit", "therms")
     again = call("POST", url(engagement_id, "/accept"), "a_member")
     assert again.json() == {"detail": "record_out_of_date", "fields": ["quantity.unit"]}
-    assert record_of(engagement_id)["record"] == {**kept, "quantity": {"number": 250, "unit": "therms"}}
+    assert record_of(engagement_id)["record"] == {**kept, "quantity": {"number": 250, "unit": "therms", "number_location": None,
+                                                                          "unit_location": None}}
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
 
 
@@ -682,7 +806,7 @@ def test_a_mobile_draft_saved_before_shows_vehicle_type_and_model_year_as_other_
     shown = record_of(engagement_id)["record"]
     assert [(o["id"], o["type"], o["label"], o["value"]) for o in shown["other_values"]] == [
         ("other-vehicle_type", "vehicle_type", "Vehicle type", "Box truck"), ("other-model_year", "model_year", "Model year", "2019")]
-    assert shown["reference"] == [{"id": "r-1", "label": "Fleet", "value": "North"}]
+    assert shown["reference"] == [{"id": "r-1", "label": "Fleet", "value": "North", "location": None}]
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
     written = {d["field_name"] for d in decisions() if d.get("decision") in ("accepted", "edited")}
     assert {"vehicle_type", "model_year"} <= written
