@@ -401,8 +401,8 @@ def test_a_steam_bill_the_stationary_reader_holds_is_rerouted_to_thermal() -> No
     po = pdf(STEAM_MLB)
     assert P._thermal_reroute("CT-S1-FUELQTY", po) is True
     assert P._thermal_reroute("CT-S2-ELEC", po) is True
-    # steam named in the head but not on the quantity line "Usage: 8,450 therms": too weak, it stays held
-    assert P._thermal_reroute("CT-S1-FUELQTY", pdf(STEAM_THERMS_ONLY)) is False
+    # steam named in the title with one usage line "Usage: 8,450 therms" and no gas evidence: re-routed too
+    assert P._thermal_reroute("CT-S1-FUELQTY", pdf(STEAM_THERMS_ONLY)) is True
 
 
 def test_a_gas_bill_that_mentions_steam_and_mixed_evidence_are_not_rerouted() -> None:
@@ -423,12 +423,13 @@ def test_a_rerouted_steam_bill_is_read_as_thermal_and_never_as_natural_gas() -> 
     assert "steam" in values and "natural_gas" not in values
 
 
-def test_a_steam_statement_whose_quantity_line_does_not_name_steam_stays_held_through_the_pipeline(tmp_path: Any) -> None:
+def test_a_steam_statement_with_one_usage_line_is_read_by_the_thermal_reader_through_the_pipeline(tmp_path: Any) -> None:
     from backend.tests.services.test_ai_first_extraction import _halted_pipeline
 
     rows = [(1, "Metro District Steam Co purchased steam statement"), (1, "Month | Usage"), (1, "January 2025 | 1,840 therms")]
     out = _halted_pipeline(tmp_path, settings(ai_first_types=""), FakeAI(reply(rows, [])), rows, "CT-S1-FUELQTY")
-    assert out["pipeline_run"]["halt_reason"] and out["extraction_result"]["items"] == []  # held, never natural gas
+    assert out["pipeline_run"]["canonical_type_id"] == T
+    assert "natural_gas" not in {str(i["normalized_value"]) for i in out["extraction_result"]["items"]}
 
 
 # --- review of the re-route: nothing that may be gas is ever re-typed as purchased steam ------------------------------
@@ -452,7 +453,12 @@ _MD = ["Metro District Energy", "Steam Service Statement", _P]
     [*_MD, "Steam used: 845 Mlb", "NG: 1,200 therms"],
     [*_MD, "Steam used: 845 Mlb", "Firm transport: 120 Dth"],
     [*_MD, "Steam Usage: 8,450 therms", "Building B usage: 1,200 therms"],
-], ids=["rate-class", "gas-supplier", "boiler-plant", "ccf", "gas-therms", "ng", "transport", "second-building"])
+    [*_MD, "Steam used: 845 Mlb", "Building B equivalent: 1,200 therms"],
+    [*_MD, "Steam used: 845 Mlb", "Interruptible adjustment usage: 1,200 therms"],
+    [*_MD, "Steam used: 845 Mlb", "Equivalent: 3,000 therms"],  # not what 845 Mlb converts to
+    ["Steam Co", "Building A", _P, "Usage: 1,200 therms", "Building B usage: 900 therms"],
+], ids=["rate-class", "gas-supplier", "boiler-plant", "ccf", "gas-therms", "ng", "transport", "second-building",
+        "labelled-equivalent", "adjustment-usage", "wrong-equivalent", "two-unnamed-usage-lines"])
 def test_a_bill_that_may_be_gas_or_carries_another_heat_line_stays_held(rows: list[str]) -> None:
     assert _stays_held(rows)
 
@@ -460,8 +466,10 @@ def test_a_bill_that_may_be_gas_or_carries_another_heat_line_stays_held(rows: li
 @pytest.mark.parametrize("rows", [
     [*_MD, "Steam used: 845 Mlb", "Equivalent: 8,450 therms"],
     [*_MD, "Steam Usage: 8,450 therms", "Fuel adjustment surcharge: 8,450 therms x $0.02"],
+    [*_MD, "Fuel adjustment surcharge: 8,450 therms x $0.12", "Steam Usage: 8,450 therms"],
     ["City District Heating - Hot Water Service", _P, "Hot Water Usage: 3,000 therms"],
-], ids=["equivalent", "surcharge", "hot-water"])
+    ["City District Heating - Hot Water Service", _P, "Usage: 3,000 therms"],  # the title names the product
+], ids=["equivalent", "surcharge", "surcharge-rate", "hot-water", "hot-water-title-only"])
 def test_a_clear_steam_or_hot_water_bill_is_still_rerouted(rows: list[str]) -> None:
     from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService as P
     from backend.tests.services.test_electricity_extractor import _text_output
@@ -476,5 +484,10 @@ def test_the_correct_cases_read_the_right_values(tmp_path: Any) -> None:
     assert steam["type"] == T and steam["values"]["activity_quantity"] == (pytest.approx(845), "klb")
     hot = _read(tmp_path, "\n".join(["City District Heating - Hot Water Service", _P, "Hot Water Usage: 3,000 therms"]) + "\n")
     assert hot["values"]["energy_type"][0] == "hot_water" and hot["values"]["activity_quantity"] == (pytest.approx(300), "MMBtu")
+    # classified as a fuel bill (the classifier alone gives no type to this one), the title-only bill is read as hot water
+    title = rules(T, pdf([(1, "City District Heating - Hot Water Service"), (1, _P), (1, "Usage: 3,000 therms")]))
+    assert not title.get("halt_reason")
+    got = {i["field_name"]: i["normalized_value"] for i in title["items"]}
+    assert got["energy_type"] == "hot_water" and got["activity_quantity"] == pytest.approx(300)
     surcharge = _read(tmp_path, "\n".join([*_MD, "Steam Usage: 8,450 therms", "Fuel adjustment surcharge: 8,450 therms x $0.02"]) + "\n")
     assert surcharge["values"]["activity_quantity"] == (pytest.approx(845), "MMBtu")
