@@ -254,6 +254,12 @@ def _record_days(record: Mapping[str, Mapping[str, Any]]) -> tuple[str, str]:
     return start, end
 
 
+def _vehicle(text: Any) -> str:
+    from backend.app.services.ai_first_extraction import vehicle_code
+
+    return vehicle_code(text)
+
+
 def pair_rows(rows: Sequence[KeyRow], records: Sequence[Mapping[str, Mapping[str, Any]]]
               ) -> tuple[list[tuple[KeyRow, Mapping[str, Mapping[str, Any]] | None]], int]:
     """Each key row with its record (None: no record), and how many records no key row took.
@@ -272,7 +278,7 @@ def pair_rows(rows: Sequence[KeyRow], records: Sequence[Mapping[str, Mapping[str
             same = [i for i in same if _code(_value(records[i].get("meter_number"))) == _code(row.meter)]
         if row.vehicle and row.date:  # never across a different vehicle: an error is then one error, not two
             same = [i for i in same if not _value(records[i].get("vehicle_or_equipment_id"))
-                    or _code(_value(records[i].get("vehicle_or_equipment_id"))) == _code(row.vehicle)]
+                    or _vehicle(_value(records[i].get("vehicle_or_equipment_id"))) == _vehicle(row.vehicle)]
         pick = same[0] if len(same) == 1 else None
         if len(same) > 1 and row.date:  # many purchases on one day
             named = [i for i in same if _value(records[i].get("vehicle_or_equipment_id"))]

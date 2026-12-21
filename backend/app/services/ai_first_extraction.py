@@ -809,11 +809,32 @@ def _same(name: str, a: Any, unit_a: Any, b: Any, unit_b: Any) -> bool:
     return values_agree(name, None, a, unit_a, b, unit_b)
 
 
+_ASSET_WORDS = frozenset({"unit", "truck", "veh", "vehicle", "no", "number"})
+
+
+def vehicle_code(text: Any) -> str:
+    """A vehicle id as it is compared (never as it is stored): case, punctuation and a leading unit / truck / veh /
+    vehicle / no / # word dropped, and leading zeros, but only when what is left is digits ("Unit 012" is "12"). "12A"
+    stays "12a" and "Trailer 12" stays "trailer12": two different assets are never one."""
+
+    words = [w for w in re.split(r"[\W_]+", norm(str(text or ""))) if w]
+    while words and words[0] in _ASSET_WORDS:
+        words = words[1:]
+    rest = "".join(words)
+    return str(int(rest)) if rest.isdigit() else _code(text)
+
+
+def _compared(name: str, value: Any) -> str:
+    if name in FUEL_FIELDS:
+        return fuel_family(value)
+    return vehicle_code(value) if name == "vehicle_or_equipment_id" else _code(value)
+
+
 def _identity(get: Callable[[str], Any], identity: Sequence[str] = IDENTITY) -> str:
     for name in identity:
         value = get(name)
         if value not in (None, ""):
-            return f"{name}:{fuel_family(value) if name in FUEL_FIELDS else _code(value)}"
+            return f"{name}:{_compared(name, value)}"
     return ""
 
 
@@ -980,7 +1001,7 @@ def _identities_fit(a: Callable[[str], Any], b: Callable[[str], Any],
     for name in fields:
         left, right = a(name), b(name)
         if left and right:
-            return same_place(left, right) if name == "facility_name" else _code(left) == _code(right)
+            return same_place(left, right) if name == "facility_name" else _compared(name, left) == _compared(name, right)
     return True
 
 
@@ -1583,6 +1604,8 @@ def _ai_value(name: str, ai: AiRecord | None) -> Value | None:
 
 
 def _agrees(name: str, target: Mapping[str, Any], rule_item: Mapping[str, Any], value: Value) -> bool:
+    if name == "vehicle_or_equipment_id" and vehicle_code(rule_item.get("normalized_value")) == vehicle_code(value.normalized):
+        return True
     if name == "activity_unit":
         return norm(str(rule_item.get("normalized_value"))) == norm(str(value.normalized))
     return values_agree(name, str(target.get("value_type") or "") or None, rule_item.get("normalized_value"),

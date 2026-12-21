@@ -463,11 +463,36 @@ def test_identical_same_day_rows_pair_in_order_and_an_extra_one_stays_alone() ->
     assert pairs[:2] == [(0, 0), (1, 1)] and pairs[2:] == [(2, None)]  # no "one left on each side" pairing
 
 
-def test_a_vehicle_printed_differently_is_never_paired_across_the_difference() -> None:
+@pytest.mark.parametrize(("a", "b", "same"), [
+    ("Unit 012", "12", True), ("UNIT #12", "unit 12", True), ("Truck 7", "007", True), ("veh. 12", "No. 12", True),
+    ("12", "12A", False), ("Trailer 12", "Truck 12", False), ("Trailer 12", "12", False), ("Unit 12", "Unit 21", False),
+    ("VAN-4", "van4", True), ("VAN-4", "VAN-9", False), ("A12", "12", False)])
+def test_vehicle_ids_compare_without_unit_words_case_and_leading_zeros_only_for_digits(a: str, b: str, same: bool) -> None:
+    assert (af.vehicle_code(a) == af.vehicle_code(b)) is same
+
+
+def test_a_vehicle_printed_as_a_bare_number_pairs_and_agrees_with_the_rules_unit_012() -> None:
     ai = [_ai_row("2025-03-03", "12", 14.2, "a")]
-    rule = [_rule_row("2025-03-03", "Unit 12", 14.2), _rule_row("2025-03-03", "Unit 07", 31.5)]
-    assert sorted(af.match(ai, rule, af.FLEET_FUEL_SPEC), key=str) == sorted(
-        [(0, None), (None, 0), (None, 1)], key=str)  # two ids that differ: two records, each flagged by a person
+    rule = [_rule_row("2025-03-03", "Unit 012", 14.2), _rule_row("2025-03-03", "Unit 07", 31.5)]
+    assert af.match(ai, rule, af.FLEET_FUEL_SPEC)[0] == (0, 0)
+    rule_item = {"normalized_value": "Unit 012", "validation_flags": []}
+    value = af.Value("vehicle_or_equipment_id", "12", "12", None, {}, 0.8, True)
+    assert af._agrees("vehicle_or_equipment_id", {"value_type": "string"}, rule_item, value)
+    assert value.normalized == "12"  # what is stored is what the AI read, as printed
+
+
+def test_a_vehicle_12_and_12a_never_pair_and_never_agree() -> None:
+    ai = [_ai_row("2025-03-03", "12A", 14.2, "a")]
+    rule = [_rule_row("2025-03-03", "12", 14.2)]
+    assert sorted(af.match(ai, rule, af.FLEET_FUEL_SPEC), key=str) == sorted([(0, None), (None, 0)], key=str)
+    value = af.Value("vehicle_or_equipment_id", "12A", "12A", None, {}, 0.8, True)
+    assert not af._agrees("vehicle_or_equipment_id", {"value_type": "string"}, {"normalized_value": "12"}, value)
+
+
+def test_a_vehicle_printed_with_an_asset_class_word_stays_apart_on_one_document() -> None:
+    ai = [_ai_row("2025-03-03", "Trailer 12", 14.2, "a")]
+    rule = [_rule_row("2025-03-03", "Truck 12", 14.2)]
+    assert sorted(af.match(ai, rule, af.FLEET_FUEL_SPEC), key=str) == sorted([(0, None), (None, 0)], key=str)
 
 
 def test_a_record_with_no_vehicle_on_one_side_still_pairs_on_day_and_quantity() -> None:
@@ -558,21 +583,50 @@ def test_the_spec_is_in_the_harness_run() -> None:
 LUHN_CARD = "4111111111111111"  # a Luhn-valid test number: fictional
 
 
-def test_a_full_card_number_the_ai_reads_is_stored_masked_with_its_source_text() -> None:
+def _masked_doc(rows: list[tuple[int, str]]) -> Doc:
+    """The document as the AI is shown it: every card number as ****last4."""
+
+    return Doc([(page, text.replace(LUHN_CARD, "****1111")) for page, text in rows])
+
+
+def test_the_ai_is_shown_the_card_masked_its_quote_locates_and_it_agrees_with_the_rules() -> None:
     rows = [*HEAD, (1, f"03/03/2025 | {LUHN_CARD} | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | 49.70")]
-    doc = Doc(rows)
+    doc = _masked_doc(rows)
+    assert doc.cells[(FIRST, 1)][0] == "****1111"
     reply = statement_reply(rows, [FIRST])
-    outcome, _ = statement_run(rows, reply)
-    card = next(i for i in items_of(outcome, "card_number") if i["record_index"] in (None, 1))
+    reply["records"][0] = purchase(doc, FIRST)
+    ai = FakeAI(reply)
+    outcome, ctx = run(MOB, rows, ai, **ON)
+    assert LUHN_CARD not in str(ai.calls[0]["content"]) and "****1111" in str(ai.calls[0]["content"])
+    assert LUHN_CARD not in str(outcome.outcome.result)
+    flags = [f for i in outcome.outcome.result["items"] for f in i["validation_flags"]]
+    assert "ai_quote_not_found" not in flags and AI_DISAGREES not in flags and outcome.held is None
+    card = next(i for i in items_of(outcome, "card_number"))
     assert card["normalized_value"] == "****1111" and card["raw_value"] == "****1111"
-    assert LUHN_CARD not in str(outcome.outcome.result)
-    assert doc.cells[(FIRST, 1)][0] == LUHN_CARD  # the document does print it: only the stored record is masked
+    for rule in (i for i in ctx["rules"]["items"] if i["field_name"] == "card_number" and i["normalized_value"]):
+        assert rule["normalized_value"] == card["normalized_value"]  # the rules mask it the same way
 
 
-def test_a_card_number_inside_another_value_or_its_quote_is_masked_too() -> None:
-    rows = [*HEAD, (1, f"03/03/2025 | 4417 | Unit 12 card {LUHN_CARD} | Pinecrest Fuel | Unleaded | 14.2 | 49.70")]
-    outcome, _ = statement_run(rows, statement_reply(rows, [FIRST]))
-    assert LUHN_CARD not in str(outcome.outcome.result)
+def test_a_card_in_another_cell_or_a_grouped_number_is_masked_in_what_the_ai_is_shown() -> None:
+    rows = [*HEAD, (1, f"03/03/2025 | 4111 1111 1111 1111 | Unit 12 card {LUHN_CARD} | Pinecrest Fuel | Unleaded | 14.2 | 49.70")]
+    ai = FakeAI(statement_reply([*HEAD, FILL_1], [FIRST]))
+    run(MOB, rows, ai, **ON)
+    shown = str(ai.calls[0]["content"])
+    assert LUHN_CARD not in shown and "4111 1111 1111 1111" not in shown
+
+
+def test_every_read_of_a_document_shows_a_card_masked_and_a_long_account_number_stays() -> None:
+    from backend.app.services.ai_locator import document_lines, row_lines
+
+    po = pdf([*HEAD, (1, f"03/03/2025 | {LUHN_CARD} | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | 49.70")])
+    for build in (document_lines, row_lines):
+        text = " ".join(line.text for line in build(po))
+        snippets = " ".join(str(line.source_reference.get("text_snippet")) for line in build(po))
+        assert LUHN_CARD not in text and LUHN_CARD not in snippets and "****1111" in text
+    bill = pdf([(1, "Northwind Electric - Bill"), (1, f"Account Number {LUHN_CARD}"), (1, "Usage 1,200 kWh")])
+    assert LUHN_CARD in " ".join(line.text for line in document_lines(bill))  # not a card document: as printed
+    grouped = pdf([(1, "Northwind Electric - Bill"), (1, "Paid with 4111 1111 1111 1111")])
+    assert "4111 1111" not in " ".join(line.text for line in document_lines(grouped))  # a grouped number is a card anywhere
 
 
 def test_other_specs_keep_their_values_as_printed() -> None:

@@ -98,6 +98,35 @@ def norm(text: str) -> str:
     return " ".join(_DASHES.sub("-", text).casefold().split())
 
 
+# A card number is never shown to Sustentra's AI nor kept in a line it quotes. A grouped shape (4111 1111 1111 1111) is
+# always one; a Luhn-valid run of 13-19 digits is one only on a document that speaks of a card (a fuel or fleet card, a
+# card number, a cardholder, a table with a card and a vehicle), so a long account number is left as printed elsewhere.
+_GROUPED_PAN = re.compile(r"(?<![\d/.-])\d{4}([ -])\d{4}\1\d{4}\1(\d{4})(?:\1\d{1,3})?(?![\d/.-])")
+_DIGIT_RUN = re.compile(r"(?<![\d/.-])\d{13,19}(?![\d/.-])")
+_CARD_DOCUMENT = re.compile(
+    r"\b(?:fuel|fleet)\s*cards?\b|\bcard\s*(?:number|no\.?|#)|\bcard\s*holder\b|\bcardholder\b|"
+    r"\bcard\b.*\b(?:vehicle|unit|driver|odometer)\b|\b(?:vehicle|unit|driver|odometer)\b.*\bcard\b", re.IGNORECASE)
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for position, char in enumerate(reversed(digits)):
+        n = int(char)
+        if position % 2:
+            n = n * 2 - 9 if n > 4 else n * 2
+        total += n
+    return total % 10 == 0
+
+
+def mask_cards(text: str, runs: bool) -> str:
+    """The text with each card number as ``****`` and its last four digits (``runs``: also a Luhn-valid digit run)."""
+
+    text = _GROUPED_PAN.sub(lambda m: "****" + m.group(2), text)
+    if runs:
+        text = _DIGIT_RUN.sub(lambda m: "****" + m.group(0)[-4:] if _luhn(m.group(0)) else m.group(0), text)
+    return text
+
+
 def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
     """The parser's text blocks as numbered lines, each tied to its parser source_reference.
 
@@ -113,6 +142,8 @@ def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
         if isinstance(reference, Mapping) and reference.get("source_reference_id")
     }
     hidden = {str(name) for name in parser_output.get("hidden_sheets") or []}  # not what the client saw: never read
+    card_document = any(_CARD_DOCUMENT.search(str(b.get("text") or "")) for b in parser_output.get("text_blocks") or []
+                        if isinstance(b, Mapping))
     lines: list[DocumentLine] = []
     for block in parser_output.get("text_blocks") or []:
         if not isinstance(block, Mapping) or not block.get("block_id"):
@@ -124,6 +155,7 @@ def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
         if not text:
             continue
         text = raw if text == raw else text  # the block's own string when it is already clean (kept once)
+        text = mask_cards(text, card_document)
         reference = _contract_reference(block, references.get(block.get("source_reference_id") or ""), document_id)
         cut = snippet(text)
         reference["text_snippet"] = text if cut == text else cut
