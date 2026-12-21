@@ -99,6 +99,25 @@ def test_a_stored_natural_gas_1_rename_can_be_changed_back_to_the_built_in_name(
     assert node["lines"][0]["line"]["level2_label"] == "Natural gas"
 
 
+def test_naming_a_fuel_back_to_its_built_in_name_drops_the_stored_entry(store: FakeStore) -> None:
+    """A rename to the name the folder already has by default stores nothing: the entry is dropped, and the other
+    renames stay."""
+
+    engagement_id = with_propane(store)
+    assert rename(engagement_id, "Pipeline gas", "natural-gas").status_code == 200
+    renamed = rename(engagement_id, "LPG", "propane")
+    assert set(renamed.json()["evidenceLevel2Names"]) == {"stationary:natural-gas", "stationary:propane"}
+    back = rename(engagement_id, "Natural gas", "natural-gas")
+    assert back.status_code == 200 and back.json()["level2"]["label"] == "Natural gas"
+    assert set(back.json()["evidenceLevel2Names"]) == {"stationary:propane"}  # the entry is gone, not rewritten
+    assert fuels(engagement_id)["stationary:natural-gas"]["label"] == "Natural gas"
+    assert rename(engagement_id, "Pipeline gas", "natural-gas").status_code == 200  # and it can be renamed again
+    # the same name in another case or with extra spaces is the built-in name too
+    assert rename(engagement_id, "  NATURAL   gas ", "natural-gas").json()["evidenceLevel2Names"].keys() == {"stationary:propane"}
+    # a folder the reviewer made has no built-in name: naming it back is a rename like any other, and is stored
+    assert "stationary:propane" in rename(engagement_id, "Propane", "propane").json()["evidenceLevel2Names"]
+
+
 def test_rename_works_on_a_system_fuel_and_its_line_keeps_the_facility_name(store: FakeStore) -> None:
     engagement_id = make_engagement(store, docs=2)
     assert fuels(engagement_id)["stationary:natural-gas"]["label"] == "Natural gas"

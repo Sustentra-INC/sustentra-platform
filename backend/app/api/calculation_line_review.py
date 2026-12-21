@@ -2,7 +2,7 @@
 
 * POST /v1/engagements/{id}/calculation-lines/{line_key}/choices/{choice_id}
       {action: accept | choose | reject | revert, option_id?, reason?}
-* POST /v1/engagements/{id}/calculation-lines/{line_key}/inputs/{input_id}/{side}     side: company | recomputed
+* POST /v1/engagements/{id}/calculation-lines/{line_key}/inputs/{input_id}/{side}     side: company | recomputed | operator
       {action: accept | edit | reject | revert, value?, unit?, reason?, document_id?}
       (an input's row is ``input_id = "<input>/<row id>"``)
 * GET  /v1/engagements/{id}/calculation-lines/decisions     every current decision, and the orphaned ones (s1_reader)
@@ -257,7 +257,7 @@ async def decide_choice(
 async def decide_input(
     line_key: str,
     input_id: str,
-    side: Literal["company", "recomputed"],
+    side: Literal["company", "recomputed", "operator"],
     body: InputBody,
     request: Request,
     user: CurrentUser = Depends(s1_writer),
@@ -316,7 +316,7 @@ class PreviewChange(_Body):
 
     target: Literal["choice", "input"]
     id: str = Field(max_length=rules.MAX_ID)
-    side: Literal["company", "recomputed"] | None = None
+    side: Literal["company", "recomputed", "operator"] | None = None
     action: Literal["accept", "choose", "edit", "reject", "revert"]
     option_id: str | None = Field(None, max_length=rules.MAX_ID)
     value: Any = None

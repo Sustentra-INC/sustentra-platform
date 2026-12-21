@@ -65,6 +65,26 @@ def test_the_volume_counts_when_only_the_volume_is_called_billed() -> None:
     assert fields["quantity_basis"]["normalized_value"] == "primary"
 
 
+BILLED_CCF = [("Billed CCF", 0.077, 0.30, 0.05, 0.013), ("1,000", 0.293, 0.30, 0.09, 0.013)]
+
+
+def test_a_billed_ccf_label_value_row_with_total_therms_is_read_and_therms_count_by_default() -> None:
+    """Fictional layout: "Billed CCF | 1,000" with "Total Therms | 1,037" read no quantity at all."""
+
+    fields = _read(_row("Total Therms", "1,037"), usage=BILLED_CCF)
+    quantity = fields["activity_quantity"]
+    assert (quantity["raw_value"], quantity["normalized_value"], quantity["unit"]) == ("1,000", 1000, "ccf")
+    assert fields["alternate_quantity"]["normalized_value"] == 103.7
+    assert fields["quantity_basis"]["normalized_value"] == "alternate"  # therms by default, the CCF stays beside it
+    assert "two_quantities" in fields["quantity_basis"]["validation_flags"]
+
+
+def test_a_billed_ccf_row_alone_is_a_single_quantity() -> None:
+    fields = _read([], usage=BILLED_CCF)
+    assert (fields["activity_quantity"]["normalized_value"], fields["activity_quantity"]["unit"]) == (1000, "ccf")
+    assert "alternate_quantity" not in fields and "quantity_basis" not in fields
+
+
 def test_the_inline_form_is_read_too() -> None:
     fields = _read([("Billed Therms: 1,037", 0.077, 0.34, 0.3, 0.013)])
     assert fields["alternate_quantity"]["normalized_value"] == 103.7

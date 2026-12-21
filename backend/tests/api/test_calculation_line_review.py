@@ -621,3 +621,48 @@ def test_history_shows_a_rejection_with_no_new_value_and_its_reason() -> None:
     [entry] = calc_line_review.line_history([_event("input|a|company", "input", 1, decision, [reject])])
     assert (entry["action"], entry["new_status"], entry["new_value"], entry["reason"]) == ("reject", "rejected", None, "Not our bill")
     assert entry["old_status"] is None and entry["by"] == "Dana"
+
+
+def test_a_step1_records_operator_is_switched_audited_and_reverted_through_the_route(
+        act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: ANN001, F811
+    """PRO-112: ``inputs/activity.total/<record>/operator``: a reason is required, only + or −, the total follows and a
+    revert goes back to the record's own sign. The audit event says what moved, never the reason."""
+
+    from backend.tests.services.test_calculation_lines import _gas as gas_record
+
+    wired.add_document("GAS-1", "CT-S1-FUELQTY", [gas_record(1000, "2025-01-01", "2025-01-31", plant="Facility A")],
+                       org_id=str(ORG_A))
+    wired.add_document("GAS-2", "CT-S1-FUELQTY", [gas_record(200, "2025-02-01", "2025-02-28", plant="Facility A")],
+                       org_id=str(ORG_A))
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        lines = client.get("/v1/engagements/ENG-1/recalculation").json()["calculation_lines"]
+        key = next(ln["key"] for ln in lines if ":stationary:" in ln["key"])
+        t = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()["trace"]
+        item = t["inputs"]["activity.total"]
+        row = item["rows"][1]["id"]
+        path = f"{BASE}/{key}/inputs/activity.total/{row}/operator"
+        assert [r["operator"] for r in item["rows"]] == ["+", "+"]
+        no_reason = client.post(path, json={"action": "edit", "value": "−"})
+        assert no_reason.status_code == 422 and "reason is required" in no_reason.json()["detail"]
+        assert client.post(path, json={"action": "edit", "value": "×", "reason": "x"}).status_code == 422
+        assert client.post(path, json={"action": "accept"}).status_code == 422
+        assert rows.events == []
+        done = client.post(path, json={"action": "edit", "value": "-", "reason": "It is a credit memo"})
+        assert done.status_code == 200, done.text
+        assert done.json()["side"] == "operator" and done.json()["decision"]["value"] == "−"
+        assert done.json()["decision"]["by"] and done.json()["decision"]["at"]
+        shown = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()["trace"]
+        record = shown["inputs"]["activity.total"]["rows"][1]
+        assert record["operator"] == "−" and record["operator_decision"]["reason"] == "It is a credit memo"
+        reverted = client.post(path, json={"action": "revert"})
+        assert reverted.status_code == 200 and reverted.json()["decision"]["status"] == "pending"
+        again = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()["trace"]
+        assert [r["operator"] for r in again["inputs"]["activity.total"]["rows"]] == ["+", "+"]
+        assert again["result"]["recomputed"] == t["result"]["recomputed"]
+        assert shown["inputs"]["activity.total"]["recomputed"]["value"] < item["recomputed"]["value"]  # 1,000 − 200
+        history = client.get(f"/v1/engagements/ENG-1/calculation-lines/{key}/history").json()["history"]
+        assert [h["action"] for h in history if h["side"] == "operator"] == ["revert", "edit"]
+    assert [(a["metadata"]["side"], a["metadata"]["action"]) for a in rows.audit] == [("operator", "edit"),
+                                                                                       ("operator", "revert")]
+    assert "credit memo" not in repr(rows.audit)
