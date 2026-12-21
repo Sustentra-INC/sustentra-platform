@@ -416,7 +416,7 @@ def test_fuel_families_and_agreement() -> None:
 def test_the_spec_is_in_the_harness_run_without_changing_the_type_setting() -> None:
     from backend.tools.accuracy import ai_first_compare as cmp
     assert "other_fuels" in cmp.switched_on()
-    assert af.chosen_specs(settings(ai_first_types=cmp.switched_on())) == {GAS, af.ELECTRICITY_TYPE, "other_fuels", "fleet_fuel", "refrigerant"}
+    assert af.chosen_specs(settings(ai_first_types=cmp.switched_on())) == {GAS, af.ELECTRICITY_TYPE, "other_fuels", "fleet_fuel", "refrigerant", "thermal"}
 
 
 def test_a_blend_rate_is_a_blend_only_beside_diesel() -> None:
