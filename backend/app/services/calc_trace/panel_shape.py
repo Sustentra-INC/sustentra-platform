@@ -4,7 +4,7 @@ Everything here is additive and only restates numbers the trace already holds; n
 nothing is rounded:
 
 * per gas, the mass and the mtCO2e after the consolidated share (``results.gas.<gas>.mass`` and ``.co2e`` blocks),
-  always in the order CH4, N2O, CO2, and the total block that adds the three share-adjusted mtCO2e, named from the
+  always in the order CO2, CH4, N2O, and the total block that adds the three share-adjusted mtCO2e, named from the
   line ("Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>");
 * the output units as the panel writes them (``display_unit``: mt, mtCO₂e), the data's own ``t`` and ``t CO2e`` kept;
 * which values follow a Methodology Review decision (``depends_on``), so the panel can draw them purple;
@@ -25,7 +25,7 @@ from backend.app.services.calc_trace import stationary_unit as unit_source
 from backend.app.services.calc_trace._line import GAS_LABEL
 from backend.app.services.calc_trace.model import Column, LineTrace, Operand, Operation, Term, TraceBlock
 
-GAS_ORDER = ("CH4", "N2O", "CO2")  # the spec's order, for every list of gases on the panel
+GAS_ORDER = ("CO2", "CH4", "N2O")  # the spec's order, for every list of gases on the panel
 MASS_UNIT, CO2E_UNIT = "mt", "mtCO₂e"
 DISPLAY_UNITS = {"t": MASS_UNIT, "t CO2e": CO2E_UNIT}
 BLOCK_PREFIX = "results.gas."
