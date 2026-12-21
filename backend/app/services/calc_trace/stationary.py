@@ -413,9 +413,11 @@ def worked(trace: LineTrace, gas: str, option: str, converted: float, site: Mapp
     if why is not None:
         raise Refused(why)
     scale, scale_unit = SCALE[gas]
+    reviewer_ef2 = False
     if option == EQ2:
         unit = str(trace.inputs["hhv"].recomputed.unit).split("/", 1)[1]  # type: ignore[union-attr]
         ef = _input(trace, f"ef2.{gas}")
+        reviewer_ef2 = ef.status in ("accepted", "edited")  # PRO-114: a factor a reviewer decided for this line
         terms = [Term(None, Operand("activity", converted, unit, step_ref="conversion")),
                  Term("×", Operand("hhv", site["hhv"], f"MMBtu/{unit}", input_id="hhv")),
                  Term("×", Operand("ef", float(ef.value), str(ef.unit), input_id=f"ef2.{gas}")),
@@ -425,7 +427,8 @@ def worked(trace: LineTrace, gas: str, option: str, converted: float, site: Mapp
                    Column("mass", "Mass", "t", True, {"sig": 6})]
         energy = converted * site["hhv"]
         row = {"activity": energy, "activity_unit": "MMBtu", "ef": float(ef.value), "ef_unit": ENERGY_UNIT[gas],
-               "ef_source": ef.source.citation if ef.source else None, "unit_conversion": 1 / scale}
+               "ef_source": ("Entered by a reviewer for this line" if reviewer_ef2 else
+                             ef.source.citation if ef.source else None), "unit_conversion": 1 / scale}
     else:
         unit = _mass_unit(trace)
         to_kg, c = _input(trace, "fuel_to_kg"), _input(trace, "co2_per_c")
@@ -444,7 +447,10 @@ def worked(trace: LineTrace, gas: str, option: str, converted: float, site: Mapp
                "ef_source": "Eq. 3: carbon content × 44/12",
                "unit_conversion": 1 / scale}
     operation = ops.make_operation(terms, "mass", "t")
-    ops.verify(operation, _calculator_mass(context, gas, option, converted, unit, site))
+    if option == EQ2 and reviewer_ef2:  # the calculator knows only the Hub's factor: the decided one is checked by hand
+        ops.verify(operation, converted * site["hhv"] * float(ef.value) / scale)
+    else:
+        ops.verify(operation, _calculator_mass(context, gas, option, converted, unit, site))
     row["equation"] = EQUATION[option][0]
     row["mass_t"] = float(operation.result.value)  # type: ignore[arg-type]
     return Worked(operation, columns, row)

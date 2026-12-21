@@ -154,7 +154,7 @@ def test_a_value_in_another_unit_is_refused_not_converted() -> None:
     assert [n["reason"] for n in line["decisions"]["not_applied"]] == ["unit_mismatch"]
 
 
-@pytest.mark.parametrize("input_id", ["gwp.CH4", "share", "unit_conversion"])
+@pytest.mark.parametrize("input_id", ["gwp.CH4"])  # share and unit_conversion: decidable on a stationary line (PRO-114)
 def test_engagement_wide_inputs_are_not_decided_per_line(input_id: str) -> None:
     before = line_of(run(gas_store()), GAS_KC)["trace"]
     line = line_of(run(gas_store(), line_decisions=[
