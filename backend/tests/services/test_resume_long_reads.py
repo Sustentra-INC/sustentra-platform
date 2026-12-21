@@ -618,6 +618,8 @@ def test_a_recorded_pass_that_left_the_ai_reading_is_not_taken_as_the_runs_endin
     assert reading_on({"status": "partial", "warnings": [dp.reading("pages 5–9")]})
     assert not reading_on({"status": "partial", "warnings": [dp.read_in_part("pages 5–9")]})
     assert not reading_on({"status": "partial", "halt_reason": {"code": "x"}, "warnings": [dp.reading("pages 5–9")]})
+    assert reading_on({"status": "partial", "halt_reason": {"code": "unsupported_document"},
+                       "warnings": [dp.reading("pages 5–9")]})  # a halted document whose AI-first read goes on
     assert not reading_on({"status": "completed", "warnings": []})
 
 
