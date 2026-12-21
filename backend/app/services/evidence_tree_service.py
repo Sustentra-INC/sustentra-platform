@@ -16,7 +16,7 @@ from typing import Any
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
-from backend.app.services import ai_facility, ai_value_check, period_allocation
+from backend.app.services import accepted_values, ai_facility, ai_value_check, period_allocation
 from backend.app.services import calculation_lines as cl
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
@@ -858,7 +858,6 @@ class EvidenceTreeService:
                     decision = "awaiting_other_fields"
                 values.append({
                     "service_period_start": _iso(start), "service_period_end": _iso(end),
-                    "days": (end - start).days + 1 if start and end and end >= start else None,
                     "quantity": shown, "unit": unit, "document_id": doc.document_id,
                     "file_name": doc.document.get("file_name"), "page": page, "candidate_id": item.candidate_id,
                     "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
@@ -915,6 +914,7 @@ class EvidenceTreeService:
             "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},
                                                               loaded.company),
             "values": values,
+            "accepted_values": accepted_values.accepted_values(on_line, decisions or {}, self._quantity_source),
             "rows": rows,
             "columns": self._columns(rows),
             "activity_quantity_note": self._activity_note(line),
@@ -966,7 +966,6 @@ class EvidenceTreeService:
             **({"reread_changed": True} if item is not None and item.reread_changed else {}),
             **({"value_changed_since_review": True} if item is not None and VALUE_CHANGED in item.flags else {}),
             "date": {"start": _iso(start), "end": _iso(end),
-                     "days": (end - start).days + 1 if start and end and end >= start else None,
                      "label": EvidenceTreeService._date_label(line, record.canonical_type_id, start, end)},
             "activity_quantity": {"value": shown, "unit": unit,
                                   **(EvidenceTreeService._source(item) if item is not None else {}),
@@ -978,6 +977,13 @@ class EvidenceTreeService:
             "page": (item.source_reference or {}).get("page_number") if item is not None else None,
             "candidate_id": item.candidate_id if item is not None else None,
         }
+
+    @staticmethod
+    def _quantity_source(record: ReviewedRecord) -> dict[str, Any]:
+        """Where a record's activity quantity was read, for the Accepted values table's Source column."""
+
+        item = record.fields.get("activity_quantity")
+        return EvidenceTreeService._source(item) if item is not None else {}
 
     @staticmethod
     def _ai_read(item: Any, with_read: bool = True) -> dict[str, Any]:
