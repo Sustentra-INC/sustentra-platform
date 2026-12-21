@@ -17,6 +17,7 @@ This module is pure: it reads no store and writes none.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date
 from typing import Any
 from uuid import uuid4
@@ -167,15 +168,26 @@ def _text(value: Any, limit: int = MAX_TEXT) -> str | None:
     return text
 
 
+PLAIN_NUMBER = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$")
+
+
 def _checked_number(value: Any) -> Any:
+    """A plain number: digits with an optional decimal point, thousands commas only in groups of three. Never negative,
+    never a currency sign, a space or a comma used as the decimal mark (422 ``value_invalid``)."""
+
     if _blank(value):
         return None
-    if isinstance(value, str) and "_" in value:
+    if isinstance(value, bool):
         raise RecordInvalid("value_invalid")
-    number = to_number(value)
-    if number is None or not math.isfinite(number):
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value) or value < 0:
+            raise RecordInvalid("value_invalid")
+        return value
+    text = str(value).strip()
+    if not PLAIN_NUMBER.match(text):
         raise RecordInvalid("value_invalid")
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else number
+    number = float(text.replace(",", ""))
+    return int(number) if "." not in text else number
 
 
 def _checked_date(value: Any) -> str | None:
@@ -312,12 +324,70 @@ def decision_values(canonical_type_id: str, record: dict[str, Any]) -> list[tupl
     return out
 
 
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+
+
 def same_value(a: Any, b: Any) -> bool:
-    """Whether two values are the same figure or the same words (a number against its text, case and spaces aside)."""
+    """Whether two values are the same figure, the same date (by its date part: ``2025-01-01`` is ``2025-01-01T00:00:00``)
+    or the same words (case and spaces aside)."""
 
     if _blank(a) and _blank(b):
         return True
+    if _blank(a) or _blank(b):
+        return False
+    if ISO_DATE.match(str(a).strip()) and ISO_DATE.match(str(b).strip()):
+        return str(a).strip()[:10] == str(b).strip()[:10]
     x, y = to_number(a), to_number(b)
     if x is not None and y is not None:
         return math.isclose(x, y, rel_tol=0, abs_tol=1e-12)
     return str(a).strip().casefold() == str(b).strip().casefold()
+
+
+def record_fields(canonical_type_id: str) -> set[str]:
+    """Every field name a record of this type can hold a decision on (what Accept decides, or takes back when the value
+    was removed from the record)."""
+
+    config = TYPES[canonical_type_id]
+    names = {config["fuel"], *config["dates"], "activity_quantity", "activity_unit", ALTERNATE_FIELD,
+             *(FIELD_OF_OTHER[o] for o in config["other"]), *(n for n, _ in config["reference"])}
+    if config["date"]:
+        names.add(config["date"])
+    return names
+
+
+def overlay(canonical_type_id: str, draft: dict[str, Any], current: dict[str, Any],
+            fields: set[str]) -> tuple[dict[str, Any], list[str]]:
+    """The draft with the values of ``fields`` (decided one by one since the draft was saved) taken from ``current``, the
+    record the decisions give now, and the names of the record's values that changed (``fuel``, ``period_start``,
+    ``period_end``, ``date``, ``quantity``, ``quantity_second``, ``other-heat_content``, ``ref-<field>``)."""
+
+    config = TYPES[canonical_type_id]
+    out = {**draft}
+    changed: list[str] = []
+    for name in sorted(fields):
+        if name == config["fuel"]:
+            out["fuel"] = current["fuel"]
+            changed.append("fuel")
+        elif name in config["dates"] or name == config["date"]:
+            for key in ("date_kind", "period_start", "period_end", "date"):
+                out[key] = current[key]
+            key = ("period_start", "period_end")[config["dates"].index(name)] if name in config["dates"] else "date"
+            changed.append(key)
+        elif name in ("activity_quantity", "activity_unit"):
+            out["quantity"] = current["quantity"]
+            if "quantity" not in changed:
+                changed.append("quantity")
+        elif name == ALTERNATE_FIELD:
+            out["quantity_second"] = current["quantity_second"]
+            changed.append("quantity_second")
+        elif name in FIELD_OF_OTHER.values():
+            kind = next(k for k, v in FIELD_OF_OTHER.items() if v == name)
+            out["other_values"] = [o for o in out["other_values"] if o["type"] != kind] + \
+                [o for o in current["other_values"] if o["type"] == kind]
+            changed.append(f"other-{kind}")
+        else:
+            pair_id = f"ref-{name}"
+            out["reference"] = [p for p in out["reference"] if p["id"] != pair_id] + \
+                [p for p in current["reference"] if p["id"] == pair_id]
+            changed.append(pair_id)
+    return out, changed

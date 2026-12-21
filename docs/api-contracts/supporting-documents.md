@@ -563,18 +563,18 @@ Record shape (GET answer `record`, and the PUT body; unknown fields rejected):
 }
 ```
 
-- `date_kind` is `period` (`period_start`, `period_end`) or `date` (`date`); the other keys are `null`. Dates are `YYYY-MM-DD`. Number and unit are separate keys on every pair. `quantity_second` is `null` until shown. `other_values[].type` is `heat_content` or `carbon_content` (label fixed by the server), `other_value_unit` (label, number, unit) or `other_value` (label, value). `id`s are sent back as received; an item sent with none gets one. At most 30 other values and 50 reference pairs.
+- `date_kind` is `period` (`period_start`, `period_end`) or `date` (`date`); the other keys are `null`. Dates are `YYYY-MM-DD`. Number and unit are separate keys on every pair. A number is a plain number: digits, an optional decimal point and thousands commas in groups of three (`1,036`, `5130.5`); a negative, `1,5`, `$1 000` or text is `422 value_invalid`. `quantity_second` is `null` until shown. `other_values[].type` is `heat_content` or `carbon_content` (label fixed by the server), `other_value_unit` (label, number, unit) or `other_value` (label, value). `id`s are sent back as received; an item sent with none gets one. At most 30 other values and 50 reference pairs.
 - Types with a record: stationary combustion (`CT-S1-FUELQTY`), mobile combustion (`CT-S1-MOBFUEL`) and electricity (`CT-S2-ELEC`). Any other type: `409 no_record_for_type`.
 
 ### GET /api/v1/engagements/{engagement_id}/documents/{document_id}/record  `[merging: PRO-101]`
 
 - Who: readers (org members, provider admins).
-- Response `200`: `{ "document_id", "record", "accepted": { "by", "at" } | null }`. `record` is the reviewer's saved version, else the record the read and the decisions give. `accepted.by` is the person's name, `at` the server's time (ISO, `Z`); the page shows "Accepted by <initials> · <date, time>".
+- Response `200`: `{ "document_id", "record", "accepted": { "by", "at" } | null }`. `record` is the reviewer's saved version, else the record the read and the decisions give; a field decided one by one (the per-field review route) since the version was saved shows that decision's value. `accepted` is `null` as soon as any decision Accept wrote no longer stands (a field decided one by one, or taken back): the record is un-accepted. `accepted.by` is the person's name, `at` the server's time (ISO, `Z`); the page shows "Accepted by <initials> · <date, time>".
 - Errors: `404` (engagement or document not found: another org's too), `409 document_not_read`, `409 no_record_for_type`.
 
 ### PUT /api/v1/engagements/{engagement_id}/documents/{document_id}/record  `[merging: PRO-101]`
 
-Saves the whole record as sent (the page's Undo and Redo send the earlier or later state). Editing an accepted record un-accepts it: the decisions Accept wrote are taken back first.
+Saves the whole record as sent (the page's Undo and Redo send the earlier or later state). Editing an accepted record un-accepts it: the decisions Accept wrote are taken back first. A record identical to what is shown changes nothing (an accepted record stays accepted).
 
 - Who: writers (`s1_writer`); provider admins get `403`. Body: the record shape above. Empty fields are kept (nothing is required to save).
 - Response `200`: as the GET, with `accepted: null`.
@@ -585,8 +585,8 @@ Saves the whole record as sent (the page's Undo and Redo send the earlier or lat
 
 - Who: writers; no body.
 - Response `200`: as the GET, with `accepted` set. A second Accept of an accepted record is `200` and changes nothing.
-- Errors: as the PUT, plus `422 { "detail": "record_incomplete", "missing": [ … ] }` while a required field is empty (nothing is written). Required: `fuel`; `period_start` and `period_end`, or `date`; `quantity.number` and `quantity.unit`; `quantity_second.number` and `.unit` when shown; for each other value its `label`, and its `value` (`other_value`) or its `number` and `unit` (the others), named `other_values.<id>.label` and so on. Reference information and the description are not required.
-- Side effects: one review decision per value of the record the read has a field for (fuel, dates, quantity and its unit, second quantity, heat content, and the named reference pairs `ref-<field>`), each with its usual audit event; other values the reviewer made, custom reference pairs and the description are kept with the record only. One audit event `document_record_accepted` (metadata `{document_id}` only). Shown in the activity log as "Document record accepted".
+- Errors: as the PUT, plus `409 { "detail": "record_out_of_date", "fields": [ … ] }` when a field was decided one by one after the saved version was made (nothing is written; the saved version is updated with those decisions' values, so reload and Accept again; `fields` are `fuel`, `period_start`, `period_end`, `date`, `quantity`, `quantity_second`, `other-heat_content`, `ref-<field>`), and `422 { "detail": "record_incomplete", "missing": [ … ] }` while a required field is empty (nothing is written). Required: `fuel`; `period_start` and `period_end`, or `date`; `quantity.number` and `quantity.unit`; `quantity_second.number` and `.unit` when shown; for each other value its `label`, and its `value` (`other_value`) or its `number` and `unit` (the others), named `other_values.<id>.label` and so on. Reference information and the description are not required.
+- Side effects: one review decision per value of the record the read has a field for (fuel, dates, quantity and its unit, second quantity, heat content, and the named reference pairs `ref-<field>`), each with its usual audit event; other values the reviewer made, custom reference pairs and the description are kept with the record only. A value the record no longer holds (a second quantity, an other value, a reference pair, the end date when a period became a date) has its earlier accepted or edited decisions taken back, so it stops counting. If the sign-off cannot be saved the decisions are taken back and the call fails. One audit event `document_record_accepted` (metadata `{document_id}` only). Shown in the activity log as "Document record accepted".
 
 ### POST /api/v1/engagements/{engagement_id}/documents/{document_id}/record/undo-accept  `[merging: PRO-101]`
 

@@ -16,6 +16,7 @@ import pytest
 
 from backend.app.api import added_values
 from backend.app.api import documents as documents_api
+from backend.app.api import document_record as record_api
 from backend.app.api import evidence_tree as tree_api
 from backend.app.api import reviews as reviews_api
 from backend.app.core.rate_limit import limiter
@@ -170,6 +171,8 @@ def test_a_value_that_is_not_a_number_or_a_date_is_refused(store: FakeStore) -> 
     add_document(store, engagement_id)
     record = record_of(engagement_id)["record"]
     for change in ({"quantity": {"number": "lots", "unit": "MMBtu"}}, {"period_start": "01/02/2025"},
+                   {"quantity": {"number": "1,5", "unit": "MMBtu"}}, {"quantity": {"number": "-40", "unit": "MMBtu"}},
+                   {"quantity": {"number": -40, "unit": "MMBtu"}}, {"quantity": {"number": "$1 000", "unit": "MMBtu"}},
                    {"other_values": [{"type": "heat_content"}, {"type": "heat_content"}]},
                    {"fuel": "natural\u0000gas"}):
         response = put(engagement_id, {**record, **change})
@@ -322,3 +325,152 @@ def test_the_generic_document_save_cannot_overwrite_the_record_or_its_sign_off(s
                  {"payload": {"documentId": DOC, "documentRecord": {"accepted": {"by": "someone else"}}}})
     assert saved.status_code == 200, saved.text
     assert record_of(engagement_id)["accepted"] == signed
+
+
+def decided(store: FakeStore, engagement_id: str, field: str, value: Any, unit: str | None = None) -> None:
+    """A decision made one by one on a field of the record (the per-field review route's decision)."""
+
+    items = store.results[DOC][0]["items"]
+    item = next(i for i in items if i["field_name"] == field)
+    with scoped(S1Scope.tenant(ORG_A)):
+        reviews_api.current_service().submit_decision(candidate_of(item), "edited", "member@acme.test", value, unit,
+                                                      "checked on the bill", str(ORG_A))
+
+
+def test_plain_numbers_are_kept_and_others_are_refused(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    for text, number in (("1,036", 1036), ("5130.5", 5130.5), ("0", 0)):
+        saved = put(engagement_id, {**record, "quantity": {"number": text, "unit": "MMBtu"}})
+        assert saved.status_code == 200 and saved.json()["record"]["quantity"]["number"] == number, text
+
+
+# 1: the decisions and the sign-off are never left apart
+def test_a_sign_off_that_cannot_be_saved_takes_the_decisions_back(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+
+    async def fails(*args: Any, **kwargs: Any) -> None:
+        raise HTTPException(status_code=409, detail="too_many_saved_changes")
+
+    original = record_api._save
+    monkeypatch.setattr(record_api, "_save", fails)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 409
+    saved = decisions()
+    assert [d["decision"] for d in saved].count("accepted") == 6 and [d["decision"] for d in saved].count("retracted") == 6
+    assert co2(store, engagement_id) == pytest.approx(0)
+    monkeypatch.setattr(record_api, "_save", original)
+    assert record_of(engagement_id)["accepted"] is None
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert co2(store, engagement_id) == pytest.approx(100 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+def test_an_undo_whose_save_fails_leaves_the_record_not_accepted_and_the_values_not_counting(
+        store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    call("POST", url(engagement_id, "/accept"), "a_member")
+
+    async def fails(*args: Any, **kwargs: Any) -> None:
+        raise HTTPException(status_code=409, detail="too_many_saved_changes")
+
+    original = record_api._save
+    monkeypatch.setattr(record_api, "_save", fails)
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 409
+    monkeypatch.setattr(record_api, "_save", original)
+    assert record_of(engagement_id)["accepted"] is None  # the sign-off holds only while its decisions stand
+    assert co2(store, engagement_id) == pytest.approx(0)
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200  # and it can be cleared
+
+
+# 2: a field decided one by one after the draft
+def test_accept_refuses_a_draft_older_than_a_decision_made_one_by_one(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    record["quantity"]["number"] = 250
+    put(engagement_id, record)
+    decided(store, engagement_id, "activity_quantity", 300, "MMBtu")
+    response = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert response.status_code == 409 and response.json() == {"detail": "record_out_of_date", "fields": ["quantity"]}
+    assert [d["decision"] for d in decisions()] == ["edited"]  # nothing of the record was written
+    assert record_of(engagement_id)["record"]["quantity"] == {"number": 300, "unit": "MMBtu"}  # the page reloads this
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert co2(store, engagement_id) == pytest.approx(300 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+# 3: any change to a field of an accepted record un-accepts it
+def test_a_decision_made_one_by_one_on_an_accepted_record_un_accepts_it(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    call("POST", url(engagement_id, "/accept"), "a_member")
+    assert record_of(engagement_id)["accepted"]
+    decided(store, engagement_id, "activity_quantity", 120, "MMBtu")
+    shown = record_of(engagement_id)
+    assert shown["accepted"] is None and shown["record"]["quantity"]["number"] == 120
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200  # its other decisions go too
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert co2(store, engagement_id) == pytest.approx(120 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+# 4: a value taken out of the record stops counting
+def test_a_value_removed_from_the_record_is_taken_back_when_it_is_accepted_again(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    record["other_values"] = [{"type": "heat_content", "number": 1.026, "unit": "MMBtu/Mcf"}]
+    record["reference"].append({"id": "ref-meter_number", "label": "Meter number", "value": "GM-55102"})
+    put(engagement_id, record)
+    call("POST", url(engagement_id, "/accept"), "a_member")
+    heat = next(d for d in decisions() if d["field_name"] == "heat_content")
+    record = record_of(engagement_id)["record"]
+    record["other_values"] = []
+    record["reference"] = [p for p in record["reference"] if p["id"] != "ref-meter_number"]
+    put(engagement_id, record)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    gone = {d["retracts_review_decision_id"] for d in decisions() if d["decision"] == "retracted"}
+    assert heat["review_decision_id"] in gone
+    standing = [d for d in decisions() if d["decision"] != "retracted" and d["review_decision_id"] not in gone]
+    assert not {d["field_name"] for d in standing} & {"heat_content", "meter_number"}
+
+
+def test_a_period_turned_into_a_date_takes_back_the_end_date(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    call("POST", url(engagement_id, "/accept"), "a_member")
+    end = next(d for d in decisions() if d["field_name"] == "service_period_end")
+    record = record_of(engagement_id)["record"]
+    put(engagement_id, {**record, "date_kind": "date", "date": "2025-01-15"})
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    gone = {d["retracts_review_decision_id"] for d in decisions() if d["decision"] == "retracted"}
+    assert end["review_decision_id"] in gone
+
+
+# 6: saving what is already saved changes nothing
+def test_saving_the_same_record_does_not_un_accept_it(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    signed = call("POST", url(engagement_id, "/accept"), "a_member").json()["accepted"]
+    before = decisions()
+    response = put(engagement_id, record_of(engagement_id)["record"])
+    assert response.status_code == 200 and response.json()["accepted"] == signed
+    assert decisions() == before
+    assert [e["event_type"] for e in events(engagement_id)] == ["document_record_accepted"]
+
+
+# 7: an unchanged date and a unit kept on the unit field are accepted, not edited
+def test_unchanged_dates_and_units_are_accepted_as_read(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    for item in store.results[DOC][0]["items"]:
+        if item["field_name"] == "service_period_start":
+            item["normalized_value"] = "2025-01-01T00:00:00"
+        if item["field_name"] == "activity_quantity":
+            item["unit"] = None
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert {d["decision"] for d in decisions()} == {"accepted"}
