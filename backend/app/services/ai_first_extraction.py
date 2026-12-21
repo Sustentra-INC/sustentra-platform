@@ -181,6 +181,9 @@ class TypeSpec:
     kind_value: str | frozenset[str]
     quantity: QuantityPolicy  # (number, allowed unit, the record's readings as printed) -> (value, stored unit, converted?)
     gate: TypeGate | None = None  # (rule result, parser output) -> is this document of the spec? None: always
+    # With ``FROM_RECORD``: the fuels the spec allows; a record whose AI-read fuel is outside them holds the document.
+    # Real types should set it (None allows any fuel, which only a toy should do).
+    allowed_kind_values: frozenset[str] | None = None
     spec_id: str = ""  # the registry key; "" is the type id (one spec for the type)
     document_kinds: tuple[str, ...] = KINDS  # the reply schema's kind enum and the prompt's list, in this order
     noun: str = "bill"  # the prompt's word for the document ("bill", "log", "service record")
@@ -190,12 +193,15 @@ class TypeSpec:
     # date field), then the first of ``identity`` the record holds (meter, site, address).
     period: tuple[str, ...] = PERIOD
     identity: tuple[str, ...] = IDENTITY
-    merge: bool = True  # False: two records are never one (two fill-ups of one vehicle on one day stay two)
+    # False: two records are one only when their quantity was read from the same source line (a row repeated across a
+    # page break or part overlap); two genuine rows with the same keys (two fill-ups on one day) stay two.
+    merge: bool = True
     pair_last: bool = True  # one record left on each side after matching are paired (off for many-row documents)
     contradictions: tuple[str, ...] = CONTRADICTIONS
     fuel_field: str | None = None  # the field the ``fuel`` contradiction compares; None: ``kind_field``
     facility_field: str = "facility_name"
     meter_field: str = "meter_number"
+    key_fields: tuple[str, ...] = ("meter_number", "facility_name")  # the record key's hint: the first one the record has
     reopens_halts: bool = True  # a halt the rules mark ``halt_ai_may_read`` (an unknown layout) is read by the AI
     derived: frozenset[str] = DERIVED  # target fields never asked: the unit comes with the quantity, the kind with the kind
 
@@ -224,10 +230,10 @@ class TypeSpec:
         return self.fuel_field or self.kind_field
 
     def kind_values(self) -> frozenset[str] | None:
-        """The values the type allows in ``kind_field``; None: any (``FROM_RECORD``)."""
+        """The values the type allows in ``kind_field``; None: any (``FROM_RECORD`` with no ``allowed_kind_values``)."""
 
         if self.kind_value == FROM_RECORD:
-            return None
+            return self.allowed_kind_values
         return frozenset({self.kind_value}) if isinstance(self.kind_value, str) else frozenset(self.kind_value)
 
     def fills(self) -> str | None:
@@ -240,14 +246,32 @@ SPECS: dict[str, TypeSpec] = {}  # by spec id, in registration order
 
 
 def register(spec: TypeSpec) -> TypeSpec:
+    """Add a spec. Specs of one type must take disjoint documents: two with no gate are refused here, and
+    ``overlapping_gates`` checks the gates over sample documents (``test_ai_first_type_specs`` runs it on fixtures)."""
+
     if spec.spec_id in SPECS:
         raise ValueError(f"{spec.spec_id} is already registered")
+    if any(other.gate is None or spec.gate is None for other in specs_of(spec.type_id)):
+        raise ValueError(f"{spec.spec_id}: every spec of {spec.type_id} needs a gate once it has several")
     SPECS[spec.spec_id] = spec
     return spec
 
 
 def specs_of(canonical_type_id: str | None) -> list[TypeSpec]:
     return [spec for spec in SPECS.values() if spec.type_id == str(canonical_type_id or "")]
+
+
+def overlapping_gates(samples: Sequence[tuple[str, Mapping[str, Any], Mapping[str, Any]]]
+                      ) -> list[tuple[int, list[str]]]:
+    """For (type id, rule result, parser output) samples: each sample that more than one spec of its type takes, as
+    (sample index, spec ids). Empty: the gates are mutually exclusive on these samples."""
+
+    out: list[tuple[int, list[str]]] = []
+    for index, (type_id, rule_result, parser_output) in enumerate(samples):
+        taking = [s.spec_id for s in specs_of(type_id) if s.gate is None or s.gate(rule_result, parser_output)]
+        if len(taking) > 1:
+            out.append((index, taking))
+    return out
 
 
 def spec_for(canonical_type_id: str | None, rule_result: Mapping[str, Any] | None = None,
@@ -263,18 +287,31 @@ def spec_for(canonical_type_id: str | None, rule_result: Mapping[str, Any] | Non
 
 # --- the setting -------------------------------------------------------------------------------------------------
 
-def chosen_types(settings: Settings) -> frozenset[str]:
-    """The types ``AI_FIRST_TYPES`` names (ids or aliases, comma-separated, case ignored). Anything else is ignored."""
+def chosen_specs(settings: Settings) -> frozenset[str]:
+    """The spec ids ``AI_FIRST_TYPES`` switches on (comma-separated, case ignored): a type id switches on every spec of
+    the type; a spec id or a spec's alias ("natural_gas", "electricity") only that spec. Anything else is ignored."""
 
+    by_alias = {alias: spec.spec_id for spec in SPECS.values() for alias in spec.aliases}
+    by_id = {spec.spec_id.lower(): spec.spec_id for spec in SPECS.values()}
     chosen: set[str] = set()
     for token in re.split(r"[,\s]+", str(getattr(settings, "ai_first_types", "") or "")):
         token = token.strip()
         if not token:
             continue
-        type_id = aliases().get(token.lower(), token.upper())
-        if specs_of(type_id):
-            chosen.add(type_id)
+        of_type = specs_of(token.upper())
+        if of_type:
+            chosen.update(spec.spec_id for spec in of_type)
+        elif token.lower() in by_alias:
+            chosen.add(by_alias[token.lower()])
+        elif token.lower() in by_id:
+            chosen.add(by_id[token.lower()])
     return frozenset(chosen)
+
+
+def chosen_types(settings: Settings) -> frozenset[str]:
+    """The types with at least one spec switched on (``chosen_specs``)."""
+
+    return frozenset(SPECS[spec_id].type_id for spec_id in chosen_specs(settings))
 
 
 def supported_types() -> tuple[str, ...]:
@@ -318,8 +355,8 @@ def wanted(settings: Settings, canonical_type_id: str | None, rule_result: Mappi
     if not settings.ai_suggestions_enabled:
         return False
     spec = spec_for(canonical_type_id, rule_result, parser_output)
-    if spec is None:
-        return False  # no spec's gate passes: propane, diesel... of CT-S1-FUELQTY keep today's reader
+    if spec is None or spec.spec_id not in chosen_specs(settings):
+        return False  # no spec's gate passes, or that spec is not switched on: today's reader
     if rule_result.get("halt_reason") and not (spec.reopens_halts and rule_result.get(AI_MAY_READ)):
         return False  # a deliberate hold, steam, mixed fuels, no text: only an unknown layout is reopened
     return True
@@ -640,6 +677,7 @@ class Read:
     """What the AI read of the whole document, checked; ``stopped`` when the read did not reach the end."""
 
     kinds: list[tuple[str, str, str]] = field(default_factory=list)  # (kind, quote, line) per part
+    spec: TypeSpec | None = None  # the spec that read it (``combine`` checks with the same one)
     document: AiRecord = field(default_factory=AiRecord)
     records: list[AiRecord] = field(default_factory=list)
     dropped: Counter[str] = field(default_factory=Counter)
@@ -705,7 +743,22 @@ def merge_records(parts: Sequence[Sequence[AiRecord]], spec: TypeSpec | None = N
 
     period, identity = (spec.period, spec.identity) if spec is not None else (PERIOD, IDENTITY)
     if spec is not None and not spec.merge:
-        return [record for records in parts for record in records]
+        kept: list[AiRecord] = []
+        by_line: dict[str, AiRecord] = {}
+        for records in parts:
+            for record in records:
+                quantity = record.values.get("activity_quantity")
+                line = str(quantity.source_reference.get("source_reference_id") or "") \
+                    if quantity is not None and quantity.located else ""
+                if line and line in by_line:  # the same printed row, read again in the next part
+                    for value in record.values.values():
+                        by_line[line].add(value)
+                    by_line[line].conflicts |= record.conflicts
+                    continue
+                kept.append(record)
+                if line:
+                    by_line[line] = record
+        return kept
     out: list[AiRecord] = []
     by_key: dict[tuple[str, str, str], AiRecord] = {}
     for records in parts:
@@ -936,7 +989,7 @@ class AiFirstExtraction:
 
         spec = spec or spec_for(canonical_type_id, rule_result, parser_output) or spec_for(canonical_type_id)
         assert spec is not None, canonical_type_id
-        read = Read(planned=sum(1 for _ in parts()))
+        read = Read(planned=sum(1 for _ in parts()), spec=spec)
         fields = asked_fields(targets, spec)
         by_name = {str(t["field_id"]): t for t in fields}
         output_type = output_model(tuple(by_name), spec.document_kinds)
@@ -1097,7 +1150,7 @@ class AiFirstExtraction:
         """The extraction result built from the AI's records, each value checked against the rules' (see the module
         docstring), the counts, the hold reason (None: not held), and (AI records, rule records, matched)."""
 
-        spec = spec or spec_for(canonical_type_id, rule_result, {}) or spec_for(canonical_type_id)
+        spec = spec or read.spec or spec_for(canonical_type_id)  # the spec ``_read`` chose; never re-picked here
         assert spec is not None, canonical_type_id
         names = [str(t["field_id"]) for t in targets if t.get("field_id")]
         by_name = {str(t["field_id"]): t for t in targets if t.get("field_id")}
@@ -1132,7 +1185,7 @@ class AiFirstExtraction:
             ai, j = row
             rule = rules[j] if j is not None else None
             index = position if multi else None
-            key = _key_text(position, get_of(row), spec.period) if multi else None
+            key = _key_text(position, get_of(row), spec.period, spec.key_fields) if multi else None
             if j is not None:
                 placed[indexed[j][0]] = (index, key)
             for name in names:
@@ -1358,11 +1411,12 @@ def _missing_reference(document_id: str, name: str) -> dict[str, Any]:
             "parser_block_ids": []}
 
 
-def _key_text(position: int, get: Callable[[str], Any], period: Sequence[str] = PERIOD) -> str:
+def _key_text(position: int, get: Callable[[str], Any], period: Sequence[str] = PERIOD,
+              key_fields: Sequence[str] = ("meter_number", "facility_name")) -> str:
     """The record key, in the rule readers' form: ``r<n>[:<meter or site>][:<start>..<end>]``."""
 
     parts = [f"r{position}"]
-    hint = get("meter_number") or get("facility_name")
+    hint = next((get(name) for name in key_fields if get(name)), None)
     if hint:
         parts.append(re.sub(r"\s+", "_", str(hint).strip()))
     start, end = get(period[0]), get(period[-1])

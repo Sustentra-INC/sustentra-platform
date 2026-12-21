@@ -247,6 +247,12 @@ only suggests.
   `pair_last=False` (no "one left on each side" pairing), and `fuel_field` / `facility_field` / `meter_field` for the
   contradictions. `quantity` gets the record's printed readings as its third argument. `version` joins the resume
   digest only from 2 on.
+  Rollout is per spec: `AI_FIRST_TYPES` takes a type id (every spec of the type), a spec id or a spec alias (that spec
+  only: `natural_gas` is the gas spec of `CT-S1-FUELQTY`). Specs of one type need gates that never take the same
+  document: `register` refuses gateless twins, and add samples to `GATE_SAMPLES` in `test_ai_first_type_specs.py`
+  (`overlapping_gates` fails on overlap). With `merge=False`, two records are one only when their quantity was read
+  from the same source line. With `kind_value=FROM_RECORD`, real types set `allowed_kind_values` so a fuel outside the
+  set still holds the document. `key_fields` names the record key's hint (default meter, then facility).
   The fields asked, their labels, units and value types are the catalog's extraction targets for the type, not the
   spec. Also: tests that run the type through `AiFirstExtraction.run` with a fake AI (agree, disagree, AI only, rules
   only, a contradiction, a halted document, a resume), and a golden prompt/schema entry in

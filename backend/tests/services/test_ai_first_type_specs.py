@@ -239,3 +239,106 @@ def test_version_one_keeps_the_pre_spec_digest(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setitem(af.SPECS, af.GAS_TYPE, replace(af.NATURAL_GAS, version=2))
     run(af.GAS_TYPE, rows, FakeAI(gas_reply(rows)))
     assert seen[1][:4] == ["ai_first_parts", af.VERSION, f"spec:{af.GAS_TYPE}:2", af.GAS_TYPE]
+
+
+# --- rollout per spec, exclusive gates, merge by source line, allowed fuels, record keys --------------------------------
+
+@pytest.mark.parametrize(("value", "specs"), [
+    ("CT-S1-FUELQTY", {af.GAS_TYPE, "toy-fuel-log"}),  # a type id: every spec of the type
+    ("ct-s1-fuelqty", {af.GAS_TYPE, "toy-fuel-log"}),
+    ("natural_gas", {af.GAS_TYPE}),  # a spec's alias: that spec only
+    ("gas", {af.GAS_TYPE}),
+    ("toy-fuel-log", {"toy-fuel-log"}),  # a spec id: that spec only
+    ("CT-S2-ELEC", {af.ELECTRICITY_TYPE}),
+    ("electricity, natural_gas", {af.ELECTRICITY_TYPE, af.GAS_TYPE}),
+    ("propane, CT-X", set()),
+])
+def test_ai_first_types_switches_on_specs(toy: af.TypeSpec, value: str, specs: set[str]) -> None:
+    assert af.chosen_specs(settings(ai_first_types=value)) == specs
+
+
+def test_gas_alone_leaves_the_other_fuel_spec_off(toy: af.TypeSpec) -> None:
+    assert af.wanted(settings(ai_first_types="natural_gas"), af.GAS_TYPE, GAS_RULES, {})
+    assert not af.wanted(settings(ai_first_types="natural_gas"), af.GAS_TYPE, PROPANE_RULES, {})
+    assert af.wanted(settings(ai_first_types="toy-fuel-log"), af.GAS_TYPE, PROPANE_RULES, {})
+    assert not af.wanted(settings(ai_first_types="toy-fuel-log"), af.GAS_TYPE, GAS_RULES, {})
+
+
+@pytest.mark.parametrize("value", ["CT-S1-FUELQTY", "CT-S2-ELEC", "natural_gas", "electricity",
+                                   "CT-S1-FUELQTY,CT-S2-ELEC"])
+def test_today_s_values_keep_their_meaning(value: str) -> None:
+    chosen = af.chosen_types(settings(ai_first_types=value))
+    expected = {"CT-S1-FUELQTY": {af.GAS_TYPE}, "natural_gas": {af.GAS_TYPE}, "CT-S2-ELEC": {af.ELECTRICITY_TYPE},
+                "electricity": {af.ELECTRICITY_TYPE}}.get(value, {af.GAS_TYPE, af.ELECTRICITY_TYPE})
+    assert chosen == expected
+    assert af.chosen_specs(settings(ai_first_types=value)) == expected
+
+
+GATE_SAMPLES: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
+    (af.GAS_TYPE, GAS_RULES, {}), (af.GAS_TYPE, PROPANE_RULES, {}), (af.GAS_TYPE, {"items": []}, {}),
+    (af.GAS_TYPE, {"items": []}, {"text_blocks": [{"text": "Natural gas usage 1,840 therms"}]}),
+    (af.GAS_TYPE, {"items": [{"field_name": "fuel_type", "normalized_value": "natural_gas"},
+                             {"field_name": "fuel_type", "normalized_value": "diesel"}]}, {}),
+    (af.ELECTRICITY_TYPE, {"items": []}, {}),
+]
+
+
+def test_the_registered_gates_are_mutually_exclusive(toy: af.TypeSpec) -> None:
+    assert af.overlapping_gates(GATE_SAMPLES) == []
+
+
+def test_overlapping_gates_are_found_and_gateless_twins_refused() -> None:
+    greedy = af.register(_toy(spec_id="toy-greedy", gate=lambda rules, parsed: True))
+    try:
+        assert af.overlapping_gates(GATE_SAMPLES)[0] == (0, [af.GAS_TYPE, "toy-greedy"])
+    finally:
+        af.SPECS.pop(greedy.spec_id)
+    with pytest.raises(ValueError):
+        af.register(_toy(type_id=af.ELECTRICITY_TYPE, spec_id="toy-elec-2", gate=None))
+
+
+def test_combine_checks_with_the_spec_that_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``combine`` never re-picks: a toy spec without the ``fuel`` contradiction, chosen by ``_read``, is the one used."""
+
+    def never(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("combine must not choose the spec again")
+
+    read = af.Read(kinds=[("fuel_log", "Log", "L1")], records=[_record(fuel_type="diesel", activity_quantity=5)],
+                   spec=_toy(kind_value=af.FROM_RECORD, contradictions=("kind",)))
+    monkeypatch.setattr(af, "spec_for", never)
+    rule_result = {"items": [{"field_name": "fuel_type", "normalized_value": "propane", "record_index": None}]}
+    targets = [{"field_id": "fuel_type"}, {"field_id": "activity_quantity"}]
+    _, _, held, _ = af.AiFirstExtraction(None).combine(read, rule_result, targets, af.GAS_TYPE, [])  # type: ignore[arg-type]
+    assert held is None  # NATURAL_GAS would hold it ("a different fuel"); the toy spec does not check fuel
+
+
+def _row(date: str, qty: int, line: str, located: bool = True) -> af.AiRecord:
+    record = _record(transaction_date=date, meter_number="VAN-7")
+    record.add(af.Value("activity_quantity", str(qty), qty, "gal", {"source_reference_id": line}, 0.8, located))
+    return record
+
+
+def test_no_merge_still_joins_a_row_read_in_two_parts() -> None:
+    spec = _toy(period=("transaction_date",), merge=False)
+    repeated = af.merge_records([[_row("2026-03-02", 40, "p1:l9")], [_row("2026-03-02", 40, "p1:l9")]], spec)
+    assert len(repeated) == 1 and not repeated[0].conflicts
+    two = af.merge_records([[_row("2026-03-02", 40, "p1:l9")], [_row("2026-03-02", 35, "p2:l1")]], spec)
+    assert len(two) == 2  # two fill-ups the same day, on two printed rows
+    unplaced = af.merge_records([[_row("2026-03-02", 40, "x", False)], [_row("2026-03-02", 40, "x", False)]], spec)
+    assert len(unplaced) == 2  # no line to prove it is the same row: both kept for a person
+
+
+def test_from_record_with_an_allowed_set_still_holds_another_fuel() -> None:
+    contradiction = af.AiFirstExtraction._contradiction
+    spec = _toy(kind_value=af.FROM_RECORD, allowed_kind_values=frozenset({"diesel", "gasoline"}))
+    ok = af.Read(kinds=[("fuel_log", "Log", "L1")], records=[_record(fuel_type="diesel"), _record(fuel_type="gasoline")])
+    bad = af.Read(kinds=[("fuel_log", "Log", "L1")], records=[_record(fuel_type="diesel"), _record(fuel_type="coal")])
+    assert contradiction(ok, [], [], spec) == []
+    assert contradiction(bad, [], [], spec) == ["Sustentra's AI read a fuel other than fuel"]
+    assert af.AiFirstExtraction._kind_value(ok, spec, [], "D") is None  # each record keeps its own fuel
+
+
+def test_the_record_key_uses_the_spec_s_key_fields() -> None:
+    get = _record(vehicle_id="VAN 7", meter_number="M-1", transaction_date="2026-03-02").get
+    assert af._key_text(2, get) == "r2:M-1"
+    assert af._key_text(2, get, ("transaction_date",), ("vehicle_id", "meter_number")) == "r2:VAN_7:2026-03-02..2026-03-02"
