@@ -914,7 +914,8 @@ class EvidenceTreeService:
             "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},
                                                               loaded.company),
             "values": values,
-            "accepted_values": accepted_values.accepted_values(on_line, decisions or {}, self._quantity_source),
+            "accepted_values": accepted_values.accepted_values(on_line, decisions or {}, self._quantity_source,
+                                                                self._value_place),
             "rows": rows,
             "columns": self._columns(rows),
             "activity_quantity_note": self._activity_note(line),
@@ -984,6 +985,25 @@ class EvidenceTreeService:
 
         item = record.fields.get("activity_quantity")
         return EvidenceTreeService._source(item) if item is not None else {}
+
+    @staticmethod
+    def _value_place(doc: DocState, record: ReviewedRecord, field_name: str) -> dict[str, Any] | None:
+        """Where one value of a record was read, for the Accepted values table: its document, the page (or sheet and
+        cell) and the highlight (the box on the page; the place the reviewer gave when they saved the value, else where
+        the read found it). None when the record has no such value."""
+
+        item = record.fields.get(field_name)
+        if item is None or item.candidate_id is None:
+            return None
+        ref = item.reviewed_location or item.source_reference or {}
+        page = ref.get("page_number")
+        box = ref.get("bounding_box")
+        line = ref.get("line")
+        return {"document_id": doc.document_id, "file_name": doc.document.get("file_name"),
+                "candidate_id": item.candidate_id, "page": page if isinstance(page, int) and page > 0 else None,
+                "sheet": ref.get("sheet_name") or None, "cell": ref.get("cell_or_range") or None,
+                "line": line if isinstance(line, int) and line > 0 else None,
+                "highlight": box if isinstance(box, dict) else None}
 
     @staticmethod
     def _ai_read(item: Any, with_read: bool = True) -> dict[str, Any]:

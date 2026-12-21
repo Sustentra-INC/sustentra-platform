@@ -1,5 +1,9 @@
 # Changelog
 
+## Data point review rules: every value links to its source (PRO-107, 21 Dec 2026)
+
+No migration, no AI call. **No number changes.** In `accepted_values.rows[]` (schedule) each quantity in `activity_quantity` and each entry of `other_values` now carries `source` (`{document_id, file_name, candidate_id, page, sheet, cell, line, highlight}`, or `null` when the record has no field for it), from Claire's "Data Point Review" rule G10/H10 ("Each value stores its document, page and highlight location"). The row's `source` is unchanged. Line history (G7/H7) is the schedule's existing `history[]`; the page is read only (G6/H6): no write route. See [verification.md](verification.md#get-apiv1engagementsengagement_idcalculation-linesline_keyschedule--live-on-staging).
+
 ## Accepted values: one table per calculation line (PRO-105, 21 Dec 2026)
 
 No migration, no AI call. **No number changes.** `GET /api/v1/engagements/{id}/calculation-lines/{line_key}/schedule` gains `accepted_values` (`{columns, rows}`): one row per accepted record (the document's record of PRO-101, while its Accept stands), sorted by Period / Date, with `period_date`, `activity_quantity` (number and unit, one per line), `other_values`, `description`, `source` (document, quantity location) and `accepted_by` (`{name, at}`), as in Claire's "Data Point Review" sheet, rows 8-15 and F2:H10 (see [verification.md](verification.md#get-apiv1engagementsengagement_idcalculation-linesline_keyschedule--live-on-staging)). **Removed:** the days column: `values[].days` and `rows[].date.days` are no longer sent (`counted_share` is unchanged). Ask Sustentra's schedule lookup no longer lists `days` per value.

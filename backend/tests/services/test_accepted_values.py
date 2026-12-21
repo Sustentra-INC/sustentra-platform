@@ -36,8 +36,8 @@ def _table(store: FakeStore, decisions: dict) -> dict:
 
 
 def test_one_row_per_accepted_record_sorted_by_period_with_the_sheets_columns() -> None:
-    store = _store(("BILL-B", _gas(280, "2025-02-16", "2025-03-15")), ("BILL-A", _gas(310, "2025-01-16", "2025-02-15")),
-                   ("BILL-N", _gas(90, "2025-04-01", "2025-04-30")))
+    store = _store(("BILL-B", _gas(280, "2025-02-16", "2025-03-15", heat_content=1036)),
+                   ("BILL-A", _gas(310, "2025-01-16", "2025-02-15")), ("BILL-N", _gas(90, "2025-04-01", "2025-04-30")))
     decisions = {
         "BILL-B": _signed(store, "BILL-B", _draft(store, "BILL-B", "2025-02-16", "2025-03-15", 280,
                                                     description="Winter bill", other_values=[
@@ -50,9 +50,15 @@ def test_one_row_per_accepted_record_sorted_by_period_with_the_sheets_columns() 
     assert table["columns"] == ["period_date", "activity_quantity", "other_values", "description", "source", "accepted_by"]
     first, second = table["rows"]
     assert first["period_date"] == "01/16/25 – 02/15/25" and second["period_date"] == "02/16/25 – 03/15/25"
-    assert first["activity_quantity"] == [{"number": 310, "unit": "MMBtu"}, {"number": 3100, "unit": "therm"}]
+    place = {"document_id": "BILL-A", "file_name": "BILL-A.pdf", "candidate_id": "BILL-A:1:activity_quantity", "page": 1,
+             "sheet": None, "cell": None, "line": None, "highlight": None}
+    # each value carries its own source; the second quantity here has no field on the read, so no place is stored
+    assert first["activity_quantity"] == [{"number": 310, "unit": "MMBtu", "source": place},
+                                          {"number": 3100, "unit": "therm", "source": None}]
     assert first["other_values"] == [] and first["description"] is None
-    assert second["other_values"] == [{"label": "Heat content (HHV)", "number": 1036, "unit": "Btu/scf", "value": None}]
+    assert second["other_values"] == [{"label": "Heat content (HHV)", "number": 1036, "unit": "Btu/scf", "value": None,
+                                       "source": {**place, "document_id": "BILL-B", "file_name": "BILL-B.pdf",
+                                                  "candidate_id": "BILL-B:1:heat_content"}}]
     assert second["description"] == "Winter bill"
     assert first["source"] == {"document_id": "BILL-A", "file_name": "BILL-A.pdf",
                                "candidate_id": "BILL-A:1:activity_quantity", "page": 1, "sheet": None, "cell": None}
@@ -88,3 +94,45 @@ def test_the_days_column_is_gone_and_the_older_keys_stay() -> None:
     assert schedule is not None
     assert "days" not in schedule["rows"][0]["date"] and "days" not in schedule["values"][0]
     assert {"values", "rows", "coverage", "columns", "history"} <= set(schedule)
+
+
+def test_each_value_carries_its_own_highlight_the_reviewers_place_winning_over_the_reads() -> None:
+    store = _store(("BILL-A", _gas(310, "2025-01-16", "2025-02-15", heat_content=1036)))
+    box = {"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.02}
+    for item in store.results["BILL-A"][0]["items"]:
+        if item["field_name"] == "activity_quantity":
+            item["source_reference"] = {"document_id": "BILL-A", "page_number": 2, "bounding_box": box}
+    for review in store.reviews["BILL-A"]:  # the reviewer drew the heat content on page 3
+        if review["field_name"] == "heat_content":
+            review["reviewed_location"] = {"kind": "page", "page_number": 3, "bounding_box": {**box, "y": 0.5}}
+    draft = _draft(store, "BILL-A", "2025-01-16", "2025-02-15", 310, other_values=[
+        {"id": "o1", "type": "heat_content", "label": "Heat content (HHV)", "number": 1036, "unit": "Btu/scf", "value": None},
+        {"id": "o2", "type": "other_value", "label": "Note", "number": None, "unit": None, "value": "x"}])
+    row = _table(store, {"BILL-A": _signed(store, "BILL-A", draft)})["rows"][0]
+    assert (row["activity_quantity"][0]["source"]["page"], row["activity_quantity"][0]["source"]["highlight"]) == (2, box)
+    heat, generic = row["other_values"]
+    assert (heat["source"]["page"], heat["source"]["highlight"]) == (3, {**box, "y": 0.5})
+    assert generic["source"] is None  # a value the reviewer made: the read has no field, so no place is stored
+
+
+def test_the_line_history_lists_every_accept_with_who_and_when() -> None:
+    store = _store(("BILL-A", _gas(310, "2025-01-16", "2025-02-15")))
+    for review in store.reviews["BILL-A"]:
+        review.update(reviewer_id="ana@example.com", reviewed_at="2025-04-02T10:00:10Z")
+    schedule = _tree_service(store).schedule(_engagement(), _own, GAS_KC, {})
+    assert schedule is not None
+    accepts = [h for h in schedule["history"] if h["action"] == "accepted"]
+    assert accepts and all(h["actor_name"] and h["at"] for h in accepts)
+
+
+def test_the_line_history_lists_a_value_the_reviewer_added_with_who_and_when() -> None:
+    store = _store(("BILL-A", _gas(310, "2025-01-16", "2025-02-15")))
+    for review in store.reviews["BILL-A"]:
+        if review["field_name"] == "activity_quantity":  # the read found nothing; the reviewer keyed 310
+            review.update(decision="edited", reviewed_value=310, reviewed_unit="MMBtu", reviewer_id="ana@example.com",
+                          reviewed_at="2025-04-02T10:00:10Z", candidate_snapshot={**review["candidate_snapshot"],
+                                                                                    "normalized_value": None})
+    schedule = _tree_service(store).schedule(_engagement(), _own, GAS_KC, {})
+    assert schedule is not None
+    added = [h for h in schedule["history"] if h["action"] == "added"]
+    assert len(added) == 1 and added[0]["actor_name"] and added[0]["at"] == "2025-04-02T10:00:10Z"

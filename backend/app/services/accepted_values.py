@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from backend.app.services import document_record as rec
+from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.calc_trace.panel_shape import period_text
 from backend.app.services.reviewed_evidence import ReviewedRecord
 
@@ -46,14 +47,27 @@ def _pair(pair: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"number": pair.get("number"), "unit": pair.get("unit")}
 
 
-def row_of(document_id: str, file_name: str | None, source: Any, found: dict[str, Any]) -> dict[str, Any]:
+def _with_source(pair: dict[str, Any] | None, field_name: str | None, place_of: Any) -> dict[str, Any] | None:
+    """The value with where it was read (``place_of(field name)``: the document, page, sheet and cell, and the highlight);
+    ``source`` is None for a value the read has no field for (the reviewer made it) or no place was stored for."""
+
+    if pair is None:
+        return None
+    return {**pair, "source": place_of(field_name) if field_name else None}
+
+
+def row_of(document_id: str, file_name: str | None, source: Any, found: dict[str, Any],
+           place_of: Any = lambda _field: None) -> dict[str, Any]:
     draft, signed = found["draft"], found["signed"]
     if draft["date_kind"] == rec.DATE:
         period = period_text(draft.get("date"), draft.get("date"))
     else:
         period = period_text(draft.get("period_start"), draft.get("period_end"))
-    quantities = [p for p in (_pair(draft.get("quantity")), _pair(draft.get("quantity_second"))) if p is not None]
-    others = [{"label": o.get("label"), "number": o.get("number"), "unit": o.get("unit"), "value": o.get("value")}
+    quantities = [p for p in (_with_source(_pair(draft.get("quantity")), "activity_quantity", place_of),
+                              _with_source(_pair(draft.get("quantity_second")), ALTERNATE_FIELD, place_of))
+                  if p is not None]
+    others = [{"label": o.get("label"), "number": o.get("number"), "unit": o.get("unit"), "value": o.get("value"),
+               "source": place_of(rec.FIELD_OF_OTHER[o["type"]]) if o.get("type") in rec.FIELD_OF_OTHER else None}
               for o in draft.get("other_values") or []]
     return {
         "period_date": period,
@@ -88,10 +102,11 @@ def columns_of(rows: list[dict[str, Any]]) -> list[str]:
 
 
 def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], decisions: dict[str, dict[str, Any]],
-                    source_of: Any) -> dict[str, Any]:
+                    source_of: Any, place_of: Any = None) -> dict[str, Any]:
     """``on_line``: (document, the records of it on the line). One row for each document whose record (its first
     record, as ``document_record`` builds it) is on the line and accepted. ``source_of(record)``: where the
-    record's activity quantity was read (page, sheet and cell)."""
+    record's activity quantity was read (page, sheet and cell). ``place_of(record, field name)``: where one value of the
+    record was read, with its document and highlight, or None."""
 
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -107,6 +122,7 @@ def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], decisions: 
         if found is None:
             continue
         seen.add(doc.document_id)
-        rows.append(row_of(doc.document_id, doc.document.get("file_name"), source_of(mine), found))
+        rows.append(row_of(doc.document_id, doc.document.get("file_name"), source_of(mine), found,
+                           (lambda name, rec_=mine, d=doc: place_of(d, rec_, name)) if place_of else (lambda _n: None)))
     rows.sort(key=sort_key)
     return {"columns": columns_of(rows), "rows": rows}
