@@ -1,5 +1,9 @@
 # Changelog
 
+## A request can be raised from a calculation line (PRO-109, 20 Dec 2026)
+
+No migration, no new route, no AI call. **No number changes.** `POST /api/v1/engagements/{id}/requests` accepts `source.origin: "calculation_line"` with `source.lineKey` (required) and `source.inputId` (optional); both are kept on the request, returned in the request and in the Requests tree/thread summaries, and written as ids to the `request_created` audit event. Other origins reject both fields (422). The frontend's "Add to request" button after Accept calls this; see [requests.md](requests.md).
+
 ## Stationary combustion gases come as CO₂, CH₄, N₂O (PRO-108, 20 Dec 2026)
 
 No migration, no new route, no AI call. **No number changes.** The per-gas lists on the stationary panel were CH₄, N₂O, CO₂; they are now CO₂, CH₄, N₂O: `results.share_adjusted.mass_t` and `.co2e_t` (key order), the trace blocks `results.gas.<gas>.mass` / `.co2e` (and `results.gas.CO2.biogenic`, which now follows the CO₂ `co2e` block at the head of the list), and the terms of `results.gas_total`. See [verification.md](verification.md#get-apiv1engagementsengagement_idrecalculationlinesline_keytrace).

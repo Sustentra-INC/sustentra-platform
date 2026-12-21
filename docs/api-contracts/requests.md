@@ -37,7 +37,8 @@ Returned by every action. Fields the client writes: `id`, `type`, `whatIsNeeded`
 |---|---|
 | `type` | `missing_document`, `replace_document`, `missing_data`, `clarify`, `confirm_or_restate` |
 | `state` | `not_yet_sent` (draft) -> `requested` (sent) -> `resolved` -> (reopen) `requested`; or `withdrawn` from `not_yet_sent` / `requested` |
-| `source.origin` | `workspace_document`, `review_value`, `expected_item`, `data_point`, `methodology_row`; `requests_tab` `[live on staging]` |
+| `source.origin` | `workspace_document`, `review_value`, `expected_item`, `data_point`, `methodology_row`; `requests_tab` `[live on staging]`; `calculation_line` (PRO-109) |
+| `source.lineKey`, `source.inputId` | PRO-109: only for `origin: "calculation_line"` (`lineKey` required, the key of the calculation line as in `/calculation-lines/{line_key}/...`; `inputId` optional, the line's input id). Absent on every other request. Returned unchanged in the request and in the Requests tree/thread summaries |
 | `requestNumber`, `lineNumber` | `null` until sent. The number is shared by the requests sent together; the line number is their position in that request |
 | `resolution` | `null` or `{at, by, link, note}` |
 | `assignees`, `client_contacts` | BE-10: present once set (lists of ids; absent until the request was created with them or `PATCH .../people` ran). Never shown to a client |
@@ -113,6 +114,7 @@ Raise a request (starts as a draft, `not_yet_sent`).
 
 - Side effects: audit `request_created` (`ask_id`, `type`, `origin`, `follow_up_of`, `category`, and `has_files: true` for a create with files; never the text or file names). BE-10: a `request_assigned` notification (and email) to each assignee other than the caller.
 - Idempotency: the client-chosen `id` makes a double submit safe: the second call is `409`, treat it as "already created".
+- UI notes: PRO-109, **"Add to request" on the calculation panel** (after Accept): `POST` a new request with `source: { origin: "calculation_line", itemLabel: <title>, lineKey: <the line's key>, inputId: <optional input id> }`, `type`, `whatIsNeeded`, optional `category`. It starts as a draft (`not_yet_sent`); drafts are grouped into one numbered request when sent with `POST .../requests/send`, so "add to an existing draft" means sending it together with the other drafts. The audit event `request_created` also carries `line_key` and `input_id` (ids only). 422 when `lineKey` is missing or malformed for this origin, or given for another origin.
 - UI notes: "Add to requests" on a document, a value, an expected item or a Methodology row; and "New request" on the Requests tab `[live on staging]` with `origin: "requests_tab"` and `source.itemLabel` as the title.
 
 ## PATCH /api/v1/engagements/{engagement_id}/requests/{ask_id}  `[live on staging]`

@@ -238,3 +238,24 @@ def test_timestamps_use_the_browsers_format_so_they_sort_with_browser_ones() -> 
     assert ISO_MS.match(rs.stamp(datetime.now(UTC)))
     for event in _ask("resolved", number=1)["history"]:
         assert ISO_MS.match(event["at"])
+
+
+def test_a_calculation_line_source_keeps_its_line_and_input() -> None:
+    from pydantic import ValidationError
+
+    from backend.app.api.requests import AskSourceIn
+
+    at = datetime(2026, 12, 20, tzinfo=UTC)
+    ok = AskSourceIn(origin="calculation_line", itemLabel="Gas", lineKey="scope1:stationary:natural-gas:kent",
+                     inputId="doc::1")
+    ask = rs.new_ask("ASK-1", {"type": "clarify", "whatIsNeeded": "x", "source": ok.model_dump()}, RAISER, at)
+    assert ask["source"]["lineKey"] == "scope1:stationary:natural-gas:kent" and ask["source"]["inputId"] == "doc::1"
+    plain = rs.new_ask("ASK-2", {"type": "clarify", "whatIsNeeded": "x",
+                                 "source": {"origin": "requests_tab", "itemLabel": "t"}}, RAISER, at)
+    assert "lineKey" not in plain["source"]
+    for bad in ({"origin": "calculation_line", "itemLabel": "x"},
+                {"origin": "calculation_line", "itemLabel": "x", "lineKey": "no/slash"},
+                {"origin": "requests_tab", "itemLabel": "x", "lineKey": "a:b"},
+                {"origin": "calculation_line", "itemLabel": "x", "lineKey": "a:b", "inputId": ""}):
+        with pytest.raises(ValidationError):
+            AskSourceIn(**bad)
