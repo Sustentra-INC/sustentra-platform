@@ -709,7 +709,7 @@ class AiFirstExtraction:
               file_name: str, org_text: str, engagement_id: str, started: float) -> Read:
         org_id = uuid.UUID(org_text)
         ledger = self._ai.ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, str(rule_result.get("document_id") or parser_output.get("document_id") or "") or None)
         max_chars = dp.part_chars(settings.ai_part_tokens, RESERVED_TOKENS)
 
         def parts() -> Iterator[dp.Part]:

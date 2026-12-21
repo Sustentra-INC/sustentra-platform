@@ -171,7 +171,7 @@ def _timed_values(seconds_a_call: float, **over: Any) -> tuple[Any, Scripted]:
 
 def test_a_2000_page_document_is_read_whole_when_the_reader_has_the_time() -> None:
     # Queued, a reader run of 7,200 s: 400 parts at 10 s each end well inside 80% of it (5,760 s).
-    outcome, claude = _timed_values(10.0, s1_reader_max_run_seconds=7_200)
+    outcome, claude = _timed_values(10.0, s1_reader_max_run_seconds=7_200, ai_max_parts_per_document=400)
     assert len(claude.calls) == 400 and outcome.not_read is None and outcome.windows_read == 400
 
 

@@ -961,7 +961,8 @@ class AiExtraction:
         if not asked:
             return AssistOutcome(extraction_result, check=None if check is None else CheckCoverage(stop="not_asked"))
         ledger = self._ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd if check is None else check.cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, str(extraction_result.get("document_id") or parser_output.get("document_id") or "") or None,
+                             None if check is None else check.cap_usd)
         capped = spend.reached(fresh=False)
         max_chars = part_chars(settings)
 
@@ -1122,7 +1123,8 @@ class AiExtraction:
             if gap.get("field_id") and str(gap["field_id"]) not in fields:
                 fields[str(gap["field_id"])] = _ask(gap, "missing")
         ledger = self._ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd if check is None else check.cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, str(extraction_result.get("document_id") or parser_output.get("document_id") or "") or None,
+                             None if check is None else check.cap_usd)
         confidence_of = _confidence_of(parser_output)
         convention = pn.convention_of(line.text for line in lines)
         decimal_comma = convention.decimal_comma

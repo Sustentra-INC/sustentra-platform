@@ -267,24 +267,61 @@ def deadline_for(settings: Any, started: float, clock: Callable[[], float]) -> D
 class SpendLedger(Protocol):
     def month_spend_microusd(self, org_id: uuid.UUID) -> int: ...
 
+    # Optional: a ledger without it (a fake) leaves the per-document limits to this read's own count.
+    # def document_usage(self, org_id: uuid.UUID, document_id: str) -> tuple[int, int]: ...
+
 
 class Spend:
-    """The one monthly limit, checked before every part: this month's spend as the ledger has it (AI and scans,
-    so a scan paid while the document is read counts too), and never less than what this read has cost so far."""
+    """The limits checked before every part: the one monthly limit (this month's spend as the ledger has it, AI and
+    scans, so a scan paid while the document is read counts too, and never less than what this read has cost so far),
+    and, when ``document_id`` is given, the per-document limits: the document's AI cost across all features and passes
+    (``ai_max_usd_per_document``) and the number of AI calls made for it (``ai_max_parts_per_document``). Either
+    stop reads like the monthly one: ``reached()`` is true and the caller keeps what it read and says it read in part."""
 
-    def __init__(self, ledger: SpendLedger, org_id: uuid.UUID, cap_usd: float) -> None:
+    def __init__(self, ledger: SpendLedger, org_id: uuid.UUID, cap_usd: float, *, document_id: str | None = None,
+                 document_cap_usd: float | None = None, max_parts: int | None = None) -> None:
         self._ledger, self._org_id, self._cap = ledger, org_id, cap_usd
+        self._document_id = document_id or None
+        self._document_cap, self._max_parts = document_cap_usd, max_parts
         self.at_start = ledger.month_spend_microusd(org_id)
         self.cost = 0  # micro-USD this read has spent
+        self.calls = 0  # replies this read has paid for
+        self._doc_cost_at_start, self._doc_calls_at_start = self._document_usage()
+
+    def _document_usage(self) -> tuple[int, int]:
+        usage = getattr(self._ledger, "document_usage", None)
+        if self._document_id is None or usage is None or (self._document_cap is None and self._max_parts is None):
+            return 0, 0
+        cost, calls = usage(self._org_id, self._document_id)
+        return max(0, int(cost)), max(0, int(calls))
 
     def reached(self, *, fresh: bool = True) -> bool:
         spent = self.at_start + self.cost
         if fresh:
             spent = max(spent, self._ledger.month_spend_microusd(self._org_id))
-        return ai_usage.cap_reached(spent, self._cap)
+        if ai_usage.cap_reached(spent, self._cap):
+            return True
+        if self._document_id is None:
+            return False
+        doc_cost, doc_calls = self._doc_cost_at_start + self.cost, self._doc_calls_at_start + self.calls
+        if fresh:
+            seen_cost, seen_calls = self._document_usage()
+            doc_cost, doc_calls = max(doc_cost, seen_cost), max(doc_calls, seen_calls)
+        return ((self._document_cap is not None and doc_cost >= round(self._document_cap * ai_usage.MICRO))
+                or (self._max_parts is not None and doc_calls >= self._max_parts))
 
     def add(self, reply: Any) -> None:
         self.cost += int(getattr(reply, "cost_microusd", 0) or 0)
+        self.calls += 1
+
+
+def spend_for(ledger: SpendLedger, org_id: uuid.UUID, settings: Any, document_id: str | None,
+              cap_usd: float | None = None) -> Spend:
+    """The ``Spend`` every AI read of one document uses: the monthly limit (``cap_usd``, or the setting) and the
+    document's own limits from the settings."""
+
+    return Spend(ledger, org_id, settings.ai_monthly_cap_usd if cap_usd is None else cap_usd, document_id=document_id,
+                 document_cap_usd=settings.ai_max_usd_per_document, max_parts=settings.ai_max_parts_per_document)
 
 
 def read_in_part(not_read: str, reason: str = LIMIT_REASON) -> str:

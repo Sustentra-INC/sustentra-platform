@@ -147,6 +147,12 @@ class Settings(BaseSettings):
     # stops at 80% of S1_READER_MAX_RUN_SECONDS and says which pages it did not read. Needs AI_SUGGESTIONS_ENABLED.
     ai_part_tokens: int = Field(default=40_000, ge=4_000, le=150_000)
     ai_window_pages: int = Field(default=5, ge=1, le=20)
+    # Per document, all AI features together (AI-first, gap-fill, routing, facility, value check, split), checked before
+    # each call against that document's ai_usage rows: one huge file cannot spend the organization's monthly cap. A stop
+    # reads like the monthly one (kept what was read, "read in part"). Deployed from /<env>/ai_max_usd_per_document and
+    # /<env>/ai_max_parts_per_document when they exist.
+    ai_max_usd_per_document: float = Field(default=2.0, gt=0)
+    ai_max_parts_per_document: int = Field(default=300, ge=1, le=5000)
     # Inline mode (S1_PROCESSING=inline) reads inside the upload request: no part starts after this many seconds.
     ai_inline_budget_seconds: int = Field(default=60, ge=10, le=600)
 

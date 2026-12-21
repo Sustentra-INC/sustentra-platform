@@ -140,6 +140,8 @@ Claude yet, and the feature is off everywhere.
 | `AI_WINDOW_PAGES` | `5` | Claude reading (values): at most this many pages in one part. |
 | `AI_INLINE_BUDGET_SECONDS` | `60` | Inline mode (inside the upload request): no part starts after this many seconds; the pages left are marked `ai_read_in_part`. |
 | `AI_MONTHLY_CAP_USD` | `25` | Per-organization monthly cap (UTC calendar month; enforced before each call against the `ai_usage` ledger, which records every call; used by Methodology review prefill). |
+| `AI_MAX_USD_PER_DOCUMENT` | `2` | Per-document ceiling on Sustentra's AI reads, in USD: the document's whole `ai_usage` total (every feature and pass: AI-first, gap-fill, routing shadow, facility, agreement check, split) is checked before each call (`document_parts.Spend`, the same guard as the monthly cap). About 8% of the default monthly cap, so one huge file cannot use the organization's month; a bill or statement costs cents. At the ceiling the read stops exactly like the monthly cap: what was read is kept, the `ai_read_in_part` warning names the pages not read, and nothing extra is recorded. Deployed from `/<env>/ai_max_usd_per_document` when it exists. |
+| `AI_MAX_PARTS_PER_DOCUMENT` | `300` | Per-document cap on the number of AI calls (parts) made for one document, counted from its `ai_usage` rows across features and passes. 300 is about 1,500 pages at 5 pages a part or 6,000 log rows at 20 records a call; a normal bill or statement is under 30. Stops like the cost ceiling. Deployed from `/<env>/ai_max_parts_per_document` when it exists. |
 | `AI_AGREEMENT_CHECK_ENABLED` | `false` | The agreement check (see "The agreement check" below): a second, independent AI read labels each rule value `agree`, `disagree`, `ai_silent` or `not_checked`. Needs `AI_SUGGESTIONS_ENABLED`. A document the rule reader halted on is read by the AI too; its values are all `ai_suggested`, and the halt stands unless the AI confirms the kind and finds records. Not in the deploy files; off, nothing changes. |
 | `AI_AGREEMENT_CHECK_MAX_CALLS` | `10` | The check's calls per document (a log is sampled evenly). |
 | `AI_AGREEMENT_CHECK_CAP_FRACTION` | `0.8` | The check stops at this fraction of `AI_MONTHLY_CAP_USD`; the unread values are `not_checked`, never partly read. |
@@ -355,7 +357,7 @@ means several.
    logger at INFO, because at DEBUG the SDK logs whole request bodies.
 
 The optional String parameters `/<env>/ai_suggestions_enabled`, `/<env>/ai_provider`,
-`/<env>/ai_model`, `/<env>/ai_bedrock_model_id`, `/<env>/ai_monthly_cap_usd`, `/<env>/s1_ai_routing_shadow` and `/<env>/s1_split_mixed_pdfs` are written to `app.env` the same way,
+`/<env>/ai_model`, `/<env>/ai_bedrock_model_id`, `/<env>/ai_monthly_cap_usd`, `/<env>/s1_ai_routing_shadow`, `/<env>/s1_split_mixed_pdfs`, `/<env>/ai_max_usd_per_document` and `/<env>/ai_max_parts_per_document` are written to `app.env` the same way,
 when they exist.
 
 ### Runbook

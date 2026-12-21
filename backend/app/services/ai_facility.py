@@ -285,7 +285,7 @@ class AiFacility:
             return None if kept.get("none") else _from_record(kept)
         org_id = uuid.UUID(org_text)
         ledger = self._ledger or DbLedger(feature=FEATURE)
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, document_id or str(parser_output.get("document_id") or "") or None)
         capped = spend.reached(fresh=False)
         try:
             engagement_uuid: uuid.UUID | None = uuid.UUID(engagement_id)

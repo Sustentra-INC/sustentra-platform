@@ -173,6 +173,10 @@ class DbLedger:
         with tenant_transaction(S1Scope.tenant(org_id), self._engine) as conn:
             return ai_usage.month_spend_microusd_sync(conn, org_id)
 
+    def document_usage(self, org_id: uuid.UUID, document_id: str) -> tuple[int, int]:
+        with tenant_transaction(S1Scope.tenant(org_id), self._engine) as conn:
+            return ai_usage.document_usage_sync(conn, org_id, document_id)
+
     def record(self, *, org_id: uuid.UUID, engagement_id: uuid.UUID | None, provider: str,
                reply: StructuredReply[Any], document_id: str | None = None) -> None:
         with tenant_transaction(S1Scope.tenant(org_id), self._engine) as conn:
@@ -321,7 +325,7 @@ class AiRouting:
         if not lines:
             return RoutingResult("off")
         # The cap check: its own short transaction, closed before the call; again before every later part.
-        spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
+        spend = dp.spend_for(ledger, org_id, settings, document_id)
         capped = spend.reached(fresh=False)
         max_chars = part_chars(settings)
         log = ai_read_progress.open_log(
