@@ -123,3 +123,96 @@ def test_ai_first_two_sites_are_two_records_and_each_agrees_with_the_rules() -> 
     assert outcome.outcome.result["record_count"] == 2
     assert not any(AI_DISAGREES in i["validation_flags"] for i in quantities.values())
     assert {i["normalized_value"] for i in items if i["field_name"] == "facility_name"} == {"Mill Road Depot", "Cedar Annex"}
+
+
+# --- review follow-ups: what counts as a site, several tables, periods after the table, total rows, page breaks ----
+
+def test_a_facility_or_location_heading_does_not_make_a_bill_two_site() -> None:
+    """A single-site bill with a head-office "Facility:" or "Location:" heading and another address reads as before."""
+
+    for label in ("Facility", "Location"):
+        office = f"{label}: Orchard Lane Head Office | 500 King St, Fairview, CO 80010\n"
+        assert [r["mwh"] for r in sites(HEAD + office + SITE_A)] == [28.4]
+        assert [r["mwh"] for r in sites(HEAD + SITE_A.replace("Site:", f"{label}:"))] == [28.4]
+
+
+def test_a_service_location_heading_counts_as_a_site() -> None:
+    renamed = (HEAD + SITE_A.replace("Site:", "Service location:") + SITE_B.replace("Site:", "Service location:"))
+    assert sorted(r["mwh"] for r in sites(renamed)) == [7.25, 28.4]
+
+
+PEAKS = ("Meter\tRead type\tOn-peak kWh\n" "EM-5002\tActual\t3,000\n"
+         "Meter\tRead type\tOff-peak kWh\n" "EM-5002\tActual\t4,250\n")
+
+
+def _site_b_with(tables: str) -> str:
+    head, _, rest = SITE_B.partition("Meter\tRead type")
+    return head + tables + "Site total - Cedar Annex\t$1,100.00\n"
+
+
+def test_on_peak_and_off_peak_tables_of_one_site_are_summed() -> None:
+    read = sites(HEAD + SITE_A + _site_b_with(PEAKS))
+    assert sorted(r["mwh"] for r in read) == [7.25, 28.4]
+    assert {r["facility"] for r in read} == {"Mill Road Depot", "Cedar Annex"}
+    full = _read(text_bill(HEAD + SITE_A + _site_b_with(PEAKS)))
+    assert any("summed_time_of_use" in (r["flags"] or []) for r in full)
+
+
+def test_two_tables_that_are_not_parts_of_one_usage_hold_the_bill() -> None:
+    unclear = ("Meter\tRead type\tUsage kWh\n" "EM-5002\tActual\t3,000\n"
+               "Meter\tRead type\tUsage kWh\n" "EM-5002\tActual\t4,250\n")
+    assert sites(HEAD + SITE_A + _site_b_with(unclear)) == []
+
+
+def test_tables_of_different_meters_are_each_a_record() -> None:
+    meters = ("Meter\tRead type\tUsage kWh\n" "EM-5002\tActual\t3,000\n"
+              "Meter\tRead type\tUsage kWh\n" "EM-5003\tActual\t4,250\n")
+    assert sorted(r["mwh"] for r in sites(HEAD + SITE_A + _site_b_with(meters))) == [3.0, 4.25, 28.4]
+
+
+def test_a_period_printed_after_the_meter_table_is_the_sites_own() -> None:
+    after = SITE_B.replace("Description\tQuantity", "Service period: 04/20/2025 to 05/19/2025\nDescription\tQuantity")
+    read = {r["facility"]: (r["start"], r["end"]) for r in sites(HEAD + SITE_A + after)}
+    assert read["Cedar Annex"] == ("2025-04-20", "2025-05-19")
+    assert read["Mill Road Depot"] == ("2025-05-01", "2025-05-31")
+
+
+def test_two_different_periods_inside_one_site_hold_the_bill() -> None:
+    two = SITE_B.replace("Account HEC 88-1000-027", "Service period: 04/20/2025 to 05/19/2025\nAccount HEC 88-1000-027") \
+        .replace("Description\tQuantity", "Service period: 05/20/2025 to 06/19/2025\nDescription\tQuantity")
+    assert sites(HEAD + SITE_A + two) == []
+
+
+def test_a_total_row_in_a_site_table_is_not_a_second_record() -> None:
+    meters = ("Meter\tRead type\tPrevious\tCurrent\tUsage kWh\n" "EM-5002\tActual\t1\t2\t3,000\n"
+              "EM-5003\tActual\t1\t2\t4,250\n" "Site total\tActual\t1\t2\t7,250\n")
+    assert sorted(r["mwh"] for r in sites(HEAD + SITE_A + _site_b_with(meters))) == [3.0, 4.25, 28.4]
+
+
+def test_a_total_row_that_is_not_the_sum_holds_the_bill() -> None:
+    meters = ("Meter\tRead type\tPrevious\tCurrent\tUsage kWh\n" "EM-5002\tActual\t1\t2\t3,000\n"
+              "EM-5003\tActual\t1\t2\t4,250\n" "Site total\tActual\t1\t2\t9,999\n")
+    assert sites(HEAD + SITE_A + _site_b_with(meters)) == []
+
+
+def _paged(text: str) -> dict[str, Any]:
+    """The same bill as one page, with a page break after the second site's heading."""
+
+    bill = text_bill(text)
+    lines = text.split("\n")
+    cut = next(i for i, line in enumerate(lines) if line.startswith("Site: Cedar Annex")) + 1
+    first, second = "\n".join(lines[:cut]), "\n".join(lines[cut:])
+    pages = [{"page_number": 1, "text": first}, {"page_number": 2, "text": second}]
+    blocks = [{"block_id": f"b{n}", "page_number": n, "text": t, "confidence": None, "bounding_box": None,
+               "source_reference_id": None} for n, t in ((1, first), (2, second))]
+    return {**bill, "pages": pages, "text_blocks": blocks}
+
+
+def test_a_heading_at_the_foot_of_a_page_is_read_with_its_table_on_the_next() -> None:
+    out = _read(_paged(HEAD + SITE_A + SITE_B))
+    assert sorted((r["mwh"], r["facility"]) for r in out) == [(7.25, "Cedar Annex"), (28.4, "Mill Road Depot")]
+
+
+def test_the_summary_is_never_taken_as_a_sites_table() -> None:
+    no_table = "Site: Cedar Annex\t22 Cedar Court, Suite 4, Rosedale, CO 80020\nNo usage this month.\n"
+    assert sites(HEAD + SITE_A + no_table + SUMMARY) == []
