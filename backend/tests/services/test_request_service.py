@@ -250,12 +250,15 @@ def test_a_calculation_line_source_keeps_its_line_and_input() -> None:
                      inputId="doc::1")
     ask = rs.new_ask("ASK-1", {"type": "clarify", "whatIsNeeded": "x", "source": ok.model_dump()}, RAISER, at)
     assert ask["source"]["lineKey"] == "scope1:stationary:natural-gas:kent" and ask["source"]["inputId"] == "doc::1"
+    for good in ("activity.total/row-3", "ef.CO2", "ef2.CH4", "gwp.CH4", "document::1:p2"):
+        assert AskSourceIn(origin="calculation_line", itemLabel="x", lineKey="a:b", inputId=good).inputId == good
     plain = rs.new_ask("ASK-2", {"type": "clarify", "whatIsNeeded": "x",
                                  "source": {"origin": "requests_tab", "itemLabel": "t"}}, RAISER, at)
     assert "lineKey" not in plain["source"]
     for bad in ({"origin": "calculation_line", "itemLabel": "x"},
                 {"origin": "calculation_line", "itemLabel": "x", "lineKey": "no/slash"},
                 {"origin": "requests_tab", "itemLabel": "x", "lineKey": "a:b"},
-                {"origin": "calculation_line", "itemLabel": "x", "lineKey": "a:b", "inputId": ""}):
+                {"origin": "calculation_line", "itemLabel": "x", "lineKey": "a:b", "inputId": ""},
+                {"origin": "calculation_line", "itemLabel": "x", "lineKey": "a:b", "inputId": "Kent Cannery bill"}):
         with pytest.raises(ValidationError):
             AskSourceIn(**bad)

@@ -99,6 +99,10 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# A calculation input's id, e.g. "activity.total/<row>", "ef.CO2", "ef2.CH4", "gwp.CH4": never free text (it is audited).
+INPUT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._/\-]{0,299}$")
+
+
 class AskSourceIn(_Body):
     origin: AskOrigin
     documentId: Ref | None = None
@@ -120,8 +124,8 @@ class AskSourceIn(_Body):
                 raise ValueError("lineKey: a calculation line's key is required (letters, digits and : . _ - only).")
         elif self.lineKey is not None or self.inputId is not None:
             raise ValueError("lineKey and inputId are for origin calculation_line only.")
-        if self.inputId is not None and (not self.inputId or len(self.inputId) > 300):
-            raise ValueError("inputId: 1 to 300 characters.")
+        if self.inputId is not None and not INPUT_ID.fullmatch(self.inputId):
+            raise ValueError("inputId: an input id (letters, digits and : . _ / - only, max 300).")
         return self
 
 
