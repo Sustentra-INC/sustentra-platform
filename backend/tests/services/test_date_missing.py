@@ -269,10 +269,13 @@ DECISION_WRITERS = {
     "api/reviews.py",        # PUT /evidence/{id}/fields/{field}/review: one click, by a signed-in writer
     "api/review_bulk.py",    # POST .../accept-all: a user starts it; holds AI readings, warnings and undated records
     "api/added_values.py",   # B-1 POST/DELETE .../added-values: a signed-in writer highlights a value on the page
+    "api/document_record.py",  # PRO-101 POST .../record/accept and undo: a signed-in writer accepts the record
 }
 # Modules allowed to build an "edited"/"accepted" record by hand: the service itself, and the B-1 highlighter route,
-# whose "edited" record is a signed-in writer's own highlight, saved through ReviewDecisionService.submit_decisions.
-HAND_BUILT_OK = {"services/review_decision_service.py", "api/added_values.py"}
+# whose "edited" record is a signed-in writer's own highlight, saved through ReviewDecisionService.submit_decisions, and
+# the PRO-101 record route, whose Accept passes a signed-in writer's entries to ReviewDecisionService.submit_locked (the
+# service builds and validates every record, as for the highlighter).
+HAND_BUILT_OK = {"services/review_decision_service.py", "api/added_values.py", "api/document_record.py"}
 WRITE_CALLS = {"submit_decision", "submit_decisions", "submit_locked", "accept_document", "prepare_accepts", "_decision_record"}
 
 
