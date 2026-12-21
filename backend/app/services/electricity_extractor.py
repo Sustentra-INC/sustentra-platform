@@ -1235,7 +1235,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             if tables and all(r.quantity.row is not None and id(r.quantity.row) in read_rows for r in records):
                 continue  # its rows were read with an earlier table (that table ran on past this header)
             label = self._tou_heading(rows[position - 1]) if position > start + 1 else None
-            if label is None and tables and all(self._repeats(r, [k for t in tables for k in t]) for r in records):
+            if label is None and tables and all(self._repeats(r, [k for t in tables for k in t]) for r in records) \
+                    and not self._new_period(rows, start, records):
                 continue  # the same meter's same reading printed again (a repeated block): not a second usage
             if label is not None:
                 self._tou_headings[id(records[0])] = label
@@ -1249,6 +1250,16 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         """A header row with a rate, price, amount or $ column: a charges table's."""
 
         return any(self._PRICE_HEADER.search(_norm(cell.text)) for cell in row.cells)
+
+    def _new_period(self, rows: Sequence[Row], start: int, records: list[UsageRecord]) -> bool:
+        """Whether two different periods are printed from the block's start to this table's last line: the same meter
+        and figure in another month is a second reading, not a reprint."""
+
+        own = {id(r.quantity.row) for r in records if r.quantity.row is not None}
+        last = max((i for i, row in enumerate(rows) if id(row) in own), default=len(rows) - 1)
+        found = {self._iso_period(p) for i in range(max(start + 1, 0), last + 1)
+                 if (p := self._document_period([rows[i]])) != (None, None)}
+        return len(found) > 1
 
     def _repeats(self, record: UsageRecord, kept: list[UsageRecord]) -> bool:
         """The record is one already kept, printed again: the same meter id, column and figure, no time-of-use part."""

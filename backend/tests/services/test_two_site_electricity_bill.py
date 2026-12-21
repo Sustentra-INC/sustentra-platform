@@ -271,3 +271,16 @@ def test_time_of_use_headings_above_each_table_sum_for_a_site() -> None:
               "Off-peak\n" "Meter\tRead type\tUsage kWh\n" "EM-5002\tActual\t4,250\n")
     read = sites(HEAD + SITE_A + _site_b_with(tables))
     assert sorted(r["mwh"] for r in read) == [7.25, 28.4]
+
+
+def test_the_same_meter_and_figure_in_another_month_is_held_not_dropped() -> None:
+    months = ("Service period: 04/01/2025 to 04/30/2025\n" "Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t9,000\n"
+              "Service period: 05/01/2025 to 05/31/2025\n" "Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t9,000\n")
+    assert sites(ONE_SITE_HEAD.replace("Service period (all sites): 05/01/2025 to 05/31/2025 (31 days)\n", "")
+                 + months) == []
+    assert sites(HEAD + SITE_A + _site_b_with(months)) == []
+
+
+def test_a_reprint_with_no_new_period_is_not_double_counted() -> None:
+    table = "Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t9,000\n"
+    assert [r["mwh"] for r in sites(ONE_SITE_HEAD + table + table)] == [9.0]
