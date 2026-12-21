@@ -1,0 +1,155 @@
+{
+ "documents": [
+  {
+   "file": "service_invoice_polar_cool.pdf",
+   "lines": [
+    [
+     "Polar Cool Mechanical - Service Invoice"
+    ],
+    [
+     "Invoice Number PC-20871"
+    ],
+    [
+     "Customer Harbor Cold Storage"
+    ],
+    [
+     "Service Address 4 Quay Road, Harbor City"
+    ],
+    [
+     "Service Date",
+     "Unit",
+     "Refrigerant",
+     "Description",
+     "Added (lb)",
+     "Recovered (lb)"
+    ],
+    [
+     "03/04/2025",
+     "RTU-1",
+     "R-410A",
+     "Leak repair",
+     "12.5",
+     "0"
+    ],
+    [
+     "03/04/2025",
+     "RTU-2",
+     "R-410A",
+     "Top-off",
+     "8.0",
+     ""
+    ],
+    [
+     "03/11/2025",
+     "Chiller-A",
+     "R-134a",
+     "Compressor repair",
+     "22.0",
+     "3.5"
+    ],
+    [
+     "03/11/2025",
+     "Labour",
+     "",
+     "Labour 5.5 hrs",
+     "",
+     ""
+    ],
+    [
+     "03/11/2025",
+     "Parts",
+     "",
+     "Filter drier x2",
+     "",
+     ""
+    ],
+    [
+     "Total",
+     "",
+     "",
+     "",
+     "42.5",
+     "3.5"
+    ]
+   ]
+  },
+  {
+   "file": "leak_log_harborview.csv",
+   "lines": [
+    [
+     "Date",
+     "Equipment ID",
+     "Refrigerant",
+     "Service Type",
+     "Added (kg)",
+     "Recovered (kg)"
+    ],
+    [
+     "2025-04-09",
+     "AHU-3",
+     "R-22",
+     "Leak repair",
+     "4.2",
+     ""
+    ],
+    [
+     "2025-04-09",
+     "AHU-4",
+     "R-22",
+     "Service",
+     "3.1",
+     ""
+    ],
+    [
+     "2025-05-14",
+     "CH-1",
+     "R-407C",
+     "Top-off",
+     "6.8",
+     "0.5"
+    ],
+    [
+     "2025-06-03",
+     "FRZ-2",
+     "R-404A",
+     "Leak repair",
+     "15.0",
+     ""
+    ]
+   ]
+  },
+  {
+   "file": "maintenance_log_riverside.xlsx",
+   "lines": [
+    [
+     "Date",
+     "Asset",
+     "Gas",
+     "Work",
+     "Added (oz)"
+    ],
+    [
+     "07/08/2025",
+     "WIC-1",
+     "R-410A",
+     "Recharge",
+     "72"
+    ],
+    [
+     "07/22/2025",
+     "WIC-2",
+     "R-410A",
+     "Recharge",
+     "40"
+    ],
+    [
+     "08/05/2025",
+     "WIC-1",
+     "R-410A",
+     "Top-off",
+     "16"
+    ]
+   ]
+  }
+ ]
+}

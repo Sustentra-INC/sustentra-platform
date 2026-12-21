@@ -1,0 +1,11 @@
+file,record_index,document_type,service_date,equipment_id,refrigerant_type,refrigerant_added,refrigerant_recovered,unit,notes
+service_invoice_polar_cool.pdf,1,refrigerant,2025-03-04,RTU-1,R-410A,12.5,0,lb,
+service_invoice_polar_cool.pdf,2,refrigerant,2025-03-04,RTU-2,R-410A,8,,lb,
+service_invoice_polar_cool.pdf,3,refrigerant,2025-03-11,Chiller-A,R-134a,22,3.5,lb,recovered and added on one line: one record
+leak_log_harborview.csv,1,refrigerant,2025-04-09,AHU-3,R-22,4.2,,kg,R-22 is a Montreal gas: read and flagged
+leak_log_harborview.csv,2,refrigerant,2025-04-09,AHU-4,R-22,3.1,,kg,same day and gas as row 1: another unit
+leak_log_harborview.csv,3,refrigerant,2025-05-14,CH-1,R-407C,6.8,0.5,kg,
+leak_log_harborview.csv,4,refrigerant,2025-06-03,FRZ-2,R-404A,15,,kg,
+maintenance_log_riverside.xlsx,1,refrigerant,2025-07-08,WIC-1,R-410A,72,,oz,ounces are stored as pounds (4.5 lb)
+maintenance_log_riverside.xlsx,2,refrigerant,2025-07-22,WIC-2,R-410A,40,,oz,
+maintenance_log_riverside.xlsx,3,refrigerant,2025-08-05,WIC-1,R-410A,16,,oz,

@@ -9,7 +9,7 @@
     python -m backend.tools.accuracy.ai_first_compare DOCS_DIR KEY_CSV --out DIR --replay DIR
         # free: answers from saved replies, no key, no network
 
-The answer key (CSV): ``file, record_index, document_type (natural_gas | electricity | other_fuels | fleet_fuel: a label only),
+The answer key (CSV): ``file, record_index, document_type (natural_gas | electricity | other_fuels | fleet_fuel | refrigerant: a label only),
 service_period_start, service_period_end (YYYY-MM-DD), activity_quantity (as printed for that period: no thousands separator, decimal
 point, no unit conversion), unit, facility_or_service_address, account_number, meter_number, notes``, and optionally ``fuel_type`` (propane, diesel, fuel_oil, kerosene...: scored when
 filled, so a diesel row read as propane is wrong whatever its gallons). A fleet fuel row (document_type fleet_fuel) is
@@ -17,7 +17,11 @@ one purchase: it has ``transaction_date`` (YYYY-MM-DD, no period) and ``vehicle_
 a period, and the document has many rows, often the same day. Such a row is paired with a record by its date, vehicle
 and quantity, in that order of narrowing; rows that read alike (the same date, vehicle and quantity) are
 interchangeable, so they pair in order. A document with more same-day rows that read alike than that cannot be told
-apart row by row: the counts stay right and no record is scored twice. In ``notes``:
+apart row by row: the counts stay right and no record is scored twice. A refrigerant service row (document_type
+refrigerant) is one service line of one piece of equipment: ``service_date``, ``equipment_id``, ``refrigerant_type`` (the
+gas, scored by the name the rules give it), ``refrigerant_added`` and ``refrigerant_recovered`` (as printed, in ``unit``:
+lb, kg, oz or g; compared as the rules store a mass), paired by its date, then its equipment (never another piece), then
+the gas added. In ``notes``:
 "ALT ACCEPTED: <value> <unit>" is another quantity that also counts as right (a bill printing CCF and therms); a row
 with no quantity whose notes start "HOLD:" means the right outcome is that the document is held, not read.
 
@@ -58,7 +62,9 @@ MICRO = 1_000_000
 DEFAULT_MAX_USD = 10.0
 TYPES = {"natural_gas": "CT-S1-FUELQTY", "electricity": "CT-S2-ELEC"}
 FIELDS = ("service_period_start", "service_period_end", "transaction_date", "activity_quantity",
-          "facility_or_service_address", "account_number", "meter_number", "fuel_type", "vehicle_or_equipment_id")
+          "facility_or_service_address", "account_number", "meter_number", "fuel_type", "vehicle_or_equipment_id",
+          "service_date", "equipment_id", "refrigerant_type", "refrigerant_added", "refrigerant_recovered")
+QUANTITIES = ("activity_quantity", "refrigerant_added", "refrigerant_recovered")  # what makes a record a record
 MATCH, WRONG, MISSED = "match", "wrong", "missed"
 CORRECT_HOLD, WRONG_READ, MISSED_HOLD, UNNEEDED_HOLD = "correct_hold", "wrong_read", "missed_hold", "unneeded_hold"
 INFORMATIONAL = frozenset({"field_not_found", "unit_converted", "biofuel_blend"})
@@ -86,6 +92,11 @@ class KeyRow:
     fuel: str = ""  # the key's fuel (other_fuels rows; empty: not scored), as propane, diesel, fuel_oil, kerosene...
     date: str = ""  # a fleet fuel purchase's transaction date (empty: the row has a period)
     vehicle: str = ""  # a fleet fuel purchase's vehicle or equipment id, as printed (empty: not scored)
+    service_date: str = ""  # a refrigerant service line's date (empty: the row has a period or a transaction date)
+    equipment: str = ""  # a refrigerant service line's equipment id, as printed (empty: not scored)
+    gas: str = ""  # a refrigerant service line's gas, as printed or as the rules name it (empty: not scored)
+    added: Decimal | None = None  # the gas added, as printed, in ``unit`` (empty: not scored)
+    recovered: Decimal | None = None  # the gas recovered, as printed, in ``unit`` (empty: not scored)
 
 
 def _number(text: Any) -> Decimal | None:
@@ -113,13 +124,17 @@ def read_key(path: Path) -> dict[str, list[KeyRow]]:
                 continue
             notes = row.get("notes", "")
             quantity = _number(row.get("activity_quantity"))
+            added, recovered = _number(row.get("refrigerant_added")), _number(row.get("refrigerant_recovered"))
             alternates = tuple((n, u.strip()) for value, u in _ALT.findall(notes) if (n := _number(value)) is not None)
             rows[name].append(KeyRow(
                 name, row.get("record_index", ""), row.get("document_type", "").lower(),
                 row.get("service_period_start", ""), row.get("service_period_end", ""), quantity, row.get("unit", ""),
                 alternates, row.get("facility_or_service_address", ""), row.get("account_number", ""),
-                row.get("meter_number", ""), quantity is None and notes.upper().startswith("HOLD:"),
-                row.get("fuel_type", ""), row.get("transaction_date", ""), row.get("vehicle_or_equipment_id", "")))
+                row.get("meter_number", ""), quantity is None and added is None and recovered is None
+                and notes.upper().startswith("HOLD:"),
+                row.get("fuel_type", ""), row.get("transaction_date", ""), row.get("vehicle_or_equipment_id", ""),
+                row.get("service_date", ""), row.get("equipment_id", ""), row.get("refrigerant_type", ""), added,
+                recovered))
     return dict(rows)
 
 
@@ -139,7 +154,7 @@ def reading_of(extraction_result: Mapping[str, Any] | None, *, halted: str = "",
     records: dict[Any, dict[str, dict[str, Any]]] = {}
     for item in (extraction_result or {}).get("items") or []:
         records.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), dict(item))
-    useful = [r for r in records.values() if _value(r.get("activity_quantity")) is not None]
+    useful = [r for r in records.values() if any(_value(r.get(name)) is not None for name in QUANTITIES)]
     return Reading(held=bool(halted) or held, hold_code=halted or ("ai_first_held" if held else ""), records=useful)
 
 
@@ -208,8 +223,28 @@ def expected_text(name: str, row: KeyRow) -> str:
 
     return {"service_period_start": row.start, "service_period_end": row.end, "transaction_date": row.date,
             "account_number": row.account, "meter_number": row.meter, "facility_or_service_address": row.facility,
-            "fuel_type": row.fuel, "vehicle_or_equipment_id": row.vehicle,
+            "fuel_type": row.fuel, "vehicle_or_equipment_id": row.vehicle, "service_date": row.service_date,
+            "equipment_id": row.equipment, "refrigerant_type": row.gas,
+            "refrigerant_added": "" if row.added is None else str(row.added),
+            "refrigerant_recovered": "" if row.recovered is None else str(row.recovered),
             "activity_quantity": "" if row.quantity is None else str(row.quantity)}[name]
+
+
+def mass_matches(number: Decimal, unit: str, item: Mapping[str, Any]) -> bool:
+    """A refrigerant amount as the key prints it (a number and its printed unit) is the item's: once the key's is stored
+    as the rules store a mass (ounces are lb, grams kg), the same number in the same unit."""
+
+    from backend.app.services.ai_first_extraction import quantity_as_refrigerant
+
+    stored = _number(str(item.get("normalized_value"))) if item.get("normalized_value") is not None else None
+    if stored is None or not item.get("unit"):
+        return False
+    try:
+        value, stored_unit, _ = quantity_as_refrigerant(float(number), unit, {})
+    except ValueError:
+        return False
+    return _unit(stored_unit) == _unit(item.get("unit")) and math.isclose(float(value), float(stored), rel_tol=1e-6,
+                                                                            abs_tol=1e-6)
 
 
 def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]] | None) -> tuple[str, str, bool] | None:
@@ -233,6 +268,15 @@ def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]
     if _value(item) is None:
         return MISSED, "", False
     actual = str(_value(item))
+    if name in ("refrigerant_added", "refrigerant_recovered"):
+        number = row.added if name == "refrigerant_added" else row.recovered
+        amount = f"{actual} {(item or {}).get('unit') or ''}".strip()
+        return (MATCH if number is not None and mass_matches(number, row.unit, item or {}) else WRONG), amount, _flagged(item)
+    if name == "refrigerant_type":
+        from backend.app.services.ai_first_extraction import refrigerant_of
+
+        return (MATCH if _code(refrigerant_of(actual) or actual) == _code(refrigerant_of(expected) or expected)
+                else WRONG), actual, _flagged(item)
     if name == "activity_quantity":
         actual = f"{item.get('raw_value')} {(record.get('activity_unit') or {}).get('raw_value') or ''}".strip()  # type: ignore[union-attr]
         return (MATCH if quantity_matches(row, record) else WRONG), actual, _flagged(item)
@@ -240,7 +284,7 @@ def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]
         from backend.app.services.ai_first_extraction import fuel_family
 
         return (MATCH if fuel_family(actual) == fuel_family(expected) else WRONG), actual, _flagged(item)
-    if name.startswith("service_period") or name == "transaction_date":
+    if name.startswith("service_period") or name in ("transaction_date", "service_date"):
         return (MATCH if actual[:10] == expected[:10] else WRONG), actual, _flagged(item)
     return (MATCH if _code(actual) == _code(expected) else WRONG), actual, _flagged(item)
 
@@ -248,7 +292,8 @@ def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]
 def _record_days(record: Mapping[str, Mapping[str, Any]]) -> tuple[str, str]:
     """A record's start and end day: its period, or its transaction date for both (a fuel purchase has one date)."""
 
-    start = str(_value(record.get("service_period_start")) or _value(record.get("transaction_date")) or "")[:10]
+    start = str(_value(record.get("service_period_start")) or _value(record.get("transaction_date"))
+                or _value(record.get("service_date")) or "")[:10]
     end = str(_value(record.get("service_period_end")) or "")[:10] or (
         start if not _value(record.get("service_period_start")) else "")
     return start, end
@@ -272,14 +317,25 @@ def pair_rows(rows: Sequence[KeyRow], records: Sequence[Mapping[str, Mapping[str
     days = [_record_days(r) for r in records]
     out: list[tuple[KeyRow, Mapping[str, Mapping[str, Any]] | None]] = []
     for row in rows:
-        want = (row.start or row.date, row.end or row.date)
+        day = row.date or row.service_date
+        want = (row.start or day, row.end or day)
         same = [i for i in free if days[i] == want]
         if row.meter and len(same) > 1:
             same = [i for i in same if _code(_value(records[i].get("meter_number"))) == _code(row.meter)]
         if row.vehicle and row.date:  # never across a different vehicle: an error is then one error, not two
             same = [i for i in same if not _value(records[i].get("vehicle_or_equipment_id"))
                     or _vehicle(_value(records[i].get("vehicle_or_equipment_id"))) == _vehicle(row.vehicle)]
+        if row.equipment and row.service_date:  # a service line: never across another piece of equipment
+            same = [i for i in same if not _value(records[i].get("equipment_id"))
+                    or _code(_value(records[i].get("equipment_id"))) == _code(row.equipment)]
         pick = same[0] if len(same) == 1 else None
+        if len(same) > 1 and row.service_date:  # several service lines on one day: the equipment, then the gas added
+            named = [i for i in same if _value(records[i].get("equipment_id"))]
+            same = named or same
+            if row.added is not None:
+                same = [i for i in same if records[i].get("refrigerant_added") is not None
+                        and mass_matches(row.added, row.unit, records[i]["refrigerant_added"])] or same
+            pick = same[0]
         if len(same) > 1 and row.date:  # many purchases on one day
             named = [i for i in same if _value(records[i].get("vehicle_or_equipment_id"))]
             same = named or same  # a record naming the vehicle first, then one that names none
@@ -289,7 +345,7 @@ def pair_rows(rows: Sequence[KeyRow], records: Sequence[Mapping[str, Mapping[str
         out.append((row, records[pick] if pick is not None else None))
         if pick is not None:
             free.remove(pick)
-    if len(rows) == 1 and len(records) == 1 and out[0][1] is None and not rows[0].date:
+    if len(rows) == 1 and len(records) == 1 and out[0][1] is None and not (rows[0].date or rows[0].service_date):
         out, free = [(rows[0], records[0])], []  # a period read differently: still the one record (not a purchase)
     return out, len(free)
 
