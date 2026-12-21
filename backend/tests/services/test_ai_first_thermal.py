@@ -398,10 +398,11 @@ def test_a_thermal_halt_that_is_not_an_unknown_layout_stays_closed() -> None:
 def test_a_steam_bill_the_stationary_reader_holds_is_rerouted_to_thermal() -> None:
     from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService as P
 
-    for rows in (STEAM_THERMS_ONLY, STEAM_MLB):
-        po = pdf(rows)
-        assert P._thermal_reroute("CT-S1-FUELQTY", po) is True
-        assert P._thermal_reroute("CT-S2-ELEC", po) is (rows is STEAM_MLB)  # the held-bill route is for fuel bills only
+    po = pdf(STEAM_MLB)
+    assert P._thermal_reroute("CT-S1-FUELQTY", po) is True
+    assert P._thermal_reroute("CT-S2-ELEC", po) is True
+    # steam named in the head but not on the quantity line "Usage: 8,450 therms": too weak, it stays held
+    assert P._thermal_reroute("CT-S1-FUELQTY", pdf(STEAM_THERMS_ONLY)) is False
 
 
 def test_a_gas_bill_that_mentions_steam_and_mixed_evidence_are_not_rerouted() -> None:
@@ -422,11 +423,58 @@ def test_a_rerouted_steam_bill_is_read_as_thermal_and_never_as_natural_gas() -> 
     assert "steam" in values and "natural_gas" not in values
 
 
-def test_a_steam_statement_billed_in_therms_is_read_by_the_thermal_reader_through_the_pipeline(tmp_path: Any) -> None:
+def test_a_steam_statement_whose_quantity_line_does_not_name_steam_stays_held_through_the_pipeline(tmp_path: Any) -> None:
     from backend.tests.services.test_ai_first_extraction import _halted_pipeline
 
     rows = [(1, "Metro District Steam Co purchased steam statement"), (1, "Month | Usage"), (1, "January 2025 | 1,840 therms")]
     out = _halted_pipeline(tmp_path, settings(ai_first_types=""), FakeAI(reply(rows, [])), rows, "CT-S1-FUELQTY")
-    assert out["pipeline_run"]["canonical_type_id"] == T
-    values = {str(i["normalized_value"]) for i in out["extraction_result"]["items"]}
-    assert "natural_gas" not in values
+    assert out["pipeline_run"]["halt_reason"] and out["extraction_result"]["items"] == []  # held, never natural gas
+
+
+# --- review of the re-route: nothing that may be gas is ever re-typed as purchased steam ------------------------------
+def _stays_held(text_rows: list[str]) -> bool:
+    from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService as P
+    from backend.tests.services.test_electricity_extractor import _text_output
+
+    return P._thermal_reroute("CT-S1-FUELQTY", _text_output("\n".join(text_rows) + "\n")) is False
+
+
+_P = "Service Period: 01/01/2025 to 01/31/2025"
+_MD = ["Metro District Energy", "Steam Service Statement", _P]
+
+
+@pytest.mark.parametrize("rows", [
+    ["Con Edison", "Rate class: SC2 Steam Heating", _P, "Usage: 1,200 therms"],
+    ["Peoples Gas", "Account 33", _P, "Rate: Steam heating customer", "Usage: 1,200 therms"],
+    ["Acme Energy Services", "Steam boiler plant fuel", _P, "Usage: 1,200 therms"],
+    [*_MD, "Steam used: 845 Mlb", "Gas usage: 1,150 CCF"],
+    [*_MD, "Steam used: 845 Mlb", "Gas usage: 1,200 therms"],
+    [*_MD, "Steam used: 845 Mlb", "NG: 1,200 therms"],
+    [*_MD, "Steam used: 845 Mlb", "Firm transport: 120 Dth"],
+    [*_MD, "Steam Usage: 8,450 therms", "Building B usage: 1,200 therms"],
+], ids=["rate-class", "gas-supplier", "boiler-plant", "ccf", "gas-therms", "ng", "transport", "second-building"])
+def test_a_bill_that_may_be_gas_or_carries_another_heat_line_stays_held(rows: list[str]) -> None:
+    assert _stays_held(rows)
+
+
+@pytest.mark.parametrize("rows", [
+    [*_MD, "Steam used: 845 Mlb", "Equivalent: 8,450 therms"],
+    [*_MD, "Steam Usage: 8,450 therms", "Fuel adjustment surcharge: 8,450 therms x $0.02"],
+    ["City District Heating - Hot Water Service", _P, "Hot Water Usage: 3,000 therms"],
+], ids=["equivalent", "surcharge", "hot-water"])
+def test_a_clear_steam_or_hot_water_bill_is_still_rerouted(rows: list[str]) -> None:
+    from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService as P
+    from backend.tests.services.test_electricity_extractor import _text_output
+
+    assert P._thermal_reroute("CT-S1-FUELQTY", _text_output("\n".join(rows) + "\n")) is True
+
+
+def test_the_correct_cases_read_the_right_values(tmp_path: Any) -> None:
+    from backend.tests.services.test_thermal import _read
+
+    steam = _read(tmp_path, "\n".join([*_MD, "Steam used: 845 Mlb", "Equivalent: 8,450 therms"]) + "\n")
+    assert steam["type"] == T and steam["values"]["activity_quantity"] == (pytest.approx(845), "klb")
+    hot = _read(tmp_path, "\n".join(["City District Heating - Hot Water Service", _P, "Hot Water Usage: 3,000 therms"]) + "\n")
+    assert hot["values"]["energy_type"][0] == "hot_water" and hot["values"]["activity_quantity"] == (pytest.approx(300), "MMBtu")
+    surcharge = _read(tmp_path, "\n".join([*_MD, "Steam Usage: 8,450 therms", "Fuel adjustment surcharge: 8,450 therms x $0.02"]) + "\n")
+    assert surcharge["values"]["activity_quantity"] == (pytest.approx(845), "MMBtu")

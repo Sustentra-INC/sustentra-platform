@@ -52,6 +52,7 @@ from backend.app.services.stationary_combustion_extractor import (
     StationaryCombustionExtractor,
     UsageRecord,
     _norm,
+    names_purchased_thermal_product,
     detect_fuel,
     parse_date,
 )
@@ -174,6 +175,16 @@ def thermal_kind(value: Any) -> str | None:
 _UNIT_ONLY_CUES = frozenset({"therm", "therms", "thm", "dekatherm", "dekatherms", "decatherm", "decatherms", "dth"})
 # Unit words detect_electricity takes as electricity cues: district heat may be billed in MWh.
 _ELECTRIC_UNIT_CUES = frozenset({"kwh", "mwh", "kilowatt hour", "kilowatt hours", "kilowatt-hour", "kilowatt-hours"})
+
+
+_GAS_EVIDENCE = re.compile(
+    r"(?<![a-z0-9])(?:(?<!greenhouse )gas(?:es)?|ccf|mcf|ng|methane|natural|firm\s+transport|transportation)(?![a-z0-9])")
+_HEAT_QUANTITY = re.compile(
+    r"\d[\d,.]*\s*(?:therms?|thm|dth|dekatherms?|decatherms?|mmbtu|mbtu|kbtu|btu)(?![a-z0-9])", re.IGNORECASE)
+_EQUIVALENT = re.compile(r"(?<![a-z0-9])(?:equivalent|equiv)(?![a-z0-9])")
+_SURCHARGE = re.compile(r"(?<![a-z0-9])(?:surcharge|adjustment)(?![a-z0-9])")
+# wording that names a rate, a plant or a note, not the product that was bought
+_NOT_A_PRODUCT = re.compile(r"(?<![a-z0-9])(?:rate|class|tariff|schedule|plan|boiler|plant|fuel|customer|note|notes)(?![a-z0-9])")
 
 
 def _names_fuel(rows: Sequence[Row]) -> bool:
@@ -493,23 +504,69 @@ class ThermalExtractor(ElectricityExtractor):
 
     def confirms_held_steam(self, parser_output: dict) -> bool:
         """The stationary reader holds this document as a steam bill (its only sign of a fuel is a heat unit such as
-        "therms" and it names purchased steam, district heat or cooling): True when the thermal reader can read it.
-        It names steam, hot water or chilled water, no combusted fuel (a heat unit alone is none) and no electricity
-        in words, and a thermal quantity is read from it. Any mixed evidence (natural gas named too) is False: the
-        document stays held. ``confirms`` declines such a bill only because the stationary content check counts its
-        "therms" line."""
+        "therms" and it names purchased steam, district heat or cooling): True only when the thermal reader may read it
+        in its place. Every one of these must hold, else the document stays held:
+
+        * no gas evidence anywhere (the word gas in a supplier or line, CCF/MCF, NG, methane, a fuel named in words, no
+          electricity named);
+        * every heat-unit line (therms, Dth, MMBtu, kBtu) names the steam, hot water, chilled water or district heat
+          product itself (on the line or in the header of its table), or is an "equivalent" of a steam line, or is a
+          fuel adjustment or surcharge line: any other heat-unit line (another building, a transport line) keeps it held;
+        * the product is named on a quantity line being read, not only in a rate class, a plant or a note;
+        * a thermal quantity is read from it."""
 
         rows = self._rows(parser_output)
         if _names_fuel(rows) or _names_electricity(rows):
-            return False
-        if not any(detect_thermal(c.text) for r in rows for c in r.cells):
             return False
         stationary = StationaryCombustionExtractor()
         doc_fuel = stationary._document_fuel(rows)
         named = detect_fuel(doc_fuel.raw) if doc_fuel is not None and doc_fuel.raw else None
         if named is None or named[1].lower() not in _UNIT_ONLY_CUES or not stationary._steam_bill(rows):
             return False
+        if not self._only_thermal(rows):
+            return False
         return bool(self._read_tables(rows, self._document_unit(rows), self._document_kinds(rows))[0])
+
+    def only_thermal(self, parser_output: dict) -> bool:
+        """No gas evidence and no heat-unit line of anything but the product (see ``confirms_held_steam``), for a bill
+        the content check already confirms: a steam bill that also carries a gas line is held, not read as steam."""
+
+        return self._only_thermal(self._rows(parser_output)) is not None
+
+    def _only_thermal(self, rows: Sequence[Row]) -> bool | None:
+        """None when the document carries gas evidence or a heat-unit line that is not the product's; else whether a
+        heat-unit line names the product."""
+
+        lines = [" | ".join(c.text for c in r.cells if c.text.strip()) for r in rows]
+        if any(_GAS_EVIDENCE.search(_norm(line)) for line in lines):
+            return None
+        steam_line = False
+        for index, line in enumerate(lines):
+            if not _HEAT_QUANTITY.search(line):
+                continue
+            low = _norm(line)
+            if _EQUIVALENT.search(low) or _SURCHARGE.search(low):
+                continue
+            if _NOT_A_PRODUCT.search(low) is None and self._names_product(rows, index, line):
+                steam_line = True
+                continue
+            return None  # a heat-unit line of something else: the bill is not only steam
+        return steam_line
+
+    @staticmethod
+    def _names_product(rows: Sequence[Row], index: int, line: str) -> bool:
+        """The product (steam, hot water, chilled water, district heat) is named on this quantity line, or in the header
+        of its table (a row with several cells, just above)."""
+
+        if names_purchased_thermal_product(line) or detect_thermal(line):
+            return not _NOT_A_PRODUCT.search(_norm(line))
+        if len(rows[index].cells) < 2:
+            return False
+        for above in rows[max(0, index - _HEADING_REACH):index][::-1]:
+            cells = [c.text for c in above.cells if c.text.strip()]
+            if len(cells) >= 2 and any(detect_thermal(t) for t in cells):
+                return not any(_NOT_A_PRODUCT.search(_norm(t)) for t in cells)
+        return False
 
     # ---------------------------------------------------------------------------------
     def _extract(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
