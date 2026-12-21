@@ -1062,6 +1062,7 @@ def _safe_name(raw: str | None, content_type: str, index: int) -> str:
 
 _TAG_NAME = re.compile(r"[a-zA-Z][^\t\n\r\f />]*")  # how html.parser names a tag
 _END_TAG_OPEN = re.compile(r"</[a-zA-Z]")
+_CUT_OFF_TAG = re.compile(r"<[a-zA-Z!?]")
 
 
 class _HtmlText(HTMLParser):
@@ -1160,6 +1161,10 @@ def html_to_text(html: str) -> str:
     parser = _HtmlText()
     try:
         parser.feed(html[body.start():] if body else html)
+        # A tag the data ends inside is hidden. Older Pythons show its text on close() and newer
+        # ones drop it, so it is dropped here whichever Python reads it.
+        if _CUT_OFF_TAG.match(parser.rawdata) and ">" not in parser.rawdata:
+            parser.rawdata = ""
         parser.close()
     except Exception:  # noqa: BLE001 - html.parser is lenient; keep what was read
         pass
