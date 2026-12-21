@@ -377,6 +377,7 @@ class PipelineOrchestrationService:
         halt_reason: dict[str, str] | None = None
         ai_routing: dict[str, Any] | None = None
         type_disputed = False  # the AI double-check read another type than the rules did (DB-5)
+        halted_reading = False  # the AI-first read of a rules-halted document stopped for time and goes on
         ai_first_held = False  # AI-first: the readers contradict on facility, fuel or kind; the document stays partial
 
         try:
@@ -822,7 +823,7 @@ class PipelineOrchestrationService:
                     "classification_result": classification_result,
                     "extraction_targets": extraction_targets,
                     "extraction_result": extraction_result,
-                    **self._reading_marker(warnings, halt_reason),
+                    **self._reading_marker(warnings, halt_reason, halted_reading),
                 }
 
             if extraction_targets:
@@ -854,9 +855,11 @@ class PipelineOrchestrationService:
                     halted_first = self._ai_first_reader().run(
                         parser_output=parser_output, rule_result=halted_rules, targets=extraction_targets,
                         canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
-                        engagement_id=engagement_id, started=started, fallback=lambda: AssistOutcome(halted_rules))
+                        engagement_id=engagement_id, started=started, fallback=lambda: AssistOutcome(halted_rules),
+                        progress=read_scope)
                     if halted_first.outcome.result.get("halt_reason"):
                         warnings.extend(halted_first.outcome.warnings)
+                        halted_reading = bool(halted_first.outcome.reading)  # the next pass finishes the read
                         halted_first = None
                     else:
                         extraction_result = halted_first.outcome.result
@@ -905,7 +908,8 @@ class PipelineOrchestrationService:
                         first = self._ai_first_reader().run(
                             parser_output=parser_output, rule_result=extraction_result, targets=extraction_targets,
                             canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
-                            engagement_id=engagement_id, started=started, fallback=todays_read)
+                            engagement_id=engagement_id, started=started, fallback=todays_read,
+                            progress=read_scope)
                         assist, ai_first_ran = first.outcome, first.ran
                         if first.held:
                             ai_first_held = True
@@ -982,7 +986,7 @@ class PipelineOrchestrationService:
                 "classification_result": classification_result,
                 "extraction_targets": extraction_targets,
                 "extraction_result": extraction_result,
-                **self._reading_marker(warnings, halt_reason),
+                **self._reading_marker(warnings, halt_reason, halted_reading),
             }
         except Exception as exc:
             errors.append(f"Pipeline orchestration failed: {exc}")
@@ -1508,12 +1512,15 @@ class PipelineOrchestrationService:
         return dumped
 
     @staticmethod
-    def _reading_marker(warnings: list[str], halt_reason: dict[str, str] | None) -> dict[str, bool]:
+    def _reading_marker(warnings: list[str], halt_reason: dict[str, str] | None,
+                        halted_reading: bool = False) -> dict[str, bool]:
         """``{"ai_reading": True}`` when an AI read of the document stopped for time and its progress is kept, so
-        the reader's next pass goes on (the run is queued again, no attempt used). Never with a halt: a halted
-        document has nothing more to read."""
+        the reader's next pass goes on (the run is queued again, no attempt used). Never with a halt, except when the
+        halt is the rules' and the AI-first read of that document stopped for time (``halted_reading``): the next pass
+        finishes that read, then lifts the halt or keeps it. The facility read and the agreement check do not run
+        while the halt stands."""
 
-        if halt_reason is None and any(str(w).startswith(dp.READING) for w in warnings):
+        if (halt_reason is None or halted_reading) and any(str(w).startswith(dp.READING) for w in warnings):
             return {"ai_reading": True,
                     **({"ai_busy": True} if any(dp.BUSY_NOTE in str(w) for w in warnings) else {})}
         return {}

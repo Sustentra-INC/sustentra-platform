@@ -48,12 +48,13 @@ logged: counts, codes, cost and duration only.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -62,6 +63,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 from backend.app.core.config import Settings
 from backend.app.domain import fuel_units
 from backend.app.services import document_parts as dp
+from backend.app.services import ai_read_cache, ai_read_progress
 from backend.app.services import printed_numbers as pn
 from backend.app.services.extraction_service import AI_MAY_READ
 from backend.app.services.ai_extraction import (
@@ -496,6 +498,54 @@ class Read:
     cost_microusd: int = 0
     stopped: bool = False
     not_read: str | None = None
+    reading: bool = False  # stopped for time with progress kept: the reader's next pass reads the rest
+    replayed: int = 0  # parts an earlier pass read, taken from the saved progress (no call, no new cost)
+    called: int = 0  # parts this pass sent to the AI
+
+
+# --- a part's saved readings (RD-1) -----------------------------------------------------------------------------
+
+@dataclass
+class _PartRead:
+    """One part's checked readings as saved with the run: the document's kind, the values printed once, each record's
+    values in the order they were read, what was dropped, and how many readings were checked (they are numbered on)."""
+
+    kinds: list[tuple[str, str, str]]
+    document: list[Value]
+    records: list[list[Value]]
+    dropped: dict[str, int]
+    checked: int
+
+
+def _pack(kind: tuple[str, str, str], document: Sequence[Value], records: Sequence[Sequence[Value]],
+          dropped: Mapping[str, int], checked: int) -> dict[str, Any]:
+    return {"kind": list(kind), "document": [asdict(v) for v in document],
+            "records": [[asdict(v) for v in values] for values in records], "dropped": dict(dropped),
+            "checked": int(checked)}
+
+
+def _roundtrip(entry: dict[str, Any]) -> dict[str, Any]:
+    """The entry as the store keeps it (JSON), so a part read now and the same part replayed later are the same."""
+
+    return json.loads(json.dumps(entry, ensure_ascii=False, default=str))
+
+
+def _unpack(entry: Mapping[str, Any]) -> _PartRead:
+    """Read a saved part. Raises ``ValueError`` (or ``KeyError`` or ``TypeError``) when it is not what ``_pack`` writes:
+    ``open_log`` then starts the read again and nothing of it is merged."""
+
+    kind, document, records, dropped = entry["kind"], entry["document"], entry["records"], entry["dropped"]
+    if not (isinstance(kind, list) and len(kind) == 3 and isinstance(document, list) and isinstance(records, list)
+            and isinstance(dropped, Mapping)):
+        raise ValueError("saved part is not in the shape _pack writes")
+
+    def value(raw: Mapping[str, Any]) -> Value:
+        return Value(str(raw["field"]), raw["raw"], raw["normalized"], raw["unit"], dict(raw["source_reference"]),
+                     float(raw["confidence"]), bool(raw["located"]), raw["printed_unit"], bool(raw["converted"]))
+
+    return _PartRead([(str(kind[0]), str(kind[1]), str(kind[2]))], [value(v) for v in document],
+                     [[value(v) for v in values] for values in records],
+                     {str(code): int(n) for code, n in dropped.items()}, int(entry["checked"]))
 
 
 def merge_records(parts: Sequence[Sequence[AiRecord]]) -> list[AiRecord]:
@@ -654,7 +704,8 @@ class AiFirstExtraction:
 
     def run(self, *, parser_output: dict[str, Any], rule_result: dict[str, Any],
             targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str, org_id: str | None,
-            engagement_id: str, started: float | None, fallback: Callable[[], AssistOutcome]) -> AiFirstOutcome:
+            engagement_id: str, started: float | None, fallback: Callable[[], AssistOutcome],
+            progress: ai_read_progress.ReadScope | None = None) -> AiFirstOutcome:
         """Read the document AI-first. Never raises. ``fallback``: today's read, used when the AI cannot start."""
 
         settings = self.settings
@@ -665,12 +716,16 @@ class AiFirstExtraction:
                 return AiFirstOutcome(fallback(), ran=False)
             began = self._ai.clock() if started is None else started
             read = self._read(settings, client, lines, parser_output, rule_result, targets, canonical_type_id,
-                              file_name, str(org_id), engagement_id, began)
+                              file_name, str(org_id), engagement_id, began, progress)
             if read.stopped:
-                logger.info("ai first: stopped parts=%d/%d cost_microusd=%d", read.parts, read.planned,
-                            read.cost_microusd)
+                logger.info("ai first: stopped parts=%d/%d replayed=%d called=%d cost_microusd=%d", read.parts,
+                            read.planned, read.replayed, read.called, read.cost_microusd)
+            if read.stopped and (not read.parts or rule_result.get("halt_reason")):
+                # Nothing was read, or the rules halted this document (a halt lifts only on a whole read): the rules'
+                # result stands. What was read stays saved with the run.
                 return AiFirstOutcome(AssistOutcome(rule_result, read.warnings, 0, dict(read.dropped),
-                                                    read.cost_microusd, read.parts, read.not_read), ran=True)
+                                                    read.cost_microusd, read.parts, read.not_read,
+                                                    reading=read.reading), ran=True)
             result, counts, held, records = self.combine(read, rule_result, targets, canonical_type_id, lines)
             if rule_result.get("halt_reason"):
                 if held or not read.records:  # the AI does not confirm a readable bill of this kind: the halt stands
@@ -696,7 +751,7 @@ class AiFirstExtraction:
                         read.cost_microusd, bool(held))
             suggested = counts.agree + counts.disagree + counts.ai_only
             return AiFirstOutcome(AssistOutcome(result, warnings, suggested, dict(read.dropped), read.cost_microusd,
-                                                read.parts), ran=True, held=held)
+                                                read.parts, read.not_read, read.reading), ran=True, held=held)
         except Exception as exc:  # the pipeline goes on with the rules' values; the type only is logged
             logger.warning("ai first: failed (%s)", type(exc).__name__)
             return AiFirstOutcome(AssistOutcome(
@@ -706,7 +761,8 @@ class AiFirstExtraction:
 
     def _read(self, settings: Settings, client: Any, lines: Sequence[DocumentLine], parser_output: Mapping[str, Any],
               rule_result: Mapping[str, Any], targets: Sequence[Mapping[str, Any]], canonical_type_id: str,
-              file_name: str, org_text: str, engagement_id: str, started: float) -> Read:
+              file_name: str, org_text: str, engagement_id: str, started: float,
+              progress: ai_read_progress.ReadScope | None = None) -> Read:
         org_id = uuid.UUID(org_text)
         ledger = self._ai.ledger or DbLedger(feature=FEATURE)
         spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
@@ -726,17 +782,69 @@ class AiFirstExtraction:
         scaled = scaled_units(lines)
         document_id = str(rule_result.get("document_id") or parser_output.get("document_id") or "")
         deadline = dp.deadline_for(settings, started, self._ai.clock)
+        # Saved progress (RD-1): the parts an earlier pass of this run read are replayed, not asked again. The digest
+        # holds everything the AI is shown (the document's text, the prompt, the model, the part size), so a changed
+        # document or prompt starts the read again instead of reusing parts of another read. A saved part also holds
+        # what ``check_value`` made of the reply (units, conversions): bump ``VERSION`` when that logic changes, or
+        # parts saved by the older code would be replayed.
+        log = ai_read_progress.open_log(
+            progress, ai_read_progress.AI_FIRST,
+            ai_read_cache.digest(FEATURE, settings, ["ai_first_parts", VERSION, canonical_type_id, file_name, system,
+                                                     header, document_id, settings.ai_part_tokens,
+                                                     settings.ai_window_pages, [[ln.alias, ln.text] for ln in lines],
+                                                     list(by_name)]),
+            read.planned, header, check=_unpack)
         part_records: list[list[AiRecord]] = []
         serial = 0
+
+        def absorb(entry: Mapping[str, Any]) -> None:
+            """Take one part's saved readings in: exactly what reading the part would have added."""
+
+            nonlocal serial
+            saved = _unpack(entry)
+            read.kinds.extend(saved.kinds)
+            for value in saved.document:
+                read.document.add(value)
+            these: list[AiRecord] = []
+            for values in saved.records:
+                record = AiRecord()
+                for value in values:
+                    record.add(value)
+                if record.values:
+                    these.append(record)
+            part_records.append(these)
+            read.dropped.update(saved.dropped)
+            serial += saved.checked
+            read.parts += 1
+
+        def stop_after(part: dp.Part) -> str:
+            read.stopped, read.not_read = True, dp.not_read(lines, part)
+            return read.not_read
+
         for part in parts():
-            reason: str | None = None
+            if log is not None and part.index <= log.done_at_open:
+                absorb(log.parts[part.index - 1])
+                read.replayed += 1
+                continue
+            if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call): it stays so
+                read.warnings.append(dp.read_in_part(
+                    stop_after(part), dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)))
+                break
             if not deadline.allows(CALL_WORST_CASE_S):
-                reason = dp.TIME_REASON
-            elif spend.reached(fresh=read.parts > 0):
-                reason = dp.LIMIT_REASON
-            if reason is not None:
-                read.stopped, read.not_read = True, dp.not_read(lines, part)
-                read.warnings.append(dp.read_in_part(read.not_read, reason))
+                if log is not None:  # out of time, not out of parts: the next pass goes on from here
+                    read.reading = True
+                    read.warnings.append(dp.reading(stop_after(part)))
+                else:
+                    read.warnings.append(dp.read_in_part(stop_after(part), dp.TIME_REASON))
+                break
+            if spend.reached(fresh=read.called > 0):
+                read.warnings.append(dp.read_in_part(stop_after(part), dp.LIMIT_REASON))
+                if log is not None:
+                    log.stop(ai_read_progress.LIMIT)
+                break
+            if log is not None and not log.claim(part.index):  # another worker holds this part: it is being read
+                read.reading = True
+                read.warnings.append(dp.reading(stop_after(part), busy=True))
                 break
             content = render_window(header, f"Part {part.index} of {read.planned}: {part.label()}", part.lines)
             try:
@@ -744,53 +852,55 @@ class AiFirstExtraction:
                                           max_tokens=MAX_OUTPUT_TOKENS)
             except Exception as exc:  # network, auth, rate limit: no reply, nothing to record
                 logger.warning("ai first: call failed (%s)", type(exc).__name__)
-                read.stopped, read.not_read = True, dp.not_read(lines, part)
                 read.warnings += [f"{UNAVAILABLE}: Sustentra's AI could not be reached after {read.parts} of "
-                                  f"{read.planned} parts.", dp.read_in_part(read.not_read, dp.FAILED_REASON)]
+                                  f"{read.planned} parts.", dp.read_in_part(stop_after(part), dp.FAILED_REASON)]
+                if log is not None:
+                    log.stop(ai_read_progress.FAILED)
                 break
             ledger.record(org_id=org_id, engagement_id=_uuid_or_none(engagement_id), provider=client.provider,
-                          reply=reply, document_id=document_id or None)
+                          reply=reply, document_id=document_id or None)  # once per call actually made
             spend.add(reply)
-            read.parts += 1
-            read.cost_microusd += int(getattr(reply, "cost_microusd", 0) or 0)
+            read.called += 1
+            cost = int(getattr(reply, "cost_microusd", 0) or 0)
             if reply.outcome != "ok" or reply.output is None:
-                read.stopped, read.not_read = True, dp.not_read(lines, part)
                 read.warnings += [f"{UNAVAILABLE}: Sustentra's AI gave no usable answer ({reply.outcome}) for part "
-                                  f"{part.index}.", dp.read_in_part(read.not_read, dp.FAILED_REASON)]
+                                  f"{part.index}.", dp.read_in_part(stop_after(part), dp.FAILED_REASON)]
+                if log is not None:
+                    log.stop(ai_read_progress.FAILED, cost)  # the paid call that gave nothing is part of the cost
                 break
             output = reply.output
-            read.kinds.append((str(output.document_kind), str(output.kind_quote), str(output.kind_line)))
+            dropped_here: Counter[str] = Counter()
+            numbered = serial  # the part's values are numbered on from the parts before it (an unlocated reference)
 
             def checked(reading: Any) -> Value | None:
-                nonlocal serial
+                nonlocal numbered
                 target = by_name.get(str(reading.field_name))
                 if target is None:
-                    read.dropped["unknown_field"] += 1
+                    dropped_here["unknown_field"] += 1
                     return None
-                serial += 1
+                numbered += 1
                 verdict = check_value(reading, target, part.lines, lines, confidence_of, decimal_comma, document_id,
-                                      canonical_type_id, serial, scaled)
+                                      canonical_type_id, numbered, scaled)
                 if isinstance(verdict, str):
-                    read.dropped[verdict] += 1
+                    dropped_here[verdict] += 1
                     return None
                 return verdict
 
-            for reading in output.document_values:
-                value = checked(reading)
-                if value is not None:
-                    read.document.add(value)
-            these: list[AiRecord] = []
-            for raw_record in output.records:
-                record = AiRecord()
-                for reading in raw_record.readings:
-                    value = checked(reading)
-                    if value is not None:
-                        record.add(value)
-                if record.values:
-                    these.append(record)
-            part_records.append(these)
-        if read.stopped:
-            return read
+            document_values = [v for v in (checked(r) for r in output.document_values) if v is not None]
+            record_values = [[v for v in (checked(r) for r in raw.readings) if v is not None] for raw in output.records]
+            entry = _roundtrip(_pack(
+                (str(output.document_kind), str(output.kind_quote), str(output.kind_line)), document_values,
+                record_values, dropped_here, numbered - serial))
+            if log is not None and not log.commit(part.index, entry, cost):
+                # The claim was lost (this pass was too slow): nothing was kept, so the part is read again by whoever
+                # holds it now. This pass stops here.
+                read.reading = True
+                read.warnings.append(dp.reading(stop_after(part), busy=True))
+                break
+            absorb(entry)
+        read.cost_microusd = (log.cost_at_open if log is not None else 0) + spend.cost
+        if not read.parts:
+            return read  # nothing was read: there is nothing to merge
         records = merge_records(part_records)
         if not records and "activity_quantity" in read.document.values:
             records = [AiRecord()]  # a bill printing its usage once, among the document's values

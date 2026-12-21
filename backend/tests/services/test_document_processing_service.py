@@ -223,6 +223,30 @@ def test_an_earlier_attempts_recorded_result_is_not_read_again(tmp_path: Path) -
     assert world.pipeline.calls == []
 
 
+def test_a_worker_dying_after_a_halted_pass_that_left_the_ai_reading_is_retried_and_reads_on(tmp_path: Path) -> None:
+    from backend.app.services import document_parts as dp
+
+    world = make_world(tmp_path)
+    run = world.claimed()
+    assert world.runs.retry_later(run, "reader:1", 0, "worker_error") is not None  # it died after recording the pass
+    world.pipeline.recorded = [{"pipeline_run_id": "P-HALTED", "evidence_id": world.document["evidence_id"],
+                                "processing_run_id": run.run_id, "status": "partial",
+                                "halt_reason": {"code": "unsupported_document", "message": "No quantity."},
+                                "warnings": [dp.reading("pages 2–3")]}]
+    second = world.runs.claim("reader:1", 120)
+    assert second is not None and second.attempts == 2
+    world.service.execute(second)
+    assert len(world.pipeline.calls) == 1  # the read goes on; the recorded halted pass is not taken as its ending
+    # a halted pass that is really over (no read going on) is still taken as the ending, as before
+    world.pipeline.calls.clear()
+    world.pipeline.recorded[0]["warnings"] = []
+    third_run = world.runs.retry_later(second, "reader:1", 0, "worker_error")
+    assert third_run is not None
+    third = world.runs.claim("reader:1", 120)
+    assert third is not None
+    assert world.service.execute(third).pipeline_run_id == "P-HALTED" and world.pipeline.calls == []
+
+
 def test_the_first_attempt_does_not_look_for_an_earlier_result(world: World) -> None:
     world.pipeline.recorded = [{"pipeline_run_id": "P-X", "evidence_id": world.document["evidence_id"],
                                 "processing_run_id": "whatever", "status": "completed"}]
