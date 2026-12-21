@@ -422,6 +422,8 @@ def request_summary(ask: Mapping[str, Any], key: str | None, context: DocumentCo
         "raisedAt": ask.get("raisedAt"),
         "origin": source.get("origin"),
         "documentId": source.get("documentId"),
+        **({"lineKey": source["lineKey"]} if source.get("lineKey") else {}),
+        **({"inputId": source["inputId"]} if source.get("inputId") else {}),
         "fileName": context.file_name(source.get("documentId")) if context is not None else None,
         "requestNumber": number if isinstance(number, int) and not isinstance(number, bool) else None,
         "category": key,

@@ -50,6 +50,7 @@ def _scenarios() -> dict[str, Any]:
 NEW_BLOCKS = ("results.gas.", "results.gas_total")
 NEW_KEYS = {"depends_on", "display_unit", "display_name", "ef_source",  # "ef_source": a stationary line's source (BE-11e)
             # BE-11b: where each line's share comes from, and whether it is outside the boundary
+            "box_equations", "period",  # PRO-112: the equation of each box, and a Step 1 record's Period / Date
             "consolidated_share_source", "excluded_from_boundary", "share_unmapped", "share_basis",
             "consolidation_approach", "company_source"}  # company_source: where the company figures came from
 # What the share input said before BE-11b named its real source (Methodology review's approach, or Setup).

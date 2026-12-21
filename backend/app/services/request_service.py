@@ -192,6 +192,9 @@ def new_ask(ask_id: str, body: Mapping[str, Any], actor: Actor, at: datetime) ->
             "period": source.get("period"),
             "sourcePage": source.get("sourcePage"),
             "arrival": source.get("arrival"),
+            # PRO-109: the calculation line (and input) a "calculation_line" request was raised from
+            **({"lineKey": source["lineKey"]} if source.get("lineKey") else {}),
+            **({"inputId": source["inputId"]} if source.get("inputId") else {}),
         },
         "raisedByName": actor.name,
         "raisedByLogin": actor.login,

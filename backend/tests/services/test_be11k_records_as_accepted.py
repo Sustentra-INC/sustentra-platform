@@ -123,13 +123,14 @@ def test_the_trace_row_carries_the_boundary_dates() -> None:
     jsonschema.validate(line["trace"], SCHEMA)
     (row,) = line["trace"]["inputs"]["activity.total"]["rows"]
     assert row["crosses_period"] is True and row["period_boundary"]["reporting_start"] == "2025-01-01"
-    assert "operator" not in row and "date_missing" not in row and "outside_period" not in row
+    assert row["operator"] == "+" and "date_missing" not in row and "outside_period" not in row  # PRO-112: + is shown
+    assert row["period"] == "12/22/24 – 01/10/25"
     assert row["recomputed"]["value"] == 500  # the 10 of 20 days inside
 
 
 def test_bills_inside_the_period_give_the_same_numbers_as_always() -> None:
     """Jan 30,000 + Feb 35,000 MMBtu, all inside 2025: 65,000 x 53.06 / 1000 = 3,448.9 t CO2 (as before BE-11k).
-    Their rows carry the usual values of the new keys and the trace rows do not carry the keys at all."""
+    Their rows carry the usual values of the new keys; the trace rows carry the operator (+, PRO-112) and the period only."""
 
     store = _store(("JAN", _gas_record(30000, "2025-01-01", "2025-01-31")),
                    ("FEB", _gas_record(35000, "2025-02-01", "2025-02-28")))
@@ -141,7 +142,7 @@ def test_bills_inside_the_period_give_the_same_numbers_as_always() -> None:
                 row["outside_period"], row["period_boundary"]) == (1, "+", False, False, False, None)
     assert not {"prorated_to_reporting_period", "crosses_reporting_period"} & set(line["flags"])
     keys = {k for r in line["trace"]["inputs"]["activity.total"]["rows"] for k in r}
-    assert keys == {"id", "label", "recomputed"}
+    assert keys == {"id", "label", "recomputed", "operator", "period"}
 
 
 # --- a negative record --------------------------------------------------------------------------------------------
@@ -168,7 +169,7 @@ def test_a_negative_credit_counts_with_its_sign() -> None:
     assert op["result"]["value"] == 64000
     rows = {r["label"]: r for r in line["trace"]["inputs"]["activity.total"]["rows"]}
     assert rows["CREDIT.pdf"]["operator"] == "−" and rows["CREDIT.pdf"]["recomputed"]["value"] == -1000
-    assert "operator" not in rows["JAN.pdf"]
+    assert rows["JAN.pdf"]["operator"] == "+"
 
 
 def test_a_credit_that_comes_first_is_the_first_term_with_its_sign() -> None:
