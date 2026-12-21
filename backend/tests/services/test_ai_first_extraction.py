@@ -315,7 +315,13 @@ def test_fuel_contradiction_holds_the_document() -> None:
     rows = gas_statement() + [(1, "Fuel Propane")]
     reply = gas_reply(rows)
     reply["document_values"].append(rd("fuel_type", "Propane", "Fuel Propane", f"L{len(aliases(rows))}"))
-    outcome, _ = run(GAS, rows, FakeAI(reply))
+
+    def as_gas(result: dict[str, Any]) -> None:  # the rules read a gas bill (the "Fuel Propane" line is the AI's find)
+        for item in result["items"]:
+            if item["field_name"] == "fuel_type":
+                item["normalized_value"] = "natural_gas"
+
+    outcome, _ = run(GAS, rows, FakeAI(reply), rules_edit=as_gas)
     assert outcome.held and "fuel" in outcome.held and "Claude" not in outcome.held
     items = outcome.outcome.result["items"]
     assert all(af.AI_RULES_CONTRADICT in i["validation_flags"] for i in items)

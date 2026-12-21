@@ -22,16 +22,19 @@ from backend.tests.services.test_ai_first_extraction import FakeAI, gas_reply, g
 GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "ai_first_prompts_golden.json").read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("type_id", [af.GAS_TYPE, af.ELECTRICITY_TYPE])
-def test_prompt_and_schema_are_byte_for_byte_the_pre_refactor_ones(type_id: str) -> None:
-    spec = af.SPECS[type_id]
+@pytest.mark.parametrize("spec_id", [af.GAS_TYPE, af.ELECTRICITY_TYPE, af.OTHER_FUELS_ID])
+def test_prompt_and_schema_are_byte_for_byte_the_golden_ones(spec_id: str) -> None:
+    """Gas and electricity: captured before the refactor. Other fuels: captured when it was added (task 6)."""
+
+    spec = af.SPECS[spec_id]
+    type_id = spec.type_id
     fields = af.asked_fields(ExtractionTargetService().get_targets_for_canonical_type(type_id), spec)
     names = tuple(str(f["field_id"]) for f in fields)
-    golden = GOLDEN[type_id]
+    golden = GOLDEN[spec_id]
     assert list(names) == golden["fields"]
-    assert af.system_prompt(type_id, fields) == golden["prompt"]
-    assert af.system_prompt(type_id, fields, sheets=True) == golden["prompt_sheets"]
-    schema = af.output_model(names).model_json_schema()
+    assert af.system_prompt(type_id, fields, spec=spec) == golden["prompt"]
+    assert af.system_prompt(type_id, fields, sheets=True, spec=spec) == golden["prompt_sheets"]
+    schema = af.output_model(names, spec.document_kinds).model_json_schema()
     assert json.dumps(schema, sort_keys=True, ensure_ascii=False) == json.dumps(golden["schema"], sort_keys=True,
                                                                                ensure_ascii=False)
 
@@ -43,9 +46,10 @@ def test_reply_schema_stays_strict() -> None:
 
 
 def test_supported_types_and_aliases_come_from_the_registry() -> None:
-    assert af.SUPPORTED_TYPES == tuple(af.SPECS) == (af.GAS_TYPE, af.ELECTRICITY_TYPE)
+    assert af.SUPPORTED_TYPES == (af.GAS_TYPE, af.ELECTRICITY_TYPE)
+    assert tuple(af.SPECS) == (af.GAS_TYPE, af.ELECTRICITY_TYPE, "other_fuels")
     assert af.ALIASES == {"natural_gas": af.GAS_TYPE, "gas": af.GAS_TYPE, "electricity": af.ELECTRICITY_TYPE,
-                          "electric": af.ELECTRICITY_TYPE}
+                          "electric": af.ELECTRICITY_TYPE, "other_fuels": af.GAS_TYPE}
     assert af.UTILITY == {af.GAS_TYPE: "natural gas", af.ELECTRICITY_TYPE: "electricity"}
     assert af.ACCEPTED_KINDS == {af.GAS_TYPE: frozenset({"natural_gas_bill", "gas_and_electricity_bill"}),
                                  af.ELECTRICITY_TYPE: frozenset({"electricity_bill", "gas_and_electricity_bill"})}
@@ -118,11 +122,16 @@ def _toy(**over: Any) -> af.TypeSpec:
 
 @pytest.fixture
 def toy() -> Iterator[af.TypeSpec]:
+    """A toy second spec of ``CT-S1-FUELQTY``. The real other-fuels spec takes the same documents as the toy's gate
+    (everything but a gas bill), so it steps aside while a toy is registered."""
+
+    real = af.SPECS.pop(af.OTHER_FUELS_ID)
     spec = af.register(_toy())
     try:
         yield spec
     finally:
         af.SPECS.pop(spec.spec_id)
+        af.SPECS[real.spec_id] = real
 
 
 PROPANE_RULES: dict[str, Any] = {"items": [{"field_name": "fuel_type", "normalized_value": "propane"}]}
@@ -138,9 +147,10 @@ def test_several_specs_of_one_type_are_chosen_by_their_gate(toy: af.TypeSpec) ->
     assert af.wanted(settings(), af.GAS_TYPE, PROPANE_RULES, {})
 
 
-def test_without_the_toy_a_propane_document_is_not_read() -> None:
-    assert af.spec_for(af.GAS_TYPE, PROPANE_RULES, {}) is None
-    assert not af.wanted(settings(), af.GAS_TYPE, PROPANE_RULES, {})
+def test_a_propane_document_is_the_other_fuels_spec_s_and_only_when_it_is_switched_on() -> None:
+    assert af.spec_for(af.GAS_TYPE, PROPANE_RULES, {}) is af.OTHER_FUELS_SPEC
+    assert not af.wanted(settings(), af.GAS_TYPE, PROPANE_RULES, {})  # the type id does not reach an opt-in spec
+    assert af.wanted(settings(ai_first_types="other_fuels"), af.GAS_TYPE, PROPANE_RULES, {})
 
 
 def test_a_spec_has_its_own_kinds_noun_and_period_words() -> None:
@@ -284,6 +294,11 @@ GATE_SAMPLES: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
 
 
 def test_the_registered_gates_are_mutually_exclusive(toy: af.TypeSpec) -> None:
+    assert af.overlapping_gates(GATE_SAMPLES) == []
+
+
+def test_the_real_gates_are_mutually_exclusive_on_every_sample() -> None:
+    assert [s.spec_id for s in af.specs_of(af.GAS_TYPE)] == [af.GAS_TYPE, af.OTHER_FUELS_ID]
     assert af.overlapping_gates(GATE_SAMPLES) == []
 
 
