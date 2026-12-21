@@ -591,8 +591,6 @@ CLOSED = {
                              (1, "February 2025 | 100"), (1, "March 2025 | 90")]),
     "mixed_fuel_columns": (GAS, [(1, "Fuel table"), (1, "Month | Diesel gal | Propane gal"),
                                  (1, "Jan 2025 | 100 gal | 200 gal")]),
-    "steam": (GAS, [(1, "Metro District Steam Co purchased steam statement"), (1, "Month | Usage"),
-                    (1, "January 2025 | 1,840 therms")]),
     "steam_no_unit": (GAS, [(1, "Metro District Steam Co purchased steam statement"), (1, "Month | Usage"),
                             (1, "January 2025 | 1,840 units")]),
 }

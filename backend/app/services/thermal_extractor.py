@@ -491,6 +491,26 @@ class ThermalExtractor(ElectricityExtractor):
             return False
         return bool(self._read_tables(rows, self._document_unit(rows), self._document_kinds(rows))[0])
 
+    def confirms_held_steam(self, parser_output: dict) -> bool:
+        """The stationary reader holds this document as a steam bill (its only sign of a fuel is a heat unit such as
+        "therms" and it names purchased steam, district heat or cooling): True when the thermal reader can read it.
+        It names steam, hot water or chilled water, no combusted fuel (a heat unit alone is none) and no electricity
+        in words, and a thermal quantity is read from it. Any mixed evidence (natural gas named too) is False: the
+        document stays held. ``confirms`` declines such a bill only because the stationary content check counts its
+        "therms" line."""
+
+        rows = self._rows(parser_output)
+        if _names_fuel(rows) or _names_electricity(rows):
+            return False
+        if not any(detect_thermal(c.text) for r in rows for c in r.cells):
+            return False
+        stationary = StationaryCombustionExtractor()
+        doc_fuel = stationary._document_fuel(rows)
+        named = detect_fuel(doc_fuel.raw) if doc_fuel is not None and doc_fuel.raw else None
+        if named is None or named[1].lower() not in _UNIT_ONLY_CUES or not stationary._steam_bill(rows):
+            return False
+        return bool(self._read_tables(rows, self._document_unit(rows), self._document_kinds(rows))[0])
+
     # ---------------------------------------------------------------------------------
     def _extract(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                  document_id: str) -> ExtractionOutcome:
@@ -508,7 +528,7 @@ class ThermalExtractor(ElectricityExtractor):
                 "message": "No steam, hot water or chilled water quantity in a thermal unit (MMBtu, therms, "
                 "kBtu, GJ, MWh, ton-hours, or pounds of steam) was found, so this is not purchased steam, heat "
                 "or cooling evidence.",
-            })
+            }, ai_may_read=not (_names_fuel(rows) or _names_electricity(rows)))
         # Each record carries its own energy type; the placeholder only stands in where none was told.
         placeholder = Located("", [], None, CONF_MISSING)
         outcome = self._statement_bundle(rows, parser_output, targets, evidence_id, document_id, unit_hint,

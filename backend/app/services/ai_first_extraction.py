@@ -1974,7 +1974,8 @@ THERMAL_SPEC = register(TypeSpec(
     identity=(*IDENTITY, "energy_type"), key_fields=("meter_number", "facility_name", "energy_type"),
     derived=frozenset({"activity_unit"}),  # the kind of energy is read for each record: a bill can sell steam and cooling
     fuel_word="kind of energy",
-    reopens_halts=False,  # the thermal rules mark no halt reopenable (none is an unknown layout): every halt stays
+    # only the halt of an unknown layout (no thermal quantity found, no fuel or electricity named) is marked reopenable
+    # by the rules; no text, a held document and a type dispute stay
     records_rule="""one record per billing period of one kind of energy (steam, hot water or chilled water) per site: a bill
   that bills steam and chilled water for one period gives one record for each, and a bill that covers several sites or
   meters gives one per site or meter. Each record holds its own readings: its period start and end, energy_type, the
