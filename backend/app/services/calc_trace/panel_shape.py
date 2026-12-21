@@ -127,6 +127,11 @@ def _day(value: Any) -> str | None:
         return None
 
 
+def _sort_key(text: str) -> tuple[str, str, str]:
+    month, day, year = text.split("/")
+    return year, month, day
+
+
 def period_text(start: Any, end: Any) -> str | None:
     """A record's Period / Date: "MM/DD/YY", or "MM/DD/YY – MM/DD/YY" for a range; None when it has no date."""
 
@@ -134,6 +139,8 @@ def period_text(start: Any, end: Any) -> str | None:
     first, last = first or last, last or first
     if first is None or last is None:
         return None
+    if _sort_key(first) > _sort_key(last):  # a range written backwards: the earlier date first
+        first, last = last, first
     return first if first == last else f"{first} – {last}"
 
 

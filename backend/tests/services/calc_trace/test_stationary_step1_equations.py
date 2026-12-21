@@ -80,6 +80,8 @@ def test_the_period_text_is_mm_dd_yy() -> None:
     assert panel_shape.period_text("2025-03-05", "2025-03-05") == "03/05/25"
     assert panel_shape.period_text("2025-03-05", "2025-04-04") == "03/05/25 – 04/04/25"
     assert panel_shape.period_text("2025-03-05", None) == "03/05/25"
+    assert panel_shape.period_text("2025-04-04", "2025-03-05") == "03/05/25 – 04/04/25"  # backwards: earlier first
+    assert panel_shape.period_text("2025-01-02", "2024-12-30") == "12/30/24 – 01/02/25"
     assert panel_shape.period_text(None, None) is None and panel_shape.period_text("x", "y") is None
 
 
@@ -319,3 +321,18 @@ def test_the_line_total_is_unchanged_by_the_equations() -> None:
     with_boxes = line_of(run(store()), GAS_KC)
     assert with_boxes["results"]["total_co2e_t"] == pytest.approx(
         45000 * (CO2_T_PER_MMBTU + 0.001e-3 * 28 + 0.0001e-3 * 265), rel=1e-12)
+
+
+def test_an_operator_on_a_line_with_rows_but_no_step1_working_is_not_applied() -> None:
+    from backend.app.services.calc_trace import _built
+
+    line = line_of(run(store(), with_traces=False), GAS_KC)
+    trace = _built("stationary", line, None)
+    assert trace is not None and trace.inputs["activity.total"].rows
+    activity = next(b for st in trace.steps for b in st.blocks if b.id == "activity")
+    activity.recomputed = None  # rows, but no Step 1 working
+    record = switch(FEB, "−")["record"]
+    _, outcome, figures = decisions.apply(trace, {operator_stream(FEB): record}, "stationary", None)
+    assert outcome.applied == [] and figures is None
+    assert [(n["id"], n["side"], n["reason"]) for n in outcome.not_applied] == [
+        (f"activity.total/{FEB}", "operator", "line_has_no_working")]

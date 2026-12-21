@@ -398,6 +398,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         _move_to_not_applied(outcome, "distance", "fuel_economy_decided",
                              "Not applied: the fuel economy is decided, and the distance follows from it.")
     regional = _region_values(out, region_pick, values, outcome, (context or {}).get("ref")) if region_pick else {}
+    step1_block = next((b for st in out.steps for b in st.blocks if b.id == "activity"), None)
+    if operators and (step1_block is None or step1_block.recomputed is None):  # no Step 1 working to switch a sign in
+        for input_id in list(operators):
+            _move_to_not_applied(outcome, f"activity.total/{input_id}", "line_has_no_working",
+                                 "Not applied: this line has no working to calculate from.", side=OPERATOR_SIDE)
+        operators.clear()
     if (not values and not operators and not outcome.routes) or out.state == "blocked" or not out.steps:
         for input_id in values:
             _move_to_not_applied(outcome, input_id, "line_has_no_working",
