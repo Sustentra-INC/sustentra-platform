@@ -229,14 +229,14 @@ def test_a_multi_fuel_table_is_one_record_per_fuel_row_and_the_total_row_is_no_r
     assert len([c for c in plan.accept if c["field_name"] == "activity_quantity"]) == 3
 
 
-def test_a_total_row_the_ai_reads_as_a_record_is_kept_for_a_person_never_accepted_in_bulk() -> None:
+def test_a_total_row_the_ai_reads_as_a_record_holds_the_document_and_is_never_accepted() -> None:
     reply = table_reply(FUEL_TABLE, 2, unit_col=3, last=5)  # the "Total" row read as a fourth record
     outcome, _ = table_run(FUEL_TABLE, reply)
-    assert not outcome.held
+    assert outcome.held and "fuel other than" in outcome.held  # "All fuels" is no fuel: the document is held
+    assert accept_all(outcome.outcome.result).accept == []
     items = outcome.outcome.result["items"]
     total = next(i for i in items if i["field_name"] == "activity_quantity" and i["raw_value"] == "1,080")
     assert AI_SUGGESTED in total["validation_flags"]
-    assert total["candidate_id"] not in {c["candidate_id"] for c in accept_all(outcome.outcome.result).accept}
 
 
 def test_each_record_keeps_its_own_fuel_a_record_of_a_disallowed_fuel_holds_the_document() -> None:
@@ -388,7 +388,11 @@ ALLOWED = ["natural_gas", "fuel_oil", "propane", "diesel", "coal", "biomass"]
     ("Natural Gas", "natural_gas"), ("Coal", "coal"),
     ("Kerosene", None),  # not in the catalog's fuel list yet
     ("Biodiesel B20", None), ("Renewable Diesel Fuel", None), ("Renewable natural gas", None),
-    ("Diesel Engine Gen", None), ("Springfield", None)])
+    ("Diesel Engine Gen", None), ("Springfield", None),
+    ("Diesel #2", "diesel"), ("Dyed Diesel", "diesel"), ("No. 2 Diesel", "diesel"), ("Red Diesel", "diesel"),
+    ("Wood Pellets", "biomass"), ("Wood Chips", "biomass"), ("biomass", "biomass"),
+    ("Anthracite Coal", "coal"), ("Bituminous", "coal"), ("Sub-bituminous coal", "coal"),
+    ("Gasoline", None), ("Natural Gas - Rate B1", "natural_gas"), ("Diesel B20", None), ("B5 Biodiesel", None)])
 def test_fuel_names_as_the_catalog_s_fuels(printed: str, fuel: str | None) -> None:
     assert af.fuel_of(printed, ALLOWED) == fuel
 
@@ -410,3 +414,41 @@ def test_the_spec_is_in_the_harness_run_without_changing_the_type_setting() -> N
     from backend.tools.accuracy import ai_first_compare as cmp
     assert "other_fuels" in cmp.switched_on()
     assert af.chosen_specs(settings(ai_first_types=cmp.switched_on())) == {GAS, af.ELECTRICITY_TYPE, "other_fuels"}
+
+
+def test_a_blend_rate_is_a_blend_only_beside_diesel() -> None:
+    assert af.fuel_of("Natural Gas - Rate B1", ALLOWED) == "natural_gas"
+    assert af.fuel_of("Natural Gas Rate B12", ALLOWED) == "natural_gas"
+    assert af.fuel_of("Diesel B20", ALLOWED) is None and af.fuel_of("B20 Diesel", ALLOWED) is None
+
+
+def _table_with(fuel: str) -> tuple[list[tuple[int, str]], dict[str, Any]]:
+    rows = [r if i != 4 else (1, f"02/12/2025 | {fuel} | 280 | gal") for i, r in enumerate(FUEL_TABLE)]
+    return rows, table_reply(rows, 2, unit_col=3, last=4)
+
+
+@pytest.mark.parametrize("fuel", ["Gasoline", "Diesel B20", "Jet A", "Renewable Diesel"])
+# (a biodiesel the rules read never reaches this spec: the gate leaves it to them)
+def test_a_fuel_nothing_maps_to_holds_the_document_not_a_record_without_a_fuel(fuel: str) -> None:
+    rows, reply = _table_with(fuel)
+    outcome, _ = table_run(rows, reply)
+    assert outcome.held and "fuel other than" in outcome.held and "Claude" not in outcome.held
+    assert accept_all(outcome.outcome.result).accept == []
+
+
+@pytest.mark.parametrize(("fuel", "stored"), [("Diesel #2", "diesel"), ("Dyed Diesel", "diesel"),
+                                              ("Wood Pellets", "biomass"), ("Anthracite Coal", "coal"),
+                                              ("Kerosene", "kerosene")])
+def test_the_fuels_the_rules_reader_knows_are_read_not_held(fuel: str, stored: str) -> None:
+    rows, reply = _table_with(fuel)
+    outcome, _ = table_run(rows, reply)
+    assert not outcome.held
+    record = [i for i in outcome.outcome.result["items"] if i["field_name"] == "fuel_type" and i["raw_value"] == fuel]
+    assert record and record[0]["normalized_value"] == stored
+
+
+def test_an_unknown_fuel_on_a_gas_bill_is_still_dropped_as_before() -> None:
+    from backend.app.services.extraction_target_service import ExtractionTargetService
+    target = next(t for t in ExtractionTargetService().get_targets_for_canonical_type(GAS) if t["field_id"] == "fuel_type")
+    allowed = [str(a) for a in (target.get("normalization") or {}).get("allowed_values") or []]
+    assert allowed and af.fuel_of("Gasoline", allowed) is None  # only a several-fuels spec keeps it, to hold

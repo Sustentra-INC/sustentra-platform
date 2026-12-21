@@ -141,9 +141,17 @@ _GAS_WORDS = re.compile(r"\b(?:natural\s+gas|therms?|ccf|mcf|mmbtu|dth|dekatherm
 _FUEL_SYNONYMS = {"natural gas": "natural_gas", "nat gas": "natural_gas", "ng": "natural_gas", "gas": "natural_gas",
                   "fuel oil": "fuel_oil", "heating oil": "fuel_oil", "lp gas": "propane", "lpg": "propane",
                   "liquefied petroleum gas": "propane", "propane gas": "propane", "diesel fuel": "diesel",
-                  "ultra low sulfur diesel": "diesel", "ulsd": "diesel", "distillate": "fuel_oil"}
-# A fuel name with one of these in it is another fuel (biodiesel, renewable natural gas, B20): never matched by a part.
-_BLENDED = re.compile(r"(?<![a-z0-9])(?:bio\w*|renewable|blend\w*|b\d{1,3})(?![a-z0-9])")
+                  "ultra low sulfur diesel": "diesel", "ulsd": "diesel", "distillate": "fuel_oil",
+                  "dyed diesel": "diesel", "red diesel": "diesel", "diesel #2": "diesel", "#2 diesel": "diesel",
+                  "diesel no 2": "diesel", "no 2 diesel": "diesel", "diesel 2": "diesel", "diesel no. 2": "diesel",
+                  "no. 2 diesel": "diesel", "number 2 diesel": "diesel",
+                  "wood pellets": "biomass", "wood pellet": "biomass", "wood chips": "biomass", "wood chip": "biomass",
+                  "firewood": "biomass", "biomass": "biomass", "anthracite": "coal", "bituminous": "coal", "coal": "coal",
+                  "kerosene": "kerosene"}
+# A fuel name with one of these in it is another fuel (biodiesel, renewable natural gas): never matched by a part. A
+# blend rate (B20) counts only beside diesel ("Diesel B20"); "Rate B1" on a gas bill is no blend.
+_BLENDED = re.compile(r"(?<![a-z0-9])(?:bio(?!mass)\w*|renewable|blend\w*)(?![a-z0-9])")
+_BLEND_RATE = re.compile(r"(?<![a-z0-9])b\d{1,3}(?![a-z0-9])")
 
 
 # --- one spec per document type ------------------------------------------------------------------------------------
@@ -599,7 +607,7 @@ def fuel_of(text: str, allowed: Sequence[str]) -> str | None:
     never read as the fuel it contains."""
 
     words = " ".join(re.split(r"[\s_\-]+", norm(text))).strip()
-    blended = _BLENDED.search(words) is not None
+    blended = _BLENDED.search(words) is not None or (_BLEND_RATE.search(words) is not None and "diesel" in words)
     for phrase, fuel in sorted(_FUEL_SYNONYMS.items(), key=lambda kv: -len(kv[0])):
         if words == phrase or (phrase != "gas" and not blended
                                and re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", words)):
@@ -681,6 +689,10 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
         return Value(name, raw, day.isoformat(), None, reference, confidence, located)
     if name == "fuel_type":
         fuel = fuel_of(raw, allowed)
+        if fuel is None and spec is not None and spec.kind_value == FROM_RECORD and spec.allowed_kind_values:
+            # A spec of several fuels: a fuel it cannot map (gasoline, biodiesel B20, a name of its own) is kept as the
+            # fuel the record prints, outside the spec's fuels, so the document is held, never read without its fuel.
+            fuel = fuel_of(raw, ())
         if fuel is None:
             return "fuel_not_recognised"
         return Value(name, raw, fuel, None, reference, confidence, located)

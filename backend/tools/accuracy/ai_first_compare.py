@@ -11,7 +11,8 @@
 
 The answer key (CSV): ``file, record_index, document_type (natural_gas | electricity | other_fuels: a label only),
 service_period_start, service_period_end (YYYY-MM-DD), activity_quantity (as printed for that period: no thousands separator, decimal
-point, no unit conversion), unit, facility_or_service_address, account_number, meter_number, notes``. In ``notes``:
+point, no unit conversion), unit, facility_or_service_address, account_number, meter_number, notes``, and optionally ``fuel_type`` (propane, diesel, fuel_oil, kerosene...: scored when
+filled, so a diesel row read as propane is wrong whatever its gallons). In ``notes``:
 "ALT ACCEPTED: <value> <unit>" is another quantity that also counts as right (a bill printing CCF and therms); a row
 with no quantity whose notes start "HOLD:" means the right outcome is that the document is held, not read.
 
@@ -52,7 +53,7 @@ MICRO = 1_000_000
 DEFAULT_MAX_USD = 10.0
 TYPES = {"natural_gas": "CT-S1-FUELQTY", "electricity": "CT-S2-ELEC"}
 FIELDS = ("service_period_start", "service_period_end", "activity_quantity", "facility_or_service_address",
-          "account_number", "meter_number")
+          "account_number", "meter_number", "fuel_type")
 MATCH, WRONG, MISSED = "match", "wrong", "missed"
 CORRECT_HOLD, WRONG_READ, MISSED_HOLD, UNNEEDED_HOLD = "correct_hold", "wrong_read", "missed_hold", "unneeded_hold"
 INFORMATIONAL = frozenset({"field_not_found", "unit_converted", "biofuel_blend"})
@@ -77,6 +78,7 @@ class KeyRow:
     account: str
     meter: str
     hold: bool
+    fuel: str = ""  # the key's fuel (other_fuels rows; empty: not scored), as propane, diesel, fuel_oil, kerosene...
 
 
 def _number(text: Any) -> Decimal | None:
@@ -109,7 +111,8 @@ def read_key(path: Path) -> dict[str, list[KeyRow]]:
                 name, row.get("record_index", ""), row.get("document_type", "").lower(),
                 row.get("service_period_start", ""), row.get("service_period_end", ""), quantity, row.get("unit", ""),
                 alternates, row.get("facility_or_service_address", ""), row.get("account_number", ""),
-                row.get("meter_number", ""), quantity is None and notes.upper().startswith("HOLD:")))
+                row.get("meter_number", ""), quantity is None and notes.upper().startswith("HOLD:"),
+                row.get("fuel_type", "")))
     return dict(rows)
 
 
@@ -197,7 +200,7 @@ def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]
     """(outcome, the reader's value, flagged) for one key cell, or None when the key leaves the cell empty."""
 
     expected = {"service_period_start": row.start, "service_period_end": row.end, "account_number": row.account,
-                "meter_number": row.meter, "facility_or_service_address": row.facility,
+                "meter_number": row.meter, "facility_or_service_address": row.facility, "fuel_type": row.fuel,
                 "activity_quantity": "" if row.quantity is None else str(row.quantity)}[name]
     if not expected:
         return None
@@ -219,6 +222,10 @@ def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]
     if name == "activity_quantity":
         actual = f"{item.get('raw_value')} {(record.get('activity_unit') or {}).get('raw_value') or ''}".strip()  # type: ignore[union-attr]
         return (MATCH if quantity_matches(row, record) else WRONG), actual, _flagged(item)
+    if name == "fuel_type":
+        from backend.app.services.ai_first_extraction import fuel_family
+
+        return (MATCH if fuel_family(actual) == fuel_family(expected) else WRONG), actual, _flagged(item)
     if name.startswith("service_period"):
         return (MATCH if actual[:10] == expected[:10] else WRONG), actual, _flagged(item)
     return (MATCH if _code(actual) == _code(expected) else WRONG), actual, _flagged(item)
@@ -303,7 +310,8 @@ def score_document(rows: Sequence[KeyRow], reading: Reading, filename: str, read
                 score.silent_wrong[name] += 1
             expected = {"activity_quantity": f"{row.quantity} {row.unit}".strip()}.get(name) or str(
                 {"service_period_start": row.start, "service_period_end": row.end, "account_number": row.account,
-                 "meter_number": row.meter, "facility_or_service_address": row.facility}.get(name, ""))
+                 "meter_number": row.meter, "facility_or_service_address": row.facility,
+                 "fuel_type": row.fuel}.get(name, ""))
             cells.append(Cell(filename, reader, name, outcome, expected, actual, flagged))
     return score, cells
 
