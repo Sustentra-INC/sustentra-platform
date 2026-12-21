@@ -138,7 +138,7 @@ def test_the_record_is_built_from_the_read_with_number_and_unit_apart(store: Fak
     assert shown["record"] == {
         "fuel": "natural_gas", "date_kind": "period", "period_start": "2025-01-01", "period_end": "2025-01-31",
         "date": None, "quantity": {"number": 100, "unit": "MMBtu"}, "quantity_second": None, "other_values": [],
-        "description": None, "reference": [{"id": "ref-facility_name", "label": "Facility", "value": "Kent Cannery"}]}
+        "description": None, "reference": [{"id": "ref-facility_name", "label": "Facility or site name", "value": "Kent Cannery"}]}
 
 
 def test_the_reviewers_changes_are_kept_whole_and_get_ids(store: FakeStore) -> None:
@@ -160,7 +160,7 @@ def test_the_reviewers_changes_are_kept_whole_and_get_ids(store: FakeStore) -> N
     assert heat["label"] == "Heat content (HHV)" and heat["number"] == 1.026 and heat["unit"] == "MMBtu/Mcf"
     assert peak["label"] == "Peak demand" and peak["number"] == 12 and peak["unit"] == "kW" and peak["value"] is None
     assert rate["value"] == "GS-2" and rate["number"] is None and rate["unit"] is None
-    assert {p["label"]: p["value"] for p in body["reference"]} == {"Facility": "Kent Cannery", "Meter number": "GM-55102"}
+    assert {p["label"]: p["value"] for p in body["reference"]} == {"Facility or site name": "Kent Cannery", "Meter number": "GM-55102"}
     assert all(item["id"] for item in [*body["other_values"], *body["reference"]])
     assert record_of(engagement_id)["record"] == body  # what was saved is what is read
     assert decisions() == []  # a draft is no decision: nothing counts until Accept
@@ -600,3 +600,60 @@ def test_a_change_to_a_value_the_draft_does_not_hold_does_not_refuse_the_accept(
     put(engagement_id, {**record, "date_kind": "date", "date": "2025-01-15"})
     decided(store, engagement_id, "service_period_end", "2025-03-31")
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+
+
+# --- PRO-103: fields by emission category ---------------------------------------------------------------------------
+def add_mobile_document(store: FakeStore, engagement_id: str) -> None:
+    from backend.tests.added_values_support import item
+
+    items = [item("fuel_type", "diesel", None, document_id=DOC), item("activity_quantity", 50, "gal", document_id=DOC),
+             item("activity_unit", "gal", None, document_id=DOC),
+             item("service_period_start", "2025-01-01", None, document_id=DOC),
+             item("service_period_end", "2025-01-31", None, document_id=DOC),
+             item("vehicle_type", "Box truck", None, document_id=DOC), item("model_year", "2019", None, document_id=DOC)]
+    store.documents.append({"document_id": DOC, "engagement_id": engagement_id, "org_id": str(ORG_A),
+                            "evidence_id": EVIDENCE, "file_name": "bill.pdf", "mime_type": "application/pdf",
+                            "processing_status": "completed"})
+    store.results[DOC] = [extraction_result(items, str(ORG_A), canonical_type_id="CT-S1-MOBFUEL", document_id=DOC)]
+    store.reviews[DOC] = []
+
+
+def test_the_record_serves_its_categorys_labels_and_options(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    fields = record_of(engagement_id)["fields"]
+    assert fields["category"] == "Stationary Combustion" and fields["quantity_label"] == "Fuel quantity"
+    assert [o["type"] for o in fields["add_a_value"]] == [
+        "quantity_second", "heat_content", "carbon_content", "other_value", "other_value_unit"]
+    assert fields["reference_labels"][4] == "Meter number"
+    add_document(store, engagement_id, document_id="DOC-ELEC", canonical="CT-S2-ELEC")
+    elec = call("GET", url(engagement_id, document_id="DOC-ELEC"), "a_member").json()["fields"]
+    assert elec["quantity_label"] == "Electricity quantity"
+    assert [o["type"] for o in elec["add_a_value"]] == ["quantity_second", "other_value", "other_value_unit"]
+
+
+def test_a_mobile_record_holds_vehicle_type_and_model_year_as_other_values_and_accepts_them(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_mobile_document(store, engagement_id)
+    shown = record_of(engagement_id)
+    assert shown["fields"]["category"] == "Mobile Combustion"
+    assert [(o["type"], o["label"], o["value"]) for o in shown["record"]["other_values"]] == [
+        ("vehicle_type", "Vehicle type", "Box truck"), ("model_year", "Model year", "2019")]
+    assert shown["record"]["reference"] == []
+    record = shown["record"]
+    record["other_values"].append({"type": "distance", "number": 1200, "unit": "mi"})
+    assert put(engagement_id, record).status_code == 200
+    accepted = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert accepted.status_code == 200, accepted.text
+    assert {d["field_name"] for d in decisions() if d.get("decision") in ("accepted", "edited")} >= {
+        "vehicle_type", "model_year"}
+
+
+def test_a_category_refuses_other_values_it_does_not_offer(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    refused = put(engagement_id, {**record, "other_values": [{"type": "vehicle_type", "value": "Truck"}]})
+    assert refused.status_code == 422 and refused.json() == {"detail": "value_invalid"}
+    ok = put(engagement_id, {**record, "other_values": [{"type": "carbon_content", "number": 2, "unit": "kg/gal"}]})
+    assert ok.status_code == 200

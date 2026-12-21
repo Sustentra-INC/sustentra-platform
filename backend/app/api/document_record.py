@@ -72,7 +72,7 @@ class OtherValueIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: StrictStr | None = Field(default=None, max_length=60)
-    type: Literal["heat_content", "carbon_content", "other_value", "other_value_unit"]
+    type: Literal["heat_content", "carbon_content", "vehicle_type", "model_year", "distance", "other_value", "other_value_unit"]
     label: StrictStr | None = None
     number: Scalar | None = None
     unit: StrictStr | None = None
@@ -193,6 +193,7 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "document_id": str(loaded.document["document_id"]),
         "record": _current(state, loaded),
         "accepted": {"by": signed["by"], "at": signed["at"]} if signed else None,
+        "fields": rec.fields_of(loaded.canonical),
     }
 
 
@@ -384,7 +385,7 @@ async def save_record(
     engagement = await _locked(db, engagement_id, document_id)
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
     try:
-        record = rec.checked(body.model_dump())
+        record = rec.checked(body.model_dump(), loaded.canonical)
     except rec.RecordInvalid as exc:
         raise _refuse(422, str(exc)) from None
     payload = await _stored(db, engagement, document_id, lock=True)

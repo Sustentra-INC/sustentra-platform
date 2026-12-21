@@ -36,38 +36,123 @@ KEY = "documentRecord"  # on the document's saved decision (kind ``document``)
 
 PERIOD, DATE = "period", "date"
 HEAT_CONTENT, CARBON_CONTENT, OTHER_VALUE, OTHER_VALUE_UNIT = "heat_content", "carbon_content", "other_value", "other_value_unit"
-OTHER_TYPES = (HEAT_CONTENT, CARBON_CONTENT, OTHER_VALUE, OTHER_VALUE_UNIT)
-NAMED_LABELS = {HEAT_CONTENT: "Heat content (HHV)", CARBON_CONTENT: "Carbon content (CC)"}
-HAS_UNIT = (HEAT_CONTENT, CARBON_CONTENT, OTHER_VALUE_UNIT)
+VEHICLE_TYPE, MODEL_YEAR, DISTANCE = "vehicle_type", "model_year", "distance"
+OTHER_TYPES = (HEAT_CONTENT, CARBON_CONTENT, VEHICLE_TYPE, MODEL_YEAR, DISTANCE, OTHER_VALUE, OTHER_VALUE_UNIT)
+NAMED_LABELS = {HEAT_CONTENT: "Heat content (HHV)", CARBON_CONTENT: "Carbon content (CC)", VEHICLE_TYPE: "Vehicle type",
+                MODEL_YEAR: "Model year", DISTANCE: "Distance"}
+HAS_UNIT = (HEAT_CONTENT, CARBON_CONTENT, DISTANCE, OTHER_VALUE_UNIT)  # a number and a unit; the others hold one value
+VALUE_ONLY = (VEHICLE_TYPE, MODEL_YEAR, OTHER_VALUE)
+GENERIC_LABELS = {OTHER_VALUE: "Other (value)", OTHER_VALUE_UNIT: "Other (value + unit)"}  # offered in every category
+SECOND = "quantity_second"  # the "Add a value" option for the second quantity
 
 MAX_TEXT = 200
 MAX_DESCRIPTION = 2000
 MAX_OTHER_VALUES = 30
 MAX_REFERENCE = 50
 
-# The fields of a document type that make up its record. ``fuel``: the field the Fuel box shows; ``reference``: the named
-# Reference information pairs the read can fill (field name, label) from the sheet's "Fields by emission category" table.
-# Purchased energy (electricity) lists no Reference information there. Types the sheet does not cover have no record.
-TYPES: dict[str, dict[str, Any]] = {
-    STATIONARY: {
-        "fuel": "fuel_type", "dates": ("service_period_start", "service_period_end"), "date": None,
-        "other": (HEAT_CONTENT,),
-        "reference": (("supplier_name", "Supplier"), ("facility_name", "Facility"),
-                      ("service_address", "Service address"), ("account_number", "Account number"),
-                      ("meter_number", "Meter number")),
+# The sheet's "Fields by emission category" table (Document review, rows 42-49), the one place the labels live.
+# ``quantity``: the activity quantity's label (its second quantity reads "<label> (second)"); ``also``: a further
+# activity quantity the category lists (Mobile: Distance), added from "Add a value"; ``other``: the category's other
+# values, in the sheet's order; ``reference``: the Reference information the sheet lists as typical.
+# Fugitive Sources, Process and Biogenic are "Delayed" in the sheet and have no entry.
+STATIONARY_CATEGORY, MOBILE_CATEGORY, ELECTRICITY_CATEGORY, INSTRUMENTS_CATEGORY = (
+    "stationary", "mobile", "electricity", "contractual_instruments")
+CATEGORIES: dict[str, dict[str, Any]] = {
+    STATIONARY_CATEGORY: {
+        "name": "Stationary Combustion", "quantity": "Fuel quantity", "also": (),
+        "other": (HEAT_CONTENT, CARBON_CONTENT),
+        "reference": (
+            "Supplier, utility, contractor or landlord name",
+            "Facility or site name",
+            "Service, delivery or site address",
+            "Account number (including the supplier's account number on unbundled bills)",
+            "Meter number",
+            "Invoice, statement, ticket or work order number",
+            "Vehicle or unit ID (fuel card records)",
+            "Generator or equipment ID",
+            "Registry and serial range (certificate retirement statements)",
+            "Beneficiary (certificate retirement statements)",
+        ),
     },
-    MOBILE: {
-        "fuel": "fuel_type", "dates": ("service_period_start", "service_period_end"), "date": "transaction_date",
-        "other": (HEAT_CONTENT,),
-        "reference": (("vehicle_type", "Vehicle type"), ("model_year", "Model year")),
+    MOBILE_CATEGORY: {
+        "name": "Mobile Combustion", "quantity": "Fuel quantity", "also": (DISTANCE,),
+        "other": (HEAT_CONTENT, CARBON_CONTENT, VEHICLE_TYPE, MODEL_YEAR), "reference": (),
     },
-    ELECTRICITY: {
-        "fuel": "energy_type", "dates": ("service_period_start", "service_period_end"), "date": None,
-        "other": (), "reference": (),
+    ELECTRICITY_CATEGORY: {
+        "name": "Purchased energy (electricity)", "quantity": "Electricity quantity", "also": (), "other": (),
+        "reference": (),
+    },
+    INSTRUMENTS_CATEGORY: {
+        "name": "Contractual instruments", "quantity": "Certificates retired", "also": (), "other": (), "reference": (),
     },
 }
 
-FIELD_OF_OTHER = {HEAT_CONTENT: "heat_content"}  # the other values the read has a field for (carbon content has none)
+# The document types that have a record, and where the read puts each value: ``category`` (a key of CATEGORIES),
+# ``fuel``: the field the Fuel box shows; ``reference``: the read's fields for the category's Reference information
+# (field name, index in the category's reference list). The sheet names no document type for Contractual instruments.
+TYPES: dict[str, dict[str, Any]] = {
+    STATIONARY: {
+        "category": STATIONARY_CATEGORY,
+        "fuel": "fuel_type", "dates": ("service_period_start", "service_period_end"), "date": None,
+        "reference": (("supplier_name", 0), ("facility_name", 1), ("service_address", 2), ("account_number", 3),
+                      ("meter_number", 4)),
+    },
+    MOBILE: {
+        "category": MOBILE_CATEGORY,
+        "fuel": "fuel_type", "dates": ("service_period_start", "service_period_end"), "date": "transaction_date",
+        "reference": (),
+    },
+    ELECTRICITY: {
+        "category": ELECTRICITY_CATEGORY,
+        "fuel": "energy_type", "dates": ("service_period_start", "service_period_end"), "date": None,
+        "reference": (),
+    },
+}
+
+# The other values the read has a field for (carbon content, distance and the generic values have none)
+FIELD_OF_OTHER = {HEAT_CONTENT: "heat_content", VEHICLE_TYPE: "vehicle_type", MODEL_YEAR: "model_year"}
+
+
+def _category(canonical_type_id: str) -> dict[str, Any]:
+    return CATEGORIES[TYPES[canonical_type_id]["category"]]
+
+
+def _reference_of(canonical_type_id: str) -> tuple[tuple[str, str], ...]:
+    """(read field, label) of the Reference information the read can fill for this type."""
+
+    labels = _category(canonical_type_id)["reference"]
+    return tuple((name, labels[i]) for name, i in TYPES[canonical_type_id]["reference"])
+
+
+def _others_of(canonical_type_id: str) -> tuple[str, ...]:
+    return tuple(o for o in _category(canonical_type_id)["other"] if o in FIELD_OF_OTHER)
+
+
+def allowed_other_types(category_key: str) -> tuple[str, ...]:
+    """The other-value types a record of this category accepts: its own, its further quantity, and the two generic ones."""
+
+    config = CATEGORIES[category_key]
+    return (*config["other"], *config["also"], OTHER_VALUE, OTHER_VALUE_UNIT)
+
+
+def category_fields(category_key: str) -> dict[str, Any]:
+    """What the page renders for a category (sheet rows 20-23): the activity quantity's labels, the options of "Add a
+    value" in the sheet's order (the second quantity, the category's other values, Other (value), Other (value + unit))
+    and the Reference information typical for it."""
+
+    config = CATEGORIES[category_key]
+    quantity = config["quantity"]
+    options = [{"type": SECOND, "label": f"{quantity} (second)", "has_unit": True}]
+    for kind in (*config["also"], *config["other"]):
+        options.append({"type": kind, "label": NAMED_LABELS[kind], "has_unit": kind in HAS_UNIT})
+    for kind in (OTHER_VALUE, OTHER_VALUE_UNIT):
+        options.append({"type": kind, "label": GENERIC_LABELS[kind], "has_unit": kind in HAS_UNIT})
+    return {"category": config["name"], "quantity_label": quantity, "quantity_second_label": f"{quantity} (second)",
+            "add_a_value": options, "reference_labels": list(config["reference"])}
+
+
+def fields_of(canonical_type_id: str) -> dict[str, Any]:
+    return category_fields(TYPES[canonical_type_id]["category"])
 
 
 class RecordInvalid(ValueError):
@@ -125,14 +210,18 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
     unit = quantity[1] if not _blank(quantity[1]) else value("activity_unit")
     second = stand.get(ALTERNATE_FIELD)
     others = []
-    for named in config["other"]:
+    for named in _others_of(canonical_type_id):
         found = stand.get(FIELD_OF_OTHER[named])
         if found is not None and not _blank(found[0]):
-            others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
-                           "number": _number(found[0]), "unit": found[1] if not _blank(found[1]) else None,
-                           "value": None})
+            if named in HAS_UNIT:
+                others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
+                               "number": _number(found[0]), "unit": found[1] if not _blank(found[1]) else None,
+                               "value": None})
+            else:
+                others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
+                               "number": None, "unit": None, "value": str(found[0]).strip()})
     reference = [{"id": f"ref-{name}", "label": label, "value": str(value(name))}
-                 for name, label in config["reference"] if value(name) is not None]
+                 for name, label in _reference_of(canonical_type_id) if value(name) is not None]
     return {
         "fuel": None if value(config["fuel"]) is None else str(value(config["fuel"])),
         "date_kind": kind,
@@ -206,10 +295,13 @@ def _pair(raw: Any) -> dict[str, Any]:
     return {"number": _checked_number(raw.get("number")), "unit": _text(raw.get("unit"), 40)}
 
 
-def checked(raw: dict[str, Any], taken: set[str] | None = None) -> dict[str, Any]:
+def checked(raw: dict[str, Any], canonical_type_id: str) -> dict[str, Any]:
     """The record the reviewer sent, trimmed and validated, with an id on every other value and reference pair that has
-    none. Empty fields are kept (the reviewer may be half way through): Accept is what needs them filled. Raises
-    ``RecordInvalid`` (``value_invalid``, ``duplicate_value``, ``too_many_values``, ``id_repeated``)."""
+    none. Empty fields are kept (the reviewer may be half way through): Accept is what needs them filled. Only the other
+    values the document's category offers are accepted. Raises ``RecordInvalid`` (``value_invalid``, ``duplicate_value``,
+    ``too_many_values``, ``id_repeated``)."""
+
+    allowed = allowed_other_types(TYPES[canonical_type_id]["category"])
 
     others_in = raw.get("other_values") or []
     reference_in = raw.get("reference") or []
@@ -235,6 +327,8 @@ def checked(raw: dict[str, Any], taken: set[str] | None = None) -> dict[str, Any
     named_seen: set[str] = set()
     for one in others_in:
         kind_of = one.get("type")
+        if kind_of not in allowed:
+            raise RecordInvalid("value_invalid")
         if kind_of in NAMED_LABELS:
             if kind_of in named_seen:
                 raise RecordInvalid("duplicate_value")
@@ -244,7 +338,7 @@ def checked(raw: dict[str, Any], taken: set[str] | None = None) -> dict[str, Any
             "id": identity(one.get("id"), "v"), "type": kind_of,
             "label": NAMED_LABELS.get(kind_of) or _text(one.get("label")),
             **pair,
-            "value": _text(one.get("value")) if kind_of == OTHER_VALUE else None,
+            "value": _text(one.get("value")) if kind_of in VALUE_ONLY else None,
         })
     second = raw.get("quantity_second")
     return {
@@ -282,7 +376,7 @@ def missing_fields(record: dict[str, Any]) -> list[str]:
     for one in record["other_values"]:
         if one["label"] is None:
             out.append(f"other_values.{one['id']}.label")
-        if one["type"] == OTHER_VALUE:
+        if one["type"] in VALUE_ONLY:
             if one["value"] is None:
                 out.append(f"other_values.{one['id']}.value")
         else:
@@ -314,9 +408,11 @@ def decision_values(canonical_type_id: str, record: dict[str, Any]) -> list[tupl
         out.append((ALTERNATE_FIELD, second["number"], second["unit"]))
     for one in record["other_values"]:
         field = FIELD_OF_OTHER.get(one["type"])
-        if field and one["number"] is not None:
+        if field and one["type"] in HAS_UNIT and one["number"] is not None:
             out.append((field, one["number"], one["unit"]))
-    named = dict(config["reference"])
+        elif field and one["type"] in VALUE_ONLY and one["value"] is not None:
+            out.append((field, one["value"], None))
+    named = dict(_reference_of(canonical_type_id))
     for pair in record["reference"]:
         name = str(pair["id"]).removeprefix("ref-") if str(pair["id"]).startswith("ref-") else ""
         if name in named and pair["value"] is not None:
@@ -349,7 +445,7 @@ def record_fields(canonical_type_id: str) -> set[str]:
 
     config = TYPES[canonical_type_id]
     names = {config["fuel"], *config["dates"], "activity_quantity", "activity_unit", ALTERNATE_FIELD,
-             *(FIELD_OF_OTHER[o] for o in config["other"]), *(n for n, _ in config["reference"])}
+             *(FIELD_OF_OTHER[o] for o in _others_of(canonical_type_id)), *(n for n, _ in _reference_of(canonical_type_id))}
     if config["date"]:
         names.add(config["date"])
     return names
