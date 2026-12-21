@@ -124,7 +124,7 @@ POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # a record one reader found may
 HELD = "ai_first_held"
 SUMMARY = "ai_first"
 
-VERSION = 1
+VERSION = 2  # 2: ``fuel_of`` matches whole words (task 6); parts saved under 1 are read again
 MAX_OUTPUT_TOKENS = 16_000  # a 12-month statement: 12 records of 8 values, each with its quote
 RESERVED_TOKENS = 4_000 + MAX_OUTPUT_TOKENS
 UNLOCATED_CONFIDENCE = 0.3
@@ -139,7 +139,21 @@ _DROP_FLAGS = frozenset({"field_not_found", "unit_converted", AI_SUGGESTED, AI_C
                          AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT})
 _GAS_WORDS = re.compile(r"\b(?:natural\s+gas|therms?|ccf|mcf|mmbtu|dth|dekatherms?)\b", re.IGNORECASE)
 _FUEL_SYNONYMS = {"natural gas": "natural_gas", "nat gas": "natural_gas", "ng": "natural_gas", "gas": "natural_gas",
-                  "fuel oil": "fuel_oil", "heating oil": "fuel_oil", "lp gas": "propane", "lpg": "propane"}
+                  "fuel oil": "fuel_oil", "heating oil": "fuel_oil", "lp gas": "propane", "lpg": "propane",
+                  "liquefied petroleum gas": "propane", "propane gas": "propane", "diesel fuel": "diesel",
+                  "ultra low sulfur diesel": "diesel", "ulsd": "diesel", "distillate": "fuel_oil",
+                  "dyed diesel": "diesel", "red diesel": "diesel", "diesel #2": "diesel", "#2 diesel": "diesel",
+                  "diesel no 2": "diesel", "no 2 diesel": "diesel", "diesel 2": "diesel", "diesel no. 2": "diesel",
+                  "no. 2 diesel": "diesel", "number 2 diesel": "diesel",
+                  "wood pellets": "biomass", "wood pellet": "biomass", "wood chips": "biomass", "wood chip": "biomass",
+                  "firewood": "biomass", "biomass": "biomass", "anthracite": "coal", "bituminous": "coal", "coal": "coal",
+                  "kerosene": "kerosene"}
+# A fuel name with one of these in it is another fuel (biodiesel, renewable natural gas): never matched by a part. A
+# blend rate (B20) counts only beside diesel ("Diesel B20"); "Rate B1" on a gas bill is no blend.
+_BLENDED = re.compile(r"(?<![a-z0-9])(?:bio(?!mass)\w*|renewable|blend\w*)(?![a-z0-9])")
+# A printed fuel that is a total ("All fuels", "Total", "Grand total", "Subtotal"): the row sums others, it is no record.
+_TOTAL_FUEL = re.compile(r"^(?:all\s+fuels?|(?:grand\s+|sub\s*-?\s*)?totals?(?:\s+(?:all\s+)?fuels?)?)$", re.IGNORECASE)
+_BLEND_RATE = re.compile(r"(?<![a-z0-9])b\d{1,3}(?![a-z0-9])")
 
 
 # --- one spec per document type ------------------------------------------------------------------------------------
@@ -202,6 +216,9 @@ class TypeSpec:
     facility_field: str = "facility_name"
     meter_field: str = "meter_number"
     key_fields: tuple[str, ...] = ("meter_number", "facility_name")  # the record key's hint: the first one the record has
+    # True: ``AI_FIRST_TYPES`` switches it on only by its spec id or alias, never by its type id (which stays gas and the
+    # specs registered before it): a rollout of the type does not reach a spec nobody has measured yet.
+    opt_in: bool = False
     reopens_halts: bool = True  # a halt the rules mark ``halt_ai_may_read`` (an unknown layout) is read by the AI
     derived: frozenset[str] = DERIVED  # target fields never asked: the unit comes with the quantity, the kind with the kind
 
@@ -289,7 +306,7 @@ def spec_for(canonical_type_id: str | None, rule_result: Mapping[str, Any] | Non
 
 def chosen_specs(settings: Settings) -> frozenset[str]:
     """The spec ids ``AI_FIRST_TYPES`` switches on (comma-separated, case ignored): a type id switches on every spec of
-    the type; a spec id or a spec's alias ("natural_gas", "electricity") only that spec. Anything else is ignored."""
+    the type that is not ``opt_in``; a spec id or a spec's alias ("natural_gas", "electricity") only that spec. Anything else is ignored."""
 
     by_alias = {alias: spec.spec_id for spec in SPECS.values() for alias in spec.aliases}
     by_id = {spec.spec_id.lower(): spec.spec_id for spec in SPECS.values()}
@@ -298,7 +315,7 @@ def chosen_specs(settings: Settings) -> frozenset[str]:
         token = token.strip()
         if not token:
             continue
-        of_type = specs_of(token.upper())
+        of_type = [spec for spec in specs_of(token.upper()) if not spec.opt_in]
         if of_type:
             chosen.update(spec.spec_id for spec in of_type)
         elif token.lower() in by_alias:
@@ -341,6 +358,26 @@ def is_gas_bill(rule_result: Mapping[str, Any], parser_output: Mapping[str, Any]
         return fuels == {"natural_gas"}
     return any(_GAS_WORDS.search(str(b.get("text") or "")) for b in parser_output.get("text_blocks") or []
                if isinstance(b, Mapping))
+
+
+# The fuels the other-fuels spec reads: the stationary extractor's combusted fuels but natural gas (its ``FUEL_KEYWORDS``;
+# biogas and biodiesel are left to the rules). The catalog's ``fuel_type`` has no kerosene value yet: a kerosene record's
+# fuel is then dropped as not recognised and the rules' reading stands for a person to confirm.
+OTHER_FUELS = frozenset({"propane", "diesel", "fuel_oil", "kerosene", "coal", "biomass"})
+OTHER_FUELS_ID = "other_fuels"
+
+
+def is_other_fuel_document(rule_result: Mapping[str, Any], parser_output: Mapping[str, Any]) -> bool:
+    """A ``CT-S1-FUELQTY`` document for the other-fuels spec: not a natural gas bill (``is_gas_bill``, so the two gates
+    never take one document), and every fuel the rules read is one this spec reads. A document the rules read as natural
+    gas beside another fuel, or as a biofuel, stays with the rules; so does one that names no fuel at all and speaks of
+    natural gas. A document the rules read no fuel from (an unknown layout) is the spec's, and the AI's kind decides."""
+
+    if is_gas_bill(rule_result, parser_output):
+        return False
+    fuels = {str(i.get("normalized_value")) for i in rule_result.get("items") or []
+             if i.get("field_name") == "fuel_type" and _has_value(i)}
+    return all(fuel_family(fuel) in OTHER_FUELS for fuel in fuels)
 
 
 def wanted(settings: Settings, canonical_type_id: str | None, rule_result: Mapping[str, Any],
@@ -451,6 +488,7 @@ class Value:
     located: bool
     printed_unit: str | None = None  # activity_quantity: the unit as printed (the activity unit's raw value)
     converted: bool = False
+    flags: tuple[str, ...] = ()  # validation flags the reading carries (a fuel the catalog does not list)
 
 
 def _place(reading: Any, lines: Sequence[DocumentLine]) -> Located | NotLocated:
@@ -546,6 +584,16 @@ def quantity_as_fuel(number: float, unit: str, record: Mapping[str, Any]) -> tup
     return _clean(normalized.value), normalized.unit, normalized.converted
 
 
+def quantity_as_stationary_fuel(number: float, unit: str, record: Mapping[str, Any]) -> tuple[int | float, str, bool]:
+    """Other fuels: the rule reader's policy (``quantity_as_fuel``: energy in MMBtu, a volume or a mass kept in its own
+    unit: gal, L, kg, lb, tons), so the rules check compares like for like. Electricity is no fuel quantity (the rules
+    never take a kWh or MWh figure for stationary combustion), whatever the record's fuel."""
+
+    if unit in ("kWh", "MWh"):
+        raise ValueError(f"{unit} is not a quantity of fuel")
+    return quantity_as_fuel(number, unit, record)
+
+
 def canonical_quantity(canonical_type_id: str, number: float, unit: str, record: Mapping[str, Any] | None = None,
                        spec: TypeSpec | None = None) -> tuple[int | float, str, bool]:
     """The quantity in the unit the rule reader stores, by the spec's ``quantity`` policy. ``record``: the readings of
@@ -557,17 +605,35 @@ def canonical_quantity(canonical_type_id: str, number: float, unit: str, record:
 
 
 def fuel_of(text: str, allowed: Sequence[str]) -> str | None:
-    """A printed fuel name as one of the field's allowed values ("Natural Gas" is natural_gas)."""
+    """A printed fuel name as one of the field's allowed values ("Natural Gas" is natural_gas). A synonym is matched as
+    whole words ("ng" is not in "engine"), and a blend or biofuel ("biodiesel", "B20", "renewable natural gas") is
+    never read as the fuel it contains."""
 
     words = " ".join(re.split(r"[\s_\-]+", norm(text))).strip()
+    blended = _BLENDED.search(words) is not None or (_BLEND_RATE.search(words) is not None and "diesel" in words)
     for phrase, fuel in sorted(_FUEL_SYNONYMS.items(), key=lambda kv: -len(kv[0])):
-        if words == phrase or (phrase != "gas" and phrase in words):
+        if words == phrase or (phrase != "gas" and not blended
+                               and re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", words)):
             words = fuel
             break
     key = words.replace(" ", "_")
     if allowed and key not in allowed:
         return None
     return key or None
+
+
+def fuel_family(fuel: Any) -> str:
+    """A fuel as the two readers compare it: every grade of fuel oil ("distillate_fuel_oil_no_2") is ``fuel_oil``."""
+
+    key = re.sub(r"[\W_]+", "_", norm(str(fuel or ""))).strip("_")
+    return "fuel_oil" if "fuel_oil" in key else key
+
+
+def fuels_agree(a: Any, b: Any) -> bool:
+    """The same fuel, or the same family when one reader names the grade and the other does not (the rules type "heating
+    oil" as No. 2 oil; the AI gives "fuel_oil"). A different fuel is never the same."""
+
+    return text_agrees("fuel_type", str(a), str(b)) or fuel_family(a) == fuel_family(b)
 
 
 def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
@@ -626,9 +692,16 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
         return Value(name, raw, day.isoformat(), None, reference, confidence, located)
     if name == "fuel_type":
         fuel = fuel_of(raw, allowed)
+        if fuel is None and spec is not None and spec.kind_value == FROM_RECORD and spec.allowed_kind_values:
+            # A spec of several fuels: a fuel it cannot map (gasoline, biodiesel B20, a name of its own) is kept as the
+            # fuel the record prints, outside the spec's fuels, so the document is held, never read without its fuel.
+            fuel = fuel_of(raw, ())
         if fuel is None:
             return "fuel_not_recognised"
-        return Value(name, raw, fuel, None, reference, confidence, located)
+        # The rules flag a fuel outside the catalog's list the same way: it is kept for a person, never defaulted.
+        listed = not allowed or fuel in allowed
+        return Value(name, raw, fuel, None, reference, confidence, located,
+                     flags=() if listed else ("value_not_in_allowed_values",))
     return Value(name, raw, raw, None, reference, confidence, located)
 
 
@@ -663,7 +736,7 @@ def _identity(get: Callable[[str], Any], identity: Sequence[str] = IDENTITY) -> 
     for name in identity:
         value = get(name)
         if value not in (None, ""):
-            return f"{name}:{_code(value)}"
+            return f"{name}:{fuel_family(value) if name in FUEL_FIELDS else _code(value)}"
     return ""
 
 
@@ -730,7 +803,8 @@ def _unpack(entry: Mapping[str, Any]) -> _PartRead:
 
     def value(raw: Mapping[str, Any]) -> Value:
         return Value(str(raw["field"]), raw["raw"], raw["normalized"], raw["unit"], dict(raw["source_reference"]),
-                     float(raw["confidence"]), bool(raw["located"]), raw["printed_unit"], bool(raw["converted"]))
+                     float(raw["confidence"]), bool(raw["located"]), raw["printed_unit"], bool(raw["converted"]),
+                     tuple(str(f) for f in raw.get("flags") or ()))
 
     return _PartRead([(str(kind[0]), str(kind[1]), str(kind[2]))], [value(v) for v in document],
                      [[value(v) for v in values] for values in records],
@@ -1110,9 +1184,14 @@ class AiFirstExtraction:
                 return verdict
 
             document_values = [v for v in (checked(r) for r in output.document_values) if v is not None]
+            sums = [raw for raw in output.records if any(
+                str(r.field_name) == "fuel_type" and _TOTAL_FUEL.match(" ".join(str(r.value).split()))
+                for r in raw.readings)]
+            dropped_here["total_row"] += len(sums)  # a total row is counted as dropped, never read as a record
             record_values = [[v for v in (checked(r, {**printed_once, **{str(x.field_name): str(x.value)
                                                                               for x in raw.readings}})
-                                          for r in raw.readings) if v is not None] for raw in output.records]
+                                          for r in raw.readings) if v is not None]
+                             for raw in output.records if not any(raw is total for total in sums)]
             entry = _roundtrip(_pack(
                 (str(output.document_kind), str(output.kind_quote), str(output.kind_line)), document_values,
                 record_values, dropped_here, numbered - serial))
@@ -1258,8 +1337,7 @@ class AiFirstExtraction:
                 continue
             ai, rule = read.records[i], _rule_get(rules[j])
             fuel, facility, meter = spec.compared_fuel, spec.facility_field, spec.meter_field
-            if "fuel" in checks and ai.get(fuel) and rule(fuel) and not text_agrees(
-                    "fuel_type", str(ai.get(fuel)), str(rule(fuel))):
+            if "fuel" in checks and ai.get(fuel) and rule(fuel) and not fuels_agree(ai.get(fuel), rule(fuel)):
                 reasons.append("the two readers read a different fuel")
             if "facility" in checks and ai.get(facility) and rule(facility) and not same_facility(
                     ai.get(facility), rule(facility)):
@@ -1290,7 +1368,7 @@ class AiFirstExtraction:
             return _keyed(item, key)
         carried = [f for f in (rule_item or {}).get("validation_flags") or [] if f not in _DROP_FLAGS] \
             if _has_value(rule_item) else []
-        flags = carried + (["unit_converted"] if value.converted else [])
+        flags = carried + (["unit_converted"] if value.converted else []) + list(value.flags)
         item = {**base, "raw_value": value.raw, "normalized_value": value.normalized, "unit": value.unit,
                 "confidence": round(value.confidence, 4), "source_reference": copy.deepcopy(value.source_reference)}
         if rule_item is not None and _has_value(rule_item):
@@ -1445,6 +1523,23 @@ ELECTRICITY = register(TypeSpec(
     type_id=ELECTRICITY_TYPE, version=1, aliases=("electricity", "electric"), utility="electricity",
     kinds=frozenset({"electricity_bill", "gas_and_electricity_bill"}), kind_field="energy_type",
     kind_value="electricity", quantity=quantity_in_mwh))
+OTHER_FUELS_SPEC = register(TypeSpec(
+    type_id=GAS_TYPE, spec_id=OTHER_FUELS_ID, version=1, aliases=(OTHER_FUELS_ID,),
+    utility="propane, diesel, fuel oil, kerosene, coal or biomass", noun="delivery ticket, invoice or fuel table",
+    document_kinds=("fuel_delivery", "fuel_table", "other"), kinds=frozenset({"fuel_delivery", "fuel_table"}),
+    kind_field="fuel_type", kind_value=FROM_RECORD, allowed_kind_values=OTHER_FUELS, quantity=quantity_as_stationary_fuel,
+    gate=is_other_fuel_document, opt_in=True, merge=False, identity=(*IDENTITY, "fuel_type"),
+    key_fields=("meter_number", "facility_name", "fuel_type"),
+    records_rule="""one record per fuel delivery, per invoice line of fuel, or per fuel row of a table, of one fuel each:
+  a table of several fuels gives one record per fuel per row. Each record holds its own readings: fuel_type, the fuel
+  as that record prints it (propane, diesel, heating oil, fuel oil, kerosene, coal), its quantity with its unit (gallons,
+  litres, kg, MMBtu, as printed), and its tank, meter, site or address when the record prints its own. A delivery
+  ticket or invoice that prints one date for the delivery (a delivery date, a fill date) gives it as both
+  service_period_start and service_period_end; a billing or service period is given as its start and end; an invoice
+  date, a statement date or a month heading that is not a period is not a period. Read only fuel delivered or used for
+  buildings, boilers, heaters or generators: leave out fuel for vehicles, forklifts, a fleet or mobile equipment,
+  electricity, natural gas, steam, charges, taxes, prices, surcharges, subtotals, totals and year-to-date rows, budgets,
+  forecasts, tank capacity or level, and figures for another period unless that period is delivered on this document"""))
 # Kept for callers that read them as constants: derived from the registry, never listed by hand.
 SUPPORTED_TYPES = supported_types()
 ALIASES = aliases()

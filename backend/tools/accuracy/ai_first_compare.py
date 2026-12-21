@@ -1,4 +1,5 @@
-"""Side-by-side: today's rule reader against the AI-first path, on natural gas and electricity bills.
+"""Side-by-side: today's rule reader against the AI-first path, on natural gas and electricity bills and on other fuels
+(propane, diesel, fuel oil: delivery tickets, invoices, fuel tables).
 
     python -m backend.tools.accuracy.ai_first_compare DOCS_DIR KEY_CSV --out DIR
         # free: the rules only; prints the plan (documents, parts, estimated cost, cap) and makes no AI call
@@ -8,9 +9,10 @@
     python -m backend.tools.accuracy.ai_first_compare DOCS_DIR KEY_CSV --out DIR --replay DIR
         # free: answers from saved replies, no key, no network
 
-The answer key (CSV): ``file, record_index, document_type (natural_gas | electricity), service_period_start,
-service_period_end (YYYY-MM-DD), activity_quantity (as printed for that period: no thousands separator, decimal
-point, no unit conversion), unit, facility_or_service_address, account_number, meter_number, notes``. In ``notes``:
+The answer key (CSV): ``file, record_index, document_type (natural_gas | electricity | other_fuels: a label only),
+service_period_start, service_period_end (YYYY-MM-DD), activity_quantity (as printed for that period: no thousands separator, decimal
+point, no unit conversion), unit, facility_or_service_address, account_number, meter_number, notes``, and optionally ``fuel_type`` (propane, diesel, fuel_oil, kerosene...: scored when
+filled, so a diesel row read as propane is wrong whatever its gallons). In ``notes``:
 "ALT ACCEPTED: <value> <unit>" is another quantity that also counts as right (a bill printing CCF and therms); a row
 with no quantity whose notes start "HOLD:" means the right outcome is that the document is held, not read.
 
@@ -51,7 +53,7 @@ MICRO = 1_000_000
 DEFAULT_MAX_USD = 10.0
 TYPES = {"natural_gas": "CT-S1-FUELQTY", "electricity": "CT-S2-ELEC"}
 FIELDS = ("service_period_start", "service_period_end", "activity_quantity", "facility_or_service_address",
-          "account_number", "meter_number")
+          "account_number", "meter_number", "fuel_type")
 MATCH, WRONG, MISSED = "match", "wrong", "missed"
 CORRECT_HOLD, WRONG_READ, MISSED_HOLD, UNNEEDED_HOLD = "correct_hold", "wrong_read", "missed_hold", "unneeded_hold"
 INFORMATIONAL = frozenset({"field_not_found", "unit_converted", "biofuel_blend"})
@@ -76,6 +78,7 @@ class KeyRow:
     account: str
     meter: str
     hold: bool
+    fuel: str = ""  # the key's fuel (other_fuels rows; empty: not scored), as propane, diesel, fuel_oil, kerosene...
 
 
 def _number(text: Any) -> Decimal | None:
@@ -108,7 +111,8 @@ def read_key(path: Path) -> dict[str, list[KeyRow]]:
                 name, row.get("record_index", ""), row.get("document_type", "").lower(),
                 row.get("service_period_start", ""), row.get("service_period_end", ""), quantity, row.get("unit", ""),
                 alternates, row.get("facility_or_service_address", ""), row.get("account_number", ""),
-                row.get("meter_number", ""), quantity is None and notes.upper().startswith("HOLD:")))
+                row.get("meter_number", ""), quantity is None and notes.upper().startswith("HOLD:"),
+                row.get("fuel_type", "")))
     return dict(rows)
 
 
@@ -196,7 +200,7 @@ def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]
     """(outcome, the reader's value, flagged) for one key cell, or None when the key leaves the cell empty."""
 
     expected = {"service_period_start": row.start, "service_period_end": row.end, "account_number": row.account,
-                "meter_number": row.meter, "facility_or_service_address": row.facility,
+                "meter_number": row.meter, "facility_or_service_address": row.facility, "fuel_type": row.fuel,
                 "activity_quantity": "" if row.quantity is None else str(row.quantity)}[name]
     if not expected:
         return None
@@ -218,6 +222,10 @@ def field_outcome(name: str, row: KeyRow, record: Mapping[str, Mapping[str, Any]
     if name == "activity_quantity":
         actual = f"{item.get('raw_value')} {(record.get('activity_unit') or {}).get('raw_value') or ''}".strip()  # type: ignore[union-attr]
         return (MATCH if quantity_matches(row, record) else WRONG), actual, _flagged(item)
+    if name == "fuel_type":
+        from backend.app.services.ai_first_extraction import fuel_family
+
+        return (MATCH if fuel_family(actual) == fuel_family(expected) else WRONG), actual, _flagged(item)
     if name.startswith("service_period"):
         return (MATCH if actual[:10] == expected[:10] else WRONG), actual, _flagged(item)
     return (MATCH if _code(actual) == _code(expected) else WRONG), actual, _flagged(item)
@@ -302,7 +310,8 @@ def score_document(rows: Sequence[KeyRow], reading: Reading, filename: str, read
                 score.silent_wrong[name] += 1
             expected = {"activity_quantity": f"{row.quantity} {row.unit}".strip()}.get(name) or str(
                 {"service_period_start": row.start, "service_period_end": row.end, "account_number": row.account,
-                 "meter_number": row.meter, "facility_or_service_address": row.facility}.get(name, ""))
+                 "meter_number": row.meter, "facility_or_service_address": row.facility,
+                 "fuel_type": row.fuel}.get(name, ""))
             cells.append(Cell(filename, reader, name, outcome, expected, actual, flagged))
     return score, cells
 
@@ -347,7 +356,7 @@ def compare(runs: Sequence[DocRun], key: Mapping[str, Sequence[KeyRow]]) -> Repo
 
 
 def render(report: Report, meta: Mapping[str, str]) -> str:
-    lines = ["# Rule reader vs AI-first (natural gas and electricity bills)", "",
+    lines = ["# Rule reader vs AI-first (natural gas, electricity and other fuels)", "",
              " ".join(f"{k}: {v}." for k, v in meta.items()), "",
              "correct % = match / (match + wrong); found % = match / (match + wrong + missed). silent wrong = a wrong "
              "value with no warning a person would see. Holds are scored on their own.", "",
@@ -448,7 +457,7 @@ def estimate(parser_outputs: Iterable[Mapping[str, Any]], settings: Any) -> Plan
 
 
 def plan_text(plan: Plan, max_usd: float, worst_call_usd: float) -> str:
-    return (f"Sustentra's AI would read {plan.documents} natural gas and electricity bills AI-first, in {plan.parts} "
+    return (f"Sustentra's AI would read {plan.documents} documents AI-first, in {plan.parts} "
             f"parts.\n"
             f"  Estimated: {plan.input_tokens:,} input and {plan.output_tokens:,} output tokens, about "
             f"${plan.usd:.4f} at the configured model's price.\n"
@@ -489,6 +498,15 @@ def read_ai_first(first: Any, ledger: Any, out: Mapping[str, Any], canonical: st
     cost = {"calls": ledger.calls, "input_tokens": ledger.input_tokens, "output_tokens": ledger.output_tokens,
             "cost_microusd": ledger.cost_microusd, "unpriced": ledger.unpriced, "not_read": outcome.outcome.not_read}
     return reading, cost
+
+
+def switched_on() -> str:
+    """The ``AI_FIRST_TYPES`` value of the run: every type, and each opt-in spec (other fuels) by its own id, which a type
+    id never switches on."""
+
+    from backend.app.services import ai_first_extraction as af
+
+    return ",".join(dict.fromkeys([*af.SUPPORTED_TYPES, *(s.spec_id for s in af.SPECS.values() if s.opt_in)]))
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -551,7 +569,7 @@ def main(argv: list[str] | None = None, *, client_factory: Callable[[Any], Any] 
         rule_reads.append((name, out, reading, canonical))
 
     base, _ = t1.ai_settings(args.max_usd, replay=True)
-    settings = base.model_copy(update={"ai_first_types": ",".join(af.SUPPORTED_TYPES)})
+    settings = base.model_copy(update={"ai_first_types": switched_on()})
     selected = [(n, o, c) for n, o, r, c in rule_reads
                 if o is not None and af.wanted(settings, c, o["extraction_result"], o["parser_output"])]
     worst = t1.worst_case_call_usd(settings, out_tokens=af.MAX_OUTPUT_TOKENS)
@@ -600,7 +618,7 @@ def main(argv: list[str] | None = None, *, client_factory: Callable[[Any], Any] 
         if out is None:
             run.note = f"reader error {reading.error}"
         elif name not in chosen:
-            run.note = "not a natural gas or electricity bill for the rules: read as today"
+            run.note = "not a document of a type read AI-first (natural gas, electricity, other fuels): read as today"
         elif first is not None:
             print(f"  AI-first: {name}", file=sys.stderr, flush=True)
             run.ai, cost = read_ai_first(first, ledger, out, canonical, name)
