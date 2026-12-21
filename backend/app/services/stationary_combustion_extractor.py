@@ -724,6 +724,8 @@ class Cell:
     part: int | None = None
     # The line as the parser gave it, before runs of spaces were collapsed (boxed lines only)
     raw_text: str | None = None
+    # A CSV row's own cells as the CSV parser read them (a value may hold " | " or a line break); None for anything else
+    csv_cells: tuple[str, ...] | None = None
 
     @property
     def left(self) -> float:
@@ -2446,12 +2448,31 @@ class StationaryCombustionExtractor:
     # =================================================================================
     # Layout
     # =================================================================================
+    @staticmethod
+    def _csv_row_cells(block: dict, text: str, csv_tables: list[dict]) -> tuple[str, ...] | None:
+        """The parser's own cells for a CSV text block (the table row at the block's position), or None when the block is
+        not a CSV row or the table row does not match the block's text (then the joined text is split as before)."""
+
+        match = re.fullmatch(rf"{re.escape(_CSV_BLOCK_PREFIX)}r\d+-b(\d+)", str(block.get("block_id") or ""))
+        if not match or not csv_tables:
+            return None
+        rows = csv_tables[0].get("rows")
+        position = int(match.group(1)) - 1
+        if not isinstance(rows, list) or not 0 <= position < len(rows) or not isinstance(rows[position], list):
+            return None
+        values = tuple(str(v) for v in rows[position])
+        if " | ".join(v.strip() for v in values) != str(block.get("text") or ""):
+            return None
+        return tuple(_plain_hyphens(v) for v in values)
+
     def _rows(self, parser_output: dict) -> list[Row]:
         cells: list[Cell] = []
         order = 0
         sheet_positions = self._sheet_positions(parser_output)
         hidden = {str(n) for n in parser_output.get("hidden_sheets") or []}  # a hidden sheet is not what was shown
         sheet_rows: dict[tuple[str | None, int], list[Cell]] = {}
+        csv_tables = [t for t in parser_output.get("tables", []) or []
+                      if isinstance(t, dict) and str(t.get("table_id") or "").startswith(_CSV_BLOCK_PREFIX)]
         for block in parser_output.get("text_blocks", []) or []:
             if not isinstance(block, dict):
                 continue
@@ -2466,6 +2487,16 @@ class StationaryCombustionExtractor:
                         block_id=block.get("block_id"), source_reference_id=block.get("source_reference_id"),
                         confidence=self._as_conf(block.get("confidence")), order=order, column=position[2],
                     ))
+                continue
+            csv_cells = self._csv_row_cells(block, text, csv_tables)
+            if csv_cells is not None:
+                # one cell per CSV row, however many lines a quoted value spans; columns come from the parser's own cells
+                order += 1
+                cells.append(Cell(
+                    text=text.strip() if len(text.splitlines()) <= 1 else " ".join(text.split()), page=block.get("page_number"),
+                    box=None, block_id=block.get("block_id"), source_reference_id=block.get("source_reference_id"),
+                    confidence=self._as_conf(block.get("confidence")), order=order, csv_cells=csv_cells,
+                ))
                 continue
             box = block.get("bounding_box") if isinstance(block.get("bounding_box"), dict) else None
             lines = [line for line in text.splitlines() if line.strip()]
@@ -2508,8 +2539,10 @@ class StationaryCombustionExtractor:
         # Lines without geometry: split columns on runs of 2+ spaces, tabs or pipes. A CSV row
         # is split exactly as the CSV parser joined it (" | "), so each part keeps its column.
         for cell in (c for c in cells if not c.box):
-            if str(cell.block_id or "").startswith(_CSV_BLOCK_PREFIX):
-                # The text was stripped, which cut the separator off a row whose first or last cell is empty ("4.2 |",
+            if cell.csv_cells is not None:
+                numbered = [(i, " ".join(p.split())) for i, p in enumerate(cell.csv_cells, start=1)]
+            elif str(cell.block_id or "").startswith(_CSV_BLOCK_PREFIX):
+                # Older output without the parser's cells. The text was stripped, which cut the separator off a row whose first or last cell is empty ("4.2 |",
                 # "| 4.2"): put the spaces back so an empty edge cell is still a cell and every column keeps its place.
                 numbered = [(i, " ".join(p.split())) for i, p in enumerate(f" {cell.text} ".split(" | "), start=1)]
             else:
