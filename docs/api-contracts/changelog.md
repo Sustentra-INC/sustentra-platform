@@ -3,6 +3,9 @@
 ## Read workbook lists every kind of Excel file (21 Dec 2026)
 
 Front end only; no migration, no route or response change. The workbook picker for the company column (`GET /engagements/{id}/documents`, filtered in the client) now lists a file when its name ends `.xlsx`, `.xlsm` or `.xls` in any case, or when its stored `mime_type` is a spreadsheet type (a file with no extension). It matches what `POST .../company-workbook/locate` already accepts, so a workbook the server would read is no longer left out of the list.
+## Fleet statements priced in other currencies are read the same (21 Dec 2026)
+
+No migration, no new route, no response shape change, no AI call. **No quantity changes and nothing is converted.** The fleet reader's price checks assumed dollars: a price over 25 per gallon was taken for an amount, a short line's amount-per-volume had to be 0.2 to 10, and only `$`, `€` and `£` counted as money on a figure. They now recognise `$`, `US$`, `C$`/`CA$`/`CAD`, `€`/`EUR`, `£`/`GBP`, `MX$`/`MXN` (and `USD`) on a figure or in a price column's header; a figure with a currency mark is read as a figure, and a plain-text delivery line may print a mark before its price and amount. Only the plausibility limit depends on the currency (25 a gallon, or 500 in pesos; amount per volume 10, or 400 in pesos), so a peso price of 95 a gallon is no longer taken for a total.
 
 ## Per-document limits on Sustentra's AI reads (21 Dec 2026)
 

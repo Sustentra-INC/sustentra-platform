@@ -214,6 +214,42 @@ _FLEET_TANK_TAIL = re.compile(
     r"^\s*[(,:-]?\s*(?:(?:not|no|never|non|except|excluding)\s+)?(?:(?:used\s+)?for\s+(?:the\s+)?|feeds?\s+(?:the\s+)?)?"
     r"(?:on-?road\s+|fleet\s+)?(?:vehicles?|fleet|trucks?|forklifts?|yard\s+equipment|mobile\s+equipment)\b", re.I)
 _NEGATED = re.compile(r"\b(?:not|no|never|non|except|excluding|without)\b", re.I)
+# Money on a statement is read in the currency it is printed in, never converted: "$", "US$", "C$", "CA$", "CAD", "€",
+# "EUR", "£", "GBP", "MX$", "MXN" (and "USD") before or after a figure, or in a price/amount column's header. The code
+# only decides which plausibility limit a price is held to (``_PRICE_CEILING``); no quantity or figure changes.
+_CURRENCY_CODES = {"USD": "USD", "CAD": "CAD", "EUR": "EUR", "GBP": "GBP", "MXN": "MXN"}
+_CURRENCY_MARK = (r"(?:(?:US|CA|CAD|CDN|C|MX|MEX|A|AU|NZ)\$|[$€£]|(?<![A-Za-z])(?:USD|CAD|EUR|GBP|MXN)(?![A-Za-z]))")
+_CURRENCY_RE = re.compile(_CURRENCY_MARK, re.IGNORECASE)
+_CURRENCY_OF_MARK = (
+    (re.compile(r"mxn|mx\$|mex\$", re.IGNORECASE), "MXN"),
+    (re.compile(r"cad|ca\$|cdn\$|c\$", re.IGNORECASE), "CAD"),
+    (re.compile(r"eur|€", re.IGNORECASE), "EUR"),
+    (re.compile(r"gbp|£", re.IGNORECASE), "GBP"),
+)
+# What a price per gallon (or litre) may be before it is no price: a total or an amount sits under the column.
+_PRICE_CEILING = {"MXN": 500.0}
+_DEFAULT_PRICE_CEILING = 25.0
+# The most an amount may be per unit of volume (the ratio check of a short line); the same shape.
+_RATIO_CEILING = {"MXN": 400.0}
+_DEFAULT_RATIO_CEILING = 10.0
+
+
+def currency_of(*texts: str | None) -> str:
+    """The currency a price is printed in, from its cell and its column header: "USD" unless a mark says otherwise.
+    Nothing is converted."""
+
+    for text in texts:
+        found = _CURRENCY_RE.search(text or "")
+        if found is None:
+            continue
+        mark = found.group(0)
+        for pattern, code in _CURRENCY_OF_MARK:
+            if pattern.fullmatch(mark):
+                return code
+        return "USD"
+    return "USD"
+
+
 _NEGATION = re.compile(r"\b(?:not|no|never|non|except|excluding|without)\b[^.;\n]{0,30}$", re.I)
 # The words after a match that make it part of a business name ("Radiant Heating Co", "Plant City Fuels").
 _NAME_TAIL = re.compile(
@@ -1114,7 +1150,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     _AMOUNT_COLUMN = re.compile(r"\b(?:amount|amt|total|cost|net|gross)\b")
     _QUANTITY_COLUMN = re.compile(r"\b(?:qty|quantity|gal|gals|gallons?|litres?|liters?|ltrs?|volume)\b")
     _FIGURE_COLUMN = re.compile(r"\b(?:odometer|odo|miles|mileage|mpg|tax|taxes|discount|tip)\b")
-    _FIGURE = re.compile(r"^[$€£]?\s*-?\(?\d[\d,]*(?:\.\d+)?\)?\s*(?:gal\w*|l|litres?|liters?)?$", re.IGNORECASE)
+    _FIGURE = re.compile(rf"^(?:{_CURRENCY_MARK}\s*)?-?\(?\d[\d,]*(?:\.\d+)?\)?\s*(?:gal\w*|l|litres?|liters?|{_CURRENCY_MARK})?$",
+                         re.IGNORECASE)
 
     def _column_kind(self, header: str) -> str:
         low = _norm(header)
@@ -1156,11 +1193,19 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         quantity = column(self._QUANTITY_COLUMN, self._PRICE_COLUMN)
         price = column(self._PRICE_COLUMN)
         amount = column(self._AMOUNT_COLUMN, re.compile(r"\btax"))
-        if price is not None and price > 25:
-            return False  # no fuel costs 25 a gallon: a total or an amount sits under the price column
+        if price is not None and price > self._price_ceiling(placed, header_cells):
+            return False  # no fuel costs 25 a gallon (500 in pesos): a total or an amount sits under the price column
         if quantity is None or price is None or amount is None:
             return None
         return abs(quantity * price - amount) <= max(0.02, 0.01 * abs(amount))
+
+    def _price_ceiling(self, placed: dict[int, Cell], header_cells: Sequence[Cell]) -> float:
+        """The most a price may be on this line, in the currency it is printed in (no conversion)."""
+
+        for index, head in enumerate(header_cells):
+            if self._PRICE_COLUMN.search(_norm(head.text)) and index in placed:
+                return _PRICE_CEILING.get(currency_of(placed[index].text, head.text), _DEFAULT_PRICE_CEILING)
+        return _DEFAULT_PRICE_CEILING
 
     def _placements(self, cells: Sequence[Cell], kinds: Sequence[str], limit: int = 60) -> list[dict[int, Cell]]:
         """Up to ``limit`` ways to put the cells, in their order, under distinct columns they fit."""
@@ -1204,7 +1249,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             if last_money is None or last_money not in placed or max(placed) != last_money:
                 continue
             volume, money = parse_number(placed[quantity].text), parse_number(placed[last_money].text)
-            if volume is None or money is None or volume[0] <= 0 or not 0.2 <= money[0] / volume[0] <= 10:
+            ceiling = _RATIO_CEILING.get(currency_of(placed[last_money].text, header_cells[last_money].text),
+                                         _DEFAULT_RATIO_CEILING)
+            if volume is None or money is None or volume[0] <= 0 or not 0.2 <= money[0] / volume[0] <= ceiling:
                 continue  # an amount that is no plausible price for this volume: the quantity may be a price
             if self._quantity_adds_up(placed, header_cells) is False or not any(
                     all(p.get(i) is c for i, c in placed.items()) and len(p) == len(placed) for p in fitting):
@@ -1725,7 +1772,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 continue
             text = row.cells[0].text.strip()
             if (len(text) > 90 or has_card_number(text) or parse_date(text) is not None or "@" in text
-                    or "$" in text or re.match(r"[A-Za-z #/]{2,25}:", text)
+                    or _CURRENCY_RE.search(text) or re.match(r"[A-Za-z #/]{2,25}:", text)
                     or re.search(r"\b(?:id|co)$", text, re.IGNORECASE)):
                 continue  # a "Label: value" line, a company or an id is not an address
             if self._STREET_LINE.search(text) or self._CITY_STATE_ZIP.search(text):
@@ -1844,7 +1891,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     @staticmethod
     def _looks_like_id(value: str) -> bool:
         token = value.split()[0] if value.split() else ""
-        return bool(re.search(r"\d", token)) and parse_date(value) is None and not value.startswith("$")
+        return bool(re.search(r"\d", token)) and parse_date(value) is None and not re.match(rf"{_CURRENCY_MARK}\s?\d", value, re.IGNORECASE)
 
     def _quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
         return self._quantity_records_and_notes(rows)[0]
@@ -2164,7 +2211,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     # "ULSD #2   5,485 gal   3.5520   19,482.72": a billed fuel line whose quantity times price is its amount
     _DELIVERY_LINE_RE = re.compile(
         r"(?P<qty>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?P<unit>gallons?|gals?|litres?|liters?|ltrs?)\s+"
-        r"\$?(?P<price>\d+\.\d+)\s+\$?(?P<amount>\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s*$", re.IGNORECASE)
+        rf"(?:{_CURRENCY_MARK}\s?)?(?P<price>\d+\.\d+)\s+(?:{_CURRENCY_MARK}\s?)?"
+        r"(?P<amount>\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s*$", re.IGNORECASE)
 
     def _delivery_line_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
         """Bulk delivery tickets printed as plain text: one record per billed fuel line (quantity, unit, price,
