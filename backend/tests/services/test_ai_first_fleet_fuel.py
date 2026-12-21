@@ -615,18 +615,92 @@ def test_a_card_in_another_cell_or_a_grouped_number_is_masked_in_what_the_ai_is_
     assert LUHN_CARD not in shown and "4111 1111 1111 1111" not in shown
 
 
-def test_every_read_of_a_document_shows_a_card_masked_and_a_long_account_number_stays() -> None:
+GROUPED = "4111 1111 1111 1111"
+
+
+def _texts(po: dict[str, Any]) -> str:
     from backend.app.services.ai_locator import document_lines, row_lines
 
-    po = pdf([*HEAD, (1, f"03/03/2025 | {LUHN_CARD} | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | 49.70")])
-    for build in (document_lines, row_lines):
-        text = " ".join(line.text for line in build(po))
-        snippets = " ".join(str(line.source_reference.get("text_snippet")) for line in build(po))
-        assert LUHN_CARD not in text and LUHN_CARD not in snippets and "****1111" in text
-    bill = pdf([(1, "Northwind Electric - Bill"), (1, f"Account Number {LUHN_CARD}"), (1, "Usage 1,200 kWh")])
-    assert LUHN_CARD in " ".join(line.text for line in document_lines(bill))  # not a card document: as printed
-    grouped = pdf([(1, "Northwind Electric - Bill"), (1, "Paid with 4111 1111 1111 1111")])
-    assert "4111 1111" not in " ".join(line.text for line in document_lines(grouped))  # a grouped number is a card anywhere
+    return " || ".join(line.text for build in (document_lines, row_lines) for line in build(po))
+
+
+@pytest.mark.parametrize("line", [
+    f"Account Number {GROUPED}", f"Account Number {LUHN_CARD}", f"Meter Number {LUHN_CARD}", f"NMI {LUHN_CARD}",
+    f"MPAN {GROUPED}", f"ESI ID {GROUPED} 12", f"Statement Number {LUHN_CARD}", f"Invoice Number {GROUPED}",
+    f"PO Number {LUHN_CARD}", f"Account {GROUPED}", f"Customer Number {LUHN_CARD}", f"Card Account Number {LUHN_CARD}"])
+def test_a_number_labelled_account_meter_nmi_mpan_esi_statement_invoice_or_po_is_never_masked(line: str) -> None:
+    for title in ("Northwind Gas Company - Natural Gas Statement", "Northwind Electric - Bill", "Ironbridge Fleet Fuel Card"):
+        assert line in _texts(pdf([(1, title), (1, line), (1, "Usage 1,200 kWh")]))
+
+
+@pytest.mark.parametrize(("line", "kept"), [
+    (f"Card Number {LUHN_CARD}", "****1111"), (f"Fuel Card {GROUPED}", "****1111"), (f"Card # {GROUPED}", "****1111"),
+    ("Cardholder card 4111-1111-1111-1111", "****1111"), ("Credit card 4111 1111 1111 1111 110", "****1110")])
+def test_a_card_labelled_luhn_number_is_masked_grouped_or_not(line: str, kept: str) -> None:
+    shown = _texts(pdf([(1, "Ironbridge Fleet Fuel Card - Statement"), (1, line)]))
+    assert kept in shown and "4111 1111" not in shown and LUHN_CARD not in shown and "4111-1111" not in shown
+    assert "1111 1111 1111 1111 1" not in shown
+
+
+def test_the_last_four_are_the_whole_numbers_true_last_four_and_a_number_over_19_digits_is_left() -> None:
+    from backend.app.services.ai_locator import mask_cards
+
+    assert mask_cards("4111 1111 1111 1111 110") == "****1110"  # 19 digits: not the fourth group
+    assert mask_cards("4111111111111111110") == "****1110"
+    assert mask_cards("4111 1111 1111 1111 1111") == "4111 1111 1111 1111 1111"  # 20 digits
+    assert mask_cards("4111 1111 1111 1112") == "4111 1111 1111 1112"  # not Luhn-valid: not a card
+    assert mask_cards("order 12 of 4111 1111") == "order 12 of 4111 1111"
+
+
+def test_a_luhn_number_in_the_card_column_of_a_fleet_statement_is_masked_and_other_columns_are_not() -> None:
+    rows = [*HEAD, (1, f"03/03/2025 | {LUHN_CARD} | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | 49.70")]
+    assert "****1111" in _texts(pdf(rows)) and LUHN_CARD not in _texts(pdf(rows))
+    elsewhere = [*HEAD, (1, f"03/03/2025 | 4417 | Unit 12 | Pinecrest Fuel | Unleaded | 14.2 | {LUHN_CARD}")]
+    assert LUHN_CARD in _texts(pdf(elsewhere))  # the amount column is no card column
+
+
+def test_a_luhn_number_in_the_card_column_of_a_csv_and_an_xlsx_is_masked() -> None:
+    import csv
+    import tempfile
+    from pathlib import Path
+
+    from backend.app.adapters.parsers.csv_parser import CsvParser
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "log.csv"
+        with path.open("w", newline="") as handle:
+            csv.writer(handle).writerows([["Date", "Card", "Vehicle", "Litres", "Account"],
+                                          ["2025-04-02", LUHN_CARD, "VAN-4", "58.2", LUHN_CARD]])
+        parsed = CsvParser().parse(str(path), document_id="D", processing_run_id="R")
+    output = parsed.model_dump() if hasattr(parsed, "model_dump") else parsed
+    row = next(t for t in _texts(output).split(" || ") if t.startswith("2025-04-02"))
+    assert row == "2025-04-02 | ****1111 | VAN-4 | 58.2 | " + LUHN_CARD  # the Account column keeps its number
+    sheet = _sheet({("Log", 1): ["Date", "Card", "Vehicle", "Account"], ("Log", 2): ["2025-04-02", LUHN_CARD, "VAN-4", LUHN_CARD]})
+    shown = _texts(sheet)
+    assert "2025-04-02 | ****1111 | VAN-4 | " + LUHN_CARD in shown
+
+
+def test_gas_and_electricity_bills_with_grouped_account_numbers_read_exactly_as_before() -> None:
+    from backend.tests.services.test_ai_first_extraction import GAS, ELEC_BILL, elec_reply, gas_reply, gas_statement
+
+    rows = gas_statement()
+    rows[1] = (1, f"Account Number {GROUPED}")
+    reply = gas_reply(rows)
+    reply["document_values"][0] = rd("account_number", GROUPED, f"Account Number {GROUPED}", "L2")
+    ai = FakeAI(reply)
+    outcome, _ = run(GAS, rows, ai)
+    assert GROUPED in str(ai.calls[0]["content"])
+    flags = [f for i in outcome.outcome.result["items"] for f in i["validation_flags"]]
+    assert AI_DISAGREES not in flags and "ai_quote_not_found" not in flags and outcome.held is None
+    account = next(i for i in outcome.outcome.result["items"] if i["field_name"] == "account_number" and i["normalized_value"])
+    assert account["normalized_value"] == GROUPED
+    bill = [*ELEC_BILL[:1], (1, f"Account Number {GROUPED}"), *ELEC_BILL[2:]]
+    elec = elec_reply()
+    elec["document_values"] = [rd("account_number", GROUPED, f"Account Number {GROUPED}", "L2")]
+    ai = FakeAI(elec)
+    outcome, _ = run(af.ELECTRICITY_TYPE, bill, ai)
+    assert GROUPED in str(ai.calls[0]["content"]) and outcome.held is None
+    assert not [i for i in outcome.outcome.result["items"] if AI_DISAGREES in i["validation_flags"]]
 
 
 def test_other_specs_keep_their_values_as_printed() -> None:
