@@ -216,3 +216,58 @@ def test_a_heading_at_the_foot_of_a_page_is_read_with_its_table_on_the_next() ->
 def test_the_summary_is_never_taken_as_a_sites_table() -> None:
     no_table = "Site: Cedar Annex\t22 Cedar Court, Suite 4, Rosedale, CO 80020\nNo usage this month.\n"
     assert sites(HEAD + SITE_A + no_table + SUMMARY) == []
+
+
+# --- third review: one site with several tables, equal figures, time-of-use headings above the tables -------------
+
+ONE_SITE_HEAD = HEAD + "Service address: 1 Mill Road, Fairview, CO 80010\n"
+CHARGES = "Description\tQuantity\tRate\tAmount\nEnergy charge\t28,400 kWh\t$0.0421\t$1,195.64\n"
+
+
+def _flags(text: str) -> list[list[str]]:
+    return [r["flags"] or [] for r in _read(text_bill(text))]
+
+
+def test_one_site_on_peak_and_off_peak_tables_are_summed_not_the_first_taken() -> None:
+    tables = ("On-peak\n" "Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t20,000\n"
+              "Off-peak\n" "Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t8,400\n")
+    assert [r["mwh"] for r in sites(ONE_SITE_HEAD + tables + CHARGES)] == [28.4]
+    assert any("summed_time_of_use" in f for f in _flags(ONE_SITE_HEAD + tables + CHARGES))
+
+
+def test_one_site_tables_of_different_meters_are_each_a_record() -> None:
+    tables = ("Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t20,000\n"
+              "Meter\tRead type\tUsage kWh\n" "EM-5009\tActual\t8,400\n")
+    assert sorted(r["mwh"] for r in sites(ONE_SITE_HEAD + tables)) == [8.4, 20.0]
+
+
+def test_one_site_tables_that_are_not_parts_or_meters_hold_the_bill() -> None:
+    tables = ("Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t20,000\n"
+              "Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t8,400\n")
+    assert sites(ONE_SITE_HEAD + tables) == []
+
+
+def test_one_site_with_one_meter_table_and_its_charges_table_reads_as_before() -> None:
+    table = "Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t28,400\n"
+    assert [r["mwh"] for r in sites(ONE_SITE_HEAD + table + CHARGES)] == [28.4]
+
+
+def test_equal_on_peak_and_off_peak_figures_are_both_read() -> None:
+    peaks = PEAKS.replace("3,000", "10,000").replace("4,250", "10,000")
+    read = sites(HEAD + SITE_A + _site_b_with(peaks))
+    assert sorted(r["mwh"] for r in read) == [20.0, 28.4]
+
+
+def test_two_meters_with_equal_figures_are_both_read() -> None:
+    meters = ("Meter\tRead type\tUsage kWh\n" "EM-5001\tActual\t10,000\n"
+              "Meter\tRead type\tUsage kWh\n" "EM-5009\tActual\t10,000\n")
+    assert sorted(r["mwh"] for r in sites(HEAD + SITE_A.replace("EM-5001", "EM-5000") + _site_b_with(meters))) \
+        == [10.0, 10.0, 28.4]
+    assert sorted(r["mwh"] for r in sites(ONE_SITE_HEAD + meters)) == [10.0, 10.0]
+
+
+def test_time_of_use_headings_above_each_table_sum_for_a_site() -> None:
+    tables = ("On-peak\n" "Meter\tRead type\tUsage kWh\n" "EM-5002\tActual\t3,000\n"
+              "Off-peak\n" "Meter\tRead type\tUsage kWh\n" "EM-5002\tActual\t4,250\n")
+    read = sites(HEAD + SITE_A + _site_b_with(tables))
+    assert sorted(r["mwh"] for r in read) == [7.25, 28.4]

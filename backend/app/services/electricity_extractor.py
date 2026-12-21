@@ -599,6 +599,7 @@ def _blocks(records: list[UsageRecord]) -> list[list[UsageRecord]]:
 class ElectricityExtractor(StationaryCombustionExtractor):
     """Builds CT-S2-ELEC candidates: one record per metered usage line (or one per bill)."""
 
+    _tou_headings: dict[int, str] = {}  # id of a table's only record -> the time-of-use label on the row above its header
     _hold_note: str | None = None  # why an electricity bill was held (set while reading, read when nothing was read)
 
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
@@ -1070,6 +1071,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                              re.IGNORECASE)
 
     SITES_UNCLEAR = "several sites, layout not clear"
+    TABLES_UNCLEAR = "several meter tables that are neither parts of one usage nor different meters"
     PLAIN_RUN = "a figure written as three or more groups separated by plain spaces (\"12 345 678\") is not clearly one number"
     DIFFERENT_USAGE_LINES = "it has several usage lines with different figures and nothing says which is this bill's"
     OTHER_PERIOD_USAGE = "its usage lines are under a heading for another period, so none is this period's"
@@ -1178,10 +1180,17 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         sites is held when one site has no meter table of its own, or its tables cannot be told apart (see
         ``_site_records``): one site of several is never taken for the bill, nor the first table for the site."""
 
+        self._tou_headings = {}
         headings = [(position, found) for position, row in enumerate(rows)
                     if not row.hidden and (found := self._site_block_heading(row)) is not None]
         if len(set(_site_keys([found[3] for _, found in headings]).values())) < 2:
-            return super()._usage_table_records(rows, csv_two_columns)
+            # One site: several meter tables follow the same rules as a site's (summed time-of-use parts, one record per
+            # meter, anything else held). The first table alone is never taken for the bill.
+            tables = [] if csv_two_columns else self._site_tables(rows, -1, len(rows), set())
+            if len(tables) < 2:
+                return super()._usage_table_records(rows, csv_two_columns)
+            records = self._combined_tables(tables)
+            return records if records else self._hold(self.TABLES_UNCLEAR)
         names = {_name_key(found[1]) for _, found in headings}
         out: list[UsageRecord] = []
         ends = [position for position, _ in headings[1:]] + [len(rows)]
@@ -1204,7 +1213,10 @@ class ElectricityExtractor(StationaryCombustionExtractor):
     def _site_tables(self, rows: Sequence[Row], start: int, end: int, names: set[str]) -> list[list[UsageRecord]]:
         """The usage tables of this reader's kind between a site's heading and the next heading (across a page break).
         Left out: a table that lists the sites or a combined total (the bill's summary), and a table that only prices
-        usage already read (the charges table: every figure is one already read, or the sum of those)."""
+        usage already read (the charges table: its header has a rate, price, amount or $ column, and every figure is one
+        already read, or the sum of those). Equal figures alone never leave a table out: two meters, or an on-peak and
+        an off-peak part, can read the same. A one-cell time-of-use label ("On-peak") on the row directly above a
+        table's header is kept for ``_sum_parts``."""
 
         tables: list[list[UsageRecord]] = []
         seen: list[float] = []
@@ -1216,12 +1228,53 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             if not records or not self._table_fits(records) or self._lists_sites(records, names):
                 continue
             figures = [n[0] if (n := parse_number(r.quantity.raw)) is not None else None for r in records]
-            if tables and None not in figures and all(
+            if tables and self._prices(rows[position]) and None not in figures and all(
                     any(abs(v - w) <= TOU_TOLERANCE * max(abs(w), 1e-9) for w in (*seen, sum(seen))) for v in figures):  # type: ignore[operator]
                 continue
+            read_rows = {id(r.quantity.row) for t in tables for r in t}
+            if tables and all(r.quantity.row is not None and id(r.quantity.row) in read_rows for r in records):
+                continue  # its rows were read with an earlier table (that table ran on past this header)
+            label = self._tou_heading(rows[position - 1]) if position > start + 1 else None
+            if label is None and tables and all(self._repeats(r, [k for t in tables for k in t]) for r in records):
+                continue  # the same meter's same reading printed again (a repeated block): not a second usage
+            if label is not None:
+                self._tou_headings[id(records[0])] = label
             tables.append(records)
             seen.extend(v for v in figures if v is not None)
         return tables
+
+    _PRICE_HEADER = re.compile(r"\$|(?<![a-z])(?:rate|price|amount|cost|charges?)(?![a-z])")
+
+    def _prices(self, row: Row) -> bool:
+        """A header row with a rate, price, amount or $ column: a charges table's."""
+
+        return any(self._PRICE_HEADER.search(_norm(cell.text)) for cell in row.cells)
+
+    def _repeats(self, record: UsageRecord, kept: list[UsageRecord]) -> bool:
+        """The record is one already kept, printed again: the same meter id, column and figure, no time-of-use part."""
+
+        def tou(r: UsageRecord) -> bool:
+            return _is_part(r) or bool(_COMPONENT_RE.search(_norm(r.quantity_header or ""))) or id(r) in self._tou_headings
+
+        figure = parse_number(record.quantity.raw)
+        if not record.hint or record.hint_kind != "meter" or figure is None or tou(record):
+            return False
+        for other in kept:
+            seen = parse_number(other.quantity.raw)
+            if (other.hint_kind == "meter" and _norm(other.hint or "") == _norm(record.hint) and seen is not None
+                    and not tou(other) and _norm(other.quantity_header or "") == _norm(record.quantity_header or "")
+                    and abs(seen[0] - figure[0]) <= TOU_TOLERANCE * max(abs(figure[0]), 1e-9)):
+                return True
+        return False
+
+    @staticmethod
+    def _tou_heading(row: Row) -> str | None:
+        """"On-peak": a row of one text cell that only names a time-of-use part."""
+
+        texts = [_norm(cell.text) for cell in row.cells if cell.text.strip()]
+        if len(texts) != 1 or re.search(r"\d", texts[0]) or len(texts[0]) > 30 or not _COMPONENT_RE.search(texts[0]):
+            return None
+        return texts[0]
 
     @staticmethod
     def _lists_sites(records: Sequence[UsageRecord], names: set[str]) -> bool:
@@ -1244,6 +1297,12 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         tables = self._site_tables(rows, start, end, names)
         if not tables:
             return []
+        return self._combined_tables(tables)
+
+    def _combined_tables(self, tables: list[list[UsageRecord]]) -> list[UsageRecord]:
+        """The records of several usage tables of one site: different meters each a record, time-of-use parts summed;
+        [] (held) for anything else."""
+
         if len(tables) == 1:
             records = tables[0]
         else:
@@ -1263,7 +1322,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         if len(flat) != len(tables):
             return None
         for record in flat:
-            tag = " ".join([*_labels(record), _norm(record.quantity_header or "")])
+            tag = " ".join([*_labels(record), _norm(record.quantity_header or ""), self._tou_headings.get(id(record), "")])
             if not _COMPONENT_RE.search(tag) or _join_spaced(record.quantity.raw) is None:
                 return None
         units = {self._record_unit(r, None) for r in flat}
