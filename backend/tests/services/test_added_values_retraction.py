@@ -47,3 +47,17 @@ def test_the_same_objects_come_back_in_order() -> None:
     first, second = decision(1, "accepted", 1), decision(2, "accepted", 2)
     kept = without_retracted([first, second])
     assert kept[0] is first and kept[1] is second
+
+
+def test_a_retraction_taken_back_gives_the_decision_back_and_a_later_decision_still_wins() -> None:
+    rejected, accepted = decision(1, "rejected"), decision(2, "accepted", 100)
+    removal = decision(3, "retracted", retracts_review_decision_id="rd-2")
+    undo = decision(4, "retracted", retracts_review_decision_id="rd-3")
+    assert applying([rejected, accepted, removal]) == "rd-1"
+    assert applying([rejected, accepted, removal, undo]) == "rd-2"  # the accept stands again
+    assert [d["review_decision_id"] for d in without_retracted([rejected, accepted, removal, undo])] == ["rd-1", "rd-2"]
+    assert retracted_ids([rejected, accepted, removal, undo]) == {"rd-3"}
+    later = decision(5, "rejected")
+    assert applying([rejected, accepted, removal, later, undo]) == "rd-5"
+    again = decision(6, "retracted", retracts_review_decision_id="rd-4")  # undoing the undo removes it once more
+    assert retracted_ids([accepted, removal, undo, again]) == {"rd-2", "rd-4"}

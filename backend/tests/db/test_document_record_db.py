@@ -509,7 +509,51 @@ def test_undo_accept_gives_back_a_decision_that_accepting_took_back_for_a_remove
     assert other_counts("facility_name")  # and the other reviewer's accept counts again
     assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 409  # nothing is given back twice
     assert [d["reviewer_id"] for d in decisions() if d["decision"] == "accepted" and d["field_name"] == "facility_name"] == [
-        "other@acme.test", "other@acme.test"]
+        "other@acme.test"]  # given back by undoing the removal, not written again as if the other reviewer acted
+
+
+def other_decides(store: FakeStore, field: str, decision: str) -> None:
+    item = next(i for i in store.results[DOC][0]["items"] if i["field_name"] == field)
+    with scoped(S1Scope.tenant(ORG_A)):
+        reviews_api.current_service().submit_decision(candidate_of(item), decision, "other@acme.test", org_id=str(ORG_A))
+
+
+def test_undo_gives_back_an_accept_made_after_a_reject_and_the_history_shows_the_undo(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    other_decides(store, "facility_name", "rejected")
+    other_decides(store, "facility_name", "accepted")
+    remove_facility(engagement_id)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    from backend.app.services.reviewed_evidence import without_retracted
+
+    with scoped(S1Scope.tenant(ORG_A)):
+        stored = reviews_api.current_service().list_by_document(DOC)
+    facility = [d for d in without_retracted(stored) if d["field_name"] == "facility_name"]
+    assert [(d["decision"], d["reviewer_id"]) for d in facility] == [
+        ("rejected", "other@acme.test"), ("accepted", "other@acme.test")]  # the accept stands again, the latest
+    history = [d for d in decisions() if d["field_name"] == "facility_name"]
+    assert [(d["decision"], d["reviewer_id"]) for d in history] == [
+        ("rejected", "other@acme.test"), ("accepted", "other@acme.test"),
+        ("retracted", "member@acme.test"), ("retracted", "member@acme.test")]  # Accept removed it, A undid that
+    assert history[3]["retracts_review_decision_id"] == history[2]["review_decision_id"]
+
+
+def test_a_decision_made_after_the_accept_still_wins_after_undo(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    other_decides(store, "facility_name", "accepted")
+    remove_facility(engagement_id)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    other_decides(store, "facility_name", "rejected")
+    call("POST", url(engagement_id, "/undo-accept"), "a_member")
+    from backend.app.services.reviewed_evidence import without_retracted
+
+    with scoped(S1Scope.tenant(ORG_A)):
+        stored = reviews_api.current_service().list_by_document(DOC)
+    facility = [d["decision"] for d in without_retracted(stored) if d["field_name"] == "facility_name"]
+    assert facility[-1] == "rejected"  # latest decision wins
 
 
 def test_a_failed_accept_gives_back_the_decision_it_took_back(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -546,4 +590,13 @@ def test_the_rebase_replaces_only_the_value_that_was_decided_one_by_one(store: F
     again = call("POST", url(engagement_id, "/accept"), "a_member")
     assert again.json() == {"detail": "record_out_of_date", "fields": ["quantity.unit"]}
     assert record_of(engagement_id)["record"] == {**kept, "quantity": {"number": 250, "unit": "therms"}}
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+
+
+def test_a_change_to_a_value_the_draft_does_not_hold_does_not_refuse_the_accept(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    put(engagement_id, {**record, "date_kind": "date", "date": "2025-01-15"})
+    decided(store, engagement_id, "service_period_end", "2025-03-31")
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200

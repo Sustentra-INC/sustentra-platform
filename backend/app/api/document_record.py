@@ -43,7 +43,6 @@ from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import document_record as rec
 from backend.app.services import engagement_service, request_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
-from backend.app.services.review_decision_service import EXTRA_KEYS
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
     REVIEWED,
@@ -51,7 +50,6 @@ from backend.app.services.reviewed_evidence import (
     items_with_added,
     resolve_decisions,
     retracted_ids,
-    without_retracted,
 )
 
 register_coded_errors(__name__)
@@ -297,23 +295,20 @@ def _removed_entries(loaded: Loaded, present: set[str], merged: list[dict[str, A
 
 def _take_back_entries(ids: list[str], removed: list[str], decisions: list[dict[str, Any]],
                        user: CurrentUser) -> list[dict[str, Any]]:
-    """Undo what an Accept wrote: take back its decisions (``ids``, those still standing), and give back the decisions it
-    took back because a value was removed from the record (``removed``): each is written again as it was made, by the
-    same reviewer, unless another decision has been made on that value since (that one stands)."""
+    """Undo what an Accept wrote: take back its decisions (``ids``, those still standing), and take back the retractions
+    it wrote for values removed from the record (``removed`` are the decisions those retractions took back), so each of
+    those decisions stands again as it was made; the history shows this reviewer undid the removal. A decision made on
+    that value since still wins, being the latest."""
 
     gone = retracted_ids(decisions)
     out = [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email, "org_id": org_of(user),
             "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
            for d in decisions if str(d.get("review_decision_id")) in set(ids) and str(d.get("review_decision_id")) not in gone]
-    standing = [d for d in without_retracted(decisions) if str(d.get("review_decision_id")) not in set(ids)]
-    busy = {str(d.get("candidate_id")) for d in standing}
     for d in decisions:
-        if str(d.get("review_decision_id")) not in set(removed) or str(d.get("candidate_id")) in busy:
-            continue
-        out.append({"candidate": d["candidate_snapshot"], "decision": d["decision"], "reviewer_id": d["reviewer_id"],
-                    "org_id": d.get("org_id"), "reviewed_value": d.get("reviewed_value"),
-                    "reviewed_unit": d.get("reviewed_unit"), "reviewer_note": d.get("reviewer_note"),
-                    "extra": {k: d[k] for k in EXTRA_KEYS if k in d and k != "retracts_review_decision_id"}})
+        if d.get("decision") == "retracted" and str(d.get("retracts_review_decision_id")) in set(removed) \
+                and str(d.get("review_decision_id")) not in gone:
+            out.append({"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email,
+                        "org_id": org_of(user), "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}})
     return out
 
 
@@ -431,8 +426,10 @@ async def accept_record(
             record, names = rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)
             await _save(db, engagement, user, document_id, payload,
                         {"draft": record, "basis": _standing(loaded, old_ids)})
-            return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": names})
-        record = draft
+            if names:
+                return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": names})
+        else:
+            record = draft
     else:
         record = rec.derived(loaded.canonical, loaded.record_items, loaded.decisions)
     missing = rec.missing_fields(record)

@@ -1215,10 +1215,24 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
 
 
 def retracted_ids(reviews: Iterable[dict[str, Any]]) -> set[str]:
-    """Ids of the decisions a ``retracted`` decision takes back (B-1)."""
+    """Ids of the decisions a ``retracted`` decision takes back (B-1). A retraction can itself be taken back (undoing an
+    Accept gives back what it removed): a retraction taken back by a standing retraction takes nothing back, so the
+    decision it targeted stands again."""
 
-    return {str(d["retracts_review_decision_id"]) for d in reviews
-            if d.get("decision") == RETRACTED and d.get("retracts_review_decision_id")}
+    targets = {str(d["review_decision_id"]): str(d["retracts_review_decision_id"]) for d in reviews
+               if d.get("decision") == RETRACTED and d.get("retracts_review_decision_id")}
+    by_target: dict[str, list[str]] = {}
+    for rid, target in targets.items():
+        by_target.setdefault(target, []).append(rid)
+    standing: dict[str, bool] = {}
+
+    def stands(rid: str, seen: frozenset[str] = frozenset()) -> bool:
+        if rid not in standing:
+            standing[rid] = rid not in seen and not any(
+                stands(r, seen | {rid}) for r in by_target.get(rid, []))
+        return standing[rid]
+
+    return {target for rid, target in targets.items() if stands(rid)}
 
 
 def without_retracted(reviews: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
