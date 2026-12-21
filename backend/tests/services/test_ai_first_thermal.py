@@ -491,3 +491,21 @@ def test_the_correct_cases_read_the_right_values(tmp_path: Any) -> None:
     assert got["energy_type"] == "hot_water" and got["activity_quantity"] == pytest.approx(300)
     surcharge = _read(tmp_path, "\n".join([*_MD, "Steam Usage: 8,450 therms", "Fuel adjustment surcharge: 8,450 therms x $0.02"]) + "\n")
     assert surcharge["values"]["activity_quantity"] == (pytest.approx(845), "MMBtu")
+
+
+def test_a_total_that_disagrees_with_the_usage_line_keeps_the_bill_held() -> None:
+    assert _stays_held([*_MD, "Usage: 8,450 therms", "Total therms 9,650"])
+    assert _stays_held([*_MD, "Steam Usage: 8,450 therms", "Total: 9,650 therms"])
+    assert _stays_held([*_MD, "Steam Usage: 8,450 therms", "Subtotal 9,650 therms"])
+
+
+def test_a_total_that_matches_the_usage_line_is_still_rerouted_and_read_once(tmp_path: Any) -> None:
+    from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService as P
+    from backend.tests.services.test_electricity_extractor import _text_output
+    from backend.tests.services.test_thermal import _read
+
+    for total in ("Total therms 8,450", "Total: 8,450 therms", "Total therms 8,500"):  # 8,500 is within 1%
+        text = "\n".join([*_MD, "Usage: 8,450 therms", total]) + "\n"
+        assert P._thermal_reroute("CT-S1-FUELQTY", _text_output(text)) is True
+    read = _read(tmp_path, "\n".join([*_MD, "Steam Usage: 8,450 therms", "Total therms 8,450"]) + "\n")
+    assert read["type"] == T and read["values"]["activity_quantity"] == (pytest.approx(845), "MMBtu")

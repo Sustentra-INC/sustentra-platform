@@ -231,6 +231,27 @@ def _converts_from_steam(line: str, ranges: Sequence[tuple[float, float]]) -> bo
     return bool(heat) and all(any(lo <= v <= hi for lo, hi in ranges) for v in heat)
 
 
+_TOTAL_WORD = re.compile(r"(?<![a-z0-9])(?:total|subtotal|sub-total|sum)(?![a-z0-9])")
+_UNIT_NUMBER = re.compile(
+    r"(?<![a-z0-9])(therms?|thm|dth|dekatherms?|decatherms?|mmbtu|mbtu|kbtu)\s*[:=]?\s*(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
+
+
+def _heat_figures(line: str) -> list[float]:
+    """The heat figures of a line in MMBtu, the number before its unit (8,450 therms) or after it (therms 8,450)."""
+
+    out = [n * _MMBTU_PER[u] for n, u in _quantities(line) if u in _MMBTU_PER]
+    out += [float(m.group(2).replace(",", "")) * _MMBTU_PER[_unit_key(m.group(1))] for m in _UNIT_NUMBER.finditer(line)]
+    return out
+
+
+def _totals_agree(totals: Sequence[float], usage: float, ranges: Sequence[tuple[float, float]]) -> bool:
+    """Every total or subtotal line matches the usage read (within 1 percent), or the steam by weight read (its band)."""
+
+    if usage:
+        return all(abs(t - usage) <= 0.01 * usage for t in totals)
+    return not ranges or all(any(lo <= t <= hi for lo, hi in ranges) for t in totals)
+
+
 def _is_charge_line(low: str) -> bool:
     return _CHARGE_SIGN.search(low) is not None and _USAGE_WORD.search(low) is None
 # wording that names a rate, a plant or a note, not the product that was bought
@@ -592,22 +613,30 @@ class ThermalExtractor(ElectricityExtractor):
             return None
         steam_mmbtu = _steam_energy_ranges(lines)
         steam_line = False
+        usage_heat = 0.0  # MMBtu of the heat-unit usage lines
+        totals: list[float] = []  # MMBtu of the total and subtotal lines
         unnamed = 0  # usage lines of a heat or mass unit that name no product themselves
         quantity_lines = 0
         for index, line in enumerate(lines):
+            low = _norm(line)
+            if _TOTAL_WORD.search(low) and (found := _heat_figures(line)):
+                totals.extend(found)  # a total line is checked against the usage lines, it is not a usage line
+                continue
             if not _HEAT_QUANTITY.search(line):
                 quantity_lines += 1 if _MASS_QUANTITY.search(line) else 0
                 continue
-            low = _norm(line)
             if _SURCHARGE.search(low) and _is_charge_line(low):
                 continue
             if _EQUIVALENT.search(low) and (detect_thermal(line) or _converts_from_steam(line, steam_mmbtu)):
                 continue
             quantity_lines += 1
+            usage_heat += sum(_heat_figures(line))
             if _NOT_A_PRODUCT.search(low) is None and self._names_product(rows, index, line):
                 steam_line = True
                 continue
             unnamed += 1
+        if totals and not _totals_agree(totals, usage_heat, steam_mmbtu):
+            return None  # a total that is not the usage read (a line of the bill is missing): held
         if unnamed == 0:
             return steam_line
         # One usage line in all, no product on it, under a title that is a steam, hot water or chilled water service: the
