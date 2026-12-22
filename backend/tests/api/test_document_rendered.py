@@ -411,11 +411,10 @@ def test_deeply_nested_html_is_refused_in_milliseconds(env: dict) -> None:  # no
 
     html = b"<div>" * 100_000 + b"deep" + b"</div>" * 100_000
     document = env["upload"]("deep.eml", eml_html(html), "message/rfc822")
-    # CPU time, not wall clock: a busy CI runner stalls wall time but not the CPU the parse actually uses
-    started = time.process_time()
+    # The route also reads the whole body for the content view (linear, ~1 s of CPU on CI hardware), so only the
+    # status is checked here; the guard itself is timed on its own below.
     response = rendered(env, document)
     assert response.status_code == 422 and "too large" in response.json()["detail"]
-    assert time.process_time() - started < 3
     from backend.app.services.document_render_service import _check_depth
 
     started = time.process_time()
@@ -479,6 +478,8 @@ def test_a_doctype_says_unsafe_not_too_large(env: dict) -> None:  # noqa: F811
 def test_markup_the_browser_would_nest_is_refused_fast_whatever_the_tags_look_like(env: dict) -> None:  # noqa: F811
     import time
 
+    from backend.app.services.document_render_service import _check_depth
+
     n = 60_000
     cases = {
         "stray-close": b"<div></b>" * n,
@@ -489,14 +490,57 @@ def test_markup_the_browser_would_nest_is_refused_fast_whatever_the_tags_look_li
     }
     for name, html in cases.items():
         document = env["upload"](f"{name}.eml", eml_html(html + b"x"), "message/rfc822")
-        # CPU time, not wall clock (see _refused)
-        started = time.process_time()
         response = rendered(env, document)
         assert response.status_code == 422 and "too large" in response.json()["detail"], name
-        assert time.process_time() - started < 2, (name, time.process_time() - started)
+        # only the guard is timed: the route's own linear body read is not what this test is about
+        started = time.process_time()
+        with pytest.raises(render.RenderTooLarge):
+            _check_depth(html.decode() + "x")
+        assert time.process_time() - started < 0.5, (name, time.process_time() - started)
 
 
 def test_a_normal_html_email_is_not_caught_by_the_tag_cap(env: dict) -> None:  # noqa: F811
     html = b"<table>" + b"<tr><td>cell</td><td>1</td></tr>" * 2000 + b"</table>"
     document = env["upload"]("big-table.eml", eml_html(html), "message/rfc822")
     assert rendered(env, document).status_code == 200
+
+
+# --- html_to_text runs once per render --------------------------------------------------------------
+def _spy_html_to_text(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    from backend.app.adapters.parsers import email_reader
+
+    calls: list[int] = []
+    real = email_reader.html_to_text
+    monkeypatch.setattr(email_reader, "html_to_text", lambda html: calls.append(len(html)) or real(html))
+    return calls
+
+
+def test_a_render_converts_the_email_html_once(env: dict, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    calls = _spy_html_to_text(monkeypatch)
+    render._cache.clear()
+    html = b"<h2>Your bill</h2><table><tr><td>Usage</td><td>42 therms</td></tr></table>"
+    document = env["upload"]("once.eml", eml_html(html), "message/rfc822")
+    assert rendered(env, document).status_code == 200
+    assert len(calls) == 1  # one HTML body, one conversion (it was two: content view, then the reader again)
+
+
+def test_the_content_is_the_same_whether_the_email_was_read_before_or_not(env: dict, tmp_path: Path) -> None:  # noqa: F811
+    from backend.app.adapters.parsers.email_parser import read_email_file
+    from backend.app.services.document_content_service import document_content
+
+    nested = (b"Content-Type: message/rfc822\r\n\r\nFrom: a@x.example\r\nSubject: inner\r\n"
+              b"Content-Type: text/html\r\n\r\n<p>inner <b>text</b></p>\r\n")
+    cases = {
+        "plain": eml_plain(),
+        "html": eml_html(b"<h2>Bill</h2><p>Pay <a href='https://p.example'>now</a></p>"),
+        "nested": eml_html(b"<p>outer</p>", extra_parts=b"--BOUND\r\n" + nested),
+        "malformed": eml_html(b"<div><p>unclosed <b>bold<table><td>x</tr></div></i>&bogus; &#xZZ;"),
+        "hostile": eml_html(b"<script>alert(1)</script><img src='http://t.example/p.gif'><a href='javascript:x()'>j</a>"),
+    }
+    for name, data in cases.items():
+        path = tmp_path / f"{name}.eml"
+        path.write_bytes(data)
+        alone = document_content(path, "message/rfc822")
+        assert document_content(path, "message/rfc822", email=read_email_file(path)) == alone, name
+        body = rendered(env, env["upload"](f"{name}.eml", data, "message/rfc822")).json()
+        assert body["lines"] == len(alone["lines"]) and body["truncated"] == alone["truncated"], name
