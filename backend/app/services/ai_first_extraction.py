@@ -78,6 +78,14 @@ from backend.app.services.refrigerant_extractor import (
     RECOVERY_HELD_NOTE,
     classify_service,
 )
+from backend.app.services.stationary_combustion_extractor import _norm as _plain, names_purchased_thermal
+from backend.app.services.thermal_extractor import (
+    _NOT_CONSUMPTION_RE,
+    CHILLED_WATER,
+    HOT_WATER,
+    STEAM,
+    thermal_kinds,
+)
 from backend.app.services.mobile_combustion_extractor import (
     MOBILE_FUELS,
     HARD_NON_FUEL_PATTERNS,
@@ -155,6 +163,7 @@ FUEL_FIELDS = ("fuel_type", "energy_type")
 _DROP_FLAGS = frozenset({"field_not_found", "unit_converted", AI_SUGGESTED, AI_CONFLICT, AI_DISAGREES, AI_DID_NOT_READ,
                          AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT})
 _GAS_WORDS = re.compile(r"\b(?:natural\s+gas|therms?|ccf|mcf|mmbtu|dth|dekatherms?)\b", re.IGNORECASE)
+_NATURAL_GAS_WORDS = re.compile(r"\b(?:natural|nat\.?)\s+gas\b", re.IGNORECASE)
 _FUEL_SYNONYMS = {"natural gas": "natural_gas", "nat gas": "natural_gas", "ng": "natural_gas", "gas": "natural_gas",
                   "fuel oil": "fuel_oil", "heating oil": "fuel_oil", "lp gas": "propane", "lpg": "propane",
                   "liquefied petroleum gas": "propane", "propane gas": "propane", "diesel fuel": "diesel",
@@ -418,8 +427,10 @@ def is_gas_bill(rule_result: Mapping[str, Any], parser_output: Mapping[str, Any]
              if i.get("field_name") == "fuel_type" and _has_value(i)}
     if fuels:
         return fuels == {"natural_gas"}
-    return any(_GAS_WORDS.search(str(b.get("text") or "")) for b in parser_output.get("text_blocks") or []
-               if isinstance(b, Mapping))
+    text = " ".join(str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, Mapping))
+    if names_purchased_thermal(text) and not _NATURAL_GAS_WORDS.search(text):
+        return False  # a steam, district heat or cooling bill in therms ("therms equivalent") is no natural gas bill
+    return _GAS_WORDS.search(text) is not None
 
 
 # The fuels the other-fuels spec reads: the stationary extractor's combusted fuels but natural gas (its ``FUEL_KEYWORDS``;
@@ -600,7 +611,8 @@ def _allowed_unit(unit: str, allowed: Sequence[str]) -> str | None:
         hit = next((a for a in allowed if norm(str(a)) == norm(candidate)), None)
         if hit is not None:
             return str(hit)
-    return None
+    # The unit as the catalog lists it may be another spelling of the same unit ("Mlb" is the canonical "klb").
+    return next((str(a) for a in allowed if fuel_units.canonical_unit(str(a), True) == canonical), None)
 
 
 # A unit printed in thousands ("'000 kWh", "(000) therms", "thousand kWh", "kWh x 1000"): a figure under it is not in kWh.
@@ -790,6 +802,57 @@ def refrigerant_rule_holds(rule_result: Mapping[str, Any]) -> list[str]:
         reasons.append("the rule-based reader read this as a supplier invoice: refrigerant bought, not charged into "
                        "equipment")
     return reasons
+
+
+THERMAL_ID = "thermal"
+THERMAL_TYPE = "CT-S2-THERMAL"
+THERMAL_KINDS = frozenset({STEAM, HOT_WATER, CHILLED_WATER})
+# The units asked for the usage: the catalog's list, and the district energy units the rules read (ton-hours of cooling, steam
+# by weight: Mlb is a thousand pounds).
+THERMAL_UNITS = ("MMBtu", "therm", "Dth", "kBtu", "GJ", "MWh", "kWh", "ton-hr", "Mlb", "lb")
+_STEAM_WEIGHT = frozenset({"lb", "klb"})
+
+
+def thermal_energy_of(text: str) -> str | None:
+    """A printed kind of energy as the thermal rules store it ("Chilled water", "District cooling" is chilled_water,
+    "Heating hot water" hot_water). Text that names two kinds ("Steam & chilled water") or none is None: kept as printed,
+    outside the allowed kinds, so the document is held, never a guess."""
+
+    key = re.sub(r"[\s-]+", "_", " ".join(str(text).split()).lower())
+    if key in THERMAL_KINDS:
+        return key
+    kinds = thermal_kinds(str(text))
+    return next(iter(kinds)) if len(kinds) == 1 else None
+
+
+def quantity_as_thermal(number: float, unit: str, record: Mapping[str, Any]) -> tuple[int | float, str, bool]:
+    """Purchased steam, hot water and chilled water: the rule reader's policy (``ThermalExtractor._to_mmbtu``): energy
+    (therms, GJ, kBtu, MWh, kWh, ton-hours) in MMBtu; steam billed by weight (lb, Mlb) kept as printed, because its energy needs
+    the steam's heat content, which a reviewer gives. A weight is steam only, and ton-hours are cooling only: a record the AI
+    typed as another kind of energy refuses them. Any other unit is no thermal quantity."""
+
+    canonical = fuel_units.canonical_unit(unit, thermal=True)
+    kind = thermal_energy_of(record.get("energy_type", "")) if record.get("energy_type") else None
+    if canonical in _STEAM_WEIGHT:
+        if kind not in (None, STEAM):
+            raise ValueError(f"{unit} is the weight of steam, not of {kind}")
+        return _clean(number), str(canonical), False
+    if canonical == "ton_hour" and kind not in (None, CHILLED_WATER):
+        raise ValueError(f"{unit} is cooling, not {kind}")
+    if canonical is None or fuel_units.dimension_of(canonical) != fuel_units.ENERGY:
+        raise ValueError(f"{unit} is not a thermal energy unit")
+    value = number if canonical == "MMBtu" else fuel_units.convert(number, canonical, "MMBtu")  # rounded as the rules do
+    return _clean(value), "MMBtu", canonical != "MMBtu"
+
+
+def drop_non_consumption_line(readings: Mapping[str, str]) -> str | None:
+    """A line that is no energy bought: demand (per hour), condensate returned, a credit. The rules skip the same lines
+    (``_NOT_CONSUMPTION_RE``)."""
+
+    if _TOTAL_FUEL.match(readings.get("energy_type", "")):
+        return "total_row"
+    texts = (readings.get("energy_type", ""), readings.get("activity_quantity:unit", ""))
+    return "not_consumption" if any(_NOT_CONSUMPTION_RE.search(_plain(t)) for t in texts if t) else None
 
 
 def canonical_quantity(canonical_type_id: str, number: float, unit: str, record: Mapping[str, Any] | None = None,
@@ -1902,6 +1965,27 @@ REFRIGERANT_SPEC = register(TypeSpec(
   recovered with none added in a work order, refrigerant bought in cylinders on a supplier's invoice, subtotals, totals
   and year-to-date rows. A date at the top of a work order is a document value, not a record's date unless that record
   prints no date of its own"""))
+THERMAL_SPEC = register(TypeSpec(
+    type_id=THERMAL_TYPE, spec_id=THERMAL_ID, version=1, aliases=(THERMAL_ID,),
+    utility="purchased steam, hot water or chilled water", document_kinds=("thermal_bill", "other"),
+    kinds=frozenset({"thermal_bill"}), kind_field="energy_type", kind_value=FROM_RECORD,
+    allowed_kind_values=THERMAL_KINDS, quantity=quantity_as_thermal, quantity_units=THERMAL_UNITS,
+    fuel_reader=thermal_energy_of, drop_record=drop_non_consumption_line, opt_in=True, merge=False,
+    identity=(*IDENTITY, "energy_type"), key_fields=("meter_number", "facility_name", "energy_type"),
+    derived=frozenset({"activity_unit"}),  # the kind of energy is read for each record: a bill can sell steam and cooling
+    fuel_word="kind of energy",
+    reopens_halts=False,  # the thermal rules mark no halt reopenable (none is an unknown layout): every halt stays
+    records_rule="""one record per billing period of one kind of energy (steam, hot water or chilled water) per site: a bill
+  that bills steam and chilled water for one period gives one record for each, and a bill that covers several sites or
+  meters gives one per site or meter. Each record holds its own readings: its period start and end, energy_type, the
+  kind of energy as that record prints it (steam, hot water, heating hot water, district heating, chilled water,
+  district cooling), its usage quantity with its unit, and its meter, account, site or address when the record prints
+  its own. The unit is the one the usage is billed or totalled in: MMBtu, therms, dekatherms, kBtu, GJ, MWh, kWh,
+  ton-hours of cooling, or, for steam billed by weight, Mlb (a thousand pounds) or lb, as printed; a figure printed
+  beside it as an equivalent in another unit (steam in Mlb with its equivalent in therms) is the same usage, never a
+  second record and never the quantity. Read only energy delivered and billed as usage: leave out demand (per hour),
+  peak, rates, prices, condensate returned or credited, natural gas and electricity, charges, taxes, subtotals, totals
+  and year-to-date rows, usage histories, and figures for another period unless that period is billed on this document"""))
 # Kept for callers that read them as constants: derived from the registry, never listed by hand.
 SUPPORTED_TYPES = supported_types()
 ALIASES = aliases()
