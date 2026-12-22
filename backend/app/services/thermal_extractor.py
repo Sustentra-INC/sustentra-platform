@@ -52,6 +52,7 @@ from backend.app.services.stationary_combustion_extractor import (
     StationaryCombustionExtractor,
     UsageRecord,
     _norm,
+    names_purchased_thermal_product,
     detect_fuel,
     parse_date,
 )
@@ -174,6 +175,87 @@ def thermal_kind(value: Any) -> str | None:
 _UNIT_ONLY_CUES = frozenset({"therm", "therms", "thm", "dekatherm", "dekatherms", "decatherm", "decatherms", "dth"})
 # Unit words detect_electricity takes as electricity cues: district heat may be billed in MWh.
 _ELECTRIC_UNIT_CUES = frozenset({"kwh", "mwh", "kilowatt hour", "kilowatt hours", "kilowatt-hour", "kilowatt-hours"})
+
+
+_GAS_EVIDENCE = re.compile(
+    r"(?<![a-z0-9])(?:(?<!greenhouse )gas(?:es)?|ccf|mcf|ng|methane|natural|firm\s+transport|transportation)(?![a-z0-9])")
+_HEAT_QUANTITY = re.compile(
+    r"\d[\d,.]*\s*(?:therms?|thm|dth|dekatherms?|decatherms?|mmbtu|mbtu|kbtu|btu)(?![a-z0-9])", re.IGNORECASE)
+_EQUIVALENT = re.compile(r"(?<![a-z0-9])(?:equivalent|equiv)(?![a-z0-9])")
+_SURCHARGE = re.compile(r"(?<![a-z0-9])(?:surcharge|adjustment)(?![a-z0-9])")
+_MASS_QUANTITY = re.compile(r"\d[\d,.]*\s*(?:mlbs?|klbs?|lbs?|thousand\s+pounds)(?![a-z0-9])", re.IGNORECASE)
+_NUMBER_UNIT = re.compile(
+    r"(\d[\d,]*(?:\.\d+)?)\s*(mlbs?|klbs?|lbs?|therms?|thm|dth|dekatherms?|decatherms?|mmbtu|mbtu|kbtu|btu)(?![a-z0-9])",
+    re.IGNORECASE)
+# A charge line has an amount of money or a rate (x $0.12, @ $0.12) and says nothing of use.
+_CHARGE_SIGN = re.compile(r"\$|(?:^|\s)[x\u00d7@]\s*\$?\d")
+_USAGE_WORD = re.compile(r"(?<![a-z0-9])(?:usage|use|used|consumption|consumed|delivered|delivery|metered)(?![a-z0-9])")
+# MMBtu of heat per unit; steam by weight carries 0.8 to 1.5 MMBtu per Mlb (about 1.0 to 1.2 at utility pressures), so a
+# stated equivalent is accepted within that band; a heat unit's own figure is accepted within 1 percent.
+_MMBTU_PER = {"therm": 0.1, "thm": 0.1, "dth": 1.0, "dekatherm": 1.0, "decatherm": 1.0, "mmbtu": 1.0, "mbtu": 0.001,
+              "kbtu": 0.001, "btu": 1e-6}
+_MLB_BAND = (0.8, 1.5)
+
+
+def _unit_key(unit: str) -> str:
+    return unit.lower().rstrip("s") if unit.lower() not in ("lbs",) else "lb"
+
+
+def _quantities(line: str) -> list[tuple[float, str]]:
+    return [(float(m.group(1).replace(",", "")), _unit_key(m.group(2))) for m in _NUMBER_UNIT.finditer(line)]
+
+
+def _steam_energy_ranges(lines: Sequence[str]) -> list[tuple[float, float]]:
+    """The MMBtu ranges the steam quantities of the bill (lines that name the product) stand for."""
+
+    out: list[tuple[float, float]] = []
+    for line in lines:
+        if not detect_thermal(line) or _EQUIVALENT.search(_norm(line)):
+            continue
+        for number, unit in _quantities(line):
+            if unit in ("mlb", "klb"):
+                out.append((number * _MLB_BAND[0], number * _MLB_BAND[1]))
+            elif unit == "lb":
+                out.append((number / 1000 * _MLB_BAND[0], number / 1000 * _MLB_BAND[1]))
+            elif unit in _MMBTU_PER:
+                value = number * _MMBTU_PER[unit]
+                out.append((value * 0.99, value * 1.01))
+    return out
+
+
+def _converts_from_steam(line: str, ranges: Sequence[tuple[float, float]]) -> bool:
+    """The heat figures of this line are the steam quantity read on the bill, in another unit (an unlabelled
+    "Equivalent: 8,450 therms" beside 845 Mlb)."""
+
+    heat = [n * _MMBTU_PER[u] for n, u in _quantities(line) if u in _MMBTU_PER]
+    return bool(heat) and all(any(lo <= v <= hi for lo, hi in ranges) for v in heat)
+
+
+_TOTAL_WORD = re.compile(r"(?<![a-z0-9])(?:total|subtotal|sub-total|sum)(?![a-z0-9])")
+_UNIT_NUMBER = re.compile(
+    r"(?<![a-z0-9])(therms?|thm|dth|dekatherms?|decatherms?|mmbtu|mbtu|kbtu)\s*[:=]?\s*(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
+
+
+def _heat_figures(line: str) -> list[float]:
+    """The heat figures of a line in MMBtu, the number before its unit (8,450 therms) or after it (therms 8,450)."""
+
+    out = [n * _MMBTU_PER[u] for n, u in _quantities(line) if u in _MMBTU_PER]
+    out += [float(m.group(2).replace(",", "")) * _MMBTU_PER[_unit_key(m.group(1))] for m in _UNIT_NUMBER.finditer(line)]
+    return out
+
+
+def _totals_agree(totals: Sequence[float], usage: float, ranges: Sequence[tuple[float, float]]) -> bool:
+    """Every total or subtotal line matches the usage read (within 1 percent), or the steam by weight read (its band)."""
+
+    if usage:
+        return all(abs(t - usage) <= 0.01 * usage for t in totals)
+    return not ranges or all(any(lo <= t <= hi for lo, hi in ranges) for t in totals)
+
+
+def _is_charge_line(low: str) -> bool:
+    return _CHARGE_SIGN.search(low) is not None and _USAGE_WORD.search(low) is None
+# wording that names a rate, a plant or a note, not the product that was bought
+_NOT_A_PRODUCT = re.compile(r"(?<![a-z0-9])(?:rate|class|tariff|schedule|plan|boiler|plant|fuel|customer|note|notes)(?![a-z0-9])")
 
 
 def _names_fuel(rows: Sequence[Row]) -> bool:
@@ -491,6 +573,94 @@ class ThermalExtractor(ElectricityExtractor):
             return False
         return bool(self._read_tables(rows, self._document_unit(rows), self._document_kinds(rows))[0])
 
+    def confirms_held_steam(self, parser_output: dict) -> bool:
+        """The stationary reader holds this document as a steam bill (its only sign of a fuel is a heat unit such as
+        "therms" and it names purchased steam, district heat or cooling): True only when the thermal reader may read it
+        in its place. Every one of these must hold, else the document stays held:
+
+        * no gas evidence anywhere (the word gas in a supplier or line, CCF/MCF, NG, methane, a fuel named in words, no
+          electricity named);
+        * every heat-unit line (therms, Dth, MMBtu, kBtu) names the steam, hot water, chilled water or district heat
+          product itself (on the line or in the header of its table), or is an "equivalent" of a steam line, or is a
+          fuel adjustment or surcharge line: any other heat-unit line (another building, a transport line) keeps it held;
+        * the product is named on a quantity line being read, not only in a rate class, a plant or a note;
+        * a thermal quantity is read from it."""
+
+        rows = self._rows(parser_output)
+        if _names_fuel(rows) or _names_electricity(rows):
+            return False
+        stationary = StationaryCombustionExtractor()
+        doc_fuel = stationary._document_fuel(rows)
+        named = detect_fuel(doc_fuel.raw) if doc_fuel is not None and doc_fuel.raw else None
+        if named is None or named[1].lower() not in _UNIT_ONLY_CUES or not stationary._steam_bill(rows):
+            return False
+        if not self._only_thermal(rows):
+            return False
+        return bool(self._read_tables(rows, self._document_unit(rows), self._document_kinds(rows))[0])
+
+    def only_thermal(self, parser_output: dict) -> bool:
+        """No gas evidence and no heat-unit line of anything but the product (see ``confirms_held_steam``), for a bill
+        the content check already confirms: a steam bill that also carries a gas line is held, not read as steam."""
+
+        return self._only_thermal(self._rows(parser_output)) is not None
+
+    def _only_thermal(self, rows: Sequence[Row]) -> bool | None:
+        """None when the document carries gas evidence or a heat-unit line that is not the product's; else whether a
+        heat-unit line names the product (or the single usage line sits under a title that does)."""
+
+        lines = [" | ".join(c.text for c in r.cells if c.text.strip()) for r in rows]
+        if any(_GAS_EVIDENCE.search(_norm(line)) for line in lines):
+            return None
+        steam_mmbtu = _steam_energy_ranges(lines)
+        steam_line = False
+        usage_heat = 0.0  # MMBtu of the heat-unit usage lines
+        totals: list[float] = []  # MMBtu of the total and subtotal lines
+        unnamed = 0  # usage lines of a heat or mass unit that name no product themselves
+        quantity_lines = 0
+        for index, line in enumerate(lines):
+            low = _norm(line)
+            if _TOTAL_WORD.search(low) and (found := _heat_figures(line)):
+                totals.extend(found)  # a total line is checked against the usage lines, it is not a usage line
+                continue
+            if not _HEAT_QUANTITY.search(line):
+                quantity_lines += 1 if _MASS_QUANTITY.search(line) else 0
+                continue
+            if _SURCHARGE.search(low) and _is_charge_line(low):
+                continue
+            if _EQUIVALENT.search(low) and (detect_thermal(line) or _converts_from_steam(line, steam_mmbtu)):
+                continue
+            quantity_lines += 1
+            usage_heat += sum(_heat_figures(line))
+            if _NOT_A_PRODUCT.search(low) is None and self._names_product(rows, index, line):
+                steam_line = True
+                continue
+            unnamed += 1
+        if totals and not _totals_agree(totals, usage_heat, steam_mmbtu):
+            return None  # a total that is not the usage read (a line of the bill is missing): held
+        if unnamed == 0:
+            return steam_line
+        # One usage line in all, no product on it, under a title that is a steam, hot water or chilled water service: the
+        # title names what is bought ("City District Heating - Hot Water Service" over "Usage: 3,000 therms").
+        if unnamed == 1 and quantity_lines == 1 and any(
+                detect_thermal(t) and not _NOT_A_PRODUCT.search(_norm(t)) for t in lines[:2]):
+            return True
+        return None
+
+    @staticmethod
+    def _names_product(rows: Sequence[Row], index: int, line: str) -> bool:
+        """The product (steam, hot water, chilled water, district heat) is named on this quantity line, or in the header
+        of its table (a row with several cells, just above)."""
+
+        if names_purchased_thermal_product(line) or detect_thermal(line):
+            return not _NOT_A_PRODUCT.search(_norm(line))
+        if len(rows[index].cells) < 2:
+            return False
+        for above in rows[max(0, index - _HEADING_REACH):index][::-1]:
+            cells = [c.text for c in above.cells if c.text.strip()]
+            if len(cells) >= 2 and any(detect_thermal(t) for t in cells):
+                return not any(_NOT_A_PRODUCT.search(_norm(t)) for t in cells)
+        return False
+
     # ---------------------------------------------------------------------------------
     def _extract(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                  document_id: str) -> ExtractionOutcome:
@@ -508,7 +678,7 @@ class ThermalExtractor(ElectricityExtractor):
                 "message": "No steam, hot water or chilled water quantity in a thermal unit (MMBtu, therms, "
                 "kBtu, GJ, MWh, ton-hours, or pounds of steam) was found, so this is not purchased steam, heat "
                 "or cooling evidence.",
-            })
+            }, ai_may_read=not (_names_fuel(rows) or _names_electricity(rows)))
         # Each record carries its own energy type; the placeholder only stands in where none was told.
         placeholder = Located("", [], None, CONF_MISSING)
         outcome = self._statement_bundle(rows, parser_output, targets, evidence_id, document_id, unit_hint,

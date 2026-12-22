@@ -1234,7 +1234,13 @@ class PipelineOrchestrationService:
 
         if canonical_type_id not in (FUELQTY_TYPE_ID, ELEC_TYPE_ID):
             return False
-        return ThermalExtractor().confirms(parser_output)
+        thermal = ThermalExtractor()
+        if canonical_type_id == FUELQTY_TYPE_ID:
+            # A fuel bill is re-typed only when nothing on it is gas: no gas word, no heat-unit line that is not the
+            # product's own (another building, a transport line). Mixed evidence stays held.
+            return (thermal.confirms(parser_output) and thermal.only_thermal(parser_output)) \
+                or thermal.confirms_held_steam(parser_output)
+        return thermal.confirms(parser_output)
 
     @staticmethod
     def _utility_guess(classification_result: dict, parser_output: dict, types: set[str]) -> bool:

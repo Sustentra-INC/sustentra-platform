@@ -45,7 +45,7 @@ CATEGORY_OF_TYPE = {
     "CT-S2-ELEC": "purchased_electricity",
     "CT-S1-REFRSVC": "fugitive_refrigerant",
 }
-KIND_OF_TYPE = {"CT-S1-MOBFUEL": "mobile", "CT-S1-FUELQTY": "stationary", "CT-S2-ELEC": "electricity"}
+KIND_OF_TYPE = {"CT-S1-MOBFUEL": "mobile", "CT-S1-FUELQTY": "stationary", "CT-S2-ELEC": "electricity", "CT-S2-THERMAL": "thermal"}
 ORG = "org-attack"
 
 
