@@ -70,7 +70,7 @@ def comparable(rec: dict[str, Any]) -> dict[str, Any]:
 
 # --- Accept a whole box ---------------------------------------------------------------------------------------------
 
-def test_a_box_accept_gives_each_field_exactly_what_a_single_accept_gives() -> None:
+def test_accepting_a_box_at_once_or_line_by_line_stores_the_same() -> None:
     boxed, single = create()["id"], create(name="Second")["id"]
     for eid in (boxed, single):
         suggest(eid, STATIONARY, sug("Yes"))
@@ -88,7 +88,7 @@ def test_a_box_accept_gives_each_field_exactly_what_a_single_accept_gives() -> N
         assert comparable(a) == comparable(b)
         assert a["decision"]["status"] == "accepted" and a["decision"]["by"]["login"] == "member@acme.test"
         assert [e["box"] for e in a["history"]] == ["scope1"]  # the field's own history says it came from the box
-        assert "box" not in b["history"][0]
+        assert [e["box"] for e in b["history"]] == ["scope1"]
 
 
 def test_the_response_and_one_audit_event_name_ids_only() -> None:
@@ -203,24 +203,21 @@ def test_a_record_too_full_to_take_another_event_is_skipped_not_failed() -> None
     assert record(eid, STATIONARY)["decision"]["status"] == "accepted"
 
 
-def test_a_single_accept_and_a_box_accept_at_once_make_one_event() -> None:
+def test_two_box_accepts_at_once_make_one_event_per_field() -> None:
     eid = create()["id"]
     for field_id in (STATIONARY, MOBILE, PROCESS, FUGITIVE):
         suggest(eid, field_id, sug("Yes"))
 
     async def together() -> list[Any]:
-        return list(await asyncio.gather(
-            _call("POST", f"{BASE}/{eid}/methodology-review/{STATIONARY}/accept", "a_admin"),
-            _call("POST", f"{BASE}/{eid}/methodology-review/boxes/scope1/accept", "a_member"),
-            _call("POST", f"{BASE}/{eid}/methodology-review/{PROCESS}/accept", "a_admin")))
+        return list(await asyncio.gather(*(
+            _call("POST", f"{BASE}/{eid}/methodology-review/boxes/scope1/accept", who)
+            for who in ("a_admin", "a_member"))))
 
-    first, boxed, third = asyncio.run(together())  # no deadlock: all three answer
-    assert boxed.status_code == 200 and first.status_code in (200, 409) and third.status_code in (200, 409)
+    answers = asyncio.run(together())  # no deadlock: both answer
+    assert 200 in [a.status_code for a in answers] and all(a.status_code in (200, 409) for a in answers)
     for field_id in (STATIONARY, MOBILE, PROCESS, FUGITIVE):
         rec = record(eid, field_id)
         assert rec["decision"]["status"] == "accepted" and len(rec["history"]) == 1  # decided once, one event
-    won = {f for f in (STATIONARY, PROCESS) if record(eid, f)["history"][0].get("box") == "scope1"}
-    assert set(boxed.json()["accepted"]) == {MOBILE, FUGITIVE, *won}
 
 
 # --- the calculation: the GWP box ------------------------------------------------------------------------------------
@@ -319,8 +316,9 @@ def test_history_merges_the_fields_and_the_box_newest_first_with_who_and_what_ch
     assert accept_box(eid, "scope1", "a_admin").status_code == 200  # process and fugitive
     assert act(eid, STATIONARY, "revert", None, "a_member").status_code == 200
     items = history(eid, "scope1").json()["items"]
-    assert [i["scope"] for i in items] == ["field", "box", "field", "field", "field", "field", "field"]
-    revert, boxed, via_a, via_b, via_c, mobile, edit = items
+    assert [i["scope"] for i in items] == ["field", "box", "field", "field", "field", "box", "field", "field"]
+    revert, boxed, via_a, via_b, via_c, mobile_box, mobile, edit = items
+    assert (mobile_box["action"], mobile_box["field_ids"]) == ("accept_box", [MOBILE])
     # the box also re-accepted the edited stationary value, so the revert goes back to that edit (the decision before it)
     assert (revert["action"], revert["field_id"], revert["by"]["login"], revert["restored"]) == ("revert", STATIONARY, "member@acme.test", "previous")
     assert (revert["from_text"], revert["to_text"]) == ("No", "No") and revert["label"] == "Scope 1 Stationary Combustion"
@@ -457,10 +455,10 @@ def test_nothing_to_accept_is_a_409_that_says_why() -> None:
     by_id = {x["field_id"]: x["code"] for x in detail["skipped"]}
     assert by_id == {STATIONARY: "already_decided", MOBILE: "nothing_to_accept", PROCESS: "nothing_to_accept",
                      FUGITIVE: "nothing_to_accept"}
-    assert all(x["reason"] and x["label"] for x in detail["skipped"]) and box_events() == []
+    assert all(x["reason"] and x["label"] for x in detail["skipped"]) and len(box_events()) == 1  # the first Accept only
 
 
-# --- GWP: a click on the box never stops the calculation (until PR 3's Issue and Resolve) ----------------------------
+# --- GWP: the box accepts every row, as there is no other Accept (PRO-120) -------------------------------------------
 
 def line_total(records: dict[str, dict[str, Any]], kc_share: float | None = None) -> tuple[Any, float]:
     """The Kansas City Plant natural gas line's total in t CO2e, and the GWP choice it was calculated with.
@@ -480,21 +478,17 @@ def line_total(records: dict[str, dict[str, Any]], kc_share: float | None = None
     return result["gwp_blocked"], _by_key(result)[GAS_KC]["results"]["total_co2e_t"]
 
 
-def test_the_gwp_box_leaves_two_general_sets_for_a_single_accept_and_the_calculation_is_untouched() -> None:
+def test_the_gwp_box_accepts_two_general_sets_and_the_calculation_is_then_blocked() -> None:
     eid = create()["id"]
     row = "gwp:ab12cd34ef56"
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year"}))
     suggest(eid, row, sug({"set": "AR6", "horizon": "100-year"}))
-    before = line_total(rows_of(eid))
-    assert before == (None, None)  # Claire's Q2: two suggestions, nothing accepted, so no figure (not the default AR5)
-    body = accept_box(eid, "gwp")
-    assert body.status_code == 409 and body.json()["detail"]["code"] == "nothing_to_accept"
-    skipped = {x["field_id"]: x for x in body.json()["detail"]["skipped"]}
-    assert {k: v["code"] for k, v in skipped.items()} == {"gwp": "needs_single_choice", row: "needs_single_choice"}
-    assert skipped[row]["reason"].endswith("Accept one GWP set on its own.")
-    assert record(eid, "gwp")["decision"] is None and record(eid, row)["decision"] is None and box_events() == []
-    assert line_total(rows_of(eid)) == before  # exactly as before the click
-    assert act(eid, row, "accept").status_code == 200  # a single Accept is still the reviewer's call
+    body = accept_box(eid, "gwp").json()
+    assert body["accepted"] == ["gwp", row] and body["skipped"] == []
+    assert not methodology_gwp.choice_from_records(rows_of(eid))["supported"]  # one set per engagement: blocked
+    assert act(eid, row, "reject", {"reason": "Not the set used"}).status_code == 409  # accepted: revert first
+    assert act(eid, row, "revert").status_code == 200
+    assert line_total(rows_of(eid))[0] is None
 
 
 def test_the_gwp_box_with_one_set_accepts_it_and_moves_the_number_as_the_field_does() -> None:
@@ -507,16 +501,13 @@ def test_the_gwp_box_with_one_set_accepts_it_and_moves_the_number_as_the_field_d
     assert line_total(rows_of(eid)) == line_total(rows_of(other)) == (None, pytest.approx(3452.462))
 
 
-def test_a_20_year_horizon_is_left_for_a_single_accept_and_one_good_row_still_accepts() -> None:
+def test_a_resolved_20_year_horizon_is_accepted_by_the_box_and_blocks_the_calculation() -> None:
     eid = create()["id"]
-    row = "gwp:ab12cd34ef56"
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "20-year"}))
-    suggest(eid, row, sug({"set": "AR6", "horizon": "100-year"}))
-    assert accept_box(eid, "gwp").status_code == 409  # B1: the open issue stops the box
+    assert accept_box(eid, "gwp").status_code == 409  # the open issue stops the box
     assert act(eid, "gwp", "resolve").status_code == 200
-    body = accept_box(eid, "gwp").json()
-    assert body["accepted"] == [row] and [(x["field_id"], x["code"]) for x in body["skipped"]] == [("gwp", "needs_single_choice")]
-    assert line_total(rows_of(eid))[0] is None
+    assert accept_box(eid, "gwp").json()["accepted"] == ["gwp"]
+    assert not methodology_gwp.choice_from_records(rows_of(eid))["supported"]
 
 
 # --- the boundary box: the approach and the entity share --------------------------------------------------------------
@@ -546,7 +537,7 @@ def test_the_activity_filter_on_one_field_also_finds_the_box_accepts_that_includ
     suggest(eid, STATIONARY, sug("Yes"))
     suggest(eid, MOBILE, sug("No"))
     suggest(eid, PROCESS, sug("No"))
-    assert act(eid, PROCESS, "accept").status_code == 200
+    assert act(eid, PROCESS, "reject", {"reason": "Not in the report"}).status_code == 200
     assert accept_box(eid, "scope1").status_code == 200  # stationary and mobile
     def kinds(query: str) -> list[str]:
         return [i["event_type"] for i in call("GET", f"{BASE}/{eid}/activity{query}", "a_member").json()["items"]]
@@ -611,15 +602,9 @@ def test_a_deadlock_or_lock_timeout_is_a_409_busy_try_again_never_a_500(monkeypa
     assert record(eid, STATIONARY)["decision"] is None and accept_box(eid, "scope1").status_code == 200
 
 
-def test_the_emission_factor_box_leaves_a_scope_2_source_with_no_scope_2_tables_for_a_single_accept() -> None:
+def test_the_emission_factor_box_accepts_a_scope_2_source_with_no_scope_2_tables() -> None:
     eid = create()["id"]
-    cfr, hub = "factor:scope2:cfr000000001", "factor:scope1:hub000000001"
+    cfr = "factor:scope2:cfr000000001"
     suggest(eid, cfr, sug({"database": "40 CFR Part 98 Subpart C", "edition": ""}))
-    suggest(eid, hub, sug({"database": "EPA GHG Emission Factors Hub", "edition": "2025"}))
-    assert accept_box(eid, "factors_scope1").json()["accepted"] == [hub]  # each scope has its own box
-    refused = accept_box(eid, "factors_scope2")
-    assert refused.status_code == 409
-    assert [(x["field_id"], x["code"]) for x in refused.json()["detail"]["skipped"]] == [(cfr, "would_stop_calculation")]
-    assert record(eid, cfr)["decision"] is None
-    assert ef_source.choice_from_records(rows_of(eid))["s2"]["source_id"] == "epa_ghg_hub_2025"  # Scope 2 as before
-    assert act(eid, cfr, "accept").status_code == 200  # the reviewer's own call is still theirs
+    assert accept_box(eid, "factors_scope2").json()["accepted"] == [cfr]
+    assert record(eid, cfr)["decision"]["status"] == "accepted"

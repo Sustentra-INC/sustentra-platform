@@ -209,21 +209,23 @@ def test_a_resolved_issue_reopens_when_the_row_or_the_workbook_changes() -> None
 
 # --- Accept ---------------------------------------------------------------------------------------------------------------
 
-def test_a_single_accept_on_a_line_with_an_open_issue_is_refused_until_resolved_and_then_the_verifier_accepts() -> None:
+def test_there_is_no_single_line_accept_route() -> None:
+    eid = create()["id"]
+    suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year"}))
+    assert call("POST", f"{BASE}/{eid}/methodology-review/gwp/accept", "a_member").status_code in (404, 405)
+    assert record(eid, "gwp")["decision"] is None
+
+
+def test_the_box_is_stopped_while_a_line_has_an_open_issue_and_accepts_once_resolved() -> None:
     eid = create()["id"]
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "20-year"}))
-    refused = act(eid, "gwp", "accept")
-    assert refused.status_code == 409
-    detail = refused.json()["detail"]
-    assert detail["code"] == "line_has_open_issue" and detail["field_id"] == "gwp" and detail["issue"]["code"] == "not_100_year"
-    assert record(eid, "gwp")["decision"] is None  # nothing was saved
+    assert accept_box(eid, "gwp").status_code == 409
     assert act(eid, "gwp", "edit", {"value": {"set": "AR5", "horizon": "20-year", "applies_to": ""}}).status_code == 200
-    assert act(eid, "gwp", "accept").status_code == 409  # an edited value with the issue is refused too
+    assert accept_box(eid, "gwp").status_code == 409  # an edited value with the issue is stopped too
     assert resolve(eid, "gwp").status_code == 200
     assert record(eid, "gwp")["decision"]["status"] == "edited"  # Resolve decided nothing
-    accepted = act(eid, "gwp", "accept")
-    assert accepted.status_code == 200 and accepted.json()["decision"]["status"] == "accepted"
-    assert accepted.json()["issue"]["resolved"] is True
+    assert accept_box(eid, "gwp").json()["accepted"] == ["gwp"]
+    assert record(eid, "gwp")["decision"]["status"] == "accepted" and issue(eid, "gwp")["resolved"] is True
 
 
 def test_accepting_a_box_is_a_409_listing_the_lines_while_any_line_has_an_open_issue() -> None:
@@ -244,11 +246,8 @@ def test_accepting_a_box_is_a_409_listing_the_lines_while_any_line_has_an_open_i
     still = accept_box(eid, "gwp")
     assert still.status_code == 409 and [ln["field_id"] for ln in still.json()["detail"]["lines"]] == [row]
     assert resolve(eid, row).status_code == 200
-    # resolved: the box accepts the rows, but two 20 or 500 year sets would stop the calculation, so each is left for its own Accept
     done = accept_box(eid, "gwp")
-    assert done.status_code == 409 and done.json()["detail"]["code"] == "nothing_to_accept"
-    assert {s["code"] for s in done.json()["detail"]["skipped"]} == {"needs_single_choice"}
-    assert act(eid, "gwp", "accept").status_code == 200  # the verifier still clicks Accept
+    assert done.status_code == 200 and done.json()["accepted"] == ["gwp", row]
 
 
 def test_a_factor_box_is_stopped_by_a_mismatch_and_accepts_once_it_is_resolved() -> None:
@@ -279,17 +278,17 @@ def test_one_resolve_clears_every_open_issue_of_the_row() -> None:
     assert resolve(eid, "gwp").status_code == 409  # nothing is left open
 
 
-def test_a_line_accepted_before_issues_existed_keeps_its_red_box_but_does_not_block_the_box() -> None:
+def test_an_accepted_line_with_an_open_issue_blocks_the_box_until_resolved() -> None:
     eid = create()["id"]
     workbook(eid, {"gwp.CH4": 25, "gwp.N2O": 298})
     seed(eid, "gwp", decided({"set": "AR5", "horizon": "100-year"}))
     row = "gwp:ab12cd34ef56"
-    # the same set as the general one (Claire's Q5: a different refrigerant set would be a second set, left unaccepted)
     suggest(eid, row, sug({"set": "AR5", "horizon": "100-year", "applies_to": "HFC refrigerants only"}))
-    assert issue(eid, "gwp")["resolved"] is False  # still shown
-    done = accept_box(eid, "gwp")
-    assert done.status_code == 200 and done.json()["accepted"] == [row]
-    assert resolve(eid, "gwp").status_code == 200 and issue(eid, "gwp")["resolved"] is True  # Resolve still clears it
+    refused = accept_box(eid, "gwp")
+    assert refused.status_code == 409 and [ln["field_id"] for ln in refused.json()["detail"]["lines"]] == ["gwp"]
+    assert record(eid, row)["decision"] is None
+    assert resolve(eid, "gwp").status_code == 200 and issue(eid, "gwp")["resolved"] is True
+    assert accept_box(eid, "gwp").json()["accepted"] == [row]
 
 
 # --- the numbers --------------------------------------------------------------------------------------------------------------

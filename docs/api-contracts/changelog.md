@@ -1,5 +1,9 @@
 # Changelog
 
+## Methodology review: Accept is per box only (24 Dec 2026, PRO-120)
+
+No migration, no AI call. **Removed:** `POST .../methodology-review/{field_id}/accept` and its `409 line_has_open_issue`. Accept a line with `POST .../methodology-review/boxes/{box}/accept`. That route now answers `409 box_has_open_issues` while any shown line of the box has an open issue, accepted lines included, and accepts every waiting line it can: the `skipped` codes `needs_single_choice` and `would_stop_calculation` are gone, so two general GWP sets, or a resolved 20 or 500 year horizon, can now stop the totals from the box, and a Scope 2 source without electricity or steam and heat tables can set those lines aside. Resolve still needs no note.
+
 ## The category folder "General" is now "Unassigned"; no Level 3 under contractual instruments (24 Dec 2026)
 
 No migration, no new route, no response shape change, no number changes. Keys keep `<category>:general`, `kind: "general"` and the field name `general`; the label sent is `Unassigned` (tree, line schedule, requests tree, reply-file folder paths, recalculation open item `in_general`). The tree still sends the folder when it is empty (it is a place to move to); the page shows it only while it holds documents. "General" and "Unassigned" (any case) are refused (`409 name_reserved`) as a new or renamed fuel or line name. A company-wide contractual instrument line shows no Level 3 on the page: its documents sit under the instrument type, and its reply-file folder path and place label end there. The line key and calculations are unchanged.

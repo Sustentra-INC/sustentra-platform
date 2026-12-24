@@ -348,7 +348,7 @@ Permissions for the whole screen: readers can read everything. Writers can write
 
 ## 9. Methodology review
 
-The reviewer's decisions on boundary, gases, categories, exclusions, factor sources, GWP and methods. Sustentra's AI suggests values; the reviewer accepts, edits or rejects each.
+The reviewer's decisions on boundary, gases, categories, exclusions, factor sources, GWP and methods. Sustentra's AI suggests values; the reviewer edits or rejects each and accepts them box by box.
 
 | Action | Method | Path | Key request fields | Key response fields | Error codes to handle | Contract | Frontend status |
 |---|---|---|---|---|---|---|---|
@@ -356,7 +356,7 @@ The reviewer's decisions on boundary, gases, categories, exclusions, factor sour
 | "Find suggestions" or "Read documents again" | `POST` | `/api/v1/engagements/{engagement_id}/methodology-review/prefill` | none | `state` (`started`, `joined`) with `auto_read`, or `reused: true` | 409 AI off, limit reached, no summary document, a read already running (sentence); 502, 503 | {{methodology-review|POST /api/v1/engagements/{engagement_id}/methodology-review/prefill|methodology-review.md#prefill}} | wired |
 | Poll while a read runs (about every 3 s) | `GET` | `/api/v1/engagements/{engagement_id}/methodology-review/auto-read` | none | `auto_read` (`state`: `waiting`, `reading`, `skipped`, `failed`, `done`) | 404 | {{methodology-review|GET /api/v1/engagements/{engagement_id}/methodology-review/auto-read|methodology-review.md#auto-read}} | wired |
 | Show a quote on the document | `GET` | `/api/v1/engagements/{engagement_id}/methodology-review/documents/{document_id}/locations` | none | `items[]` (`field_id`, `page`, `located`, `rects[]`) | 404 `Document not found.` | {{methodology-review|GET /api/v1/engagements/{engagement_id}/methodology-review/documents/{document_id}/locations|methodology-review.md#locations}} | wired |
-| Accept the suggestion | `POST` | `/api/v1/engagements/{engagement_id}/methodology-review/{field_id}/accept` | none | the field's record | 404, 409 already decided or nothing to accept | {{methodology-review|POST /api/v1/engagements/{engagement_id}/methodology-review/{field_id}/accept|methodology-review.md#accept}} | wired |
+| Accept a box | `POST` | `/api/v1/engagements/{engagement_id}/methodology-review/boxes/{box}/accept` | none | `accepted[]`, `skipped[]`, `fields[]` | 404, 409 open issue in the box, or nothing to accept | {{methodology-review|POST /api/v1/engagements/{engagement_id}/methodology-review/boxes/{box}/accept|methodology-review.md#box-accept}} | wired |
 | Edit the value | `POST` | `/api/v1/engagements/{engagement_id}/methodology-review/{field_id}/edit` | `value` (shape depends on the field's `kind`) | the record | 404, 422 value does not fit (sentence) | {{methodology-review|POST /api/v1/engagements/{engagement_id}/methodology-review/{field_id}/edit|methodology-review.md#edit}} | wired |
 | Reject | `POST` | `/api/v1/engagements/{engagement_id}/methodology-review/{field_id}/reject` | `reason` (required, 500) | the record | 404, 409, 422 | {{methodology-review|POST /api/v1/engagements/{engagement_id}/methodology-review/{field_id}/reject|methodology-review.md#reject}} | wired |
 | Undo one step | `POST` | `/api/v1/engagements/{engagement_id}/methodology-review/{field_id}/revert` | none | the record | 404, 409 nothing to revert | {{methodology-review|POST /api/v1/engagements/{engagement_id}/methodology-review/{field_id}/revert|methodology-review.md#revert}} | wired |

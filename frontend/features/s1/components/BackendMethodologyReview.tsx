@@ -10,7 +10,6 @@ import { userFacingApiError } from "../api/s1Backend";
 import {
   acceptBox,
   boxAccepted,
-  acceptField,
   addRow,
   getBoxHistory,
   skippedOfError,
@@ -836,17 +835,6 @@ export function FieldRow({
             Source
           </button>
         ) : null}
-        {waiting || (pendingStatus && suggestion && !suggestionIsOldText) ? (
-          <button
-            type="button"
-            className="s1-button s1-button--compact"
-            disabled={busy}
-            aria-label={`Accept: ${def.label}`}
-            onClick={() => finish(() => acceptField(engagementId, def.fieldId))}
-          >
-            Accept
-          </button>
-        ) : null}
         <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Edit: ${def.label}`} onClick={() => setMode("edit")}>
           Edit
         </button>
@@ -941,10 +929,9 @@ export function FieldRow({
   const blankLabel = def.group === "gases" ? "Not mentioned" : layout !== "list" && def.required !== false ? "Not detected" : "";
   const pick = (value: string) => {
     if (!value || value === current) return;
-    // The suggestion's own value is an Accept; any other choice is an Edit. Both go to the existing endpoints.
-    if (layout !== "list" && pendingStatus && suggestion && suggestion.value === value) return;
-    if (pendingStatus && suggestion && suggestion.value === value) finish(() => acceptField(engagementId, def.fieldId));
-    else finish(() => editField(engagementId, def.fieldId, value));
+    // The suggestion's own value waits for the box's Accept; any other choice is an Edit.
+    if (pendingStatus && suggestion && suggestion.value === value) return;
+    finish(() => editField(engagementId, def.fieldId, value));
   };
   const selectNode = choices ? (
     <span className="s1-mb-select">

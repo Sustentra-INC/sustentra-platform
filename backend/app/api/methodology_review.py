@@ -3,7 +3,6 @@ exclusions, factor sources, GWP and calculation methods (the page's fields).
 
 * GET    /v1/engagements/{id}/methodology-review                  fields, catalog, boxes, AI status (s1_reader)
 * GET    /v1/engagements/{id}/methodology-review/auto-read        the automatic read of summary documents, if one is waiting or running (s1_reader)
-* POST   /v1/engagements/{id}/methodology-review/{field_id}/accept  take the suggestion, or the current value
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/edit    {value}
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/reject  {reason}
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/revert  back to the previous value
@@ -534,14 +533,8 @@ async def _act(action: str, field_id: str, request: Request, user: CurrentUser, 
         field, record = await _locked(db, engagement, field_id, user)
     now, actor = _now(), actor_of(user)
     latest_year = rules.period_end_year(engagement)  # the latest base year
-    if action == "accept" and issues.has_issues(field_id):
-        found = issues.open_issues(field_id, record, await _facts(db, engagement), await _all_records(db, engagement))
-        if found:  # Resolve first, then Accept (Claire, 9 Dec)
-            raise HTTPException(status_code=409, detail=box_rules.line_issue_detail(field_id, str(field["label"]), found[0]))
     with _rules():
-        if action == "accept":
-            updated = rules.accept(record, field, actor, now, latest_year)
-        elif action == "edit":
+        if action == "edit":
             updated = rules.edit(record, field, inputs["value"], actor, now, latest_year)
         elif action == "reject":
             updated = rules.reject(record, field, inputs["reason"], actor, now)
@@ -616,7 +609,7 @@ async def accept_facility_shares(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     """PRO-20: the one Accept of the facility share list in the Organizational boundary box. Records the shares as they
-    stand under the accepted approach (``settings.facilityShares``), audited. Declared before ``/{field_id}/accept``."""
+    stand under the accepted approach (``settings.facilityShares``), audited."""
 
     with _busy():
         locked = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
@@ -636,17 +629,6 @@ async def accept_facility_shares(
         ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
     return consolidation_basis.list_view(approach, settings, basis)
-
-
-@router.post("/engagements/{engagement_id}/methodology-review/{field_id}/accept", response_model=dict[str, Any])
-async def accept_field(
-    field_id: str,
-    request: Request,
-    user: CurrentUser = Depends(s1_writer),
-    engagement: dict[str, Any] = Depends(require_open_engagement),
-    db: AsyncSession = Depends(get_db_session, scope="function"),
-) -> dict[str, Any]:
-    return await _act("accept", field_id, request, user, engagement, db)
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/{field_id}/edit", response_model=dict[str, Any])
@@ -756,12 +738,12 @@ async def accept_box(
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
-    """"Accept" on a whole box: every pending field of the box that has something to accept, in one transaction.
+    """"Accept" on a whole box, the only Accept of a Methodology line: every field of the box that is pending (or edited)
+    and has something to accept, in one transaction.
 
-    Each field goes through the same accept a single Accept uses, so its stored decision, history and effect on the
-    calculation are what accepting it by itself gives (its history event also says ``box``). Fields that cannot be
-    accepted (not shown, already decided, nothing to accept, a value that no longer fits, a GWP set that would stop the
-    calculation) are listed in ``skipped`` with a code and a sentence; they never stop the others. 409 (with the same
+    Each field's history event says ``box``. Fields that cannot be accepted (not shown, already decided, nothing to
+    accept, a value that no longer fits) are listed in ``skipped`` with a code and a sentence; they never stop the
+    others. 409 (with the same
     ``skipped``) when nothing could be accepted, and 409 ``box_has_open_issues`` (with the ``lines`` that have one) while any
     line of the box has an open issue; nothing is accepted then. One audit event ``methodology_box_accepted`` with the box, the count
     and the field ids (never a value)."""

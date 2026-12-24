@@ -155,12 +155,11 @@ describe("the facts are the Methodology review decisions", () => {
     expect(screen.getByTestId("marks")).toHaveTextContent("consolidation_approach##0@p2:to_review");
   });
 
-  it("Accept calls the Methodology review endpoint for that field and reloads it", async () => {
+  it("has no Accept on a line: Accept is per box, on Methodology review", async () => {
     open();
     await screen.findByText("Gas: CO2");
-    fireEvent.click(screen.getByRole("button", { name: "Accept: Gas: CO2" }));
-    await waitFor(() => expect(api).toHaveBeenCalledWith(`${BASE}/gas%3Aco2/accept`, { method: "POST", body: {} }));
-    await waitFor(() => expect(vi.mocked(api).mock.calls.filter(([p]) => p === BASE).length).toBeGreaterThan(1));
+    expect(screen.getByRole("button", { name: "Edit: Gas: CO2" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Accept/ })).toBeNull();
   });
 
   it("clicking a highlight selects its row; clicking a row moves the highlight", async () => {

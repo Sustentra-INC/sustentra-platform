@@ -138,7 +138,7 @@ describe("the demo backend's methodology review", () => {
     const INSTR = "Scope 2 instrument types (market-based)";
     const RECORDS = "Source records";
     const edit = (id: string, value: unknown) => demoApi(`${BASE}/${encodeURIComponent(id)}/edit`, { method: "POST", body: { value } });
-    const accept = (id: string) => demoApi(`${BASE}/${encodeURIComponent(id)}/accept`, { method: "POST", body: {} });
+    const acceptMarketBox = () => demoApi(`${BASE}/boxes/scope2_market/accept`, { method: "POST", body: {} });
 
     it("instrument types stay hidden until a market-based category is Yes; source records until a value", async () => {
       await open();
@@ -152,7 +152,7 @@ describe("the demo backend's methodology review", () => {
       cleanup();
       await open();
       expect(screen.queryByText(INSTR, { selector: "span" })).toBeNull(); // an edit waits for Accept, so it is not a Yes in force yet
-      await accept("category:market:steam");
+      await acceptMarketBox();
       cleanup();
       await open();
       expect(row(INSTR)).toBeTruthy();
@@ -164,7 +164,7 @@ describe("the demo backend's methodology review", () => {
     it("None clears the other instrument types and choosing another clears None", async () => {
       await open();
       await edit("category:market:electricity", "Yes");
-      await accept("category:market:electricity");
+      await acceptMarketBox();
       cleanup();
       await open();
       rowAction(row(INSTR), "Edit", `${INSTR}`);
@@ -215,9 +215,13 @@ describe("the demo backend's methodology review", () => {
 describe("the demo backend: an edit waits for Accept (MVP-436)", () => {
   const FIELD = "consolidation_approach";
   const edit = (value: unknown, id = FIELD) => demoApi<MethodologyRecord>(`${BASE}/${id}/edit`, { method: "POST", body: { value } });
-  const accept = (id = FIELD) => demoApi<MethodologyRecord>(`${BASE}/${id}/accept`, { method: "POST", body: {} });
+  /** The line after its box's Accept, the only Accept there is. */
+  const accept = async (box = "boundary", id = FIELD) => {
+    await demoApi(`${BASE}/boxes/${box}/accept`, { method: "POST", body: {} });
+    return (await get()).fields.find((f) => f.field_id === id) as unknown as MethodologyRecord;
+  };
 
-  it("an edit has status edited and edited: true; Accept keeps the edited value and the flag", async () => {
+  it("an edit has status edited and edited: true; the box Accept keeps the edited value and the flag", async () => {
     const waiting = await edit("Equity Share");
     expect(waiting.decision).toMatchObject({ status: "edited", value: "Equity Share", edited: true });
     const done = await accept();
@@ -245,7 +249,7 @@ describe("the demo backend: an edit waits for Accept (MVP-436)", () => {
     await edit("Yes", id);
     const shown = async () => (await get()).fields.find((f) => f.field_id === "scope2:instruments") as { shown?: boolean } | undefined;
     expect((await shown())?.shown).toBe(false);
-    await accept(id);
+    await accept("scope2_market", id);
     expect((await shown())?.shown).toBe(true);
   });
 
@@ -267,13 +271,20 @@ describe("the demo backend: an edit waits for Accept (MVP-436)", () => {
 });
 
 describe("the demo backend's Mismatch and Not 100-year issues", () => {
+  it("has no single-line Accept, and an accepted line with an open issue still blocks its box", async () => {
+    await expect(demoApi(`${BASE}/gwp/accept`, { method: "POST", body: {} })).rejects.toBeTruthy();
+    await demoApi(`${BASE}/gwp/edit`, { method: "POST", body: { value: { set: "AR5", horizon: "100-year" } } });
+    await demoApi(`${BASE}/boxes/gwp/accept`, { method: "POST", body: {} });
+    await demoApi(`${BASE}/gwp/edit`, { method: "POST", body: { value: { set: "AR5", horizon: "20-year" } } });
+    await expect(demoApi(`${BASE}/boxes/gwp/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409, body: { detail: { code: "box_has_open_issues" } } });
+  });
+
   it("raises Mismatch on a Scope 1 row naming another year, blocks Accept until Resolve, and reopens when the row changes", async () => {
     const added = await demoApi<{ field_id: string }>(`${BASE}/rows`, { method: "POST", body: { group: "factor:scope1" } });
     const id = encodeURIComponent(added.field_id);
     await demoApi(`${BASE}/${id}/edit`, { method: "POST", body: { value: { database: "2024 GHG Emission Factors Hub" } } });
     const issue = (await get()).fields.find((f) => f.field_id === added.field_id) as unknown as { issue: { code: string; resolved: boolean } };
     expect(issue.issue).toMatchObject({ code: "mismatch", resolved: false });
-    await expect(demoApi(`${BASE}/${id}/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409 });
     await expect(demoApi(`${BASE}/boxes/factors_scope1/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409, body: { detail: { code: "box_has_open_issues" } } });
     const resolved = await demoApi<{ issue: { resolved: boolean } }>(`${BASE}/${id}/resolve`, { method: "POST", body: {} });
     expect(resolved.issue.resolved).toBe(true);

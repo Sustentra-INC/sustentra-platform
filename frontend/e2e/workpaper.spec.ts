@@ -132,12 +132,12 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     const post = (path: string, data?: unknown) =>
       page.request.post(`${methodologyUrl}/${path}`, { data, headers: { Origin: origin } });
     expect((await post("gwp/edit", { value: { set: "AR5", horizon: "100-year" } })).ok()).toBe(true);
-    expect((await post("gwp/accept")).ok()).toBe(true);
+    expect((await post("boxes/gwp/accept")).ok()).toBe(true);
     const row = await post("rows", { group: "factor:scope1" });
     expect(row.ok()).toBe(true);
     const fieldId = (await row.json()).field_id as string;
     expect((await post(`${fieldId}/edit`, { value: { database: "EPA Hub 2025", source_id: "epa_ghg_hub_2025" } })).ok()).toBe(true);
-    expect((await post(`${fieldId}/accept`)).ok()).toBe(true);
+    expect((await post("boxes/factors_scope1/accept")).ok()).toBe(true);
   });
 
   await test.step("Verification recomputes the natural gas line", async () => {

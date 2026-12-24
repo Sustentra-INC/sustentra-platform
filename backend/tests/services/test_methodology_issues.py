@@ -305,12 +305,11 @@ def test_a_box_lists_every_line_with_an_open_issue_and_a_resolved_one_is_left_of
     assert detail["message"] == "'GWP source' can't be accepted while 'GWP set' has an open issue. Resolve it first."
 
 
-def test_a_line_accepted_before_issues_existed_keeps_its_red_box_but_does_not_block_the_box() -> None:
+def test_an_accepted_line_with_an_open_issue_blocks_the_box_until_resolved() -> None:
     accepted = row("gwp", {"set": "AR5", "horizon": "20-year"}, "accepted")
-    other = row(GWP_ROW, {"set": "AR5", "horizon": "500-year"})
-    assert [ln["field_id"] for ln in boxes.open_issue_lines("gwp", {"gwp": accepted}, None)] == []
-    assert issues.view("gwp", accepted, None)["resolved"] is False  # type: ignore[index]  # still shown, still to be resolved
-    assert [ln["field_id"] for ln in boxes.open_issue_lines("gwp", {"gwp": accepted, GWP_ROW: other}, None)] == [GWP_ROW]
+    assert [ln["field_id"] for ln in boxes.open_issue_lines("gwp", {"gwp": accepted}, None)] == ["gwp"]
+    resolved = issues.resolve("gwp", accepted, "GWP factors source", None, ACTOR, NOW)
+    assert boxes.open_issue_lines("gwp", {"gwp": resolved}, None) == []
     edited = row("gwp", {"set": "AR5", "horizon": "20-year"}, "edited")
     assert [ln["field_id"] for ln in boxes.open_issue_lines("gwp", {"gwp": edited}, None)] == ["gwp"]
 

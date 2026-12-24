@@ -375,8 +375,6 @@ export async function getAutoRead(engagementId: string): Promise<AutoRead | null
   return wire.auto_read ?? null;
 }
 
-export const acceptField = (engagementId: string, fieldId: string) =>
-  api<unknown>(`${field(engagementId, fieldId)}/accept`, { method: "POST", body: {} });
 
 export const editField = (engagementId: string, fieldId: string, value: MethodologyValue) =>
   api<unknown>(`${field(engagementId, fieldId)}/edit`, { method: "POST", body: { value } });
