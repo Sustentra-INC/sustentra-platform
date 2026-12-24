@@ -484,7 +484,7 @@ def test_save_into_general_into_a_new_folder_and_a_bad_folder(world: FakeStore) 
     clash = save(engagement, reply2, file2, {"folder_key": "block:summary", "new_folder_label": "facility 設備 LISTS"})
     assert clash.status_code == 409 and clash.json()["detail"] == "folder_exists"
     general = save(engagement, reply2, file2, {"folder_key": "stationary:general"})
-    assert general.status_code == 201 and general.json()["folder_path"] == ["Scope 1", "Stationary combustion", "General"]
+    assert general.status_code == 201 and general.json()["folder_path"] == ["Scope 1", "Stationary combustion", "Unassigned"]
     suggested = suggestions(engagement, reply2, file2).json()
     assert f"folder:{folder_id}" in [f["key"] for f in suggested["folders"]]
 

@@ -124,10 +124,10 @@ export interface TreeLineNode {
   supersededDocuments?: TreeDocRow[];
 }
 
-/** A category's General folder, exactly as the tree sends it. */
+/** A category's Unassigned folder (key "<category>:general"), exactly as the tree sends it. */
 export interface TreeGeneral {
   key: string;
-  /** The server's name for it: show this, never a hard-coded "General". */
+  /** The server's name for it: show this, never a hard-coded one. */
   label: string;
   kind: "general";
   /** False: its documents are kept for the category but feed no calculation line. */
@@ -461,6 +461,10 @@ export function isSameLine(entry: EvidenceLineSetting, line: CalculationLine): b
 export function lineTitle(line: CalculationLine): string {
   return line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.level2_label} · ${line.label}`;
 }
+
+/** The line's name on Supporting documents: a company-wide (contractual instrument) line has no Level 3 there, so it is
+ *  its instrument type alone. */
+export const treeLineTitle = (line: CalculationLine): string => (line.anchor_kind === "company" ? line.level2_label : lineTitle(line));
 
 /** What a line action answers: the engagement's reviewer lines as they now stand (the client keeps
  *  them, so a later Setup save sends the same list), plus the line or the count the action concerns. */

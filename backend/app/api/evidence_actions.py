@@ -239,6 +239,8 @@ def _place_label(loaded: Loaded, key: str) -> str:
     line = next((ln for ln in loaded.lines if ln.key == key), None)
     if line is None:
         return key
+    if line.anchor_kind == "company":  # contractual instruments: no Level 3 on the page
+        return line.level2_label
     # the same rule as the page's lineTitle: the fuel in front unless the label already names it
     return line.label if line.level2_label.lower() in line.label.lower() else f"{line.level2_label} · {line.label}"
 
@@ -288,9 +290,10 @@ async def create_line(
         entry = cl.normalize_line(wanted)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if entry["level2"] == "general" or cl.folder_name_key(entry["level2_label"]) == cl.folder_name_key(cl.GENERAL_LABEL):
-        raise _refuse(409, "name_reserved", f"'{cl.GENERAL_LABEL}' is the name of each category's General folder. "
-                                            "Use another name for the fuel.")
+    if entry["level2"] == "general" or cl.is_reserved_name(entry["level2_label"]):
+        raise _reserved(entry["level2_label"] if cl.is_reserved_name(entry["level2_label"]) else "general", "fuel")
+    if cl.is_reserved_name(entry["label"]):
+        raise _reserved(entry["label"], "line")
     if entry["key"] in {line.get("key") for line in stored}:
         raise HTTPException(status_code=409, detail="That line already exists. Use the existing line.")
     if len(stored) >= cl.MAX_EVIDENCE_LINES:
@@ -346,6 +349,8 @@ async def rename_line(
         raise HTTPException(status_code=422, detail="Give the line a name.")
     if label == found.get("label"):
         return _answer(stored, line=found)
+    if cl.is_reserved_name(label):
+        raise _reserved(label, "line")
     renamed = {**found, "label": label}
     lines = [renamed if line is found else line for line in stored]
     await _save_lines(db, engagement, lines)
@@ -417,6 +422,11 @@ def _refuse(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
+def _reserved(name: str, what: str) -> HTTPException:
+    return _refuse(409, "name_reserved", f"'{name.strip()}' is reserved for each category's {cl.GENERAL_LABEL} folder. "
+                                         f"Use another name for the {what}.")
+
+
 def _fuel(loaded: Loaded, category: str, level2: str) -> list[cl.CalculationLine]:
     """The lines of one fuel, or 404 (another tab deleted it, or it never was here)."""
 
@@ -451,9 +461,8 @@ async def rename_fuel(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     old = group[0].level2_label
     names = cl.stored_level2_names(engagement.get("settings"))
-    if cl.folder_name_key(name) == cl.folder_name_key(cl.GENERAL_LABEL) and name != old:
-        raise _refuse(409, "name_reserved", f"'{cl.GENERAL_LABEL}' is the name of each category's General folder. "
-                                            "Use another name for the fuel.")
+    if cl.is_reserved_name(name) and name != old:
+        raise _reserved(name, "fuel")
     if name == old:  # nothing to write, nothing to log
         return {"level2": {"category": category, "level2": level2, "label": old}, "evidenceLevel2Names": names}
     if any(ln.category == category and ln.level2 != level2 and cl.folder_name_key(ln.level2_label) == cl.folder_name_key(name)

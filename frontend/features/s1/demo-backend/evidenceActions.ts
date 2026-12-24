@@ -40,7 +40,7 @@ function log(item: Omit<EvidenceActivityItem, "id" | "at" | "actor_name">): void
 }
 
 /** Every category's General folder, by the key the tree gives it ("stationary:general"), with its label. */
-const GENERALS = new Map(CATEGORIES.map(([category, label]) => [generalPlacement(category), `${label} › General`]));
+const GENERALS = new Map(CATEGORIES.map(([category, label]) => [generalPlacement(category), `${label} › Unassigned`]));
 
 function placeLabel(model: Model, key: string): string {
   const line = model.lines.find((l) => l.key === key);

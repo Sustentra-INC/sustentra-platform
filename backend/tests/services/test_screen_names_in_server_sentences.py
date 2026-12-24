@@ -25,7 +25,7 @@ def _flat(relative: str) -> str:
 def test_not_counted_hints_send_the_reviewer_to_supporting_documents() -> None:
     assert recalculation.NOT_ON_A_LINE_HINT == {
         "not_on_a_line": "Place {them} in Supporting documents.",
-        "in_general": "Move {them} from General onto a calculation line in Supporting documents.",
+        "in_general": "Move {them} from Unassigned onto a calculation line in Supporting documents.",
         "awaiting_reread": "Re-read in Supporting documents.",
         "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
         "no_vehicle_group": "Add {it} in Setup.",

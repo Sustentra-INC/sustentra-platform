@@ -134,7 +134,7 @@ def test_a_general_folder_with_nothing_in_it_has_an_empty_schedule_not_a_404(act
         response = client.get(f"/v1/engagements/ENG-1/calculation-lines/{category}:general/schedule")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["line"]["key"] == f"{category}:general" and body["line"]["label"] == "General"
+    assert body["line"]["key"] == f"{category}:general" and body["line"]["label"] == "Unassigned"
     assert body["line"]["kind"] == "general" and body["line"]["feedsCalculation"] is False
     assert body["calculated"] is False and body["rows"] == [] and body["values"] == [] and body["history"] == []
 

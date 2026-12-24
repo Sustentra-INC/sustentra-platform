@@ -315,15 +315,15 @@ describe("the Evidence tree", () => {
   it("shows the server's General folders: their label, the no-calculation hint, and moves into one by its key (S-03)", async () => {
     const withGeneral = structuredClone(TREE);
     const [s1, s2] = withGeneral.blocks.supporting.scopes;
-    s1.categories[0].general = { key: "stationary:general", label: "Other stationary", kind: "general", feedsCalculation: false, counts: counts(0, 0, 0), documents: [] };
-    s2.categories[0].general = { key: "purchased_energy:general", label: "General", kind: "general", feedsCalculation: true, counts: counts(0, 0, 0), documents: [] };
+    s1.categories[0].general = { key: "stationary:general", label: "Other stationary", kind: "general", feedsCalculation: false, counts: counts(1, 0, 0), documents: [doc("loose", { values: 0, accepted: 0 })] };
+    s2.categories[0].general = { key: "purchased_energy:general", label: "Unassigned", kind: "general", feedsCalculation: true, counts: counts(1, 0, 0), documents: [doc("heat", { values: 0, accepted: 0 })] };
     mocks.byPath = { [TREE_PATH]: withGeneral };
     const onMovePlacement = vi.fn().mockResolvedValue(undefined);
     render(<Harness onMovePlacement={onMovePlacement} />);
     await expandAll();
     const stationary = screen.getByText("Other stationary").closest(".s1-et-head") as HTMLElement;
     expect(within(stationary).getByText("Doesn't feed the calculation")).toBeInTheDocument();
-    const purchased = screen.getAllByText("General").map((el) => el.closest(".s1-et-head") as HTMLElement).find(Boolean)!;
+    const purchased = screen.getAllByText("Unassigned").map((el) => el.closest(".s1-et-head") as HTMLElement).find(Boolean)!;
     expect(within(purchased).queryByText("Doesn't feed the calculation")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Actions for scan-001.pdf" }));
@@ -333,6 +333,60 @@ describe("the Evidence tree", () => {
     pickOption(within(dialog).getByLabelText("Move to"), "stationary:general");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("scan", { from: "block:unassigned", to: "stationary:general" }));
+  });
+
+  it("shows a category's Unassigned folder only while it holds documents, and keeps it as a place to move to (PRO-122)", async () => {
+    const empty = structuredClone(TREE);
+    empty.blocks.supporting.scopes[0].categories[0].general = { key: "stationary:general", label: "Unassigned", kind: "general", feedsCalculation: false, counts: counts(0, 0, 0), documents: [] };
+    mocks.byPath = { [TREE_PATH]: empty };
+    render(<Harness />);
+    await expandAll();
+    expect(screen.queryByText("Unassigned")).toBeNull();
+    expect(screen.queryByText("No documents in this folder yet.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for scan-001.pdf" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
+    const dialog = screen.getByRole("dialog", { name: "Move to…" });
+    expect(optionsOf(within(dialog).getByLabelText("Move to"))).toContainEqual(expect.objectContaining({ value: "stationary:general", label: "Scope 1 › Stationary combustion › Unassigned" }));
+  });
+
+  it("shows contractual documents under the instrument type, with no Level 3 and no new line (PRO-122)", async () => {
+    const PPA = line("s2:contractual:ppas:company", "Company-wide", { scope: "s2", category: "contractual", level2: "ppas", level2_label: "PPAs", anchor_kind: "company", anchor_id: "company", created_by_user: true });
+    const tree = structuredClone(TREE);
+    tree.lines.push(PPA);
+    tree.blocks.supporting.scopes[1].categories.push({
+      category: "contractual", label: "Contractual instruments", counts: counts(1, 0, 0),
+      level2s: [{ level2: "ppas", label: "PPAs", counts: counts(1, 0, 0), lines: [{ line: PPA, counts: counts(1, 0, 0), documents: [doc("ppa", { values: 0, accepted: 0 })] }] }],
+    });
+    mocks.byPath = { [TREE_PATH]: tree };
+    const onOpenSchedule = vi.fn();
+    render(<Harness onOpenSchedule={onOpenSchedule} />);
+    await expandAll();
+    expect(screen.getByRole("button", { name: "ppa.pdf" })).toBeInTheDocument();
+    expect(screen.queryByText("Company-wide")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New calculation line in PPAs" })).toBeNull();
+    expect(screen.getByRole("button", { name: "New calculation line in Natural gas" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open data point review for PPAs" }));
+    expect(onOpenSchedule).toHaveBeenCalledWith(PPA.key);
+    fireEvent.click(screen.getByRole("button", { name: "Actions for scan-001.pdf" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
+    const dialog = screen.getByRole("dialog", { name: "Move to…" });
+    expect(optionsOf(within(dialog).getByLabelText("Move to"))).toContainEqual(expect.objectContaining({ value: PPA.key, label: "PPAs" }));
+  });
+
+  it("keeps the Level 3 row of a contractual line that sits on a facility (PRO-122)", async () => {
+    const onSite = line("s2:contractual:ppas:fac-kc01", "Kent solar", { scope: "s2", category: "contractual", level2: "ppas", level2_label: "PPAs" });
+    const tree = structuredClone(TREE);
+    tree.lines.push(onSite);
+    tree.blocks.supporting.scopes[1].categories.push({
+      category: "contractual", label: "Contractual instruments", counts: counts(1, 0, 0),
+      level2s: [{ level2: "ppas", label: "PPAs", counts: counts(1, 0, 0), lines: [{ line: onSite, counts: counts(1, 0, 0), documents: [doc("ppa", { values: 0, accepted: 0 })] }] }],
+    });
+    mocks.byPath = { [TREE_PATH]: tree };
+    render(<Harness />);
+    await expandAll();
+    expect(screen.getByText("Kent solar")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open data point review for PPAs · Kent solar" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New calculation line in PPAs" })).toBeNull();
   });
 
   it("offers no New fuel in a locked category, and still offers it in the others", async () => {

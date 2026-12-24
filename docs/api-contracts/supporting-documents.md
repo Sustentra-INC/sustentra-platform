@@ -1,6 +1,6 @@
 # Supporting documents
 
-The Evidence tree, documents, upload and reading, value review (accept, edit, reject, accept all), placements, General folders and Block 1 folders. All routes are `[live on staging]` unless a tag says otherwise. Request-reply files that are saved or replaced into this tree are in [requests.md](requests.md).
+The Evidence tree, documents, upload and reading, value review (accept, edit, reject, accept all), placements, each category's Unassigned folder and Block 1 folders. All routes are `[live on staging]` unless a tag says otherwise. Request-reply files that are saved or replaced into this tree are in [requests.md](requests.md).
 
 Conventions on this page:
 
@@ -665,9 +665,11 @@ scope {scope: "s1"|"s2"|"biogenic", label, counts, categories: [
   category {category: "stationary"|"mobile"|"fugitive"|"process"|"purchased_energy"|"contractual"|"biogenic", label, counts,
     level2s: [ {level2, label, counts, created_by_user, created_by?, created_at?, created_by_name?,
                 lines: [ {line, counts, documents: [row]} ]} ],
-    general: {key: "<category>:general", label: "General", kind: "general", feedsCalculation: false, counts, documents: [row]}
+    general: {key: "<category>:general", label: "Unassigned", kind: "general", feedsCalculation: false, counts, documents: [row]}
   } ] }
 ```
+
+`general` is the category's Unassigned folder (documents of this category that are on no line). It is always sent, empty or not, because it is a place to move to; the page shows it only while it holds documents. The page shows no Level 3 under `contractual`: a company-wide line's documents sit under its Level 2 (instrument type). The line and its key are unchanged.
 
 `line`: `{key, scope, category, level2, level2_label, anchor_kind, anchor_id, label, facility_id, created_by_user, created_by, created_at, family, read_as_id, read_as, created_by_name?}`. Line keys look like `s1:stationary:natural-gas:fac-kc01` (scope : category : fuel slug : anchor slug). `family` is `stationary`, `mobile`, `electricity`, `fugitive`, `steam` or null.
 
@@ -715,7 +717,7 @@ Add a calculation line. Body (unknown fields rejected):
 
 `category` max 40; `level2_label` and `label` max 120; `level2` (optional fuel id, send it when the fuel already exists on the page); `anchor_kind`: `facility`, `vehicle_group` or `company`; `anchor_id`: the Setup `facilityId`, a `vehicle_groups[].anchor_id`, or omit for company. The server builds the key and records the author.
 Response `201`: `{ "line": { … }, "evidenceLines": [ … ] }`.
-Errors: `422` sentences (invalid category/anchor/label; `An engagement can have at most 200 added lines.`; a line the system already makes; anchor not in Setup), `409 That line already exists. Use the existing line.`, `409 {"detail": {"code": "name_reserved", "message": "'General' is the name of each category's General folder. Use another name for the fuel."}}` (object detail).
+Errors: `422` sentences (invalid category/anchor/label; `An engagement can have at most 200 added lines.`; a line the system already makes; anchor not in Setup), `409 That line already exists. Use the existing line.`, `409 {"detail": {"code": "name_reserved", "message": "'Unassigned' is reserved for each category's Unassigned folder. Use another name for the fuel."}}` (object detail). "General" and "Unassigned" (any case) are reserved for both `level2_label` and `label`, on create and on every rename.
 Audit: `evidence_line_created`. Not idempotent (a repeat gets `409 That line already exists`, which is safe).
 
 **PATCH /api/v1/engagements/{engagement_id}/evidence-lines/{line_key}**

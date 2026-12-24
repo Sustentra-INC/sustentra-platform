@@ -103,7 +103,7 @@ PLACEMENT_SOURCES = ("stationary_combustion", "mobile_combustion", "purchased_el
 ROW_NAMES_OTHER_FACILITY = "row_names_other_facility"
 NOT_ON_A_LINE_WHY = {
     "not_on_a_line": "the document is not on a calculation line",
-    "in_general": "the document is in General, which feeds no calculation",
+    "in_general": "the document is in Unassigned, which feeds no calculation",
     "awaiting_reread": "the document was moved onto a line of another type and has not been read as that type yet",
     "no_calculation_line": "no calculation line exists for it yet",
     "no_vehicle_group": "no vehicle group is set up",
@@ -116,7 +116,7 @@ NOT_ON_A_LINE_WHY = {
 }
 NOT_ON_A_LINE_HINT = {
     "not_on_a_line": "Place {them} in Supporting documents.",
-    "in_general": "Move {them} from General onto a calculation line in Supporting documents.",
+    "in_general": "Move {them} from Unassigned onto a calculation line in Supporting documents.",
     "awaiting_reread": "Re-read in Supporting documents.",
     "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
     "no_vehicle_group": "Add {it} in Setup.",

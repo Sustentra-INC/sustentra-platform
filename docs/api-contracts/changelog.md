@@ -1,5 +1,9 @@
 # Changelog
 
+## The category folder "General" is now "Unassigned"; no Level 3 under contractual instruments (24 Dec 2026)
+
+No migration, no new route, no response shape change, no number changes. Keys keep `<category>:general`, `kind: "general"` and the field name `general`; the label sent is `Unassigned` (tree, line schedule, requests tree, reply-file folder paths, recalculation open item `in_general`). The tree still sends the folder when it is empty (it is a place to move to); the page shows it only while it holds documents. "General" and "Unassigned" (any case) are refused (`409 name_reserved`) as a new or renamed fuel or line name. A company-wide contractual instrument line shows no Level 3 on the page: its documents sit under the instrument type, and its reply-file folder path and place label end there. The line key and calculations are unchanged.
+
 ## Read workbook lists every kind of Excel file (21 Dec 2026)
 
 Front end only; no migration, no route or response change. The workbook picker for the company column (`GET /engagements/{id}/documents`, filtered in the client) now lists a file when its name ends `.xlsx`, `.xlsm` or `.xls` in any case, or when its stored `mime_type` is a spreadsheet type (a file with no extension). It matches what `POST .../company-workbook/locate` already accepts, so a workbook the server would read is no longer left out of the list.

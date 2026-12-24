@@ -337,7 +337,7 @@ Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{r
 {
   "folder": { "key": "s1:stationary:natural-gas:f1", "path": ["Scope 1", "Stationary combustion", "Natural Gas", "Kent Cannery"],
               "reason": "The request sits under Natural Gas. Sustentra's AI read the file as a stationary fuel consumption record for Kent Cannery, service period Jan 2025." },
-  "folders": [ { "key": "stationary:general", "path": ["Scope 1", "Stationary combustion", "General"] } ],
+  "folders": [ { "key": "stationary:general", "path": ["Scope 1", "Stationary combustion", "Unassigned"] } ],
   "replace": { "document_id": "D0", "file_name": "scan_0417.pdf", "facility": "Kent Cannery", "period": "Jan 2025", "accepted_values": 7,
                "reason": "This request was raised on scan_0417.pdf, and both files cover the same facility and service period." },
   "documents": [ { "document_id": "D0", "file_name": "scan_0417.pdf", "facility": "Kent Cannery", "period": "Jan 2025",
@@ -347,7 +347,7 @@ Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{r
 }
 ```
 
-  `folder` and `replace` may be `null`. `folders` lists every valid `folder_key` (lines, each category's General `<category>:general`, `block:summary`, `folder:<id>` for Block 1 folders). `documents` is up to 50, closest first. `ai_pending: true`: the file is still being read or the read ran past the time budget: ask again later (the structural suggestion "Based on where the request sits" is still returned). The read honours the AI switch and the monthly cap and never blocks the call for more than about 25 seconds.
+  `folder` and `replace` may be `null`. `folders` lists every valid `folder_key` (lines, each category's Unassigned `<category>:general`; a company-wide contractual line's `path` ends at its instrument type, `block:summary`, `folder:<id>` for Block 1 folders). `documents` is up to 50, closest first. `ai_pending: true`: the file is still being read or the read ran past the time budget: ask again later (the structural suggestion "Based on where the request sits" is still returned). The read honours the AI switch and the monthly cap and never blocks the call for more than about 25 seconds.
 - Errors: `404` only. Side effects: the first call stores the read on the file and may write AI usage; no audit event.
 
 ### POST .../replies/{reply_id}/files/{file_id}/save  `[live on staging]`
@@ -404,9 +404,9 @@ Documents saved or replaced from requests that still have values to accept: the 
 
 Additive fields on `GET /api/v1/engagements/{engagement_id}/evidence-tree` (existing keys unchanged):
 
-- `pendingFromRequests: n` (values not yet decided on documents that came from requests, rolled up) on every scope, category, level2 and line entry, each General and each `facilities[]` entry; and `blocks.summary_pendingFromRequests` (always 0), `blocks.unassigned_pendingFromRequests`, `blocks.supporting.pendingFromRequests`, `blocks.supporting.unassigned_pendingFromRequests`.
+- `pendingFromRequests: n` (values not yet decided on documents that came from requests, rolled up) on every scope, category, level2 and line entry, each `general` folder and each `facilities[]` entry; and `blocks.summary_pendingFromRequests` (always 0), `blocks.unassigned_pendingFromRequests`, `blocks.supporting.pendingFromRequests`, `blocks.supporting.unassigned_pendingFromRequests`.
 - Every document row: `valuesToAccept: n` and `fromRequest: { by, at, action, askId, replyId, fileId, replacedDocumentId } | null`.
-- Replaced documents stay on record where they sat: `supersededDocuments: [row]` on each line entry and each General; `blocks.summary_superseded`, `blocks.unassigned_superseded`, `blocks.supporting.unassigned_superseded`. Such a row has the usual fields plus `superseded: true` and `supersededBy: { document_id, file_name }`.
+- Replaced documents stay on record where they sat: `supersededDocuments: [row]` on each line entry and each `general` folder; `blocks.summary_superseded`, `blocks.unassigned_superseded`, `blocks.supporting.unassigned_superseded`. Such a row has the usual fields plus `superseded: true` and `supersededBy: { document_id, file_name }`.
 - `set_aside[]` entries with `reason: "superseded"` gain `superseded_by: { document_id, file_name }`.
 - **Hand-marked supersede (DA-8).** A document is superseded however it was marked, not only by replace-from-request: the old document's decision with `relationships: [{ "kind": "superseded_by", "otherDocumentId": "<newer>" }]`, or the newer one's with `{ "kind": "supersedes", "otherDocumentId": "<old>" }` (saved with `PUT .../workpaper-items/document/{id}`; both mean the same). The old document then leaves the counts and shows in `supersededDocuments` (and `blocks.*_superseded`) and in `set_aside[]` exactly as a replaced one does; its row has `fromRequest: null`. A document naming itself, two documents naming each other (or a longer loop), and a relationship that is not a list are ignored: nothing is set aside because of them. Withdrawn and duplicate win over superseded when both are set. A replacement that is itself withdrawn or a duplicate replaces nothing (the old document counts). `otherDocumentId` must be a document of the engagement: otherwise `422 unknown_document` on the PUT.
 

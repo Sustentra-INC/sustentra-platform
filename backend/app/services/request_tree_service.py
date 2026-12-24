@@ -8,7 +8,7 @@ A sub-tab (``documents`` | ``methodology`` | ``verification``) is a tree of node
 * **system nodes**, mirroring that tab: they cannot be renamed or deleted.
     documents      ``block:summary`` (Summary documents and workbook), then ``scope:<s1|s2|biogenic>`` ->
                    ``<category>`` -> ``<category>:<fuel>`` (the Evidence tree's fuels) and, last in each category,
-                   ``<category>:general`` (the General folder, kind ``general``).
+                   ``<category>:general`` (the Unassigned folder, kind ``general``).
     methodology    ``methodology:<group>``, one per section of the Methodology review.
     verification   ``verification:scope:<scope>`` -> ``verification:<category>`` (the calculation line groups).
 * **user categories** (``cat-<12 hex>``): any sub-tab, at the tab's top level or under any node (a system node or another
@@ -82,8 +82,8 @@ def root_key(tab: str) -> str:
 
 
 def fuel_key(category: str, level2: str) -> str:
-    """A fuel's node key, the Evidence tree's own ids (``<category>:<fuel id>``). "General" is reserved for the folder
-    (a fuel cannot be created or renamed to it), so ``<category>:general`` is always the General folder."""
+    """A fuel's node key, the Evidence tree's own ids (``<category>:<fuel id>``). "general" is reserved for the folder
+    (a fuel cannot be created or renamed to it), so ``<category>:general`` is always the Unassigned folder."""
 
     return f"{category}:{level2}"
 
