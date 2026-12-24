@@ -143,7 +143,7 @@ export function buildTree(facilityId: string | null): EvidenceTree {
         category, label: clabel, counts: countsOf([...inCategory.map((l) => l.key), general]), level2s: [...level2s.values()],
         pendingFromRequests: pending([...lineDocs, ...generalDocs]),
         general: {
-          key: general, label: "General", kind: "general" as const, feedsCalculation: false, counts: countsOf([general]), documents: generalDocs,
+          key: general, label: "Unassigned", kind: "general" as const, feedsCalculation: false, counts: countsOf([general]), documents: generalDocs,
           pendingFromRequests: pending(generalDocs), supersededDocuments: superseded(general),
         },
         // Not in scope for the demo engagement (locked-categories.md): the tree carries `locked`.

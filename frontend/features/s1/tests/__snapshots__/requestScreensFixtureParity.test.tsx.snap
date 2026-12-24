@@ -1653,7 +1653,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                     <span
                       class="s1-reqtree-name"
                     >
-                      General
+                      Unassigned
                     </span>
                   </button>
                 </span>
@@ -2401,7 +2401,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                     <span
                       class="s1-reqtree-name"
                     >
-                      General
+                      Unassigned
                     </span>
                   </button>
                 </span>

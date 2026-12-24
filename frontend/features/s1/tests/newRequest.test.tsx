@@ -118,7 +118,7 @@ describe("New request", () => {
     const { saved } = setup();
     await loaded();
     openNew();
-    pickCategory("Scope 1 › Stationary combustion › General");
+    pickCategory("Scope 1 › Stationary combustion › Unassigned");
     need("Kent Cannery, Oct 2025: the gas bill is missing");
     fireEvent.click(within(dialog()).getByRole("button", { name: "Add request" }));
     expect(saved[0]).toMatchObject({

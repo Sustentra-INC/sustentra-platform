@@ -65,8 +65,6 @@ class Folder:
 
 # --- the folders ---------------------------------------------------------------------------------
 def anchor_label(line: cl.CalculationLine, facility_names: Mapping[str, str]) -> str:
-    if line.anchor_kind == "company":
-        return "Company-wide"
     if line.facility_id and line.facility_id in facility_names:
         return facility_names[line.facility_id]
     prefix = f"{line.level2_label}, "
@@ -83,7 +81,9 @@ def folders_of(loaded: Loaded, settings: Mapping[str, Any] | None) -> list[Folde
         head = (SCOPE_LABEL[scope], label)
         for line in loaded.lines:
             if line.category == category:
-                out.append(Folder(line.key, (*head, line.level2_label, anchor_label(line, facility_names)), line.key))
+                # a company-wide (contractual instrument) line has no Level 3 on the page: its path ends at the type
+                third = () if line.anchor_kind == "company" else (anchor_label(line, facility_names),)
+                out.append(Folder(line.key, (*head, line.level2_label, *third), line.key))
         general = cl.general_target(category)
         out.append(Folder(general, (*head, cl.GENERAL_LABEL), general))
     out.append(Folder(cl.BLOCK_SUMMARY, (BLOCK_LABEL,), cl.BLOCK_SUMMARY, kind=REFERENCE))

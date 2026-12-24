@@ -42,7 +42,8 @@ export function saveTargets(tree: EvidenceTree | null | undefined): SaveTarget[]
         for (const line of l2.lines) {
           out.push({
             key: line.line.key,
-            path: [scope.label, category.label, l2.label, line.line.label],
+            // A company-wide (contractual instrument) line has no Level 3: its path ends at the type.
+            path: [scope.label, category.label, l2.label, ...(line.line.anchor_kind === "company" ? [] : [line.line.label])],
             facility: line.line.anchor_kind === "facility" ? line.line.label : null,
           });
         }

@@ -66,13 +66,14 @@ CATEGORIES: tuple[tuple[str, str, str], ...] = (  # (key, label, scope)
     ("contractual", "Contractual instruments", "s2"),
     ("biogenic", "Biogenic CO₂", "biogenic"),
 )
-# The General folder of each emission category (no specific fuel or gas): a fixed place under the category, always there,
-# listed last. A document filed there is a supporting document like any other (its values are reviewed), but it is not a
+# The Unassigned folder of each emission category (no specific fuel or gas; keys keep ":general", saved placements use
+# them): a fixed place under the category, listed last, shown on the page only while it holds documents. A document filed there is a supporting document like any other (its values are reviewed), but it is not a
 # calculation line: nothing in it feeds a calculation until it is moved onto a line. A value counts only when its document
-# is on a line, so a document moved from a line into General stops counting in its category until it is moved back. The
-# recalculation says so (an open item naming General and the documents) and reports its records under ``unplaced``
+# is on a line, so a document moved from a line into it stops counting in its category until it is moved back. The
+# recalculation says so (an open item naming the folder and the documents) and reports its records under ``unplaced``
 # ("moved_to_another_place"): nothing is dropped without a trace.
-GENERAL_LABEL = "General"
+GENERAL_LABEL = "Unassigned"
+RESERVED_NAMES = ("general", "unassigned")  # no new fuel or line may take these (``is_reserved_name``)
 GENERAL_SUFFIX = ":general"
 
 
@@ -511,6 +512,10 @@ def folder_name_key(name: str) -> str:
     """Two names are the same folder when they match ignoring case and Unicode form."""
 
     return unicodedata.normalize("NFC", name).casefold()
+
+
+def is_reserved_name(name: str) -> bool:
+    return folder_name_key(name).strip() in RESERVED_NAMES
 
 
 def stored_folders(settings: dict[str, Any] | None) -> list[dict[str, Any]]:

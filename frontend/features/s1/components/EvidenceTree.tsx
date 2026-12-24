@@ -15,6 +15,7 @@ import {
   getEvidenceTree,
   isGeneralKey,
   lineTitle,
+  treeLineTitle,
   type CalculationFamily,
   type CalculationLine,
   type EvidenceLineSetting,
@@ -129,7 +130,7 @@ type Dialog =
 
 type OnError = ((error: unknown) => boolean) | undefined;
 
-/** The hint on a General folder whose documents feed no calculation line. */
+/** The hint on an Unassigned folder whose documents feed no calculation line. */
 export const GENERAL_NO_CALCULATION = "Doesn't feed the calculation";
 const isLineKey = (key: string) => !key.startsWith("block:") && !key.startsWith("supporting:") && !isGeneralKey(key);
 const UNKNOWN_LINE_LABEL = "Unassigned supporting evidence (its line was deleted)";
@@ -321,15 +322,15 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     if (key === BLOCK_UNASSIGNED) return "Unassigned documents";
     if (key === SUPPORTING_UNASSIGNED) return "Unassigned supporting evidence";
     const line = lineMap.get(key);
-    return line ? lineTitle(line) : UNKNOWN_LINE_LABEL;
+    return line ? treeLineTitle(line) : UNKNOWN_LINE_LABEL;
   }
 
   /** "Scope 2 › Purchased energy › Electricity › Kent Cannery"; today's short title when a label is missing. */
   function alsoInPath(line: CalculationLine): string {
     const scope = pathLabels.scopes.get(line.scope);
     const category = pathLabels.categories.get(line.category);
-    if (!scope || !category || !line.level2_label || !line.label) return lineTitle(line);
-    return [scope, category, line.level2_label, line.label].join(" › ");
+    if (!scope || !category || !line.level2_label || !line.label) return treeLineTitle(line);
+    return [scope, category, line.level2_label, ...(line.anchor_kind === "company" ? [] : [line.label])].join(" › ");
   }
 
   /** The folders of Block 1; empty on an older server. */
@@ -538,6 +539,21 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     );
   }
 
+  function reviewButton(line: CalculationLine) {
+    return (
+      <button
+        key={line.key}
+        className="s1-button s1-button--icon"
+        type="button"
+        aria-label={`Open data point review for ${treeLineTitle(line)}`}
+        title="Open data point review"
+        onClick={() => props.onOpenSchedule(line.key)}
+      >
+        <PanelsTopLeft aria-hidden />
+      </button>
+    );
+  }
+
   function lineNode(node: TreeLineNode, locked = false) {
     const { line } = node;
     const id = `line:${line.key}`;
@@ -557,15 +573,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         actions={
           <>
             {/* A category not in scope has no calculation to review. */}
-            {locked ? null : <button
-              className="s1-button s1-button--icon"
-              type="button"
-              aria-label={`Open data point review for ${lineTitle(line)}`}
-              title="Open data point review"
-              onClick={() => props.onOpenSchedule(line.key)}
-            >
-              <PanelsTopLeft aria-hidden />
-            </button>}
+            {locked ? null : reviewButton(line)}
             {line.created_by_user && props.writesEnabled ? (
               <ActionMenu
                 label={`Actions for ${lineTitle(line)}`}
@@ -589,6 +597,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const id = `l2:${category.category}:${l2.level2}`;
     if (noneFor(l2.counts)) return null;
     const manage = props.writesEnabled && !filtered && props.onRenameFuel && props.onDeleteFuel;
+    // Contractual instruments have no Level 3: their documents sit right under the instrument type, which also
+    // carries the data point review button. The line itself (its key, its calculation) is unchanged.
+    const flat = category.category === "contractual";
+    const flatDocs = flat ? l2.lines.filter((n) => n.documents.length) : [];
     return (
       <Fold
         key={id}
@@ -601,7 +613,9 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         tag={l2.created_by_user ? createdByText(l2.created_by_name, l2.created_at) : undefined}
         counts={category.locked ? undefined : l2.counts}
         actions={
-          manage ? (
+          <>
+          {flat && !category.locked ? l2.lines.map((n) => reviewButton(n.line)) : null}
+          {manage ? (
             <ActionMenu
               label={`Actions for ${l2.label}`}
               isOpen={menuId === id}
@@ -615,11 +629,16 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                 },
               ]}
             />
-          ) : undefined
+          ) : null}
+          </>
         }
       >
-        {l2.lines.map((n) => lineNode(n, category.locked))}
-        {props.writesEnabled && !filtered ? (
+        {flat
+          ? flatDocs.length
+            ? flatDocs.map((n) => <Fragment key={n.line.key}>{docList(n.documents, n.line.key, n.supersededDocuments)}</Fragment>)
+            : <p className="s1-et-none">No documents in this folder yet.</p>
+          : l2.lines.map((n) => lineNode(n, category.locked))}
+        {props.writesEnabled && !filtered && !flat ? (
           <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newLine", scope, category: category.category, level2: l2 })}>
             <Plus aria-hidden /> New calculation line in {l2.label}
           </button>
@@ -699,15 +718,15 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     );
   }
 
-  /** The category's General folder, as the tree sends it: its label, counts, documents and key (the placement `to`).
-   *  A folder that feeds no calculation says so on its row. */
+  /** The category's Unassigned folder, as the tree sends it: its label, counts, documents and key (the placement `to`).
+   *  It shows only while it holds documents (it stays a place to move to). A folder that feeds no calculation says so
+   *  on its row. */
   function generalNode(scope: TreeScope, category: TreeCategory) {
     const general = category.general;
     if (!general) return null;
     const id = `general:${scope.scope}:${category.category}`;
     const docs = general.documents;
-    // A facility filter leaves out what has nothing for it, an empty General folder too.
-    if (filtered && !docs.length) return null;
+    if (!docs.length) return null;
     return (
       <Fold
         key={id}
@@ -720,7 +739,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         dot={dotOf(general.pendingFromRequests)}
         counts={category.locked ? undefined : general.counts}
       >
-        {docs.length ? docList(docs, general.key, general.supersededDocuments) : <p className="s1-et-none">No documents in this folder yet.</p>}
+        {docList(docs, general.key, general.supersededDocuments)}
       </Fold>
     );
   }
@@ -1375,7 +1394,7 @@ function MoveDialog({
     }
     return [...byGroup.entries()];
   }, [tree, from, section]);
-  // Every category's General folder, by the key the tree gives it.
+  // Every category's Unassigned folder, by the key the tree gives it.
   const generals = tree.blocks.supporting.scopes.flatMap((s) =>
     s.categories.flatMap((c) => (c.general && !here.has(c.general.key) ? [{ key: c.general.key, label: `${s.label} › ${c.label} › ${c.general.label}` }] : []))
   );
@@ -1433,8 +1452,8 @@ function MoveDialog({
           options={[
             { value: "", label: "Choose where it goes" },
             ...blocks.map((b) => ({ value: b.key, label: b.label, group: "Blocks" })),
-            ...generals.map((g) => ({ value: g.key, label: g.label, group: "General folders" })),
-            ...groups.flatMap(([name, lines]) => lines.map((l) => ({ value: l.key, label: lineTitle(l), group: name }))),
+            ...generals.map((g) => ({ value: g.key, label: g.label, group: "Unassigned folders" })),
+            ...groups.flatMap(([name, lines]) => lines.map((l) => ({ value: l.key, label: treeLineTitle(l), group: name }))),
           ]}
         />
       </label>
@@ -1619,10 +1638,13 @@ function NewLineDialog({
           />
         </label>
       )}
-      <label className="s1-modal__field">
-        <span>Line name <span className="s1-optional">Optional</span></span>
-        <input className="s1-input" value={name} placeholder={chosen?.label ?? ""} onChange={(e) => setName(e.target.value)} />
-      </label>
+      {/* A contractual line has no row of its own on the page, so there is no name to give it. */}
+      {company ? null : (
+        <label className="s1-modal__field">
+          <span>Line name <span className="s1-optional">Optional</span></span>
+          <input className="s1-input" value={name} placeholder={chosen?.label ?? ""} onChange={(e) => setName(e.target.value)} />
+        </label>
+      )}
       {exists ? (
         <p className="s1-modal__note" role="alert">
           That line already exists. Pick another {mobile ? "vehicle group" : "facility"}.
