@@ -3,7 +3,11 @@ document on it moves no total."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+from backend.app.api.evidence_actions import _place_label
 from backend.app.services import calculation_lines as cl
+from backend.app.services.request_file_service import folders_of
 from backend.tests.services.test_calculation_lines import _engagement, _gas, _line, _tree
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
 from backend.tests.services.test_recalculation_lines import _service
@@ -33,3 +37,16 @@ def test_the_company_wide_line_keeps_its_key_and_moves_no_total() -> None:
     placed = _service(store).recalculate(_engagement(**_settings()), _own, move)
     assert placed["comparisons"] == without["comparisons"]
     assert placed["calculation_lines"] == without["calculation_lines"] and without["calculation_lines"]
+
+
+def test_the_folder_path_and_place_label_of_a_company_wide_line_end_at_the_instrument_type() -> None:
+    company, on_site = [cl.make_line("contractual", "ppas", "PPAs", kind, anchor, label, created_by_user=True)
+                        for kind, anchor, label in (("company", cl.COMPANY_ANCHOR, "Company-wide"),
+                                                    ("facility", "fac-kc01", "Kent solar"))]
+    loaded = SimpleNamespace(lines=[company, on_site], facilities=[])
+    paths = {f.key: list(f.path) for f in folders_of(loaded, None)}  # type: ignore[arg-type]
+    assert company.key == PPA
+    assert paths[PPA] == ["Scope 2", "Contractual instruments", "PPAs"]
+    assert paths[on_site.key] == ["Scope 2", "Contractual instruments", "PPAs", "Kent solar"]  # keeps its Level 3
+    assert _place_label(loaded, PPA) == "PPAs"  # type: ignore[arg-type]
+    assert _place_label(loaded, on_site.key) == "PPAs · Kent solar"  # type: ignore[arg-type]

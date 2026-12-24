@@ -75,6 +75,18 @@ def test_a_document_can_be_placed_in_general_and_back_and_the_move_is_audited(st
     assert categories(engagement_id)["stationary"]["general"]["documents"] == []
 
 
+def test_a_move_onto_a_company_wide_line_is_audited_by_the_instrument_type(store: FakeStore) -> None:
+    engagement_id = make_engagement(store, docs=1)
+    created = create_line(engagement_id, category="contractual", level2_label="PPAs", anchor_kind="company",
+                          anchor_id=None, label="Company-wide")
+    assert created.status_code == 201, created.text
+    target = created.json()["line"]["key"]
+    assert target == "s2:contractual:ppas:company"
+    assert move(engagement_id, "D0", GAS_KENT, target).status_code == 200
+    [event] = [e for e in events(engagement_id) if e["event_type"] == "evidence_document_moved"]
+    assert event["metadata"]["to_label"] == "PPAs"
+
+
 def test_every_category_has_a_general_a_document_can_go_to_and_lookalikes_are_refused(store: FakeStore) -> None:
     engagement_id = make_engagement(store, docs=1)
     here = GAS_KENT

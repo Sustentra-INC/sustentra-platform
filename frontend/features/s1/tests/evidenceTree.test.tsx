@@ -373,6 +373,22 @@ describe("the Evidence tree", () => {
     expect(optionsOf(within(dialog).getByLabelText("Move to"))).toContainEqual(expect.objectContaining({ value: PPA.key, label: "PPAs" }));
   });
 
+  it("keeps the Level 3 row of a contractual line that sits on a facility (PRO-122)", async () => {
+    const onSite = line("s2:contractual:ppas:fac-kc01", "Kent solar", { scope: "s2", category: "contractual", level2: "ppas", level2_label: "PPAs" });
+    const tree = structuredClone(TREE);
+    tree.lines.push(onSite);
+    tree.blocks.supporting.scopes[1].categories.push({
+      category: "contractual", label: "Contractual instruments", counts: counts(1, 0, 0),
+      level2s: [{ level2: "ppas", label: "PPAs", counts: counts(1, 0, 0), lines: [{ line: onSite, counts: counts(1, 0, 0), documents: [doc("ppa", { values: 0, accepted: 0 })] }] }],
+    });
+    mocks.byPath = { [TREE_PATH]: tree };
+    render(<Harness />);
+    await expandAll();
+    expect(screen.getByText("Kent solar")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open data point review for PPAs · Kent solar" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New calculation line in PPAs" })).toBeNull();
+  });
+
   it("offers no New fuel in a locked category, and still offers it in the others", async () => {
     const locked = structuredClone(TREE);
     locked.blocks.supporting.scopes[0].categories[0].locked = true;

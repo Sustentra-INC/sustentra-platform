@@ -597,10 +597,12 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const id = `l2:${category.category}:${l2.level2}`;
     if (noneFor(l2.counts)) return null;
     const manage = props.writesEnabled && !filtered && props.onRenameFuel && props.onDeleteFuel;
-    // Contractual instruments have no Level 3: their documents sit right under the instrument type, which also
-    // carries the data point review button. The line itself (its key, its calculation) is unchanged.
-    const flat = category.category === "contractual";
-    const flatDocs = flat ? l2.lines.filter((n) => n.documents.length) : [];
+    // A company-wide (contractual instrument) line has no Level 3: its documents sit right under the instrument type,
+    // which also carries its data point review button. The line itself (its key, its calculation) is unchanged. The
+    // rule is the server's (anchor_kind "company"): a contractual line on a facility keeps its own row.
+    const companyWide = l2.lines.filter((n) => n.line.anchor_kind === "company");
+    const rows = l2.lines.filter((n) => n.line.anchor_kind !== "company");
+    const companyDocs = companyWide.filter((n) => n.documents.length);
     return (
       <Fold
         key={id}
@@ -614,7 +616,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         counts={category.locked ? undefined : l2.counts}
         actions={
           <>
-          {flat && !category.locked ? l2.lines.map((n) => reviewButton(n.line)) : null}
+          {category.locked ? null : companyWide.map((n) => reviewButton(n.line))}
           {manage ? (
             <ActionMenu
               label={`Actions for ${l2.label}`}
@@ -633,12 +635,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           </>
         }
       >
-        {flat
-          ? flatDocs.length
-            ? flatDocs.map((n) => <Fragment key={n.line.key}>{docList(n.documents, n.line.key, n.supersededDocuments)}</Fragment>)
-            : <p className="s1-et-none">No documents in this folder yet.</p>
-          : l2.lines.map((n) => lineNode(n, category.locked))}
-        {props.writesEnabled && !filtered && !flat ? (
+        {companyDocs.map((n) => <Fragment key={n.line.key}>{docList(n.documents, n.line.key, n.supersededDocuments)}</Fragment>)}
+        {companyWide.length && !companyDocs.length && !rows.length ? <p className="s1-et-none">No documents in this folder yet.</p> : null}
+        {rows.map((n) => lineNode(n, category.locked))}
+        {props.writesEnabled && !filtered && category.category !== "contractual" ? (
           <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newLine", scope, category: category.category, level2: l2 })}>
             <Plus aria-hidden /> New calculation line in {l2.label}
           </button>
