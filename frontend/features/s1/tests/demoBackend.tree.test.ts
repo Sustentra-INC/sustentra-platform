@@ -112,7 +112,7 @@ describe("demo backend: evidence tree, schedule and recalculation", () => {
         expect(Number(String(accepted.get(row.document_id)!.activity_quantity.value ?? "").replace(/,/g, ""))).toBe(row.quantity);
         expect(row.candidate_id).toBe(accepted.get(row.document_id)!.candidate_id);
       }
-      // The schedule's accepted values feed the activity: their prorated sum is Step 1's total.
+      // The schedule's accepted values feed the activity: their sum is Step 1's total.
       const counted = line.step1.rows.reduce((s, r) => s + r.counted_quantity, 0);
       expect(counted).toBeCloseTo(line.step1.total.quantity, 3);
       // Records sit on the line in the tree.

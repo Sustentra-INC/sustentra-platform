@@ -329,16 +329,10 @@ describe("materiality and coverage when inputs are partial", () => {
     expect(rules["COV-S1-MOBILE"]).toMatchObject({ status: "inputs_missing", missingBecause: "no_evidence" });
   });
 
-  it("says when records were left out for being outside the reporting period", () => {
-    const outside: Recalculation = {
-      ...RESULT,
-      excluded: [{ document_id: "MF-01", record: "MF-01.pdf (record 1)", canonical_type_id: "CT-S1-MOBFUEL", period: "2024-03-02" }],
-    };
-    const rules = Object.fromEntries(coverageFromRecalculation(outside).map((r) => [r.ruleId, r]));
-    expect(rules["COV-PERIOD"].reason).toContain("MF-01.pdf (record 1) (2024-03-02)");
-    expect(rules["COV-S1-MOBILE"].reason).toContain("1 outside the reporting period");
-    const mobileRow = byKey(recalculationRows(outside)).mobile_combustion_total;
-    expect(mobileRow.recomputeReason).toBe("its records are left out (see why)");
+  it("states the reporting period's dates and nothing about leaving records out", () => {
+    const rules = Object.fromEntries(coverageFromRecalculation(RESULT).map((r) => [r.ruleId, r]));
+    expect(rules["COV-PERIOD"].assertion).toBe("The reporting period has a start and an end date");
+    expect(rules["COV-PERIOD"].reason).toBe(`${RESULT.reporting_period.start} to ${RESULT.reporting_period.end}.`);
   });
 
   describe("copy: counts agree with their nouns", () => {
@@ -362,13 +356,6 @@ describe("materiality and coverage when inputs are partial", () => {
       expect(two["COV-S2-LOCATION"].reason).not.toContain("(s)");
     });
 
-    it("agrees the verb for records outside the reporting period", () => {
-      const out = (n: number) =>
-        rulesFor({ excluded: Array.from({ length: n }, (_, i) => ({ document_id: `d${i}`, record: `d${i}.pdf`, canonical_type_id: "CT-S1-MOBFUEL", period: "2024-03-02" })) });
-      expect(out(1)["COV-PERIOD"].reason).toContain("1 record falls entirely outside it and is not counted");
-      expect(out(2)["COV-PERIOD"].reason).toContain("2 records fall entirely outside it and are not counted");
-    });
-
     it("words an item that is not recalculated without a verb that must agree", () => {
       const rules = coverageFromRecalculation({ ...RESULT, not_recalculated: ["Scope 2 cooling", "Scope 1 process sources"] });
       const assertions = rules.filter((r) => r.ruleId.startsWith("COV-NOT-")).map((r) => r.assertion);
@@ -382,12 +369,12 @@ describe("materiality and coverage when inputs are partial", () => {
       excluded: [
         { document_id: "GAS-1", record: "gas.pdf", canonical_type_id: "CT-S1-MOBFUEL", period: "", reason: "withdrawn" },
         { document_id: "FUEL-2", record: "fuel.pdf (record 1)", canonical_type_id: "CT-S1-MOBFUEL", period: "2024-03-02",
-          reason: "outside_reporting_period" },
+          reason: "duplicate" },
       ],
     };
     const rules = Object.fromEntries(coverageFromRecalculation(decided).map((r) => [r.ruleId, r]));
-    expect(rules["COV-DECISIONS"].reason).toBe("gas.pdf (withdrawn by the reviewer).");
-    expect(rules["COV-S1-MOBILE"].reason).toContain("1 withdrawn by the reviewer, 1 outside the reporting period");
+    expect(rules["COV-DECISIONS"].reason).toBe("gas.pdf (withdrawn by the reviewer); fuel.pdf (record 1) (marked as a duplicate).");
+    expect(rules["COV-S1-MOBILE"].reason).toContain("1 withdrawn by the reviewer, 1 marked as a duplicate");
     expect(rules["COV-PERIOD"].reason).not.toContain("gas.pdf");
   });
 });

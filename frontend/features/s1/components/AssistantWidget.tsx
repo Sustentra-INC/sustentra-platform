@@ -104,7 +104,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
   setup: {
     title: "Engagement setup defines what the engagement covers.",
     points: [
-      "The reporting period decides what counts: a bill crossing it is prorated by days, one outside it is left out.",
+      "Records count with their full stated quantity, including a bill that crosses the reporting period or falls outside it.",
       "Each facility can carry its address and eGRID subregion; bills are matched to facilities by name or address.",
       "The materiality threshold is the tolerance used on Verification.",
     ],
@@ -203,7 +203,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["period", "prorate", "prorated", "outside"],
     answer:
-      "Only days inside the reporting period count: a bill that crosses it is prorated by days, and one entirely outside it is listed as left out instead of counted.",
+      "A record counts with its full stated quantity, including a bill that crosses the reporting period or falls outside it.",
   },
   {
     keys: ["withdraw", "duplicate", "supersede", "left out"],

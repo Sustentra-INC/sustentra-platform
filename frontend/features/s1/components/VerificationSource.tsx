@@ -102,11 +102,10 @@ export function VerificationSource({
 
 /**
  * Live results: the reviewed records an amount is summed from, as the recalculation counted
- * them (a bill crossing the reporting period counts its share). Each opens in Extraction
+ * them. Each opens in Extraction
  * review, where the page shows the value it was read from.
  */
 function EvidenceView({ source, onOpenDocument }: { source: EvidenceSource; onOpenDocument?: (documentId: string) => void }) {
-  const prorated = source.records.some((r) => r.shareInPeriod !== undefined && r.shareInPeriod < 1);
   // A full charge is not the records' listed amount: then the list names the records only.
   const amounts = source.total !== null;
   return (
@@ -115,7 +114,6 @@ function EvidenceView({ source, onOpenDocument }: { source: EvidenceSource; onOp
         <thead>
           <tr>
             <th>Record</th>
-            {prorated ? <th className="s1-vw-num">In period</th> : null}
             {amounts ? <th className="s1-vw-num">{source.unit}</th> : null}
           </tr>
         </thead>
@@ -132,11 +130,6 @@ function EvidenceView({ source, onOpenDocument }: { source: EvidenceSource; onOp
                 )}
                 {record.serviceType ? <span className="s1-muted"> · {record.serviceType}</span> : null}
               </td>
-              {prorated ? (
-                <td className="s1-vw-num">
-                  {record.shareInPeriod === undefined ? "" : `${Math.round(record.shareInPeriod * 100)}%`}
-                </td>
-              ) : null}
               {amounts ? (
                 <td className="s1-vw-num">
                   {/* As precise as the step cell that opened it (the demo's records keep formatQuantity). */}
@@ -150,7 +143,7 @@ function EvidenceView({ source, onOpenDocument }: { source: EvidenceSource; onOp
         {source.total !== null ? (
           <tfoot>
             <tr>
-              <td colSpan={prorated ? 2 : 1}>Total</td>
+              <td>Total</td>
               <td className="s1-vw-num">{formatInputQuantity(source.total)}</td>
             </tr>
           </tfoot>

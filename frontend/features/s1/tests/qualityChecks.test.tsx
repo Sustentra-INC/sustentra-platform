@@ -43,7 +43,7 @@ describe("data quality checks", () => {
   it("gives each document a short line for the Evidence screen", () => {
     const name = (id: string) => ({ ANNUAL: "annual.pdf", Q1: "q1.docx", DEC: "dec.pdf" })[id] ?? id;
     expect(qualityIssueLines(CHECKS, "Q1", name)).toEqual(["Overlaps annual.pdf (90 days)"]);
-    expect(qualityIssueLines(CHECKS, "DEC", name)).toEqual(["Crosses the reporting period (45.2% counted)"]);
+    expect(qualityIssueLines(CHECKS, "DEC", name)).toEqual(["Crosses the reporting period"]);
     // A missing month is about bills that are not there: it shows on the results screen, not on a document.
     expect(qualityIssueLines(CHECKS, "ANNUAL", name)).toEqual(["Overlaps q1.docx (90 days)"]);
     expect(qualityIssueLines(undefined, "Q1", name)).toEqual([]);

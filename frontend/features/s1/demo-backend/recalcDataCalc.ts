@@ -10,12 +10,11 @@ import type {
   RecalcAwaitingReview, RecalcCategory, RecalcLine, RecalcStep, RollupSourceKey,
 } from "../api/recalculation";
 import type { RecalculationSettings } from "../types/engagement";
-import { periodAsData } from "../utils/formatPeriod";
 import { demoGwpChoice } from "./methodology";
 import { companyRegionCode, demoCompanyRegion } from "./calcTrace/companyRegion";
 import { fugitiveLine } from "./calcTrace/fugitive";
 import { steamLine } from "./calcTrace/steam";
-import { DEFAULT_VEHICLE_GROUP, buildModel, engagementNow, recordsOn, shareInPeriod, type Model, type ModelLine, type ModelRecord } from "./linesModel";
+import { DEFAULT_VEHICLE_GROUP, buildModel, engagementNow, recordsOn, type Model, type ModelLine, type ModelRecord } from "./linesModel";
 
 const HUB = "2025 GHG Emission Factors Hub";
 export const GASES: CalcGas[] = ["CO2", "CH4", "N2O"];
@@ -175,22 +174,22 @@ function gasLines(gases: GasPlan[], set: string, company?: Record<CalcGas, numbe
   return { rows, results: { mass_t, gas_co2e_t, sum_co2e_t: sum, total_co2e_t: sum, biogenic_co2_t: 0 } };
 }
 
-function step1Of(rows: { r: ModelRecord; share: number }[]): { rows: CalcLineStep1Row[]; total: CalcQuantity } {
-  const out: CalcLineStep1Row[] = rows.map(({ r, share }) => {
-    const counted = round((r.quantity ?? 0) * share, 4);
+function step1Of(rows: ModelRecord[]): { rows: CalcLineStep1Row[]; total: CalcQuantity } {
+  const out: CalcLineStep1Row[] = rows.map((r) => {
+    const counted = round(r.quantity ?? 0, 4);
     return {
       period_start: r.start, period_end: r.end, document_id: r.documentId, evidence_code: null, file_name: r.fileName, candidate_id: r.candidateId,
-      review: r.decision === "edited" ? "edited" : "accepted", quantity: r.quantity, unit: r.unit ?? "", share_in_period: round(share, 6), counted_quantity: counted, counted_in_base: counted,
+      review: r.decision === "edited" ? "edited" : "accepted", quantity: r.quantity, unit: r.unit ?? "", share_in_period: 1, counted_quantity: counted, counted_in_base: counted,
     };
   });
   const total = round(out.reduce((s, o) => s + (o.counted_in_base ?? 0), 0), 4);
-  return { rows: out, total: { quantity: total, unit: rows[0]?.r.unit ?? "" } };
+  return { rows: out, total: { quantity: total, unit: rows[0]?.unit ?? "" } };
 }
 
 export interface LineBuild {
   line: CalculationLine;
   model: ModelLine;
-  records: { r: ModelRecord; share: number }[];
+  records: ModelRecord[];
   facilityName: string | null;
 }
 
@@ -244,7 +243,7 @@ export function calculate(): Calculated {
         company: activity[ml.key] ?? null, tolerance: inputs.tolerance_pct, reported: inputs.settings.reported_lines?.[ml.key] ?? null,
         incomplete: awaiting.some((a) => a.category === "fugitive_refrigerants"),
       });
-      lines.push({ line, model: ml, records: used.map((r) => ({ r, share: 1 })), facilityName: model.facilities.find((f) => f.facilityId === ml.facility_id)?.name ?? null });
+      lines.push({ line, model: ml, records: used, facilityName: model.facilities.find((f) => f.facilityId === ml.facility_id)?.name ?? null });
       continue;
     }
     if (ml.category === "purchased_energy" && ml.level2 === "steam") {
@@ -257,16 +256,11 @@ export function calculate(): Calculated {
         share: (inputs.shares[ml.facility_id ?? ""] ?? 100) / 100, reported: inputs.settings.reported_lines?.[ml.key] ?? null, tolerance: inputs.tolerance_pct,
         incomplete: awaiting.some((a) => a.category === "purchased_steam"),
       });
-      lines.push({ line, model: ml, records: used.map((r) => ({ r, share: 1 })), facilityName: model.facilities.find((f) => f.facilityId === ml.facility_id)?.name ?? null });
+      lines.push({ line, model: ml, records: used, facilityName: model.facilities.find((f) => f.facilityId === ml.facility_id)?.name ?? null });
       continue;
     }
     if (!["stationary", "mobile", "purchased_energy"].includes(ml.category)) continue;
-    const on = recordsOn(model, ml.key).filter((r) => r.accepted && r.quantity !== null);
-    const withShare = on.map((r) => ({ r, share: shareInPeriod(r, model.period) }));
-    for (const { r, share } of withShare) {
-      if (share === 0) excluded.push({ document_id: r.documentId, record: r.fileName, canonical_type_id: typeId(r), period: periodAsData(r.start, r.end), reason: "outside_reporting_period" });
-    }
-    const used = withShare.filter((x) => x.share > 0);
+    const used = recordsOn(model, ml.key).filter((r) => r.accepted && r.quantity !== null);
     if (!used.length) continue;
     const facility = model.facilities.find((f) => f.facilityId === ml.facility_id);
     const region = facility ? regionOf(facility.name, facility.address, inputs).region : null;
@@ -297,7 +291,6 @@ export function calculate(): Calculated {
     const pct = reported ? round((((results.total_co2e_t ?? 0) - reported) / reported) * 100, 2) : null;
     const status: CalcLineStatus = reported === null || pct === null ? "not_reported" : Math.abs(pct) > inputs.tolerance_pct ? "above" : "within";
     const flags: string[] = [];
-    if (used.some((x) => x.share < 1)) flags.push("prorated_to_reporting_period");
     if (step2.factor !== 1) flags.push("unit_converted");
     if (ml.category === "purchased_energy" && facility && regionOf(facility.name, facility.address, inputs).source?.startsWith("ZIP")) flags.push("grid_region_from_zip");
     const source = SOURCE_OF[ml.category];
@@ -324,8 +317,8 @@ export function typeId(r: ModelRecord): string {
 
 const num = (value: number, unit: string, source: string | null = null) => ({ value, unit, source });
 
-function docInputs(records: { r: ModelRecord; share: number }[], convert: (n: number) => number, unit: string) {
-  return records.map(({ r, share }) => ({ document_id: r.documentId, record: r.fileName, quantity: round(convert((r.quantity ?? 0) * share), 4), unit, share_in_period: round(share, 6) }));
+function docInputs(records: ModelRecord[], convert: (n: number) => number, unit: string) {
+  return records.map((r) => ({ document_id: r.documentId, record: r.fileName, quantity: round(convert(r.quantity ?? 0), 4), unit, share_in_period: 1 }));
 }
 
 function totalsFor(lines: RecalcLine[], set: string, word: string, gwp: RecalcCategory["gwp"]): Pick<RecalcCategory, "total_mass_t" | "total_co2e_t" | "total_co2e" | "steps"> {
@@ -370,7 +363,7 @@ export function buildCategories(c: Calculated): Partial<Record<CategoryKey, Reca
       const energy = group.reduce((s, l) => s + l.line.step2.result.quantity, 0);
       const mass_t = Object.fromEntries(GASES.map((gas) => [gas, group.reduce((s, l) => s + (l.line.results.mass_t[gas] ?? 0), 0)])) as Record<CalcGas, number>;
       const efs: Record<CalcGas, [number, string]> = { CO2: [f.co2, "kg CO2 per mmBtu"], CH4: [f.ch4, "g CH4 per mmBtu"], N2O: [f.n2o, "g N2O per mmBtu"] };
-      const flags = ["fuel_auto_matched", ...(group.some((l) => l.line.flags.includes("prorated_to_reporting_period")) ? ["prorated_to_reporting_period"] : [])];
+      const flags = ["fuel_auto_matched"];
       recLines.push({
         key: fuel, equations: { CO2: "Eq 1", CH4: "Eq 1", N2O: "Eq 1" }, mass_t,
         steps: GASES.map((gas) => ({ label: `${gas} (Eq 1)`, formula: "Fuel (mmBtu) x EF1", inputs: { "fuel energy": num(round(energy, 4), "mmBtu"), EF: num(efs[gas][0], efs[gas][1], `${HUB}, Table 1, row ${f.row}`) }, result: mass_t[gas], result_unit: "t" })),

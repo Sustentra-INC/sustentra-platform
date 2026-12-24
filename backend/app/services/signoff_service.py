@@ -126,7 +126,7 @@ PART_NAMES = {
 # The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
 # input (a methodology decision), so sign-offs made under the old rules read "changed since signing". A sign-off
 # stored before this part existed has no "rules" and counts as the first version ("").
-CALCULATION_RULES_VERSION = "2026-12-09-period-share"  # a record counts only for its days in the reporting period
+CALCULATION_RULES_VERSION = "2026-12-24-full-quantity"  # every record counts in full, whatever the reporting period
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

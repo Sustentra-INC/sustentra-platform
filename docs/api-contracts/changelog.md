@@ -1,5 +1,18 @@
 # Changelog
 
+## Bills count as the company states them: no pro-rating (PRO-118, 24 Dec 2026)
+
+No migration, no new route. **This changes numbers on purpose**, only for records that cross or lie outside the reporting period. It reverses the 9 Dec 2026 rule.
+
+- Every record counts its full accepted quantity: `share_in_period` is always `1` and `counted_quantity` equals `quantity`.
+- Flag `not_counted_outside_reporting_period` is `counted_outside_reporting_period` again; `outside_period_items[].counted` is `true`.
+- The engagement setting `period_allocation` is retired: it is accepted on save and ignored, so stored settings keep working. No data is changed.
+- Schedule: `period_allocation`, and `counted_share` and `counted_quantity` on `values[]` and `rows[]`, are removed (the counted quantity is the quantity).
+- `period_boundary` no longer carries `counted_fraction` or `allocation`.
+- Q-005: trigger `cross_year_counted_in_part` is `cross_year_counted_in_full` again, without `counted_fraction` and `allocation` in `detail`. Outside-period findings say what the totals do with the record.
+- Workpaper: the Monthly sheet row is "Outside the reporting period" (that part is in the line total).
+- Sign-offs made under the old rule read "changed since signing" (`stale_parts: ["rules"]`).
+
 ## Methodology review: Accept is per box only (24 Dec 2026, PRO-120)
 
 No migration, no AI call. **Removed:** `POST .../methodology-review/{field_id}/accept` and its `409 line_has_open_issue`. Accept a line with `POST .../methodology-review/boxes/{box}/accept`. That route now answers `409 box_has_open_issues` while any shown line of the box has an open issue, accepted lines included, and accepts every waiting line it can: the `skipped` codes `needs_single_choice` and `would_stop_calculation` are gone, so two general GWP sets, or a resolved 20 or 500 year horizon, can now stop the totals from the box, and a Scope 2 source without electricity or steam and heat tables can set those lines aside. Resolve still needs no note.

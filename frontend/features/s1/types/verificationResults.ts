@@ -104,8 +104,6 @@ export interface EvidenceSource {
     /** null when the list does not show this amount (see `total`). */
     quantity: number | null;
     unit: string;
-    /** Below 1 when a bill crossing the reporting period was prorated. */
-    shareInPeriod?: number;
     /** Refrigerant records: service, installation or disposal. */
     serviceType?: string;
   }[];

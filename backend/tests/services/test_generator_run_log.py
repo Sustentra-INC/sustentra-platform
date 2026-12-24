@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
 from backend.app.services.electricity_extractor import ElectricityExtractor
-from backend.app.services.engagement_recalculation_service import _proration
+from backend.app.services.engagement_recalculation_service import _period_flag
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.mobile_combustion_extractor import MobileCombustionExtractor
 from backend.app.services.pipeline_orchestration_service import (
@@ -115,11 +115,9 @@ def test_a_bulk_diesel_statement_for_a_generator_plant_stays_untyped_for_the_rev
 def test_2024_lines_keep_their_2024_dates_and_fall_outside_a_2025_year() -> None:
     records = _records(_read(XLS_LIKE))
     year = (date(2025, 1, 1), date(2025, 12, 31))
-    shares = [_proration(r["service_period_start"]["normalized_value"], r["service_period_end"]["normalized_value"],
-                         year) for r in records.values()]
-    assert [reason for _, reason, _ in shares] == ["not_counted_outside_reporting_period",
-                                                   "not_counted_outside_reporting_period", None, None]
-    assert [share for share, _, _ in shares] == [0.0, 0.0, 1.0, 1.0]
+    flags = [_period_flag(r["service_period_start"]["normalized_value"], r["service_period_end"]["normalized_value"],
+                          year) for r in records.values()]
+    assert flags == ["counted_outside_reporting_period", "counted_outside_reporting_period", None, None]
 
 
 def _evidence(document: str, file_name: str, parsed: dict[str, Any], fuel: str) -> list[EvidenceRecord]:

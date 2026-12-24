@@ -107,7 +107,6 @@ const FLAG_TEXT: Record<string, string> = {
   fuel_chosen_by_reviewer: "The EPA fuel is the one the reviewer chose.",
   fuel_auto_matched: "The EPA fuel was matched from the extracted fuel code, with no choice made.",
   diesel_matched_to_distillate_fuel_oil_no_2: "Diesel was matched to Distillate Fuel Oil No. 2.",
-  prorated_to_reporting_period: "A record runs past the reporting period, so only its share inside counts.",
   no_reporting_period: "The engagement has no reporting period, so records count in full.",
   no_service_period: "A record has no service period, so it counts in full.",
   service_period_reversed: "A record's service period ends before it starts, so it counts in full.",
@@ -410,7 +409,6 @@ function Step1Block({
                     ) : (
                       <>
                         {qty(r.counted_quantity)} {r.unit}
-                        {r.share_in_period === 1 ? null : <span className="s1-muted"> · {formatPercent(r.share_in_period)} of {qty(r.quantity)} in period</span>}
                       </>
                     )}
                   </td>
