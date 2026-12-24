@@ -686,6 +686,7 @@ def test_a_reviewer_adds_edits_and_removes_gwp_rows_and_the_500_year_horizon_sav
     assert added.status_code == 201, added.text
     row_id = added.json()["field"]["field_id"]
     assert row_id.startswith("gwp:") and added.json()["decision"]["value"] == {"set": "", "horizon": ""}
+    assert act(eid, "gwp", "resolve").status_code == 200  # the 500-year set's open issue stops the box
     assert act(eid, row_id, "accept").status_code == 422  # blank: nothing to accept
     assert act(eid, row_id, "edit", {"value": {"set": "AR4", "horizon": "20-year"}}).status_code == 200
     assert act(eid, row_id, "edit", {"value": {"set": "AR4", "horizon": "5-year"}}).status_code == 422
@@ -808,7 +809,6 @@ def test_prefill_keeps_a_quote_per_option_and_the_reviewer_can_change_the_select
     assert suggestion["value"] == "We buy RECs; a PPA with W\u00e4rmewerke K\u00e4serei"  # free text, with its quote
     assert "RECs for the Tualatin Plant" in suggestion["quote"]
     assert [v["option"] for v in record(eid, RECORDS)["suggestion"]["value"]] == ["Utility invoices", "Fuel cards"]
-    assert act(eid, INSTR, "accept").status_code == 200
     chosen = "Our PPA \u2013 W\u00e4rmewerke; residual mix"
     assert act(eid, INSTR, "edit", {"value": chosen}).status_code == 200 and record(eid, INSTR)["decision"]["value"] == chosen
     assert act(eid, INSTR, "edit", {"value": 12}).status_code == 422

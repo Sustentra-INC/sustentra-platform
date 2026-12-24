@@ -49,7 +49,7 @@ Password reset: `POST /auth/password-reset/request` (always `200`), then `POST /
 
 1. `GET /engagements/{E}/methodology-review` (fields, catalog, `ai`).
 2. Optional: `POST /engagements/{E}/methodology-review/prefill`. If the answer has `reused: true`, nothing is running: skip polling and reload step 1. Otherwise poll `GET .../methodology-review/auto-read` and stop on `done`, `failed`, `skipped` or `auto_read: null`; then reload step 1.
-3. For each field: `POST .../methodology-review/{field_id}/accept`, `/edit` with `{value}`, or `/reject` with `{reason}`. Replace the field's record with the response. `/revert` to go back one step. Optional rows: `POST .../reveal`, `POST .../rows`, `DELETE .../{field_id}`.
+3. For each field: `POST .../methodology-review/{field_id}/edit` with `{value}`, or `/reject` with `{reason}`; replace the field's record with the response. Accept is per box: `POST .../methodology-review/boxes/{box}/accept`. `/revert` to go back one step. Optional rows: `POST .../reveal`, `POST .../rows`, `DELETE .../{field_id}`.
 4. Mark a row for client follow-up: `POST /engagements/{E}/requests` with `source.origin: "methodology_row"` (flow 6).
 5. `GET /engagements/{E}/signoffs`, then `POST /engagements/{E}/signoffs` with `{target_type: "page", target_key: "methodology_review", action: "sign"}`. `409 already_signed` carries `current`: use it.
 6. Any later methodology decision makes the sign-off `stale` (`stale_parts` contains `methodology`): re-read `GET .../signoffs` after each decision and show "signed, needs review again".

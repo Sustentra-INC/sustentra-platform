@@ -759,7 +759,7 @@ export const methodologyRoutes: DemoRoute[] = [
         .flatMap((x) => {
           const rec = state.records.find((r) => r.fieldId === x.fieldId && !r.removed);
           const open = rec ? issueWire(rec) : null;
-          return rec && open && !open.resolved && statusOf(rec) !== "accepted" ? [{ [WIRE_ID]: x.fieldId, label: x.label, code: open.code, message: open.message }] : [];
+          return rec && open && !open.resolved ? [{ [WIRE_ID]: x.fieldId, label: x.label, code: open.code, message: open.message }] : [];
         });
       if (blocked.length) {
         const message = `'${label}' has lines with an open issue. Resolve them first, then Accept.`;
@@ -835,32 +835,6 @@ export const methodologyRoutes: DemoRoute[] = [
       if (d.user_added || d.required) demoError(422, `'${d.label}' is always shown, so there is nothing to add.`);
       state.revealed.add(record.fieldId);
       return { [WIRE_ID]: record.fieldId, shown: true };
-    },
-  },
-  {
-    method: "POST",
-    path: fieldPath("accept"),
-    handle: ({ params }) => {
-      const state = stateFor(params.id);
-      const { record, d } = find(state, params.field);
-      const status = statusOf(record);
-      const open = issueWire(record);
-      if (open && !open.resolved) {
-        const message = `'${d.label}' has an open issue: ${open.message} Resolve it first, then Accept.`;
-        throw new ApiError(409, message, { detail: { code: "line_has_open_issue", message, [WIRE_ID]: d.fieldId, issue: { code: open.code, message: open.message } } }, null);
-      }
-      if (status === "edited") {
-        // The edited value is kept; it counts from now on and keeps its "edited" marker.
-        const kept = validate(d, record.decision?.value);
-        return publicRecord(transition(state, record, "accept", { status: "accepted", value: kept, edited: true }, kept));
-      }
-      if (status !== "pending") already(d, status);
-      const value = record.suggestion ? record.suggestion.value : record.decision?.value;
-      if (value === null || value === undefined) {
-        demoError(409, `There is nothing to accept for '${d.label}': nothing was suggested and no value is set. Edit it to enter the value.`);
-      }
-      const clean = validate(d, value);
-      return publicRecord(transition(state, record, "accept", { status: "accepted", value: clean }, clean));
     },
   },
   {

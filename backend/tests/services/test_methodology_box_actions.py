@@ -137,31 +137,17 @@ def test_the_lock_order_is_fixed_fields_then_rows_and_busy_errors_are_recognised
     assert boxes.is_busy(Wrapped()) and not boxes.is_busy(ValueError("x"))
 
 
-def test_a_scope_2_source_with_no_scope_2_tables_is_left_and_scope_2_stays_as_it_was() -> None:
-    from backend.app.services import ef_source
-    from backend.tests.services.test_scope2_source import LB, MIXED, NYUP25, RFCE25, mixed_store, run
-
+def test_the_box_accepts_a_scope_2_source_row_with_no_scope_2_tables() -> None:
     cfr = "factor:scope2:cfr000000001"
-    hub = "factor:scope1:hub000000001"
-    stored = {cfr: pending(cfr, {"database": "40 CFR Part 98 Subpart C", "edition": ""}),
-              hub: pending(hub, {"database": "EPA GHG Emission Factors Hub", "edition": "2025"})}
-    accepted, why = plan("factors_scope1", stored)
-    assert accepted == [hub] and why == {}  # the normal Hub row still accepts, in the Scope 1 box
-    accepted_2, why_2 = plan("factors_scope2", stored)
-    assert accepted_2 == [] and why_2 == {cfr: "would_stop_calculation"}
-    skipped = boxes.plan_accept("factors_scope2", stored, ACTOR, NOW, 2025)[1]
-    assert skipped[0]["reason"].startswith("Accept this source on its own: Sustentra has no Scope 2 electricity (eGRID")
-    # Scope 2 location-based: 1,200 x 241.563 + 800 x 597.073 = 767,534.0 lb CO2e / 2,204.62 = 348.1479 t, before and after
-    expected = (1200 * NYUP25 + 800 * RFCE25) / LB
-    after = {**stored, **dict(boxes.plan_accept("factors_scope1", stored, ACTOR, NOW, 2025)[0])}
+    accepted, why = plan("factors_scope2", {cfr: pending(cfr, {"database": "40 CFR Part 98 Subpart C", "edition": ""})})
+    assert accepted == [cfr] and why == {}  # there is no other Accept it could be left for (PRO-120)
 
-    def scope_2(records: dict) -> float:
-        source = ef_source.choice_from_records(records)["s2"]["source_id"]
-        category = run(mixed_store(), source, **MIXED)["categories"].get("purchased_electricity_location_based")
-        return float(category["total_co2e"]) if category else 0.0
 
-    assert scope_2(stored) == pytest.approx(expected, rel=1e-12) == pytest.approx(348.1479, abs=1e-4)
-    assert scope_2(after) == scope_2(stored)  # the click left Scope 2 exactly as it was
-    # the same row accepted by itself does stop it (the reviewer's own call), so the guard is the point
-    single = {**stored, cfr: m.accept(stored[cfr], m.row_field(cfr) or {}, ACTOR, NOW, 2025)}
-    assert scope_2(single) == 0.0  # accepted by itself, all purchased electricity is set aside
+@pytest.mark.parametrize("values", [
+    [{"set": "AR5", "horizon": "100-year"}, {"set": "AR6", "horizon": "100-year"}],  # two general sets
+    [{"set": "AR5", "horizon": "20-year"}, {"set": "AR6", "horizon": "100-year"}],
+])
+def test_the_box_accepts_every_gwp_row_even_when_the_choice_is_then_blocked(values: list[dict[str, str]]) -> None:
+    row = "gwp:ab12cd34ef56"
+    accepted, why = plan("gwp", {"gwp": pending("gwp", values[0]), row: pending(row, values[1])})
+    assert accepted == ["gwp", row] and why == {}

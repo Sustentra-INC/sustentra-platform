@@ -14,8 +14,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
+from backend.app.services import methodology_boxes
 from backend.app.services import methodology_review as rules
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     A_ADMIN,
@@ -52,7 +54,38 @@ def review(engagement_id: str, token: str = "a_member") -> Any:
 
 
 def act(engagement_id: str, field_id: str, action: str, body: Any = None, token: str = "a_member") -> Any:
+    if action == "accept":
+        return accept_line(engagement_id, field_id, token)
     return call("POST", f"{BASE}/{engagement_id}/methodology-review/{field_id}/{action}", token, body)
+
+
+def accept_line(engagement_id: str, field_id: str, token: str = "a_member") -> Any:
+    """Put one line in the accepted state through the box Accept, the only Accept there is, with its plan narrowed to
+    this line so the box's other waiting lines stay as they are. Answers for the line: 200 with its record, 409 or 422
+    with the reason the box left it, else the box's own refusal (an open issue anywhere in the box, say)."""
+
+    box = rules.box_of_field(field_id)
+    if box is None:
+        return httpx.Response(404, json={"detail": "not a field of a box"})
+    plan = methodology_boxes.plan_accept
+
+    def only_this(*args: Any) -> Any:
+        accepted, skipped = plan(*args)
+        return [a for a in accepted if a[0] == field_id], skipped
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(methodology_boxes, "plan_accept", only_this)
+        response = call("POST", f"{BASE}/{engagement_id}/methodology-review/boxes/{box}/accept", token)
+    body = response.json()
+    if response.status_code == 200 and field_id in body["accepted"]:
+        return httpx.Response(200, json=record(engagement_id, field_id))
+    detail = body.get("detail")
+    skipped = body.get("skipped") or (detail.get("skipped") if isinstance(detail, dict) else None) or []
+    mine = next((s for s in skipped if s["field_id"] == field_id), None)
+    if mine:
+        return httpx.Response(422 if mine["code"] == "cannot_accept" else 409, json={"detail": mine["reason"]})
+    assert response.status_code != 200, body  # accepted nothing of this line and gave no reason
+    return response
 
 
 def add_row(engagement_id: str, group: str = "entities", token: str = "a_member") -> Any:
@@ -129,13 +162,14 @@ def test_edit_accept_reject_and_revert_record_the_session_user_and_audit_each() 
 
     rows = events()
     assert [(r["event_type"], r["actor_user_id"]) for r in rows] == [("methodology_decision", A_MEMBER),
-                                                                       ("methodology_decision", A_ADMIN),
                                                                        ("methodology_decision", A_MEMBER),
                                                                        ("methodology_decision", A_MEMBER)]
+    accepts = asyncio.run(_admin("SELECT actor_user_id FROM audit_logs WHERE event_type = 'methodology_box_accepted'"))
+    assert [r["actor_user_id"] for r in accepts] == [A_ADMIN]
     metadata = [json.loads(r["metadata"]) for r in rows]
     assert metadata[0] == {"field_id": "consolidation_approach", "action": "edit", "status": "edited"}
-    assert metadata[2] == {"field_id": "category:scope1:mobile", "action": "reject", "status": "rejected"}
-    assert metadata[3]["status"] == "pending"
+    assert metadata[1] == {"field_id": "category:scope1:mobile", "action": "reject", "status": "rejected"}
+    assert metadata[2]["status"] == "pending"
     blob = " ".join(r["metadata"] for r in rows)
     assert "Financial Control" not in blob and "otherwise" not in blob and "stationary combustion" not in blob
 
