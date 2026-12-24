@@ -1603,10 +1603,10 @@ function NewLineDialog({
     return (
       <Dialog title={title} icon={dialogIcon} context={dialogContext} onClose={onCancel} closeDisabled={busy}>
         <p className="s1-modal__note">
-          {mobile ? "Add a vehicle group in Engagement setup first. A line needs a vehicle group to sit on." : "Add a facility in Methodology review first. A line needs a facility to sit on."}
+          {mobile ? "There is no vehicle group for this line to sit on yet. Vehicle groups are no longer set in Engagement setup." : "Add a facility in Methodology review first. A line needs a facility to sit on."}
         </p>
         <div className="s1-modal__actions">
-          {onOpenSetup ? (
+          {onOpenSetup && !mobile ? (
             <button className="s1-button s1-button--pri" type="button" onClick={onOpenSetup}>
               Open Engagement setup
             </button>

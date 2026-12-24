@@ -1,13 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { IconPlus, IconTrash } from "./icons";
 
 import { SHOW_SETUP_DATA_POINTS } from "../constants/features";
 import type { ClientContact, EngagementConfig, TeamMember } from "../types";
 import type { InScopeField } from "../types/scope";
-import type { VehicleTypeOption } from "../api/recalculation";
 import { MAX_CONTACTS, type SetupErrorPlace } from "../api/engagements";
 import { avatarTone, initials } from "../utils/personAvatar";
 import { DateRangePicker } from "./DateRangePicker";
@@ -15,12 +14,11 @@ import { Dropdown } from "./Dropdown";
 import { InfoTip } from "./InfoTip";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { TeamMemberPicker, type TeamDirectory } from "./TeamMemberPicker";
-import { SetupVehicleGroups } from "./SetupVehicleGroups";
 
 /**
  * Engagement setup (screen 0), one page. Records what the engagement covers so every later page
  * knows which data points apply: the engagement details, the client contacts (the first one
- * receives the requests), the engagement team, then the vehicle groups and the in-scope data points.
+ * receives the requests), the engagement team, then the in-scope data points (hidden for now). Vehicle groups are no longer set here (PRO-113).
  * The facility list is edited on Methodology review. The client contact and the team
  * are preconditions for Requests. Regulation and methodology are real selectors: nothing
  * downstream assumes SB 253, and no deadlines are derived here.
@@ -82,7 +80,6 @@ export function SetupScreen({
   inScopeFields,
   onInScopeChange,
   picker,
-  vehicleReference,
   teamDirectory,
   save,
   readOnly = false,
@@ -95,8 +92,6 @@ export function SetupScreen({
   picker?: ReactNode;
   /** Live data (backend mode). */
   backend?: boolean;
-  /** The fuels and vehicle types a vehicle group is chosen from (backend mode); without them the section is hidden. */
-  vehicleReference?: { fuels: string[]; types: VehicleTypeOption[] };
   /** Backend mode: the company's people. The team is picked from them (or invited) instead of typed. */
   teamDirectory?: TeamDirectory;
   /** Whether Engagement setup's edits are saved. Without it no save state shows. */
@@ -104,13 +99,6 @@ export function SetupScreen({
   /** Sustentra staff (provider_admin) can read Setup but not change it: every field is disabled. */
   readOnly?: boolean;
 }) {
-  // Why some vehicle groups are not saved, reported by that section.
-  const [vehicleProblem, setVehicleProblem] = useState<string | null>(null);
-  const shownSave = useMemo<SetupSaveInfo | undefined>(
-    () => (save && vehicleProblem ? { ...save, problems: { ...save.problems, vehicles: vehicleProblem } } : save),
-    [save, vehicleProblem]
-  );
-  const reportVehicleProblem = useCallback((problem: string | null) => setVehicleProblem(problem), []);
   const set = (patch: Partial<EngagementConfig>) => onChange({ ...engagement, ...patch });
   // Live data: the rows are the workbook's data points, each with its workbook row.
   const live = inScopeFields.some((f) => f.workbookRow !== undefined);
@@ -172,14 +160,14 @@ export function SetupScreen({
             {setupComplete ? "Setup complete" : "Setup incomplete"}
           </span>
         </div>
-        {shownSave && !readOnly ? (
+        {save && !readOnly ? (
           <div className="s1-setup-savebar">
-            <SaveStatus info={shownSave} />
+            <SaveStatus info={save} />
             <button
               className="s1-button s1-button--pri"
               type="button"
-              disabled={shownSave.state === "saving"}
-              onClick={shownSave.onSaveNow}
+              disabled={save.state === "saving"}
+              onClick={save.onSaveNow}
             >
               Save changes
             </button>
@@ -199,7 +187,7 @@ export function SetupScreen({
           <SetupCard
             title="Engagement details"
             tip="The company being assured, the period it reports on, the rules it reports under, and the assurance the opinion is issued at."
-            aside={<SaveStatus info={shownSave} section="company" />}
+            aside={<SaveStatus info={save} section="company" />}
           >
             <div className="s1-setup-grid">
               <label className="s1-setup-field">
@@ -285,7 +273,7 @@ export function SetupScreen({
             title="Client contacts"
             count={contacts.length}
             tip="The people at the client the requests go to."
-            aside={<SaveStatus info={shownSave} section="contacts" />}
+            aside={<SaveStatus info={save} section="contacts" />}
           >
             <div className="s1-people">
               <div className="s1-people__head s1-people__row--contact" aria-hidden="true">
@@ -377,7 +365,7 @@ export function SetupScreen({
             title="Engagement team"
             count={team.length}
             tip="Who can raise a request or examine a result. Typically up to four people."
-            aside={<SaveStatus info={shownSave} section="team" />}
+            aside={<SaveStatus info={save} section="team" />}
           >
             <TeamRows
               key={engagement.engagementId}
@@ -389,18 +377,6 @@ export function SetupScreen({
               errorAt={errorAt}
             />
           </SetupCard>
-
-          {vehicleReference ? (
-            <SetupVehicleGroups
-              key={engagement.engagementId}
-              engagement={engagement}
-              onChange={onChange}
-              fuels={vehicleReference.fuels}
-              types={vehicleReference.types}
-              save={shownSave}
-              onProblem={reportVehicleProblem}
-            />
-          ) : null}
 
           {/* In-scope data points: the workbook's reported data points (live), placeholders (demo) */}
           {SHOW_SETUP_DATA_POINTS ? (
