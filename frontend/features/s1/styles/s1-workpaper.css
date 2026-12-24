@@ -436,15 +436,18 @@ button.s1-state:focus-visible { outline: var(--focus-ring); outline-offset: var(
   cursor: not-allowed;
 }
 
-/* Primary */
+/* Primary: the one primary button, the blue accent (brand indigo stays on the logo). Declared once. */
 .s1-button--pri {
   background: var(--accent-solid);
+  border-color: var(--accent-solid);
   color: var(--sf-card);
   padding: 0 var(--sp-4);
 }
 
 .s1-button--pri:hover:not(:disabled) {
+  filter: none;
   background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 
 /* Soft indigo */
@@ -1140,7 +1143,6 @@ select:focus-visible,
 
 /* ---- Evidence Requests (screen 4) ---- */
 .s1-req { display: flex; flex-direction: column; gap: var(--sp-4); }
-.s1-button--pri { background: var(--state-active-fg); border-color: var(--state-active-fg); color: var(--sf-card); }
 
 .s1-req-table td { vertical-align: top; }
 .s1-req-row--not_yet_sent td { background: var(--state-blocking-bg); }
@@ -1381,10 +1383,6 @@ select:focus-visible,
   .s1-menu { animation: s1-pop 0.15s var(--ease-out); }
 }
 @keyframes s1-pop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
-
-/* ---- Primary buttons: the baby-blue accent (brand indigo stays on the logo) ---- */
-.s1-button--pri { background: var(--accent-solid); border-color: var(--accent-solid); }
-.s1-button--pri:hover { filter: none; background: var(--accent-strong); border-color: var(--accent-strong); }
 
 /* ===================================================================
    MOBILE BASELINE — usable on a phone (scan a doc, check status). Deep
