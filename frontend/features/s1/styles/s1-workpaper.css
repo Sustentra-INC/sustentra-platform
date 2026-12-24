@@ -4991,6 +4991,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* A line with an open issue (emission factor or GWP row): the row is tinted and its Issue cell holds a red box with the reason. */
 .s1-mb-emptylist { margin: 0; padding: var(--sp-2) var(--sp-3); }
 .s1-mb-col-fname { width: 24%; }
+.s1-mb-col-database { width: 50%; }
+.s1-mb-issuerow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .s1-mb-col-issue { width: auto; }
 .s1-mb-col-horizon { width: 8rem; }
 .s1-mb-col-actions-sm { width: 15rem; }

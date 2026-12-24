@@ -52,7 +52,6 @@ _GAS_NAME = {"co2": "CO2", "carbon dioxide": "CO2", "ch4": "CH4", "methane": "CH
 _SOURCE_NAMES = re.compile(r"emission factors? hub|ghg emission factors|40 cfr|subpart c|climate registry|defra|"
                            r"ipcc 2006", re.I)
 # Added to the reason of an ``ef_source`` found by the shortest-text fallback, away from the factor rows: a stray note.
-# Methodology issues (``methodology_issues``) treat such a text as citing nothing.
 EF_SOURCE_FAR = " (not next to the factor rows)"
 _CATEGORY = re.compile(r"^(?:total )?stationary(?: combustion)?(?: emissions)?(?: total)?$")
 _SCOPE1 = re.compile(r"^(?:total )?scope 1(?: total| emissions)?$")

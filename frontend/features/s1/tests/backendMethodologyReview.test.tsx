@@ -858,7 +858,7 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
     const factors = screen.getByRole("heading", { name: "Scope 1 emission factors source" }).closest("section") as HTMLElement;
     expect(screen.getByRole("heading", { name: "Scope 2 emission factors source" })).toBeTruthy();
     const heads = within(factors).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(heads.slice(0, 3)).toEqual(["Database", "Issue", "Actions"]);
+    expect(heads).toEqual(["Database", "Issue"]);
     expect(heads).not.toContain("Identified by");
     expect(heads).not.toContain("Flag");
     expect(heads).not.toContain("Edition");

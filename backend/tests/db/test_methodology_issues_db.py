@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from backend.app.services.company_column.rules import EF_SOURCE_FAR
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     A_MEMBER,
     BASE,
@@ -43,25 +42,34 @@ def record_issue(fields: list[dict[str, Any]], field_id: str) -> Any:
     return next(f for f in fields if f["field_id"] == field_id)["issue"]
 
 
-def workbook(eid: str, found: dict[str, Any], seq: int = 1, far: bool = False) -> None:
-    """What a locate run stored for the company's workbook: the engagement-wide values."""
+NG_LINE = "s1:stationary:natural-gas:fac-1"
 
-    event = {"line_key": "company-workbook", "stream": "company|located|", "target": "company", "target_id": "located",
+
+def workbook(eid: str, found: dict[str, Any], seq: int = 1, line: str = "company-workbook") -> None:
+    """What a locate run stored for the company's workbook: the engagement-wide values, or a calculation line's."""
+
+    event = {"line_key": line, "stream": "company|located|", "target": "company", "target_id": "located",
              "side": None, "seq": seq,
              "record": {"document_id": "WB-1", "file_name": "company.xlsx", "located_at": "2026-12-04T12:00:00Z",
                         "by": {"name": "Rita", "login": "r"}, "ai": "off", "read_in_part": False,
-                        "found": {k: {"value": v, "origin": "rules",
-                                      "reason": "the text naming the emission factor source" + (EF_SOURCE_FAR if far else "")}
+                        "found": {k: {"value": v, "origin": "rules", "reason": "found",
+                                      **({"unit": "kg/MMBtu"} if k.startswith("ef.") else {})}
                                   for k, v in found.items()}, "not_found": [],
                         "ambiguous": {}}}
     asyncio.run(_admin(
         "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload, created_by, updated_by) "
         "VALUES ($1, $2, 'calc_line', $3, $4::jsonb, $5, $5) ON CONFLICT (engagement_id, kind, item_key) "
         "DO UPDATE SET payload = EXCLUDED.payload",
-        ORG_A, uuid.UUID(eid), f"company-located:{seq}", json.dumps(event), A_MEMBER))
+        ORG_A, uuid.UUID(eid), f"company-located:{line}:{seq}", json.dumps(event), A_MEMBER))
 
 
-def factor_row(eid: str, database: str, edition: str) -> str:
+def ng_factor(eid: str, co2: float, seq: int = 1) -> None:
+    """The natural gas CO2 factor of a line of the company's workbook, which names no source."""
+
+    workbook(eid, {"ef.CO2": co2}, seq=seq, line=NG_LINE)
+
+
+def factor_row(eid: str, database: str, edition: str = "") -> str:
     field_id = add_row(eid, FACTOR).json()["field"]["field_id"]
     assert act(eid, field_id, "edit", {"value": {"database": database, "edition": edition, "source_id": None}}).status_code == 200
     return field_id
@@ -75,36 +83,37 @@ def events(action: str) -> list[dict[str, Any]]:
 
 # --- Mismatch ---------------------------------------------------------------------------------------------------------
 
-def test_a_factor_row_that_names_another_database_year_than_the_workbook_shows_a_mismatch() -> None:
+def test_workbook_factors_that_differ_from_the_stated_source_show_a_mismatch() -> None:
     eid = create()["id"]
-    workbook(eid, {"ef_source": "EPA GHG Emission Factors Hub 2024"})
+    ng_factor(eid, 56.1)
     field_id = factor_row(eid, "EPA GHG Emission Factors Hub", "2025")
-    shown = issue(eid, field_id)
-    assert shown == {"code": "mismatch", "resolved": False, "resolved_by": None, "resolved_at": None,
-                     "message": "The company's statement names 'EPA GHG Emission Factors Hub 2025', but its own workbook "
-                                "cites 'EPA GHG Emission Factors Hub 2024'. Check which database the company used."}
-    other = factor_row(eid, "40 CFR Part 98 Subpart C", "")
-    assert issue(eid, other)["code"] == "mismatch" and issue(eid, field_id)["code"] == "mismatch"  # none agrees
-    same = factor_row(eid, "EPA Hub", "2024")
-    # one Scope 1 row agrees with the workbook (the same database and year, worded differently): no row has an issue
-    assert issue(eid, same) is None and issue(eid, field_id) is None and issue(eid, other) is None
+    assert issue(eid, field_id) == {
+        "code": "mismatch", "resolved": False, "resolved_by": None, "resolved_at": None,
+        "message": "The company's statement names '2025 GHG Emission Factors Hub', but emission factors in its workbook "
+                   "don't match it: Natural Gas CO2 56.1 kg/MMBtu (database 53.06)."}
+    row_shown = next(f for f in review(eid).json()["fields"] if f["field_id"] == field_id)
+    assert row_shown["database_name"] == "2025 GHG Emission Factors Hub"
+
+
+def test_matching_factors_or_a_source_not_in_our_database_raise_nothing() -> None:
+    eid = create()["id"]
+    ng_factor(eid, 53.06)
+    field_id = factor_row(eid, "EPA Hub", "2025")
+    assert issue(eid, field_id) is None
+    ng_factor(eid, 56.1, seq=2)
+    assert act(eid, field_id, "edit", {"value": {"database": "In-house table", "source_id": None}}).status_code == 200
+    shown = next(f for f in review(eid).json()["fields"] if f["field_id"] == field_id)
+    assert shown["issue"] is None and shown["database_name"] is None
 
 
 def test_a_scope_2_factor_row_never_has_a_mismatch_and_cannot_be_resolved() -> None:
     eid = create()["id"]
-    workbook(eid, {"ef_source": "2025 GHG Emission Factors Hub"})
+    ng_factor(eid, 56.1)
     scope2 = add_row(eid, "factor:scope2").json()["field"]["field_id"]
     assert act(eid, scope2, "edit", {"value": {"database": "eGRID", "edition": "2023", "source_id": None}}).status_code == 200
     assert issue(eid, scope2) is None
     assert resolve(eid, scope2).status_code == 409
     assert act(eid, scope2, "accept").status_code == 200
-
-
-def test_a_workbook_source_found_away_from_the_factor_rows_raises_nothing() -> None:
-    eid = create()["id"]
-    workbook(eid, {"ef_source": "40 CFR Part 98"}, far=True)
-    field_id = factor_row(eid, "EPA Hub", "2025")
-    assert issue(eid, field_id) is None
 
 
 def test_a_gwp_row_for_refrigerants_only_is_not_compared_with_the_workbook() -> None:
@@ -126,14 +135,14 @@ def test_a_gwp_row_that_names_another_ar_than_the_workbooks_values_shows_a_misma
     assert issue(eid, "gwp") is None
 
 
-def test_with_no_workbook_or_one_that_cites_nothing_no_issue_is_raised() -> None:
+def test_with_no_workbook_or_nothing_comparable_in_it_no_issue_is_raised() -> None:
     eid = create()["id"]
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year"}))
     field_id = factor_row(eid, "EPA Hub", "2025")
     fields = review(eid).json()["fields"]
     assert record_issue(fields, "gwp") is None and record_issue(fields, field_id) is None
     assert all(f["issue"] is None for f in fields)  # every row carries the key
-    workbook(eid, {"activity.total": 5})  # a workbook that says nothing about the database or the GWPs
+    workbook(eid, {"activity.total": 5})  # a workbook with no factor or GWP values
     fields = review(eid).json()["fields"]
     assert record_issue(fields, "gwp") is None and record_issue(fields, field_id) is None
     assert accept_box(eid, "gwp").status_code == 200  # nothing stops the box
@@ -199,10 +208,10 @@ def test_a_resolved_issue_reopens_when_the_row_or_the_workbook_changes() -> None
     reopened = issue(eid, "gwp")
     assert reopened["code"] == "not_100_year" and reopened["resolved"] is False and reopened["resolved_by"] is None
 
-    workbook(eid, {"ef_source": "EPA Hub 2024"})
+    ng_factor(eid, 56.1)
     field_id = factor_row(eid, "EPA Hub", "2025")
     assert resolve(eid, field_id).status_code == 200 and issue(eid, field_id)["resolved"] is True
-    workbook(eid, {"ef_source": "40 CFR Part 98 Subpart C"}, seq=2)  # the workbook now cites something else
+    ng_factor(eid, 57.0, seq=2)  # the workbook now holds another figure
     assert issue(eid, field_id)["resolved"] is False
     assert resolve(eid, field_id, {"note": "Checked again"}).status_code == 200 and issue(eid, field_id)["resolved"] is True
 
@@ -252,7 +261,7 @@ def test_accepting_a_box_is_a_409_listing_the_lines_while_any_line_has_an_open_i
 
 def test_a_factor_box_is_stopped_by_a_mismatch_and_accepts_once_it_is_resolved() -> None:
     eid = create()["id"]
-    workbook(eid, {"ef_source": "EPA Hub 2024"})
+    ng_factor(eid, 56.1)
     bad = factor_row(eid, "EPA Hub", "2025")
     also_bad = factor_row(eid, "40 CFR Part 98 Subpart C", "")
     refused = accept_box(eid, "factors_scope1")

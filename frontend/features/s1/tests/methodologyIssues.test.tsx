@@ -19,7 +19,7 @@ import { NotesContext, type NotesApi } from "../components/Notes";
 
 /**
  * Claire's sheet, rows 19 and 20 and the whole-screen features: the Emission factors source and GWP source lists with an
- * Issue column (red box with the reason), Resolve on a line with an issue, Accept blocked while an issue is open. The
+ * Issue column (red box with the short reason), Resolve on a line with an issue, Accept blocked while an issue is open. The
  * Biogenic box is off (SHOW_METHODOLOGY_BIOGENIC) and a line shows its note icon only when it already has notes.
  */
 
@@ -65,7 +65,7 @@ function fixture(over: { s1?: unknown; gwp?: unknown; waiting?: boolean } = {}) 
 
 const S1_LABEL = "Scope 1 emission factors source";
 const S2_LABEL = "Scope 2 emission factors source";
-const MISMATCH = issue("mismatch", "The company's statement names '2024 GHG Emission Factors Hub', but its own workbook cites '2025 GHG Emission Factors Hub'.");
+const MISMATCH = issue("mismatch", "The company's statement names '2024 GHG Emission Factors Hub', but emission factors in its workbook don't match it: Natural Gas CO2 56.1 kg/MMBtu (database 53.06).");
 const NOT_100 = issue("not_100_year", "The GWP set uses a 20-year time horizon.");
 const card = (label: string) => screen.getByRole("region", { name: label }) as HTMLElement;
 const posts = () => vi.mocked(api).mock.calls.filter(([, o]) => (o as { method?: string } | undefined)?.method === "POST").map(([p]) => p);
@@ -92,8 +92,8 @@ describe("Emission factors source (sheet row 19)", () => {
     await open(fixture());
     const one = card("Scope 1 emission factors source");
     const two = card("Scope 2 emission factors source");
-    expect(within(one).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue", "Actions"]);
-    expect(within(two).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue", "Actions"]);
+    expect(within(one).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue"]);
+    expect(within(two).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Database", "Issue"]);
     expect(within(one).getByText("2024 GHG Emission Factors Hub")).toBeInTheDocument();
     expect(within(one).queryByText("eGRID2023")).toBeNull();
     expect(within(two).getByText("eGRID2023")).toBeInTheDocument();
@@ -102,13 +102,22 @@ describe("Emission factors source (sheet row 19)", () => {
     expect(within(one).queryByText(/Year|Edition/)).toBeNull();
   });
 
-  it("shows the Mismatch in a red box with its reason, and Resolve clears it through the resolve route", async () => {
+  it("shows the catalog's full name when the server maps the company's words to a listed database", async () => {
+    const data = fixture() as { fields: Record<string, unknown>[] };
+    data.fields[0] = { ...data.fields[0], database_name: "2025 GHG Emission Factors Hub" };
+    await open(data);
+    expect(within(card(S1_LABEL)).getByText("2025 GHG Emission Factors Hub")).toBeInTheDocument();
+    expect(within(card(S1_LABEL)).queryByText("2024 GHG Emission Factors Hub")).toBeNull();
+    expect(within(card(S2_LABEL)).getByText("eGRID2023")).toBeInTheDocument();
+  });
+
+  it("shows only the short reason Mismatch in a red box, and Resolve clears it through the resolve route", async () => {
     await open(fixture({ s1: MISMATCH }));
     const factors = card("Scope 1 emission factors source");
     const alert = within(factors).getByRole("alert");
     expect(within(card("Scope 2 emission factors source")).queryByRole("alert")).toBeNull();
-    expect(alert).toHaveTextContent("Mismatch");
-    expect(alert).toHaveTextContent("its own workbook cites '2025 GHG Emission Factors Hub'");
+    expect(alert).toHaveTextContent(/^Mismatch$/);
+    expect(within(factors).getByRole("button", { name: "Resolve: Scope 1 emission factor source" })).toHaveAttribute("title", MISMATCH.message);
     mock.data = fixture({ s1: { ...MISMATCH, resolved: true } });
     fireEvent.click(within(factors).getByRole("button", { name: "Resolve: Scope 1 emission factor source" }));
     await waitFor(() => expect(posts()).toContain(`${BASE}/${encodeURIComponent("factor:scope1:a")}/resolve`));
