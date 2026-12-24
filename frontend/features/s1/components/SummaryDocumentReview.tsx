@@ -17,7 +17,7 @@ import { aiStatusWords, FieldRow } from "./BackendMethodologyReview";
 /**
  * A company summary document (a GHG statement, a management assertion, the inventory workbook)
  * opened on its own: the page with a highlight where each methodology fact was read, and the
- * facts beside it with Accept, Edit and Reject. The facts are Methodology review's own records:
+ * facts beside it with Edit, Reject and Revert. The facts are Methodology review's own records:
  * every action here is the same call Methodology review makes, so a decision made on either
  * screen is the one decision. Nothing is copied.
  *
@@ -200,7 +200,7 @@ export function useMethodologyFacts({
       {groups.length === 0 ? (
         <div className="s1-mb-confirm">
           <p className="s1-sd__note">
-            No methodology facts have been read from this document yet. Sustentra&apos;s AI reads the engagement&apos;s company-prepared documents (every page of each) and suggests what they state, each with a quote. Nothing counts until you accept or edit it.
+            No methodology facts have been read from this document yet. Sustentra&apos;s AI reads the engagement&apos;s company-prepared documents (every page of each) and suggests what they state, each with a quote. Nothing counts until it is accepted on Methodology review.
           </p>
           <span className="s1-mr-actions">
             <button type="button" className="s1-button s1-button--pri" disabled={busy || aiBlocker !== null} onClick={() => void readWithAi()}>
