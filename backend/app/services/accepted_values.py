@@ -38,6 +38,8 @@ def _record_of(canonical: str | None, records: list[ReviewedRecord],
         return None
     if not {str(i) for i in signed.get("decision_ids", [])} <= _live_ids(records):
         return None  # a decision taken back, or a value decided one by one since: the record is not accepted any more
+    if not {i for r in records for i in r.folded_decisions} <= {str(i) for i in signed.get("folded_basis", [])}:
+        return None  # a value of a folded record was decided since
     return {"draft": rec.upgraded(str(canonical), draft), "signed": signed}
 
 

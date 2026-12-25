@@ -34,6 +34,7 @@ AUDIT_EVENT_TYPES = {
 }
 # B-1: an ``edited`` decision made through POST /documents/{id}/added-values has its own event.
 ADDED_EVENT_TYPE = "review_value_added"
+FOLDED_EVENT_TYPE = "review_value_folded_into_total"  # PRO-124
 # The keys a caller of ``submit_decision`` may add to the record (B-1); anything else is refused.
 EXTRA_KEYS = frozenset({"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id",
                         "added_record", "entered_group", "folded_into_total"})
@@ -85,6 +86,8 @@ def audit_event_for(record: dict, context: AuditContext) -> dict[str, Any]:
         if isinstance(place, dict) and isinstance(place.get("page_number"), int):
             ids["page"] = place["page_number"]  # a page number is a place, not a value
         ids["phase"] = 2 if record.get("added_by_reviewer") else 1
+    elif record.get("folded_into_total"):
+        event_type = FOLDED_EVENT_TYPE  # not a reviewer turning a value down: it is counted in the document's total
     elif record["decision"] == "retracted":
         ids["removed_review_decision_id"] = record.get("retracts_review_decision_id")
     return {

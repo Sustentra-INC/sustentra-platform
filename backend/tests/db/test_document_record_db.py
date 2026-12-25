@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,11 +23,12 @@ from backend.app.api import reviews as reviews_api
 from backend.app.core.rate_limit import limiter
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.repositories.review_repository import PostgresReviewDecisionRepository
+from backend.app.services import activity_log
 from backend.app.services import calculation_lines as cl
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.evidence_tree_service import EvidenceTreeService
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
-from backend.app.services.review_bulk_service import candidate_of
+from backend.app.services.review_bulk_service import candidate_of, plan_accept_all
 from backend.app.services.review_decision_service import ReviewDecisionService
 from backend.tests.added_values_support import EVIDENCE, extraction_result, gas_bill_items, make_pdf
 from backend.tests.db.test_engagements import BASE, ORG_A, _admin, _seed, call, pytestmark  # noqa: F401
@@ -990,7 +991,7 @@ def test_a_meter_accepted_one_by_one_after_accept_is_not_counted_on_top_of_the_t
                                                       "checked", str(ORG_A))
     assert co2(store, engagement_id) == total_co2(150.3)  # still once: that meter is inside the total
     shown = record_of(engagement_id)
-    assert shown["accepted"] is not None and shown["record"]["quantity"]["number"] == 150.3
+    assert shown["accepted"] is None and shown["record"]["quantity"]["number"] == 150.3  # decided since: not accepted
     assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
     # the total's decisions are taken back; the meter edited by hand still waits for its fuel and dates
     assert co2(store, engagement_id) == pytest.approx(0)
@@ -1010,12 +1011,11 @@ def test_the_total_edited_one_by_one_after_accept_is_the_records_quantity(store:
     refused = call("POST", url(engagement_id, "/accept"), "a_member")
     assert refused.status_code == 409 and refused.json()["detail"] == "record_out_of_date"
     assert co2(store, engagement_id) == total_co2(155)
-    call("POST", url(engagement_id, "/accept"), "a_member")  # the earlier Accept's values are read in too
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(155)
 
 
-@pytest.mark.parametrize("second", [meter(5, "GM-2", unit="therms"), meter(5, "GM-2", fuel="diesel")])
+@pytest.mark.parametrize("second", [meter(5, "GM-2", unit="therms"), meter(5, "GM-2", fuel="fuel_oil")])
 def test_units_or_fuels_that_cannot_be_added_leave_the_quantity_for_the_reviewer(store: FakeStore, second: dict) -> None:
     engagement_id = make_engagement()
     rows_of(store, engagement_id, [meter(100, "GM-1"), second])
@@ -1118,4 +1118,70 @@ def test_a_draft_saved_before_with_the_first_meters_figure_takes_the_total(store
     assert shown["quantity"]["number"] == 150.3 and shown["period_end"] == "2025-02-14"
     assert shown["description"] == "kept"
     accept(engagement_id)
+    assert co2(store, engagement_id) == total_co2(150.3)
+
+
+def test_a_re_read_of_an_accepted_two_meter_bill_shows_and_counts_the_total_once(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    accept(engagement_id)
+    read = store.results[DOC][0]
+    later = datetime.now(UTC).isoformat()  # read as another type and back: the decisions before no longer apply
+    store.results[DOC] += [{**read, "canonical_type_id": "CT-S1-MOBFUEL", "created_at": later},
+                           {**read, "created_at": later}]
+    shown = record_of(engagement_id)
+    assert shown["accepted"] is None and shown["record"]["quantity"]["number"] == 150.3
+    if call("POST", url(engagement_id, "/accept"), "a_member").status_code == 409:
+        accept(engagement_id)  # the second click after record_out_of_date goes through
+    assert co2(store, engagement_id) == total_co2(150.3)
+
+
+def test_a_bill_for_two_facilities_is_never_added_up(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    boise = {**meter(50, "GM-2"), "facility_name": "Boise Depot"}  # a site Setup does not know
+    rows_of(store, engagement_id, [meter(100, "GM-1"), boise])
+    record = record_of(engagement_id)["record"]
+    assert record["quantity"]["number"] == 100 and record["fuel"] == "Natural gas"
+    assert [p["value"] for p in record["reference"]] == ["Kent Cannery", "GM-1"]
+    accept(engagement_id)
+    assert not [d for d in decisions() if d.get("folded_into_total")]
+    assert co2(store, engagement_id) == total_co2(100)
+    second = [i for i in store.results[DOC][0]["items"] if i["record_index"] == 1]
+    with scoped(S1Scope.tenant(ORG_A)):
+        for one in second:
+            reviews_api.current_service().submit_decision(candidate_of(one), "accepted", "member@acme.test",
+                                                          org_id=str(ORG_A))
+    assert co2(store, engagement_id) == total_co2(150)  # each site's own figure
+    assert record_of(engagement_id)["accepted"] is not None
+
+
+def test_a_folded_value_is_logged_as_counted_in_the_total_and_accept_all_leaves_it(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    accept(engagement_id)
+    found = asyncio.run(_admin("SELECT event_type FROM audit_logs WHERE target_id = $1", engagement_id))
+    types = [r["event_type"] for r in found]
+    assert "review_value_folded_into_total" in types and "review_value_rejected" not in types
+    with scoped(S1Scope.tenant(ORG_A)):
+        register = _service(store).evidence_register(engagement_id, lambda record: True)
+    assert activity_log.EVENT_LABELS["review_value_folded_into_total"] == "Counted in the document's total"
+    words = [v["decision"] for v in register["values"]]
+    assert words.count("Counted in the document's total") == 1 and "rejected" not in words
+    with scoped(S1Scope.tenant(ORG_A)):
+        saved = reviews_api.current_service().list_by_document(DOC)
+    plan = plan_accept_all(store.results[DOC], saved, document_id=DOC, evidence_id=EVIDENCE)
+    assert not [c for c in plan.accept if c.get("record_index") == 1]
+
+
+def test_a_value_decided_on_the_other_meter_after_accept_un_accepts_the_record(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    accept(engagement_id)
+    number = next(i for i in store.results[DOC][0]["items"]
+                  if i["record_index"] == 1 and i["field_name"] == "meter_number")
+    with scoped(S1Scope.tenant(ORG_A)):
+        reviews_api.current_service().submit_decision(candidate_of(number), "accepted", "member@acme.test",
+                                                      org_id=str(ORG_A))
+    assert record_of(engagement_id)["accepted"] is None
+    assert co2(store, engagement_id) == total_co2(150.3)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").json()["detail"] == "record_out_of_date"
+    accept(engagement_id)
+    assert record_of(engagement_id)["accepted"] is not None
     assert co2(store, engagement_id) == total_co2(150.3)

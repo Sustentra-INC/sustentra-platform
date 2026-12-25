@@ -217,7 +217,7 @@ def _checked_value(value: str | int | float, value_type: str | None, field_name:
             raise _refuse(422, "value_invalid")
     if field_name == "model_year":  # a four-digit year
         year = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
-        if not re.fullmatch(r"\d{4}", year):
+        if not re.fullmatch(r"[1-9]\d{3}", year):
             raise _refuse(422, "value_invalid")
         return int(year)
     if value_type in NUMERIC_VALUE_TYPES:

@@ -114,7 +114,7 @@ def test_mobile_needs_a_quantity_or_a_distance() -> None:
     assert rec.missing_fields(rec.checked(no_unit, MOBILE), MOBILE) == ["quantity.unit"]
 
 
-@pytest.mark.parametrize("year", ["22", "20222", "2022.5", "about 2020"])
+@pytest.mark.parametrize("year", ["22", "20222", "2022.5", "about 2020", "0000", "0999"])
 def test_a_model_year_is_a_four_digit_year(year: str) -> None:
     with pytest.raises(rec.RecordInvalid, match="value_invalid"):
         rec.checked({**blank(), "other_values": [{"type": "model_year", "value": year}]}, MOBILE)

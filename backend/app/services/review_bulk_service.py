@@ -28,6 +28,7 @@ from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DATED_TYPES,
     PERIOD_FIELDS,
+    folded_record_indexes,
     group_reviewed_records,
     items_with_added,
     resolve_decisions,
@@ -190,7 +191,11 @@ def plan_accept_all(
         {"document_id": document_id, "file_name": None}, canonical, items, applying)
         if r.date_missing} if canonical in DATED_TYPES else set()
     seen: set[str] = set()
-    for item, resolved in zip(items, resolve_decisions(items, applying)):
+    resolutions = resolve_decisions(items, applying)
+    folded = folded_record_indexes(items, resolutions)  # counted in the document's total: nothing left to accept
+    for item, resolved in zip(items, resolutions):
+        if item.get("record_index") in folded:
+            continue
         key = str(item.get("candidate_id") or "")
         if key in seen:  # a read that repeats a candidate id: one value per id, as the decision is per id
             continue

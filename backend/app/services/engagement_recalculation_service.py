@@ -628,6 +628,9 @@ def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None, str
     return (meter or None), (int(page) if isinstance(page, int) else None), (str(kind) if kind and meter else None)
 
 
+COUNTED_IN_TOTAL = "Counted in the document's total"  # PRO-124: the value list's word for a folded value
+
+
 def record_key_of(record: ReviewedRecord) -> str:
     """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index."""
 
@@ -714,7 +717,7 @@ class EngagementRecalculationService:
                     "document_id": document_id, "candidate_id": item.get("candidate_id"),
                     "field": item.get("display_label") or item.get("field_name"),
                     "extracted": item.get("normalized_value"), "unit": item.get("unit"),
-                    "decision": review.get("decision")
+                    "decision": (COUNTED_IN_TOTAL if review.get("folded_into_total") else review.get("decision"))
                     or ("Suggested by Sustentra's AI (not reviewed)" if _suggested(item)
                         else "not reviewed (re-read, value changed)" if resolved.reread_changed else "not reviewed"),
                     "suggested_by_claude": _suggested(item),

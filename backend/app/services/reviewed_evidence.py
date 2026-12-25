@@ -820,6 +820,7 @@ class ReviewedRecord:
     document_places: DocumentPlaces | None = None
     # PRO-124: the document's other read records are folded into this one, which holds their total
     holds_total: bool = False
+    folded_decisions: frozenset[str] = frozenset()  # the decisions on those folded records themselves
 
     @property
     def period_dated(self) -> bool:
@@ -1526,6 +1527,15 @@ def mark_review_targets(items: list[dict[str, Any]], reviews: Iterable[dict[str,
     return out
 
 
+def folded_record_indexes(items: list[dict[str, Any]], resolutions: list[Resolution]) -> set[Any]:
+    """The records (by ``record_index``) counted in their document's total and not on their own (PRO-124): one of their
+    values carries the fold mark, on a decision that still applies to this read. The one rule for grouping, the
+    document record and accept-all."""
+
+    return {item.get("record_index") for item, resolved in zip(items, resolutions)
+            if any(d.get("folded_into_total") and not d.get("superseded_by_reread") for d in resolved.history)}
+
+
 def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, items: list[dict[str, Any]],
                            reviews: Iterable[dict[str, Any]], with_history: bool = False) -> list[ReviewedRecord]:
     """One document's extracted items grouped into records (by ``record_index``), each field
@@ -1536,10 +1546,13 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     reviews = list(reviews)
     items = items_with_added(items, reviews)  # B-1 phase 2: the records reviewers made by hand
     candidates: dict[int | None, dict[str, list[ReviewedField]]] = {}
-    folded: set[int | None] = set()  # records whose values are in the document's total: never counted again
-    for item, resolved in zip(items, resolve_decisions(items, reviews)):
-        if any(d.get("folded_into_total") and not d.get("superseded_by_reread") for d in resolved.history):
-            folded.add(item.get("record_index"))
+    resolutions = resolve_decisions(items, reviews)
+    folded = folded_record_indexes(items, resolutions)  # their values are in the document's total: never counted again
+    beside: set[str] = set()  # the decisions standing on those records themselves (the mark aside)
+    for item, resolved in zip(items, resolutions):
+        if item.get("record_index") in folded and resolved.decision is not None \
+                and not resolved.decision.get("folded_into_total"):
+            beside.add(str(resolved.decision.get("review_decision_id")))
         review = resolved.decision
         status = str(review.get("decision")) if review else "unreviewed"
         value = None
@@ -1579,7 +1592,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
                for record_index, fields in grouped.items() if record_index not in folded]
     for record in records if folded else ():
-        record.holds_total = True
+        record.holds_total, record.folded_decisions = True, frozenset(beside)
         day, period = record.fields.get("transaction_date"), record.fields.get("service_period_start")
         if canonical_type_id == MOBILE and period is not None and period.status in REVIEWED \
                 and (day is None or day.status not in REVIEWED):

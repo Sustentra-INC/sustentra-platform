@@ -56,6 +56,7 @@ from backend.app.services.review_bulk_service import candidate_of, is_acceptable
 from backend.app.services.reviewed_evidence import (
     REVIEWED,
     added_candidates,
+    folded_record_indexes,
     group_reviewed_records,
     items_with_added,
     resolve_decisions,
@@ -136,6 +137,7 @@ class Loaded:
         self.index = rec.record_index_of(items)
         self.all_items = all_items  # the read's and the reviewers', every record
         self.record_items = [i for i in all_items if self.holds(i)]  # those of the record the document's values go on
+        self.separate = False  # its records are on several facilities or lines: each keeps its own values
         self.level2: str | None = None  # the name of the Level 2 the document sits in (Scope 1), and its key
         self.level2_key: tuple[str, str] | None = None
 
@@ -154,7 +156,7 @@ def _load(engagement_id: str, document_id: str, user: CurrentUser) -> Loaded:
     if not rec.supported(latest.get("canonical_type_id")):
         raise _refuse(409, "no_record_for_type")
     items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
-    decisions = visible(reviews_api.current_service().list_by_document(document_id), user)
+    decisions = reviews_for_latest_type(results, visible(reviews_api.current_service().list_by_document(document_id), user))
     return Loaded(document, results, items, items_with_added(items, decisions), decisions)
 
 
@@ -175,8 +177,10 @@ def _level2(engagement: dict[str, Any], loaded: Loaded, payload: dict[str, Any])
 
     service = tree_api._service()
     settings = engagement.get("settings") or {}
-    reviews = reviews_for_latest_type(loaded.results, loaded.decisions)
-    records = group_reviewed_records(loaded.document, loaded.canonical, loaded.latest.get("items") or [], reviews)
+    records = group_reviewed_records(loaded.document, loaded.canonical, loaded.latest.get("items") or [],
+                                     loaded.decisions)
+    if loaded.separate:  # the record is the first one's own: so is its Level 2
+        records = [r for r in records if r.record_index == loaded.index]
     inputs = parse_inputs(settings)
     placed = [cl.place_record(r, ref=service.reference, facilities=setup_facilities(settings),
                               decisions={r.document_id: payload}, vehicle_groups=inputs.vehicle_groups,
@@ -184,6 +188,8 @@ def _level2(engagement: dict[str, Any], loaded: Loaded, payload: dict[str, Any])
     names = {(p.category, p.level2): p.level2_label for p in placed if p.category and p.level2 and p.level2_label}
     targets = service.document_targets(engagement, loaded.document, loaded.results, loaded.decisions, payload)
     filed = {(parts[1], parts[2]) for t in targets if len(parts := t.split(":")) == 4}
+    if loaded.separate:
+        filed = set()
     found = filed or set(names)
     if not filed and not found:  # the read's fuel, not yet accepted: the name its folder will have
         fuel = _fuel_name(loaded, rec.standing_fuel(loaded.canonical, loaded.all_items, loaded.decisions))
@@ -213,7 +219,36 @@ def _epa_name(loaded: Loaded, key: str) -> str | None:
     return next((f for f in fuels if cl.slug(f) == key), None)
 
 
+def _several_places(engagement: dict[str, Any], loaded: Loaded) -> bool:
+    """Whether the document's records are on two or more facilities or fuels, so on several calculation lines. Then
+    each line shows only its own values (sheet, Supporting Documents I15): nothing is added up across them."""
+
+    records = group_reviewed_records(loaded.document, loaded.canonical, loaded.items, loaded.decisions)
+    if len(records) < 2:
+        return False
+    settings = engagement.get("settings") or {}
+    inputs = parse_inputs(settings)
+    sites: set[Any] = set()
+    fuels: set[tuple[str, str]] = set()
+    for record in records:
+        placed = cl.place_record(record, ref=tree_api._service().reference, facilities=setup_facilities(settings),
+                                 decisions={}, vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                 company=engagement.get("client_name"))
+        if placed.category and placed.level2:
+            fuels.add((placed.category, placed.level2))
+        if placed.facility is not None:
+            sites.add(str(placed.facility.get("facilityId")))
+            continue
+        named = tuple(" ".join(str(record.for_placement(n) or "").casefold().split())
+                      for n in ("facility_name", "service_address"))
+        if any(named):  # a site Setup does not know is still not another site
+            sites.add(named)
+    return len(sites) > 1 or len(fuels) > 1
+
+
 def _place_in_tree(engagement: dict[str, Any], loaded: Loaded, payload: dict[str, Any]) -> Loaded:
+    if not rec.is_folded(loaded.all_items, loaded.decisions) and _several_places(engagement, loaded):
+        loaded.separate, loaded.all_items = True, loaded.record_items
     if rec.TYPES[loaded.canonical]["level2"]:
         found = _level2(engagement, loaded, payload)
         if found is not None:
@@ -278,12 +313,11 @@ def _standing(loaded: Loaded, exclude: set[str] | None = None) -> dict[str, str]
 
     kept = [d for d in loaded.decisions if str(d.get("review_decision_id")) not in (exclude or set())]
     merged = items_with_added(loaded.items, kept)
-    folded = rec.is_folded(kept)  # the other records are counted in the one record's total: theirs no longer stand
     out: dict[str, list[str]] = {}
     for item, resolved in zip(merged, resolve_decisions(merged, kept)):
-        if folded and not loaded.holds(item):
+        if loaded.separate and not loaded.holds(item):  # another line's own values: not this record's
             continue
-        if resolved.decision is not None:
+        if resolved.decision is not None and not resolved.decision.get(rec.FOLDED):
             out.setdefault(str(item.get("field_name")), []).append(str(resolved.decision.get("review_decision_id")))
     return {k: ",".join(sorted(v)) for k, v in out.items()}
 
@@ -298,15 +332,27 @@ def _changed_since(state: dict[str, Any], loaded: Loaded, exclude: set[str]) -> 
     return {f for f in rec.record_fields(loaded.canonical) if basis.get(f, "") != now.get(f, "")}
 
 
+def _beside(loaded: Loaded, decisions: list[dict[str, Any]]) -> set[str]:
+    """The decisions standing on the folded records themselves (the fold mark aside)."""
+
+    merged = items_with_added(loaded.items, decisions)
+    resolutions = resolve_decisions(merged, decisions)
+    folded = folded_record_indexes(merged, resolutions)
+    return {str(r.decision.get("review_decision_id")) for i, r in zip(merged, resolutions)
+            if i.get("record_index") in folded and r.decision is not None and not r.decision.get(rec.FOLDED)}
+
+
 def _accepted(state: dict[str, Any], loaded: Loaded) -> dict[str, Any] | None:
-    """The sign-off, while it still holds: every decision Accept wrote still stands. A value decided one by one since, or
-    a decision taken back, un-accepts the record."""
+    """The sign-off, while it still holds: every decision Accept wrote still stands. A value decided one by one since (on
+    a folded record too), or a decision taken back, un-accepts the record."""
 
     signed = state.get("accepted")
     if not isinstance(signed, dict):
         return None
     live = {i for ids in _standing(loaded).values() for i in ids.split(",")}
-    return signed if {str(i) for i in signed.get("decision_ids", [])} <= live else None
+    if not {str(i) for i in signed.get("decision_ids", [])} <= live:
+        return None
+    return signed if _beside(loaded, loaded.decisions) <= {str(i) for i in signed.get("folded_basis", [])} else None
 
 
 def _draft(state: dict[str, Any], loaded: Loaded) -> dict[str, Any] | None:
@@ -397,7 +443,8 @@ def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUse
     values = rec.decision_values(loaded.canonical, record, fuel)
     present = {name for name, _value, _unit, _place in values}
     entries += _removed_entries(loaded, present, merged, decisions, user)
-    entries += _folding_entries(loaded, merged, user)
+    if not loaded.separate:
+        entries += _folding_entries(loaded, merged, user)
     for field_name, value, unit, place in values:
         if not added._field_on_type(items, loaded.canonical, field_name):
             continue
@@ -532,7 +579,7 @@ def _take_back(loaded: Loaded, ids: list[str], removed: list[str], request: Requ
     """Reverse an Accept: its decisions are taken back (those still standing: a retraction is never written twice) and the
     decisions it took back for removed values are given back."""
 
-    if not ids and not removed:
+    if not ids and not removed and not rec.is_folded(loaded.all_items, loaded.decisions):
         return
     evidence_id = str(loaded.document.get("evidence_id") or "")
     _write(loaded.document, request, user,
@@ -629,7 +676,7 @@ async def accept_record(
         if changed:  # decided one by one since the draft: refuse, and keep the draft with those values taken from the decisions
             record, names = rec.overlay(loaded.canonical, draft, loaded.all_items, loaded.decisions, changed, loaded.level2)
             await _save(db, engagement, user, document_id, payload,
-                        {"draft": record, "basis": _standing(loaded, old_ids), "level2": loaded.level2})
+                        {"draft": record, "basis": _standing(loaded), "level2": loaded.level2})  # no sign-off is kept
             if names:
                 return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": names})
         else:
@@ -652,7 +699,8 @@ async def accept_record(
         actor = request_service.actor_of(user)
         state = {"draft": record, "basis": _standing(after, set(written)), "level2": after.level2, "accepted": {
             "by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
-            "decision_ids": written, "removed_ids": removed}}
+            "decision_ids": written, "removed_ids": removed,
+            "folded_basis": sorted(_beside(after, after.decisions))}}
         await _save(db, engagement, user, document_id, payload, state)
         await _audit(db, request, user, ACCEPTED_EVENT, engagement, document_id)
     except BaseException:

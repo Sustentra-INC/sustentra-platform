@@ -39,10 +39,10 @@ from backend.app.services.reviewed_evidence import (
     MOBILE,
     REVIEWED,
     STATIONARY,
+    folded_record_indexes,
     resolve_decisions,
     to_date,
     to_number,
-    without_retracted,
 )
 
 KEY = "documentRecord"  # on the document's saved decision (kind ``document``)
@@ -63,7 +63,7 @@ MAX_DESCRIPTION = 2000
 MAX_OTHER_VALUES = 30
 MAX_REFERENCE = 50
 FOLDED = "folded_into_total"  # on the decision that folds another read record into the document's one record
-YEAR = re.compile(r"^\d{4}$")
+YEAR = re.compile(r"^[1-9]\d{3}$")
 
 # The sheet's "Fields by emission category" table (Document review, rows 42-49), the one place the labels live.
 # ``quantity``: the activity quantity's label (its second quantity reads "<label> (second)"); ``also``: a further
@@ -228,10 +228,11 @@ def _places(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dic
     return out
 
 
-def is_folded(decisions: list[dict[str, Any]]) -> bool:
-    """Whether the document's other records are folded into its one record now (an Accept that has not been undone)."""
+def is_folded(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> bool:
+    """Whether the document's other records are folded into its one record now: grouping's own rule (an Accept that has
+    not been undone, on values a re-read has not replaced). ``decisions``: those of the latest read's type."""
 
-    return any(d.get(FOLDED) for d in without_retracted(decisions))
+    return bool(folded_record_indexes(items, resolve_decisions(items, decisions)))
 
 
 def _records_of(items: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]], list[dict[str, Any]]]:
@@ -291,7 +292,7 @@ def _merged(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
     Once the others are folded in (Accept), the one record's own values are the document's: its quantity is the total."""
 
     records, loose = _records_of(items)
-    if len(records) <= 1 or is_folded(decisions):
+    if len(records) <= 1 or is_folded(items, decisions):
         mine = records[0] if records else loose
         return _standing(mine, decisions), _places(mine, decisions), [], False
     config = TYPES[canonical_type_id]

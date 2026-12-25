@@ -727,7 +727,8 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
         ["Values rejected by a reviewer", sum(1 for d in decided if d == "rejected")],
         ["Values marked as needing more evidence", sum(1 for d in decided if d == "needs_more_evidence")],
         ["Values not reviewed yet", sum(1 for d in decided if d not in ("accepted", "edited", "rejected",
-                                                                         "needs_more_evidence")
+                                                                         "needs_more_evidence",
+                                                                         "Counted in the document's total")
                                          and not d.startswith("Suggested by"))],
     ]
 
