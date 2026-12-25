@@ -106,6 +106,7 @@ class Found:
     reason: str  # how it was found, in a few plain words
     also_in: tuple[tuple[str, str], ...] = ()  # other cells holding the same value: (sheet, cell)
     parts: tuple[tuple[str, str, str], ...] = ()  # the identity's cells: (what, sheet, cell)
+    unit_assumed: bool = False  # the unit holds a mass (or a kind of ton) the workbook does not print
 
     def suggestion(self, document_id: str, file_name: str | None, at: str) -> dict[str, object]:
         """As stored and shown: the trace's ``Suggestion`` shape plus where else it is printed."""
@@ -118,6 +119,8 @@ class Found:
                                   "reason": self.reason, "quote": self.quote, "source": source, "suggested_at": at}
         if self.also_in:
             out["also_in"] = [{"sheet": s, "cell": c} for s, c in self.also_in]
+        if self.unit_assumed:
+            out["unit_assumed"] = True
         if self.parts:
             out["parts"] = [{"what": w, "sheet": s, "cell": c} for w, s, c in self.parts]
         return out

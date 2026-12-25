@@ -350,7 +350,7 @@
         },
         "suggestion": {
           "type": "object",
-          "description": "{origin: rules | ai, value, unit, reason, quote, source (workbook_cell), suggested_at, also_in?, parts?}"
+          "description": "{origin: rules | ai, value, unit, reason, quote, source (workbook_cell), suggested_at, also_in?, parts?, unit_assumed?}"
         },
         "decision": {
           "type": "object"

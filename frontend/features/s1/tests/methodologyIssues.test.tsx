@@ -118,6 +118,7 @@ describe("Emission factors source (sheet row 19)", () => {
     expect(within(card("Scope 2 emission factors source")).queryByRole("alert")).toBeNull();
     expect(alert).toHaveTextContent(/^Mismatch$/);
     expect(within(factors).getByRole("button", { name: "Resolve: Scope 1 emission factor source" })).toHaveAttribute("title", MISMATCH.message);
+    expect(within(factors).getByRole("button", { name: "Resolve: Scope 1 emission factor source" })).toHaveAccessibleDescription(MISMATCH.message);
     mock.data = fixture({ s1: { ...MISMATCH, resolved: true } });
     fireEvent.click(within(factors).getByRole("button", { name: "Resolve: Scope 1 emission factor source" }));
     await waitFor(() => expect(posts()).toContain(`${BASE}/${encodeURIComponent("factor:scope1:a")}/resolve`));

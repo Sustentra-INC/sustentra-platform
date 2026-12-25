@@ -11,8 +11,9 @@ Two issues exist. Pure functions: nothing here reads or writes the database, and
       source. A factor differs when it is more than ``FACTOR_TOLERANCE`` away. Only like is compared with like: the
       unit's mass and quantity are converted with the fixed tables (``fuel_units``), never with a heat content; where the
       source publishes a per-unit factor, that factor or its own per-MMBtu factor times its own heat content will do.
-      With several Scope 1 rows, a factor that another row's source explains is not held against this row, and a row
-      whose source cannot be compared keeps the others silent (the factor may be its).
+      A figure also matches when the source's, rounded to the significant digits the workbook writes, equals it.
+      With several Scope 1 rows, a factor is held against a row only when every other stated row can compare it and
+      differs too. A factor whose mass (or which ton) the workbook does not print is not compared.
       Nothing is raised with no workbook values, no stated source, a source that is not loaded in our database, or
       nothing comparable (no fuel, gas or unit in common; a value with no unit). Scope 2 rows (electricity, steam) are
       never compared: no electricity factor is read from a workbook.
@@ -41,6 +42,7 @@ import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any
 
 from backend.app.domain import fuel_units
@@ -115,12 +117,17 @@ def _workbook_value(state: Mapping[str, Any] | None, value_id: str) -> tuple[Any
     found = found if isinstance(found, Mapping) else {}
     record = (state.get("decisions") or {}).get(value_id)
     decision = record.get("decision") if isinstance(record, Mapping) else None
+    # a unit with a part the workbook does not print is no unit; accepting a value does not print it either
+    unit = None if found.get("unit_assumed") else found.get("unit")
     if isinstance(decision, Mapping):
-        if decision.get("status") in (review_field.ACCEPTED, review_field.EDITED):
-            return decision.get("value"), decision.get("unit") or found.get("unit")
-        if decision.get("status") == review_field.REJECTED:
+        status = decision.get("status")
+        if status == review_field.EDITED:
+            return decision.get("value"), decision.get("unit") or unit
+        if status == review_field.ACCEPTED:
+            return decision.get("value"), None if found.get("unit_assumed") else decision.get("unit") or unit
+        if status == review_field.REJECTED:
             return None, None
-    return found.get("value"), found.get("unit")
+    return found.get("value"), unit
 
 
 def _number(value: Any) -> float | None:
@@ -221,32 +228,42 @@ def _compare(source_id: str, factor: Mapping[str, Any]) -> tuple[bool, float] | 
         return None
     scale, figures = found
     mine = factor["value"] * scale
-    matches = any(abs(mine - f) <= abs(f) * FACTOR_TOLERANCE + 1e-12 for f in figures)
+    matches = any(abs(mine - f) <= abs(f) * FACTOR_TOLERANCE + 1e-12 or _rounds_to(f / scale, factor["value"])
+                  for f in figures)
     return matches, figures[0] / scale
+
+
+def _rounds_to(figure: float, value: float) -> bool:
+    """True when ``figure``, rounded to the significant digits ``value`` is written with, is ``value``."""
+
+    written = Decimal(repr(value)).normalize()
+    if not written:
+        return False
+    context = Context(prec=len(written.as_tuple().digits), rounding=ROUND_HALF_UP)
+    return context.plus(Decimal(f"{figure:.12g}")) == written
 
 
 def _factor_issues(value: Any, facts: Mapping[str, Any], others: Iterable[Any] = ()) -> list[Issue]:
     """``others``: the values of the other Scope 1 rows. A workbook factor another row's source explains is not held
-    against this row; with a row whose source cannot be compared, nothing is raised."""
+    against this row, and neither is one another row's source cannot be compared with."""
 
     source_id = ef_source.source_of_row(value)
     factors = facts.get("factors") or []
     if source_id is None or not ef_source.is_available(source_id) or not factors:
         return []
-    other_ids: list[str] = []
+    # the other stated rows' sources; None for one whose values are not loaded ("can't tell" for every factor)
+    other_ids: list[str | None] = []
     for other in others:
-        if not ef_source.states_a_source(other):
-            continue
-        other_id = ef_source.source_of_row(other)
-        if other_id is None or not ef_source.is_available(other_id):
-            return []
-        other_ids.append(other_id)
+        if ef_source.states_a_source(other):
+            other_id = ef_source.source_of_row(other)
+            other_ids.append(other_id if other_id is not None and ef_source.is_available(other_id) else None)
     differing: dict[tuple[str, str, str, float], float] = {}
     for factor in factors:
         compared = _compare(source_id, factor)
         if compared is None or compared[0]:
             continue
-        if any((found := _compare(o, factor)) is not None and found[0] for o in other_ids):
+        # held against this row only when every other stated row can compare it and differs too
+        if any(o is None or (found := _compare(o, factor)) is None or found[0] for o in other_ids):
             continue
         differing[(factor["fuel"], factor["gas"], factor["unit"], factor["value"])] = compared[1]
     if not differing:

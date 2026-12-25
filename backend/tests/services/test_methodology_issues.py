@@ -78,6 +78,41 @@ def test_the_source_the_row_names_decides_the_figure() -> None:
     assert codes(FACTOR, row(FACTOR, {"database": "anything", "source_id": "epa_ghg_hub_2025"}), OFF) == ["mismatch"]
 
 
+@pytest.mark.parametrize("gas, value, unit, mismatch", [
+    ("CH4", 0.001, "g/scf", False),  # 0.00103 written to one significant digit
+    ("CO2", 0.054, "kg/scf", False),
+    ("CO2", 53.0, "kg/MMBtu", False),
+    ("CH4", 0.0012, "g/scf", True),
+    ("CO2", 0.055, "kg/scf", True),
+])
+def test_a_source_figure_rounded_to_the_workbooks_significant_digits_is_a_match(
+        gas: str, value: float, unit: str, mismatch: bool) -> None:
+    assert codes(FACTOR, row(FACTOR, HUB), facts((gas, value, unit))) == (["mismatch"] if mismatch else [])
+
+
+def test_a_co_stated_row_that_cannot_compare_a_factor_silences_that_factor_only() -> None:
+    other = "factor:scope1:cd34ef56ab12"
+    hub = row(FACTOR, HUB)
+    cfr = row(other, {"database": "40 CFR Part 98"})  # per MMBtu only: it cannot say anything per scf
+    per_scf = ("CO2", 0.06, "kg/scf")
+    assert codes(FACTOR, hub, facts(per_scf)) == ["mismatch"]
+    assert issues.issues_of(FACTOR, hub, facts(per_scf), {FACTOR: hub, other: cfr}) == []
+    both = facts(per_scf, ("CO2", 56.1, "kg/MMBtu"))
+    [issue] = issues.issues_of(FACTOR, hub, both, {FACTOR: hub, other: cfr})
+    assert "56.1 kg/MMBtu" in issue.message and "kg/scf" not in issue.message
+
+
+def test_a_unit_the_workbook_does_not_print_is_not_compared_even_once_accepted() -> None:
+    states = lines(value=116.98)
+    states[NG]["located"]["found"]["ef.CO2"]["unit_assumed"] = True
+    assert issues.workbook_facts(states)["factors"] == []
+    accepted = {"status": "accepted", "value": 116.98, "unit": "kg/MMBtu"}
+    states[NG]["decisions"] = {"ef.CO2": {"decision": accepted}}
+    assert issues.workbook_facts(states)["factors"] == []
+    states[NG]["decisions"] = {"ef.CO2": {"decision": {"status": "edited", "value": 116.98, "unit": "lb/MMBtu"}}}
+    assert [x["unit"] for x in issues.workbook_facts(states)["factors"]] == ["lb/MMBtu"]
+
+
 def test_the_message_names_the_database_and_both_figures() -> None:
     [issue] = issues.issues_of(FACTOR, row(FACTOR, HUB), OFF)
     assert issue.message == ("The company's statement names '2025 GHG Emission Factors Hub', but emission factors in "

@@ -22,7 +22,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from backend.app.domain import fuel_units
 from backend.app.services.company_column.grid import Cell, Grid
@@ -524,14 +524,14 @@ def _rate_unit(kind: Kind, unit: str | None) -> str | None:
 
 
 def _found(value_id: str, cell: Cell, reason: str, *, unit: str | None, others: Iterable[_Copy | Cell] = (),
-           parts: tuple[tuple[str, str, str], ...] = ()) -> Found:
+           parts: tuple[tuple[str, str, str], ...] = (), unit_assumed: bool = False) -> Found:
     also = []
     for other in others:
         c = other.cell if isinstance(other, _Copy) else other
         if (c.sheet, c.ref) != (cell.sheet, cell.ref) and (c.sheet, c.ref) not in also:
             also.append((c.sheet, c.ref))
     value: float | str = cell.number if cell.number is not None else cell.text
-    return Found(value_id, value, unit, cell.sheet, cell.ref, cell.text, ORIGIN, reason, tuple(also), parts)
+    return Found(value_id, value, unit, cell.sheet, cell.ref, cell.text, ORIGIN, reason, tuple(also), parts, unit_assumed)
 
 
 # a collected kind -> the value id an ambiguity is listed under (kinds with a gas are already "<kind>.<gas>", the value
@@ -669,17 +669,30 @@ class _Decider:
             table = self._factor_cell(family, gas, picked.cell.number, siblings)
             if table is not None:
                 cell, row_basis = table
+                kind = picked.kind
+                header = classify(_header_above(self.grid, cell.sheet, cell.row, cell.column) + " factor")
+                if kind.numerator is None and header is not None:  # the table's own header may print the mass
+                    kind = replace(kind, numerator=header.numerator)
                 out.found[value_id] = _found(value_id, cell, "the factor table row this line's factor is copied from",
-                                             unit=self._ef_unit(gas, picked.kind, row_basis or basis, unit),
-                                             others=[picked, *others])
+                                             unit=self._ef_unit(gas, kind, row_basis or basis, unit),
+                                             others=[picked, *others],
+                                             unit_assumed=self._assumes(kind, row_basis or basis))
                 return
             out.found[value_id] = _found(value_id, picked.cell, "the factor on the line's calculation",
-                                         unit=self._ef_unit(gas, picked.kind, basis, unit), others=others)
+                                         unit=self._ef_unit(gas, picked.kind, basis, unit), others=others,
+                                         unit_assumed=self._assumes(picked.kind, basis))
             return
     def _basis(self, got: _Collected) -> str | None:
         texts = [c.cell.text for c in got.totals.get("basis", [])] + [
             c.cell.text for record in got.records for c in record if c.kind.name == "basis"]
         return texts[0] if texts else None
+
+    @staticmethod
+    def _assumes(kind: Kind, basis: str | None) -> bool:
+        """True when ``_ef_unit`` had to take something the workbook does not print: the mass, or which ton."""
+
+        words = {norm(basis or "").replace("per ", "").strip(), kind.per}
+        return kind.numerator is None or bool(words & {"ton", "tons"})
 
     @staticmethod
     def _ef_unit(gas: str, kind: Kind, basis: str | None, unit: str | None) -> str | None:
