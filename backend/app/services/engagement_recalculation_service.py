@@ -1989,8 +1989,10 @@ class EngagementRecalculationService:
         for record in (r for r in records if r.canonical_type_id == MOBILE):
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
-            day = record.dated("transaction_date")
-            flag = _period_flag(day, day, period)
+            start = end = record.dated("transaction_date")
+            if record.period_dated:
+                start, end = record.dated("service_period_start"), record.dated("service_period_end")
+            flag = _period_flag(start, end, period)
             amount = self._quantity(record)
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
@@ -2015,8 +2017,8 @@ class EngagementRecalculationService:
             entry["flags"].update(flags + _outside_flags(flag))
             entry.setdefault("ledger", []).append(Contribution(
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
-                1.0, day, day, sorted(flags + ([flag] if flag else [])),
-                **period_facts(day, day, period, record.date_missing)))
+                1.0, start, end, sorted(flags + ([flag] if flag else [])),
+                **period_facts(start, end, period, record.date_missing)))
         lines = {fuel.lower() for fuel, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()

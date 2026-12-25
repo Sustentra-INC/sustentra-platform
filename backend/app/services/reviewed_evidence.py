@@ -818,6 +818,15 @@ class ReviewedRecord:
     # two or more Setup facilities, a facility chosen for the whole document never moves a record whose own row names
     # another one.
     document_places: DocumentPlaces | None = None
+    # PRO-124: the document's other read records are folded into this one, which holds their total
+    holds_total: bool = False
+
+    @property
+    def period_dated(self) -> bool:
+        """A mobile record holding a total over several purchases is dated by its service period, not by one
+        purchase's transaction date."""
+
+        return self.holds_total and self.canonical_type_id == MOBILE and "transaction_date" not in self.fields
 
     @property
     def has_alternate(self) -> bool:
@@ -907,7 +916,7 @@ class ReviewedRecord:
         period lists the other side only; it is not ``date_missing``."""
 
         names: tuple[str, ...]
-        if self.canonical_type_id == MOBILE:
+        if self.canonical_type_id == MOBILE and not self.period_dated:
             names = ("transaction_date",)
         elif self.canonical_type_id == REFRIGERANT:
             names = ("service_date",)
@@ -1527,7 +1536,10 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     reviews = list(reviews)
     items = items_with_added(items, reviews)  # B-1 phase 2: the records reviewers made by hand
     candidates: dict[int | None, dict[str, list[ReviewedField]]] = {}
+    folded: set[int | None] = set()  # records whose values are in the document's total: never counted again
     for item, resolved in zip(items, resolve_decisions(items, reviews)):
+        if any(d.get("folded_into_total") and not d.get("superseded_by_reread") for d in resolved.history):
+            folded.add(item.get("record_index"))
         review = resolved.decision
         status = str(review.get("decision")) if review else "unreviewed"
         value = None
@@ -1565,7 +1577,13 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
     records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
-               for record_index, fields in grouped.items()]
+               for record_index, fields in grouped.items() if record_index not in folded]
+    for record in records if folded else ():
+        record.holds_total = True
+        day, period = record.fields.get("transaction_date"), record.fields.get("service_period_start")
+        if canonical_type_id == MOBILE and period is not None and period.status in REVIEWED \
+                and (day is None or day.status not in REVIEWED):
+            record.fields.pop("transaction_date", None)
     for record in records:
         if record.has_alternate:
             _apply_basis(record)

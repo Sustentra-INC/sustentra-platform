@@ -127,6 +127,10 @@
         "null"
       ],
       "description": "B-1: shared by the decisions saved for one highlight (two when it was saved on two readings of a conflict); DELETE takes them all back together. Null otherwise."
+    },
+    "folded_into_total": {
+      "type": "boolean",
+      "description": "PRO-124: this read record is counted in its document's total, not on its own. False otherwise."
     }
   }
 }

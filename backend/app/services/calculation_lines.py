@@ -985,7 +985,7 @@ def with_percentage(counts: dict[str, Any]) -> dict[str, Any]:
 
 # --- what a record says about its period and quantity ---------------------------------------
 def record_period(record: ReviewedRecord) -> tuple[date | None, date | None]:
-    if record.canonical_type_id == MOBILE:
+    if record.canonical_type_id == MOBILE and not record.period_dated:
         day = to_date(record.best("transaction_date"))
         return day, day
     if record.canonical_type_id == REFRIGERANT:
@@ -1000,7 +1000,7 @@ def counting_period(record: ReviewedRecord) -> tuple[date | None, date | None]:
     (``ReviewedRecord.dated``): a rejected date, or an AI suggestion nobody decided, is no date, and the record has no
     service period. The coverage months and the workpaper's months read this."""
 
-    if record.canonical_type_id == MOBILE:
+    if record.canonical_type_id == MOBILE and not record.period_dated:
         day = to_date(record.dated("transaction_date"))
         return day, day
     if record.canonical_type_id == REFRIGERANT:

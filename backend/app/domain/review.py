@@ -57,3 +57,4 @@ class ReviewDecision(BaseModel):
     # B-1: the id shared by the decisions saved for one highlight (one field of one add request; a highlight saved on two
     # readings of a conflict makes two). DELETE takes back all of them together. None on every other decision.
     entered_group: str | None = None
+    folded_into_total: bool = False  # PRO-124: a read record counted in its document's total, not on its own

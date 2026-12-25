@@ -1,7 +1,7 @@
 """PRO-101: one record per document, with one Accept.
 
 The record is what Claire's "Document review" sheet (rows 11-29) lists in the Record and Reference information boxes:
-the fuel, the period or date, the activity quantity (number and unit stored separately), a second quantity, other
+the document's Level 2 (Scope 1 only, held under ``fuel``), the period or date, the activity quantity (number and unit stored separately), a second quantity, other
 values, a description and Reference information (label and value pairs).
 
 Where it lives. The values the read found, and the reviewer's decisions on them, are the existing candidates and review
@@ -16,6 +16,10 @@ PRO-102: each value can carry the highlight location the reviewer gave on the do
 shape (``kind`` ``page`` with ``page`` and ``region``, ``cell`` with ``sheet`` and ``cell``, ``line`` with ``line``) and
 become the decisions' ``reviewed_location`` when the record is accepted (``to_place``).
 
+PRO-124: a document has one record. Where the read found several usage figures (two meters, twelve months), the record
+holds their total and the period from the earliest start to the latest end; Accept marks the other read records as
+folded into it (``folded_into_total``), so they are counted once, in the total.
+
 This module is pure: it reads no store and writes none.
 """
 
@@ -24,9 +28,11 @@ from __future__ import annotations
 import math
 import re
 from datetime import date
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
+from backend.app.domain import fuel_units
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
@@ -34,7 +40,9 @@ from backend.app.services.reviewed_evidence import (
     REVIEWED,
     STATIONARY,
     resolve_decisions,
+    to_date,
     to_number,
+    without_retracted,
 )
 
 KEY = "documentRecord"  # on the document's saved decision (kind ``document``)
@@ -54,68 +62,75 @@ MAX_TEXT = 200
 MAX_DESCRIPTION = 2000
 MAX_OTHER_VALUES = 30
 MAX_REFERENCE = 50
+FOLDED = "folded_into_total"  # on the decision that folds another read record into the document's one record
+YEAR = re.compile(r"^\d{4}$")
 
 # The sheet's "Fields by emission category" table (Document review, rows 42-49), the one place the labels live.
 # ``quantity``: the activity quantity's label (its second quantity reads "<label> (second)"); ``also``: a further
 # activity quantity the category lists (Mobile: Distance), added from "Add a value"; ``other``: the category's other
-# values, in the sheet's order; ``reference``: the Reference information the sheet lists as typical.
+# values, in the sheet's order.
 # Fugitive Sources, Process and Biogenic are "Delayed" in the sheet and have no entry.
 STATIONARY_CATEGORY, MOBILE_CATEGORY, ELECTRICITY_CATEGORY, INSTRUMENTS_CATEGORY = (
     "stationary", "mobile", "electricity", "contractual_instruments")
+# Reference information: one list shared by every category (the sheet's cell is merged across them all).
+REFERENCE_LABELS = (
+    "Supplier, utility, contractor or landlord name",
+    "Facility or site name",
+    "Service, delivery or site address",
+    "Account number (including the supplier's account number on unbundled bills)",
+    "Meter number",
+    "Invoice, statement, ticket or work order number",
+    "Vehicle or unit ID (fuel card records)",
+    "Generator or equipment ID",
+    "Registry and serial range (certificate retirement statements)",
+    "Beneficiary (certificate retirement statements)",
+)
 CATEGORIES: dict[str, dict[str, Any]] = {
     STATIONARY_CATEGORY: {
         "name": "Stationary Combustion", "quantity": "Fuel quantity", "also": (),
         "other": (HEAT_CONTENT, CARBON_CONTENT),
-        "reference": (
-            "Supplier, utility, contractor or landlord name",
-            "Facility or site name",
-            "Service, delivery or site address",
-            "Account number (including the supplier's account number on unbundled bills)",
-            "Meter number",
-            "Invoice, statement, ticket or work order number",
-            "Vehicle or unit ID (fuel card records)",
-            "Generator or equipment ID",
-            "Registry and serial range (certificate retirement statements)",
-            "Beneficiary (certificate retirement statements)",
-        ),
     },
     MOBILE_CATEGORY: {
         "name": "Mobile Combustion", "quantity": "Fuel quantity", "also": (DISTANCE,),
-        "other": (HEAT_CONTENT, CARBON_CONTENT, VEHICLE_TYPE, MODEL_YEAR), "reference": (),
+        "other": (HEAT_CONTENT, CARBON_CONTENT, VEHICLE_TYPE, MODEL_YEAR),
     },
     ELECTRICITY_CATEGORY: {
         "name": "Purchased energy (electricity)", "quantity": "Electricity quantity", "also": (), "other": (),
-        "reference": (),
     },
     INSTRUMENTS_CATEGORY: {
-        "name": "Contractual instruments", "quantity": "Certificates retired", "also": (), "other": (), "reference": (),
+        "name": "Contractual instruments", "quantity": "Certificates retired", "also": (), "other": (),
     },
 }
 
 # The document types that have a record, and where the read puts each value: ``category`` (a key of CATEGORIES),
-# ``fuel``: the field the Fuel box shows; ``reference``: the read's fields for the category's Reference information
-# (field name, index in the category's reference list). The sheet names no document type for Contractual instruments.
+# ``fuel``: the read's fuel field; ``level2``: whether the record shows the document's Level 2 (Scope 1 only; for
+# electricity the read's energy type is kept for the calculation and never shown); ``reference``: the read's fields for
+# Reference information (field name, index in REFERENCE_LABELS). The sheet names no document type for Contractual
+# instruments.
 TYPES: dict[str, dict[str, Any]] = {
     STATIONARY: {
-        "category": STATIONARY_CATEGORY,
+        "category": STATIONARY_CATEGORY, "level2": True,
         "fuel": "fuel_type", "dates": ("service_period_start", "service_period_end"), "date": None,
         "reference": (("supplier_name", 0), ("facility_name", 1), ("service_address", 2), ("account_number", 3),
                       ("meter_number", 4)),
     },
     MOBILE: {
-        "category": MOBILE_CATEGORY,
+        "category": MOBILE_CATEGORY, "level2": True,
         "fuel": "fuel_type", "dates": ("service_period_start", "service_period_end"), "date": "transaction_date",
-        "reference": (),
+        "reference": (("merchant_or_supplier", 0), ("facility_name", 1), ("account_number", 3),
+                      ("vehicle_or_equipment_id", 6)),
     },
     ELECTRICITY: {
-        "category": ELECTRICITY_CATEGORY,
+        "category": ELECTRICITY_CATEGORY, "level2": False,
         "fuel": "energy_type", "dates": ("service_period_start", "service_period_end"), "date": None,
-        "reference": (),
+        "reference": (("supplier_name", 0), ("facility_name", 1), ("service_address", 2), ("account_number", 3),
+                      ("meter_number", 4)),
     },
 }
 
-# The other values the read has a field for (carbon content, distance and the generic values have none)
-FIELD_OF_OTHER = {HEAT_CONTENT: "heat_content", VEHICLE_TYPE: "vehicle_type", MODEL_YEAR: "model_year"}
+# The other values the read has a field for (carbon content and the generic values have none)
+FIELD_OF_OTHER = {HEAT_CONTENT: "heat_content", VEHICLE_TYPE: "vehicle_type", MODEL_YEAR: "model_year",
+                  DISTANCE: "distance"}
 
 
 def _category(canonical_type_id: str) -> dict[str, Any]:
@@ -125,12 +140,12 @@ def _category(canonical_type_id: str) -> dict[str, Any]:
 def _reference_of(canonical_type_id: str) -> tuple[tuple[str, str], ...]:
     """(read field, label) of the Reference information the read can fill for this type."""
 
-    labels = _category(canonical_type_id)["reference"]
-    return tuple((name, labels[i]) for name, i in TYPES[canonical_type_id]["reference"])
+    return tuple((name, REFERENCE_LABELS[i]) for name, i in TYPES[canonical_type_id]["reference"])
 
 
 def _others_of(canonical_type_id: str) -> tuple[str, ...]:
-    return tuple(o for o in _category(canonical_type_id)["other"] if o in FIELD_OF_OTHER)
+    config = _category(canonical_type_id)
+    return tuple(o for o in (*config["also"], *config["other"]) if o in FIELD_OF_OTHER)
 
 
 def allowed_other_types(category_key: str) -> tuple[str, ...]:
@@ -153,11 +168,12 @@ def category_fields(category_key: str) -> dict[str, Any]:
     for kind in (OTHER_VALUE, OTHER_VALUE_UNIT):
         options.append({"type": kind, "label": GENERIC_LABELS[kind], "has_unit": kind in HAS_UNIT})
     return {"category": config["name"], "quantity_label": quantity, "quantity_second_label": f"{quantity} (second)",
-            "add_a_value": options, "reference_labels": list(config["reference"])}
+            "add_a_value": options, "reference_labels": list(REFERENCE_LABELS)}
 
 
 def fields_of(canonical_type_id: str) -> dict[str, Any]:
-    return category_fields(TYPES[canonical_type_id]["category"])
+    config = TYPES[canonical_type_id]
+    return {**category_fields(config["category"]), "level2": config["level2"]}
 
 
 class RecordInvalid(ValueError):
@@ -212,12 +228,150 @@ def _places(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dic
     return out
 
 
-def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, Any]:
-    """The record as the read and the decisions so far give it (when the reviewer has not changed it in the boxes)."""
+def is_folded(decisions: list[dict[str, Any]]) -> bool:
+    """Whether the document's other records are folded into its one record now (an Accept that has not been undone)."""
+
+    return any(d.get(FOLDED) for d in without_retracted(decisions))
+
+
+def _records_of(items: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]], list[dict[str, Any]]]:
+    """(the read's records in order, the items that belong to none of them: document-level fields beside numbered
+    records)."""
+
+    groups: dict[Any, list[dict[str, Any]]] = {}
+    for item in items:
+        groups.setdefault(item.get("record_index"), []).append(item)
+    loose = groups.pop(None, [])
+    numbered = [groups[k] for k in sorted(groups)]
+    if loose and (not numbered or any(i.get("field_name") == "activity_quantity" for i in loose)):
+        return [loose, *numbered], []
+    return numbered, loose
+
+
+def _same_unit_key(unit: Any) -> str:
+    text = str(unit).strip()
+    return str(fuel_units.canonical_unit(text) or fuel_units.find_unit(text) or text.casefold())
+
+
+def _total(stands: list[dict[str, tuple[Any, Any]]], name: str, unit_field: str | None = None) -> tuple[Any, Any]:
+    """(sum, unit) of one quantity over every record. Nothing is converted or assumed: units that differ (or are
+    missing) give (None, None), and a record with no number gives (None, unit)."""
+
+    numbers: list[Decimal] = []
+    units: dict[str, str] = {}
+    complete = True
+    for stand in stands:
+        value, unit = stand.get(name, (None, None))
+        if _blank(unit) and unit_field:
+            unit = stand.get(unit_field, (None, None))[0]
+        if _blank(unit):
+            return None, None
+        units.setdefault(_same_unit_key(unit), str(unit))
+        number = _number(value)
+        if number is None:
+            complete = False
+        else:
+            numbers.append(Decimal(str(number)))
+    if len(units) != 1:
+        return None, None
+    unit = next(iter(units.values()))
+    if not complete:
+        return None, unit
+    total = sum(numbers, Decimal(0))
+    return (int(total) if total == total.to_integral_value() else float(total)), unit
+
+
+def _merged(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> tuple[
+        dict[str, tuple[Any, Any]], dict[str, dict[str, Any] | None], list[tuple[str, str]], bool]:
+    """(the document's values, their highlight places, further Reference values, whether it totals several records).
+
+    One read record: its own values. Several: quantities (and distance) are summed, the period runs from the earliest
+    start to the latest end, a value the records disagree on is left empty, and every different Reference value is kept
+    (``further``: field name and value, after the first). A record whose quantity a reviewer rejected is not added.
+    Once the others are folded in (Accept), the one record's own values are the document's: its quantity is the total."""
+
+    records, loose = _records_of(items)
+    if len(records) <= 1 or is_folded(decisions):
+        mine = records[0] if records else loose
+        return _standing(mine, decisions), _places(mine, decisions), [], False
+    config = TYPES[canonical_type_id]
+    stands = [_standing(r, decisions) for r in records]
+    usage = []
+    for record, stand in zip(records, stands):
+        quantity = [r.decision for i, r in zip(record, resolve_decisions(record, decisions))
+                    if i.get("field_name") == "activity_quantity"]
+        rejected = bool(quantity) and all(d is not None and d.get("decision") == "rejected" for d in quantity)
+        if not rejected and ("activity_quantity" in stand or "distance" in stand):
+            usage.append(stand)
+    everywhere = [*stands, _standing(loose, decisions)]
+
+    def distinct(name: str, among: list[dict[str, tuple[Any, Any]]]) -> list[tuple[Any, Any]]:
+        found: dict[str, tuple[Any, Any]] = {}
+        for stand in among:
+            value, unit = stand.get(name, (None, None))
+            if not _blank(value):
+                found.setdefault(f"{str(value).strip().casefold()}|{str(unit or '').casefold()}", (value, unit))
+        return list(found.values())
+
+    merged: dict[str, tuple[Any, Any]] = {}
+    places = _places(records[0], decisions)
+    for name in ("activity_quantity", "activity_unit", ALTERNATE_FIELD, *FIELD_OF_OTHER.values(), *config["dates"],
+                 *([config["date"]] if config["date"] else [])):
+        places.pop(name, None)  # one record's highlight is not the total's
+
+    fuels = distinct(config["fuel"], everywhere)
+    if len(fuels) == 1:
+        merged[config["fuel"]] = fuels[0]
+    mixed = len(fuels) > 1
+    if usage:
+        number, unit = (None, None) if mixed else _total(usage, "activity_quantity", "activity_unit")
+        merged["activity_quantity"] = (number, unit)
+        merged["activity_unit"] = (unit, None)
+        if not mixed:
+            second = _total(usage, ALTERNATE_FIELD)
+            if second[0] is not None:
+                merged[ALTERNATE_FIELD] = second
+            distance = _total(usage, "distance")
+            if distance[0] is not None:
+                merged["distance"] = distance
+        for name in (FIELD_OF_OTHER[HEAT_CONTENT], FIELD_OF_OTHER[VEHICLE_TYPE], FIELD_OF_OTHER[MODEL_YEAR]):
+            found = distinct(name, usage)
+            if len(found) == 1 and all(not _blank(s.get(name, (None, None))[0]) for s in usage):
+                merged[name] = found[0]
+
+    starts: list[date] = []
+    ends: list[date] = []
+    single_days_only = True
+    for stand in usage:
+        start, end = (to_date(stand.get(n, (None, None))[0]) for n in config["dates"])
+        day = to_date(stand.get(config["date"] or "", (None, None))[0])
+        single_days_only = single_days_only and start is None and end is None
+        starts += [d for d in [start or day] if d is not None]
+        ends += [d for d in [end or day] if d is not None]
+    if config["date"] and single_days_only and starts and min(starts) == max(ends):
+        merged[config["date"]] = (starts[0].isoformat(), None)
+    else:
+        if starts:
+            merged[config["dates"][0]] = (min(starts).isoformat(), None)
+        if ends:
+            merged[config["dates"][1]] = (max(ends).isoformat(), None)
+
+    further: list[tuple[str, str]] = []
+    for name, _label in _reference_of(canonical_type_id):
+        found = distinct(name, everywhere)
+        if found:
+            merged[name] = found[0]
+            further += [(name, str(value)) for value, _unit in found[1:]]
+    return merged, places, further, True
+
+
+def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]],
+            level2: str | None = None) -> dict[str, Any]:
+    """The record as the read and the decisions so far give it (when the reviewer has not changed it in the boxes).
+    ``items``: every item of the document; ``level2``: the name of the Level 2 the document sits in."""
 
     config = TYPES[canonical_type_id]
-    stand = _standing(items, decisions)
-    places = _places(items, decisions)
+    stand, places, further, _several = _merged(canonical_type_id, items, decisions)
 
     def value(name: str | None) -> Any:
         found = stand.get(name or "")
@@ -243,17 +397,20 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
                                "location": None})
             else:
                 others.append({"id": f"other-{named}", "type": named, "label": NAMED_LABELS[named],
-                               "number": None, "unit": None, "value": str(found[0]).strip(),
+                               "number": None, "unit": None, "value": _shown_text(named, found[0]),
                                "number_location": None, "unit_location": None, "location": place(FIELD_OF_OTHER[named])})
     reference = [{"id": f"ref-{name}", "label": label, "value": str(value(name)), "location": place(name)}
                  for name, label in _reference_of(canonical_type_id) if value(name) is not None]
+    labels = dict(_reference_of(canonical_type_id))
+    reference += [{"id": f"ref-{name}-r{n}", "label": labels[name], "value": found, "location": None}
+                  for n, (name, found) in enumerate(further, start=2)]
     return {
-        "fuel": None if value(config["fuel"]) is None else str(value(config["fuel"])),
+        "fuel": level2 if config["level2"] else None,
         "date_kind": kind,
         "period_start": None if kind == DATE or start is None else str(start)[:10],
         "period_end": None if kind == DATE or end is None else str(end)[:10],
         "date": None if kind == PERIOD or single is None else str(single)[:10],
-        "fuel_location": place(config["fuel"]),
+        "fuel_location": place(config["fuel"]) if config["level2"] else None,
         "period_location": None if kind == DATE else (place(config["dates"][0]) or place(config["dates"][1])),
         "date_location": None if kind == PERIOD else place(config["date"] or config["dates"][0]),
         "quantity": {"number": _number(quantity[0]), "unit": None if _blank(unit) else str(unit),
@@ -265,6 +422,12 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
         "description": None,
         "reference": reference,
     }
+
+
+def _shown_text(kind: str, value: Any) -> str:
+    if kind == MODEL_YEAR and isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip()
 
 
 def _number(value: Any) -> Any:
@@ -372,6 +535,10 @@ def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None =
             named_seen.add(kind_of)
         pair = _pair(one) if kind_of in HAS_UNIT else {"number": None, "unit": None, "number_location": None,
                                                         "unit_location": None}
+        if kind_of == MODEL_YEAR:
+            year = _text(one.get("value"))
+            if year is not None and not YEAR.match(year):
+                raise RecordInvalid("value_invalid")
         others.append({
             "id": identity(one.get("id"), "v"), "type": kind_of,
             "label": NAMED_LABELS.get(kind_of) or _text(one.get("label")),
@@ -380,13 +547,14 @@ def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None =
             "location": _place(one.get("location")) if kind_of in VALUE_ONLY else None,
         })
     second = raw.get("quantity_second")
+    level2 = TYPES[canonical_type_id]["level2"]
     return {
-        "fuel": _text(raw.get("fuel")),
+        "fuel": _text(raw.get("fuel")) if level2 else None,
         "date_kind": kind,
         "period_start": _checked_date(raw.get("period_start")) if kind == PERIOD else None,
         "period_end": _checked_date(raw.get("period_end")) if kind == PERIOD else None,
         "date": _checked_date(raw.get("date")) if kind == DATE else None,
-        "fuel_location": _place(raw.get("fuel_location")),
+        "fuel_location": _place(raw.get("fuel_location")) if level2 else None,
         "period_location": _place(raw.get("period_location")) if kind == PERIOD else None,
         "date_location": _place(raw.get("date_location")) if kind == DATE else None,
         "quantity": _pair(raw.get("quantity")),
@@ -478,6 +646,8 @@ def upgraded(canonical_type_id: str, draft: dict[str, Any]) -> dict[str, Any]:
     (``ref-vehicle_type``, ``ref-model_year``); they are other values now, with the same value."""
 
     draft = _located(draft)
+    if not TYPES[canonical_type_id]["level2"]:  # PRO-124: Scope 2 has no such field
+        draft = {**draft, "fuel": None, "fuel_location": None}
     if not isinstance(draft.get("reference"), list) or not isinstance(draft.get("other_values"), list):
         return draft
     allowed = allowed_other_types(TYPES[canonical_type_id]["category"])
@@ -496,21 +666,24 @@ def upgraded(canonical_type_id: str, draft: dict[str, Any]) -> dict[str, Any]:
     return {**draft, "other_values": others, "reference": [p for p in draft["reference"] if p not in moved]}
 
 
-def missing_fields(record: dict[str, Any]) -> list[str]:
-    """What Accept needs and the record lacks (sheet rows 18-22 and the mockup): the fuel, the period's two dates or the
-    date, the quantity's number and unit, the second quantity's number and unit when it is shown, and each other value's
-    label and value (number and unit when it has a unit). Reference information and the description are not required."""
+def missing_fields(record: dict[str, Any], canonical_type_id: str) -> list[str]:
+    """What Accept needs and the record lacks (sheet rows 18-22 and the mockup): the Level 2 (Scope 1), the period's two
+    dates or the date, the quantity's number and unit (not where a mobile record holds a distance instead), the second
+    quantity's number and unit when it is shown, and each other value's label and value (number and unit when it has a
+    unit). Reference information and the description are not required."""
 
     out: list[str] = []
-    if record["fuel"] is None:
+    if TYPES[canonical_type_id]["level2"] and record["fuel"] is None:
         out.append("fuel")
     if record["date_kind"] == PERIOD:
         out += [f for f in ("period_start", "period_end") if record[f] is None]
     elif record["date"] is None:
         out.append("date")
+    distance = any(o["type"] == DISTANCE and o["number"] is not None and o["unit"] is not None
+                   for o in record["other_values"])
     for name in ("quantity", "quantity_second"):
         pair = record[name]
-        if pair is None:
+        if pair is None or (name == "quantity" and distance and pair["number"] is None):
             continue
         out += [f"{name}.{part}" for part in ("number", "unit") if pair[part] is None]
     for one in record["other_values"]:
@@ -524,16 +697,18 @@ def missing_fields(record: dict[str, Any]) -> list[str]:
     return out
 
 
-def decision_values(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, Any, str | None, dict[str, Any] | None]]:
+def decision_values(canonical_type_id: str, record: dict[str, Any],
+                    fuel: Any = None) -> list[tuple[str, Any, str | None, dict[str, Any] | None]]:
     """(field name, value, unit, place) for each value of the record the read has a field for: what Accept decides on.
     ``place`` is the highlight location the record holds for that value (the decision's ``reviewed_location``), or None:
     a pair's number is on its own field, the unit of the activity quantity on ``activity_unit``. Other values and pairs
-    the reviewer made have no field, and the description has none: they are kept with the record."""
+    the reviewer made have no field, and the description has none: they are kept with the record. ``fuel``: the value of
+    the read's fuel field (the fuel of the record's Level 2, or for electricity the energy type as it stands)."""
 
     config = TYPES[canonical_type_id]
     out: list[tuple[str, Any, str | None, dict[str, Any] | None]] = []
-    if record["fuel"] is not None:
-        out.append((config["fuel"], record["fuel"], None, to_place(record.get("fuel_location"))))
+    if fuel is not None:
+        out.append((config["fuel"], fuel, None, to_place(record.get("fuel_location"))))
     if record["date_kind"] == PERIOD:
         for name, key in zip(config["dates"], ("period_start", "period_end")):
             if record[key] is not None:
@@ -593,17 +768,24 @@ def record_fields(canonical_type_id: str) -> set[str]:
     return names
 
 
+def standing_fuel(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> Any:
+    """The read's fuel (electricity: energy type) as it stands, None when there is none or the records disagree."""
+
+    found = _merged(canonical_type_id, items, decisions)[0].get(TYPES[canonical_type_id]["fuel"])
+    return None if found is None or _blank(found[0]) else found[0]
+
+
 def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str, Any]], decisions: list[dict[str, Any]],
-            fields: set[str]) -> tuple[dict[str, Any], list[str]]:
+            fields: set[str], level2: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """The draft with the value of each field in ``fields`` (decided one by one since the draft was saved) taken from the
     decisions as they stand, and the names of the record's values that changed: ``fuel``, ``period_start``,
     ``period_end``, ``date``, ``quantity.number``, ``quantity.unit``, ``quantity_second``, ``other-heat_content``,
     ``ref-<field>``. Only the exact value of each field is replaced: every other value of the draft is kept."""
 
     config = TYPES[canonical_type_id]
-    stand = _standing(items, decisions)
-    current = derived(canonical_type_id, items, decisions)
-    places = _places(items, decisions)  # a value decided one by one takes the place of that decision, not the draft's
+    stand, places, _further, several = _merged(canonical_type_id, items, decisions)
+    current = derived(canonical_type_id, items, decisions, level2)
+    # a value decided one by one takes the place of that decision, not the draft's (``places``)
 
     def value(name: str) -> Any:
         found = stand.get(name)
@@ -617,9 +799,15 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
     kind = out["date_kind"]
     for name in sorted(fields):
         if name == config["fuel"]:
-            out["fuel"] = None if value(name) is None else str(value(name))
-            out["fuel_location"] = place(name)
-            changed.append("fuel")
+            if config["level2"]:
+                out["fuel"] = current["fuel"]
+                out["fuel_location"] = place(name)
+                changed.append("fuel")
+        elif several and (name in config["dates"] or name == config["date"]):
+            for key in ("date_kind", "period_start", "period_end", "date", "period_location", "date_location"):
+                if out.get(key) != current[key] and key in ("period_start", "period_end", "date"):
+                    changed.append(key)
+                out[key] = current[key]
         elif name in config["dates"] or name == config["date"]:
             key = None
             if name == config["dates"][0]:
@@ -656,7 +844,10 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
             changed.append(f"other-{other}")
         else:
             pair_id = f"ref-{name}"
-            out["reference"] = [p for p in out["reference"] if p["id"] != pair_id] + \
-                [p for p in current["reference"] if p["id"] == pair_id]
+            def of_field(pair: dict[str, Any]) -> bool:
+                return pair["id"] == pair_id or (several and str(pair["id"]).startswith(f"{pair_id}-r"))
+
+            out["reference"] = [p for p in out["reference"] if not of_field(p)] + \
+                [p for p in current["reference"] if of_field(p)]
             changed.append(pair_id)
     return out, changed

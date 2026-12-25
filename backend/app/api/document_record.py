@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import added_values as added
 from backend.app.api import documents as documents_api
+from backend.app.api import evidence_tree as tree_api
 from backend.app.api import reviews as reviews_api
 from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible, require_open_engagement
@@ -47,15 +48,21 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import document_record as rec
+from backend.app.services import calculation_lines as cl
 from backend.app.services import engagement_service, request_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.engagement_recalculation_service import parse_inputs, setup_facilities
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
     REVIEWED,
     added_candidates,
+    group_reviewed_records,
     items_with_added,
     resolve_decisions,
+    resolve_fuel_name,
     retracted_ids,
+    reviews_for_latest_type,
+    without_retracted,
 )
 
 register_coded_errors(__name__)
@@ -122,11 +129,18 @@ def _refuse(status: int, code: str) -> HTTPException:
 
 
 class Loaded:
-    def __init__(self, document: dict[str, Any], latest: dict[str, Any], items: list[dict[str, Any]],
-                 record_items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> None:
-        self.document, self.latest, self.items, self.record_items, self.decisions = document, latest, items, record_items, decisions
-        self.canonical = str(latest.get("canonical_type_id") or "")
+    def __init__(self, document: dict[str, Any], results: list[dict[str, Any]], items: list[dict[str, Any]],
+                 all_items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> None:
+        self.document, self.results, self.latest, self.items, self.decisions = document, results, results[-1], items, decisions
+        self.canonical = str(self.latest.get("canonical_type_id") or "")
         self.index = rec.record_index_of(items)
+        self.all_items = all_items  # the read's and the reviewers', every record
+        self.record_items = [i for i in all_items if self.holds(i)]  # those of the record the document's values go on
+        self.level2: str | None = None  # the name of the Level 2 the document sits in (Scope 1), and its key
+        self.level2_key: tuple[str, str] | None = None
+
+    def holds(self, item: dict[str, Any]) -> bool:
+        return item.get("record_index") == self.index or (self.index is None and item.get("record_index") is None)
 
 
 def _load(engagement_id: str, document_id: str, user: CurrentUser) -> Loaded:
@@ -141,10 +155,87 @@ def _load(engagement_id: str, document_id: str, user: CurrentUser) -> Loaded:
         raise _refuse(409, "no_record_for_type")
     items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
     decisions = visible(reviews_api.current_service().list_by_document(document_id), user)
-    index = rec.record_index_of(items)
-    record_items = [i for i in items_with_added(items, decisions)
-                    if i.get("record_index") == index or (index is None and i.get("record_index") is None)]
-    return Loaded(document, latest, items, record_items, decisions)
+    return Loaded(document, results, items, items_with_added(items, decisions), decisions)
+
+
+def _fuel_name(loaded: Loaded, value: Any, unit: Any = None) -> str | None:
+    """The EPA fuel a read or typed fuel value names, None when it names none."""
+
+    if value is None or not str(value).strip():
+        return None
+    kind = "stationary" if loaded.canonical == rec.STATIONARY else "mobile"
+    return resolve_fuel_name(tree_api._service().reference, kind, str(value).strip(),
+                             str(unit) if unit else None, {})[0]
+
+
+def _level2(engagement: dict[str, Any], loaded: Loaded, payload: dict[str, Any]) -> tuple[str, str, str] | None:
+    """(category, level 2 key, name) of the Level 2 folder the document sits in, as the Evidence tree files it (the
+    reviewer's moves included); with no folder there, that of the fuel its records hold. None when there is none, or
+    more than one."""
+
+    service = tree_api._service()
+    settings = engagement.get("settings") or {}
+    reviews = reviews_for_latest_type(loaded.results, loaded.decisions)
+    records = group_reviewed_records(loaded.document, loaded.canonical, loaded.latest.get("items") or [], reviews)
+    inputs = parse_inputs(settings)
+    placed = [cl.place_record(r, ref=service.reference, facilities=setup_facilities(settings),
+                              decisions={r.document_id: payload}, vehicle_groups=inputs.vehicle_groups,
+                              fuel_choices=inputs.fuel_choices, company=engagement.get("client_name")) for r in records]
+    names = {(p.category, p.level2): p.level2_label for p in placed if p.category and p.level2 and p.level2_label}
+    targets = service.document_targets(engagement, loaded.document, loaded.results, loaded.decisions, payload)
+    filed = {(parts[1], parts[2]) for t in targets if len(parts := t.split(":")) == 4}
+    found = filed or set(names)
+    if not filed and not found:  # the read's fuel, not yet accepted: the name its folder will have
+        fuel = _fuel_name(loaded, rec.standing_fuel(loaded.canonical, loaded.all_items, loaded.decisions))
+        if fuel is None:
+            return None
+        category = rec.TYPES[loaded.canonical]["category"]
+        found, names = {(category, cl.slug(fuel))}, {(category, cl.slug(fuel)): cl.fuel_folder_name(fuel)}
+    if len(found) != 1:
+        return None
+    category, key = next(iter(found))
+    renamed = cl.stored_level2_names(settings).get(cl.level2_id(category, key))
+    if renamed is not None:
+        return category, key, str(renamed["label"])
+    own = next((line.level2_label for line in cl.user_lines(settings)
+                if (line.category, line.level2) == (category, key)), None)
+    name = names.get((category, key)) or own
+    if name is None:
+        epa = _epa_name(loaded, key)
+        name = cl.fuel_folder_name(epa) if epa else None
+    return (category, key, name) if name else None
+
+
+def _epa_name(loaded: Loaded, key: str) -> str | None:
+    ref = tree_api._service().reference
+    fuels = ref.stationary_fuel_types() if loaded.canonical == rec.STATIONARY \
+        else [row["fuel_type"] for row in ref.data["mobile_co2"]]
+    return next((f for f in fuels if cl.slug(f) == key), None)
+
+
+def _place_in_tree(engagement: dict[str, Any], loaded: Loaded, payload: dict[str, Any]) -> Loaded:
+    if rec.TYPES[loaded.canonical]["level2"]:
+        found = _level2(engagement, loaded, payload)
+        if found is not None:
+            loaded.level2_key, loaded.level2 = (found[0], found[1]), found[2]
+    return loaded
+
+
+def _fuel_value(loaded: Loaded, record: dict[str, Any]) -> Any:
+    """What Accept saves on the read's fuel field. Electricity: the energy type as it stands (the calculation reads it).
+    A Level 2 the reviewer left as filled in: the read's own value where it names that folder's fuel, else the folder's
+    fuel. A value the reviewer typed: as typed."""
+
+    standing = rec.standing_fuel(loaded.canonical, loaded.all_items, loaded.decisions)
+    if not rec.TYPES[loaded.canonical]["level2"]:
+        return standing
+    typed = record["fuel"]
+    if typed is None or loaded.level2_key is None or typed.casefold() != str(loaded.level2).casefold():
+        return typed
+    fuel = _fuel_name(loaded, standing, record["quantity"]["unit"])
+    if fuel is not None and cl.slug(fuel) == loaded.level2_key[1]:
+        return standing
+    return _epa_name(loaded, loaded.level2_key[1]) or (typed if standing is None else standing)
 
 
 def _state(payload: dict[str, Any] | None, canonical: str) -> dict[str, Any]:
@@ -181,15 +272,16 @@ def _with_checked_places(record: dict[str, Any], held: dict[str, Any], document:
 
 
 def _standing(loaded: Loaded, exclude: set[str] | None = None) -> dict[str, str]:
-    """Field name -> the ids of the decisions that stand on the record's candidates now (``exclude``: decisions to leave
+    """Field name -> the ids of the decisions that stand on the document's candidates now (``exclude``: decisions to leave
     out, as if they were not made). What a draft was made against: a different answer later means the field was decided
     one by one since."""
 
     kept = [d for d in loaded.decisions if str(d.get("review_decision_id")) not in (exclude or set())]
     merged = items_with_added(loaded.items, kept)
+    folded = rec.is_folded(kept)  # the other records are counted in the one record's total: theirs no longer stand
     out: dict[str, list[str]] = {}
     for item, resolved in zip(merged, resolve_decisions(merged, kept)):
-        if item.get("record_index") != loaded.index and not (loaded.index is None and item.get("record_index") is None):
+        if folded and not loaded.holds(item):
             continue
         if resolved.decision is not None:
             out.setdefault(str(item.get("field_name")), []).append(str(resolved.decision.get("review_decision_id")))
@@ -217,17 +309,40 @@ def _accepted(state: dict[str, Any], loaded: Loaded) -> dict[str, Any] | None:
     return signed if {str(i) for i in signed.get("decision_ids", [])} <= live else None
 
 
+def _draft(state: dict[str, Any], loaded: Loaded) -> dict[str, Any] | None:
+    """The saved draft. A Level 2 the reviewer left as filled in follows the document to the folder it sits in now. A
+    draft saved before PRO-124 (no ``level2``) may hold the first record's figures where the record now holds the
+    document's total: what it still holds as that record read it takes the total."""
+
+    draft = state.get("draft")
+    if not isinstance(draft, dict):
+        return None
+    if "level2" not in state and "accepted" not in state:
+        first = rec.derived(loaded.canonical, loaded.record_items, loaded.decisions)
+        whole = rec.derived(loaded.canonical, loaded.all_items, loaded.decisions)
+        draft = {**draft, **{k: whole[k] for k in ("quantity", "quantity_second", "date_kind", "period_start",
+                                                   "period_end", "date")
+                             if first[k] != whole[k] and draft.get(k) == first[k]}}
+    if not rec.TYPES[loaded.canonical]["level2"] or loaded.level2 is None:
+        return draft
+    filled = state["level2"] if "level2" in state \
+        else rec.standing_fuel(loaded.canonical, loaded.all_items, loaded.decisions)  # saved before PRO-124
+    if filled is not None and draft.get("fuel") == str(filled):
+        return {**draft, "fuel": loaded.level2}
+    return draft
+
+
 def _current(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
     """The record as the page should show it: the saved draft, with any field decided one by one since taken from the
     decisions."""
 
-    draft = state.get("draft")
-    if not isinstance(draft, dict):
-        return rec.derived(loaded.canonical, loaded.record_items, loaded.decisions)
-    signed = state.get("accepted")
-    exclude = {str(i) for i in signed.get("decision_ids", [])} if isinstance(signed, dict) else set()
-    changed = _changed_since(state, loaded, exclude)
-    return rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)[0] if changed else draft
+    draft = _draft(state, loaded)
+    if draft is None:
+        return rec.derived(loaded.canonical, loaded.all_items, loaded.decisions, loaded.level2)
+    changed = _changed_since(state, loaded, set(_ids_of(state)))
+    if not changed:
+        return draft
+    return rec.overlay(loaded.canonical, draft, loaded.all_items, loaded.decisions, changed, loaded.level2)[0]
 
 
 def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
@@ -278,16 +393,19 @@ def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUse
     known = added_candidates(decisions)
     numbers = added.added_record_numbers(merged)
     entries: list[dict[str, Any]] = []
-    present = {name for name, _value, _unit, _place in rec.decision_values(loaded.canonical, record)}
+    fuel = _fuel_value(loaded, record)
+    values = rec.decision_values(loaded.canonical, record, fuel)
+    present = {name for name, _value, _unit, _place in values}
     entries += _removed_entries(loaded, present, merged, decisions, user)
-    for field_name, value, unit, place in rec.decision_values(loaded.canonical, record):
+    entries += _folding_entries(loaded, merged, user)
+    for field_name, value, unit, place in values:
         if not added._field_on_type(items, loaded.canonical, field_name):
             continue
         request = added.AddedValueRequest(field_name=field_name, record_index=index, value=value if value is not None else "",
                                           unit=unit)
         target = added._target(field_name, request, items, decisions, known, numbers, None)
         value_type = added._value_type(loaded.canonical, field_name)
-        stored_value = added._checked_value(value, value_type)
+        stored_value = added._checked_value(value, value_type, field_name)
         if target.item is not None:
             for item in [target.item, *target.twins]:
                 evidence_id = str(item.get("evidence_id") or document.get("evidence_id") or "")
@@ -320,6 +438,33 @@ def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUse
     return entries
 
 
+def _folding_entries(loaded: Loaded, merged: list[dict[str, Any]], user: CurrentUser) -> list[dict[str, Any]]:
+    """Every other record of the document is folded into the one record: its quantity is set down as not to be used on
+    its own (``rejected``, marked ``folded_into_total``), so its figures count once, in the record's total."""
+
+    others: dict[Any, list[dict[str, Any]]] = {}
+    for item in merged:
+        if not loaded.holds(item):
+            others.setdefault(item.get("record_index"), []).append(item)
+    out: list[dict[str, Any]] = []
+    document_id = str(loaded.document["document_id"])
+    for index, items in others.items():
+        quantities = [i for i in items if i.get("field_name") == "activity_quantity"]
+        if index is None and not quantities:  # document-level fields, no record of their own
+            continue
+        for item in quantities or items[:1]:
+            evidence_id = str(item.get("evidence_id") or loaded.document.get("evidence_id") or "")
+            if not evidence_id or not is_acceptable_candidate(item, document_id, evidence_id):
+                raise _refuse(409, "candidate_unusable")
+            candidate = candidate_of(item)
+            for key in ("record_index", "record_key"):
+                if item.get(key) is not None:
+                    candidate[key] = item[key]
+            out.append({"candidate": candidate, "decision": "rejected", "reviewer_id": user.email, "org_id": org_of(user),
+                        "extra": {rec.FOLDED: True}})
+    return out
+
+
 def _removed_entries(loaded: Loaded, present: set[str], merged: list[dict[str, Any]], decisions: list[dict[str, Any]],
                      user: CurrentUser) -> list[dict[str, Any]]:
     """A value the record no longer holds (a second quantity, an other value, a reference pair, the end date of a period
@@ -349,7 +494,9 @@ def _take_back_entries(ids: list[str], removed: list[str], decisions: list[dict[
     gone = retracted_ids(decisions)
     out = [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email, "org_id": org_of(user),
             "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
-           for d in decisions if str(d.get("review_decision_id")) in set(ids) and str(d.get("review_decision_id")) not in gone]
+           for d in without_retracted(decisions)
+           if str(d.get("review_decision_id")) in set(ids) or d.get(rec.FOLDED)]
+    out = [e for e in out if e["extra"]["retracts_review_decision_id"] not in gone]
     for d in decisions:
         if d.get("decision") == "retracted" and str(d.get("retracts_review_decision_id")) in set(removed) \
                 and str(d.get("review_decision_id")) not in gone:
@@ -392,8 +539,9 @@ def _take_back(loaded: Loaded, ids: list[str], removed: list[str], request: Requ
            lambda stored: _take_back_entries(ids, removed, visible(stored, user), user), evidence_id)
 
 
-def _reload(loaded: Loaded, user: CurrentUser) -> Loaded:
-    return _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user)
+def _reload(loaded: Loaded, engagement: dict[str, Any], payload: dict[str, Any], user: CurrentUser) -> Loaded:
+    again = _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user)
+    return _place_in_tree(engagement, again, payload)
 
 
 async def _locked(db: AsyncSession, engagement_id: str, document_id: str) -> dict[str, Any]:
@@ -414,7 +562,9 @@ async def get_record(
 ) -> dict[str, Any]:
     engagement = await _visible(db, engagement_id, user)
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
-    return _shown(_state(await _stored(db, engagement, document_id, lock=False), loaded.canonical), loaded)
+    payload = await _stored(db, engagement, document_id, lock=False)
+    loaded = await run_in_threadpool(_place_in_tree, engagement, loaded, payload)
+    return _shown(_state(payload, loaded.canonical), loaded)
 
 
 @router.put("/engagements/{engagement_id}/documents/{document_id}/record")
@@ -431,6 +581,7 @@ async def save_record(
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
     try:
         payload = await _stored(db, engagement, document_id, lock=True)
+        loaded = await run_in_threadpool(_place_in_tree, engagement, loaded, payload)
         state = _state(payload, loaded.canonical)
         held = state.get("draft")
         kept = {str(o.get("type")) for o in (held.get("other_values") or [] if isinstance(held, dict) else [])
@@ -447,8 +598,8 @@ async def save_record(
     ids = _ids_of(state)
     if ids:  # editing an accepted record un-accepts it: its decisions are taken back first
         await run_in_threadpool(_take_back, loaded, ids, _removed_of(state), request, user)
-        loaded = await run_in_threadpool(_reload, loaded, user)
-    state = {"draft": record, "basis": _standing(loaded)}
+        loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
+    state = {"draft": record, "basis": _standing(loaded), "level2": loaded.level2}
     await _save(db, engagement, user, document_id, payload, state)
     if ids:
         await _audit(db, request, user, UNDONE_EVENT, engagement, document_id)
@@ -467,24 +618,25 @@ async def accept_record(
     engagement = await _locked(db, engagement_id, document_id)
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
     payload = await _stored(db, engagement, document_id, lock=True)
+    loaded = await run_in_threadpool(_place_in_tree, engagement, loaded, payload)
     state = _state(payload, loaded.canonical)
     if _accepted(state, loaded) is not None:  # a second click changes nothing and is not logged twice
         return _shown(state, loaded)
     old_ids = set(_ids_of(state))
-    draft = state.get("draft")
-    if isinstance(draft, dict):
+    draft = _draft(state, loaded)
+    if draft is not None:
         changed = _changed_since(state, loaded, old_ids)
         if changed:  # decided one by one since the draft: refuse, and keep the draft with those values taken from the decisions
-            record, names = rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)
+            record, names = rec.overlay(loaded.canonical, draft, loaded.all_items, loaded.decisions, changed, loaded.level2)
             await _save(db, engagement, user, document_id, payload,
-                        {"draft": record, "basis": _standing(loaded, old_ids)})
+                        {"draft": record, "basis": _standing(loaded, old_ids), "level2": loaded.level2})
             if names:
                 return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": names})
         else:
             record = draft
     else:
-        record = rec.derived(loaded.canonical, loaded.record_items, loaded.decisions)
-    missing = rec.missing_fields(record)
+        record = rec.derived(loaded.canonical, loaded.all_items, loaded.decisions, loaded.level2)
+    missing = rec.missing_fields(record, loaded.canonical)
     if missing:
         return JSONResponse(status_code=422, content={"detail": "record_incomplete", "missing": missing})
     await run_in_threadpool(added._guard_writable, db, loaded.document, user)
@@ -493,12 +645,12 @@ async def accept_record(
     saved = await run_in_threadpool(
         _write, loaded.document, request, user,
         lambda stored: _acceptance_entries(loaded, record, user, visible(stored, user)), evidence_id)
-    written = [str(d["review_decision_id"]) for d in saved if d.get("decision") != "retracted"]
+    written = [str(d["review_decision_id"]) for d in saved if d.get("decision") != "retracted" and not d.get(rec.FOLDED)]
     removed = [str(d["retracts_review_decision_id"]) for d in saved if d.get("decision") == "retracted"]
     try:
-        after = await run_in_threadpool(_reload, loaded, user)
+        after = await run_in_threadpool(_reload, loaded, engagement, payload, user)
         actor = request_service.actor_of(user)
-        state = {"draft": record, "basis": _standing(after, set(written)), "accepted": {
+        state = {"draft": record, "basis": _standing(after, set(written)), "level2": after.level2, "accepted": {
             "by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
             "decision_ids": written, "removed_ids": removed}}
         await _save(db, engagement, user, document_id, payload, state)
@@ -523,18 +675,19 @@ async def undo_accept(
     engagement = await _locked(db, engagement_id, document_id)
     loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
     payload = await _stored(db, engagement, document_id, lock=True)
+    loaded = await run_in_threadpool(_place_in_tree, engagement, loaded, payload)
     state = _state(payload, loaded.canonical)
     ids = _ids_of(state)
     if not isinstance(state.get("accepted"), dict):
         raise _refuse(409, "not_accepted")
     await run_in_threadpool(added._guard_writable, db, loaded.document, user)
     changed = _changed_since(state, loaded, set(ids))  # decided one by one since: the record takes those values
+    draft = _draft({k: v for k, v in state.items() if k != "accepted"}, loaded)
+    if draft is not None and changed:  # read before the take-back, while the one record still holds the total
+        draft = rec.overlay(loaded.canonical, draft, loaded.all_items, loaded.decisions, changed, loaded.level2)[0]
     await run_in_threadpool(_take_back, loaded, ids, _removed_of(state), request, user)
-    loaded = await run_in_threadpool(_reload, loaded, user)
-    draft = state.get("draft")
-    if isinstance(draft, dict) and changed:
-        draft = rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)[0]
-    state = {"draft": draft, "basis": _standing(loaded)} if isinstance(draft, dict) else {}
+    loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
+    state = {"draft": draft, "basis": _standing(loaded), "level2": loaded.level2} if draft is not None else {}
     await _save(db, engagement, user, document_id, payload, state)
     await _audit(db, request, user, UNDONE_EVENT, engagement, document_id)
     return _shown(state, loaded)

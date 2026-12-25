@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from backend.app.api import reviews as reviews_api
 from backend.app.core.rate_limit import limiter
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.repositories.review_repository import PostgresReviewDecisionRepository
+from backend.app.services import calculation_lines as cl
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.evidence_tree_service import EvidenceTreeService
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
@@ -137,7 +139,7 @@ def test_the_record_is_built_from_the_read_with_number_and_unit_apart(store: Fak
     shown = record_of(engagement_id)
     assert shown["accepted"] is None
     assert shown["record"] == {
-        "fuel": "natural_gas", "date_kind": "period", "period_start": "2025-01-01", "period_end": "2025-01-31",
+        "fuel": "Natural gas", "date_kind": "period", "period_start": "2025-01-01", "period_end": "2025-01-31",
         "date": None, "fuel_location": None, "period_location": None, "date_location": None,
         "quantity": {"number": 100, "unit": "MMBtu", "number_location": None, "unit_location": None},
         "quantity_second": None, "other_values": [], "description": None,
@@ -729,7 +731,7 @@ def test_a_value_decided_one_by_one_brings_its_own_location_to_the_record_and_to
     decided(store, engagement_id, "activity_quantity", "250", "MMBtu")  # no place given: the old highlight is not this value's
     assert call("POST", url(engagement_id, "/accept"), "a_member").json()["detail"] == "record_out_of_date"
     shown = record_of(engagement_id)["record"]
-    assert shown["fuel"] == "propane" and shown["fuel_location"] == UNIT_AT  # the decision's page 2, not the draft's page 1
+    assert shown["fuel"] == "Propane" and shown["fuel_location"] == UNIT_AT  # the decision's page 2, not the draft's page 1
     assert shown["quantity"]["number"] == 250 and shown["quantity"]["number_location"] is None
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
     fuel = [d for d in decisions() if d["field_name"] == "fuel_type" and d["decision"] != "retracted"][-1]
@@ -901,3 +903,219 @@ def test_a_value_type_already_in_the_saved_version_is_kept_and_new_ones_follow_t
     assert gone.status_code == 200
     again = put(engagement_id, {**held})
     assert again.status_code == 422
+
+
+# --- PRO-124: one record per document, the total; Level 2; one Reference list; distance; four-digit year ----------------
+def rows_of(store: FakeStore, engagement_id: str, rows: list[dict[str, Any]], canonical: str = "CT-S1-FUELQTY") -> None:
+    """A document the read split into several records: each row is {field name: value or (value, unit)}."""
+
+    from backend.tests.added_values_support import item
+
+    items = []
+    for index, row in enumerate(rows):
+        for name, held in row.items():
+            value, unit = held if isinstance(held, tuple) else (held, None)
+            items.append(item(name, value, unit, record_index=index, document_id=DOC))
+    store.documents.append({"document_id": DOC, "engagement_id": engagement_id, "org_id": str(ORG_A),
+                            "evidence_id": EVIDENCE, "file_name": "bill.pdf", "mime_type": "application/pdf",
+                            "processing_status": "completed"})
+    store.results[DOC] = [extraction_result(items, str(ORG_A), canonical_type_id=canonical, document_id=DOC)]
+    store.reviews[DOC] = []
+
+
+def meter(quantity: Any, number: str, start: str = "2025-01-01", end: str = "2025-01-31", unit: str = "MMBtu",
+          fuel: str = "natural_gas") -> dict[str, Any]:
+    return {"fuel_type": fuel, "activity_quantity": (quantity, unit), "activity_unit": unit,
+            "service_period_start": start, "service_period_end": end, "facility_name": "Kent Cannery",
+            "meter_number": number}
+
+
+def two_meters(store: FakeStore) -> str:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [meter(100.1, "GM-1"), meter(50.2, "GM-2", "2025-01-15", "2025-02-14")])
+    return engagement_id
+
+
+def total_co2(mmbtu: float) -> Any:
+    return pytest.approx(mmbtu * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+def accept(engagement_id: str) -> Any:
+    response = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_a_two_meter_bill_is_one_record_holding_the_total_counted_once(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    record = record_of(engagement_id)["record"]
+    assert record["quantity"]["number"] == 150.3 and record["quantity"]["unit"] == "MMBtu"
+    assert (record["period_start"], record["period_end"]) == ("2025-01-01", "2025-02-14")
+    assert [(p["id"], p["value"]) for p in record["reference"]] == [
+        ("ref-facility_name", "Kent Cannery"), ("ref-meter_number", "GM-1"), ("ref-meter_number-r2", "GM-2")]
+    signed = accept(engagement_id)
+    assert signed["accepted"] is not None
+    assert co2(store, engagement_id) == total_co2(150.3)
+    assert record_of(engagement_id)["accepted"] == signed["accepted"]
+    assert accept(engagement_id)["accepted"] == signed["accepted"]
+    with scoped(S1Scope.tenant(ORG_A)):
+        result = _service(store).recalculate({**_engagement(), "id": engagement_id}, lambda record: True)
+    assert not [a for a in result["awaiting_review"] if a["document_id"] == DOC]
+
+
+def test_undo_gives_every_meter_back_and_accept_folds_them_again(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    accept(engagement_id)
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    assert co2(store, engagement_id) == pytest.approx(0)
+    assert record_of(engagement_id)["record"]["quantity"]["number"] == 150.3
+    second = [i for i in store.results[DOC][0]["items"] if i["record_index"] == 1]
+    with scoped(S1Scope.tenant(ORG_A)):  # the second meter is a record of its own again
+        for one in second:
+            reviews_api.current_service().submit_decision(candidate_of(one), "accepted", "member@acme.test",
+                                                          org_id=str(ORG_A))
+    assert co2(store, engagement_id) == total_co2(50.2)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").json()["detail"] == "record_out_of_date"
+    accept(engagement_id)
+    assert co2(store, engagement_id) == total_co2(150.3)
+
+
+def test_a_meter_accepted_one_by_one_after_accept_is_not_counted_on_top_of_the_total(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    accept(engagement_id)
+    second = next(i for i in store.results[DOC][0]["items"]
+                  if i["record_index"] == 1 and i["field_name"] == "activity_quantity")
+    with scoped(S1Scope.tenant(ORG_A)):
+        reviews_api.current_service().submit_decision(candidate_of(second), "edited", "member@acme.test", 60, "MMBtu",
+                                                      "checked", str(ORG_A))
+    assert co2(store, engagement_id) == total_co2(150.3)  # still once: that meter is inside the total
+    shown = record_of(engagement_id)
+    assert shown["accepted"] is not None and shown["record"]["quantity"]["number"] == 150.3
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    # the total's decisions are taken back; the meter edited by hand still waits for its fuel and dates
+    assert co2(store, engagement_id) == pytest.approx(0)
+    assert record_of(engagement_id)["record"]["quantity"]["number"] == 150.3  # the record as it was accepted
+
+
+def test_the_total_edited_one_by_one_after_accept_is_the_records_quantity(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    accept(engagement_id)
+    decided_on = next(i for i in store.results[DOC][0]["items"]
+                      if i["record_index"] == 0 and i["field_name"] == "activity_quantity")
+    with scoped(S1Scope.tenant(ORG_A)):
+        reviews_api.current_service().submit_decision(candidate_of(decided_on), "edited", "member@acme.test", 155,
+                                                      "MMBtu", "checked", str(ORG_A))
+    shown = record_of(engagement_id)
+    assert shown["accepted"] is None and shown["record"]["quantity"]["number"] == 155
+    refused = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert refused.status_code == 409 and refused.json()["detail"] == "record_out_of_date"
+    assert co2(store, engagement_id) == total_co2(155)
+    call("POST", url(engagement_id, "/accept"), "a_member")  # the earlier Accept's values are read in too
+    accept(engagement_id)
+    assert co2(store, engagement_id) == total_co2(155)
+
+
+@pytest.mark.parametrize("second", [meter(5, "GM-2", unit="therms"), meter(5, "GM-2", fuel="diesel")])
+def test_units_or_fuels_that_cannot_be_added_leave_the_quantity_for_the_reviewer(store: FakeStore, second: dict) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [meter(100, "GM-1"), second])
+    record = record_of(engagement_id)["record"]
+    assert record["quantity"]["number"] is None and record["quantity"]["unit"] is None
+    response = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert response.status_code == 422 and {"quantity.number", "quantity.unit"} <= set(response.json()["missing"])
+    assert decisions() == []
+
+
+def test_a_meter_with_no_figure_leaves_the_total_empty(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [meter(100, "GM-1"), meter(None, "GM-2")])
+    assert record_of(engagement_id)["record"]["quantity"]["number"] is None
+
+
+def test_an_electricity_record_has_no_level_2_field_keeps_the_energy_type_and_shows_the_shared_reference_list(
+        store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [{
+        "energy_type": "electricity", "activity_quantity": (10, "MWh"), "activity_unit": "MWh",
+        "service_period_start": "2025-01-01", "service_period_end": "2025-01-31", "supplier_name": "Puget Power",
+        "account_number": "A-77", "meter_number": "E-9"}], canonical="CT-S2-ELEC")
+    shown = record_of(engagement_id)
+    assert shown["record"]["fuel"] is None and shown["fields"]["level2"] is False
+    assert len(shown["fields"]["reference_labels"]) == 10
+    assert {p["id"]: p["value"] for p in shown["record"]["reference"]} == {
+        "ref-supplier_name": "Puget Power", "ref-account_number": "A-77", "ref-meter_number": "E-9"}
+    assert put(engagement_id, {**shown["record"], "fuel": "typed"}).json()["record"]["fuel"] is None
+    accept(engagement_id)
+    energy = [d for d in decisions() if d["field_name"] == "energy_type"]
+    assert [d["decision"] for d in energy] == ["accepted"]
+
+
+def test_the_level_2_follows_the_folder_name_and_left_as_filled_keeps_the_read_fuel(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    renamed = call("PATCH", f"{BASE}/{engagement_id}/evidence-fuels/stationary/natural-gas", "a_member",
+                   {"name": "Boiler gas"})
+    assert renamed.status_code == 200, renamed.text
+    assert record_of(engagement_id)["record"]["fuel"] == "Boiler gas"
+    accept(engagement_id)
+    fuel = [d for d in decisions() if d["field_name"] == "fuel_type"]
+    assert [d["decision"] for d in fuel] == ["accepted"]
+    assert co2(store, engagement_id) == total_co2(100)
+
+
+def mobile_rows(store: FakeStore, engagement_id: str, rows: list[dict[str, Any]]) -> None:
+    rows_of(store, engagement_id, rows, canonical="CT-S1-MOBFUEL")
+
+
+def test_a_fuel_log_totals_its_purchases_and_is_dated_by_its_period_not_its_first_purchase(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    mobile_rows(store, engagement_id, [
+        {"fuel_type": "diesel", "activity_quantity": (10, "gal"), "transaction_date": "2025-03-01",
+         "vehicle_type": "Box truck", "merchant_or_supplier": "Cardlock", "distance": (100, "mi")},
+        {"fuel_type": "diesel", "activity_quantity": (15, "gal"), "transaction_date": "2025-04-02",
+         "vehicle_type": "Van", "merchant_or_supplier": "Cardlock", "distance": (50, "mi")}])
+    record = record_of(engagement_id)["record"]
+    assert record["quantity"]["number"] == 25 and (record["period_start"], record["period_end"]) == ("2025-03-01", "2025-04-02")
+    assert [(o["type"], o["number"], o["unit"]) for o in record["other_values"]] == [("distance", 150, "mi")]
+    assert [p["value"] for p in record["reference"]] == ["Cardlock"]  # the two vehicle types differ: left empty
+    accept(engagement_id)
+    with scoped(S1Scope.tenant(ORG_A)):
+        (only,) = _service(store).reviewed_records(engagement_id, lambda record: True)
+    assert only.period_dated and only.missing_dates() == [] and only.reviewed("activity_quantity") == 25
+    assert cl.counting_period(only) == (date(2025, 3, 1), date(2025, 4, 2))
+
+
+def test_a_mobile_record_with_distance_only_is_accepted(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    mobile_rows(store, engagement_id, [{"fuel_type": "diesel", "distance": (420, "mi"), "transaction_date": "2025-03-01"}])
+    record = record_of(engagement_id)["record"]
+    assert [(o["type"], o["label"], o["number"], o["unit"]) for o in record["other_values"]] == [
+        ("distance", "Distance", 420, "mi")]
+    assert record["quantity"]["number"] is None and record["fuel"] == "Diesel Fuel"
+    accept(engagement_id)
+    assert [float(d["reviewed_value"]) for d in decisions() if d["field_name"] == "distance"] == [420.0]
+
+
+def test_a_model_year_is_four_digits(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_mobile_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    for year in ("22", "20222", "abcd"):
+        others = [{**o, "value": year} if o["type"] == "model_year" else o for o in record["other_values"]]
+        response = put(engagement_id, {**record, "other_values": others})
+        assert (response.status_code, response.json()["detail"]) == (422, "value_invalid"), year
+
+
+def test_a_draft_saved_before_with_the_first_meters_figure_takes_the_total(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    record = record_of(engagement_id)["record"]
+    old = {**record, "quantity": {**record["quantity"], "number": 100.1}, "period_end": "2025-01-31",
+           "description": "kept"}
+    assert put(engagement_id, old).status_code == 200
+    asyncio.run(_admin("UPDATE workpaper_items SET payload = payload #- '{documentRecord,level2}' WHERE item_key = $1",
+                       DOC))
+    shown = record_of(engagement_id)["record"]
+    assert shown["quantity"]["number"] == 150.3 and shown["period_end"] == "2025-02-14"
+    assert shown["description"] == "kept"
+    accept(engagement_id)
+    assert co2(store, engagement_id) == total_co2(150.3)

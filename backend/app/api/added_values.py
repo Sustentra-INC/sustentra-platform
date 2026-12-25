@@ -198,7 +198,7 @@ def _value_type(canonical_type_id: Any, field_name: str) -> str | None:
     return None
 
 
-def _checked_value(value: str | int | float, value_type: str | None) -> str | int | float:
+def _checked_value(value: str | int | float, value_type: str | None, field_name: str | None = None) -> str | int | float:
     """The value to store. Text is trimmed and must not be blank (422 ``value_required``). On a numeric field it must be
     a finite number and is stored as one, and on a date field a date (422 ``value_invalid``): never a guess."""
 
@@ -215,6 +215,11 @@ def _checked_value(value: str | int | float, value_type: str | None) -> str | in
             finite = False
         if not finite:
             raise _refuse(422, "value_invalid")
+    if field_name == "model_year":  # a four-digit year
+        year = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+        if not re.fullmatch(r"\d{4}", year):
+            raise _refuse(422, "value_invalid")
+        return int(year)
     if value_type in NUMERIC_VALUE_TYPES:
         if isinstance(value, str) and "_" in value:  # Python reads "1_000" as 1000: a person typed something else
             raise _refuse(422, "value_invalid")
@@ -598,7 +603,7 @@ def add_value(
             evidence_id = str(item.get("evidence_id") or document.get("evidence_id") or "")
             if not evidence_id or not is_acceptable_candidate(item, document_id, evidence_id):
                 raise _refuse(409, "candidate_unusable")
-        value = _checked_value(spec.value, _value_type(canonical, spec.field_name))
+        value = _checked_value(spec.value, _value_type(canonical, spec.field_name), spec.field_name)
         unit = spec.unit.strip() if spec.unit else None
         try:
             note = clean_note(spec.note)  # None when it shows nothing: an invisible note is no reason

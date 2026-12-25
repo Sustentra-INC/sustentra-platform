@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import pytest
+from fastapi import HTTPException
 
+from backend.app.api import added_values
 from backend.app.services import document_record as rec
 from backend.app.services.reviewed_evidence import ELECTRICITY, MOBILE, STATIONARY
 
@@ -35,7 +37,7 @@ def test_mobile_combustion_row() -> None:
                                 "Vehicle type", "Model year", "Other (value)", "Other (value + unit)"]
     units = {o["label"]: o["has_unit"] for o in fields["add_a_value"]}
     assert units["Distance"] and units["Heat content (HHV)"] and not units["Vehicle type"] and not units["Model year"]
-    assert fields["reference_labels"] == []
+    assert fields["reference_labels"] == list(rec.REFERENCE_LABELS)
 
 
 def test_electricity_row() -> None:
@@ -65,7 +67,7 @@ def test_delayed_categories_have_no_configuration() -> None:
 def test_only_the_categorys_other_values_are_accepted(canonical: str, allowed: list[str], refused: list[str]) -> None:
     for kind in allowed:
         saved = rec.checked({**blank(), "other_values": [{"type": kind, "label": "L", "number": 1, "unit": "u",
-                                                           "value": "v"}]}, canonical)
+                                                           "value": "2020"}]}, canonical)
         assert saved["other_values"][0]["type"] == kind
     for kind in refused:
         with pytest.raises(rec.RecordInvalid, match="value_invalid"):
@@ -87,4 +89,37 @@ def test_accept_needs_each_named_values_own_parts() -> None:
     record = rec.checked({**blank(), "date_kind": "period", "other_values": [
         {"type": "vehicle_type"}, {"type": "distance", "number": 3}]}, MOBILE)
     ids = [o["id"] for o in record["other_values"]]
-    assert rec.missing_fields(record) == [f"other_values.{ids[0]}.value", f"other_values.{ids[1]}.unit"]
+    assert rec.missing_fields(record, MOBILE) == [f"other_values.{ids[0]}.value", f"other_values.{ids[1]}.unit"]
+
+
+def test_reference_information_is_one_list_for_every_category() -> None:
+    lists = [rec.category_fields(c)["reference_labels"] for c in rec.CATEGORIES]
+    assert all(found == list(rec.REFERENCE_LABELS) for found in lists) and len(lists[0]) == 10
+
+
+def test_only_scope_1_has_the_level_2_field() -> None:
+    assert rec.fields_of(STATIONARY)["level2"] and rec.fields_of(MOBILE)["level2"]
+    assert not rec.fields_of(ELECTRICITY)["level2"]
+    record = rec.checked({**blank(), "fuel": None}, ELECTRICITY)
+    assert rec.missing_fields(record, ELECTRICITY) == []
+    assert rec.missing_fields(rec.checked({**blank(), "fuel": None}, STATIONARY), STATIONARY) == ["fuel"]
+
+
+def test_mobile_needs_a_quantity_or_a_distance() -> None:
+    nothing = {**blank(), "quantity": {"number": None, "unit": None}}
+    assert rec.missing_fields(rec.checked(nothing, MOBILE), MOBILE) == ["quantity.number", "quantity.unit"]
+    distance = {**nothing, "other_values": [{"type": "distance", "number": 5, "unit": "mi"}]}
+    assert rec.missing_fields(rec.checked(distance, MOBILE), MOBILE) == []
+    no_unit = {**distance, "quantity": {"number": 3, "unit": None}}
+    assert rec.missing_fields(rec.checked(no_unit, MOBILE), MOBILE) == ["quantity.unit"]
+
+
+@pytest.mark.parametrize("year", ["22", "20222", "2022.5", "about 2020"])
+def test_a_model_year_is_a_four_digit_year(year: str) -> None:
+    with pytest.raises(rec.RecordInvalid, match="value_invalid"):
+        rec.checked({**blank(), "other_values": [{"type": "model_year", "value": year}]}, MOBILE)
+    with pytest.raises(HTTPException) as refused:
+        added_values._checked_value(year, "integer", "model_year")
+    assert refused.value.status_code == 422 and refused.value.detail == "value_invalid"
+    assert added_values._checked_value("2022", "integer", "model_year") == 2022
+    assert added_values._checked_value(2022.0, "integer", "model_year") == 2022
