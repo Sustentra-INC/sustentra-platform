@@ -142,7 +142,7 @@ function staticCatalog(): Def[] {
   }
   fields.push(def("category:biogenic:direct", "biogenic", "Direct Biogenic", "enum", INCLUSIONS));
   fields.push(def("category:biogenic:indirect", "biogenic", "Indirect Biogenic", "enum", INCLUSIONS));
-  fields.push(def("exclusion:boundary", "exclusions", "Excluded from organizational boundary", "text"));
+  fields.push(def("exclusion:boundary", "exclusions", "Regions or specific facilities excluded from organizational boundary", "text"));
   fields.push(def("exclusion:inventory", "exclusions", "Excluded from this inventory", "text"));
   fields.push(def("exclusion:materiality", "exclusions", "Excluded under the materiality threshold", "text"));
   const gwp = def("gwp", "gwp", "GWP factors source", "gwp", { set: GWP_SETS, horizon: GWP_HORIZONS });

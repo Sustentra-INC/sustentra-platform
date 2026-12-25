@@ -1,15 +1,16 @@
 """Where a facility's consolidated share comes from (BE-11b; facility shares, PRO-20).
 
-Product ruling (Sky, 15 Dec): under Operational Control or Financial Control every facility in the organizational
-boundary counts 100%; only Equity Share has shares below 100. The team may revisit the org-boundary rules later, so the
-rule lives in ``resolve`` and nowhere else. The share is applied at each facility and fuel calculation line; the
-category and scope totals add those lines up.
+Claire (24 Dec, Methodology review row 6): the shares a facility can have follow the approach. Operational Control:
+0 or 100%. Financial Control: 0, 100% or the joint venture's % (``settings.facilities[].jointVenturePct``, from the
+company's documents or entered by the reviewer). Equity Share: any percentage. The rule lives in ``resolve`` and
+``effective``. The share is applied at each facility and fuel calculation line; the category and scope totals add those
+lines up.
 
 Per facility, in this order:
 
 1. **Approach.** Methodology review's accepted ``consolidation_approach``.
-   * Operational Control, Financial Control: 100, for every facility in the boundary facility list (``settings.
-     facilities``, edited in the Organizational boundary box). No entity is needed.
+   * Operational Control, Financial Control: the share entered on the facility's row when the approach allows it,
+     else 100. No entity is needed.
    * Equity Share: the share entered on the facility's row (``settings.facilities[].sharePct``, 0 to 100). With none
      entered, the equity % of the entity it was tied to before PRO-20 carries over (``carried_share``: the reviewer's
      mapping, else the one entity naming it; read time, nothing rewritten). A facility with neither is **unmapped**: never 0 or 100 silently. Its line has no share-adjusted figure, counts 0 in
@@ -84,6 +85,24 @@ def share_pct(value: Any) -> float | None:
     return float(value) if 0.0 <= value <= 100.0 else None
 
 
+def allowed(approach: str | None, pct: float, jv: float | None = None) -> bool:
+    """Whether a facility can have this share under the approach (``jv``: its joint venture %, if it is one)."""
+
+    if approach == OPERATIONAL:
+        return pct in (0.0, 100.0)
+    if approach == FINANCIAL:
+        return pct in (0.0, 100.0) or (jv is not None and pct == jv)
+    return True
+
+
+def joint_ventures(settings: Mapping[str, Any] | None) -> dict[str, float | None]:
+    """``{facility id: its joint venture %, or None}`` for every named facility of the boundary list."""
+
+    raw = (settings or {}).get("facilities") if isinstance(settings, Mapping) else None
+    return {facility_anchor_id(f): share_pct(f.get("jointVenturePct"))
+            for f in (raw if isinstance(raw, list) else []) if isinstance(f, dict) and f.get("name")}
+
+
 def facility_shares(settings: Mapping[str, Any] | None) -> dict[str, float | None]:
     """``{facility id: the share entered on its row, or None}`` for every named facility of the boundary list."""
 
@@ -125,7 +144,7 @@ async def load_basis(db: AsyncSession, engagement_id: uuid.UUID | str,
                                 if r["item_key"] == APPROACH_FIELD or str(r["item_key"]).startswith(ENTITY_PREFIX)})
     if found is None:
         return None  # no approach: every share is 100
-    return {**found, "facility_shares": facility_shares(settings),
+    return {**found, "facility_shares": facility_shares(settings), "facility_jv": joint_ventures(settings),
             "mapping": await consolidation_mapping.current(db, engagement_id)}
 
 
@@ -143,8 +162,9 @@ def default_share() -> Share:
 
 
 def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, facility_id: str | None = None) -> Share:
-    """One facility's share under the accepted approach: 100 under either control approach, the share entered on its row
-    under Equity Share (none entered: unmapped), and 100 when no approach is accepted."""
+    """One facility's share under the accepted approach: under either control approach the share entered on its row when
+    the approach allows it, else 100; under Equity Share the share entered (none entered: unmapped); 100 when no
+    approach is accepted."""
 
     if not basis:
         return default_share()
@@ -152,7 +172,12 @@ def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, facility
     source: dict[str, Any] = {"kind": "methodology", "field": APPROACH_FIELD, "approach": approach,
                               "facility": facility_name}
     if approach in CONTROL:
-        return Share(100.0, {**source, "basis": "control"})
+        entered = (basis.get("facility_shares") or {}).get(facility_id) if facility_id else None
+        jv = (basis.get("facility_jv") or {}).get(facility_id) if facility_id else None
+        counted = effective(approach, entered, jv)
+        assert counted is not None
+        return Share(counted, {**source, "basis": "control" if counted == 100.0 else "facility_share"},
+                     excluded=counted == 0.0)
     pct = (basis.get("facility_shares") or {}).get(facility_id) if facility_id else None
     if pct is None:  # read-time carry-over for engagements saved before PRO-20: the facility's entity's equity %
         pct = carried_share(basis, facility_name, facility_id)
@@ -182,20 +207,24 @@ def carried_share(basis: Mapping[str, Any] | None, facility_name: str | None,
 
 
 # --- the share list on Methodology review: its labels and its one Accept -------------------------------------------
-def _entered(settings: Mapping[str, Any] | None, basis: Mapping[str, Any] | None) -> dict[str, float | None]:
-    """Each facility's entered share, or its carried-over entity equity % when none is entered."""
+def _entered(approach: str | None, settings: Mapping[str, Any] | None,
+             basis: Mapping[str, Any] | None) -> dict[str, float | None]:
+    """Each facility's entered share, or under Equity Share its carried-over entity equity % when none is entered."""
 
     names = {facility_anchor_id(f): f.get("name") for f in ((settings or {}).get("facilities") or [])
              if isinstance(f, dict) and f.get("name")}
-    return {k: v if v is not None else carried_share(basis, names.get(k), k)
+    return {k: v if v is not None or approach != EQUITY else carried_share(basis, names.get(k), k)
             for k, v in facility_shares(settings).items()}
 
 
-def effective(approach: str | None, entered: float | None) -> float | None:
-    """The share a facility counts at, as the list shows it (None: Equity Share with none entered)."""
+def effective(approach: str | None, entered: float | None, jv: float | None = None) -> float | None:
+    """The share a facility counts at, as the list shows it (None: Equity Share with none entered). Under a control
+    approach a share the approach does not allow is not read: 100."""
 
-    if approach is None or approach in CONTROL:
+    if approach is None:
         return 100.0
+    if approach in CONTROL:
+        return entered if entered is not None and allowed(approach, entered, jv) else 100.0
     return entered
 
 
@@ -219,8 +248,9 @@ def list_view(approach: str | None, settings: Mapping[str, Any] | None,
     stored = _stored((settings or {}).get(ACCEPTED_KEY) if isinstance(settings, Mapping) else None)
     same = stored is not None and stored["approach"] == approach
     rows: list[dict[str, Any]] = []
-    for facility_id, entered in _entered(settings, basis).items():
-        pct = effective(approach, entered)
+    ventures = joint_ventures(settings)
+    for facility_id, entered in _entered(approach, settings, basis).items():
+        pct = effective(approach, entered, ventures.get(facility_id))
         row: dict[str, Any] = {"facility_id": facility_id, "share_pct": pct, "entered_pct": entered,  # entered or carried
                                "changed_from_pct": None, "corrected_from_pct": None}
         if approach is not None and not same:
@@ -260,9 +290,10 @@ def accept_record(approach: str | None, settings: Mapping[str, Any] | None, by: 
         raise AcceptRefused("no_approach_confirmed", "Accept the organizational boundary approach first.")
     names = {facility_anchor_id(f): str(f.get("name")) for f in (settings or {}).get("facilities") or []
              if isinstance(f, dict) and f.get("name")}
-    shares = {k: effective(approach, v) for k, v in _entered(settings, basis).items()}
+    ventures = joint_ventures(settings)
+    shares = {k: effective(approach, v, ventures.get(k)) for k, v in _entered(approach, settings, basis).items()}
     if not shares:
-        raise AcceptRefused("no_facilities", "Add a facility to the organizational boundary first.")
+        raise AcceptRefused("no_facilities", "No facility is listed in the organizational boundary yet.")
     missing = [names[k] for k, v in shares.items() if v is None]
     if missing:
         raise AcceptRefused("facility_share_missing",

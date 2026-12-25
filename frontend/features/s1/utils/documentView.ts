@@ -336,19 +336,3 @@ export function decisionFromEdit(before: EvidenceItem, after: EvidenceItem, prio
   }
   return changed ? decision : null;
 }
-
-/** Facilities named on bills that match no Setup facility yet (one entry per name). */
-export function unmatchedFacilities(
-  facts: Map<string, DocumentFacts>,
-  facilities: FacilityOption[],
-  company?: string | null
-): { name: string; address: string | null }[] {
-  const seen = new Map<string, { name: string; address: string | null }>();
-  facts.forEach((fact) => {
-    const name = fact.facilityName ?? fact.address;
-    if (!name || matchFacility(fact.facilityName, fact.address, facilities, company)) return;
-    const key = name.trim().toLowerCase();
-    if (!seen.has(key)) seen.set(key, { name: name.trim(), address: fact.address });
-  });
-  return [...seen.values()];
-}

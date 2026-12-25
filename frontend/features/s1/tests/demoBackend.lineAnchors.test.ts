@@ -20,7 +20,7 @@ describe("the demo checks new line anchors like the server", () => {
   it("refuses an unknown facility, a name with no letters, and an engagement with no facilities", () => {
     expect(newLineProblem(engagement, [line({ anchor_id: "fac-gone" })])).toMatch(/isn't in Methodology review/);
     expect(newLineProblem(engagement, [line({ level2_label: "燃料" })])).toMatch(/letters or numbers/);
-    expect(newLineProblem({ ...engagement, facilities: [] }, [line()])).toMatch(/Add a facility in Methodology review first/);
+    expect(newLineProblem({ ...engagement, facilities: [] }, [line()])).toMatch(/Accept the company's facility list in Methodology review first/);
   });
   it("allows a company-wide contractual line and a contractual line on a facility, and refuses company for others", () => {
     const none = { ...engagement, facilities: [] } as unknown as EngagementConfig;

@@ -1,3 +1,4 @@
+import type { FacilityOption } from "../types";
 import { api } from "../../../lib/api";
 import { NO_REASON, type AiExplanation } from "./aiExplanation";
 
@@ -277,7 +278,20 @@ export interface FacilityShares {
   rows: FacilityShareRow[];
 }
 
+/** One facility of the company's list, with where the documents name it. */
+export type SuggestedFacility = FacilityOption & { source: { documentId: string; fileName: string; quote: string } };
+
+/** The company's facility list as its documents give it (PRO-121). "pending": it waits for the box's Accept. */
+export interface FacilityList {
+  state: "pending" | "accepted" | "none";
+  signature: string;
+  facilities: SuggestedFacility[];
+  /** Facilities the company lists as out of scope: not in the list. */
+  excluded: { name: string }[];
+}
+
 export interface MethodologyReviewData {
+  facilityList?: FacilityList;
   /** The facility share list (PRO-20). Absent on a server that does not send it. */
   facilityShares?: FacilityShares;
   /** The page's boxes, in order. Empty only on a server that does not send them. */
@@ -349,9 +363,24 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
   };
 }
 
-/** The one Accept for the whole facility share list. A 409 (no approach accepted, a share missing) throws an ApiError with the server's sentence. */
-export async function acceptFacilityShares(engagementId: string): Promise<FacilityShares> {
-  return readFacilityShares(await api<WireFacilityShares>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: {} }));
+type WireSource = { document_id?: string | null; file_name?: string | null; quote?: string | null };
+type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities: (FacilityOption & { source: WireSource })[] };
+
+function readFacilityList(wire: WireFacilityList): FacilityList {
+  return {
+    ...wire,
+    facilities: wire.facilities.map((f) => ({ ...f, source: { documentId: f.source.document_id ?? "", fileName: f.source.file_name ?? "", quote: f.source.quote ?? "" } })),
+  };
+}
+
+/** The one Accept for the whole facility list: with the suggested list, it takes over the facility list (the answer's
+ *  `facilities`). A 409 (no approach accepted, a share missing, the list changed) throws an ApiError with the server's sentence. */
+export async function acceptFacilityShares(
+  engagementId: string,
+  suggested?: { signature: string; facilities: FacilityOption[] }
+): Promise<FacilityShares & { facilities?: FacilityOption[] }> {
+  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[] }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: suggested ?? {} });
+  return { ...readFacilityShares(wire), ...(wire.facilities ? { facilities: wire.facilities } : {}) };
 }
 
 /** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */
@@ -366,9 +395,11 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
     boxes?: WireBox[];
     unplaced_notes?: WireUnplaced[];
     facility_shares?: WireFacilityShares;
+    facility_list?: WireFacilityList;
   }>(base(engagementId));
   return {
     ...(wire.facility_shares ? { facilityShares: readFacilityShares(wire.facility_shares) } : {}),
+    ...(wire.facility_list ? { facilityList: readFacilityList(wire.facility_list) } : {}),
     boxes: (wire.boxes ?? []).map(readBox),
     unplacedNotes: (wire.unplaced_notes ?? []).map((n) => ({ notesKey: n.notes_key, notesCount: n.notes_count, latestNoteAt: n.latest_note_at ?? null })),
     autoRead: wire.auto_read ?? null, ai: wire.ai, groups: wire.groups, rowGroups: wire.row_groups, catalog: wire.catalog.map(readDef), fields: wire.fields.map(readRecord) };

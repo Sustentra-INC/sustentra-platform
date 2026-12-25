@@ -63,7 +63,7 @@ def basis(approach: str, shares: dict[str, float | None] | None = None) -> dict[
 
 
 EQUITY = basis("Equity Share", {A: 100.0, B: 50.0, C: 0.0})
-FINANCIAL = basis("Financial Control", {A: 10.0, B: 80.0, C: 0.0})  # an entered share is not read under control
+FINANCIAL = basis("Financial Control", {A: 10.0, B: 80.0, C: 55.0})  # shares the approach does not allow are not read
 OPERATIONAL = basis("Operational Control")
 # Setup's shares are made different from every answer above, to show the approach wins over them
 SETUP = {A: 10.0, B: 80.0, C: 100.0}
@@ -218,7 +218,7 @@ def test_where_each_share_comes_from_is_on_the_line_and_in_the_trace() -> None:
     assert response["calculation_line_inputs"]["consolidation_approach"] == "Equity Share"
 
 
-# --- financial control and operational control: every facility in the boundary counts 100% (Sky, 15 Dec) -------------
+# --- financial control and operational control: a facility counts 0 or 100% (Claire, 24 Dec) -------------
 FULL_CO2E = 53.1145 + 21.2458 + 10.6229 + 11.48162  # 96.46482: the four lines in full
 
 
@@ -609,10 +609,10 @@ def test_facility_shares_read_the_boundary_list_and_ignore_hostile_rows() -> Non
     assert cb.resolve(None, "Plant") == cb.Share(100.0, {"kind": "default", "field": "consolidation_approach"})
 
 
-def test_zero_is_outside_the_boundary_under_equity_and_never_under_control() -> None:
+def test_zero_is_outside_the_boundary_under_every_approach() -> None:
     assert cb.resolve(basis("Equity Share", {"p": 0.0}), "P", "p").excluded is True
-    assert cb.resolve(basis("Operational Control", {"p": 0.0}), "P", "p").excluded is False
-    assert cb.resolve(basis("Financial Control", {"p": 0.0}), "P", "p").pct == 100.0
+    assert cb.resolve(basis("Operational Control", {"p": 0.0}), "P", "p").excluded is True
+    assert cb.resolve(basis("Financial Control", {"p": 0.0}), "P", "p").pct == 0.0
     assert cb.resolve(None, "P").excluded is False
 
 

@@ -76,11 +76,14 @@ SETTINGS_KEYS = frozenset(
         # PRO-20: the facility share list's Accept on Methodology review (consolidation_basis.accept_record). Changed
         # only through that Accept.
         "facilityShares",
+        # PRO-121: the reviewer's edits of the suggested facility list, and which list was accepted
+        "facilityDraft",
+        "facilityList",
     }
 )
 # Settings the Evidence actions own: a save through Setup never writes, drops or brings back any of them.
 ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories",
-                         "facilityShares")
+                         "facilityShares", "facilityList")
 MAX_SETTINGS_BYTES = 64 * 1024
 MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024  # a cheap guard before the setup keys are processed
 _NOT_FOUND = HTTPException(status_code=404, detail="Engagement not found.")
@@ -107,6 +110,11 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
         validate_recalculation_settings(value["recalculation"])
     if "facilities" in value:
         validate_facilities(value["facilities"])
+    if value.get("facilityDraft") is not None:
+        draft = value["facilityDraft"]
+        if not isinstance(draft, dict) or not isinstance(draft.get("signature"), str):
+            raise ValueError("facilityDraft must hold the suggested list's signature and facilities")
+        validate_facilities(draft.get("facilities"))
     if "outOfScopeDataPoints" in value:
         validate_out_of_scope(value["outOfScopeDataPoints"])
     return value

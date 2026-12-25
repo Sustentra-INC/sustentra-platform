@@ -39,6 +39,7 @@ from typing import Any, Literal, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -57,12 +58,16 @@ from backend.app.api import documents as documents_api
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api import evidence_tree as evidence_tree_api
 from backend.app.api.evidence_tree import document_decisions
+from backend.app.api.company_column import WORKBOOK_KINDS
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
+from backend.app.services import calculation_lines, facility_list
+from backend.app.services.company_column import locate as company_locator
+from backend.app.services.engagement_recalculation_service import setup_facilities, validate_facilities
 from backend.app.services import calc_line_review as line_store
 from backend.app.services import methodology_issues as issues
 from backend.app.services.company_column import column as company_column
@@ -105,6 +110,11 @@ class ResolveBody(_Body):
 
 class RowBody(_Body):
     group: Literal["entities", "factor:scope1", "factor:scope2", "gwp"]
+
+
+class FacilityAcceptBody(_Body):
+    signature: str | None = None
+    facilities: list[dict[str, Any]] | None = None
 
 
 class _Declined(HTTPException):
@@ -447,7 +457,70 @@ async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[
             for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
 
 
-async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> None:
+# (document id, content hash) -> the facility rows of a workbook, so a page load parses each file once.
+_WORKBOOK_ROWS: dict[tuple[str, str], list[dict[str, Any]]] = {}
+_WORKBOOK_ROWS_MAX = 128
+
+
+def _workbook_rows(document: dict[str, Any]) -> list[dict[str, Any]]:
+    """The facility rows of one stored workbook (none for any other file, or one that cannot be read)."""
+
+    try:
+        storage = documents_api.current_upload_service().storage_service
+        uri = str(document.get("storage_uri") or "")
+        owner = document.get("org_id")
+        if not uri or (owner is not None and not storage.is_owned_by(uri, str(owner))):
+            return []
+        path = storage.resolve_storage_uri(uri)
+        if ParserService.parser_kind(path, document.get("mime_type")) not in WORKBOOK_KINDS:
+            return []
+        document_id = str(document["document_id"])
+        key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri))
+        if key not in _WORKBOOK_ROWS:
+            grid = company_locator.parse_workbook(path, document_id, document.get("mime_type"))
+            if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
+                _WORKBOOK_ROWS.clear()
+            _WORKBOOK_ROWS[key] = facility_list.from_grid(grid, document_id, document.get("file_name"))
+        return _WORKBOOK_ROWS[key]
+    except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
+        logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",
+                                            document.get("document_id"), type(exc).__name__)
+        return []
+
+
+async def _loaded(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> Any:
+    """The Evidence tree's loaded documents, or None when they cannot be read (the page opens without them)."""
+
+    try:
+        service = evidence_tree_api._service()
+        loaded, _ = await evidence_tree_api.loaded_for(db, engagement, user, service,
+                                                       await service.cache_stamp(db, engagement))
+        return loaded
+    except Exception:
+        logging.getLogger(__name__).warning("methodology: could not read where the documents are placed", exc_info=True)
+        return None
+
+
+async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], loaded: Any,
+                                stored: dict[str, Any]) -> dict[str, Any]:
+    """The company's facility list as its documents give it (``services/facility_list``). Set-aside documents are not
+    read; a workbook is read when it is a summary document (Block 1 types and facility lists)."""
+
+    docs = list(loaded.docs) if loaded is not None else []
+    tables: list[dict[str, Any]] = []
+    for doc in docs:
+        if doc.canonical_type_id in calculation_lines.SUMMARY_TYPES or doc.canonical_type_id in facility_list.LIST_TYPES:
+            tables += await run_in_threadpool(_workbook_rows, doc.document)
+    return facility_list.suggest(facility_list.from_records(docs), tables, facility_list.from_entities(stored),
+                                 setup_facilities(engagement.get("settings")))
+
+
+def _facility_list_view(suggestion: dict[str, Any], settings: dict[str, Any] | None) -> dict[str, Any]:
+    return {"state": facility_list.state_of(suggestion, settings), **suggestion}
+
+
+async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, loaded: Any,
+                         excluded: list[dict[str, Any]]) -> None:
     """Suggest what Setup and the supporting documents already say (``services/methodology_known``). Nothing is
     decided: the values are pending suggestions, and a field a reviewer decided or the AI suggested is left alone. Only
     a writer on an active engagement (a provider_admin only reads). A documents read that fails leaves the suggestions
@@ -455,16 +528,10 @@ async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: Cur
 
     if user.role == "provider_admin" or engagement.get("status") != "active":
         return
-    placed: dict[str, list[dict[str, str]]] | None = None
-    try:
-        service = evidence_tree_api._service()
-        loaded, _ = await evidence_tree_api.loaded_for(db, engagement, user, service, await service.cache_stamp(db, engagement))
-        placed = known.placed_categories(loaded, engagement.get("settings"))
-    except Exception:  # the page must open without it
-        logging.getLogger(__name__).warning("methodology: could not read where the documents are placed", exc_info=True)
+    placed = None if loaded is None else known.placed_categories(loaded, engagement.get("settings"))
     try:
         async with db.begin_nested():  # a failed refresh is rolled back alone; the page still opens
-            await known.refresh(db, engagement, user.id, known.known(engagement, placed or {}),
+            await known.refresh(db, engagement, user.id, known.known(engagement, placed or {}, excluded),
                                 evidence=placed is not None, now=_now())
     except Exception:
         logging.getLogger(__name__).warning("methodology: could not suggest from Setup and the documents", exc_info=True)
@@ -477,7 +544,9 @@ async def get_methodology_review(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     engagement = await _visible(db, engagement_id, user)
-    await _refresh_known(db, engagement, user)
+    loaded = await _loaded(db, engagement, user)
+    suggestion = await _suggested_facilities(db, engagement, loaded, await _all_records(db, engagement))
+    await _refresh_known(db, engagement, user, loaded, suggestion["excluded"])
     stored = {row["item_key"]: row["payload"]
               for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)}
     meta = {**rules.new_meta(), **stored.get(rules.META_KEY, {})}
@@ -511,6 +580,8 @@ async def get_methodology_review(
         "ef_sources": ef_source.choice_from_records(stored),
         # PRO-20: the Organizational boundary box's share column (one row per facility) and the list's one Accept
         "facility_shares": await _facility_shares(db, engagement, stored),
+        # PRO-121: the company's facility list as its documents give it, and whether it waits for Accept
+        "facility_list": _facility_list_view(suggestion, engagement.get("settings")),
         "ai": await ai_status(db, engagement, user),
     }
 
@@ -604,21 +675,62 @@ async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored:
     return consolidation_basis.list_view((basis or {}).get("approach"), engagement.get("settings"), basis)
 
 
+def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], body: FacilityAcceptBody | None,
+               user: CurrentUser) -> dict[str, Any]:
+    """The settings with the company's list in place of the facility list. ``body.facilities`` is the suggested list as
+    the reviewer left it: any field edited, any facility removed, none added."""
+
+    if body is None or body.facilities is None or body.signature != suggestion["signature"]:
+        raise HTTPException(status_code=409, detail={
+            "code": "facility_list_changed",
+            "message": "The company's facility list changed. Reload the page and accept it again."})
+    suggested = {f["facilityId"]: f for f in suggestion["facilities"]}
+    chosen = body.facilities
+    given = [str(f.get("facilityId")) for f in chosen]
+    if not chosen or len(set(given)) != len(given) or any(i not in suggested for i in given):
+        raise HTTPException(status_code=422, detail="Accept the facilities of the company's list only.")
+    facilities = [{**{k: v for k, v in f.items() if k != "source" and v not in (None, "")},
+                   "listKey": suggested[str(f["facilityId"])]["listKey"]} for f in chosen]
+    try:
+        validate_facilities(facilities)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if any(not str(f.get("name") or "").strip() for f in facilities):
+        raise HTTPException(status_code=422, detail="Every facility needs a name.")
+    out = {k: v for k, v in settings.items() if k != facility_list.DRAFT_KEY}
+    out["facilities"] = facilities
+    out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now())}
+    return out
+
+
 @router.post("/engagements/{engagement_id}/methodology-review/facility-shares/accept", response_model=dict[str, Any])
 async def accept_facility_shares(
     request: Request,
+    body: FacilityAcceptBody | None = None,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
-    """PRO-20: the one Accept of the facility share list in the Organizational boundary box. Records the shares as they
-    stand under the accepted approach (``settings.facilityShares``), audited."""
+    """The one Accept of the facility list in the Organizational boundary box. While the company's list (read from its
+    documents) waits, the facilities sent take over ``settings.facilities`` (PRO-121); then the shares are recorded as
+    they stand under the accepted approach (``settings.facilityShares``, PRO-20). Audited."""
 
     with _busy():
         locked = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
     settings = dict(locked.get("settings") or {})
+    stored = await _all_records(db, engagement)
+    suggestion = await _suggested_facilities(db, locked, await _loaded(db, locked, user), stored)
+    if facility_list.state_of(suggestion, settings) == "pending":
+        settings = _take_over(settings, suggestion, body, user)
     basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
     approach = (basis or {}).get("approach")
+    for facility in settings.get("facilities") or [] if body is not None and body.facilities else []:
+        entered = consolidation_basis.share_pct(facility.get("sharePct"))
+        if entered is not None and not consolidation_basis.allowed(
+                approach, entered, consolidation_basis.share_pct(facility.get("jointVenturePct"))):
+            raise HTTPException(status_code=409, detail={
+                "code": "facility_share_not_allowed",
+                "message": f"{facility.get('name')}: {entered:g}% is not a share under {approach}."})
     try:
         record = consolidation_basis.accept_record(approach, settings, str(user.id), stamp(_now()), basis)
     except consolidation_basis.AcceptRefused as exc:
@@ -631,7 +743,8 @@ async def accept_facility_shares(
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
-    return consolidation_basis.list_view(approach, settings, basis)
+    return {**consolidation_basis.list_view(approach, settings, basis),
+            "facilities": settings.get("facilities") or []}
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/{field_id}/edit", response_model=dict[str, Any])

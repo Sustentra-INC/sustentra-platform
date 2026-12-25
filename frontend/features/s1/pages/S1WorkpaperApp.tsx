@@ -38,7 +38,6 @@ import {
   BACKEND_TYPE_IDS,
   decisionFromEdit,
   documentFacts,
-  unmatchedFacilities,
 } from "../utils/documentView";
 import { ExtractionReview } from "../components/ExtractionReview";
 import type { RereadState } from "../components/EvidenceTree";
@@ -2110,11 +2109,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         : null,
     [dataMode, engagement, evidenceView, reviewValuesView, requests.asks, verification.examinations, verification.findings, auditIntents, evidenceEvents, methodology.log]
   );
-  const foundFacilities = useMemo(
-    () => (dataMode === "backend" ? unmatchedFacilities(facts, engagement.facilities, engagement.clientName) : []),
-    [dataMode, facts, engagement.facilities, engagement.clientName]
-  );
-
   if (!mounted) {
     return <div className="s1-signin" aria-hidden />;
   }
@@ -2354,7 +2348,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               onChange: changeEngagement,
               gridRegions: dataMode === "backend" ? gridRegions : undefined,
               lookupZip: dataMode === "backend" ? lookupEgridZip : undefined,
-              foundFacilities,
               readOnly: setupReadOnly,
               save: engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined,
             }}

@@ -40,6 +40,7 @@ export const SETTINGS_KEYS = [
   // Not a Setup field, but PATCH replaces `settings`, so it must round-trip or a Setup save wipes it.
   "recalculation",
   "outOfScopeDataPoints",
+  "facilityDraft",
 ] as const satisfies readonly (keyof EngagementConfig)[];
 
 /** Read from `settings` but never sent back. The reviewers' Evidence lines change only through the Evidence

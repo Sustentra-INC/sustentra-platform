@@ -38,7 +38,7 @@ Size: the stored settings (without the four server-owned keys) must be at most 6
 { "facilityId": "fac-kc01", "name": "Kent Cannery", "address": "12 Dock Rd, Kent WA 98032", "gridRegion": "NWPP", "accountNumbers": ["4417-2290-31"], "meterNumbers": ["M-88231"] }
 ```
 
-`facilityId` and `name` are chosen by the client and kept as sent. `gridRegion` must be a known eGRID subregion (`GET /api/v1/reference/recalculation` -> `egrid_subregions`), else `422`. Account and meter numbers are checked for format and count (at most a fixed number per facility); a bad one is `422` with a sentence.
+`facilityId` and `name` are chosen by the client and kept as sent. `gridRegion` must be a known eGRID subregion (`GET /api/v1/reference/recalculation` -> `egrid_subregions`), else `422`. Account and meter numbers are checked for format and count (at most a fixed number per facility); a bad one is `422` with a sentence. `sharePct` and `jointVenturePct` (0 to 100) and `listKey` are optional. `[PRO-121]` The list comes from the company's documents through Methodology review's Accept (see `methodology-review.md`, `facility_list`); `settings.facilityDraft` holds the reviewer's edits of the suggested list (same facility shape, plus its `signature`) and `settings.facilityList` which list was accepted (written only by that Accept).
 
 ### clientContacts (each entry)
 

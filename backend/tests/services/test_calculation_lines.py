@@ -942,9 +942,9 @@ def test_a_facility_without_a_facility_id_is_anchored_by_its_name() -> None:
 
 
 def test_an_engagement_with_no_facilities_refuses_facility_lines_but_not_company_wide_ones() -> None:
-    _refused([_line()], "Add a facility in Setup first", facilities=[])
+    _refused([_line()], "Accept the company's facility list in Methodology review first", facilities=[])
     _refused([_line(category="contractual", level2_label="PPAs", anchor_id="fac-kc01")],
-             "Add a facility in Setup first", facilities=[])
+             "Accept the company's facility list in Methodology review first", facilities=[])
     _check([_line(category="contractual", level2_label="PPAs", anchor_kind="company", anchor_id=None)],
            facilities=[])
     _check([_line()], stored={"s1:stationary:propane:fac-kc01"}, facilities=[])  # already stored: left alone

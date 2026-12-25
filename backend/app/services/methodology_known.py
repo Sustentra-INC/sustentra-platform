@@ -1,17 +1,18 @@
 """Methodology review values the engagement already knows (no AI, no cost).
 
-Setup holds the reporting period, the data scope and the facilities; the supporting documents show which emission
-categories have evidence. This module turns that into suggestions on the Methodology review fields, through the same
+Setup holds the reporting period and the data scope; the supporting documents show which emission categories have
+evidence and which facilities the company lists as out of scope. This module turns that into suggestions on the Methodology review fields, through the same
 suggestion mechanism the AI read uses (``methodology_review.with_suggestion``): a suggestion is only a proposal, the
 reviewer still accepts, edits or rejects it, and a field a reviewer decided is never touched.
 
 Origins (``suggestion.origin``), shown to the reviewer as "From Engagement setup" / "From supporting documents", never
 with the AI marker:
 
-    setup     reporting_period, scopes:covered, boundary:entities
+    setup     reporting_period, scopes:covered
     evidence  category:scope1:{stationary,mobile,fugitive}, category:{location,market}:{electricity,heating,steam,cooling}
               "Yes" (included) when at least one supporting document is placed in the category; the documents are
               listed on the suggestion (``documents``, at most ``MAX_DOCUMENTS``, and ``documents_total``).
+              exclusion:boundary: the names of the facilities the company's documents list as out of scope.
 
 Rules of ``refresh``: a field with an AI or rules suggestion keeps it; a field a reviewer decided (accepted, edited or
 rejected) is never changed; a suggestion of this module is rewritten when what it came from changed and removed when
@@ -25,7 +26,7 @@ engagement and the placed documents.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -45,7 +46,7 @@ YES = "Yes"
 
 PERIOD_ID = "reporting_period"
 SCOPES_ID = rules.SCOPES_ID
-ENTITIES_ID = rules.BOUNDARY_SENTENCE_ID
+EXCLUSION_ID = "exclusion:boundary"
 
 _SCOPE1_CATEGORIES = ("stationary", "mobile", "fugitive")
 _PURCHASED = ("electricity", "heating", "steam", "cooling")
@@ -75,16 +76,6 @@ def _setup_value(engagement: Mapping[str, Any], field_id: str) -> Any:
         digits = set(_DIGITS.findall(text)) if isinstance(text, str) else set()
         options = [*(["Scope 1"] if "1" in digits else []), *(rules.SCOPE_2_BOTH if "2" in digits else [])]
         return [{"option": o, "wording": ""} for o in options] or None
-    if field_id == ENTITIES_ID:
-        parts = []
-        for facility in settings.get("facilities") or []:
-            if not isinstance(facility, Mapping):
-                continue
-            name = " ".join(str(facility.get("name") or "").split())
-            address = " ".join(str(facility.get("address") or "").split())
-            if name:
-                parts.append(f"{name} ({address})" if address else name)
-        return "; ".join(parts)[:rules.MAX_TEXT] or None
     return None
 
 
@@ -92,7 +83,7 @@ def from_setup(engagement: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """Field id -> suggestion for what Engagement setup already says. A field Setup leaves empty is not listed."""
 
     out: dict[str, dict[str, Any]] = {}
-    for field_id, label in ((PERIOD_ID, "Reporting period"), (SCOPES_ID, "Data scope"), (ENTITIES_ID, "Facilities")):
+    for field_id, label in ((PERIOD_ID, "Reporting period"), (SCOPES_ID, "Data scope")):
         value = _setup_value(engagement, field_id)
         if value is not None:
             out[field_id] = _suggestion(value, ORIGIN_SETUP, **{"from": f"{SETUP_LABEL} · {label}"})
@@ -141,8 +132,22 @@ def from_evidence(placed: Mapping[str, list[dict[str, str]]]) -> dict[str, dict[
     return out
 
 
-def known(engagement: Mapping[str, Any], placed: Mapping[str, list[dict[str, str]]]) -> dict[str, dict[str, Any]]:
-    return {**from_setup(engagement), **from_evidence(placed)}
+def from_excluded(excluded: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The facilities the company lists as out of scope, as a suggestion for the boundary exclusions."""
+
+    if not excluded:
+        return {}
+    documents = list({str(e["source"].get("document_id") or ""):
+                      {"document_id": str(e["source"].get("document_id") or ""),
+                       "file_name": str(e["source"].get("file_name") or "")} for e in excluded}.values())
+    value = "; ".join(str(e["name"]) for e in excluded)[:rules.MAX_TEXT]
+    return {EXCLUSION_ID: _suggestion(value, ORIGIN_EVIDENCE, **{"from": EVIDENCE_LABEL},
+                                      documents=documents[:MAX_DOCUMENTS], documents_total=len(documents))}
+
+
+def known(engagement: Mapping[str, Any], placed: Mapping[str, list[dict[str, str]]],
+          excluded: Sequence[Mapping[str, Any]] = ()) -> dict[str, dict[str, Any]]:
+    return {**from_setup(engagement), **from_evidence(placed), **from_excluded(excluded)}
 
 
 def _same(a: Mapping[str, Any] | None, b: Mapping[str, Any] | None) -> bool:

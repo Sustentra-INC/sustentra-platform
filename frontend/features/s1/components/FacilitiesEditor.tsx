@@ -1,8 +1,10 @@
 "use client";
 
-import { IconBuilding, IconPin, IconPlus, IconTrash } from "./icons";
+import { useState } from "react";
 
-import type { FacilityShares } from "../api/methodologyReview";
+import { IconBuilding, IconPin, IconTrash } from "./icons";
+
+import type { FacilityList, FacilityShares, SourceAt } from "../api/methodologyReview";
 import type { EngagementConfig, FacilityOption } from "../types";
 import { numbersOf, sharedNumberNote, sharedNumbers } from "../utils/facilityNumbers";
 import { Dropdown } from "./Dropdown";
@@ -13,6 +15,10 @@ import { ZipRegionHint } from "./ZipRegionHint";
  * The facility list: name, street address, grid region, account and meter numbers. It feeds document placement and
  * Scope 2, and is edited on Methodology review (the "Facilities in the organizational boundary" box). Edits go
  * through the engagement, so they save with the rest of Engagement setup's data.
+ *
+ * PRO-121: facilities only come from the company's documents. While the list read from them (`list`, state
+ * "pending") waits, the box shows it: its fields can be edited and a facility removed (saved as `facilityDraft`),
+ * and the box's one Accept puts it in place of the facility list. There is no adding by hand.
  *
  * PRO-20: with `shares` (Methodology review), each row has a Share (%) cell under a header that names the approach, the
  * "Changed from" / "Corrected from" labels, and one Accept for the whole list. A plain placeholder for Debo to restyle.
@@ -27,11 +33,52 @@ export function facilityAnchor(f: Pick<FacilityOption, "facilityId" | "name">): 
   return `name-${slug || "none"}`;
 }
 
-let facilitySeq = 0;
-/** A new facility's id: unique within the engagement, stable once saved. */
-function newFacilityId(): string {
-  facilitySeq += 1;
-  return `facility-${Date.now().toString(36)}-${facilitySeq}`;
+const OPERATIONAL = "Operational Control";
+const FINANCIAL = "Financial Control";
+
+/** The share under a control approach (Claire, row 6): 0 or 100, or under Financial Control the joint venture's %. A
+ *  share the approach does not allow is not read: 100 (the server's `consolidation_basis.effective`). */
+function ControlShare({ facility, approach, label, onChange }: { facility: FacilityOption; approach: string; label: string; onChange: (patch: Partial<FacilityOption>) => void }) {
+  const financial = approach === FINANCIAL;
+  const venture = facility.jointVenturePct;
+  const [marking, setMarking] = useState(false);
+  const isVenture = financial && venture != null && facility.sharePct === venture;
+  const value = marking || (isVenture && venture !== 0 && venture !== 100) ? "jv" : facility.sharePct === 0 ? "0" : "100";
+  return (
+    <>
+      <Dropdown
+        ariaLabel={label}
+        value={value}
+        onChange={(v) => {
+          setMarking(v === "jv");
+          if (v !== "jv") onChange({ sharePct: Number(v) });
+          else if (venture != null) onChange({ sharePct: venture });
+        }}
+        options={[
+          { value: "100", label: "100%" },
+          { value: "0", label: "0%" },
+          ...(financial ? [{ value: "jv", label: venture != null ? `${pct(venture)} (joint venture)` : "Joint venture" }] : []),
+        ]}
+      />
+      {value === "jv" ? (
+        <input
+          className="s1-input"
+          type="number"
+          min={0}
+          max={100}
+          step="any"
+          aria-label={`Joint venture %, ${facility.name || "facility"}`}
+          value={venture ?? ""}
+          onChange={(e) => {
+            const n = e.target.value === "" ? undefined : Number(e.target.value);
+            const next = n !== undefined && Number.isFinite(n) ? n : undefined;
+            setMarking(true);
+            onChange({ jointVenturePct: next, sharePct: next });
+          }}
+        />
+      ) : null}
+    </>
+  );
 }
 
 export function FacilitiesEditor({
@@ -39,10 +86,11 @@ export function FacilitiesEditor({
   onChange,
   gridRegions,
   lookupZip,
-  foundFacilities = [],
   readOnly = false,
   shares,
-  onAcceptShares,
+  list,
+  onAccept,
+  onOpenDocument,
 }: {
   engagement: EngagementConfig;
   onChange: (next: EngagementConfig) => void;
@@ -50,33 +98,43 @@ export function FacilitiesEditor({
   gridRegions?: { code: string; name: string }[];
   /** eGRID subregions for a ZIP code (backend mode), to suggest each facility's grid region. */
   lookupZip?: (zip: string) => Promise<string[]>;
-  /** Facilities named on uploaded bills that match no facility yet. */
-  foundFacilities?: { name: string; address: string | null }[];
   readOnly?: boolean;
   /** The share column (Methodology review only): the server's view of the list. */
   shares?: FacilityShares;
-  /** The one Accept for the whole share list. */
-  onAcceptShares?: () => void;
+  /** The company's facility list as its documents give it (Methodology review only). */
+  list?: FacilityList;
+  /** The one Accept for the whole list; with the suggested list when it is the one waiting. */
+  onAccept?: (suggested?: { signature: string; facilities: FacilityOption[] }) => void;
+  onOpenDocument?: (documentId: string, at?: SourceAt) => void;
 }) {
-  const set = (facilities: FacilityOption[]) => onChange({ ...engagement, facilities });
-  function addFacility(seed?: { name: string; address: string | null }) {
-    set([...engagement.facilities, { facilityId: newFacilityId(), name: seed?.name ?? "New facility", ...(seed?.address ? { address: seed.address } : {}) }]);
-  }
+  const pending = list?.state === "pending";
+  const draft = engagement.facilityDraft;
+  const facilities: FacilityOption[] = !pending
+    ? engagement.facilities
+    : draft && draft.signature === list.signature
+      ? draft.facilities
+      : list.facilities.map(({ source: _source, ...facility }) => facility);
+  const set = (next: FacilityOption[]) =>
+    onChange(pending ? { ...engagement, facilityDraft: { signature: list.signature, facilities: next } } : { ...engagement, facilities: next });
   const patchFacility = (facilityId: string, patch: Partial<FacilityOption>) =>
-    set(engagement.facilities.map((f) => (f.facilityId === facilityId ? { ...f, ...patch } : f)));
-  const removeFacility = (facilityId: string) => set(engagement.facilities.filter((f) => f.facilityId !== facilityId));
-  const shared = sharedNumbers(engagement.facilities);
-  const equity = shares?.approach === "Equity Share";
-  const shareHeader = shares?.approach ? `Share (${shares.approach})` : "Share (%)";
-  const shareRow = (f: FacilityOption) => shares?.rows.find((r) => r.facilityId === facilityAnchor(f));
+    set(facilities.map((f) => (f.facilityId === facilityId ? { ...f, ...patch } : f)));
+  const removeFacility = (facilityId: string) => set(facilities.filter((f) => f.facilityId !== facilityId));
+  const shared = sharedNumbers(facilities);
+  const approach = shares?.approach;
+  const equity = approach === "Equity Share";
+  const control = approach === OPERATIONAL || approach === FINANCIAL;
+  const shareHeader = approach ? `Share (${approach})` : "Share (%)";
+  // The "Changed from" / "Corrected from" labels belong to the accepted list, not the one waiting.
+  const shareRow = (f: FacilityOption) => (pending ? undefined : shares?.rows.find((r) => r.facilityId === facilityAnchor(f)));
+  const sourceOf = (f: FacilityOption) => (pending ? list.facilities.find((s) => s.facilityId === f.facilityId)?.source : undefined);
 
   return (
     <fieldset className="s1-fac-set" disabled={readOnly}>
       <div className="s1-people">
-        {engagement.facilities.length ? (
+        {facilities.length ? (
           <div className="s1-fac">
             {shares ? <div className="s1-fac__share-head">{shareHeader}</div> : null}
-            {engagement.facilities.map((f) => (
+            {facilities.map((f) => (
               <div className="s1-fac__row" key={f.facilityId}>
                 <span aria-hidden="true" className="s1-fac__icon">
                   <IconBuilding size={18} />
@@ -122,6 +180,8 @@ export function FacilitiesEditor({
                           patchFacility(f.facilityId, { sharePct: n !== undefined && Number.isFinite(n) ? n : undefined });
                         }}
                       />
+                    ) : control ? (
+                      <ControlShare facility={f} approach={approach!} label={`${shareHeader}, ${f.name || "facility"}`} onChange={(patch) => patchFacility(f.facilityId, patch)} />
                     ) : (
                       <span aria-label={`${shareHeader}, ${f.name || "facility"}`}>{pct(shareRow(f)?.sharePct ?? 100)}</span>
                     )}
@@ -137,6 +197,14 @@ export function FacilitiesEditor({
                 ) : null}
                 <FacilityNumbersField kind="account" facilityName={f.name} values={numbersOf(f, "account")} onChange={(accountNumbers) => patchFacility(f.facilityId, { accountNumbers })} />
                 <FacilityNumbersField kind="meter" facilityName={f.name} values={numbersOf(f, "meter")} onChange={(meterNumbers) => patchFacility(f.facilityId, { meterNumbers })} />
+                {sourceOf(f) ? (
+                  <span className="s1-mr-muted s1-fac__source">
+                    {sourceOf(f)!.quote ? `“${sourceOf(f)!.quote}” · ` : ""}
+                    <button className="s1-linklike s1-mb-source" type="button" onClick={() => onOpenDocument?.(sourceOf(f)!.documentId)}>
+                      {sourceOf(f)!.fileName}
+                    </button>
+                  </span>
+                ) : null}
               </div>
             ))}
           </div>
@@ -148,34 +216,14 @@ export function FacilitiesEditor({
             ))}
           </ul>
         ) : null}
-        {foundFacilities.length ? (
-          <div className="s1-fac__found">
-            <span className="s1-fac__found-label">Found on uploaded bills</span>
-            <ul>
-              {foundFacilities.map((found) => (
-                <li key={`${found.name}|${found.address ?? ""}`}>
-                  <div className="s1-fac__found-row">
-                    <span>
-                      {found.name}
-                      {found.address ? <span className="s1-muted"> · {found.address}</span> : null}
-                    </span>
-                    <button className="s1-button s1-button--soft s1-button--compact" type="button" onClick={() => addFacility(found)}>
-                      Add as facility
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        <button className="s1-button s1-button--soft s1-people__add" type="button" onClick={() => addFacility()}>
-          <IconPlus size={15} aria-hidden="true" /> Add facility
-        </button>
-        {shares && shares.state !== "no_approach" && engagement.facilities.length ? (
-          shares.state === "accepted" ? (
+        {!facilities.length && list ? <p className="s1-mr-none">Not detected</p> : null}
+        {shares && facilities.length ? (
+          shares.state === "no_approach" ? (
+            pending ? <span className="s1-muted">Accept the organizational boundary approach first.</span> : null
+          ) : !pending && shares.state === "accepted" ? (
             <span className="s1-fac__share-state">Accepted</span>
-          ) : onAcceptShares ? (
-            <button className="s1-button s1-button--compact" type="button" onClick={onAcceptShares}>
+          ) : onAccept ? (
+            <button className="s1-button s1-button--compact" type="button" onClick={() => onAccept(pending ? { signature: list.signature, facilities } : undefined)}>
               Accept
             </button>
           ) : null

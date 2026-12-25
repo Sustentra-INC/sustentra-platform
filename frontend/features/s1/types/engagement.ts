@@ -7,6 +7,10 @@ export interface Actor {
 }
 
 export interface FacilityOption {
+  /** PRO-121: the joint venture's %, from the company's documents or the reviewer (Financial Control). */
+  jointVenturePct?: number;
+  /** PRO-121: the name the company's list gives it, kept so a later list matches it again. */
+  listKey?: string;
   facilityId: string;
   name: string;
   /** Street address, used to match bills to this facility. */
@@ -62,6 +66,8 @@ export interface EngagementConfig {
     end: string;
   };
   facilities: FacilityOption[];
+  /** PRO-121: the reviewer's edits of the suggested facility list before its Accept. */
+  facilityDraft?: { signature: string; facilities: FacilityOption[] };
   regulation: string;
   conclusionType: string;
   assuranceLevel: string;
