@@ -272,8 +272,8 @@ const useOf = (note: unknown): "general" | "refrigerants" | "embedded" =>
       : "general";
 
 export function demoGwpChoice(engagementId: string): DemoGwpChoice {
-  const DEFAULT = "AR5 (default)";
-  const base: DemoGwpChoice = { set: "AR5", refrigerantSet: "AR5", label: DEFAULT, blocked: null, row: null, refrigerantRow: null, info: [] };
+  const NOT_SET = "GWP set not accepted in Methodology review";
+  const base: DemoGwpChoice = { set: null, refrigerantSet: null, label: NOT_SET, blocked: null, row: null, refrigerantRow: null, info: [] };
   const block = (message: string, label = message): DemoGwpChoice => ({ ...base, set: null, refrigerantSet: null, label, blocked: message });
   const state = stateFor(engagementId);
   const order = state.records.filter((r) => r.fieldId === "gwp" || r.fieldId.startsWith("gwp:"));
@@ -303,7 +303,7 @@ export function demoGwpChoice(engagementId: string): DemoGwpChoice {
   if (main) Object.assign(out, { set: main.v.set, refrigerantSet: main.v.set, row: main.id, refrigerantRow: main.id, label: label(main) });
   if (sub) {
     Object.assign(out, { refrigerantSet: sub.v.set, refrigerantRow: sub.id });
-    if (!main) out.label = `${DEFAULT} for fuels and electricity; ${label(sub)} for refrigerants`;
+    if (!main) out.label = `${NOT_SET} for fuels and electricity; ${label(sub)} for refrigerants`;
     else if (sub.v.set !== main.v.set) out.label = `${out.label} for fuels and electricity; ${label(sub)} for refrigerants`;
   }
   return out;

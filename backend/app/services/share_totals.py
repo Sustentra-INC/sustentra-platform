@@ -50,7 +50,8 @@ Part = tuple[tuple[str, ...], dict[str, float], float]
 
 
 def _close(a: float, b: float) -> bool:
-    return math.isclose(a, b, rel_tol=REL_TOL, abs_tol=REL_TOL)
+    # two unknown figures (NaN: no factor or no GWP accepted) agree
+    return math.isclose(a, b, rel_tol=REL_TOL, abs_tol=REL_TOL) or (a != a and b != b)
 
 
 def share_of(line: Mapping[str, Any]) -> float:

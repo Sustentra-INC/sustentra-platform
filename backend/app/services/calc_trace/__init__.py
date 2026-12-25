@@ -11,6 +11,7 @@ decision changes a number). A line that cannot be traced takes no decision: ever
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -56,6 +57,9 @@ def _built(panel: str, line: dict[str, Any], context: dict[str, Any] | None) -> 
         for failed in line.get("failed_runs") or []:  # G2: a run that could not be calculated is named, in run order
             if all(str(failed.get("why", failed["message"])) != b.message for b in trace.blocking):
                 trace.blocking.append(Blocking("calculation.run", str(failed["message"])))
+        pick = (context or {}).get("source_pick")  # panels other than stationary: the line's source choice
+        if pick is not None:
+            trace.choices.append(copy.deepcopy(pick))
         decisions.mark_decidable(trace)
     return trace
 

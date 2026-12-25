@@ -162,7 +162,7 @@ def _is_mass(unit: str) -> bool:
 
 
 def line_parts(contribs: list[Any], *, facility: str, heat_content: float | None, ref: EmissionFactorReference,
-               gwp: Mapping[str, Mapping[str, Any]], gwp_set: str, share_pct: float,
+               gwp: Mapping[str, Mapping[str, Any]], gwp_set: str | None, share_pct: float,
                iso: Callable[[Any], str | None]) -> dict[str, Any]:
     """The line's Steps 1 to 3 and results from its bills (``Contribution``): what the purchased steam category counts
     of them, the same way (Table 7, the facility's heat content). Steam billed by weight with no heat content counts

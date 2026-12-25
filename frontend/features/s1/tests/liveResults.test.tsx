@@ -705,7 +705,6 @@ describe("the demo's boxes", () => {
 const REFERENCE: RecalculationReference = {
   dataset: "2025 GHG Emission Factors Hub",
   gwp_sets: ["AR5", "AR6"],
-  default_gwp_set: "AR5",
   egrid_subregions: [{ egrid_subregion: "NYUP", name: "NPCC Upstate NY" }],
   stationary_fuels: ["Natural Gas"],
   mobile_fuels: ["Diesel Fuel"],

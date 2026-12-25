@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.core.rate_limit import limiter
 from backend.app.main import app
 from backend.tests.api.conftest import ORG_A
@@ -45,8 +46,7 @@ def test_a_blocked_subpart_c_line_keeps_its_fuel_match_flags(act_as, wired: Fake
     from backend.app.services import ef_source
 
     async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
-        return {"s1": {"source_id": "epa_40cfr98_subpart_c", "origin": "methodology", "flag": None},
-                "s2": ef_source.default_scope("s2")}
+        return ef_accepted(s1=("epa_40cfr98_subpart_c",))
 
     monkeypatch.setattr(ef_source, "load_choice", methodology)
     act_as("org_member", ORG_A)

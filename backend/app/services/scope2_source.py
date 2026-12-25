@@ -1,9 +1,4 @@
-"""R-4: the emission factor source of Scope 2 (purchased electricity, steam and heat).
-
-The Methodology review picks a source for Scope 2 as it does for Scope 1 (``ef_source``). Scope 2 reads two tables
-of it: the eGRID subregion rates (electricity, Hub Table 6) and steam and heat (Hub Table 7). ``Scope2Reference`` is
-the engagement's default reference with those two lookups taken from the chosen source and nothing else changed: GWPs,
-Scope 1 fuels and mobile factors still read the default, so no Scope 1 number moves.
+"""R-4: the factor lookups of one emission factor source (``SourceView``) and what a source has no table for.
 
 A source that has no such table (40 CFR 98 Subpart C holds Tables C-1 and C-2 only) is never replaced by another one:
 the lookup raises, and the recalculation reports it for the reviewer (``lacks``, ``missing_message``)."""
@@ -39,29 +34,42 @@ def missing_message(source_id: str, table: str) -> str:
             f"Factors on the Methodology review.")
 
 
-class Scope2Reference(EmissionFactorReference):
-    """The default reference with Scope 2's tables read from ``source_id``."""
+class SourceView(EmissionFactorReference):
+    """The base reference (fuel names, units, GWPs) with every factor lookup read from ``source_id``:
+    mobile combustion, eGRID electricity, steam and heat. ``NO_SOURCE`` reads factors that are all unknown."""
 
     def __init__(self, base: EmissionFactorReference, source_id: str) -> None:
         super().__init__(base.data)
         self.source_id = source_id
-        self._scope2 = emission_factor_source(source_id)
+        self._factors = emission_factor_source(source_id)
+
+    def cite(self, row: dict[str, Any]) -> str:
+        return self._factors.cite(row)
+
+    def stationary_fuel(self, fuel_type: str) -> dict[str, Any]:
+        return self._factors.stationary_fuel(fuel_type)
+
+    def mobile_co2(self, fuel_type: str) -> dict[str, Any]:
+        return self._factors.mobile_co2(fuel_type)
+
+    def on_road(self, vehicle_type: str, fuel_type: str, model_year: int | None) -> dict[str, Any]:
+        return self._factors.on_road(vehicle_type, fuel_type, model_year)
+
+    def non_road(self, vehicle_type: str, fuel_type: str) -> dict[str, Any]:
+        return self._factors.non_road(vehicle_type, fuel_type)
 
     def electricity(self, subregion: str) -> dict[str, Factor]:
         if lacks(self.source_id, ELECTRICITY):
             raise EmissionFactorNotFoundError(missing_message(self.source_id, ELECTRICITY))
-        return self._scope2.electricity(subregion)
+        return self._factors.electricity(subregion)
 
     def steam_heat(self) -> dict[str, Factor]:
         if lacks(self.source_id, THERMAL):
             raise EmissionFactorNotFoundError(missing_message(self.source_id, THERMAL))
-        return self._scope2.steam_heat()
-
-    def egrid_subregions(self) -> list[dict[str, Any]]:
-        return self._scope2.egrid_subregions()
+        return self._factors.steam_heat()
 
 
 def view(base: EmissionFactorReference, source_id: str) -> EmissionFactorReference:
-    """``base`` itself for the default source (every number as before), else the Scope 2 view of ``source_id``."""
+    """``base`` itself for the base file's own source, else the view of ``source_id``."""
 
-    return base if source_id == DEFAULT_SOURCE_ID else Scope2Reference(base, source_id)
+    return base if source_id == DEFAULT_SOURCE_ID else SourceView(base, source_id)

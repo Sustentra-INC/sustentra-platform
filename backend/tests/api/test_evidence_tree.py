@@ -50,7 +50,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
     monkeypatch.setattr(tree_api, "_service", lambda: EvidenceTreeService(store, store, store))
 
     async def default_choice(db, engagement_id):  # noqa: ANN001, ANN202 - stands in for the Postgres lookup
-        return tree_api.methodology_gwp.default_choice()
+        return tree_api.methodology_gwp.no_choice()
 
     monkeypatch.setattr(tree_api.methodology_gwp, "load_choice", default_choice)
 

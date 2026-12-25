@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from backend.tests.methodology_gate_support import FORCED, GATE_OPEN as _GATE_OPEN
+from backend.tests.methodology_gate_support import ef_accepted, gwp_accepted
 from backend.tests.db._db_contract import (
     DatabaseContractError,
     required_database_mode_from_env,
@@ -69,40 +69,24 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
         )
 
 
-# --- Claire's Q2 (16 Dec): recomputed figures wait for Accept on Methodology review ---------------------------------
-# The tests written before the rule work an engagement with no Methodology choice attached and check the arithmetic:
-# for those, and only those, the gate is open for the choice not attached (every label, flag and default is
-# unchanged). A test that attaches a choice (``methodology_gwp`` for the GWP set, ``methodology_ef_sources`` for the
-# emission factor sources; the default included), or loads one from stored Methodology rows, sees that choice gated as
-# production does; ``@pytest.mark.methodology_gate`` closes the gate for every engagement.
+# --- Methodology review choices: nothing is defaulted --------------------------------------------------------------
+# The tests of the arithmetic work an engagement with no Methodology choice attached: for those, and only those, AR5 and
+# the 2025 Hub are attached as accepted. A test that attaches a choice, or loads one from stored Methodology rows, keeps
+# it; ``@pytest.mark.methodology_gate`` leaves every engagement as production would, with nothing accepted.
 
 
 @pytest.fixture(autouse=True)
-def _no_methodology_choice_attached_calculates_as_before(request: pytest.FixtureRequest,
-                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+def _accepted_choices_when_none_is_attached(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     if request.node.get_closest_marker("methodology_gate"):
         return
-    from backend.app.services import methodology_gate, methodology_gwp
+    from backend.app.services import methodology_gwp
     from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 
-    gate_of, recalculate, attach = methodology_gate.gate_of, EngagementRecalculationService.recalculate, \
-        methodology_gwp.attach_choice
+    recalculate, attach = EngagementRecalculationService.recalculate, methodology_gwp.attach_choice
 
-    def gate(*args: Any, **kwargs: Any) -> methodology_gate.Gate:
-        found = gate_of(*args, **kwargs)
-        return methodology_gate.Gate(found.missing - _GATE_OPEN.get() - FORCED.get())
-
-    def open_when_nothing_attached(self: Any, engagement: dict, *args: Any, **kwargs: Any) -> dict:
-        unattached = set()
-        if "methodology_gwp" not in engagement:
-            unattached.add(methodology_gate.GWP)
-        if "methodology_ef_sources" not in engagement:
-            unattached |= {methodology_gate.EF_S1, methodology_gate.EF_S2}
-        token = _GATE_OPEN.set(frozenset(unattached))
-        try:
-            return recalculate(self, engagement, *args, **kwargs)
-        finally:
-            _GATE_OPEN.reset(token)
+    def accepted_when_nothing_attached(self: Any, engagement: dict, *args: Any, **kwargs: Any) -> dict:
+        engagement = {"methodology_gwp": gwp_accepted(), "methodology_ef_sources": ef_accepted(), **engagement}
+        return recalculate(self, engagement, *args, **kwargs)
 
     async def attach_only_stored(db: Any, engagement: dict) -> dict:  # no stored Methodology row: nothing attached
         from backend.app.services import ef_source, workpaper_item_service
@@ -121,16 +105,15 @@ def _no_methodology_choice_attached_calculates_as_before(request: pytest.Fixture
             out = await attach(db, engagement)
         finally:
             workpaper_item_service.list_items = list_items  # type: ignore[assignment]
-        gwp, ef = out["methodology_gwp"], out["methodology_ef_sources"]
         keep = dict(engagement)
-        if gwp["source"] != "default" or gwp.get("info") or any(
-                k == methodology_gwp.FIELD_ID or k.startswith(f"{methodology_gwp.FIELD_ID}:") for k in seen):
-            keep["methodology_gwp"] = gwp  # a stored GWP row, accepted or not, is the Q2 case: never opened
-        if not all(s.get("origin") == "default" and s.get("row") is None for s in ef.values()) or any(
+        gwp, ef = out["methodology_gwp"], out["methodology_ef_sources"]
+        if gwp["source"] != "none" or any(k == methodology_gwp.FIELD_ID or k.startswith(f"{methodology_gwp.FIELD_ID}:")
+                                          for k in seen):
+            keep["methodology_gwp"] = out["methodology_gwp"]  # a stored GWP row, accepted or not
+        if any(s["origin"] != "none" for s in ef.values()) or any(
                 k.startswith(tuple(f"{p}:" for p in ef_source.ROW_PREFIX.values())) for k in seen):
-            keep["methodology_ef_sources"] = ef  # a stored factor row, accepted or not: never opened
+            keep["methodology_ef_sources"] = out["methodology_ef_sources"]  # a stored factor row, accepted or not
         return keep
 
-    monkeypatch.setattr(methodology_gate, "gate_of", gate)
-    monkeypatch.setattr(EngagementRecalculationService, "recalculate", open_when_nothing_attached)
+    monkeypatch.setattr(EngagementRecalculationService, "recalculate", accepted_when_nothing_attached)
     monkeypatch.setattr(methodology_gwp, "attach_choice", attach_only_stored)

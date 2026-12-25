@@ -358,6 +358,20 @@ function uncountedValues(c: Calculated): NonNullable<Recalculation["uncounted_va
   return { accepted_records: documents.reduce((n, d) => n + d.accepted_records, 0), documents };
 }
 
+/** No GWP set accepted: nothing that needs one is served (services/methodology_gate.py). */
+function emptyCo2e(out: Recalculation): Recalculation {
+  for (const key of Object.keys(out.categories) as (keyof Recalculation["categories"])[]) out.categories[key] = null;
+  out.scope_totals = { scope1: null, scope2_location: null, scope2_market: null };
+  for (const node of Object.values(out.rollup?.nodes ?? {})) node.co2e_t = null;
+  for (const item of [...out.comparisons, ...(out.rollup?.final_outputs ?? [])]) {
+    Object.assign(item, { status: "not_recalculated", recalculated: null, difference: null, difference_pct: null });
+  }
+  for (const line of out.calculation_lines ?? []) {
+    if (line.results) Object.assign(line.results, { sum_co2e_t: null, total_co2e_t: null });
+  }
+  return out;
+}
+
 export function buildRecalculation(engagementId: string): Recalculation {
   const c = calculate();
   const gwpChoice = demoGwpChoice(engagementId);
@@ -375,9 +389,9 @@ export function buildRecalculation(engagementId: string): Recalculation {
   };
   const fill = (key: string) => categories[key as keyof typeof categories] ?? null;
   void typeId;
-  return {
+  const out: Recalculation = {
     engagement_id: engagementId,
-    gwp_set: gwpChoice.blocked ? null : c.inputs.gwp_set, gwp_label: gwpChoice.label, gwp_blocked: gwpChoice.blocked, gwp_row: gwpChoice.row,
+    gwp_set: gwpChoice.set, gwp_label: gwpChoice.label, gwp_blocked: gwpChoice.blocked, gwp_row: gwpChoice.row,
     // The demo calculates every scope on the one source it has (verification.md, ef_sources_used).
     ef_sources_used: { scopes: { scope1: [DEMO_EF_SOURCE], scope2_location: [DEMO_EF_SOURCE], scope2_market: [DEMO_EF_SOURCE] }, categories: {} },
     gwp_refrigerant_set: gwpChoice.refrigerantSet, gwp_refrigerant_row: gwpChoice.refrigerantRow, gwp_info: gwpChoice.info,
@@ -398,4 +412,5 @@ export function buildRecalculation(engagementId: string): Recalculation {
     calculation_lines: c.lines.map((l) => ({ ...withChosenMethod(l.line, demoDecided(engagementId, l.line.key)), locked: false })), calculation_unplaced: [],
     calculation_line_inputs: { consolidated_shares: c.inputs.shares, unknown_line_keys: [], unknown_facility_ids: [] },
   };
+  return gwpChoice.set ? out : emptyCo2e(out);
 }
