@@ -233,13 +233,17 @@ def _compare(source_id: str, factor: Mapping[str, Any]) -> tuple[bool, float] | 
     return matches, figures[0] / scale
 
 
+MIN_SIGNIFICANT_DIGITS = 2
+
+
 def _rounds_to(figure: float, value: float) -> bool:
-    """True when ``figure``, rounded to the significant digits ``value`` is written with, is ``value``."""
+    """True when ``figure``, rounded to the significant digits ``value`` is written with (at least
+    ``MIN_SIGNIFICANT_DIGITS``, since a stored number loses its trailing zeros), is ``value``."""
 
     written = Decimal(repr(value)).normalize()
     if not written:
         return False
-    context = Context(prec=len(written.as_tuple().digits), rounding=ROUND_HALF_UP)
+    context = Context(prec=max(MIN_SIGNIFICANT_DIGITS, len(written.as_tuple().digits)), rounding=ROUND_HALF_UP)
     return context.plus(Decimal(f"{figure:.12g}")) == written
 
 

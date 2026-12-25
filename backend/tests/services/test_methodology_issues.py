@@ -390,3 +390,11 @@ def test_the_activity_log_words_a_resolve_in_plain_words() -> None:
     said = activity_log._summary("methodology_decision", "Ada", {"field_id": "gwp", "action": "resolve", "status": None},
                                  context, automatic=False)
     assert said == "Ada resolved an issue on GWP factors source in Methodology"
+
+
+def test_rounding_match_needs_at_least_two_significant_digits():
+    from backend.app.services.methodology_issues import _rounds_to
+
+    assert _rounds_to(0.00103, 0.001)  # 0.0010 written as 0.001 after the store drops the zero
+    assert _rounds_to(50.4, 50.0)
+    assert not _rounds_to(53.06, 50.0)  # a round 50 is not a match for 53.06
