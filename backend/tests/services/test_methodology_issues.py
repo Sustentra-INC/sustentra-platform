@@ -1,4 +1,4 @@
-"""Issues on Methodology rows (pure): Mismatch against the company's own workbook, Not 100-year, Resolve and the reopening.
+"""Issues on Methodology rows (pure): Mismatch against the company's own workbook values, Not 100-year, Resolve and the reopening.
 The same behaviour through the app and Postgres is in ``tests/db/test_methodology_issues_db.py``."""
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import pytest
 from backend.app.services import methodology_boxes as boxes
 from backend.app.services import methodology_issues as issues
 from backend.app.services import review_field
-from backend.app.services.company_column.rules import EF_SOURCE_FAR
 from backend.app.services.request_service import Actor
 
 ACTOR = Actor(user_id="u1", name="Ada Admin", login="ada@acme.test")
@@ -26,70 +25,151 @@ def row(field_id: str, value: Any, status: str | None = None) -> dict[str, Any]:
             "decision": decision, "history": []}
 
 
-def facts(ef_source: str | None = None, **gwp: float) -> dict[str, Any]:
-    return {"ef_source": ef_source, "gwp": gwp}
+def facts(*factors: tuple[str, float, str], fuel: str = "Natural Gas", **gwp: float) -> dict[str, Any]:
+    return {"factors": [{"fuel": fuel, "gas": g, "value": v, "unit": u} for g, v, u in factors], "gwp": gwp}
 
 
-def state(found: dict[str, Any] | None = None, decisions: dict[str, Any] | None = None) -> dict[str, Any]:
-    return {"located": {"found": {k: {"value": v} for k, v in (found or {}).items()}}, "decisions": decisions or {}}
+HUB = {"database": "EPA Hub 2025"}
+OFF = facts(("CO2", 56.1, "kg/MMBtu"))  # no source of ours has this natural gas figure
+NG = "s1:stationary:natural-gas:fac-1"
+
+
+def lines(line_key: str = NG, unit: str | None = "kg/MMBtu", value: float = 53.06) -> dict[str, Any]:
+    return {line_key: {"located": {"found": {"ef.CO2": {"value": value, "unit": unit}}}, "decisions": {}}}
+
+
+def gwp_state(found: dict[str, Any], decisions: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"company-workbook": {"located": {"found": {k: {"value": v} for k, v in found.items()}},
+                                 "decisions": decisions or {}}}
 
 
 def codes(field_id: str, record: dict[str, Any], f: dict[str, Any] | None) -> list[str]:
     return [i.code for i in issues.issues_of(field_id, record, f)]
 
 
-# --- Mismatch: the emission factor database and year -------------------------------------------------------------------
+# --- Mismatch: the workbook's factor values against the stated source ---------------------------------------------------
 
-@pytest.mark.parametrize("row_words, cited, mismatch", [
-    (("EPA GHG Emission Factors Hub", "2025"), "EPA Hub 2024", True),  # the year differs
-    (("EPA GHG Emission Factors Hub", "2025"), "EPA GHG Emission Factors Hub (2025)", False),  # the same words, said differently
-    (("EPA Emission Factors Hub", "2025"), "40 CFR Part 98 Subpart C", True),  # the database differs
-    (("40 CFR Part 98 Subpart C", ""), "40 CFR 98, Table C-1", False),
-    (("EPA Hub", "2025"), "DEFRA 2025", True),  # a database no loaded source is: the families are compared
-    (("DEFRA", "2024"), "UK Government DEFRA 2025", True),  # the same family, a different year
-    (("DEFRA", "2025"), "DEFRA conversion factors 2025", False),
-    (("EPA Hub", ""), "EPA Hub 2025", False),  # a year only one side gives is not a disagreement
-    (("Some in-house table", "2025"), "EPA Hub 2025", False),  # a name that cannot be placed says nothing
-    (("EPA Hub", "2025"), "EPA Hub 2025 and 40 CFR Part 98", False),  # a cited text that names two databases says nothing
-    (("EPA Hub", "2025"), "EPA Hub 2025, IPCC AR5", False),  # the AR is not the database
+@pytest.mark.parametrize("gas, value, unit, mismatch", [
+    ("CO2", 53.06, "kg/MMBtu", False),
+    ("CO2", 53.2, "kg/MMBtu", False),  # within the rounding tolerance
+    ("CO2", 53.5, "kg/MMBtu", True),
+    ("CO2", 5.306, "kg/therm", False),  # the same factor per therm
+    ("CO2", 0.05444, "kg/scf", False),
+    ("CO2", 54.44, "kg/Mcf", False),
+    ("CO2", 0.0600, "kg/scf", True),
+    ("CH4", 0.001, "kg/MMBtu", False),  # kg for the source's g
+    ("CH4", 0.00103, "g/scf", False),
+    ("N2O", 0.0001, "g/scf", False),  # as the source prints it
+    ("N2O", 0.000103, "g/scf", False),  # its per-MMBtu figure times its heat content
+    ("N2O", 0.0002, "g/scf", True),
+    ("CO2", 99.0, "kg/gal", False),  # natural gas is not published per gallon: nothing to compare
+    ("CO2", 99.0, "kg/ton", False),  # short or metric: not said
+    ("CO2", 99.0, "MMBtu", False),  # not a factor unit
 ])
-def test_a_factor_row_and_the_workbook_that_name_different_databases_or_years_are_a_mismatch(
-        row_words: tuple[str, str], cited: str, mismatch: bool) -> None:
-    record = row(FACTOR, {"database": row_words[0], "edition": row_words[1]})
-    assert codes(FACTOR, record, facts(cited)) == (["mismatch"] if mismatch else [])
+def test_a_workbook_factor_that_differs_from_the_stated_source_is_a_mismatch(
+        gas: str, value: float, unit: str, mismatch: bool) -> None:
+    f = facts((gas, value, unit))
+    assert codes(FACTOR, row(FACTOR, HUB), f) == (["mismatch"] if mismatch else [])
 
 
-def test_the_message_says_what_each_side_names_in_plain_words() -> None:
-    record = row(FACTOR, {"database": "EPA Hub", "edition": "2025"})
-    [issue] = issues.issues_of(FACTOR, record, facts("EPA Hub 2024"))
-    assert issue.message == ("The company's statement names 'EPA Hub 2025', but its own workbook cites 'EPA Hub 2024'. "
-                             "Check which database the company used.")
+def test_the_source_the_row_names_decides_the_figure() -> None:
+    f = facts(("CH4", 1.0, "g/MMBtu"), ("CO2", 53.02, "kg/MMBtu"), fuel="Natural Gas")
+    assert codes(FACTOR, row(FACTOR, HUB), f) == []  # 53.02 is within 0.5% of the Hub's 53.06
+    assert codes(FACTOR, row(FACTOR, {"database": "anything", "source_id": "epa_ghg_hub_2025"}), OFF) == ["mismatch"]
 
 
-@pytest.mark.parametrize("no_workbook", [None, {}, facts(None), facts("   ")])
-def test_no_workbook_or_a_workbook_that_cites_nothing_raises_no_issue(no_workbook: dict[str, Any] | None) -> None:
-    assert codes(FACTOR, row(FACTOR, {"database": "EPA Hub", "edition": "2025"}), no_workbook) == []
+@pytest.mark.parametrize("gas, value, unit, mismatch", [
+    ("CH4", 0.001, "g/scf", False),  # 0.00103 written to one significant digit
+    ("CO2", 0.054, "kg/scf", False),
+    ("CO2", 53.0, "kg/MMBtu", False),
+    ("CH4", 0.0012, "g/scf", True),
+    ("CO2", 0.055, "kg/scf", True),
+])
+def test_a_source_figure_rounded_to_the_workbooks_significant_digits_is_a_match(
+        gas: str, value: float, unit: str, mismatch: bool) -> None:
+    assert codes(FACTOR, row(FACTOR, HUB), facts((gas, value, unit))) == (["mismatch"] if mismatch else [])
+
+
+def test_a_co_stated_row_that_cannot_compare_a_factor_silences_that_factor_only() -> None:
+    other = "factor:scope1:cd34ef56ab12"
+    hub = row(FACTOR, HUB)
+    cfr = row(other, {"database": "40 CFR Part 98"})  # per MMBtu only: it cannot say anything per scf
+    per_scf = ("CO2", 0.06, "kg/scf")
+    assert codes(FACTOR, hub, facts(per_scf)) == ["mismatch"]
+    assert issues.issues_of(FACTOR, hub, facts(per_scf), {FACTOR: hub, other: cfr}) == []
+    both = facts(per_scf, ("CO2", 56.1, "kg/MMBtu"))
+    [issue] = issues.issues_of(FACTOR, hub, both, {FACTOR: hub, other: cfr})
+    assert "56.1 kg/MMBtu" in issue.message and "kg/scf" not in issue.message
+
+
+def test_a_unit_the_workbook_does_not_print_is_not_compared_even_once_accepted() -> None:
+    states = lines(value=116.98)
+    states[NG]["located"]["found"]["ef.CO2"]["unit_assumed"] = True
+    assert issues.workbook_facts(states)["factors"] == []
+    accepted = {"status": "accepted", "value": 116.98, "unit": "kg/MMBtu"}
+    states[NG]["decisions"] = {"ef.CO2": {"decision": accepted}}
+    assert issues.workbook_facts(states)["factors"] == []
+    states[NG]["decisions"] = {"ef.CO2": {"decision": {"status": "edited", "value": 116.98, "unit": "lb/MMBtu"}}}
+    assert [x["unit"] for x in issues.workbook_facts(states)["factors"]] == ["lb/MMBtu"]
+
+
+def test_the_message_names_the_database_and_both_figures() -> None:
+    [issue] = issues.issues_of(FACTOR, row(FACTOR, HUB), OFF)
+    assert issue.message == ("The company's statement names '2025 GHG Emission Factors Hub', but emission factors in "
+                             "its workbook don't match it: Natural Gas CO2 56.1 kg/MMBtu (database 53.06).")
+
+
+@pytest.mark.parametrize("database", [
+    "", "Some in-house table", "EPA Hub", "EPA Hub 2025 and 40 CFR Part 98",
+    "eGRID2023", "DEFRA 2026",  # listed, but their values are not loaded
+])
+def test_no_stated_source_or_one_not_in_our_database_raises_nothing(database: str) -> None:
+    assert codes(FACTOR, row(FACTOR, {"database": database}), OFF) == []
+
+
+@pytest.mark.parametrize("no_workbook", [None, {}, facts()])
+def test_no_workbook_values_raise_no_issue(no_workbook: dict[str, Any] | None) -> None:
+    assert codes(FACTOR, row(FACTOR, HUB), no_workbook) == []
     assert codes("gwp", row("gwp", {"set": "AR5", "horizon": "100-year"}), no_workbook) == []
-    assert issues.workbook_facts(None) == {"ef_source": None, "gwp": {}}
+    assert issues.workbook_facts(None) == {"factors": [], "gwp": {}}
+
+
+def test_the_workbook_need_not_name_a_source() -> None:
+    f = issues.workbook_facts(lines(value=56.1))
+    assert f["factors"] == [{"fuel": "Natural Gas", "gas": "CO2", "value": 56.1, "unit": "kg/MMBtu"}]
+    assert codes(FACTOR, row(FACTOR, HUB), f) == ["mismatch"]
+
+
+def test_a_factor_with_no_unit_or_of_a_line_that_names_no_fuel_is_left_out() -> None:
+    assert issues.workbook_facts(lines(unit=None))["factors"] == []
+    assert issues.workbook_facts(lines("s1:stationary:mystery:fac-1"))["factors"] == []
+
+
+def test_the_workbook_facts_take_the_reviewers_decision_over_what_was_found() -> None:
+    states = lines()
+    states[NG]["decisions"] = {"ef.CO2": {"decision": {"status": "edited", "value": 56.1}}}
+    assert [(x["value"], x["unit"]) for x in issues.workbook_facts(states)["factors"]] == [(56.1, "kg/MMBtu")]
+    states[NG]["decisions"] = {"ef.CO2": {"decision": {"status": "rejected", "value": 53.06}}}
+    assert issues.workbook_facts(states)["factors"] == []
+    decided = {"gwp.CH4": {"decision": {"status": "rejected", "value": 25}},
+               "gwp.N2O": {"decision": {"status": "accepted", "value": 265}}}
+    assert issues.workbook_facts(gwp_state({"gwp.CH4": 25, "gwp.N2O": 298}, decided))["gwp"] == {"N2O": 265.0}
 
 
 def test_a_row_with_nothing_stated_a_rejected_row_and_a_removed_row_raise_nothing() -> None:
-    assert codes(FACTOR, row(FACTOR, {"database": "", "edition": ""}), facts("EPA Hub 2024")) == []
-    assert codes(FACTOR, row(FACTOR, {"database": "EPA Hub", "edition": "2025"}, "rejected"), facts("EPA Hub 2024")) == []
-    gone = {**row(FACTOR, {"database": "EPA Hub", "edition": "2025"}), "removed": True}
-    assert codes(FACTOR, gone, facts("EPA Hub 2024")) == []
+    assert codes(FACTOR, row(FACTOR, {"database": ""}), OFF) == []
+    assert codes(FACTOR, row(FACTOR, HUB, "rejected"), OFF) == []
+    assert codes(FACTOR, {**row(FACTOR, HUB), "removed": True}, OFF) == []
 
 
 def test_other_fields_never_have_an_issue() -> None:
     assert not issues.has_issues("category:scope1:stationary") and not issues.has_issues("base_year:year")
-    assert codes("reporting_period", row("reporting_period", {"database": "EPA Hub 2025"}), facts("EPA Hub 2024")) == []
+    assert codes("reporting_period", row("reporting_period", HUB), OFF) == []
 
 
 def test_the_value_an_issue_looks_at_is_the_decisions_else_the_suggestions() -> None:
-    edited = row(FACTOR, {"database": "EPA Hub", "edition": "2024"}, "edited")
-    assert codes(FACTOR, edited, facts("EPA Hub 2024")) == []
-    pending_with_suggestion = row(FACTOR, {"database": "EPA Hub", "edition": "2025"})
-    assert codes(FACTOR, pending_with_suggestion, facts("EPA Hub 2024")) == ["mismatch"]
+    assert codes(FACTOR, row(FACTOR, {"database": "DEFRA 2026"}, "edited"), OFF) == []
+    assert codes(FACTOR, row(FACTOR, HUB), OFF) == ["mismatch"]
 
 
 # --- Mismatch: the AR ---------------------------------------------------------------------------------------------------
@@ -117,22 +197,13 @@ def test_a_gwp_row_whose_set_is_not_the_one_the_workbooks_values_are_a_mismatch(
         company_set: str, workbook: dict[str, float], mismatch: bool) -> None:
     for field_id in ("gwp", GWP_ROW):
         record = row(field_id, {"set": company_set, "horizon": "100-year"})
-        assert codes(field_id, record, facts(None, **workbook)) == (["mismatch"] if mismatch else [])
+        assert codes(field_id, record, facts(**workbook)) == (["mismatch"] if mismatch else [])
 
 
 def test_the_gwp_message_names_both_sets_and_the_workbooks_values() -> None:
-    [issue] = issues.issues_of("gwp", row("gwp", {"set": "AR5", "horizon": "100-year"}), facts(None, CH4=25, N2O=298))
+    [issue] = issues.issues_of("gwp", row("gwp", {"set": "AR5", "horizon": "100-year"}), facts(CH4=25, N2O=298))
     assert issue.message == ("The company's statement names AR5, but the GWP values in its workbook (CH4 25, N2O 298) "
                              "are AR4. Check which AR the company used.")
-
-
-def test_the_workbook_facts_take_the_reviewers_decision_over_what_was_found() -> None:
-    found = {"ef_source": "EPA Hub 2024", "gwp.CH4": 25, "gwp.N2O": 298}
-    assert issues.workbook_facts(state(found)) == {"ef_source": "EPA Hub 2024", "gwp": {"CH4": 25.0, "N2O": 298.0}}
-    decided = {"ef_source": {"decision": {"status": "edited", "value": "EPA Hub 2025"}},
-               "gwp.CH4": {"decision": {"status": "rejected", "value": 25}},
-               "gwp.N2O": {"decision": {"status": "accepted", "value": 265}}}
-    assert issues.workbook_facts(state(found, decided)) == {"ef_source": "EPA Hub 2025", "gwp": {"N2O": 265.0}}
 
 
 # --- Not 100-year ---------------------------------------------------------------------------------------------------------
@@ -150,7 +221,7 @@ def test_the_not_100_year_message() -> None:
 
 def test_a_row_with_both_issues_shows_the_one_that_stops_the_calculation_first_and_one_resolve_clears_both() -> None:
     record = row("gwp", {"set": "AR5", "horizon": "20-year"})
-    f = facts(None, CH4=25, N2O=298)
+    f = facts(CH4=25, N2O=298)
     assert codes("gwp", record, f) == ["not_100_year", "mismatch"]
     assert issues.view("gwp", record, f)["code"] == "not_100_year"  # type: ignore[index]
     resolved = issues.resolve("gwp", record, "GWP", f, ACTOR, NOW)
@@ -161,28 +232,24 @@ def test_a_row_with_both_issues_shows_the_one_that_stops_the_calculation_first_a
 
 # --- where an issue is not raised (#599 review) ---------------------------------------------------------------------------
 
-def test_scope_2_factor_rows_never_have_a_mismatch_the_workbook_is_the_stationary_one() -> None:
+def test_scope_2_factor_rows_never_have_a_mismatch_no_electricity_factor_is_read_from_a_workbook() -> None:
     scope2 = "factor:scope2:ab12cd34ef56"
-    record = row(scope2, {"database": "eGRID", "edition": "2023"})
-    assert not issues.has_issues(scope2) and codes(scope2, record, facts("2025 GHG Emission Factors Hub")) == []
+    assert not issues.has_issues(scope2) and codes(scope2, row(scope2, HUB), OFF) == []
 
 
-def test_with_several_scope_1_rows_a_mismatch_is_raised_only_when_none_agrees_with_the_workbook() -> None:
+def test_with_several_scope_1_rows_a_factor_another_rows_source_explains_is_not_held_against_a_row() -> None:
     other = "factor:scope1:cd34ef56ab12"
-    hub24 = row(FACTOR, {"database": "EPA Hub", "edition": "2024"})
-    hub25 = row(other, {"database": "EPA Hub", "edition": "2025"})
-    stored = {FACTOR: hub24, other: hub25}
-    f = facts("EPA Hub 2025")
-    assert issues.issues_of(FACTOR, hub24, f, stored) == [] and issues.issues_of(other, hub25, f, stored) == []
-    assert [i.code for i in issues.issues_of(FACTOR, hub24, f, {FACTOR: hub24})] == ["mismatch"]  # alone it disagrees
-    cfr = row(other, {"database": "40 CFR Part 98", "edition": ""})
-    both_off = {FACTOR: hub24, other: cfr}
-    assert [i.code for i in issues.issues_of(FACTOR, hub24, f, both_off)] == ["mismatch"]
-    assert [i.code for i in issues.issues_of(other, cfr, f, both_off)] == ["mismatch"]
-    unplaced = row(other, {"database": "Some in-house table", "edition": ""})
-    assert issues.issues_of(FACTOR, hub24, f, {FACTOR: hub24, other: unplaced}) == []  # one that cannot be compared is enough
-    removed = {**hub25, "removed": True}
-    assert [i.code for i in issues.issues_of(FACTOR, hub24, f, {FACTOR: hub24, other: removed})] == ["mismatch"]
+    hub, cfr = row(FACTOR, HUB), row(other, {"database": "40 CFR Part 98"})
+    both = {FACTOR: hub, other: cfr}
+    # Hub 2025 has 53.06 for natural gas; 56.1 is neither's
+    assert [i.code for i in issues.issues_of(FACTOR, hub, OFF, both)] == ["mismatch"]
+    assert [i.code for i in issues.issues_of(other, cfr, OFF, both)] == ["mismatch"]
+    agrees = facts(("CO2", 53.06, "kg/MMBtu"))
+    assert issues.issues_of(FACTOR, hub, agrees, both) == [] and issues.issues_of(other, cfr, agrees, both) == []
+    unplaced = row(other, {"database": "Some in-house table"})
+    assert issues.issues_of(FACTOR, hub, OFF, {FACTOR: hub, other: unplaced}) == []  # it may be that row's factor
+    assert [i.code for i in issues.issues_of(FACTOR, hub, OFF, {FACTOR: hub, other: {**unplaced, "removed": True}})] == [
+        "mismatch"]
 
 
 @pytest.mark.parametrize("note, raised", [("", True), ("default", True), ("HFC refrigerants only", False),
@@ -190,7 +257,7 @@ def test_with_several_scope_1_rows_a_mismatch_is_raised_only_when_none_agrees_wi
 def test_a_gwp_row_limited_to_refrigerants_or_embedded_in_factors_is_not_compared_with_the_workbook(
         note: str, raised: bool) -> None:
     record = row(GWP_ROW, {"set": "AR5", "horizon": "100-year", "applies_to": note})
-    assert codes(GWP_ROW, record, facts(None, CH4=25, N2O=298)) == (["mismatch"] if raised else [])
+    assert codes(GWP_ROW, record, facts(CH4=25, N2O=298)) == (["mismatch"] if raised else [])
 
 
 def test_a_20_year_refrigerant_row_is_still_not_100_year() -> None:
@@ -200,18 +267,7 @@ def test_a_20_year_refrigerant_row_is_still_not_100_year() -> None:
 
 @pytest.mark.parametrize("workbook", [{"CH4": 28, "N2O": 298}, {"CH4": 34, "N2O": 298}])
 def test_mixed_gwp_values_in_the_workbook_raise_nothing_claires_question_15(workbook: dict[str, float]) -> None:
-    assert codes("gwp", row("gwp", {"set": "AR5", "horizon": "100-year"}), facts(None, **workbook)) == []
-
-
-def test_a_workbook_source_found_away_from_the_factor_rows_cites_nothing_unless_a_person_accepted_it() -> None:
-    far = {"located": {"found": {"ef_source": {"value": "40 CFR 98", "reason": "the text naming the emission factor source"
-                                                                              + EF_SOURCE_FAR}}}, "decisions": {}}
-    assert issues.workbook_facts(far)["ef_source"] is None
-    near = {"located": {"found": {"ef_source": {"value": "40 CFR 98", "reason": "the text naming the emission factor source"}}},
-            "decisions": {}}
-    assert issues.workbook_facts(near)["ef_source"] == "40 CFR 98"
-    accepted = {**far, "decisions": {"ef_source": {"decision": {"status": "accepted", "value": "40 CFR 98"}}}}
-    assert issues.workbook_facts(accepted)["ef_source"] == "40 CFR 98"
+    assert codes("gwp", row("gwp", {"set": "AR5", "horizon": "100-year"}), facts(**workbook)) == []
 
 
 def test_a_resolution_survives_the_history_cap() -> None:
@@ -261,17 +317,17 @@ def test_resolve_refuses_a_row_with_no_open_issue_and_a_note_that_does_not_fit()
         issues.resolve("gwp", resolved, "GWP", None, ACTOR, NOW)
 
 
-def test_a_resolved_issue_reopens_when_the_row_changes_what_it_compares() -> None:
-    record = row(FACTOR, {"database": "EPA Hub", "edition": "2025"}, "accepted")
-    f = facts("EPA Hub 2024")
-    resolved = issues.resolve(FACTOR, record, "Scope 1 source", f, ACTOR, NOW)
-    assert issues.open_issues(FACTOR, resolved, f) == []
+def test_a_resolved_issue_reopens_when_the_row_or_the_compared_values_change() -> None:
+    record = row(FACTOR, HUB, "accepted")
+    resolved = issues.resolve(FACTOR, record, "Scope 1 source", OFF, ACTOR, NOW)
+    assert issues.open_issues(FACTOR, resolved, OFF) == []
     edited = {**resolved, "decision": {**resolved["decision"], "status": "edited",
-                                        "value": {"database": "40 CFR Part 98 Subpart C", "edition": ""}}}
-    assert [i.code for i in issues.open_issues(FACTOR, edited, f)] == ["mismatch"]  # a different row value, a different issue
-    again = {**resolved, "decision": {**resolved["decision"], "value": {"database": "EPA Hub", "edition": "2025"}}}
-    assert issues.open_issues(FACTOR, again, f) == []  # back to what was resolved: still resolved
-    assert [i.code for i in issues.open_issues(FACTOR, resolved, facts("EPA Hub 2023"))] == ["mismatch"]  # the workbook changed
+                                        "value": {"database": "40 CFR Part 98 Subpart C"}}}
+    assert [i.code for i in issues.open_issues(FACTOR, edited, OFF)] == ["mismatch"]  # another source, another issue
+    again = {**resolved, "decision": {**resolved["decision"], "value": HUB}}
+    assert issues.open_issues(FACTOR, again, OFF) == []  # back to what was resolved: still resolved
+    changed = facts(("CO2", 57.0, "kg/MMBtu"))
+    assert [i.code for i in issues.open_issues(FACTOR, resolved, changed)] == ["mismatch"]  # the workbook changed
 
 
 def test_a_resolved_horizon_issue_reopens_for_the_other_horizon() -> None:
@@ -282,11 +338,10 @@ def test_a_resolved_horizon_issue_reopens_for_the_other_horizon() -> None:
 
 
 def test_rewording_the_same_database_does_not_reopen_a_resolved_mismatch() -> None:
-    record = row(FACTOR, {"database": "EPA Hub", "edition": "2025"})
-    f = facts("EPA Hub 2024")
-    resolved = issues.resolve(FACTOR, record, "Scope 1 source", f, ACTOR, NOW)
-    reworded = {**resolved, "suggestion": {"value": {"database": "EPA GHG Emission Factors Hub", "edition": "2025"}}}
-    assert issues.open_issues(FACTOR, reworded, f) == []
+    record = row(FACTOR, HUB)
+    resolved = issues.resolve(FACTOR, record, "Scope 1 source", OFF, ACTOR, NOW)
+    reworded = {**resolved, "suggestion": {"value": {"database": "EPA GHG Emission Factors Hub 2025"}}}
+    assert issues.open_issues(FACTOR, reworded, OFF) == []
 
 
 # --- the box -------------------------------------------------------------------------------------------------------------------
@@ -335,3 +390,11 @@ def test_the_activity_log_words_a_resolve_in_plain_words() -> None:
     said = activity_log._summary("methodology_decision", "Ada", {"field_id": "gwp", "action": "resolve", "status": None},
                                  context, automatic=False)
     assert said == "Ada resolved an issue on GWP factors source in Methodology"
+
+
+def test_rounding_match_needs_at_least_two_significant_digits():
+    from backend.app.services.methodology_issues import _rounds_to
+
+    assert _rounds_to(0.00103, 0.001)  # 0.0010 written as 0.001 after the store drops the zero
+    assert _rounds_to(50.4, 50.0)
+    assert not _rounds_to(53.06, 50.0)  # a round 50 is not a match for 53.06

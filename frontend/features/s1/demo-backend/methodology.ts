@@ -479,22 +479,14 @@ function transition(state: State, record: Rec, action: string, decision: { statu
   return record;
 }
 
-/** What the company's own workbook cites, as the demo's stand-in for the backend's comparison (services/methodology_issues.py). */
-const WORKBOOK_SOURCE = "2025 GHG Emission Factors Hub";
-
 type DemoIssue = { code: string; message: string; fingerprint: string };
 
-/** The issue a Scope 1 emission factor row or a GWP row has: a database year that is not the workbook's, or a 20 or 500 year horizon. */
+/** The issue a GWP row has: a 20 or 500 year horizon. The demo has no company workbook, so no emission factor row has a
+ *  mismatch (the backend compares the workbook's factor values, services/methodology_issues.py). */
 function issueOf(r: Rec): DemoIssue | null {
   const value = r.decision ? (r.decision.status === "rejected" ? null : r.decision.value) : r.suggestion?.value;
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const parts = value as Record<string, Json>;
-  if (r.fieldId.startsWith("factor:scope1")) {
-    const database = typeof parts.database === "string" ? parts.database : "";
-    const year = /\b(?:19|20)\d{2}\b/.exec(database)?.[0];
-    if (!year || WORKBOOK_SOURCE.includes(year)) return null;
-    return { code: "mismatch", fingerprint: `mismatch|${database}`, message: `The company's statement names '${database}', but its own workbook cites '${WORKBOOK_SOURCE}'. Check which one the figures use.` };
-  }
   if (r.fieldId === "gwp" || r.fieldId.startsWith("gwp:")) {
     const horizon = parts.horizon;
     if (horizon !== "20-year" && horizon !== "500-year") return null;

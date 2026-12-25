@@ -6,6 +6,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
+
 from backend.app.adapters.llm.base import StructuredReply, TokenUsage
 from backend.app.core.config import Settings
 from backend.app.services.company_column import grid as grids
@@ -147,3 +149,19 @@ def test_an_output_whose_unit_the_workbook_does_not_print_is_dropped() -> None:
     ai = AiLocator(settings=settings(), client_factory=lambda s: client, ledger=FakeLedger())
     located = locate.locate(grid, [LINE], ai=ai, org_id=ORG, document_id="D")
     assert "sum_co2e" not in located.line(LINE.key).found and located.dropped == {"unit_not_printed": 1}
+
+
+@pytest.mark.parametrize("header, unit", [
+    ("CO2 emission factor (kg/MMBtu)", "kg/MMBtu"),
+    ("CO2 emission factor (per MMBtu)", None),  # no mass printed
+    ("CO2 emission factor (kg)", None),  # no denominator printed
+    ("CO2 emission factor (kg per ton)", None),
+])
+def test_an_ai_located_factor_takes_a_unit_only_when_the_header_prints_all_of_it(header: str, unit: str | None) -> None:
+    grid = grids.Grid()
+    for row, text in enumerate([header, "53.06"], start=1):
+        grid.add("Notes", row, 2, text)
+    client, ledger = FakeClient([answer("ef.CO2", "B2", "53.06")]), FakeLedger()
+    ai = AiLocator(settings=settings(), client_factory=lambda s: client, ledger=ledger)
+    located = locate.locate(grid, [LINE], ai=ai, org_id=ORG, engagement_id=ENG, document_id="DOC-1")
+    assert located.line(LINE.key).found["ef.CO2"].unit == unit

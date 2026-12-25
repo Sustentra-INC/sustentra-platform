@@ -1,5 +1,9 @@
 # Changelog
 
+## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
+
+No migration, no AI call, no new route, no number changes. A Scope 1 factor row's `mismatch` is now raised when an emission factor the company column holds from the workbook differs by more than 0.5% from the factor of the source the row names; it no longer depends on the workbook naming a source, and the cited source text is no longer compared. Factor rows gain `database_name` (the listed source's full name, or `null`). Issues resolved against the old comparison open again if the new one finds a difference. The page's emission factor boxes have two columns, Database and Issue ("Mismatch"), with the row's actions in the Issue cell.
+
 ## Bills count as the company states them: no pro-rating (PRO-118, 24 Dec 2026)
 
 No migration, no new route. **This changes numbers on purpose**, only for records that cross or lie outside the reporting period. It reverses the 9 Dec 2026 rule.

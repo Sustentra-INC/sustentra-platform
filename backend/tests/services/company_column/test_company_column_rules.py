@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from backend.app.adapters.parsers.excel_parser import ExcelParser
+from backend.app.services import methodology_issues as issues
 from backend.app.services.company_column import grid as grids
 from backend.app.services.company_column import rules
 from backend.app.services.company_column.values import Located
@@ -245,3 +246,33 @@ def test_prior_year_comparison_budget_and_other_year_sheets_are_not_read_for_lin
     assert result.line(LINES[0].key).found["activity.total"].value == 100.0
     assert result.line(LINES[1].key).found == {}
     assert rules.skipped_sheets(grid, 2022) == {"GHG Data", "FY2023 comparison", "Budget"}
+
+
+@pytest.mark.parametrize("header, unit, assumed", [
+    ("CO2 emission factor (lb/MMBtu)", "lb/MMBtu", False),
+    ("CO2 emission factor (per MMBtu)", "kg/MMBtu", True),  # no mass printed: kg is taken, and marked
+    ("CO2 emission factor (kg per ton)", "kg/short_ton", True),  # short or metric: not printed
+])
+def test_a_factor_whose_unit_is_partly_taken_is_marked_and_not_compared(header: str, unit: str, assumed: bool) -> None:
+    grid = grid_of({"Calc": [["Facility", "Fuel", "Therms", header], ["IRV", "Natural gas", 100, 116.98]]})
+    line = rules.LineRef(IRV_GAS, "IRV", ("IRV",), "Natural Gas", "therm")
+    result = rules.locate(grid, [line])
+    found = result.line(IRV_GAS).found["ef.CO2"]
+    assert (found.unit, found.unit_assumed) == (unit, assumed)
+    stored = found.suggestion("D", None, "now")
+    assert stored.get("unit_assumed", False) is assumed
+    states = {IRV_GAS: {"located": {"found": {"ef.CO2": stored}}, "decisions": {}}}
+    assert bool(issues.workbook_facts(states)["factors"]) is not assumed
+    record = {"suggestion": {"value": {"database": "EPA Hub 2025"}}}
+    if header.endswith("(per MMBtu)"):  # 116.98 lb/MMBtu read as kg would be a false Mismatch
+        assert issues.issues_of("factor:scope1:x", record, issues.workbook_facts(states)) == []
+
+
+def test_a_per_unit_factor_on_a_tons_line_is_marked_assumed() -> None:
+    # "per unit" takes the line's unit; "tons" doesn't say short or metric, so the unit is not compared
+    grid = grid_of({"Calc": [["Facility", "Fuel", "Quantity", "Unit", "CO2 emission factor (kg per unit)"],
+                              ["IRV", "Coal", 10, "tons", 2100.0]]})
+    line = rules.LineRef(IRV_GAS, "IRV", ("IRV",), "Coal", "tons")
+    found = rules.locate(grid, [line]).line(IRV_GAS).found.get("ef.CO2")
+    assert found is not None
+    assert found.unit is None or found.unit_assumed, found  # never compared as a known ton

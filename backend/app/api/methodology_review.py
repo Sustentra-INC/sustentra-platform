@@ -65,7 +65,7 @@ from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
 from backend.app.services import calc_line_review as line_store
 from backend.app.services import methodology_issues as issues
-from backend.app.services.company_column import column as company_column, values as company_values
+from backend.app.services.company_column import column as company_column
 from backend.app.services import document_parts as dp
 from backend.app.services import methodology_explanation as explanation
 from backend.app.services import methodology_known as known
@@ -193,6 +193,9 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
         # (a value made from Setup or the documents is not an AI reading: it has no AI explanation)
         # from the suggestion as stored: its quotes are per entry, in the order the AI gave them
         out["explanation"] = explanation.explain(field, record.get("suggestion"))
+    if field is not None and field.get("kind") == "factor":  # the database's full name, when the row names a listed one
+        source_id = ef_source.source_of_row(issues.current_value(record))
+        out["database_name"] = None if source_id is None else ef_source.label_of(source_id)
     return out
 
 
@@ -201,11 +204,11 @@ def _now() -> datetime:
 
 
 async def _facts(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, Any]:
-    """What the company's workbook says about its database and GWP values (``methodology_issues.workbook_facts``): the
-    engagement-wide values of the company column. Display and Accept checks only; no number reads it."""
+    """The emission factors and GWP values the company column holds from the company's workbook
+    (``methodology_issues.workbook_facts``). Display and Accept checks only; no number reads it."""
 
-    events = await line_store.current(db, engagement["id"], company_values.ENGAGEMENT_KEY, company=True)
-    return issues.workbook_facts(company_column.by_line(events).get(company_values.ENGAGEMENT_KEY))
+    events = await line_store.current(db, engagement["id"], company=True)
+    return issues.workbook_facts(company_column.by_line(events))
 
 
 def _with_issue(item: dict[str, Any], record: dict[str, Any], facts: dict[str, Any],

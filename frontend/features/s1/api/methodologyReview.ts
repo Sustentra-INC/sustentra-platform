@@ -166,6 +166,8 @@ export interface MethodologyRecord {
   fieldId: string;
   /** Emission factor and GWP rows only; null (or missing) when the line has none. */
   issue?: MethodologyIssue | null;
+  /** Emission factor rows only: the listed source's full name, when the row's value names one. */
+  databaseName?: string | null;
   /** Only rows the reviewer added can be removed. */
   userAdded: boolean;
   /** What an empty row reads: not checked yet (no Claude run), not detected (a run found nothing), or it has a value. */
@@ -310,7 +312,10 @@ export interface PrefillResult {
 const base = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/methodology-review`;
 const field = (engagementId: string, fieldId: string) => `${base(engagementId)}/${encodeURIComponent(fieldId)}`;
 
-type WireRecord = { field_id: string; user_added?: boolean; display_state?: string } & Omit<MethodologyRecord, "fieldId" | "userAdded" | "displayState">;
+type WireRecord = { field_id: string; user_added?: boolean; display_state?: string; database_name?: string | null } & Omit<
+  MethodologyRecord,
+  "fieldId" | "userAdded" | "displayState" | "databaseName"
+>;
 type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string };
 type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null };
 type WireDef = { field_id: string; group_label: string; allowed_labels?: CatalogField["allowedLabels"]; user_added?: boolean } & Omit<
@@ -318,8 +323,8 @@ type WireDef = { field_id: string; group_label: string; allowed_labels?: Catalog
   "fieldId" | "groupLabel" | "allowedLabels" | "userAdded"
 >;
 
-function readRecord({ field_id, user_added, display_state, ...rest }: WireRecord): MethodologyRecord {
-  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state };
+function readRecord({ field_id, user_added, display_state, database_name, ...rest }: WireRecord): MethodologyRecord {
+  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state, databaseName: database_name };
 }
 
 function readBox(b: WireBox): MethodologyBox {

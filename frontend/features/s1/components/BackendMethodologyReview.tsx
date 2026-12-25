@@ -791,7 +791,7 @@ export function FieldRow({
       <span className="s1-mr-actions s1-mb-actions">
         {editedLabel}
         {issue ? (
-          <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Resolve: ${def.label}`} onClick={() => finish(() => resolveField(engagementId, def.fieldId))}>
+          <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Resolve: ${def.label}`} title={issue.message} aria-describedby={layout === "factor" ? `${def.fieldId}-issue` : undefined} onClick={() => finish(() => resolveField(engagementId, def.fieldId))}>
             Resolve
           </button>
         ) : null}
@@ -1052,7 +1052,8 @@ export function FieldRow({
   }
 
   if (layout === "factor") {
-    const database = str(parts.database);
+    // The listed source's full name when the company's words name one, else the company's own words.
+    const database = record.databaseName || str(parts.database);
     return (
       <tbody {...bodyProps}>
         <tr>
@@ -1061,13 +1062,26 @@ export function FieldRow({
             {editable(database ? database : <span className="s1-mr-none">{record.userAdded ? "New source" : emptyText}</span>)}
             {skipNote}
           </th>
-          {issueCell}
-          <td className="s1-mb-actionscell">
-            {editedMark}
-            {actions}
+          <td className="s1-mb-valuecell">
+            {/* Two columns (the sheet): the short reason, then the row's actions in the same cell. */}
+            <div className="s1-mb-issuerow">
+              <span>
+                {issue ? (
+                  <span className="s1-mb-issue" role="alert">
+                    <span className="s1-mb-issue__word">{ISSUE_WORD[issue.code] ?? "Issue"}</span>
+                  </span>
+                ) : null}
+              </span>
+              {actions}
+              {issue ? (
+                <span id={`${def.fieldId}-issue`} className="s1-sr-only">
+                  {issue.message}
+                </span>
+              ) : null}
+            </div>
           </td>
         </tr>
-        {editRow(3)}
+        {editRow(2)}
       </tbody>
     );
   }
@@ -1497,7 +1511,7 @@ export function BackendMethodologyReview({
         <>
           {add ? <div className="s1-mb-subhead s1-mb-subhead--end">{add}</div> : null}
           {rows.length ? (
-            tableOf(["Database", "Issue", "Actions"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-fname", "s1-mb-col-issue", "s1-mb-col-actions-sm"])
+            tableOf(["Database", "Issue"], rows.map((d) => rowFor(d, "factor", skipped)), ["s1-mb-col-database", "s1-mb-col-issue"])
           ) : (
             <p className="s1-mr-none s1-mb-emptylist">Not detected</p>
           )}

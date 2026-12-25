@@ -144,6 +144,23 @@ def normalise(database: Any, edition: Any = None) -> str | None:
     return source_id if found <= _ONE_EDITION[source_id] else None
 
 
+def states_a_source(value: Any) -> bool:
+    """True when a factor row's value names something as its source (words, or a picked id)."""
+
+    if not isinstance(value, Mapping):
+        return False
+    return value.get("source_id") in KNOWN_SOURCE_IDS or bool(str(value.get("database") or "").strip())
+
+
+def source_of_row(value: Any) -> str | None:
+    """The listed source a factor row's value names: its ``source_id`` when set, else what its words map to."""
+
+    if not isinstance(value, Mapping):
+        return None
+    explicit = value.get("source_id")
+    return explicit if explicit in KNOWN_SOURCE_IDS else normalise(value.get("database"), value.get("edition"))
+
+
 def label_of(source_id: str) -> str:
     return SHORT_LABEL.get(source_id, source_id)
 

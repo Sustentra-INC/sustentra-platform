@@ -279,17 +279,12 @@ describe("the demo backend's Mismatch and Not 100-year issues", () => {
     await expect(demoApi(`${BASE}/boxes/gwp/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409, body: { detail: { code: "box_has_open_issues" } } });
   });
 
-  it("raises Mismatch on a Scope 1 row naming another year, blocks Accept until Resolve, and reopens when the row changes", async () => {
+  it("raises no Mismatch on a Scope 1 row: the demo has no company workbook to compare", async () => {
     const added = await demoApi<{ field_id: string }>(`${BASE}/rows`, { method: "POST", body: { group: "factor:scope1" } });
     const id = encodeURIComponent(added.field_id);
     await demoApi(`${BASE}/${id}/edit`, { method: "POST", body: { value: { database: "2024 GHG Emission Factors Hub" } } });
-    const issue = (await get()).fields.find((f) => f.field_id === added.field_id) as unknown as { issue: { code: string; resolved: boolean } };
-    expect(issue.issue).toMatchObject({ code: "mismatch", resolved: false });
-    await expect(demoApi(`${BASE}/boxes/factors_scope1/accept`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409, body: { detail: { code: "box_has_open_issues" } } });
-    const resolved = await demoApi<{ issue: { resolved: boolean } }>(`${BASE}/${id}/resolve`, { method: "POST", body: {} });
-    expect(resolved.issue.resolved).toBe(true);
+    const row = (await get()).fields.find((f) => f.field_id === added.field_id) as unknown as { issue?: unknown };
+    expect(row.issue ?? null).toBeNull();
     await expect(demoApi(`${BASE}/${id}/resolve`, { method: "POST", body: {} })).rejects.toMatchObject({ status: 409 });
-    const again = await demoApi<{ issue: { resolved: boolean } }>(`${BASE}/${id}/edit`, { method: "POST", body: { value: { database: "2023 GHG Emission Factors Hub" } } });
-    expect(again.issue.resolved).toBe(false);
   });
 });

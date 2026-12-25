@@ -162,7 +162,7 @@ CompanyValue {
   value: number|string|null, unit: string|null,          // the confirmed value only
   source?: {kind: "workbook_cell", document_id, file_name, sheet, cell, quote},
   entered_by_reviewer?: true,
-  suggestion?: {origin: "rules"|"ai", value, unit, reason, source, also_in: [{sheet, cell}]},
+  suggestion?: {origin: "rules"|"ai", value, unit, reason, source, also_in: [{sheet, cell}], unit_assumed?: true},
   decision?: Decision,
   comparison?: {recomputed, recomputed_unit, company, difference, difference_pct,
                 status: "within_tolerance"|"exceeds_tolerance"|"not_comparable", tolerance_pct}

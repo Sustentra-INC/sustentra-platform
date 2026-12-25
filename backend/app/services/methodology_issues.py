@@ -3,19 +3,24 @@
 Two issues exist. Pure functions: nothing here reads or writes the database, and nothing here changes a number.
 
 ``mismatch``
-    The company's own statement and its own workbook disagree on the database, the year or the AR.
-    * A Scope 1 emission factor row (``factor:scope1:*``) only: the workbook is the stationary combustion workbook, so
-      Scope 2 rows (electricity, steam) are never compared. The row's database, as the company wrote it, against the
-      source the workbook cites (the engagement-wide ``ef_source`` value of the company column). Both are read with
-      ``ef_source.normalise``; when either names none of the loaded sources, the database family (Hub, 40 CFR 98,
-      ...) and the year in the words are compared instead. With several Scope 1 rows, the issue is raised only when
-      none of them agrees with the workbook (one that agrees, or that cannot be compared, is enough).
+    The emission factor values read from the company's workbook do not match the source the company states, or its GWP
+    values do not match the AR it states (Claire, 9 Dec; 24 Dec).
+    * A Scope 1 emission factor row (``factor:scope1:*``): the row's database (the company's words, from its summary
+      documents, or the listed source picked on the row) against each CH4, N2O and CO2 factor the company column found
+      on a stationary line (``ef.{gas}``), for that line's fuel, in the source's own values. The workbook need not name a
+      source. A factor differs when it is more than ``FACTOR_TOLERANCE`` away. Only like is compared with like: the
+      unit's mass and quantity are converted with the fixed tables (``fuel_units``), never with a heat content; where the
+      source publishes a per-unit factor, that factor or its own per-MMBtu factor times its own heat content will do.
+      A figure also matches when the source's, rounded to the significant digits the workbook writes, equals it.
+      With several Scope 1 rows, a factor is held against a row only when every other stated row can compare it and
+      differs too. A factor whose mass (or which ton) the workbook does not print is not compared.
+      Nothing is raised with no workbook values, no stated source, a source that is not loaded in our database, or
+      nothing comparable (no fuel, gas or unit in common; a value with no unit). Scope 2 rows (electricity, steam) are
+      never compared: no electricity factor is read from a workbook.
     * A GWP row (``gwp``, ``gwp:*``) whose use is general (``methodology_gwp.use_of``): rows limited to refrigerants,
       or embedded in third-party factors, are not compared. The row's set against the set the workbook's own GWP values
       are: CH4 25 and N2O 298 is AR4, 28 and 265 is AR5, 27 (or 29.8, fossil) and 273 is AR6. Mixed values (28 with
       298, or 34 with 298) say nothing: Claire's open question 15.
-    There is no issue when there is no workbook, when it cites nothing, cites something this cannot read, or when the
-    cited source is a stray note away from the factor rows (``company_column.rules.EF_SOURCE_FAR``).
 
 ``not_100_year``
     A GWP row with a 20-year or a 500-year time horizon. "Not stated" raises nothing.
@@ -33,17 +38,24 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import re
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any
 
+from backend.app.domain import fuel_units
+from backend.app.reference.emission_factor_loader import EmissionFactorNotFoundError, emission_factor_source, fuel_key
 from backend.app.services import ef_source, methodology_gwp, review_field
-from backend.app.services.company_column.rules import EF_SOURCE_FAR
+from backend.app.services.calculation_lines import slug
+from backend.app.services.company_column.values import ENGAGEMENT_KEY, GASES
 from backend.app.services.request_service import Actor, stamp
 
 MISMATCH, NOT_100_YEAR = "mismatch", "not_100_year"
+# How far (as a share of the database's factor) a workbook factor may be from it and still be the same figure rounded.
+FACTOR_TOLERANCE = 0.005
+_QUOTED_FACTORS = 3  # differing factors a message spells out
 RESOLVE_ACTION = "resolve"  # the history event
 MAX_NOTE = review_field.MAX_REASON
 _FACTOR_PREFIX = f"{ef_source.ROW_PREFIX['s1']}:"  # Scope 1 only: the workbook is the stationary combustion workbook
@@ -58,17 +70,10 @@ _GWP_SET_OF: dict[str, dict[float, str]] = {
     "N2O": {298.0: "AR4", 265.0: "AR5", 273.0: "AR6"},
 }
 
-# The families of emission factor databases, for the words that ``ef_source.normalise`` does not map to a loaded source.
-_FAMILIES = (
-    ("2025 GHG Emission Factors Hub", re.compile(r"\b(emission\s+factors?\s+hub|ghg\s+emission\s+factors?|ghg\s+hub|epa\s+hub)\b", re.I)),
-    ("40 CFR Part 98", re.compile(r"\b(40\s*cfr|cfr\s*(part\s*)?98|part\s*98|subpart\s*c)\b", re.I)),
-    ("eGRID2023", re.compile(r"\begrid\b", re.I)),
-    ("2025 Green-e Residual Mix Emissions Rates (2023 Data)", re.compile(r"\b(green-?e|residual\s+mix)\b", re.I)),
-    ("2026 Government GHG Conversion Factors for Company Reporting", re.compile(r"\b(defra|desnz|beis|uk\s+government|government\s+ghg\s+conversion)\b", re.I)),
-    ("The Climate Registry", re.compile(r"\bclimate\s+registry\b", re.I)),
-    ("IPCC", re.compile(r"\bipcc\b", re.I)),
-)
-_YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
+_FUEL_CATEGORIES = ("stationary", "biogenic")  # the line keys a stationary workbook value can be stored under
+# The mass a factor is in, in kilograms.
+_MASS_KG = {"g": 0.001, "kg": 1.0, "t": 1000.0, "lb": 0.45359237}
+_EPA_UNIT = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"}
 
 
 @dataclass(frozen=True)
@@ -102,38 +107,68 @@ def current_value(record: Mapping[str, Any]) -> Any:
     return suggestion.get("value") if isinstance(suggestion, Mapping) else None
 
 
-def _workbook_value(state: Mapping[str, Any] | None, value_id: str) -> Any:
-    """One engagement-wide company value: the reviewer's accepted or edited value, else what the locator found. A
-    rejected value, or none found, is None. A text the locator took from a stray cell (``EF_SOURCE_FAR``) that nobody
-    accepted is None too."""
+def _workbook_value(state: Mapping[str, Any] | None, value_id: str) -> tuple[Any, Any]:
+    """(value, unit) of one company value: the reviewer's accepted or edited one, else what the locator found. (None,
+    None) for a rejected value or none found."""
 
     if not state:
-        return None
+        return None, None
+    found = ((state.get("located") or {}).get("found") or {}).get(value_id)
+    found = found if isinstance(found, Mapping) else {}
     record = (state.get("decisions") or {}).get(value_id)
     decision = record.get("decision") if isinstance(record, Mapping) else None
+    # a unit with a part the workbook does not print is no unit; accepting a value does not print it either
+    unit = None if found.get("unit_assumed") else found.get("unit")
     if isinstance(decision, Mapping):
-        if decision.get("status") in (review_field.ACCEPTED, review_field.EDITED):
-            return decision.get("value")
-        if decision.get("status") == review_field.REJECTED:
-            return None
-    found = ((state.get("located") or {}).get("found") or {}).get(value_id)
-    if not isinstance(found, Mapping) or str(found.get("reason") or "").endswith(EF_SOURCE_FAR):
+        status = decision.get("status")
+        if status == review_field.EDITED:
+            return decision.get("value"), decision.get("unit") or unit
+        if status == review_field.ACCEPTED:
+            return decision.get("value"), None if found.get("unit_assumed") else decision.get("unit") or unit
+        if status == review_field.REJECTED:
+            return None, None
+    return found.get("value"), unit
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
-    return found.get("value")
+    return float(value)
 
 
-def workbook_facts(state: Mapping[str, Any] | None) -> dict[str, Any]:
-    """What the company's workbook says about its database and its GWP values, from the company column's engagement-wide
-    state (``company_column.column.by_line(...)[ENGAGEMENT_KEY]``, or None when there is no workbook):
-    ``{"ef_source": text or None, "gwp": {"CH4": number, "N2O": number}}``."""
+def _fuel_of_line(line_key: str) -> str | None:
+    """The reference fuel a calculation line key names (``s1:stationary:natural-gas:...``), or None."""
 
-    cited = _workbook_value(state, "ef_source")
+    parts = line_key.split(":")
+    if len(parts) < 4 or parts[1] not in _FUEL_CATEGORIES:
+        return None
+    names = emission_factor_source(ef_source.DEFAULT_SOURCE_ID).stationary_fuel_types()
+    return next((name for name in names if slug(name) == parts[2]), None)
+
+
+def workbook_facts(states: Mapping[str, Mapping[str, Any]] | None) -> dict[str, Any]:
+    """What the company's workbook holds that a statement can be compared with, from the company column's state
+    (``company_column.column.by_line(...)``: per line and engagement-wide):
+    ``{"factors": [{fuel, gas, value, unit}], "gwp": {"CH4": number, "N2O": number}}``. A factor with no unit is left
+    out: it cannot be compared."""
+
+    states = states or {}
+    factors: list[dict[str, Any]] = []
+    for line_key in sorted(states):
+        fuel = _fuel_of_line(line_key)
+        if fuel is None:
+            continue
+        for gas in GASES:
+            value, unit = _workbook_value(states[line_key], f"ef.{gas}")
+            number = _number(value)
+            if number is not None and isinstance(unit, str) and unit.strip():
+                factors.append({"fuel": fuel, "gas": gas, "value": number, "unit": unit.strip()})
     gwp: dict[str, float] = {}
     for gas in _GWP_SET_OF:
-        value = _workbook_value(state, f"gwp.{gas}")
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            gwp[gas] = float(value)
-    return {"ef_source": " ".join(cited.split()) if isinstance(cited, str) and cited.strip() else None, "gwp": gwp}
+        number = _number(_workbook_value(states.get(ENGAGEMENT_KEY), f"gwp.{gas}")[0])
+        if number is not None:
+            gwp[gas] = number
+    return {"factors": factors, "gwp": gwp}
 
 
 # --- the two comparisons ------------------------------------------------------------------------------------------------
@@ -142,60 +177,109 @@ def _clip(words: str) -> str:
     return words if len(words) <= _MAX_WORDS else words[:_MAX_WORDS - 1].rstrip() + "…"
 
 
-def _identity(words: str) -> tuple[str | None, str | None, tuple[str, ...]]:
-    """(loaded source id, database family, years) of some words. The family is None when the words name none, or more
-    than one."""
-
-    families = [name for name, pattern in _FAMILIES if pattern.search(words)]
-    if "IPCC" in families and len(families) > 1:
-        families.remove("IPCC")  # "EPA Hub 2025, IPCC AR5": the AR is not the database
-    family = families[0] if len(families) == 1 else None
-    return ef_source.normalise(words), family, tuple(sorted(set(_YEAR.findall(words))))
-
-
-def _same_database(row: tuple[Any, ...], cited: tuple[Any, ...]) -> bool | None:
-    """True or False when the two can be told apart or alike, None when they cannot be compared."""
-
-    if row[0] is not None and cited[0] is not None:
-        return bool(row[0] == cited[0])
-    if row[1] is None or cited[1] is None:
-        return None
-    if row[1] != cited[1]:
-        return False
-    if len(row[2]) == 1 and len(cited[2]) == 1:
-        return bool(row[2] == cited[2])
-    return None
-
-
 def _fingerprint(*parts: Any) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
-def _factor_words(value: Any) -> str:
-    if not isinstance(value, Mapping):
-        return ""
-    return " ".join(" ".join(str(value.get(k) or "").strip() for k in ("database", "edition")).split())
+def _database_values(source_id: str, fuel: str, gas: str, unit: str) -> tuple[float, list[float]] | None:
+    """How to compare a workbook factor in ``unit`` ("kg/MMBtu", "g/gal") with ``source_id``: (what one of the workbook's
+    unit is in the source's unit, the source's figures in that unit), or None when they cannot be compared. The first
+    figure is the one the source prints."""
+
+    mass, _, per = unit.partition("/")
+    mass_kg = _MASS_KG.get(mass.strip().lower())
+    per_unit = fuel_units.canonical_unit(per)
+    # "ton" alone is short or metric: not said, never assumed
+    if mass_kg is None or per_unit is None or per.strip().lower() in ("ton", "tons"):
+        return None
+    try:
+        row = emission_factor_source(source_id).stationary_fuel_by_key(fuel_key(fuel))
+    except EmissionFactorNotFoundError:
+        return None
+    per_mmbtu_key, per_unit_key = ef_source.GAS_KEYS[gas]
+    also: list[float] = []  # other figures of the source that are the same factor
+    per_energy = (row.get("per_energy") or {}).get(per_mmbtu_key)
+    try:
+        if fuel_units.dimension_of(per_unit) == fuel_units.ENERGY:
+            key, base, printed = per_mmbtu_key, "MMBtu", per_energy
+        else:
+            table = row.get("per_unit") or {}
+            base = _EPA_UNIT.get(str(table.get("unit")), "")
+            key, printed = per_unit_key, table.get(per_unit_key)
+            heat = row.get("heat_content_hhv") or {}
+            # the source's own per-MMBtu figure times its own heat content: the same factor, with less rounding
+            if per_energy is not None and heat.get("value") \
+                    and _EPA_UNIT.get(str(heat.get("unit", "")).split(" per ", 1)[-1]) == base:
+                in_key_mass = _MASS_KG[per_mmbtu_key.split("_")[1]] / _MASS_KG[per_unit_key.split("_")[1]]
+                also.append(float(per_energy) * in_key_mass * float(heat["value"]))
+        if printed is None:
+            return None
+        quantity = fuel_units.convert_exact(1, per_unit, base)  # how much of the source's unit one workbook unit is
+    except fuel_units.UnitError:
+        return None
+    return mass_kg / _MASS_KG[key.split("_")[1]] / quantity, [float(printed), *also]
+
+
+def _compare(source_id: str, factor: Mapping[str, Any]) -> tuple[bool, float] | None:
+    """(it matches, the source's printed figure in the workbook's unit), or None when they cannot be compared."""
+
+    found = _database_values(source_id, factor["fuel"], factor["gas"], factor["unit"])
+    if found is None:
+        return None
+    scale, figures = found
+    mine = factor["value"] * scale
+    matches = any(abs(mine - f) <= abs(f) * FACTOR_TOLERANCE + 1e-12 or _rounds_to(f / scale, factor["value"])
+                  for f in figures)
+    return matches, figures[0] / scale
+
+
+MIN_SIGNIFICANT_DIGITS = 2
+
+
+def _rounds_to(figure: float, value: float) -> bool:
+    """True when ``figure``, rounded to the significant digits ``value`` is written with (at least
+    ``MIN_SIGNIFICANT_DIGITS``, since a stored number loses its trailing zeros), is ``value``."""
+
+    written = Decimal(repr(value)).normalize()
+    if not written:
+        return False
+    context = Context(prec=max(MIN_SIGNIFICANT_DIGITS, len(written.as_tuple().digits)), rounding=ROUND_HALF_UP)
+    return context.plus(Decimal(f"{figure:.12g}")) == written
 
 
 def _factor_issues(value: Any, facts: Mapping[str, Any], others: Iterable[Any] = ()) -> list[Issue]:
-    """``others``: the values of the other Scope 1 rows. The row is a mismatch only when it disagrees with the workbook
-    and none of the others agrees with it (or cannot be compared)."""
+    """``others``: the values of the other Scope 1 rows. A workbook factor another row's source explains is not held
+    against this row, and neither is one another row's source cannot be compared with."""
 
-    cited = facts.get("ef_source")
-    words = _factor_words(value)
-    if not isinstance(cited, str) or not cited.strip() or not words:
+    source_id = ef_source.source_of_row(value)
+    factors = facts.get("factors") or []
+    if source_id is None or not ef_source.is_available(source_id) or not factors:
         return []
-    theirs = _identity(cited)
-    row = _identity(words)
-    if _same_database(row, theirs) is not False:
-        return []
+    # the other stated rows' sources; None for one whose values are not loaded ("can't tell" for every factor)
+    other_ids: list[str | None] = []
     for other in others:
-        other_words = _factor_words(other)
-        if other_words and _same_database(_identity(other_words), theirs) is not False:
-            return []
-    message = (f"The company's statement names '{_clip(words)}', but its own workbook cites '{_clip(cited)}'. "
-               "Check which database the company used.")
-    return [Issue(MISMATCH, message, _fingerprint(MISMATCH, row, theirs))]
+        if ef_source.states_a_source(other):
+            other_id = ef_source.source_of_row(other)
+            other_ids.append(other_id if other_id is not None and ef_source.is_available(other_id) else None)
+    differing: dict[tuple[str, str, str, float], float] = {}
+    for factor in factors:
+        compared = _compare(source_id, factor)
+        if compared is None or compared[0]:
+            continue
+        # held against this row only when every other stated row can compare it and differs too
+        if any(o is None or (found := _compare(o, factor)) is None or found[0] for o in other_ids):
+            continue
+        differing[(factor["fuel"], factor["gas"], factor["unit"], factor["value"])] = compared[1]
+    if not differing:
+        return []
+    ordered = sorted(differing)
+    quoted = [f"{fuel} {gas} {number:g} {unit} (database {differing[(fuel, gas, unit, number)]:g})"
+              for fuel, gas, unit, number in ordered[:_QUOTED_FACTORS]]
+    if len(ordered) > _QUOTED_FACTORS:
+        quoted.append(f"{len(ordered) - _QUOTED_FACTORS} more")
+    message = (f"The company's statement names '{_clip(ef_source.label_of(source_id))}', but emission factors in its "
+               f"workbook don't match it: {'; '.join(quoted)}.")
+    return [Issue(MISMATCH, message, _fingerprint(MISMATCH, source_id, ordered))]
 
 
 def implied_set(gwp: Mapping[str, float]) -> str | None:

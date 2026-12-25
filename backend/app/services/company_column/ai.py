@@ -30,8 +30,8 @@ from backend.app.adapters.llm.base import LlmClient
 from backend.app.core.config import Settings, get_settings
 from backend.app.services import document_parts as dp
 from backend.app.services.company_column import values as cv
-from backend.app.services.company_column.grid import Grid, number_of, parse_a1
-from backend.app.services.company_column.rules import LineRef, _header_above, norm, output_unit
+from backend.app.services.company_column.grid import Cell, Grid, number_of, parse_a1
+from backend.app.services.company_column.rules import LineRef, _Decider, _header_above, classify, norm, output_unit
 from backend.app.services.company_column.values import Found, Located
 
 logger = logging.getLogger("sustentra.company_column")
@@ -164,8 +164,10 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
         if not math.isclose(given, cell.number, rel_tol=1e-12, abs_tol=0.0):
             return "value_not_in_cell"
         value = cell.number
-    unit = None  # the reply's unit is never taken: an output's is read from its header, anything else is left unsaid
+    unit = None  # the reply's unit is never taken: an output's or a factor's is read from its header, else left unsaid
     head = value_id.split(".", 1)[0]
+    if head == "ef":
+        unit = _factor_unit(grid, cell, value_id.partition(".")[2])
     if head in OUTPUTS or value_id in OUTPUTS:
         label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
         mass = output_unit(f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label}")
@@ -174,6 +176,16 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
         unit = f"{mass} CO2e" if "co2e" in value_id or value_id in ("sum_co2e", "total") else mass
     return Found(value_id, value, unit, cell.sheet, cell.ref, cell.text, "ai",
                  "Sustentra's AI found it and the cell holds it")
+
+
+def _factor_unit(grid: Grid, cell: Cell, gas: str) -> str | None:
+    """A factor's unit from its column header and row labels, only when they print both its mass and what it is per."""
+
+    label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
+    kind = classify(f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label} factor")
+    if kind is None or kind.name != "ef" or kind.gas != gas or kind.numerator is None or kind.per in (None, "ton", "tons"):
+        return None
+    return _Decider._ef_unit(gas, kind, None, None)  # noqa: SLF001 - the same parse the rules use
 
 
 class AiLocator:
