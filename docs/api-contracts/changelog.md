@@ -10,7 +10,7 @@ No migration, no new route. **This changes numbers on purpose**, only for record
 - Schedule: `period_allocation`, and `counted_share` and `counted_quantity` on `values[]` and `rows[]`, are removed (the counted quantity is the quantity).
 - `period_boundary` no longer carries `counted_fraction` or `allocation`.
 - Q-005: trigger `cross_year_counted_in_part` is `cross_year_counted_in_full` again, without `counted_fraction` and `allocation` in `detail`. Outside-period findings say what the totals do with the record.
-- Workpaper: the Monthly sheet row is "Outside the reporting period" (that part is in the line total).
+- Workpaper: the Sources sheet no longer has the "Share counted in the period" column. The Monthly sheet row is "Outside the reporting period" (that part is in the line total).
 - Sign-offs made under the old rule read "changed since signing" (`stale_parts: ["rules"]`).
 
 ## Methodology review: Accept is per box only (24 Dec 2026, PRO-120)

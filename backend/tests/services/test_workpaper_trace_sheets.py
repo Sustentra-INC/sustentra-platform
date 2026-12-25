@@ -214,8 +214,7 @@ def test_sources_go_from_a_calculation_line_to_its_documents() -> None:
     first = rows[0]
     assert first["Category"] == "Stationary combustion" and first["Line"] == "Natural Gas, Kansas City plant"
     assert first["Record"] == "Record 3" and first["Quantity"] == 1000.5 and first["Unit"] == "therm"
-    assert first["Share counted in the period"] == 1.0 and first["Page"] == 4
-    assert rows[1]["Share counted in the period"] == 0.4838709677  # full precision kept
+    assert "Share counted in the period" not in first and first["Page"] == 4
     assert rows[1]["Quantity counted"] == 193.5483871
     assert rows[1]["Page"] is None and rows[1]["Record"] is None  # no record number on that bill
     assert rows[2]["Record"] is None and rows[2]["Page"] is None  # no match in the register: left empty
@@ -269,14 +268,6 @@ def test_summary_tonnes_and_tolerance_have_formats() -> None:
     rows = {r[0].value: r[1] for r in book["Summary"].iter_rows(min_row=2)}
     assert rows["Scope 1 recalculated (t CO2e)"].number_format == "#,##0.000"
     assert rows["Materiality tolerance (%)"].number_format == '0.0"%"'
-
-
-def test_the_share_counted_is_shown_as_a_percentage_with_one_decimal() -> None:
-    book = _book(recalculation={"calculation_lines": [LINE]})
-    sheet = book["Sources"]
-    header = [c.value for c in sheet[2]]
-    share = sheet.cell(row=4, column=header.index("Share counted in the period") + 1)
-    assert share.number_format == "0.0%" and share.value == 0.4838709677
 
 
 # --- formula injection and illegal characters ---------------------------------------------------------------------
@@ -422,7 +413,6 @@ def test_sources_cover_every_category_of_a_real_recalculation_with_no_record_twi
     assert len(found) == len(set(found)) and set(found) == set(expected) and len(found) == len(expected) == 8
     by_document = {r["Document"]: r for r in rows}
     # BE-11k. Before: share 18/31 and 1,800 counted of the 3,100. After: the accepted 3,100 in full.
-    assert by_document["GAS-2.pdf"]["Share counted in the period"] == 1
     assert by_document["GAS-2.pdf"]["Quantity"] == 3100 and by_document["GAS-2.pdf"]["Quantity counted"] == 3100
     assert "Not on a line" not in {r["Line"] for r in rows}  # records on no line are not counted by the categories
 

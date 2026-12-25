@@ -74,6 +74,18 @@ describe("basis of evidence on Output", () => {
   });
 });
 
+describe("records left out on Output", () => {
+  const out = (document_id: string, reason: "withdrawn" | "duplicate") => ({
+    document_id, record: `${document_id}.pdf`, canonical_type_id: "CT-S2-ELEC", period: "", reason,
+  });
+
+  it("names the actual reasons, and no date reason", async () => {
+    const lines = await basisLines({ ...RESULT, excluded: [out("A", "withdrawn"), out("B", "duplicate"), out("C", "duplicate")] });
+    expect(lines).toContain("3 documents or records left out (1 withdrawn by the reviewer, 2 marked as a duplicate)");
+    expect(lines.join(" ")).not.toContain("outside the period");
+  });
+});
+
 describe("the live statement", () => {
   const live = liveResultsFromRecalculation(LIVE);
   const statement = liveStatementFigures(live.lines, live.boxTotals, live.inventory, LIVE.tolerance_pct);

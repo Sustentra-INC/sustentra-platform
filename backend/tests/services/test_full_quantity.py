@@ -19,6 +19,7 @@ from backend.tests.services.test_engagement_recalculation_service import (
 from backend.tests.services.test_engagement_recalculation_service import _engagement as _plain_engagement
 from backend.tests.services.test_engagement_recalculation_service import _service as _plain_service
 from backend.tests.services.test_recalculation_lines import REGIONS, _by_key, _engagement, _service
+from backend.tests.services.test_thermal import _thermal
 
 YEAR = (date(2025, 1, 1), date(2025, 12, 31))
 CO2_T_PER_MMBTU = 0.05306
@@ -71,6 +72,20 @@ def test_electricity_single_date_fuel_and_refrigerant_records_count_in_full() ->
     assert result["categories"]["fugitive_refrigerants"]["lines"][0]["steps"][0]["result"] == pytest.approx(7.5, rel=1e-12)
     assert sorted((c.family, c.quantity, c.counted) for c in service._ledger.contributions) == [
         ("fugitive", 3, 3), ("fugitive", 4.5, 4.5), ("mobile", 25, 25), ("mobile", 40, 40), ("mobile", 60, 60)]
+
+
+def test_a_steam_bill_across_the_year_end_counts_in_full() -> None:
+    """900 MMBtu billed 2025-12-15 to 2026-01-14: all 900 MMBtu x 66.398 kg CO2e (EPA Hub Table 7)."""
+
+    store = FakeStore()
+    store.add_document("STEAM-DEC", "CT-S2-THERMAL", [_thermal("steam", 900, "MMBtu", start="2025-12-15",
+                                                              end="2026-01-14")])
+    result = _plain_service(store).recalculate(_plain_engagement(), _own)
+    category = result["categories"]["purchased_steam_location_based"]
+    assert category["total_co2e"] == pytest.approx(59.7583125, rel=1e-12)
+    (line,) = result["calculation_lines"]
+    (row,) = line["step1"]["rows"]
+    assert (row["quantity"], row["counted_quantity"], row["share_in_period"], row["crosses_period"]) == (900, 900, 1, True)
 
 
 def test_the_total_the_months_and_the_schedule_agree() -> None:

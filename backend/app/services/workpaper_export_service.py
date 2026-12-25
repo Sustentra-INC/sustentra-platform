@@ -144,10 +144,6 @@ def _percent(_value: Any, _row: list[Any]) -> str:
     return _PERCENT
 
 
-def _fraction(_value: Any, _row: list[Any]) -> str:
-    return _FRACTION
-
-
 def _always_tonnes(value: Any, _row: list[Any]) -> str:
     return _tonnes(value)
 
@@ -678,7 +674,7 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
             labels = {str(m["doc"].get("record")) for m in matches}
             file_name, record = _split_record(next(iter(labels)) if len(labels) == 1 else None)
             rows.append(([category, name or None, row.get("file_name") or file_name or _NO_FILE, record,
-                          row.get("quantity"), row.get("unit"), row.get("share_in_period"),
+                          row.get("quantity"), row.get("unit"),
                           no_figure or waiting or (steam_waiting if row.get("kind") == "mass" else None) or counted,
                           pages.get((str(row.get("document_id")), str(row.get("candidate_id"))))],
                          counts_toward, str(row["document_id"]) if row.get("document_id") else None))
@@ -688,7 +684,7 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
         doc = entry["doc"]
         file_name, record = _split_record(doc.get("record"))
         rows.append(([entry["category"], _NOT_ON_A_LINE if entry["key"] in families else entry["line"],
-                      file_name or _NO_FILE, record, None, doc.get("unit"), doc.get("share_in_period"),
+                      file_name or _NO_FILE, record, None, doc.get("unit"),
                       doc.get("quantity"), None],
                      entry["key"], str(doc["document_id"]) if doc.get("document_id") else None))
     return rows
@@ -1324,16 +1320,14 @@ def build_workbook_with_fingerprint(
            working, [30, 26, 30, 30, 90, 16, 10], formats={"Result": _tonnes_if_unit(6)})
     _sheet(
         book, "Sources",
-        ["Category", "Line", "Document", "Record", "Quantity", "Unit", "Share counted in the period",
-         "Quantity counted", "Page"],
-        [entry[0] for entry in source_entries], [30, 40, 44, 12, 16, 10, 16, 16, 7],
+        ["Category", "Line", "Document", "Record", "Quantity", "Unit", "Quantity counted", "Page"],
+        [entry[0] for entry in source_entries], [30, 40, 44, 12, 16, 10, 16, 7],
         links={"Document": to_evidence},
-        note="From each calculation line to the documents behind it. Each record is counted exactly as accepted, "
-             "so the share is always 100%; a bill across or outside the reporting period is flagged under Findings. Where a category has no calculation lines, or a document is not "
-             "on a line, only the amount counted is known."
+        note="From each calculation line to the documents behind it. Each record is counted exactly as accepted; "
+             "a bill across or outside the reporting period is flagged under Findings. Where a category has no "
+             "calculation lines, or a document is not on a line, only the amount counted is known."
              + (FUEL_FROM_LINE_NOTE if any(isinstance(n, Mapping) and n.get("source") == "line"
                                            for n in recalculation.get("fuel_type_notes") or []) else ""),
-        formats={"Share counted in the period": _fraction},
     )
     company_rows = _company_rows(recalculation)
     if company_rows:  # only when a line has company figures: the workbook is unchanged for an engagement with none

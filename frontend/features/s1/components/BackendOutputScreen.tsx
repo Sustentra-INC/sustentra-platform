@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiPath } from "../../../lib/api";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
 import {
+  describeLeftOut,
   coverageFromRecalculation,
   documentsBasis,
   getRecalculation,
@@ -135,7 +136,7 @@ export function liveOutputFrom(
         `${reviewed[0].toUpperCase()}${reviewed.slice(1)}`,
         ...(corrected ? [`${corrected} ${corrected === 1 ? "value" : "values"} corrected or entered by the reviewer`] : []),
         ...(leftOut.length
-          ? [`${leftOut.length} ${leftOut.length === 1 ? "document or record" : "documents or records"} left out (withdrawn, duplicate, superseded or outside the period)`]
+          ? [`${leftOut.length} ${leftOut.length === 1 ? "document or record" : "documents or records"} left out (${describeLeftOut(leftOut)})`]
           : []),
         ...(result.not_recalculated.length ? [`Not calculated yet: ${result.not_recalculated.join(", ")}`] : []),
       ],

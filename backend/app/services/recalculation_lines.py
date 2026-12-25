@@ -67,7 +67,7 @@ STEAM_LEVEL2 = "Steam"
 UNIT_SOURCE = "fuel_units conversion table"
 DISTANCE_SOURCE = "Vehicle group distance entered under Recalculation inputs"
 BIOGENIC_FLAG = "biogenic_co2_reported_separately"
-UNCOUNTED_PERIOD_FLAGS = frozenset({"counted_outside_reporting_period", "crosses_reporting_period"})
+PERIOD_FLAGS_OF_COUNTED_RECORDS = frozenset({"counted_outside_reporting_period", "crosses_reporting_period"})
 log = logging.getLogger(__name__)
 NO_FIGURE_FLAG = "negative_activity_total"  # BE-11k
 
@@ -482,7 +482,7 @@ class _Builder:
         if len(subs_order) > 1 and all(len(sub) == 2 for sub in subs_order):
             subs_order.sort(key=run_order)
         # G1: a record in no total sets none of the "counted" period flags; its other flags (fuel match...) stay
-        flags = {f for c in bucket.contribs for f in c.flags if c.in_total or f not in UNCOUNTED_PERIOD_FLAGS}
+        flags = {f for c in bucket.contribs for f in c.flags if c.in_total or f not in PERIOD_FLAGS_OF_COUNTED_RECORDS}
         if bucket.no_evidence:
             flags.add("no_evidence")
             subs_order = subs_order or [self._empty_sub(bucket)]

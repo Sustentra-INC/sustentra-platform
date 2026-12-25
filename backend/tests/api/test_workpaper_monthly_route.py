@@ -128,8 +128,8 @@ def test_the_months_and_the_rows_after_them_add_up_to_the_line_total_that_source
                                                                                  rel=1e-12)
     assert rows["Line total (activity, before ownership share)"][4] == "MMBtu"
     sources = book["Sources"]
-    counted = sum(r[7].value for r in sources.iter_rows(min_row=3)
-                  if str(r[1].value).startswith("Natural gas, Kansas City") and isinstance(r[7].value, (int, float)))
+    counted = sum(r[6].value for r in sources.iter_rows(min_row=3)
+                  if str(r[1].value).startswith("Natural gas, Kansas City") and isinstance(r[6].value, (int, float)))
     assert counted == pytest.approx(total, rel=1e-12)  # the Sources sheet counts the same 750
 
 

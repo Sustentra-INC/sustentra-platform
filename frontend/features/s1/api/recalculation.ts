@@ -455,7 +455,7 @@ export type UncountedReason =
   | "no_calculation_line";
 
 export interface UncountedValues {
-  /** Records with an accepted value whose document is on no calculation line (records outside the period excluded). */
+  /** Records with an accepted value whose document is on no calculation line. */
   accepted_records: number;
   /** One entry per document and reason. */
   documents: { document_id: string; file_name: string; reason: UncountedReason; accepted_records: number }[];

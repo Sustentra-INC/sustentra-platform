@@ -291,7 +291,7 @@ def test_a_line_the_scope_2_source_has_no_factor_for_is_not_counted_in_monthly_a
         "Not counted: accepted records add up to 0 or less"]
     assert all(r[3] is None for r in monthly)  # no quantity shown as counted
     sources = [[c.value for c in r] for r in book["Sources"].iter_rows(min_row=3)]
-    by_line = {r[1]: r[7] for r in sources if r[1] and r[2]}
+    by_line = {r[1]: r[6] for r in sources if r[1] and r[2]}
     assert by_line["Electricity, Electricity, Harbor plant"] == (
         "not counted: the emission factor source chosen for Scope 2 has no factor for it")
     assert by_line["Natural gas, Annex"] == "not counted: the accepted records add up to 0 or less"

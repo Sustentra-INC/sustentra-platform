@@ -521,10 +521,10 @@ def test_the_working_sheet_marks_a_refrigerant_awaiting_component_gwps_as_not_co
     rows = _source_rows(run(r448a_store()), {})
     mine = [r for r in rows if r[1] and "R-448A" in str(r[1])]
     assert len(mine) == 1
-    assert mine[0][4] == 10 and mine[0][7] == "not counted: component GWPs awaiting review"
+    assert mine[0][4] == 10 and mine[0][6] == "not counted: component GWPs awaiting review"
     counted = _source_rows(run(r448a_store(), line_decisions=[gwp_event(R448A_KC, n, v)
                                                                for n, v in zip(HFO, (4, 6), strict=True)]), {})
-    assert [r[7] for r in counted if r[1] and "R-448A" in str(r[1])] == [10]
+    assert [r[6] for r in counted if r[1] and "R-448A" in str(r[1])] == [10]
 
 
 def test_the_line_decided_first_keeps_the_blend_gwp_whatever_its_key() -> None:
