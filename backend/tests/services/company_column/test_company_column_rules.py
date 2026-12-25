@@ -266,3 +266,13 @@ def test_a_factor_whose_unit_is_partly_taken_is_marked_and_not_compared(header: 
     record = {"suggestion": {"value": {"database": "EPA Hub 2025"}}}
     if header.endswith("(per MMBtu)"):  # 116.98 lb/MMBtu read as kg would be a false Mismatch
         assert issues.issues_of("factor:scope1:x", record, issues.workbook_facts(states)) == []
+
+
+def test_a_per_unit_factor_on_a_tons_line_is_marked_assumed() -> None:
+    # "per unit" takes the line's unit; "tons" doesn't say short or metric, so the unit is not compared
+    grid = grid_of({"Calc": [["Facility", "Fuel", "Quantity", "Unit", "CO2 emission factor (kg per unit)"],
+                              ["IRV", "Coal", 10, "tons", 2100.0]]})
+    line = rules.LineRef(IRV_GAS, "IRV", ("IRV",), "Coal", "tons")
+    found = rules.locate(grid, [line]).line(IRV_GAS).found.get("ef.CO2")
+    assert found is not None
+    assert found.unit is None or found.unit_assumed, found  # never compared as a known ton

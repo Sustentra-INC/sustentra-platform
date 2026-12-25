@@ -676,11 +676,11 @@ class _Decider:
                 out.found[value_id] = _found(value_id, cell, "the factor table row this line's factor is copied from",
                                              unit=self._ef_unit(gas, kind, row_basis or basis, unit),
                                              others=[picked, *others],
-                                             unit_assumed=self._assumes(kind, row_basis or basis))
+                                             unit_assumed=self._assumes(kind, row_basis or basis, got.unit_text))
                 return
             out.found[value_id] = _found(value_id, picked.cell, "the factor on the line's calculation",
                                          unit=self._ef_unit(gas, picked.kind, basis, unit), others=others,
-                                         unit_assumed=self._assumes(picked.kind, basis))
+                                         unit_assumed=self._assumes(picked.kind, basis, got.unit_text))
             return
     def _basis(self, got: _Collected) -> str | None:
         texts = [c.cell.text for c in got.totals.get("basis", [])] + [
@@ -688,10 +688,13 @@ class _Decider:
         return texts[0] if texts else None
 
     @staticmethod
-    def _assumes(kind: Kind, basis: str | None) -> bool:
-        """True when ``_ef_unit`` had to take something the workbook does not print: the mass, or which ton."""
+    def _assumes(kind: Kind, basis: str | None, unit: str | None = None) -> bool:
+        """True when ``_ef_unit`` had to take something the workbook does not print: the mass, or which ton. A "per
+        unit" header takes its per from the line's unit text, so that text counts too."""
 
         words = {norm(basis or "").replace("per ", "").strip(), kind.per}
+        if kind.per == "unit":
+            words.add(norm(unit or "").strip())
         return kind.numerator is None or bool(words & {"ton", "tons"})
 
     @staticmethod
