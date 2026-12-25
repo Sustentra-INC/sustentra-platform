@@ -2017,7 +2017,9 @@ class EngagementRecalculationService:
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit})
-            entry["flags"].update(flags + _outside_flags(flag))
+            # a total dated by its period can cross the reporting period, as a bill can
+            period_flags = ([flag] if flag else []) if record.period_dated else _outside_flags(flag)
+            entry["flags"].update(flags + period_flags)
             entry.setdefault("ledger", []).append(Contribution(
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
                 1.0, start, end, sorted(flags + ([flag] if flag else [])),

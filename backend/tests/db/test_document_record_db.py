@@ -981,23 +981,6 @@ def test_undo_gives_every_meter_back_and_accept_folds_them_again(store: FakeStor
     assert co2(store, engagement_id) == total_co2(150.3)
 
 
-def test_a_meter_accepted_one_by_one_after_accept_is_not_counted_on_top_of_the_total(store: FakeStore) -> None:
-    engagement_id = two_meters(store)
-    accept(engagement_id)
-    second = next(i for i in store.results[DOC][0]["items"]
-                  if i["record_index"] == 1 and i["field_name"] == "activity_quantity")
-    with scoped(S1Scope.tenant(ORG_A)):
-        reviews_api.current_service().submit_decision(candidate_of(second), "edited", "member@acme.test", 60, "MMBtu",
-                                                      "checked", str(ORG_A))
-    assert co2(store, engagement_id) == total_co2(150.3)  # still once: that meter is inside the total
-    shown = record_of(engagement_id)
-    assert shown["accepted"] is None and shown["record"]["quantity"]["number"] == 150.3  # decided since: not accepted
-    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
-    # the total's decisions are taken back; the meter edited by hand still waits for its fuel and dates
-    assert co2(store, engagement_id) == pytest.approx(0)
-    assert record_of(engagement_id)["record"]["quantity"]["number"] == 150.3  # the record as it was accepted
-
-
 def test_the_total_edited_one_by_one_after_accept_is_the_records_quantity(store: FakeStore) -> None:
     engagement_id = two_meters(store)
     accept(engagement_id)
@@ -1171,17 +1154,74 @@ def test_a_folded_value_is_logged_as_counted_in_the_total_and_accept_all_leaves_
     assert not [c for c in plan.accept if c.get("record_index") == 1]
 
 
-def test_a_value_decided_on_the_other_meter_after_accept_un_accepts_the_record(store: FakeStore) -> None:
+def review(engagement_id: str, one: dict, value: Any, unit: str | None) -> Any:
+    return call("PUT", f"/api/v1/evidence/{EVIDENCE}/fields/{one['field_name']}/review", "a_member", {
+        "candidate": candidate_of(one), "decision": "edited", "reviewed_value": value, "reviewed_unit": unit,
+        "reviewer_note": "checked"})
+
+
+def test_a_value_counted_in_the_total_cannot_be_decided_until_the_accept_is_undone(store: FakeStore) -> None:
+    engagement_id = two_meters(store)
+    signed = accept(engagement_id)["accepted"]
+    second = next(i for i in store.results[DOC][0]["items"]
+                  if i["record_index"] == 1 and i["field_name"] == "activity_quantity")
+    detail = {"code": "counted_in_total",
+              "message": "This value is counted in the document's total. Undo accept to change it."}
+    refused = review(engagement_id, second, 60, "MMBtu")
+    assert refused.status_code == 409 and refused.json()["detail"] == detail, refused.text
+    added = call("POST", f"/api/v1/documents/{DOC}/added-values", "a_member", {
+        "field_name": "activity_quantity", "record_index": 1, "value": 60, "unit": "MMBtu", "note": "checked"})
+    assert added.status_code == 409 and added.json()["detail"] == detail, added.text
+    assert co2(store, engagement_id) == total_co2(150.3)
+    assert record_of(engagement_id)["accepted"] == signed
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    assert review(engagement_id, second, 60, "MMBtu").status_code == 200
+
+
+def test_a_refused_accept_can_still_be_undone(store: FakeStore) -> None:
     engagement_id = two_meters(store)
     accept(engagement_id)
-    number = next(i for i in store.results[DOC][0]["items"]
-                  if i["record_index"] == 1 and i["field_name"] == "meter_number")
-    with scoped(S1Scope.tenant(ORG_A)):
-        reviews_api.current_service().submit_decision(candidate_of(number), "accepted", "member@acme.test",
-                                                      org_id=str(ORG_A))
-    assert record_of(engagement_id)["accepted"] is None
-    assert co2(store, engagement_id) == total_co2(150.3)
+    first = next(i for i in store.results[DOC][0]["items"]
+                 if i["record_index"] == 0 and i["field_name"] == "activity_quantity")
+    assert review(engagement_id, first, 155, "MMBtu").status_code == 200
     assert call("POST", url(engagement_id, "/accept"), "a_member").json()["detail"] == "record_out_of_date"
+    assert record_of(engagement_id)["accepted"] is None
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    assert not live_marks()
+
+
+def test_a_fold_made_before_setup_listed_two_facilities_shows_out_of_date_and_is_redone(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    rows = [{**meter(100, "GM-1"), "account_number": "11111111"}, {**meter(50, "GM-2"), "account_number": "22222222"}]
+    for row in rows:
+        del row["facility_name"]
+    rows_of(store, engagement_id, rows)
     accept(engagement_id)
-    assert record_of(engagement_id)["accepted"] is not None
-    assert co2(store, engagement_id) == total_co2(150.3)
+    changed = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {"facilities": [
+        {**KENT, "accountNumbers": ["11111111"]},
+        {"facilityId": "F2", "name": "Boise Depot", "accountNumbers": ["22222222"]}]}})
+    assert changed.status_code == 200, changed.text
+    assert record_of(engagement_id)["accepted"] is None
+    refused = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert refused.status_code == 409 and refused.json()["detail"] == "record_out_of_date", refused.text
+    assert record_of(engagement_id)["record"]["quantity"]["number"] == 100
+    accept(engagement_id)
+    assert not live_marks() and co2(store, engagement_id) == total_co2(100)
+
+
+def test_a_fuel_log_total_that_crosses_the_reporting_period_says_so_on_its_line(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    mobile_rows(store, engagement_id, [
+        {"fuel_type": "diesel", "activity_quantity": (10, "gal"), "transaction_date": "2024-12-20"},
+        {"fuel_type": "diesel", "activity_quantity": (15, "gal"), "transaction_date": "2025-04-02"}])
+    accept(engagement_id)
+    with scoped(S1Scope.tenant(ORG_A)):
+        result = _service(store).recalculate({**_engagement(), "id": engagement_id}, lambda record: True)
+    (line,) = result["categories"]["mobile_combustion"]["lines"]
+    assert "crosses_reporting_period" in line["flags"]
+
+
+def live_marks() -> list[dict]:
+    found = decisions()
+    gone = {str(d.get("retracts_review_decision_id")) for d in found if d.get("decision") == "retracted"}
+    return [d for d in found if d.get("folded_into_total") and str(d["review_decision_id"]) not in gone]

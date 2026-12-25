@@ -37,6 +37,7 @@ from backend.app.services.reviewed_evidence import (
     reviews_for_latest_type,
     retracted_ids,
     without_retracted,
+    folded_record_indexes,
 )
 
 router = APIRouter(prefix="/v1", tags=["reviews"])
@@ -109,6 +110,28 @@ def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
         return str(runs[-1]["pipeline_run_id"]) if runs else None
     except Exception:
         return None
+
+
+COUNTED_IN_TOTAL_CODE = "counted_in_total"
+COUNTED_IN_TOTAL_MESSAGE = "This value is counted in the document's total. Undo accept to change it."
+
+
+def refuse_counted_in_total(results: list[dict], decisions: list[dict], candidates: list[dict]) -> None:
+    """409 ``counted_in_total`` for a decision on a value of a record that is folded into its document's accepted total
+    (PRO-124): the figure counts there, so it is changed by undoing the Accept. ``decisions``: the document's, as read
+    under its lock."""
+
+    if not results:
+        return
+    applying = reviews_for_latest_type(results, decisions)
+    items = items_with_added([i for i in (results[-1].get("items") or []) if isinstance(i, dict)], applying)
+    folded = folded_record_indexes(items, resolve_decisions(items, applying))
+    if not folded:
+        return
+    index_of = {i.get("candidate_id"): i.get("record_index") for i in items}
+    if any(index_of.get(c.get("candidate_id"), c.get("record_index")) in folded for c in candidates):
+        raise HTTPException(status_code=409,
+                            detail={"code": COUNTED_IN_TOTAL_CODE, "message": COUNTED_IN_TOTAL_MESSAGE})
 
 
 async def _locked_engagement(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> Any:
@@ -225,16 +248,18 @@ def review_field(
         # extracted value stays on record. Filling a field the read left empty keeps the note optional.
         raise HTTPException(status_code=422, detail="reason_required")
 
+    results = visible(current_pipeline_service().list_extraction_results_by_document(document_id), user)
+
+    def plan(stored: list[dict]) -> list[dict]:
+        refuse_counted_in_total(results, visible(stored, user), [candidate])
+        return [{"candidate": candidate, "decision": payload.decision, "reviewer_id": reviewer_id,
+                 "reviewed_value": reviewed_value, "reviewed_unit": reviewed_unit, "reviewer_note": note or None,
+                 "org_id": org_of(user)}]
+
     try:
-        return _service.submit_decision(
-            candidate=candidate,
-            decision=payload.decision,
-            reviewer_id=reviewer_id,
-            reviewed_value=reviewed_value,
-            reviewed_unit=reviewed_unit,
-            reviewer_note=note or None,
-            org_id=org_of(user),
-            audit=AuditContext(
+        return _service.submit_locked(
+            document_id, plan,
+            AuditContext(
                 org_id=org_of(user),
                 actor_user_id=user.id,
                 actor_role=user.role,
@@ -244,7 +269,7 @@ def review_field(
                 ip_address=request.client.host if request.client else None,
                 user_agent=request.headers.get("user-agent"),
             ),
-        )
+        )[0]
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except DBAPIError as exc:

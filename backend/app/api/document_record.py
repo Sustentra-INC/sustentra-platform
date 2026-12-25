@@ -56,7 +56,6 @@ from backend.app.services.review_bulk_service import candidate_of, is_acceptable
 from backend.app.services.reviewed_evidence import (
     REVIEWED,
     added_candidates,
-    folded_record_indexes,
     group_reviewed_records,
     items_with_added,
     resolve_decisions,
@@ -138,6 +137,7 @@ class Loaded:
         self.all_items = all_items  # the read's and the reviewers', every record
         self.record_items = [i for i in all_items if self.holds(i)]  # those of the record the document's values go on
         self.separate = False  # its records are on several facilities or lines: each keeps its own values
+        self.outdated = False  # its records were folded into one total and are now on several lines: to be redone
         self.level2: str | None = None  # the name of the Level 2 the document sits in (Scope 1), and its key
         self.level2_key: tuple[str, str] | None = None
 
@@ -223,7 +223,8 @@ def _several_places(engagement: dict[str, Any], loaded: Loaded) -> bool:
     """Whether the document's records are on two or more facilities or fuels, so on several calculation lines. Then
     each line shows only its own values (sheet, Supporting Documents I15): nothing is added up across them."""
 
-    records = group_reviewed_records(loaded.document, loaded.canonical, loaded.items, loaded.decisions)
+    records = group_reviewed_records(loaded.document, loaded.canonical, loaded.items,
+                                     [d for d in loaded.decisions if not d.get(rec.FOLDED)])  # as the read has them
     if len(records) < 2:
         return False
     settings = engagement.get("settings") or {}
@@ -247,8 +248,11 @@ def _several_places(engagement: dict[str, Any], loaded: Loaded) -> bool:
 
 
 def _place_in_tree(engagement: dict[str, Any], loaded: Loaded, payload: dict[str, Any]) -> Loaded:
-    if not rec.is_folded(loaded.all_items, loaded.decisions) and _several_places(engagement, loaded):
-        loaded.separate, loaded.all_items = True, loaded.record_items
+    if _several_places(engagement, loaded):
+        if rec.is_folded(loaded.all_items, loaded.decisions):
+            loaded.outdated = True
+        else:
+            loaded.separate, loaded.all_items = True, loaded.record_items
     if rec.TYPES[loaded.canonical]["level2"]:
         found = _level2(engagement, loaded, payload)
         if found is not None:
@@ -313,9 +317,11 @@ def _standing(loaded: Loaded, exclude: set[str] | None = None) -> dict[str, str]
 
     kept = [d for d in loaded.decisions if str(d.get("review_decision_id")) not in (exclude or set())]
     merged = items_with_added(loaded.items, kept)
+    # not this record's: another line's own values, or those of the records folded into its total
+    only_held = loaded.separate or rec.is_folded(merged, kept)
     out: dict[str, list[str]] = {}
     for item, resolved in zip(merged, resolve_decisions(merged, kept)):
-        if loaded.separate and not loaded.holds(item):  # another line's own values: not this record's
+        if only_held and not loaded.holds(item):
             continue
         if resolved.decision is not None and not resolved.decision.get(rec.FOLDED):
             out.setdefault(str(item.get("field_name")), []).append(str(resolved.decision.get("review_decision_id")))
@@ -332,27 +338,15 @@ def _changed_since(state: dict[str, Any], loaded: Loaded, exclude: set[str]) -> 
     return {f for f in rec.record_fields(loaded.canonical) if basis.get(f, "") != now.get(f, "")}
 
 
-def _beside(loaded: Loaded, decisions: list[dict[str, Any]]) -> set[str]:
-    """The decisions standing on the folded records themselves (the fold mark aside)."""
-
-    merged = items_with_added(loaded.items, decisions)
-    resolutions = resolve_decisions(merged, decisions)
-    folded = folded_record_indexes(merged, resolutions)
-    return {str(r.decision.get("review_decision_id")) for i, r in zip(merged, resolutions)
-            if i.get("record_index") in folded and r.decision is not None and not r.decision.get(rec.FOLDED)}
-
-
 def _accepted(state: dict[str, Any], loaded: Loaded) -> dict[str, Any] | None:
-    """The sign-off, while it still holds: every decision Accept wrote still stands. A value decided one by one since (on
-    a folded record too), or a decision taken back, un-accepts the record."""
+    """The sign-off, while it still holds: every decision Accept wrote still stands. A value decided one by one since, a
+    decision taken back, or a total that now spans several facilities, un-accepts the record."""
 
     signed = state.get("accepted")
-    if not isinstance(signed, dict):
+    if not isinstance(signed, dict) or signed.get("void") or loaded.outdated:
         return None
     live = {i for ids in _standing(loaded).values() for i in ids.split(",")}
-    if not {str(i) for i in signed.get("decision_ids", [])} <= live:
-        return None
-    return signed if _beside(loaded, loaded.decisions) <= {str(i) for i in signed.get("folded_basis", [])} else None
+    return signed if {str(i) for i in signed.get("decision_ids", [])} <= live else None
 
 
 def _draft(state: dict[str, Any], loaded: Loaded) -> dict[str, Any] | None:
@@ -425,6 +419,22 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: s
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
         metadata={"document_id": document_id})
+
+
+def _redone(before: dict[str, Any], loaded: Loaded) -> tuple[dict[str, Any], list[str]]:
+    """A record whose total no longer may stand, brought back to the first record's own figures (what the reviewer typed
+    beside them is kept), and the names of the values that changed."""
+
+    now = rec.derived(loaded.canonical, loaded.all_items, loaded.decisions, loaded.level2)
+    record = {**before, **{k: now[k] for k in ("quantity", "quantity_second", "date_kind", "period_start", "period_end",
+                                               "date", "period_location", "date_location")}}
+    record["other_values"] = [o for o in before.get("other_values", []) if o["type"] != rec.DISTANCE] \
+        + [o for o in now["other_values"] if o["type"] == rec.DISTANCE]
+    record["reference"] = now["reference"] + [p for p in before.get("reference", [])
+                                              if not str(p["id"]).startswith("ref-")]
+    changed = [f"{k}.number" if k == "quantity" else k
+               for k in ("quantity", "quantity_second", "period_start", "period_end", "date") if before.get(k) != record[k]]
+    return record, changed
 
 
 def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser,
@@ -671,12 +681,25 @@ async def accept_record(
         return _shown(state, loaded)
     old_ids = set(_ids_of(state))
     draft = _draft(state, loaded)
+    if loaded.outdated:  # the fold is taken back and the record redone: the reviewer checks it and accepts again
+        await run_in_threadpool(added._guard_writable, db, loaded.document, user)
+        await run_in_threadpool(_take_back, loaded, list(old_ids), _removed_of(state), request, user)
+        loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
+        record, names = _redone(draft or rec.derived(loaded.canonical, loaded.all_items, loaded.decisions,
+                                                     loaded.level2), loaded)
+        await _save(db, engagement, user, document_id, payload,
+                    {"draft": record, "basis": _standing(loaded), "level2": loaded.level2})
+        await _audit(db, request, user, UNDONE_EVENT, engagement, document_id)
+        return JSONResponse(status_code=409, content={"detail": "record_out_of_date",
+                                                      "fields": names or ["quantity.number"]})
     if draft is not None:
         changed = _changed_since(state, loaded, old_ids)
         if changed:  # decided one by one since the draft: refuse, and keep the draft with those values taken from the decisions
             record, names = rec.overlay(loaded.canonical, draft, loaded.all_items, loaded.decisions, changed, loaded.level2)
-            await _save(db, engagement, user, document_id, payload,
-                        {"draft": record, "basis": _standing(loaded), "level2": loaded.level2})  # no sign-off is kept
+            await _save(db, engagement, user, document_id, payload, {
+                "draft": record, "basis": _standing(loaded, old_ids), "level2": loaded.level2,
+                # the earlier Accept no longer holds, but its decisions are kept so that Undo accept takes them back
+                **({"accepted": {**state["accepted"], "void": True}} if old_ids else {})})
             if names:
                 return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": names})
         else:
@@ -699,8 +722,7 @@ async def accept_record(
         actor = request_service.actor_of(user)
         state = {"draft": record, "basis": _standing(after, set(written)), "level2": after.level2, "accepted": {
             "by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
-            "decision_ids": written, "removed_ids": removed,
-            "folded_basis": sorted(_beside(after, after.decisions))}}
+            "decision_ids": written, "removed_ids": removed}}
         await _save(db, engagement, user, document_id, payload, state)
         await _audit(db, request, user, ACCEPTED_EVENT, engagement, document_id)
     except BaseException:
