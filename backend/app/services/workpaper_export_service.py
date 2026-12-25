@@ -144,10 +144,6 @@ def _percent(_value: Any, _row: list[Any]) -> str:
     return _PERCENT
 
 
-def _fraction(_value: Any, _row: list[Any]) -> str:
-    return _FRACTION
-
-
 def _always_tonnes(value: Any, _row: list[Any]) -> str:
     return _tonnes(value)
 
@@ -374,9 +370,8 @@ _CHECK_NAMES = {
     "revised_bill_replaces_earlier": "Revised bill",
     "overlap_same_source_different_document_id": "Overlapping bills",
     "overlapping_period": "Overlapping bills",
-    "cross_year_counted_in_part": "Bill runs across the reporting period (counted in part)",
-    "cross_year_counted_in_full": "Bill runs across the reporting period (counted in full)",  # the id before 9 Dec 2026
-    "outside_period": "Bill is outside the reporting period (not counted)",
+    "cross_year_counted_in_full": "Bill runs across the reporting period (counted in full)",
+    "outside_period": "Bill is outside the reporting period (counted)",
     "outside_period_counted": "Bill is outside the reporting period (counted)",  # the id before 4 Dec 2026
     "date_missing": "No accepted service period on the bill",
 }
@@ -384,7 +379,6 @@ _CHECK_NAMES = {
 _NOT_COUNTED_NAMES = {
     "outside_period": "Bill is outside the reporting period",
     "outside_period_counted": "Bill is outside the reporting period",
-    "cross_year_counted_in_part": "Bill runs across the reporting period",
     "cross_year_counted_in_full": "Bill runs across the reporting period",
 }
 _NOT_COUNTED_SUFFIX = {
@@ -424,11 +418,9 @@ def _warning_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
         state = detail.get("counted") if isinstance(detail, Mapping) else None
         name = None
         if isinstance(detail, Mapping) and detail.get("dated") and trigger in ("outside_period", "outside_period_counted"):
-            suffix = ("not counted" if isinstance(detail, Mapping) and detail.get("not_counted_reason") == "outside_period"
-                      else _NOT_COUNTED_SUFFIX.get(str(state)))
-            name = "Record is outside the reporting period" + (f" ({suffix})" if suffix else " (counted)")
-        elif (state in _NOT_COUNTED_SUFFIX and trigger in _NOT_COUNTED_NAMES
-              and not (isinstance(detail, Mapping) and detail.get("not_counted_reason") == "outside_period")):
+            name = "Record is outside the reporting period" + (
+                f" ({_NOT_COUNTED_SUFFIX[state]})" if state in _NOT_COUNTED_SUFFIX else " (counted)")
+        elif state in _NOT_COUNTED_SUFFIX and trigger in _NOT_COUNTED_NAMES:
             name = f"{_NOT_COUNTED_NAMES[trigger]} ({_NOT_COUNTED_SUFFIX[state]})"
         rows.append([
             name or _CHECK_NAMES.get(trigger) or trigger.replace("_", " ").capitalize() or "Check",
@@ -682,7 +674,7 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
             labels = {str(m["doc"].get("record")) for m in matches}
             file_name, record = _split_record(next(iter(labels)) if len(labels) == 1 else None)
             rows.append(([category, name or None, row.get("file_name") or file_name or _NO_FILE, record,
-                          row.get("quantity"), row.get("unit"), row.get("share_in_period"),
+                          row.get("quantity"), row.get("unit"),
                           no_figure or waiting or (steam_waiting if row.get("kind") == "mass" else None) or counted,
                           pages.get((str(row.get("document_id")), str(row.get("candidate_id"))))],
                          counts_toward, str(row["document_id"]) if row.get("document_id") else None))
@@ -692,7 +684,7 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
         doc = entry["doc"]
         file_name, record = _split_record(doc.get("record"))
         rows.append(([entry["category"], _NOT_ON_A_LINE if entry["key"] in families else entry["line"],
-                      file_name or _NO_FILE, record, None, doc.get("unit"), doc.get("share_in_period"),
+                      file_name or _NO_FILE, record, None, doc.get("unit"),
                       doc.get("quantity"), None],
                      entry["key"], str(doc["document_id"]) if doc.get("document_id") else None))
     return rows
@@ -867,7 +859,7 @@ def _link_targets(entries: list[tuple[list[Any], str | None, str | None]], regis
 
 MONTHLY_UNAVAILABLE = ("Monthly breakdown could not be produced for this export. "
                       "Totals on the other sheets are unaffected.")
-MONTHLY_OUTSIDE = "Outside the reporting period (not counted)"
+MONTHLY_OUTSIDE = "Outside the reporting period"
 MONTHLY_UNDATED = "No dates on the bill"
 MONTHLY_TOTAL = "Line total (activity, before ownership share)"
 MONTHLY_OTHER_UNIT = "In another unit (not added): "
@@ -879,11 +871,10 @@ _MONTH_STATUS = {"counted": "Counted", "counted_in_part": "Counted in part", "no
 
 
 def reconciliation_entries(totals: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """The rows that tie a line's months to its total, from ``calculation_lines.coverage_totals``: the part on days
-    outside the reporting period (not counted: information only), the bills with no dates (counted whole), one row per
-    unit that cannot be added to the line's main unit (named by unit only; the Quantity cell holds the figure), and the
-    line total of activity counted, before the ownership share. The months plus the bills with no dates are the total
-    in the main unit. None (no accepted quantity) gives none."""
+    """The rows that tie a line's months to its total, from ``calculation_lines.coverage_totals``: the days outside
+    the reporting period, the bills with no dates, one row per unit that cannot be added to the line's main unit (named
+    by unit only; the Quantity cell holds the figure), and the line total of activity before the ownership share.
+    Months plus the first two are the total in the main unit. None (no accepted quantity) gives none."""
 
     if not totals:
         return []
@@ -1329,16 +1320,14 @@ def build_workbook_with_fingerprint(
            working, [30, 26, 30, 30, 90, 16, 10], formats={"Result": _tonnes_if_unit(6)})
     _sheet(
         book, "Sources",
-        ["Category", "Line", "Document", "Record", "Quantity", "Unit", "Share counted in the period",
-         "Quantity counted", "Page"],
-        [entry[0] for entry in source_entries], [30, 40, 44, 12, 16, 10, 16, 16, 7],
+        ["Category", "Line", "Document", "Record", "Quantity", "Unit", "Quantity counted", "Page"],
+        [entry[0] for entry in source_entries], [30, 40, 44, 12, 16, 10, 16, 7],
         links={"Document": to_evidence},
-        note="From each calculation line to the documents behind it. Each record is counted exactly as accepted, "
-             "so the share is always 100%; a bill across or outside the reporting period is flagged under Findings. Where a category has no calculation lines, or a document is not "
-             "on a line, only the amount counted is known."
+        note="From each calculation line to the documents behind it. Each record is counted exactly as accepted; "
+             "a bill across or outside the reporting period is flagged under Findings. Where a category has no "
+             "calculation lines, or a document is not on a line, only the amount counted is known."
              + (FUEL_FROM_LINE_NOTE if any(isinstance(n, Mapping) and n.get("source") == "line"
                                            for n in recalculation.get("fuel_type_notes") or []) else ""),
-        formats={"Share counted in the period": _fraction},
     )
     company_rows = _company_rows(recalculation)
     if company_rows:  # only when a line has company figures: the workbook is unchanged for an engagement with none
@@ -1354,12 +1343,11 @@ def build_workbook_with_fingerprint(
             _monthly_rows(recalculation, monthly), [30, 40, 10, 16, 10, 18, 11, 50],
             note="Month by month for each calculation line, from the line's schedule. A quantity is spread evenly over "
                  "the days of the bill's service period, so a month holds its share. The months only cover the "
-                 "reporting period and dated bills, so rows follow each line: the part of bills on days "
-                 "outside the reporting period (not counted, shown for information), the bills with no dates (counted "
-                 "whole), any bills in a unit that cannot be added to the rest (one row per unit, not added), and the "
-                 "line total of activity counted, before the ownership share, as on Sources (the months plus the bills "
-                 "with no dates equal it, in the line's main unit; the other units are listed beside it). A line that "
-                 "feeds no total shows why and no quantity. Display only: "
+                 "reporting period and dated bills, so rows follow each line: the share of bills on days "
+                 "outside the reporting period, the bills with no dates, any bills in a unit that cannot be added to "
+                 "the rest (one row per unit, not added), and the line total of activity before the ownership share, as "
+                 "on Sources (the months plus the first two rows equal it, in the line's main unit; the other units are "
+                 "listed beside it). A line that feeds no total shows why and no quantity. Display only: "
                  "no total is worked out from this sheet.",
         )
 

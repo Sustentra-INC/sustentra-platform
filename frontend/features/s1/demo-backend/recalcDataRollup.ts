@@ -13,7 +13,7 @@ import { COMPARISON_POINTS, LAYOUT_CATEGORIES, LAYOUT_NODES, LAYOUT_OUTPUTS, LAY
 import { CALCULABLE, buildCategories, calculate, gwpOf, typeId, type Calculated } from "./recalcDataCalc";
 import { demoDecisions } from "./state";
 import { demoGwpChoice } from "./methodology";
-import { monthCoverage, recordsOn, shareInPeriod } from "./linesModel";
+import { monthCoverage, recordsOn } from "./linesModel";
 import { demoDecided } from "./calcTrace/decisions";
 import { withChosenMethod } from "./calcTrace/fugitive";
 
@@ -288,19 +288,20 @@ export function qualityChecks(c: Calculated): QualityCheck[] {
           message: `${nameOf(line.facility_id)} ${what}: ${r.fileName} has no service period end date, so its quantity is not counted until it is reviewed.`, detail: {},
         });
       }
-      const share = r.start && r.end && r.accepted ? Math.round(shareInPeriod(r, c.model.period) * 1000) / 10 : null;
-      if (share !== null && share < 100 && share > 0) {
+      const { start, end } = c.model.period;
+      const crosses = !!(r.accepted && r.start && r.end && start && end) && ((r.start < start && r.end >= start) || (r.start <= end && r.end > end));
+      if (crosses) {
         checks.push({
           check: "Q-005", trigger: "crosses_reporting_period", severity: "info", category, facility: nameOf(line.facility_id), documents: [r.documentId], records: [r.fileName],
-          message: `${nameOf(line.facility_id)} ${what}: ${r.fileName} (${r.start} to ${r.end}) crosses the reporting period, so ${share}% of it is counted (prorated by days).`,
-          detail: { share_percent: share, period_start: r.start, period_end: r.end },
+          message: `${nameOf(line.facility_id)} ${what}: ${r.fileName} (${r.start} to ${r.end}) crosses the reporting period. It is counted in full.`,
+          detail: { period_start: r.start, period_end: r.end },
         });
       }
       if (r.documentId === "DOC-WRONGYEAR") {
         checks.push({
           check: "Q-005", trigger: "outside_reporting_period", severity: "review", category, facility: nameOf(line.facility_id), documents: [r.documentId], records: [r.fileName],
-          message: `${nameOf(line.facility_id)} ${what}: ${r.fileName} is dated Dec 2024, outside the reporting period, so it is not counted. Confirm it was sent by mistake.`,
-          detail: { share_percent: 0, period_start: r.start, period_end: r.end },
+          message: `${nameOf(line.facility_id)} ${what}: ${r.fileName} is dated Dec 2024, outside the reporting period. Check that it belongs to this engagement.`,
+          detail: { period_start: r.start, period_end: r.end },
         });
       }
     }
@@ -364,7 +365,7 @@ export function buildRecalculation(engagementId: string): Recalculation {
   const reported = defaultReported(c);
   const rollup = buildRollup(c, reported);
   const comparisons = comparisonsFrom(rollup);
-  const reviewed = new Set(c.lines.flatMap((l) => l.records.map((r) => r.r.documentId)));
+  const reviewed = new Set(c.lines.flatMap((l) => l.records.map((r) => r.documentId)));
   const considered = new Set([...reviewed, ...c.awaiting.map((a) => a.document_id)]);
   const open = new Set(c.awaiting.map((a) => a.document_id));
   const total = (key: string) => {

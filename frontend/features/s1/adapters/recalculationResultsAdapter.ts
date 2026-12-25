@@ -459,7 +459,6 @@ function evidenceOf(input: CategoryInput | undefined, line: RecalcLine, term?: s
       record: doc.record,
       quantity: fullCharge ? null : doc.quantity,
       unit: doc.unit,
-      ...(doc.share_in_period !== undefined ? { shareInPeriod: doc.share_in_period } : {}),
       ...(doc.service_type ? { serviceType: doc.service_type } : {}),
     }));
   if (!records.length) return undefined;

@@ -7,10 +7,10 @@ engagement:
    decision for each extracted value. Unreviewed values never reach a number; they are
    listed under ``awaiting_review``.
 2. Group the way the workbook asks: one total quantity per fuel type (Scope 1) and one
-   total electricity quantity per facility (Scope 2), each record counted as the user accepted it
-   for the days of its service period inside the reporting period (``period_allocation``, 9 Dec 2026: a record with
-   no day inside counts zero; one across a boundary counts its share, flagged ``crosses_period``). Refrigerant
-   service records are grouped once per refrigerant (Simplified Material Balance).
+   total electricity quantity per facility (Scope 2), each record counted exactly as the user
+   accepted it, whatever its dates (the company's values are never changed or cut; a bill that
+   crosses the reporting period or lies outside it is only flagged). Refrigerant service records
+   are grouped once per refrigerant (Simplified Material Balance).
 3. Apply the engagement's recalculation inputs (settings["recalculation"]): GWP set, eGRID
    subregion per facility, EPA fuel for ambiguous fuel codes, renewable-energy
    certificates and the company's reported totals. Anything still missing is listed under
@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Any, NamedTuple
+from typing import Any
 
 from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant, mass_unit
@@ -44,7 +44,7 @@ from backend.app.reference.emission_factor_loader import (
     emission_factor_source,
 )
 from backend.app.services import calculation_lines as cl
-from backend.app.services import line_fuel, period_allocation
+from backend.app.services import line_fuel
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
 from backend.app.services import (
@@ -551,49 +551,36 @@ PERIOD_MISSING_MESSAGE = ("Not calculated: this engagement has no reporting peri
                           "and end in Setup; until then no total is shown as complete.")
 
 
-class Proration(NamedTuple):
-    """What share of a record counts: ``share`` (the counted fraction, 1.0 when not judged), ``flag`` (a period flag
-    for the record, or None) and ``of`` (the exact share, ``period_allocation.PeriodShare``; None: not judged)."""
-
-    share: float
-    flag: str | None
-    of: period_allocation.PeriodShare | None = None
-
-
-def _proration(start: Any, end: Any, period: tuple[date | None, date | None],
-               allocation: str = period_allocation.DEFAULT_ALLOCATION) -> Proration:
-    """Where a service period sits against the reporting period and how much of its quantity counts (methodology
-    decision of 9 Dec 2026, ``period_allocation``): wholly inside counts in full; across a boundary counts its share
-    of days inside (flag ``crosses_reporting_period``); wholly outside counts zero, accepted or not (flag
-    ``not_counted_outside_reporting_period``). No service period, no reporting period or a reversed period counts as
-    before: in full (the flag says why). A single date is a one-day service period."""
+def _period_flag(start: Any, end: Any, period: tuple[date | None, date | None]) -> str | None:
+    """Where a service period sits against the reporting period, as a flag (None: wholly inside). Information only:
+    every record counts its full accepted quantity. A single date is a one-day service period."""
 
     if period[0] is None or period[1] is None:
-        return Proration(1.0, "no_reporting_period")
+        return "no_reporting_period"
     first, last = _date(start), _date(end)
     if first is None and last is None:
-        return Proration(1.0, "no_service_period")
-    found = period_allocation.share_of(first, last, period, allocation)
-    if found is None:
-        return Proration(1.0, "service_period_reversed")
-    if found.outside:
-        return Proration(found.fraction, "not_counted_outside_reporting_period", found)
-    return Proration(found.fraction, "crosses_reporting_period" if found.crosses else None, found)
+        return "no_service_period"
+    first, last = first or last, last or first
+    assert first is not None and last is not None
+    if last < first:
+        return "service_period_reversed"
+    if last < period[0] or first > period[1]:
+        return "counted_outside_reporting_period"
+    return None if period[0] <= first and last <= period[1] else "crosses_reporting_period"
 
 
-def _share_flags(prorate: Proration) -> list[str]:
-    """The period flag of a record that counts in part or not at all (nothing for one wholly inside, or not judged)."""
+def _outside_flags(flag: str | None) -> list[str]:
+    """What a dated record (one day) flags about the period: only that it lies outside it."""
 
-    return [prorate.flag] if prorate.flag in ("crosses_reporting_period", "not_counted_outside_reporting_period") else []
+    return [flag] if flag == "counted_outside_reporting_period" else []
 
 
-def period_facts(start: Any, end: Any, period: tuple[date | None, date | None], date_missing: bool,
-                 allocation: str = period_allocation.DEFAULT_ALLOCATION) -> dict[str, Any]:
+def period_facts(start: Any, end: Any, period: tuple[date | None, date | None], date_missing: bool) -> dict[str, Any]:
     """What a record carries about its dates, for its Step 1 row: ``date_missing`` (no accepted date; always
     ``ReviewedRecord.date_missing``, the one definition: the value still counts if the user accepted it),
-    ``crosses_period`` (counted in part) or ``outside_period`` (not counted) and, for either, the dates a later
+    ``crosses_period`` or ``outside_period`` (counted in full all the same) and, for either, the dates the
     Evidence flag needs in ``period_boundary`` (the bill's service period, the reporting period, the days inside and
-    in all, and the share counted). A record with no accepted date carries none of the last three."""
+    in all). A record with no accepted date carries none of the last three."""
 
     first, last = _date(start), _date(end)
     facts: dict[str, Any] = {"date_missing": date_missing, "crosses_period": False,
@@ -602,14 +589,14 @@ def period_facts(start: Any, end: Any, period: tuple[date | None, date | None], 
         return facts
     first, last = first or last, last or first
     assert first is not None and last is not None
-    found = period_allocation.share_of(first, last, period, allocation)
-    if found is None or found.days_in >= found.days_total:
+    days = (last - first).days + 1
+    inside = max(0, (min(last, period[1]) - max(first, period[0])).days + 1)
+    if days <= 0 or inside >= days:
         return facts
-    facts["outside_period" if found.outside else "crosses_period"] = True
+    facts["outside_period" if inside == 0 else "crosses_period"] = True
     facts["period_boundary"] = {"service_start": first.isoformat(), "service_end": last.isoformat(),
                                 "reporting_start": period[0].isoformat(), "reporting_end": period[1].isoformat(),
-                                "days_inside": found.days_in, "days_total": found.days_total,
-                                "counted_fraction": found.fraction, "allocation": allocation}
+                                "days_inside": inside, "days_total": days}
     return facts
 
 
@@ -656,7 +643,6 @@ class EngagementRecalculationService:
         self._reference = reference
         # Set per recalculation: the engagement's Setup facilities and document decisions.
         self._facilities: list[dict[str, Any]] = []
-        self._allocation = period_allocation.DEFAULT_ALLOCATION  # the engagement's crossing rule
         self._company: str | None = None
         self._decisions: dict[str, dict[str, Any]] = {}
         # Set per recalculation, for the calculation lines.
@@ -847,7 +833,6 @@ class EngagementRecalculationService:
 
         engagement_id = str(engagement.get("id") or engagement.get("engagement_id"))
         inputs = parse_inputs(engagement.get("settings"))
-        self._allocation = period_allocation.allocation_of(engagement.get("settings"))
         gwp_choice = self._gwp_choice(engagement)
         inputs.gwp_set = gwp_choice["set"]
         inputs.refrigerant_gwp_set = gwp_choice["set"]  # Q5: one GWP set per engagement, refrigerants included
@@ -1042,8 +1027,7 @@ class EngagementRecalculationService:
             else e if e.count_state != "in_full" or e.record_key in contributed
             else replace(e, count_state="not_counted", not_counted_reason=reasons.get(e.record_key, "other"))
             for e in evidence_records]
-        findings = run_checks(evidence_records, period, {k: dict(v) for k, v in (quality_resolutions or {}).items()},
-                              self._allocation)
+        findings = run_checks(evidence_records, period, {k: dict(v) for k, v in (quality_resolutions or {}).items()})
         needs_input.extend(quality.open_items(findings))
 
         # A statement of account kept beside invoices it does not add up with may count the same usage twice:
@@ -1206,7 +1190,7 @@ class EngagementRecalculationService:
             categories = {k: None for k in categories}
             for ln in [*built.lines, *built.unplaced]:
                 ln["inputs_incomplete"] = True
-                if isinstance(ln.get("flags"), list):  # the reason is the open item, not a per-bill proration flag
+                if isinstance(ln.get("flags"), list):  # the reason is the open item, not a per-bill period flag
                     ln["flags"] = [f for f in ln["flags"] if f != "no_reporting_period"]
         # Claire's Q2 (16 Dec): a recomputed figure that depends on an unaccepted Methodology choice (the GWP set, the
         # scope's emission factor source) is not shown. The lines were worked as before; what is served is empty.
@@ -1619,14 +1603,12 @@ class EngagementRecalculationService:
         options = [r["fuel_type"] for r in rows if family(r)] if family else []
         return options or [r["fuel_type"] for r in rows]
 
-    def _quantity(self, record: ReviewedRecord, prorate: Proration, thermal: bool = False
+    def _quantity(self, record: ReviewedRecord, thermal: bool = False
                   ) -> tuple[float, str] | None:
-        """The quantity that COUNTS, with its canonical unit: the accepted quantity (it may be negative: a credit or
-        a correction) times the share of its service period inside the reporting period (``period_allocation``: zero
-        outside, the days inside over all days across a boundary, exact, nothing rounded); None when it is not a
-        number or has no unit. ``thermal`` also reads the district energy units (kBtu, ton-hours, Mlb of steam).
-        Only an accepted value counts: the unit is the accepted quantity's own or an accepted ``activity_unit``,
-        never one nobody accepted."""
+        """The accepted quantity exactly as accepted (it may be negative: a credit or a correction), with its
+        canonical unit; None when it is not a number or has no unit. ``thermal`` also reads the district energy
+        units (kBtu, ton-hours, Mlb of steam). Only an accepted value counts: the unit is the accepted
+        quantity's own or an accepted ``activity_unit``, never one nobody accepted."""
 
         number = _number(record.reviewed("activity_quantity"))
         unit_text = record.unit_of("activity_quantity") or record.reviewed("activity_unit")
@@ -1635,10 +1617,10 @@ class EngagementRecalculationService:
         unit = fuel_units.canonical_unit(str(unit_text), thermal) or fuel_units.find_unit(str(unit_text), thermal)
         if unit is None:
             return None
-        return (prorate.of.counted(number) if prorate.of is not None else number), unit
+        return number, unit
 
     def _outside_period_items(self, period: tuple[date | None, date | None]) -> list[dict[str, Any]]:
-        """One item per record whose service period lies wholly outside the reporting period (not counted)."""
+        """One item per counted record whose service period lies wholly outside the reporting period."""
 
         out: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
@@ -1650,12 +1632,12 @@ class EngagementRecalculationService:
             out.append({
                 "kind": "outside_reporting_period", "key": f"outside_reporting_period:{c.record.label}",
                 "document_id": c.record.document_id, "record": c.record.label,
-                "canonical_type_id": c.record.canonical_type_id, "counted": False,
+                "canonical_type_id": c.record.canonical_type_id, "counted": True,
                 "period": f"{bound.get('service_start')} to {bound.get('service_end')}",
                 "reporting_period": {"start": bound.get("reporting_start"), "end": bound.get("reporting_end")},
                 "message": f"{c.record.label}: its service period ({bound.get('service_start')} to "
-                           f"{bound.get('service_end')}) is outside the reporting period: not counted. "
-                           "Check that it belongs to this engagement."})
+                           f"{bound.get('service_end')}) is outside the reporting period. It is counted because "
+                           "you accepted it. Check that it belongs to this engagement."})
         return out
 
     def _lines_without_figure(self, records: list[ReviewedRecord], placed: list[ReviewedRecord],
@@ -1722,42 +1704,34 @@ class EngagementRecalculationService:
         category = {"stationary": "stationary_combustion", "mobile": "mobile_combustion",
                     "electricity": "purchased_electricity"}
         family_of: dict[str, str] = {}
-        all_outside: dict[str, bool] = {}  # every record of the line lies outside the reporting period
         for c in held:
             found = recalculation_lines.line_for(filing.known, filing.slot_of, c)
             if found is not None:
                 family_of[found.key] = c.family
-                all_outside[found.key] = all_outside.get(found.key, True) and c.outside_period
         out = []
         for key in sorted(keys):
             line = filing.known.get(key)
             family = family_of.get(key)
             if line is None or family not in category:
                 continue
-            message = (f"{line.level2_label}, {line.label}: every record on this line is outside the reporting "
-                       "period, so nothing is counted and the line shows no figure."
-                       if all_outside.get(key) else
-                       f"{line.level2_label}, {line.label}: the accepted records add up to 0 or less, so "
-                       "this line shows no figure and counts in no total. Check the credits and "
-                       "corrections among them.")
             out.append({"kind": "negative_activity_total", "key": key, "category": category[family],
-                        "message": message})
+                        "message": f"{line.level2_label}, {line.label}: the accepted records add up to 0 or less, so "
+                                   "this line shows no figure and counts in no total. Check the credits and "
+                                   "corrections among them."})
         return out
 
     @staticmethod
-    def _no_net_activity(total: float, what: str, key: str, category: str, needs_input: list[dict[str, Any]],
-                         outside: bool = False) -> bool:
+    def _no_net_activity(total: float, what: str, key: str, category: str,
+                         needs_input: list[dict[str, Any]]) -> bool:
         """True (with an open item and no figure) when the credits and corrections on ``what`` leave its net
         activity at 0 or below (BE-11k). A negative record counts with its sign; a total that is not above 0 has
         no emission to show, and the rest of the recalculation goes on."""
 
         if total > 0:
             return False
-        message = (f"{what}: every record is outside the reporting period, so nothing is counted and there is no "
-                   "figure to show." if outside else
-                   f"{what}: the accepted records add up to {total:g} or less, so there is "
-                   "no figure to show. Check the credits and corrections among them.")
-        needs_input.append({"kind": "negative_activity_total", "key": key, "category": category, "message": message})
+        needs_input.append({"kind": "negative_activity_total", "key": key, "category": category,
+                            "message": f"{what}: the accepted records add up to {total:g} or less, so there is "
+                                       "no figure to show. Check the credits and corrections among them."})
         return True
 
     def _fuel_type(self, record: ReviewedRecord) -> line_fuel.FuelType:
@@ -1862,13 +1836,12 @@ class EngagementRecalculationService:
         totals: dict[tuple[str, str, str, float | None], dict[str, Any]] = {}
         # each reviewed record's part first, then the heat content of each line (C6: a line's accepted bill heat contents
         # need all the line's records), then the groups, in the order the records came
-        pending: list[tuple[ReviewedRecord, str, str, str, float, str, Proration, list[str], Contribution]] = []
+        pending: list[tuple[ReviewedRecord, str, str, str, float, str, str | None, list[str], Contribution]] = []
         for record in (r for r in records if r.canonical_type_id == STATIONARY):
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
-            prorate = _proration(record.dated("service_period_start"), record.dated("service_period_end"), period,
-                                 self._allocation)
-            amount = self._quantity(record, prorate)
+            flag = _period_flag(record.dated("service_period_start"), record.dated("service_period_end"), period)
+            amount = self._quantity(record)
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
@@ -1887,11 +1860,11 @@ class EngagementRecalculationService:
                 continue
             contribution = Contribution(
                 "stationary", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity,
-                unit, prorate[0], record.dated("service_period_start"), record.dated("service_period_end"),
-                sorted(flags + ([prorate[1]] if prorate[1] else [])),
+                unit, 1.0, record.dated("service_period_start"), record.dated("service_period_end"),
+                sorted(flags + ([flag] if flag else [])),
                 **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
-                               record.date_missing, self._allocation))
-            pending.append((record, fuel, base, source_of(record), quantity, unit, prorate, flags, contribution))
+                               record.date_missing))
+            pending.append((record, fuel, base, source_of(record), quantity, unit, flag, flags, contribution))
         on_line: dict[tuple[str, str, str, str], list[Contribution]] = {}
         for record, fuel, base, source, _q, _u, _p, _f, contribution in pending:
             on_line.setdefault((str(self._line_of(record)), fuel, base, source), []).append(contribution)
@@ -1900,7 +1873,7 @@ class EngagementRecalculationService:
             if line_key != "None":  # records on no line are not a mixed line
                 runs_on_line.setdefault(line_key, set()).add((fuel, base))
         line_hhv: dict[tuple[str, str, str, str], float | None] = {}
-        for record, fuel, base, source, quantity, unit, prorate, flags, contribution in pending:
+        for record, fuel, base, source, quantity, unit, flag, flags, contribution in pending:
             hhv = None  # a heat content decided for the line opens Eq. 2 where the source has no per-unit factor
             if source != DEFAULT_SOURCE_ID:
                 group = (str(self._line_of(record)), fuel, base, source)
@@ -1912,8 +1885,8 @@ class EngagementRecalculationService:
             entry = totals.setdefault((fuel, base, source, hhv), {"quantity": 0.0, "documents": [], "flags": set()})
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
-                                       "quantity": quantity, "unit": unit, "share_in_period": prorate[0]})
-            entry["flags"].update(flags + ([prorate[1]] if prorate[1] else []))
+                                       "quantity": quantity, "unit": unit, "share_in_period": 1.0})
+            entry["flags"].update(flags + ([flag] if flag else []))
             entry.setdefault("ledger", []).append(contribution)
         if not totals:
             return None
@@ -2017,8 +1990,8 @@ class EngagementRecalculationService:
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
             day = record.dated("transaction_date")
-            prorate = _proration(day, day, period, self._allocation)
-            amount = self._quantity(record, prorate)
+            flag = _period_flag(day, day, period)
+            amount = self._quantity(record)
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
@@ -2038,14 +2011,12 @@ class EngagementRecalculationService:
             entry = totals.setdefault((fuel, base), {"quantity": 0.0, "documents": [], "flags": set()})
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
-                                       "quantity": quantity, "unit": unit,
-                                       **({"share_in_period": prorate[0]} if prorate.of is not None
-                                          and prorate.of.denominator != prorate.of.numerator else {})})
-            entry["flags"].update(flags + _share_flags(prorate))
+                                       "quantity": quantity, "unit": unit})
+            entry["flags"].update(flags + _outside_flags(flag))
             entry.setdefault("ledger", []).append(Contribution(
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
-                prorate[0], day, day, sorted(flags + ([prorate[1]] if prorate[1] else [])),
-                **period_facts(day, day, period, record.date_missing, self._allocation)))
+                1.0, day, day, sorted(flags + ([flag] if flag else [])),
+                **period_facts(day, day, period, record.date_missing)))
         lines = {fuel.lower() for fuel, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()
@@ -2176,9 +2147,8 @@ class EngagementRecalculationService:
         for record in (r for r in records if r.canonical_type_id == ELECTRICITY):
             if not self._require_reviewed(record, ("activity_quantity",), awaiting):
                 continue
-            prorate = _proration(record.dated("service_period_start"), record.dated("service_period_end"), period,
-                                 self._allocation)
-            amount = self._quantity(record, prorate)
+            flag = _period_flag(record.dated("service_period_start"), record.dated("service_period_end"), period)
+            amount = self._quantity(record)
             if amount is None or amount[1] not in ("kWh", "MWh"):
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "message": f"{record.label}: electricity must be a number in kWh or MWh."})
@@ -2193,13 +2163,13 @@ class EngagementRecalculationService:
                                                 "setup_address": (setup or {}).get("address")})
             entry["mwh"] += mwh
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
-                                       "quantity": quantity, "unit": unit, "share_in_period": prorate[0]})
+                                       "quantity": quantity, "unit": unit, "share_in_period": 1.0})
             entry.setdefault("ledger", []).append(Contribution(
                 "electricity", record, (key,), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
-                prorate[0], record.dated("service_period_start"), record.dated("service_period_end"),
-                [prorate[1]] if prorate[1] else [],
+                1.0, record.dated("service_period_start"), record.dated("service_period_end"),
+                [flag] if flag else [],
                 **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
-                                     record.date_missing, self._allocation)))
+                                     record.date_missing)))
         if facilities and scope2_source.lacks(self._scope2_source_id, scope2_source.ELECTRICITY):
             # R-4: the Scope 2 source has no eGRID factors: nothing is calculated, never on another source
             for entry in facilities.values():
@@ -2263,8 +2233,8 @@ class EngagementRecalculationService:
                  period: tuple[date | None, date | None], needs_input: list[dict[str, Any]],
                  awaiting: list[dict[str, Any]], not_counted: list[dict[str, Any]],
                  bills: dict[str, list[dict[str, Any]]]) -> dict[str, list[calc.FacilityThermal]]:
-        """MMBtu of purchased steam and of purchased heat (hot water) per facility, prorated to
-        the reporting period. Steam billed by weight needs its heat content (Btu per lb) from
+        """MMBtu of purchased steam and of purchased heat (hot water) per facility, each bill in
+        full. Steam billed by weight needs its heat content (Btu per lb) from
         the reviewer. Cooling (chilled water) is listed under excluded, not calculated: the EPA
         Hub has no default factor for it, and nothing the reviewer enters can change that yet."""
 
@@ -2287,7 +2257,7 @@ class EngagementRecalculationService:
                 continue
             source = THERMAL_SOURCE[kind]
             start, end = record.dated("service_period_start"), record.dated("service_period_end")
-            prorate = _proration(start, end, period, self._allocation)
+            flag = _period_flag(start, end, period)
             if source == "purchased_cooling":
                 not_counted.append({"document_id": record.document_id, "record": record.label,
                                     "canonical_type_id": THERMAL,
@@ -2298,7 +2268,7 @@ class EngagementRecalculationService:
             setup = self._setup_facility(record)
             facility = setup["name"] if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
-            amount = self._quantity(record, prorate, thermal=True)
+            amount = self._quantity(record, thermal=True)
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "category": source,
@@ -2307,8 +2277,8 @@ class EngagementRecalculationService:
             quantity, unit = amount
             # a steam bill's part on its calculation line (``calc_trace/steam``), with the MMBtu counted of it
             part = Contribution("steam", record, (facility,), _number(record.reviewed("activity_quantity")) or 0.0,
-                                quantity, unit, prorate[0], start, end, [prorate[1]] if prorate[1] else [], terms={},
-                                **period_facts(start, end, period, record.date_missing, self._allocation))
+                                quantity, unit, 1.0, start, end, [flag] if flag else [], terms={},
+                                **period_facts(start, end, period, record.date_missing))
             if fuel_units.dimension_of(unit) == fuel_units.MASS:
                 btu_per_lb = inputs.steam_heat_content.get(facility)
                 if btu_per_lb is None:
@@ -2333,7 +2303,7 @@ class EngagementRecalculationService:
             entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "documents": []})
             entry["mmbtu"] += mmbtu
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
-                                       "quantity": quantity, "unit": unit, "share_in_period": prorate[0]})
+                                       "quantity": quantity, "unit": unit, "share_in_period": 1.0})
             if kind == "steam":
                 part.terms = {"mmbtu": mmbtu}
                 self._ledger.contributions.append(part)
@@ -2348,9 +2318,8 @@ class EngagementRecalculationService:
                     part.in_total = False
             return out
         for (source, facility), entry in totals.items():
-            outside = bool(entry["documents"]) and all(d.get("share_in_period") == 0 for d in entry["documents"])
             if self._no_net_activity(entry["mmbtu"], f"{facility} ({source.replace('_', ' ')}, MMBtu)",
-                                     f"{source}:{facility}", source, needs_input, outside):
+                                     f"{source}:{facility}", source, needs_input):
                 if source == "purchased_steam":  # its line stays, with its Step 1 rows, and shows no figure
                     self._ledger.steam_no_figure.add(facility)
                 continue
@@ -2384,7 +2353,7 @@ class EngagementRecalculationService:
             if not self._require_reviewed(record, names, awaiting):
                 continue
             day = record.dated("service_date")
-            prorate = _proration(day, day, period, self._allocation)
+            flag = _period_flag(day, day, period)
             text = str(record.reviewed("refrigerant_type") or "").strip()
             if not text:
                 needs_input.append({"kind": "refrigerant_record", "key": f"{record.label}:refrigerant_type",
@@ -2436,8 +2405,6 @@ class EngagementRecalculationService:
                                    "Open the record from Supporting documents and check both amounts."})
                     continue
                 accepted = amounts
-                if prorate.of is not None:  # a service outside the reporting period counts zero (one date: all or nothing)
-                    amounts = {k: prorate.of.counted(v) for k, v in amounts.items()}
                 entry = totals.setdefault(gas, {"unit": unit, "terms": dict.fromkeys(
                     ("P_N", "C_N", "P_S", "C_D", "R_D"), 0.0), "documents": []})
                 if entry["unit"] != unit:
@@ -2461,12 +2428,10 @@ class EngagementRecalculationService:
                        else {"C_D": amounts["equipment_capacity"], "R_D": amounts["refrigerant_recovered"]}
                        if kind == DISPOSAL else {"P_S": amounts["refrigerant_added"]})
                 main = entry["documents"][-1]["quantity"]
-                if prorate.of is not None and prorate.of.denominator != prorate.of.numerator:
-                    entry["documents"][-1]["share_in_period"] = prorate[0]
                 self._ledger.contributions.append(Contribution(
                     "fugitive", record, (gas,), accepted.get("refrigerant_added", accepted.get("refrigerant_recovered", 0.0)),
-                    main, entry["unit"], prorate[0], day, day, _share_flags(prorate), terms=own,
-                    **period_facts(day, day, period, record.date_missing, self._allocation)))
+                    main, entry["unit"], 1.0, day, day, _outside_flags(flag), terms=own,
+                    **period_facts(day, day, period, record.date_missing)))
         fridge_set = inputs.refrigerant_gwp_set
         uses: list[calc.RefrigerantUse] = []
         for gas, entry in totals.items():

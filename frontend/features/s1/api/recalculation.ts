@@ -177,7 +177,6 @@ export interface RecalcAwaitingReview {
 
 /** Why a reviewed record was left out of the numbers. */
 export type ExcludedReason =
-  | "outside_reporting_period"
   | "withdrawn"
   | "duplicate"
   | "superseded"
@@ -186,7 +185,6 @@ export type ExcludedReason =
   | "not_on_a_calculation_line";
 
 const EXCLUDED_LABEL: Record<ExcludedReason, string> = {
-  outside_reporting_period: "outside the reporting period",
   withdrawn: "withdrawn by the reviewer",
   duplicate: "marked as a duplicate",
   superseded: "superseded by a newer document",
@@ -200,24 +198,20 @@ export interface ExcludedRecord {
   record: string;
   canonical_type_id: string;
   period: string;
-  reason?: ExcludedReason;
+  reason: ExcludedReason;
   /** Refrigerant left out as a Montreal Protocol gas. */
   gas?: string;
 }
 
-function reasonOf(item: { reason?: ExcludedReason }): ExcludedReason {
-  return item.reason ?? "outside_reporting_period";
-}
-
-/** "1 withdrawn by the reviewer, 2 outside the reporting period". */
-export function describeLeftOut(items: { reason?: ExcludedReason }[]): string {
+/** "1 withdrawn by the reviewer, 2 marked as a duplicate". */
+export function describeLeftOut(items: { reason: ExcludedReason }[]): string {
   const counts = new Map<ExcludedReason, number>();
-  items.forEach((item) => counts.set(reasonOf(item), (counts.get(reasonOf(item)) ?? 0) + 1));
+  items.forEach((item) => counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1));
   return [...counts].map(([reason, n]) => `${n} ${EXCLUDED_LABEL[reason]}`).join(", ");
 }
 
-export function leftOutMessage(item: { record: string; period: string; reason?: ExcludedReason; gas?: string }): string {
-  const reason = reasonOf(item);
+export function leftOutMessage(item: { record: string; period: string; reason: ExcludedReason; gas?: string }): string {
+  const reason = item.reason;
   if (reason === "montreal_protocol_gas") {
     return `${item.record}: ${item.gas ?? "the refrigerant"} is a CFC or HCFC (a Montreal Protocol gas). The GHG ` +
       "Protocol reports these outside Scope 1, so it is not counted.";
@@ -226,9 +220,7 @@ export function leftOutMessage(item: { record: string; period: string; reason?: 
     return `${item.record}: purchased cooling (chilled water) is not calculated yet. The 2025 GHG Emission Factors Hub has no ` +
       "default factor for it, so it is not counted.";
   }
-  return reason === "outside_reporting_period"
-    ? `${item.record} (${item.period}) is outside the reporting period, so it is not counted.`
-    : `${item.record} is ${EXCLUDED_LABEL[reason]}, so it is not counted.`;
+  return `${item.record} is ${EXCLUDED_LABEL[reason]}, so it is not counted.`;
 }
 
 export type CategoryKey =
@@ -463,7 +455,7 @@ export type UncountedReason =
   | "no_calculation_line";
 
 export interface UncountedValues {
-  /** Records with an accepted value whose document is on no calculation line (records outside the period excluded). */
+  /** Records with an accepted value whose document is on no calculation line. */
   accepted_records: number;
   /** One entry per document and reason. */
   documents: { document_id: string; file_name: string; reason: UncountedReason; accepted_records: number }[];
@@ -577,7 +569,7 @@ export interface Recalculation {
   comparisons: RecalcComparison[];
   needs_input: RecalcNeedsInput[];
   awaiting_review: RecalcAwaitingReview[];
-  /** Reviewed records entirely outside the reporting period: listed, never counted. */
+  /** Reviewed records left out of the numbers, each with why. */
   excluded?: ExcludedRecord[];
   not_recalculated: string[];
   /** Documents read: every document whose records fed the recalculation, reviewed or not. */
@@ -1037,10 +1029,8 @@ export const FLAG_NOTE: Record<string, string> = {
   fuel_auto_matched: "Fuel matched to the EPA fuel automatically.",
   fuel_chosen_by_reviewer: "EPA fuel chosen by the reviewer.",
   diesel_matched_to_distillate_fuel_oil_no_2: "Stationary diesel treated as Distillate Fuel Oil No. 2.",
-  prorated_to_reporting_period: "A bill crossing the reporting period was prorated by days.",
-  outside_reporting_period: "A bill entirely outside the reporting period was left out.",
   no_service_period: "A bill had no service period, so all of it was counted.",
-  no_reporting_period: "The engagement has no reporting period, so bills were not prorated.",
+  no_reporting_period: "The engagement has no reporting period.",
   service_period_reversed: "A bill's service period ends before it starts; all of it was counted.",
   biogenic_co2_reported_separately: "Biomass CO₂ is reported separately as biogenic, not in the total.",
   ch4_n2o_need_vehicle_groups:
@@ -1148,11 +1138,7 @@ function sourceOf(category: RecalcCategory, line: RecalcLine, term?: string): st
     : "";
   return input.documents
     .filter((doc) => !serviceType || !doc.service_type || doc.service_type === serviceType)
-    .map((doc) => {
-      const share = doc.share_in_period !== undefined && doc.share_in_period < 1
-        ? ` (${Math.round(doc.share_in_period * 100)}% in period)` : "";
-      return `${doc.record}${share}`;
-    })
+    .map((doc) => doc.record)
     .join(" · ") + region;
 }
 
@@ -1417,7 +1403,7 @@ function nothingCounted(
   result: Recalculation,
   scope: ScopeKey,
   noun: string,
-  leftOut: { reason?: ExcludedReason }[]
+  leftOut: { reason: ExcludedReason }[]
 ): Pick<CoverageRule, "status" | "reason" | "missingBecause"> {
   if (result.comparisons.some((c) => c.key === scope.dataPoint && c.status === "not_in_scope")) {
     return { status: "not_applicable", reason: "Engagement setup marks this data point as not in scope for the engagement." };
@@ -1580,9 +1566,8 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
     });
   }
 
-  const excluded = (result.excluded ?? []).filter((e) => reasonOf(e) === "outside_reporting_period");
   const setAside = (result.excluded ?? []).filter((e) =>
-    ["withdrawn", "duplicate", "superseded"].includes(reasonOf(e))
+    ["withdrawn", "duplicate", "superseded"].includes(e.reason)
   );
   if (setAside.length) {
     rules.push({
@@ -1590,21 +1575,18 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       assertion: "Documents the reviewer withdrew, marked as duplicates or replaced are left out of the numbers",
       appliesTo: ["All recalculated data points"],
       status: "inputs_present",
-      reason: setAside.map((e) => `${e.record} (${EXCLUDED_LABEL[reasonOf(e)]})`).join("; ") + ".",
+      reason: setAside.map((e) => `${e.record} (${EXCLUDED_LABEL[e.reason]})`).join("; ") + ".",
     });
   }
   rules.push({
     ruleId: REPORTING_PERIOD_RULE_ID,
-    assertion: "Bills are counted only for the days inside the reporting period",
+    assertion: "The reporting period has a start and an end date",
     appliesTo: ["All recalculated data points"],
     status: result.reporting_period.start && result.reporting_period.end ? "inputs_present" : "inputs_missing",
     reason:
       result.reporting_period.start && result.reporting_period.end
-        ? `${result.reporting_period.start} to ${result.reporting_period.end}.` +
-          (excluded.length
-            ? ` ${count(excluded.length, "record")} ${excluded.length === 1 ? "falls" : "fall"} entirely outside it and ${excluded.length === 1 ? "is" : "are"} not counted: ${listed(excluded.map((e) => `${e.record} (${e.period})`))}.`
-            : "")
-        : "Set the reporting period in Engagement setup; until then bills are counted in full.",
+        ? `${result.reporting_period.start} to ${result.reporting_period.end}.`
+        : "Set the reporting period in Engagement setup.",
   });
 
   rules.push({
@@ -1641,7 +1623,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
   const waiting = awaitingFor(result, "CT-S1-REFRSVC");
   const gwps = result.needs_input.filter((n) => n.kind === "refrigerant_gwp");
   const amounts = result.needs_input.filter((n) => n.kind === "quantity" && /refrigerant|equipment_capacity/.test(n.key ?? ""));
-  const hcfcs = (result.excluded ?? []).filter((e) => reasonOf(e) === "montreal_protocol_gas");
+  const hcfcs = (result.excluded ?? []).filter((e) => e.reason === "montreal_protocol_gas");
   const hcfcNote = hcfcs.length
     ? ` ${hcfcs.length} record(s) of CFCs or HCFCs (${listed(hcfcs.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
     : "";
@@ -1668,7 +1650,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
     };
   }
   const leftOut = (result.excluded ?? []).filter(
-    (e) => e.canonical_type_id === "CT-S1-REFRSVC" && reasonOf(e) !== "montreal_protocol_gas"
+    (e) => e.canonical_type_id === "CT-S1-REFRSVC" && e.reason !== "montreal_protocol_gas"
   );
   const nothing = nothingCounted(result, REFRIGERANT_SCOPE, "refrigerant", leftOut);
   return { ...base, ...nothing, reason: `${nothing.reason}${hcfcNote}` };

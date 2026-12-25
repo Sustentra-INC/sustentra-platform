@@ -18,7 +18,7 @@ Known defects are marked ``xfail(strict=True)``, each with the id of its fix: wh
 XPASS and fails, and whoever lands it removes the mark. ``B1`` to ``B7`` and ``N1`` landed (B6, exact duplicates, in #584) and their marks are gone. ``N3`` (the June bundle page's facility) landed in #588. ``B7b`` (the e-mail's CSV attachment was not typed) and ``N2`` (the Boise CSV's facility column was not read) landed in #589. ``B7c`` (the propane CSV is mobile fuel, on no line until a reviewer groups it) is a gap this test found that no fix covers yet. ``OVERLAP`` (the same events in two documents counted
 twice: fleet log and fuel card, refrigerant log and work order) is a gap too: the key counts them once, the product
 flags the pair for a reviewer (Q-003) but does not net it out, so it is strict like the others. A bill crossing the
-year end is pro-rated (14 of 31 days, #582) and asserted.
+year end, and one outside the year, count the quantity the company states (PRO-118) and are asserted.
 
 Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user).
 """
@@ -447,13 +447,13 @@ def test_the_refrigerant_log_is_filed_by_facility_and_gas_and_the_work_order_on_
 # 3. The end result: totals per facility and line, FY2025
 # ==============================================================================================================
 def _gas_expected(facility: str) -> float:
-    """The key's gas for a facility in FY2025, in MMBtu: the duplicate once, Nov 2024 out, the bill with no period out."""
+    """The key's gas for a facility, in MMBtu: the duplicate once, Nov 2024 in (as stated), the bill with no period out."""
 
     total = 0.0
     for name, row in FILES.items():
         if canonical_type(name) != GAS or row["facility"] != facility or name == EMAIL:
             continue
-        if name in (DUPLICATE, OUT_OF_PERIOD, NO_PERIOD):
+        if name in (DUPLICATE, NO_PERIOD):
             continue
         if name == BUNDLE:
             total += sum(d["quantity"] for d in DETAIL[BUNDLE]) * THERM_TO_MMBTU
@@ -462,7 +462,7 @@ def _gas_expected(facility: str) -> float:
     return total
 
 
-def _electric_expected(facility: str, *, year_end_share: float) -> float:
+def _electric_expected(facility: str) -> float:
     total = 0.0
     for name, row in FILES.items():
         if canonical_type(name) != ELEC or row["facility"] != facility:
@@ -470,8 +470,7 @@ def _electric_expected(facility: str, *, year_end_share: float) -> float:
         if name == BOISE_CSV:
             total += sum(d["quantity"] for d in DETAIL[name]) * KWH_TO_MWH
         else:
-            share = year_end_share if name == YEAR_END else 1.0
-            total += row["second_quantity_converted"] * KWH_TO_MWH * share
+            total += row["second_quantity_converted"] * KWH_TO_MWH
     return total
 
 
@@ -482,7 +481,7 @@ def _line_cases() -> list[tuple[str, str, float, str]]:
     for facility, fid in FACILITY_ID.items():
         cases.append((f"gas-{fid}", f"s1:stationary:natural-gas:{fid.lower()}", _gas_expected(facility), "MMBtu"))
         cases.append((f"electricity-{fid}", f"s2:purchased_energy:electricity:{fid.lower()}",
-                      _electric_expected(facility, year_end_share=14 / 31), "MWh"))
+                      _electric_expected(facility), "MWh"))
     for d in DETAIL[REFRIGERANT_LOG]:
         gas = gas_name(d["item"]).lower().replace("r-134a", "hfc-134a")
         cases.append((f"{gas}-{FACILITY_ID[d['facility']]}", f"s1:fugitive:{gas}:{FACILITY_ID[d['facility']].lower()}",
@@ -555,9 +554,9 @@ def test_one_of_the_two_identical_july_bills_is_set_aside_as_an_exact_copy(world
     assert len(refused) == 1 and refused[0] in JULY_PAIR, refused
 
 
-def test_the_november_2024_bill_is_left_out_of_the_fy2025_total(world: dict[str, Any]) -> None:
+def test_the_november_2024_bill_counts_as_the_company_states_it(world: dict[str, Any]) -> None:
     rows = [r for r in _fresno_gas_rows(world) if str(r["period_start"]).startswith("2024-11")]
-    assert all(not r["counted_quantity"] for r in rows)
+    assert rows and all(r["counted_quantity"] == r["quantity"] and r["counted_quantity"] for r in rows)
 
 
 def test_the_november_2024_bill_is_reported_as_outside_the_reporting_period(world: dict[str, Any]) -> None:
@@ -580,26 +579,25 @@ def test_the_bill_with_no_service_period_is_held_out_of_the_totals(world: dict[s
     assert NO_PERIOD not in {r["file_name"] for r in boise["step1"]["rows"]}
 
 
-def test_the_bill_crossing_the_year_end_is_pro_rated_to_14_of_31_days(world: dict[str, Any]) -> None:
-    """286,560 kWh from 2024-12-15 to 2025-01-14, 14 of its 31 days in FY2025: 286,560 x 14/31 = 129,414 kWh counted."""
+def test_the_bill_crossing_the_year_end_counts_in_full(world: dict[str, Any]) -> None:
+    """286,560 kWh from 2024-12-15 to 2025-01-14, 14 of its 31 days in FY2025: all 286,560 kWh counted (PRO-118)."""
 
-    prorated = FILES[YEAR_END]["quantity"] * 14 / 31
-    assert prorated == pytest.approx(129414.19, abs=0.01)
+    stated = FILES[YEAR_END]["quantity"]
     recalculation = world["hand_placed"]["recalculation"]
     line = calc_lines(recalculation)["s2:purchased_energy:electricity:f-reno"]
     [row] = line["step1"]["rows"]
     assert row["quantity"] == pytest.approx(286.56) and row["unit"] == "MWh"  # the bill as printed
-    assert row["share_in_period"] == pytest.approx(14 / 31)
-    assert row["counted_quantity"] == pytest.approx(prorated * KWH_TO_MWH, abs=1e-6)
-    assert line["step1"]["total"]["quantity"] == pytest.approx(prorated * KWH_TO_MWH, abs=1e-6)
+    assert row["share_in_period"] == 1
+    assert row["counted_quantity"] == pytest.approx(stated * KWH_TO_MWH, abs=1e-6)
+    assert line["step1"]["total"]["quantity"] == pytest.approx(stated * KWH_TO_MWH, abs=1e-6)
     assert row["crosses_period"] is True
     expected_boundary = {"service_start": "2024-12-15", "service_end": "2025-01-14", "reporting_start": PERIOD[0],
                          "reporting_end": PERIOD[1], "days_inside": 14, "days_total": 31}
     assert {k: row["period_boundary"][k] for k in expected_boundary} == expected_boundary
     assert "crosses_reporting_period" in line["flags"]
-    [finding] = [q for q in recalculation["quality_checks"] if q["trigger"] == "cross_year_counted_in_part"]
+    [finding] = [q for q in recalculation["quality_checks"] if q["trigger"] == "cross_year_counted_in_full"]
     assert finding["records"] == [YEAR_END]
-    assert finding["detail"]["days_inside"] == 14 and finding["detail"]["allocation"] == "pro_rata"
+    assert finding["detail"]["days_inside"] == 14
 
 
 def test_the_unit_conversions_of_the_reno_ccf_bills_are_asked_about_then_counted(world: dict[str, Any]) -> None:

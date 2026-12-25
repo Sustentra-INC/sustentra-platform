@@ -525,12 +525,3 @@ export function monthCoverage(period: { start: string | null; end: string | null
   }
   return out;
 }
-
-/** The share of a record's service period that falls in the reporting period (a bill crossing the year is prorated). */
-export function shareInPeriod(r: ModelRecord, period: { start: string | null; end: string | null }): number {
-  if (!r.start || !r.end || !period.start || !period.end) return 1;
-  const a = r.start > period.start ? r.start : period.start;
-  const b = r.end < period.end ? r.end : period.end;
-  if (a > b) return 0;
-  return daysBetween(a, b) / daysBetween(r.start, r.end);
-}

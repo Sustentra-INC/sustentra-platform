@@ -711,7 +711,7 @@ calculation_lines: [{
                   run, counted_in_run,                        // G2: the calculation the row is in, and its count in that run's unit
                   operator: "+"|"−", date_missing, crosses_period, outside_period,
                   period_boundary: null | {service_start, service_end, reporting_start, reporting_end,
-                                           days_inside, days_total, counted_fraction, allocation}}],   // quantity is signed; share_in_period is the share of quantity counted (9 Dec 2026: 1 inside, days inside / days across a boundary, 0 outside); counted_quantity = quantity x share_in_period
+                                           days_inside, days_total}}],   // quantity is signed; share_in_period is always 1 and counted_quantity = quantity (PRO-118: every record counts in full)
           total: {quantity, unit},                            // the first calculated run's total (the rows' unit, or the base unit when they mix)
           runs: [{run, fuel, base_unit, total: {quantity, unit}, calculated}]},   // G2: a total per calculation, fixed order
   step2: {from_unit, to_unit, factor, source, result: {quantity, unit},   // factor 1 when no conversion
@@ -796,8 +796,8 @@ Every `flags` code a line can carry:
 | `fuel_chosen_by_reviewer` | The EPA fuel is the one the reviewer chose for this fuel code. |
 | `fuel_auto_matched` | The EPA fuel was matched from the extracted fuel code without a choice. |
 | `diesel_matched_to_distillate_fuel_oil_no_2` | Stationary diesel was matched to Distillate Fuel Oil No. 2. |
-| `crosses_reporting_period` | A record's service period runs past the reporting period. It counts only the share of its quantity for the days inside (9 Dec 2026, engagement setting `period_allocation`; BE-11k had counted it in full): `counted_quantity` = `quantity` x `share_in_period`. |
-| `not_counted_outside_reporting_period` | A record's service period has no day inside the reporting period. It counts zero, accepted or not (9 Dec 2026; the id before was `counted_outside_reporting_period`, which said it counted) and is listed under `outside_period_items` (`counted: false`). |
+| `crosses_reporting_period` | A record's service period runs past the reporting period. It counts its full accepted quantity (PRO-118). |
+| `counted_outside_reporting_period` | A record's service period has no day inside the reporting period. It counts its full accepted quantity (PRO-118) and is listed under `outside_period_items` (`counted: true`). |
 | `no_reporting_period` | Retired (BE-15a): with no reporting period the recalculation now returns `period_blocked` and no totals, so this flag no longer occurs. |
 | `no_service_period` | A record has no service period, so it counts in full. |
 | `service_period_reversed` | A record's service period ends before it starts, so it counts in full. |
