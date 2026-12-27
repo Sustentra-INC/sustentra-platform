@@ -23,6 +23,15 @@ describe("SessionEndedPanel (FE-007)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/sign-in name/i);
   });
 
+  it("says the last change wasn't saved, and signs in where this browser already does", () => {
+    const onNavigate = vi.fn();
+    render(<SessionEndedPanel unsaved signIn="/org/acme/login?next=%2F" onNavigate={onNavigate} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Your last change wasn't saved.");
+    expect(screen.queryByLabelText("Organization")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+    expect(onNavigate).toHaveBeenCalledWith("/org/acme/login?next=%2F");
+  });
+
   it("links provider admins to their login", () => {
     render(<SessionEndedPanel next="/" onNavigate={vi.fn()} />);
     expect(screen.getByRole("link", { name: /provider admin/i })).toHaveAttribute("href", "/provider-admin/login?next=%2F");

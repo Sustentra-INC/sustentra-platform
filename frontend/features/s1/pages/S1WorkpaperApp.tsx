@@ -72,6 +72,8 @@ import { AddToRequestsModal } from "../components/AddToRequestsModal";
 import { useToast } from "../components/Toast";
 import { andThen } from "../requests/maybePromise";
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
+import { TypedGuard } from "../document-panel/leave";
+import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import { linesOfDocuments, type DocumentLine } from "../document-panel/lines";
 import type { SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
@@ -155,6 +157,7 @@ import {
   getEvidenceActivity,
   getEvidenceTree,
   placementOfDocuments,
+  splitDocuments,
   requestRowsOf,
   type RequestRows,
   type EvidenceTab,
@@ -278,6 +281,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [placements, setPlacements] = useState<ReturnType<typeof placementOfDocuments> | null>(null);
   // The calculation lines each document is on, from the same read of the tree.
   const [documentLines, setDocumentLines] = useState<Map<string, DocumentLine[]>>(() => new Map());
+  const [split, setSplit] = useState<ReadonlySet<string>>(() => new Set());
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   const [placementsRetry, setPlacementsRetry] = useState(0);
   // Live: each document's value counts from the Supporting documents tree, for the W-08 rows and banner.
@@ -358,6 +362,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [backendError, setBackendError] = useState<WorkspaceProblem | null>(null);
   // Backend mode: a 401 from the API means the session ended (FE-007).
   const [sessionEnded, setSessionEnded] = useState(false);
+  // What was typed when the session ended is not saved: the page that says so waits for the reader, then signs in here.
+  const [endedUnsaved, setEndedUnsaved] = useState<{ signIn: string | null } | null>(null);
+  const ended = useRef(false);
+  // Edits a document could not save when it went away. Said on every screen, as the reviewer may be on any.
+  const [lostEdit, setLostEdit] = useState<WorkspaceProblem | null>(null);
   const verification = useVerificationStore(
     persisted?.examinations ?? (dataMode === "fixture" ? seedExaminations : {}),
     persisted?.findings ?? [],
@@ -386,7 +395,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // utils/viewHistory.ts), so Back and Forward step through them. `setActiveView` pushes an entry;
   // `goBack` returns to the screen the user came from, and `backLabel` names it.
   const history = useViewHistory(engagement.engagementId);
-  const { view: activeView, navigate: setActiveView, previous: previousView } = history;
+  const { view: activeView, previous: previousView } = history;
+  // The open document's say before it goes away: what is typed and not saved is the reviewer's to keep or drop.
+  const leaveGuard = useRef<LeaveGuard | null>(null);
+  const setLeaveGuard = useCallback((guard: LeaveGuard | null) => {
+    leaveGuard.current = guard;
+  }, []);
+  const leaving = useCallback((go: () => void) => {
+    if (!leaveGuard.current) return go();
+    void leaveGuard.current.ask().then((ok) => {
+      if (ok) go();
+    });
+  }, []);
+  const { navigate } = history;
+  const setActiveView = useCallback<typeof navigate>((next) => leaving(() => navigate(next)), [leaving, navigate]);
   const goBack = history.back;
   // The document opens in a panel over the screen it was opened from, which stays as it was. A link or a reload has no
   // such screen: Supporting documents is under it.
@@ -711,9 +733,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
    *  Returns true when the error was handled that way. */
   function handleSessionEnded(error: unknown): boolean {
     if (!isSessionEnded(error)) return false;
-    setSessionEnded(true);
+    if (ended.current) return true;
+    ended.current = true;
     const path = signInAgainPath(window.location.pathname + window.location.search);
-    if (path) window.location.assign(path);
+    // Something typed goes with the session: the page says so, and nothing of the client's stays behind.
+    const unsaved = leaveGuard.current?.unsaved() ?? false;
+    clearKeptEdits();
+    if (unsaved) setEndedUnsaved({ signIn: path });
+    setSessionEnded(true);
+    if (path && !unsaved) window.location.assign(path);
     return true;
   }
 
@@ -1303,20 +1331,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return Boolean(field) || inSummaryBlock(documentId);
   }
 
-  // The open document's say before it goes away: edits that could not be saved are the reviewer's to keep or drop.
-  const leaveGuard = useRef<LeaveGuard | null>(null);
   // "Add to request" on the open document: the same window as the document's row on Supporting documents.
   const [requestFor, setRequestFor] = useState<EvidenceItem | null>(null);
   const { show: flash, toast } = useToast();
-  const setLeaveGuard = useCallback((guard: LeaveGuard | null) => {
-    leaveGuard.current = guard;
-  }, []);
-  function leaving(go: () => void) {
-    if (!leaveGuard.current) return go();
-    void leaveGuard.current().then((ok) => {
-      if (ok) go();
-    });
-  }
 
   function openExtraction(documentId: string, valueId?: string, at?: SourceAt, lineKey?: string) {
     const next: WorkpaperView = {
@@ -1890,6 +1907,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       .then((tree) => {
         if (!live) return;
         setPlacements(placementOfDocuments(tree));
+        setSplit(splitDocuments(tree));
         setDocumentLines(linesOfDocuments(tree));
         setRequestRows(requestRowsOf(tree));
         setPlacementsError(null);
@@ -1906,9 +1924,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry, treeNudge, arrivalsKey]);
   const placementsReady = placements !== null && placementsError === null;
 
-  /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. */
+  /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. One
+   *  with records elsewhere too is opened for those. */
   function inSummaryBlock(documentId: string): boolean {
-    return placements?.get(documentId) === "summary";
+    return placements?.get(documentId) === "summary" && !split.has(documentId);
   }
 
   // A document opened from a link, a dashboard or after a reload lands on the tab that holds it.
@@ -1924,14 +1943,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (where === "summary" || where === "supporting") setEvidenceTab(where); // Block 2 shows on both tabs: stay
   }, [activeView, placements]);
 
-  const reviewValuesView = useMemo(() => {
+  // The values a document opens with: a document split between Block 1 and a line has some too.
+  const openableValues = useMemo(() => {
     // A card's latest request decides whether it is requested, in the session and after a reload.
     // Block 1 documents are reference only: none of their values is offered for review or counted.
     // A document replaced from Requests stays on record and opens read-only: the tree's superseded rows say which.
     const supersededBy = new Map((requestRows?.superseded ?? []).map((r) => [r.document_id, r.supersededBy?.file_name ?? "a newer document"]));
     const settled = withRequestsFromAsks(reviewValues, requests.asks)
       .map((v) => (supersededBy.has(v.documentId) ? { ...v, withdrawn: true, withdrawnReason: `Superseded by ${supersededBy.get(v.documentId)}. Kept on record.` } : v))
-      .filter((v) => placements?.get(v.documentId) !== "summary");
+      .filter((v) => placements?.get(v.documentId) !== "summary" || split.has(v.documentId));
     if (dataMode !== "backend") return settled;
     const byId = new Map(evidenceView.map((item) => [item.documentId, item]));
     return settled.map((value) => {
@@ -1946,7 +1966,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : value.withdrawnReason,
       };
     });
-  }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements]);
+  }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements, split]);
+  // The app's own lists and counts leave a split document out: which of its values count, the server says.
+  const reviewValuesView = useMemo(() => openableValues.filter((v) => !split.has(v.documentId)), [openableValues, split]);
   // Demo: the demo backend's Accept all reads the values as the document view shows them. Set while rendering.
   if (dataMode === "fixture") setDemoReviewView(reviewValuesView);
   // Demo: the demo backend answers the plain workspace reads (documents, runs, workpaper items) from the app's own
@@ -2149,7 +2171,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
   if (sessionEnded) {
-    return <SessionEndedPanel next={window.location.pathname + window.location.search} />;
+    return <SessionEndedPanel next={window.location.pathname + window.location.search} unsaved={endedUnsaved !== null} signIn={endedUnsaved?.signIn} />;
   }
 
   if (!signedIn) {
@@ -2201,14 +2223,25 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onForbidden: () => setSignoffsForbidden(true),
   };
 
+  const lostEditBanner = lostEdit ? (
+    <div className="s1-system-banner" role="alert">
+      <strong>{lostEdit.title}</strong>
+      <span>{lostEdit.message} </span>
+      <button className="s1-button" type="button" onClick={() => setLostEdit(null)}>
+        Dismiss
+      </button>
+    </div>
+  ) : null;
+
   /** The document open in the panel, or null. */
   function openDocumentPanel(): ReactNode {
     if (activeView.name !== "extraction") return null;
     const { documentId } = activeView;
     const item = evidenceView.find((e) => e.documentId === documentId);
     const format = evidenceItems.find((e) => e.documentId === documentId)?.format ?? "";
-    const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
+    const documentValues = openableValues.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
+    const lost = (message: string) => setLostEdit({ title: `Your changes to ${item?.filename ?? "the document"} weren't saved`, message });
 
     const correctValue = async (value: ReviewValue, next: { value: string; unit: string }, reason?: string) => {
       try {
@@ -2226,11 +2259,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
 
     /** Today's review of a document's values one by one, for a type that has no record; `line`: only that calculation line's records. */
-    const fieldReview = (line: { label?: string; records: number[] } | null, facts?: MethodologyFacts) => {
+    const fieldReview = (line: { label?: string; records: number[] } | null, onGuard: (guard: LeaveGuard | null) => void = setLeaveGuard, facts?: MethodologyFacts) => {
       const records = line?.records ?? null;
       const values = records ? documentValues.filter((v) => v.recordIndex == null || records.includes(v.recordIndex)) : documentValues;
       return (
+        <TypedGuard onGuard={onGuard} onLost={lost}>
+        {(onTyped) => (
           <ExtractionReview
+            onTyped={onTyped}
             facts={facts}
             factsDeepLinked={Boolean(activeView.field)}
             engagement={engagementForUser}
@@ -2242,7 +2278,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             typeItem={evidenceView.find((e) => e.documentId === activeView.documentId)}
             inSummaryBlock={inSummaryBlock(activeView.documentId)}
             onPlaceOnFacility={placeDocumentOnFacility}
-            onOpenMethodology={() => navigateTo("methodology")}
+            onOpenMethodology={() => onNavigate("methodology")}
             initialValueId={activeView.valueId}
             onSaveAsk={requests.saveAsk}
             asks={requests.asks}
@@ -2391,6 +2427,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               ) : null;
             }}
           />
+        )}
+        </TypedGuard>
       );
     };
 
@@ -2453,7 +2491,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             at={{ fieldId: activeView.field, entry: activeView.entry, page: activeView.page }}
             onError={handleSessionEnded}
           >
-            {(facts) => fieldReview(null, facts)}
+            {(facts) => fieldReview(null, setLeaveGuard, facts)}
           </WithMethodologyFacts>
         );
       }
@@ -2488,7 +2526,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             setArrivalsNudge((n) => n + 1);
             void refreshBackendWorkspace();
           }}
-          onLost={(message) => setBackendError({ title: `Your changes to ${item?.filename ?? "the document"} weren't saved`, message })}
+          onLost={lost}
           onError={handleSessionEnded}
         />
       );
@@ -2496,6 +2534,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
     return (
       <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close}>
+        {lostEditBanner}
         {body()}
       </DocumentPanel>
     );
@@ -2513,7 +2552,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         engagement={engagement}
         engagementLoading={dataMode === "backend" && !engagement.engagementId && demoState === "loading"}
         user={dataMode === "backend" ? user : undefined}
-        onSignOut={dataMode === "backend" && user ? () => void signOut() : undefined}
+        onSignOut={dataMode === "backend" && user ? () => leaving(() => void signOut()) : undefined}
         current={navCurrent}
         documentOpen={activeView.name === "extraction"}
         onNavigate={onNavigate}
@@ -2563,14 +2602,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                       throw error;
                     }
                   ),
-                onSelect: (id) => {
-                  history.replaceView({ name: "dashboard" });
-                  selectEngagement(id);
-                },
+                onSelect: (id) =>
+                  leaving(() => {
+                    history.replaceView({ name: "dashboard" });
+                    selectEngagement(id);
+                  }),
               }
             : undefined
         }
       >
+        {activeView.name === "extraction" ? null : lostEditBanner}
         {waitsForWorkspace && workspaceStatus !== "ready" ? (
           <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
         ) : shownView.name === "dashboard" ? (
@@ -2797,7 +2838,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               history.replaceView({ name: "evidence" });
               setBackendError({ title: "Couldn't open that data point review", message: "That data point review is no longer in this engagement." });
             }}
-            readings={reviewValuesView}
+            readings={openableValues}
             revision={treeNudge}
             onOpenDocument={(documentId, valueId) => openExtraction(documentId, valueId, undefined, shownView.lineKey)}
             onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}

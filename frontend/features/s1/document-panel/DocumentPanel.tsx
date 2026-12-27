@@ -3,18 +3,19 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
-import { Dialog, openerOf } from "../components/Dialog";
+import { openerOf } from "../components/Dialog";
 import { IconClose } from "../components/icons";
 import type { ReviewValue } from "../types/review";
 import type { SourceFile } from "./DocumentSource";
-import { isMixed, recordNumbers, recordsByLine, recordsLabel, type DocumentLine } from "./lines";
+import { recordNumbers, recordsByLine, recordsLabel, type DocumentLine } from "./lines";
+import { UnsavedDialog, type LeaveGuard } from "./leave";
 import type { NoteSources } from "./notes";
-import { recordMessage } from "./recordClient";
+import { getRecord, recordMessage, type RecordAnswer } from "./recordClient";
+import { readingsOfRecord } from "./recordForm";
 import { RecordReview } from "./RecordReview";
 import { useDocumentRecord } from "./useDocumentRecord";
 
-/** Asked before the document goes away: false keeps it open (its edits could not be saved and the reviewer stays). */
-export type LeaveGuard = () => Promise<boolean>;
+export type { LeaveGuard } from "./leave";
 
 /**
  * The document view: a panel from the right over about two thirds of the screen, with the tree still in view and in use
@@ -107,8 +108,9 @@ export function DocumentReview({
   lines: DocumentLine[];
   /** The line it was opened from. */
   openedFrom?: string;
-  /** Today's review of the values one by one; `line`: only this calculation line's records. */
-  fieldReview: (line: { label?: string; records: number[] } | null) => ReactNode;
+  /** Today's review of the values one by one; `line`: only this calculation line's records. `onGuard`: its say before it
+   *  goes away. */
+  fieldReview: (line: { label?: string; records: number[] } | null, onGuard: (guard: LeaveGuard | null) => void) => ReactNode;
   /** What the notes on the record need besides the readings. */
   notes?: NoteSources;
   onAddToRequest?: () => void;
@@ -117,11 +119,6 @@ export function DocumentReview({
   onLost?: (message: string) => void;
   onError?: (error: unknown) => boolean;
 }) {
-  const records = useMemo(() => recordNumbers(readings), [readings]);
-  const several = lines.length > 1 && records.length > 1;
-  // The record then is the first record's own values; the others are reviewed one by one.
-  const firstOnly = useMemo(() => several || (records.length > 1 && isMixed(readings)), [several, records, readings]);
-  const [first] = records;
   // What the reviewer picked here, until the document opens at another value.
   const [picked, setPicked] = useState<{ valueId?: string; line?: string; rest?: boolean }>({});
   const pick = picked.valueId === valueId ? picked : {};
@@ -140,6 +137,21 @@ export function DocumentReview({
   const [recordless, setRecordless] = useState<string | null>(null);
   const hasRecord = recordless !== revision;
   const onRecordless = useCallback(() => setRecordless(revision), [revision]);
+
+  // The document's records its record does not hold, as the server says: they are reviewed one by one beside it.
+  // Those in Block 1, of a document split between places, show nowhere here.
+  const [rest, setRest] = useState<{ revision: string; others: number[]; reference: number[] } | null>(null);
+  const onOthers = useCallback(
+    ({ other_records: others, reference_records: reference }: RecordAnswer) =>
+      setRest((cur) => (cur?.revision === revision && cur.others.join() === others.join() && cur.reference.join() === reference.join() ? cur : { revision, others, reference })),
+    [revision]
+  );
+  const reference = hasRecord ? rest?.reference : undefined;
+  const records = useMemo(() => recordNumbers(readings).filter((n) => !reference?.includes(n)), [readings, reference]);
+  const others = useMemo(() => (hasRecord ? rest?.others ?? [] : records), [hasRecord, rest, records]);
+  const asking = hasRecord && records.length > 1 && !rest;
+  const several = lines.length > 1 && records.length > 1 && others.length > 0;
+  const own = useMemo(() => (hasRecord ? records.filter((n) => !others.includes(n)) : []), [hasRecord, records, others]);
 
   const known = held?.documentId === file.documentId ? held : null;
   const at = readings.find((v) => v.id === valueId)?.recordIndex;
@@ -161,24 +173,42 @@ export function DocumentReview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engagementId, file.documentId, several, lines.map((l) => l.key).join("|"), records.join("|"), revision, attempt]);
 
+  // Read again while the other records are on the screen: which they are is asked for again.
+  const stale = hasRecord && rest !== null && rest.revision !== revision;
+  useEffect(() => {
+    if (!stale) return;
+    let live = true;
+    getRecord(engagementId, file.documentId)
+      .then((answer) => live && onOthers(answer))
+      .catch((error: unknown) => void (live && onError?.(error)));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stale, engagementId, file.documentId, onOthers]);
+
   const record = (
     <RecordBody
       key={file.documentId}
       {...{ engagementId, file, revision, valueId, readOnly, notes, onAddToRequest, onChanged, onLost, onError }}
-      readings={firstOnly ? readings.filter((v) => v.recordIndex == null || v.recordIndex === first) : readings}
+      readings={readings}
       onGuard={setGuard}
+      onOthers={onOthers}
       onRecordless={onRecordless}
     />
   );
-  if (!firstOnly || !(hasRecord || several)) return hasRecord ? record : fieldReview(null);
+  // In the same place as below, so the record stays open, with what is typed, when the document turns out to hold more.
+  if (hasRecord && (asking || !others.length)) return <>{null}{record}</>;
+  if (!hasRecord && !several) return <Values line={null} draw={fieldReview} onGuard={setGuard} />;
 
   const mine = several ? known?.byLine?.get(line!.key) ?? [] : records;
-  const others = mine.filter((n) => n !== first);
-  const both = hasRecord && mine.includes(first) && others.length > 0;
-  const showRest = !hasRecord || !mine.includes(first) || (both && (pick.rest ?? (at != null && at !== first)));
+  const onRecord = mine.filter((n) => own.includes(n));
+  const restHere = mine.filter((n) => !own.includes(n));
+  const both = hasRecord && onRecord.length > 0 && restHere.length > 0;
+  const showRest = !onRecord.length || (both && (pick.rest ?? (at != null && restHere.includes(at))));
   /** Shows something else of the document, once what is typed is saved. */
   const choose = async (next: { line?: string; rest?: boolean }) => {
-    if (await (guard.current?.() ?? Promise.resolve(true))) setPicked({ valueId, ...next });
+    if (await (guard.current?.ask() ?? Promise.resolve(true))) setPicked({ valueId, ...next });
   };
   return (
     <>
@@ -203,15 +233,15 @@ export function DocumentReview({
         )}
         {both ? (
           <div className="s1-dp-lines__pick" role="group" aria-label="Records on this document">
-            {[false, true].map((rest) => (
+            {[false, true].map((one) => (
               <button
-                key={String(rest)}
+                key={String(one)}
                 type="button"
-                className={`s1-ws-factab${rest === showRest ? " is-on" : ""}`}
-                aria-pressed={rest === showRest}
-                onClick={() => (rest === showRest ? undefined : void choose({ line: pick.line, rest }))}
+                className={`s1-ws-factab${one === showRest ? " is-on" : ""}`}
+                aria-pressed={one === showRest}
+                onClick={() => (one === showRest ? undefined : void choose({ line: pick.line, rest: one }))}
               >
-                {recordsLabel(rest ? others : [first])}
+                {recordsLabel(one ? restHere : onRecord)}
               </button>
             ))}
           </div>
@@ -227,14 +257,23 @@ export function DocumentReview({
           </button>
         </p>
       ) : !mine.length ? (
-        fieldReview(null)
+        <Values line={null} draw={fieldReview} onGuard={setGuard} />
       ) : showRest ? (
-        fieldReview({ label: line?.label, records: hasRecord ? others : mine })
+        <Values line={{ label: line?.label, records: restHere }} draw={fieldReview} onGuard={setGuard} />
       ) : (
         record
       )}
     </>
   );
+}
+
+/** Today's review of the values one by one, in the panel. */
+function Values({ line, draw, onGuard }: {
+  line: { label?: string; records: number[] } | null;
+  draw: Parameters<typeof DocumentReview>[0]["fieldReview"];
+  onGuard: (guard: LeaveGuard | null) => void;
+}) {
+  return draw(line, onGuard);
 }
 
 function RecordBody({
@@ -251,6 +290,7 @@ function RecordBody({
   onLost,
   onError,
   onRecordless,
+  onOthers,
 }: {
   engagementId: string;
   file: SourceFile;
@@ -265,22 +305,28 @@ function RecordBody({
   onLost?: (message: string) => void;
   onError?: (error: unknown) => boolean;
   onRecordless: () => void;
+  /** The document's records its record does not hold. */
+  onOthers: (answer: RecordAnswer) => void;
 }) {
   const state = useDocumentRecord({ engagementId, documentId: file.documentId, readings, revision, onChanged, onLost, onError });
   const { dirty, flush, discard } = state;
+  const { answer } = state;
+  const mine = useMemo(() => readingsOfRecord(readings, answer), [readings, answer]);
+  useEffect(() => {
+    if (answer) onOthers(answer);
+  }, [answer, onOthers]);
   // The reviewer is leaving with edits that could not be saved: they decide.
   const [leaving, setLeaving] = useState<{ answer: (go: boolean) => void } | null>(null);
   useEffect(() => {
-    onGuard(async () => {
-      if (!dirty || (await flush())) return true;
-      return new Promise<boolean>((resolve) => setLeaving({ answer: resolve }));
+    onGuard({
+      ask: async () => {
+        if (!dirty || (await flush())) return true;
+        return new Promise<boolean>((resolve) => setLeaving({ answer: resolve }));
+      },
+      unsaved: () => dirty,
     });
     return () => onGuard(null);
   }, [dirty, flush, onGuard]);
-  const settle = (go: boolean) => {
-    leaving?.answer(go);
-    setLeaving(null);
-  };
 
   const none = state.status === "no_record" || state.status === "not_read";
   useEffect(() => {
@@ -290,26 +336,16 @@ function RecordBody({
   if (none) return null;
   return (
     <>
-      <RecordReview file={file} state={state} readings={readings} valueId={valueId} readOnly={readOnly} notes={notes} onAddToRequest={onAddToRequest} />
+      <RecordReview file={file} state={state} readings={mine} valueId={valueId} readOnly={readOnly} notes={notes} onAddToRequest={onAddToRequest} />
       {leaving ? (
-        <Dialog title="Your changes aren't saved" onClose={() => settle(false)}>
-          <p className="s1-modal__note">{state.saveProblem ?? state.invalid.values().next().value ?? "The record changed before your changes were saved."}</p>
-          <div className="s1-modal__actions">
-            <button className="s1-button" type="button" onClick={() => settle(false)}>
-              Go back
-            </button>
-            <button
-              className="s1-button"
-              type="button"
-              onClick={() => {
-                discard();
-                settle(true);
-              }}
-            >
-              Close without saving
-            </button>
-          </div>
-        </Dialog>
+        <UnsavedDialog
+          why={state.invalidText ?? state.saveProblem ?? "The record changed before your changes were saved."}
+          onAnswer={(leave) => {
+            if (leave) discard();
+            leaving.answer(leave);
+            setLeaving(null);
+          }}
+        />
       ) : null}
     </>
   );

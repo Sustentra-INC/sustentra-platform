@@ -44,14 +44,6 @@ export function recordNumbers(readings: ReviewValue[]): number[] {
   return [...new Set(readings.flatMap((v) => (v.recordIndex == null ? [] : [v.recordIndex])))].sort((a, b) => a - b);
 }
 
-/** Whether the document's records are of two or more fuels or facilities. Such records are never added up: the document's
- *  record is then its first record's own values (docs/api-contracts/supporting-documents.md, "One record per document"). */
-export function isMixed(readings: ReviewValue[]): boolean {
-  const several = (fields: string[]) =>
-    new Set(readings.filter((v) => fields.includes(v.methodologyFieldId ?? "") && !v.missing && v.value).map((v) => v.value.trim().toLowerCase())).size > 1;
-  return several(["fuel_type", "energy_type"]) || several(["facility_name"]);
-}
-
 /** "Record 1", "Records 2 to 4": the numbers each value's card carries. */
 export function recordsLabel(numbers: number[]): string {
   const [from, to] = [numbers[0], numbers[numbers.length - 1]];

@@ -4,7 +4,7 @@ import { ProvenanceLabel } from "./ProvenanceLabel";
 import { Highlighter, Plus } from "lucide-react";
 import { IconChevronDown, IconInfo } from "./icons";
 import { apiPath } from "../../../lib/api";
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { REJECTED_ACTION, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
 import type { EngagementConfig, EvidenceItem } from "../types";
@@ -88,6 +88,8 @@ interface ExtractionReviewProps {
   };
   /** Accept all saved on a document: the app refreshes the Supporting documents tree. */
   onAcceptedAll?: (documentId: string) => void;
+  /** Something typed in a form here is not saved, or no longer: leaving asks first. */
+  onTyped?: (typed: boolean) => void;
   /** Records a rejection and its reason on the backend; on failure the card goes back to how it was. */
   onPersistReject?: (value: ReviewValue, reason: string) => Promise<void>;
   /** Records a correction on the backend; on failure the card goes back to how it was. */
@@ -180,6 +182,7 @@ export function ExtractionReview({
   onPersistAccept,
   acceptAll: acceptAllApi,
   onAcceptedAll,
+  onTyped,
   onPersistReject,
   onPersistCorrect,
   onPersistAdd,
@@ -214,6 +217,20 @@ export function ExtractionReview({
   // A long document: show the values of one page at a time.
   const [pageFilter, setPageFilter] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  // The forms holding something typed that is not saved: a value's id, or "add". Such a card stays whatever is filtered.
+  const [typing, setTyping] = useState<ReadonlySet<string>>(() => new Set());
+  const reportTyped = useCallback((id: string, typed: boolean) => {
+    setTyping((cur) => {
+      if (cur.has(id) === typed) return cur;
+      const next = new Set(cur);
+      if (typed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    onTyped?.(typing.size > 0);
+  }, [typing, onTyped]);
   // A summary document with both: its reported figures to review come first; otherwise (or from a Methodology
   // source link) the Methodology facts. The default follows the values as they load; a tab the reviewer picked stays.
   const [picked, setTab] = useState<"values" | "facts" | null>(null);
@@ -244,7 +261,7 @@ export function ExtractionReview({
 
   const askById = useMemo(() => new Map(asks.map((a) => [a.id, a])), [asks]);
   const filtered = items.filter(
-    (v) => (!filter || (v.reviewState === filter && !v.outsideRecord)) && (pageFilter === null || v.page === pageFilter)
+    (v) => typing.has(v.id) || ((!filter || (v.reviewState === filter && !v.outsideRecord)) && (pageFilter === null || v.page === pageFilter))
   );
   const selected = items.find((v) => v.id === selectedId) ?? null;
   const canHighlight = Boolean(selected && (drawnWhole?.(selected.documentId) || highlightable?.(selected.documentId)) && !selected.withdrawn);
@@ -860,8 +877,10 @@ export function ExtractionReview({
             <div className="s1-xr-facts" role="tabpanel" aria-labelledby="s1-xr-tab-facts">
               {facts.panel}
             </div>
-          ) : (
-            <>
+          ) : null}
+          {facts && tab === "facts" && !typing.size ? null : (
+            // Behind the other tab only while something typed in it is not saved.
+            <div style={{ display: facts && tab === "facts" ? "none" : "contents" }}>
           <div className="s1-xr-vhead">
             <div className="s1-xr-vhead__top">
               <div className="s1-xr-vhead__title">
@@ -918,6 +937,7 @@ export function ExtractionReview({
               base={(selected ?? items[0]) as ReviewValue}
               suggestions={[...new Set(items.filter((x) => x.documentType === (selected ?? items[0])?.documentType).map((x) => x.whatItIs))]}
               onCancel={() => setAdding(false)}
+              onTyped={reportTyped}
               onAdd={(entry) => addValue((selected ?? items[0]) as ReviewValue, entry)}
             />
           ) : null}
@@ -1052,6 +1072,7 @@ export function ExtractionReview({
                       quantities={twoQuantities(items, vs[0])}
                       onReject={(reason) => reject(vs, reason)}
                       busy={vs.some((x) => saving.has(x.id))}
+                      onTyped={reportTyped}
                       onAddToRequests={() => openAddToRequests(vs)}
                     />
                   ))}
@@ -1064,7 +1085,7 @@ export function ExtractionReview({
               );
             })
           )}
-            </>
+            </div>
           )}
         </div>
 
@@ -1117,6 +1138,15 @@ export function ExtractionReview({
   );
 }
 
+/** Tells the review whether a form holds something typed that is not saved. */
+function useTyped(id: string, typed: boolean, report: (id: string, typed: boolean) => void) {
+  useEffect(() => {
+    if (!typed) return;
+    report(id, true);
+    return () => report(id, false);
+  }, [id, typed, report]);
+}
+
 /* ============================ add a missed value ============================ */
 
 function AddValueForm({
@@ -1124,6 +1154,7 @@ function AddValueForm({
   suggestions,
   fields,
   onCancel,
+  onTyped,
   onAdd,
 }: {
   base: ReviewValue;
@@ -1131,6 +1162,7 @@ function AddValueForm({
   /** Live: the fields of the document's type to choose from, in place of a free name and a page. */
   fields?: { fieldName: string; label: string; hasValue?: boolean }[];
   onCancel: () => void;
+  onTyped: (id: string, typed: boolean) => void;
   onAdd: (entry: AddedEntry) => Promise<void> | void;
 }) {
   const [whatItIs, setWhatItIs] = useState("");
@@ -1142,6 +1174,7 @@ function AddValueForm({
   const [page, setPage] = useState(base.page);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  useTyped("add", Boolean(whatItIs.trim() || value.trim() || note.trim()) || unit !== base.unit, onTyped);
   // A highlight that replaces a value the field already has needs a reason (the server refuses without one).
   const replaces = Boolean(fields && !newRecord && fields.find((f) => f.fieldName === fieldName)?.hasValue);
   const ready = fields
@@ -1165,6 +1198,12 @@ function AddValueForm({
   return (
     <form
       className="s1-xr-addform"
+      onKeyDown={(e) => {
+        // Escape leaves the form, not the document; an open list in it takes Escape first.
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.stopPropagation();
+        onCancel();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -1307,6 +1346,7 @@ function ValueCard({
   quantities,
   onReject,
   busy,
+  onTyped,
   onAddToRequests,
 }: {
   /** One reading: the values it feeds (two when location- and market-based share it). */
@@ -1327,6 +1367,7 @@ function ValueCard({
   onReject: (reason: string) => void;
   /** A decision on this reading is still being saved: no other decision until it is. */
   busy: boolean;
+  onTyped: (id: string, typed: boolean) => void;
   onAddToRequests: () => void;
 }) {
   const v = vs[0];
@@ -1367,8 +1408,11 @@ function ValueCard({
     setEditing(true);
   };
   const changed = draftValue.trim() !== v.value || draftUnit.trim() !== v.unit;
+  useTyped(v.id, (editing && (changed || Boolean(draftReason.trim()))) || (rejecting && Boolean(reason.trim())), onTyped);
+  const card = useRef<HTMLElement>(null);
   return (
     <article
+      ref={card}
       data-value-id={v.id}
       className={`s1-xr-card${selected ? " is-sel" : ""} s1-xr-card--${v.reviewState}${v.withdrawn ? " s1-xr-card--withdrawn" : ""}`}
       onClick={onSelect}
@@ -1464,6 +1508,13 @@ function ValueCard({
           ) : editing ? (
             <form
               className="s1-xr-edit"
+              onKeyDown={(e) => {
+                // Escape leaves the form, not the document.
+                if (e.key !== "Escape") return;
+                e.stopPropagation();
+                setEditing(false);
+                card.current?.focus();
+              }}
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!draftValue.trim() || !changed || (hasValue && !draftReason.trim())) return;
