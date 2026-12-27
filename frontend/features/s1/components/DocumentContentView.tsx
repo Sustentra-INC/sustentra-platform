@@ -218,8 +218,8 @@ export function DocumentContentView({
           {content.lines.map((text, index) => {
             const line = index + 1;
             const here = Array.from(spots.values()).filter((e) => e.spot.row === line);
-            // A value whose text is not on the line (a masked card number) is marked on the line
-            // number, so the values that are on the line keep their own marks.
+            // A value whose text is not on the line (a masked card number) is marked beside the
+            // line, so the values that are on the line keep their own marks.
             const whole = here.find((e) => e.spot.range === null);
             const ranged = here.filter((e) => e.spot.range !== null).sort((a, b) => a.spot.range![0] - b.spot.range![0]);
             return (
@@ -228,17 +228,15 @@ export function DocumentContentView({
                   <button
                     type="button"
                     ref={markRef(whole.ids)}
-                    className={`${markClass(stateOf(whole.ids), isSelected(whole.ids))} s1-cv__lineno`}
+                    className={`${markClass(stateOf(whole.ids), isSelected(whole.ids))} s1-cv__linemark`}
                     title={labelOf(whole.ids)}
                     aria-label={`Select ${labelOf(whole.ids)}`}
                     onClick={() => onPickAmong?.(whole.ids)}
                   >
-                    {line}
+                    •
                   </button>
                 ) : (
-                  <span className="s1-cv__lineno s1-muted" aria-hidden>
-                    {line}
-                  </span>
+                  <span className="s1-cv__linemark" aria-hidden />
                 )}
                 <span className="s1-cv__text">
                   {segments(text, ranged).map((part, i) =>

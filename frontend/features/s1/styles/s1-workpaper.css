@@ -1503,8 +1503,9 @@ select:focus-visible,
 .s1-cv__corner { left: 0; z-index: 2; }
 .s1-cv__grid td.s1-cv__cell--marked { padding: 0; }
 .s1-cv__lines { list-style: none; margin: 0; padding: var(--sp-2); max-height: 70vh; overflow: auto; border: var(--border-hairline); border-radius: var(--radius-input); background: var(--sf-card); font-size: var(--text-sm); line-height: 1.7; }
-.s1-cv__line { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: var(--sp-2); align-items: baseline; }
-.s1-cv__lineno { justify-self: end; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.s1-cv__line { display: grid; grid-template-columns: var(--sp-5) minmax(0, 1fr); gap: var(--sp-2); align-items: baseline; }
+.s1-cv__linemark { justify-self: end; font-size: var(--text-sm); }
+button.s1-cv__linemark { min-width: var(--sp-5); min-height: var(--sp-5); }
 .s1-cv__text { white-space: pre-wrap; tab-size: 4; overflow-wrap: anywhere; }
 .s1-cv__grid .s1-cv__mark { display: block; width: 100%; height: 100%; min-height: var(--sp-6); padding: 0 var(--sp-2); border-radius: 0; }
 /* A cell clips what lies outside it: the selected cell's ring sits inside, without the pulse. */
@@ -2827,6 +2828,7 @@ html, body { margin: 0; padding: 0; }
   border: 0; border-radius: var(--r-card-sm);
   background: var(--sf-card); box-shadow: var(--shadow-card); color: var(--ink-2);
 }
+.s1-ws-top .s1-ws-count--plain, .s1-ws-top .s1-ws-count--plain:hover, .s1-ws-top .s1-ws-count--plain:active { cursor: default; transform: none; }
 .s1-ws-top .s1-ws-count__n { font-size: var(--text-md); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
 .s1-ws-top .s1-ws-count__label { font-size: var(--text-sm); }
 .s1-ws-count__dot { flex: none; width: var(--sp-2); height: var(--sp-2); border-radius: var(--r-pill); background: currentColor; }
@@ -2903,6 +2905,7 @@ html, body { margin: 0; padding: 0; }
 .s1-ws-col-type   { width: 24%; }
 .s1-ws-col-status { width: 24%; }
 .s1-ws-col-menu   { width: var(--ws-doc-menu-col); }
+.s1-ws-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }
 /* Evidence workspace doc table */
 .s1-ws-gr__body .s1-ws-table thead th {
   background: var(--sf-sunken); border-top: var(--border-hairline);
@@ -3787,6 +3790,9 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   display: grid; grid-template-columns: minmax(12rem, 1fr) 7rem minmax(6rem, 10rem) 7.5rem 5.5rem;
   align-items: center; gap: var(--sp-3); padding-inline-end: var(--sp-3); min-height: var(--et-row);
 }
+/* A row with a document count only has no bar or percent: the title takes that room, the count ends by the actions. */
+.s1-et-head--count { grid-template-columns: minmax(12rem, 1fr) max-content 5.5rem; }
+.s1-et-head--count .s1-et-n { justify-self: end; }
 .s1-et-toggle {
   display: flex; align-items: center; gap: var(--sp-2); min-width: 0; align-self: stretch;
   padding: 0 var(--sp-3) 0 calc(var(--sp-3) + var(--et-depth, 0) * var(--et-step));
@@ -3814,7 +3820,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et .s1-ws-gr__pct { font-weight: var(--weight-regular); color: var(--ink-2); }
 .s1-et-bar-track { min-width: 0; }
 .s1-et-fill { grid-column: 2 / 5; }
-.s1-et-fill--count { grid-column: 3 / 5; }
 /* A category not in scope for this engagement: the words in place of its counts and bar. */
 .s1-et-locked { grid-column: 2 / 5; display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--text-sm); color: var(--ink-3); }
 /* "Excludes categories not in scope" beside a figure; the names are in its tooltip. */
@@ -3973,7 +3978,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-sch-crumbs__here { font-weight: var(--weight-medium); color: var(--ink); }
 .s1-sch-meta__kind { font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); }
 .s1-sch-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--text-md); color: var(--ink-2); }
-.s1-sch-head__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.s1-sch-head__actions { margin-inline-start: auto; justify-content: flex-end; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .s1-sch-head__open { height: var(--page-action-h); gap: var(--sp-1-5); border-radius: var(--r-card-sm); font-size: var(--text-md); font-weight: var(--weight-strong); }
 .s1-sch-head__open { padding: 0 var(--sp-4); }
 
