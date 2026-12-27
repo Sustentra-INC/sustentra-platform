@@ -60,7 +60,7 @@ const REFUSED: Record<string, string> = {
   file_unreadable: "The file can't be read.",
   field_repeated: "A field can be added once to a record in one go.",
   document_processing: "The document is still being read.",
-  document_set_aside: "The document is set aside.",
+  document_set_aside: "The document is in Excluded documents.",
   reference_document: "This is a reference document: its values aren't added by hand.",
   category_locked: "The document is in a locked category.",
   document_not_read: "The document hasn't been read yet.",
