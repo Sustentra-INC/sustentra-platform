@@ -1,0 +1,445 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { ReviewValue } from "../types/review";
+import {
+  acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord,
+  type RecordAnswer,
+} from "./recordClient";
+import { changedParts, emptyRequired, invalidFields, mergeForms, partLabel, partText, sameForm, toForm, toRecord, type RecordForm } from "./recordForm";
+
+/**
+ * One document's record while it is open: the boxes, undo and redo, saving, and Accept.
+ *
+ * Nothing typed is dropped without the reviewer choosing it:
+ * - edits save by themselves shortly after typing stops, one save at a time, and stay in the boxes until one succeeds;
+ * - the record is read again before each save and Accept, so a colleague's change is never written over unseen: what only
+ *   one side changed is put together, and where both changed the same field (or the record was accepted meanwhile) the
+ *   reviewer chooses;
+ * - edits still unsaved when the panel goes away (Back in the browser) are saved then, and kept for the next time the
+ *   document opens if that fails.
+ */
+
+const SAVE_AFTER_MS = 700;
+const HISTORY = 100;
+
+export interface RecordChange {
+  label: string;
+  /** What the record holds now. */
+  now: string;
+}
+
+export type RecordNotice =
+  /** The document's values changed; the record shows them now. */
+  | { kind: "changed"; changes: RecordChange[] }
+  /** The reviewer's unsaved edits meet a change of someone else's: they choose. */
+  | { kind: "conflict"; changes: RecordChange[]; acceptedBy: { by: string; at: string } | null };
+
+interface Model {
+  status: "loading" | "ready" | "no_record" | "not_read" | "failed";
+  message: string | null;
+  answer: RecordAnswer | null;
+  /** The answer's record, as the boxes show it. */
+  base: RecordForm | null;
+  form: RecordForm | null;
+  past: RecordForm[];
+  future: RecordForm[];
+  /** The field the last edit was in: typing on in it is one step of Undo. */
+  lastEdit: string | null;
+  showMissing: boolean;
+  /** The empty fields the server named when it refused, until the next edit. */
+  refused: string[];
+  notice: RecordNotice | null;
+  /** The record as it is on the server while the reviewer chooses (notice "conflict"). */
+  waiting: RecordAnswer | null;
+  save: "idle" | "saving" | "failed";
+  saveProblem: string | null;
+  acting: boolean;
+  actProblem: string | null;
+}
+
+const START: Model = {
+  status: "loading", message: null, answer: null, base: null, form: null, past: [], future: [], lastEdit: null, showMissing: false, refused: [],
+  notice: null, waiting: null, save: "idle", saveProblem: null, acting: false, actProblem: null,
+};
+
+/** Edits a failed save left behind when the panel closed, by document: put back when it opens again. */
+const kept = new Map<string, { answer: RecordAnswer; form: RecordForm }>();
+export const clearKeptEdits = () => kept.clear();
+
+/** The order of the keys is the database's, and differs between a save's answer and a read. */
+const inOrder = (_key: string, value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value;
+const sameAnswer = (a: RecordAnswer, b: RecordAnswer) =>
+  a.version === b.version && JSON.stringify([a.record, a.accepted], inOrder) === JSON.stringify([b.record, b.accepted], inOrder);
+
+const isDirty = ({ form, base }: Model) => Boolean(form && base && !sameForm(form, base));
+
+/** Undo steps made on the old figures would bring them back, so a change from outside clears them. */
+const NO_HISTORY = { past: [], future: [], lastEdit: null } satisfies Partial<Model>;
+
+function changesOf(before: RecordForm, after: RecordForm, answer: RecordAnswer, only?: string[]): RecordChange[] {
+  return (only ?? changedParts(before, after)).map((key) => ({
+    // Level 2 has no name on the screen but what it held: "Natural gas is now Propane".
+    label: partLabel(key, key !== "fuel" && partText(key, after) ? after : before, answer.fields),
+    now: partText(key, after),
+  }));
+}
+
+export interface DocumentRecordState {
+  status: Model["status"];
+  message: string | null;
+  answer: RecordAnswer | null;
+  form: RecordForm | null;
+  accepted: { by: string; at: string } | null;
+  canUndoAccept: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  dirty: boolean;
+  save: Model["save"];
+  saveProblem: string | null;
+  acting: boolean;
+  actProblem: string | null;
+  notice: RecordNotice | null;
+  /** Required fields that are empty, once an Accept was refused for them. */
+  missing: ReadonlySet<string>;
+  invalid: ReadonlyMap<string, string>;
+  /** Changes the record. `key`: the field being typed in, so typing on is one step of Undo. */
+  change: (update: (form: RecordForm) => RecordForm, key?: string) => void;
+  undo: () => void;
+  redo: () => void;
+  /** Saves what is unsaved; false when it could not be. */
+  flush: () => Promise<boolean>;
+  accept: () => Promise<void>;
+  undoAccept: () => Promise<void>;
+  keepMine: () => void;
+  takeTheirs: () => void;
+  dismissNotice: () => void;
+  /** Forgets the unsaved edits (the reviewer closes without saving). */
+  discard: () => void;
+  reload: () => void;
+}
+
+export function useDocumentRecord({
+  engagementId,
+  documentId,
+  readings,
+  revision,
+  onChanged,
+  onLost,
+  onError,
+}: {
+  engagementId: string;
+  documentId: string;
+  /** The values read from the document, for how it prints its quantities. */
+  readings: ReviewValue[];
+  /** Changes when the document is read again: the record is asked for again. */
+  revision: string;
+  /** The record was saved, or its Accept was made or taken back, on the server. */
+  onChanged?: (what: "saved" | "accepted") => void;
+  /** The panel is gone and its last edits could not be saved; they are kept for when the document opens again. */
+  onLost?: (message: string) => void;
+  /** Gives the app a chance to handle an ended session; true when it did. */
+  onError?: (error: unknown) => boolean;
+}): DocumentRecordState {
+  const [m, setM] = useState<Model>(START);
+  // The same model, for the calls on their way: they read what is in the boxes now, not when they started.
+  const model = useRef<Model>(START);
+  const live = useRef(true);
+  const outside = useRef({ readings, onChanged, onLost, onError });
+  useEffect(() => {
+    outside.current = { readings, onChanged, onLost, onError };
+  });
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // One call at a time: a save never overtakes the one before it, and Accept waits for both.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const keptKey = `${engagementId}|${documentId}`;
+
+  const set = useCallback((next: Partial<Model>) => {
+    model.current = { ...model.current, ...next };
+    if (live.current) setM(model.current);
+  }, []);
+  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, outside.current.readings), []);
+  const inTurn = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
+    const mine = queue.current.then(run, run);
+    queue.current = mine.catch(() => undefined);
+    return mine;
+  }, []);
+
+  /** The record as the server has it now, laid under the reviewer's edits. False when they have to choose. */
+  const takeIn = useCallback(
+    (fresh: RecordAnswer): boolean => {
+      const { answer, base, form } = model.current;
+      const theirs = formOf(fresh);
+      if (!answer || !base || !form) {
+        set({ answer: fresh, base: theirs, form: theirs });
+        return true;
+      }
+      const before = formOf(answer);
+      const changes = changesOf(before, theirs, fresh);
+      const merged = mergeForms(base, form, before, theirs);
+      const acceptedMeanwhile = fresh.accepted && fresh.accepted.at !== answer.accepted?.at ? fresh.accepted : null;
+      if (isDirty(model.current) && (merged.conflicts.length || acceptedMeanwhile)) {
+        set({ waiting: fresh, notice: { kind: "conflict", changes: changesOf(before, theirs, fresh, merged.conflicts), acceptedBy: acceptedMeanwhile } });
+        return false;
+      }
+      set({
+        answer: fresh,
+        base: mergeForms(base, base, before, theirs).form,
+        form: merged.form,
+        waiting: null,
+        notice: changes.length ? { kind: "changed", changes } : null,
+        ...(changes.length ? NO_HISTORY : {}),
+      });
+      return true;
+    },
+    [formOf, set]
+  );
+
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    for (let round = 0; round < 5; round += 1) {
+      const { form, answer, waiting } = model.current;
+      if (!form || !answer || !isDirty(model.current)) {
+        set({ save: "idle", saveProblem: null });
+        return true;
+      }
+      // The reviewer is choosing, or a field holds something that cannot be saved: it stays in the boxes.
+      if (waiting || invalidFields(form).size) {
+        set({ save: "failed", saveProblem: null });
+        return false;
+      }
+      set({ save: "saving", saveProblem: null });
+      try {
+        const fresh = await getRecord(engagementId, documentId);
+        if (!sameAnswer(fresh, answer)) {
+          takeIn(fresh);
+          continue;
+        }
+        const saved = await putRecord(engagementId, documentId, toRecord(form, answer.fields, outside.current.readings), answer.version);
+        set({ answer: saved, base: form });
+        // An edit of an accepted record un-accepted it: the document's counts move.
+        outside.current.onChanged?.(answer.accepted ? "accepted" : "saved");
+      } catch (error) {
+        if (isOutOfDate(error)) continue; // changed between the two calls: read it again
+        if (outside.current.onError?.(error)) return false;
+        set({ save: "failed", saveProblem: recordMessage(error) });
+        return false;
+      }
+    }
+    set({ save: "failed", saveProblem: "Try again." });
+    return false;
+  }, [documentId, engagementId, set, takeIn]);
+
+  const flush = useCallback((): Promise<boolean> => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    return inTurn(saveNow);
+  }, [inTurn, saveNow]);
+
+  const later = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), SAVE_AFTER_MS);
+  }, [flush]);
+
+  const load = useCallback(
+    () =>
+      inTurn(async () => {
+        try {
+          const fresh = await getRecord(engagementId, documentId);
+          const left = kept.get(keptKey);
+          if (left && !model.current.form) {
+            kept.delete(keptKey);
+            // As it was left, then the record as it is now under it.
+            set({ answer: left.answer, base: formOf(left.answer), form: left.form });
+          }
+          if (!model.current.answer || !sameAnswer(fresh, model.current.answer)) takeIn(fresh);
+          set({ status: "ready", message: null });
+          if (isDirty(model.current) && !model.current.waiting) later();
+        } catch (error) {
+          if (outside.current.onError?.(error)) return;
+          if (hasNoRecord(error)) set({ status: "no_record", message: null });
+          // A record already open stays as it is when reading it again fails: the next save says so.
+          else if (model.current.form) set({ status: "ready" });
+          else if (isNotRead(error)) set({ status: "not_read", message: null });
+          else set({ status: "failed", message: recordMessage(error) });
+        }
+      }),
+    [documentId, engagementId, formOf, inTurn, keptKey, later, set, takeIn]
+  );
+
+  // Asked for when the document opens and when it is read again; the reviewer's edits stay on top.
+  useEffect(() => {
+    void load();
+  }, [load, revision]);
+
+  // Back in this window: a colleague may have saved or accepted meanwhile.
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === "visible" && model.current.status === "ready" && !model.current.waiting) void load();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [load]);
+
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (isDirty(model.current)) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+      if (timer.current) clearTimeout(timer.current);
+      if (!isDirty(model.current)) return;
+      void flush().then((ok) => {
+        const { answer, form, saveProblem } = model.current;
+        // Saved, or on the screen again (React's development double run): nothing is left behind.
+        if (ok || live.current || !answer || !form) return;
+        kept.set(keptKey, { answer, form });
+        outside.current.onLost?.(saveProblem ?? "Open it to check them.");
+      });
+    };
+  }, [flush, keptKey]);
+
+  const change = useCallback(
+    (update: (form: RecordForm) => RecordForm, key?: string) => {
+      const { form, past, lastEdit } = model.current;
+      if (!form) return;
+      const next = update(form);
+      if (next === form) return;
+      const typingOn = key !== undefined && key === lastEdit;
+      set({ form: next, past: typingOn ? past : [...past, form].slice(-HISTORY), future: [], lastEdit: key ?? null, refused: [], actProblem: null });
+      later();
+    },
+    [later, set]
+  );
+
+  const step = useCallback(
+    (back: boolean) => {
+      const { form, past, future } = model.current;
+      const target = back ? past[past.length - 1] : future[future.length - 1];
+      if (!form || !target) return;
+      set(
+        back
+          ? { form: target, past: past.slice(0, -1), future: [...future, form], lastEdit: null }
+          : { form: target, future: future.slice(0, -1), past: [...past, form], lastEdit: null }
+      );
+      later();
+    },
+    [later, set]
+  );
+
+  const accept = useCallback(async () => {
+    const { form, answer, acting } = model.current;
+    if (!form || !answer || acting) return;
+    if (emptyRequired(form, answer.fields).length) {
+      set({ showMissing: true });
+      return;
+    }
+    set({ acting: true, actProblem: null });
+    try {
+      if (!(await flush())) return;
+      await inTurn(async () => {
+        const before = model.current.answer!;
+        const fresh = await getRecord(engagementId, documentId);
+        // Never accept figures the reviewer has not seen: they show first, and Accept is theirs to press again.
+        if (!sameAnswer(fresh, before)) {
+          takeIn(fresh);
+          if (model.current.notice || fresh.accepted) return;
+        }
+        const done = await acceptRecord(engagementId, documentId, fresh.version);
+        set({ answer: done, showMissing: false, notice: null });
+        outside.current.onChanged?.("accepted");
+      });
+    } catch (error) {
+      if (outside.current.onError?.(error)) return;
+      const refused = missingFields(error);
+      if (refused) set({ showMissing: true, refused });
+      else if (isOutOfDate(error)) {
+        const fresh = await getRecord(engagementId, documentId).catch(() => null);
+        if (fresh) takeIn(fresh);
+        // Nothing the boxes show moved, yet the document did: say so all the same.
+        if (!model.current.notice) set({ notice: { kind: "changed", changes: [] } });
+      } else set({ actProblem: recordMessage(error) });
+    } finally {
+      set({ acting: false });
+    }
+  }, [documentId, engagementId, flush, inTurn, set, takeIn]);
+
+  const undoAccept = useCallback(async () => {
+    if (model.current.acting) return;
+    set({ acting: true, actProblem: null });
+    try {
+      await inTurn(async () => {
+        takeIn(await undoAcceptRecord(engagementId, documentId));
+        outside.current.onChanged?.("accepted");
+      });
+    } catch (error) {
+      if (!outside.current.onError?.(error)) set({ actProblem: recordMessage(error) });
+    } finally {
+      set({ acting: false });
+    }
+  }, [documentId, engagementId, inTurn, set, takeIn]);
+
+  const choose = useCallback(
+    (mine: boolean) => {
+      const { answer, waiting, base, form } = model.current;
+      if (!answer || !waiting || !base || !form) return;
+      const [before, theirs] = [formOf(answer), formOf(waiting)];
+      const newBase = mergeForms(base, base, before, theirs).form;
+      set({
+        answer: waiting,
+        base: newBase,
+        waiting: null,
+        notice: null,
+        // The version not chosen stays one Undo away when it is the reviewer's own.
+        ...(mine ? { form: mergeForms(base, form, before, theirs).form, ...NO_HISTORY } : { form: newBase, past: [form], future: [], lastEdit: null }),
+      });
+      void flush();
+    },
+    [flush, formOf, set]
+  );
+
+  const dirty = isDirty(m);
+  return {
+    status: m.status,
+    message: m.message,
+    answer: m.answer,
+    form: m.form,
+    // An edit un-accepts the record at once, before its save.
+    accepted: dirty ? null : m.answer?.accepted ?? null,
+    canUndoAccept: Boolean(m.answer?.can_undo_accept) && !dirty,
+    canUndo: m.past.length > 0,
+    canRedo: m.future.length > 0,
+    dirty,
+    save: m.save,
+    saveProblem: m.saveProblem,
+    acting: m.acting,
+    actProblem: m.actProblem,
+    notice: m.notice,
+    missing: new Set(m.showMissing && m.form && m.answer ? [...emptyRequired(m.form, m.answer.fields), ...m.refused] : []),
+    invalid: m.form ? invalidFields(m.form) : new Map(),
+    change,
+    undo: useCallback(() => step(true), [step]),
+    redo: useCallback(() => step(false), [step]),
+    flush,
+    accept,
+    undoAccept,
+    keepMine: useCallback(() => choose(true), [choose]),
+    takeTheirs: useCallback(() => choose(false), [choose]),
+    dismissNotice: useCallback(() => set({ notice: null }), [set]),
+    discard: useCallback(() => {
+      if (timer.current) clearTimeout(timer.current);
+      set({ form: model.current.base, waiting: null, notice: null, ...NO_HISTORY });
+    }, [set]),
+    reload: useCallback(() => {
+      set({ status: "loading", message: null });
+      void load();
+    }, [load, set]),
+  };
+}

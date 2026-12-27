@@ -1,0 +1,95 @@
+"use client";
+
+import { useCallback, useMemo, useState } from "react";
+
+import { ContainerStateSurface } from "../components/ContainerStateSurface";
+import type { ReviewValue } from "../types/review";
+import { DocumentSource, type SourceFile } from "./DocumentSource";
+import { fieldOfValue, recordMarks } from "./highlights";
+import { RecordCard } from "./RecordCard";
+import { SelectionToolbar } from "./SelectionToolbar";
+import { applySelection, type DocumentSelection, type SelectionTarget } from "./selection";
+import type { DocumentRecordState } from "./useDocumentRecord";
+
+/** A document with its record: the file on the left, the Record and Reference information boxes on the right. */
+export function RecordReview({
+  file,
+  state,
+  readings,
+  valueId,
+  readOnly,
+  onAddToRequest,
+}: {
+  file: SourceFile;
+  state: DocumentRecordState;
+  /** The values read from the document, for the highlights the read made. */
+  readings: ReviewValue[];
+  /** Opened at this value (a link from a table): its field is circled. */
+  valueId?: string;
+  readOnly?: boolean;
+  onAddToRequest?: () => void;
+}) {
+  const { form, answer, change } = state;
+  const [asked, setAsked] = useState<{ field: string } | null>(null);
+  const [focus, setFocus] = useState<{ field: string } | null>(null);
+  const [selection, setSelection] = useState<DocumentSelection | null>(null);
+  const [opened, setOpened] = useState(false);
+  const selected = asked?.field ?? null;
+
+  // The value a link asked for, once the record is here.
+  if (!opened && form && answer) {
+    setOpened(true);
+    const field = fieldOfValue(valueId, form, answer.fields, readings);
+    if (field) setAsked({ field });
+  }
+
+  const marks = useMemo(() => (form && answer ? recordMarks(form, answer.fields, readings, Boolean(state.accepted)) : []), [form, answer, readings, state.accepted]);
+  const select = useCallback((field: string) => setAsked((cur) => (cur?.field === field ? cur : { field })), []);
+  const pick = useCallback((field: string) => {
+    setAsked({ field });
+    setFocus({ field });
+  }, []);
+  const clear = useCallback(() => {
+    setSelection(null);
+    window.getSelection()?.removeAllRanges();
+  }, []);
+
+  function fill(target: SelectionTarget) {
+    if (!selection || !form) return;
+    const done = applySelection(form, target, selection);
+    change(() => done.form);
+    clear();
+    pick(done.field);
+  }
+
+  if (!form || !answer) {
+    return (
+      <div className="s1-dp-body">
+        <div className="s1-dp-source">
+          <DocumentSource file={file} marks={[]} selected={null} goTo={null} onPick={() => undefined} />
+        </div>
+        <aside className="s1-dp-card" aria-label="Record review">
+          {state.status === "failed" ? (
+            <p className="s1-field-error" role="alert">
+              Couldn&apos;t open the record. {state.message}{" "}
+              <button className="s1-linklike" type="button" onClick={state.reload}>
+                Try again
+              </button>
+            </p>
+          ) : (
+            <ContainerStateSurface state="loading" label="Loading document" />
+          )}
+        </aside>
+      </div>
+    );
+  }
+  return (
+    <div className="s1-dp-body">
+      <div className="s1-dp-source">
+        <DocumentSource file={file} marks={marks} selected={selected} goTo={asked} onPick={pick} selecting={Boolean(selection)} onSelect={readOnly ? undefined : setSelection} />
+      </div>
+      <RecordCard state={state} selected={selected} onSelect={select} onAddToRequest={onAddToRequest} readOnly={readOnly} focus={focus} />
+      {selection && !readOnly ? <SelectionToolbar selection={selection} form={form} fields={answer.fields} onPick={fill} onClose={clear} /> : null}
+    </div>
+  );
+}

@@ -38,6 +38,8 @@ export interface PageMark {
   /** What the value is, for the box's tooltip and screen readers. */
   label: string;
   reviewState: ValueReviewState;
+  /** Reference information has a dashed underline in place of the fill of a value. */
+  kind?: "record" | "reference";
 }
 
 /** Normalized 0..1 rectangle over the rendered page — ready for real geometry. */
