@@ -870,7 +870,8 @@ _ID_HEADING = re.compile(r"(?<![a-z])(?:account|acct|meter|zip|postal|postcode|p
 # Rows of a table that are no group.
 _NOT_A_ROW = re.compile(
     r"(?<![a-z0-9])(?:factors?|emissions?|co2e?|tco2e?|ch4|n2o|units?|average|price|cost|hhv|heat content|density|"
-    r"conversion|notes?|date|year|prepared|reviewed|checked)(?![a-z0-9])")
+    r"conversion|notes?|date|year|prepared|reviewed|checked|check|variance|difference|percent(?:age)?|change)"
+    r"(?![a-z0-9])")
 
 
 def _is_amount(text: str) -> bool:
@@ -937,9 +938,41 @@ def _shows(cite: Cite | None, views: Mapping[str, DocumentView], labels: Sequenc
     return _location(document, line)
 
 
-def _left_out(document: DocumentView, sheet: str, group_rows: set[int], amounts: set[int],
-              labels: Sequence[str]) -> bool:
-    """The table that lists the groups holds another named row, with an amount, that is not among them."""
+def _about_another(text: str, category: str, level2: str, ref: EmissionFactorReference) -> bool | None:
+    """Whether the words speak of another fuel, gas or electricity (True) or of this Level 2 (False); None: neither."""
+
+    if _names_level2(text, category, level2, ref):
+        return False
+    other = (_fuels_named(text, "stationary", ref) or _fuels_named(text, "mobile", ref) or _gases_named(text)
+             or _ELECTRIC.search(norm(text)))
+    return True if other else None
+
+
+def _other_section(rows: Mapping[int, Mapping[int, str]], row: int, name_column: int, category: str, level2: str,
+                   ref: EmissionFactorReference) -> bool:
+    """The row, or the nearest banner or heading row above it that says which, is about something else."""
+
+    said = _about_another(ROW_SEPARATOR.join(rows[row].values()), category, level2, ref)
+    at = row - 1
+    while said is None and at in rows:
+        cells = rows[at]
+        name = cells.get(name_column, "")
+        heading = len(cells) == 1 or not name or (
+            _GROUPING.search(norm(name)) is not None and not any(c.isdigit() for c in name))
+        if heading and not any(_is_amount(text) for text in cells.values()):
+            said = _about_another(ROW_SEPARATOR.join(cells.values()), category, level2, ref)
+        at -= 1
+    return bool(said)
+
+
+def _number(text: str) -> float | None:
+    return float(norm(text).replace(",", "")) if _is_amount(text) else None
+
+
+def _left_out(document: DocumentView, sheet: str, group_rows: set[int], amounts: set[int], labels: Sequence[str],
+              category: str, level2: str, ref: EmissionFactorReference) -> bool:
+    """The table that lists the groups holds another named row, with an amount, that is not among them. Rows about
+    another fuel, zero amounts, and summary rows (by their words, or as the groups' sum) are no missing group."""
 
     rows = document.rows.get(sheet, {})
     named = _Named(labels)
@@ -951,20 +984,27 @@ def _left_out(document: DocumentView, sheet: str, group_rows: set[int], amounts:
             while at in rows and at not in block:
                 block.add(at)
                 at += step
-    for row in block - group_rows:
-        for column in name_columns:
+    for column in name_columns:
+        ours = [row for row in block if named(rows[row].get(column, ""))
+                and not _other_section(rows, row, column, category, level2, ref)]
+        sums = {a: sum(_number(rows[row].get(a, "")) or 0.0 for row in ours) for a in amounts}
+        for row in block - group_rows:
             text = rows[row].get(column, "")
-            values = [norm(rows[row][a]) for a in amounts if a in rows[row]]
-            if (any(c.isalpha() for c in text) and not _is_total(text) and not _NOT_A_ROW.search(norm(text))
-                    and not named(text)
-                    and any(_NUMBER.fullmatch(v) and not (row < min(group_rows) and re.fullmatch(r"(19|20)\d\d", v))
-                            for v in values)):
+            if (not any(c.isalpha() for c in text) or _is_total(text) or _NOT_A_ROW.search(norm(text))
+                    or named(text)):
+                continue
+            values = {a: _number(rows[row].get(a, "")) for a in amounts}
+            missing = any(
+                value and abs(value - sums[a]) > 1e-6 * abs(sums[a])
+                and not (row < min(group_rows) and re.fullmatch(r"(19|20)\d\d", norm(rows[row][a])))
+                for a, value in values.items())
+            if missing and not _other_section(rows, row, column, category, level2, ref):
                 return True
     return False
 
 
-def _left_out_by_totals(totals: Sequence[tuple[str, Total]], views: Sequence[DocumentView],
-                        labels: Sequence[str]) -> bool:
+def _left_out_by_totals(totals: Sequence[tuple[str, Total]], views: Sequence[DocumentView], labels: Sequence[str],
+                        category: str, level2: str, ref: EmissionFactorReference) -> bool:
     """``_left_out`` in the tables the groups' totals are cited from."""
 
     tables: dict[tuple[str, str], list[tuple[int, int]]] = {}
@@ -976,7 +1016,8 @@ def _left_out_by_totals(totals: Sequence[tuple[str, Total]], views: Sequence[Doc
     for (document_id, sheet), cells in tables.items():
         document = next(v for v in views if v.document_id == document_id)
         raw = next((name for name in document.rows if _clean(name, document.masked) == sheet), sheet)
-        if _left_out(document, raw, {row for _, row in cells}, {column for column, _ in cells}, labels):
+        if _left_out(document, raw, {row for _, row in cells}, {column for column, _ in cells}, labels, category,
+                     level2, ref):
             return True
     return False
 
@@ -1003,7 +1044,7 @@ def _left_out_by_names(level: Level, views: Mapping[str, DocumentView], labels: 
         headed = {column for column in amounts
                   if any(_names_level2(h, category, level2, ref)
                          for h in _headings(document, sheet, column, min(rows)))}
-        if _left_out(document, sheet, rows, headed or amounts, labels):
+        if _left_out(document, sheet, rows, headed or amounts, labels, category, level2, ref):
             return True
     return False
 
@@ -1025,7 +1066,8 @@ def _check(level: Level, lines: Sequence[PlanLine], views: Mapping[str, Document
         if all(t.location != level_total.location for _, t in given):
             off = abs(sum(t.value for _, t in given) - level_total.value)
             result = "match" if off <= ADDS_UP_TOLERANCE * abs(level_total.value) else "mismatch"
-    incomplete = (_left_out_by_totals(given, list(views.values()), labels) if result == "mismatch"
+    incomplete = (_left_out_by_totals(given, list(views.values()), labels, category, level2, ref)
+                  if result == "mismatch"
                   else result == "no_total" and _left_out_by_names(level, views, labels, category, level2, ref))
     kept = result == "match" or (shows is not None and not incomplete)
     return Check(split=level.split, result=result, kept=kept, level_total=level_total,

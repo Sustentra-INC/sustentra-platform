@@ -724,7 +724,7 @@ def test_another_fuels_row_is_not_evidence() -> None:
 
 
 @pytest.mark.parametrize(("extra", "expected"), [
-    ([["Plant 3", "300"]], ["Company-wide"]),
+    ([["Plant 3", "250"]], ["Company-wide"]),
     ([["Emission factor", "53.06"]], ["Plant 1", "Plant 2"]),
     ([], ["Plant 1", "Plant 2"])])
 def test_a_missing_group_is_noticed_without_totals(extra: list[list[str]], expected: list[str]) -> None:
@@ -751,3 +751,32 @@ def test_more_words_for_natural_gas(words: str) -> None:
 def test_each_sheet_is_indexed_once() -> None:
     document = ls.view(workbook({"S": [["Natural gas"], ["Plant 1", "1"]]}))
     assert document.rows is document.rows and document.merged is document.merged
+
+
+# --- what is not a missing group ----------------------------------------------------------------------------------
+
+_BY_FUEL = [["Facility", "Fuel", "Quantity"], ["Plant 1", "Natural gas", "100"], ["Plant 2", "Natural gas", "200"]]
+_GAS_ONLY = [["Facility", "Natural gas therms"], ["Plant 1", "100"], ["Plant 2", "200"]]
+
+
+@pytest.mark.parametrize(("rows", "header", "expected"), [
+    ([*_BY_FUEL, ["Plant 3", "Diesel", "50"]], "Facility | Fuel", "split"),
+    ([*_BY_FUEL, ["Plant 3", "Electricity", "50"]], "Facility | Fuel", "split"),
+    ([*_BY_FUEL, ["Plant 3", "R-410A", "5"]], "Facility | Fuel", "split"),
+    ([*_GAS_ONLY, ["Diesel"], ["Facility", "Gallons"], ["Plant 3", "50"]], "Facility | Natural gas", "split"),
+    ([*_GAS_ONLY, ["Facility", "Diesel gallons"], ["Plant 3", "50"]], "Facility | Natural gas", "split"),
+    ([*_GAS_ONLY, ["Plant 3", "0"]], "Facility | Natural gas", "split"),
+    ([*_GAS_ONLY, ["Plant 3", "0.00"]], "Facility | Natural gas", "split"),
+    ([*_GAS_ONLY, ["Variance", "12"]], "Facility | Natural gas", "split"),
+    ([*_GAS_ONLY, ["Percent change", "4"]], "Facility | Natural gas", "split"),
+    ([_GAS_ONLY[0], ["North Region", "300"], *_GAS_ONLY[1:]], "Facility | Natural gas", "split"),
+    ([*_GAS_ONLY, ["Plant 3", "70"]], "Facility | Natural gas", "company"),
+    ([*_BY_FUEL, ["Plant 3", "Natural gas", "70"]], "Facility | Fuel", "company"),
+    ([["Diesel"], ["Facility", "Gallons"], ["Plant 9", "5"], ["Natural gas"], *_GAS_ONLY, ["Plant 3", "70"]],
+     "Facility | Natural gas", "company")])
+def test_only_a_real_missing_site_voids_a_split_without_totals(rows: list[list[str]], header: str,
+                                                                expected: str) -> None:
+    docs = [workbook({"Fuel": [["Natural gas by site"], *rows]})]
+    result = _two_plants(docs, header)
+    assert result.checks[GAS].result == "no_total"
+    assert labels(result) == (["Plant 1", "Plant 2"] if expected == "split" else ["Company-wide"])
