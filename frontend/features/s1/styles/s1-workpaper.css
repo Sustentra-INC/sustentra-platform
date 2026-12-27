@@ -3834,7 +3834,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* A file sits one level below its fold, its name under the fold's title; what is known about it
    follows the name, and "n of N accepted" and the row menu share the fold's right-hand columns. */
 .s1-et-doc {
-  display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr) 7.5rem 5.5rem; align-items: center; gap: var(--sp-3);
+  display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr) 10.5rem 5.5rem; align-items: center; gap: var(--sp-3);
   padding: 0 var(--sp-3) 0 calc(var(--sp-3) + (var(--et-depth, 0) + 1) * var(--et-step) + var(--et-step));
   border-top: var(--border-hairline); min-height: var(--et-row);
 }
@@ -3848,7 +3848,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-body > .s1-et-docs > [data-win-index="0"] > .s1-et-doc { border-top: 0; }
 .s1-et-doc__meta { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--text-sm); color: var(--ink-3); }
 .s1-ai-facility { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
-.s1-et-doc__vals { font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+.s1-et-doc__vals { font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .s1-et-none {
   margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2) calc(var(--sp-3) + (var(--et-depth, 0) + 2) * var(--et-step));
   font-size: var(--text-sm); color: var(--ink-3);
@@ -4901,7 +4901,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 }
 /* Documents on a line, in Unassigned supporting evidence and in Unassigned documents: the demo's file-type tag
    leads the row and the name is the strong text; every staging part of the row (meta, status, menu) keeps its column. */
-.s1-et-doc--tagged { grid-template-columns: auto fit-content(50%) minmax(0, 1fr) 7.5rem 5.5rem; }
+.s1-et-doc--tagged { grid-template-columns: auto fit-content(45%) minmax(0, 1fr) 10.5rem 5.5rem; }
 .s1-et-doc--tagged .s1-doc-link { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
 .s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }

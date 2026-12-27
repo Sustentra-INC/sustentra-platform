@@ -1,5 +1,12 @@
 # Changelog
 
+## One server count of values, and the accepted boundary approach (27 Dec 2026, PRO-125)
+
+No migration. Additive only.
+
+- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value counted once. Dashboard, Requests and Findings read it.
+- New `GET /engagements/{id}/methodology-review/boundary-approach`: the accepted consolidation approach, or `null`.
+
 ## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
 
 No migration, no new route. **This changes numbers on purpose**: nothing is calculated on a source or set nobody accepted.
