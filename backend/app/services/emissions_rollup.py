@@ -351,7 +351,7 @@ def _hub_gwp_ar5(ref: EmissionFactorReference, gas: str) -> float | None:
         return None
 
 
-def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, gwp_set: str
+def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, gwp_set: str | None
                      ) -> tuple[dict[str, dict[str, float]], list[_Line]]:
     """Each refrigerant line split into the 7 gases: mass by weight %, CO2e by each component's
     share of the blend's CO2e. What none of the 7 takes (HFOs, ammonia, hydrocarbons, a blend's
@@ -401,7 +401,7 @@ def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, 
 
 
 def _source_states(categories: Mapping[str, calc.CategoryResult | None], open_items: Mapping[str, int],
-                   absent: Mapping[str, str], ref: EmissionFactorReference, gwp_set: str) -> dict[str, _SourceState]:
+                   absent: Mapping[str, str], ref: EmissionFactorReference, gwp_set: str | None) -> dict[str, _SourceState]:
     states: dict[str, _SourceState] = {}
     for source in SOURCES:
         results = {basis: categories.get(key) for basis, key in source.backend.items()}
@@ -731,7 +731,7 @@ def _within(reported: float, recalculated: float, tolerance: float) -> bool:
 # =========================================================================================
 def build_rollup(categories: Mapping[str, calc.CategoryResult | None], *, open_items: Mapping[str, int],
                  absent: Mapping[str, str], reported: Mapping[str, float], reported_units: Mapping[str, str],
-                 out_of_scope: frozenset[str] | set[str], tolerance: float, gwp_set: str,
+                 out_of_scope: frozenset[str] | set[str], tolerance: float, gwp_set: str | None,
                  ref: EmissionFactorReference) -> dict[str, Any]:
     """The roll-up for one recalculation (see the module docstring)."""
 

@@ -253,8 +253,8 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
         # PRO-7: no Year column. A stored ``edition`` is still accepted and ignored.
         {"key": "database", "label": "Database", "kind": "text"},
         # BE-11e: the source the calculation reads for this scope. The company's words above stay as written; when
-        # this is blank the calculation maps them (``ef_source.normalise``) and, if they name no source that is
-        # loaded, keeps the default (Hub 2025), saying so.
+        # this is blank the calculation maps them (``ef_source.normalise``); if they name no source, or one whose values
+        # are not loaded, nothing that needs a factor is calculated (there is no default source).
         {"key": "source_id", "label": "Emission factor source used", "kind": "enum",
          "allowed": list(EF_SOURCE_OFFERED), "optional": True,
          # PRO-115: the name each offered id is shown as (the catalog's name), so no screen shows the raw id.

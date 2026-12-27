@@ -7,7 +7,7 @@
    "purchased_electricity_market_based": 348.1479801507743,
    "stationary_combustion": 3478.9997499999995
   },
-  "sha256": "a07a9a19d8763a7cc118ffa8ceede5f2e384e3f1dcecaa6e82b295b9a2ca63b0"
+  "sha256": "d6fa8ff2941580c5cb01001bdd247c119a306c4598221da5131551d26389f4db"
  },
  "no_regions": {
   "categories": {
@@ -17,7 +17,7 @@
    "purchased_electricity_market_based": 924.7320626683963,
    "stationary_combustion": 3478.9997499999995
   },
-  "sha256": "76a4c986d5f6bc2ce836f146d6832aa87a8d5d014d4d5a2eceed4d729a70279b"
+  "sha256": "de1c642b01bbf51e36aa8eeb4636cfb9646b2c2d335c1a91b9c83c9ac69d473a"
  },
  "plain": {
   "categories": {
@@ -27,7 +27,7 @@
    "purchased_electricity_market_based": 348.1479801507743,
    "stationary_combustion": 3478.9997499999995
   },
-  "sha256": "996cf42a002a689ccbda330a2afb8e6cf8b260f304857ee33a391c29f83731d5"
+  "sha256": "b21d049f6477c05e9fc60cfce5bcd8027d8e6e5b7c164388c0c3c254e9e8a666"
  },
  "share": {
   "categories": {
@@ -37,6 +37,6 @@
    "purchased_electricity_market_based": 295.55377343941365,
    "stationary_combustion": 2098.02275
   },
-  "sha256": "0b4e9180d611766d091582706e6d22d1c628dbb748463f7b85d9ebf8eeafc6bb"
+  "sha256": "9aba59f22cc44f940941066bd7223b853478848c65730a484eed4f337b41b1a8"
  }
 }

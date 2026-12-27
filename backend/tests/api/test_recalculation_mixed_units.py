@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.core.rate_limit import limiter
 from backend.app.main import app
 from backend.app.services import ef_source
@@ -80,7 +81,7 @@ def test_the_emissions_are_the_hand_worked_ones_in_either_order(act_as, wired: F
 def test_subpart_c_keeps_the_mixed_flag_blocks_in_the_trace_and_says_to_move_the_ccf_bills(
         act_as, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001, F811
     async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
-        return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
+        return ef_accepted(s1=(CFR,))
 
     monkeypatch.setattr(ef_source, "load_choice", methodology)
     for docs in (GAS, list(reversed(GAS))):

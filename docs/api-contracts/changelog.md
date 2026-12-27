@@ -1,5 +1,20 @@
 # Changelog
 
+## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
+
+No migration, no new route. **This changes numbers on purpose**: nothing is calculated on a source or set nobody accepted.
+
+- Nothing accepted: the source and the set are none. `ef_sources.scopes.<s>.source_id` is `null` with `origin: "none"`; `gwp_set` is `null` with `gwp_source: "none"` and `gwp_label: "GWP set not accepted in Methodology review"`. Figures that need them are `null`, never 0.
+- `ef_sources.default` (recalculation), `default_gwp_set` and `ef_sources[].default` (`GET /reference/recalculation`) are removed.
+- Each table of a scope is calculated on the only accepted source that supplies it. New fields: `accepted_source_ids[]` on a scope, `message` on a table.
+- An accepted source that is not loaded is never replaced: `"<name> isn't available in Sustentra yet."`
+- Several accepted sources for one table: the figures stay empty until the reviewer picks one of them on the line (`choices/ef_source`). Flag `ef_source_not_picked`, `needs_input` kind `ef_source_not_picked` (`line_keys`). The choice now also appears on mobile, electricity and steam lines when there is something to pick.
+- A line's pick counts only when it is an accepted source (flag `ef_source_not_accepted`); other sources are unavailable options.
+- Mobile combustion reads the accepted Scope 1 source (it always read the 2025 Hub before). `ef_sources_used` follows.
+- A line's `ef_source.id` and `scope_default` are `null` when there is none, with `message` saying why.
+- A mobile line with nothing calculated because the accepted source has no factor for it serves `null` figures, not 0 (`failed_runs[].no_factor`, additive).
+- A facility whose electricity or steam lines pick different sources is not calculated, and `needs_input` `ef_source_not_picked` says why. Its `category` is the roll-up source (`purchased_electricity`, `purchased_steam`, …).
+
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 
 No migration, no AI call, no new route, no number changes. A Scope 1 factor row's `mismatch` is now raised when an emission factor the company column holds from the workbook differs by more than 0.5% from the factor of the source the row names; it no longer depends on the workbook naming a source, and the cited source text is no longer compared. Factor rows gain `database_name` (the listed source's full name, or `null`). Issues resolved against the old comparison open again if the new one finds a difference. The page's emission factor boxes have two columns, Database and Issue ("Mismatch"), with the row's actions in the Issue cell.

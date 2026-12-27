@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.services.test_calculation_lines import ELEC_KC, ELEC_STL, GAS_KC, KC, STL
 from backend.tests.services.test_calculation_lines import _elec as _elec_record
@@ -17,10 +18,12 @@ GROUP_ROAD = {"fuel": "Diesel Fuel", "vehicle_type": "Medium- and Heavy-Duty Veh
 
 
 def run(store: FakeStore, with_traces: bool = True, line_decisions: list[dict] | None = None,
-        **recalculation: Any) -> dict:
+        accepted: tuple[str, ...] | None = None, **recalculation: Any) -> dict:
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
                   "settings": {"facilities": [KC, STL], "recalculation": recalculation}}
     engagement = move_typed_shares(engagement)
+    if accepted:  # the accepted Scope 1 sources (else the fixture's 2025 Hub)
+        engagement["methodology_ef_sources"] = ef_accepted(s1=accepted)
     return EngagementRecalculationService(store, store, store).recalculate(
         engagement, _own, None, with_traces=with_traces, line_decisions=line_decisions)
 

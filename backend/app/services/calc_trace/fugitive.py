@@ -306,7 +306,7 @@ def blend_of(gas: str, ref: EmissionFactorReference) -> Blend | None:
     return None
 
 
-def _component_gwp(name: str, ref: EmissionFactorReference | None, gwp_set: str) -> tuple[float, SourceRef] | None:
+def _component_gwp(name: str, ref: EmissionFactorReference | None, gwp_set: str | None) -> tuple[float, SourceRef] | None:
     if ref is None:
         return None
     try:
@@ -345,7 +345,7 @@ def _kind(terms: Mapping[str, float]) -> str:
 
 
 def mixed_parts(by_gas: Mapping[str, list[Any]], *, own: str, gwps: Mapping[str, Mapping[str, Any] | None],
-                gwp_set: str, share_pct: float, iso: Callable[[Any], str | None]) -> dict[str, Any]:
+                gwp_set: str | None, share_pct: float, iso: Callable[[Any], str | None]) -> dict[str, Any]:
     """A line holding records of more than one refrigerant: it is blocked (never one balance under one GWP). Its results
     still hold each refrigerant's mass and CO2e on its own GWP, exactly what the category counts of them, so the lines
     keep adding up to the category; the line has no total of its own to compare (``MIXED_FLAG``)."""
@@ -379,7 +379,7 @@ def mixed_message(smb: Mapping[str, Any]) -> str:
             "line.")
 
 
-def line_parts(contribs: list[Any], *, gas: str, gwp: Mapping[str, Any] | None, gwp_set: str, share_pct: float,
+def line_parts(contribs: list[Any], *, gas: str, gwp: Mapping[str, Any] | None, gwp_set: str | None, share_pct: float,
                iso: Callable[[Any], str | None], awaiting: str | None = None) -> dict[str, Any]:
     """The line's Steps 1 to 3 and results from its records (``Contribution`` with ``terms``), all in the unit the
     category holds the refrigerant in. ``gwp`` is the category's ({value, source}), or None when the category did not

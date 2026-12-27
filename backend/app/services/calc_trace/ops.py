@@ -124,7 +124,8 @@ def verify(operation: Operation, expected: float, *, rel_tol: float = REL_TOL) -
     value, unit = evaluate(operation.terms)
     if not same_unit(unit, operation.result.unit):
         raise TraceUnitError(f"{operation.result.column!r} computes to {unit!r}, not {operation.result.unit!r}")
-    if not math.isclose(value, expected, rel_tol=rel_tol, abs_tol=1e-12):
+    unknown = value != value and expected != expected  # no factor or GWP on either side: nothing to disagree about
+    if not unknown and not math.isclose(value, expected, rel_tol=rel_tol, abs_tol=1e-12):
         raise TraceError(f"{operation.result.column!r}: trace {value!r} differs from the calculator's {expected!r}")
 
 
@@ -143,6 +144,6 @@ def difference(recomputed: float | None, company: float | None, recomputed_unit:
 def differs(diff: float | None, recomputed: float | None) -> bool | None:
     """True when a numeric difference is beyond float noise (1e-9 relative to the recomputed value)."""
 
-    if diff is None:
+    if diff is None or diff != diff:  # NaN: a figure with no factor or GWP, never "different"
         return None
     return not math.isclose(diff, 0.0, rel_tol=0.0, abs_tol=REL_TOL * max(abs(recomputed or 0.0), 1e-3))

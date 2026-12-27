@@ -18,12 +18,12 @@ has no electricity and no steam table."""
 
 from __future__ import annotations
 
-from backend.tests.methodology_gate_support import gate_open
 
 from typing import Any
 
 import pytest
 
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.services import ef_source, scope2_source
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
@@ -58,14 +58,10 @@ def run(store: FakeStore, s2: str | None, s1: str | None = None, facilities: lis
         "id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
         "settings": {"facilities": facilities if facilities is not None else [KC, STL], "recalculation": recalculation}}
     if s2 is not None or s1 is not None:
-        def scope(source: str | None) -> dict[str, Any]:
-            return {"source_id": source or HUB25, "origin": "methodology" if source else "default",
-                    "flag": None if source else ef_source.NO_DECISION}
-        engagement["methodology_ef_sources"] = {"s1": scope(s1), "s2": scope(s2)}
+        engagement["methodology_ef_sources"] = ef_accepted(s1=(s1 or HUB25,), s2=(s2 or HUB25,))
     engagement = move_typed_shares(engagement)
-    with gate_open():  # the factor arithmetic of each source; the Methodology gate is tested in test_methodology_gate
-        return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None,
-                                                                               with_traces=traces)
+    return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None,
+                                                                           with_traces=traces)
 
 
 def thermal_store() -> FakeStore:
