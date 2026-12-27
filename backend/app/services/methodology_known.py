@@ -153,9 +153,9 @@ def exclusions_of(record: Mapping[str, Any] | None) -> str | None:
     if not record:
         return None
     status = rules.status_of(record)
-    if record.get("removed") or status == "rejected":
+    if record.get("removed"):
         return ""
-    if status != rules.PENDING:
+    if status != rules.PENDING:  # a rejected item has no value: it names nobody
         return str((record.get("decision") or {}).get("value") or "")
     current = record.get("suggestion") or {}
     if not current or current.get("origin") in ORIGINS or current.get("value") == "Not detected":

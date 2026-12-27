@@ -3,6 +3,7 @@ Everything else keeps every facility in the list and the file typed as it was.""
 
 from __future__ import annotations
 
+import random
 from datetime import date
 from typing import Any
 
@@ -74,7 +75,7 @@ def test_a_register_of_something_else_with_only_known_columns_is_not_recognised(
     [[*H, "Status"], [*K, "Visited"], [*R, "Scheduled"]],  # a status about something else
     [H, K, K], [H, K, [], ["Month", "Usage"], ["Jan", "10"]], [H, K, [], ["Fuel", "Factor"], ["Gas", "53"]],
     [H, K, [], R], [H, K, ["", "9 Port Way"]], [H, K, ["Total", "2"]], [H, K, ["Reno Depot"]], [H, [*K, "9"]],
-    [H, K, [], ["Sites with a meter are billed monthly"]], [H],
+    [H, K, [], ["Sites with a meter are billed monthly"]], [H], [H, [*K, "", "M-1"]],
 ])
 def test_a_sheet_with_a_row_or_line_that_is_not_understood_is_not_recognised(rows: Rows) -> None:
     assert recognised({"Sites": rows}) is False
@@ -94,6 +95,38 @@ def test_a_facility_list_is_recognised(rows: Rows) -> None:
     assert recognised({"Sites": rows, "Gas": [["Site", "Therms"], ["Dover", "9"]]}) is False
 
 
+@pytest.mark.parametrize("header", [["Account number"], ["Meter number"], ["Account number", "Meter number", "City"],
+                                    ["Meter number", "Comments"]])
+def test_numbers_without_an_address_or_a_status_are_not_a_facility_list(header: list[str]) -> None:
+    rows = [["Site", *header], ["Dover", *["4417-1"] * len(header)]]
+    assert recognised({"Sites": rows}, "Facility list.xlsx") is False
+    assert recognised({"Sites": [[*rows[0], "Address"], [*rows[1], "1 Mill Rd"]]}, "Facility list.xlsx")
+
+
+def test_the_file_name_is_checked_whatever_the_sheet_is_called() -> None:
+    for name in ("Site visit plan.xlsx", "Gas usage.xlsx", "Meter readings.xlsx"):
+        for sheet in ("Sites", "Sheet1", ""):
+            assert recognised({sheet: [H, K, R]}, name) is False and recognised({sheet: [H, K, R]}, "Our places.xlsx")
+
+
+@pytest.mark.parametrize("note", ["1,200 kWh", "Used 310 therms in January", "42.5", "18 gal diesel", "9 short tons", "3 tCO2e and 2 MWh"])
+def test_a_list_with_its_usage_in_a_notes_column_is_not_recognised(note: str) -> None:
+    rows = [[*H, "Notes"], [*K, note], [*R, ""]]
+    assert recognised({"Sites": rows}) is False and names(read({"Sites": rows})) == ([KENT, RENO], [])
+    assert recognised({"Sites": [[*H, "Notes"], [*K, "Opened in 2019, 2 floors"]]})
+
+
+@pytest.mark.parametrize("bill", [[["Gas bill"], ["Kent Cannery"]], [["Therms"], ["1200"]], [["Account 4417-2290"]], [["Total due $120.50"]]])
+def test_a_workbook_with_a_bill_in_one_column_is_not_recognised(bill: Rows) -> None:
+    assert recognised({"Sites": [H, K, R], "Sheet2": bill}) is False
+
+
+def test_a_status_that_says_two_things_is_not_understood() -> None:
+    for header, value in (("In scope?", "Yes - sold"), ("Included?", "Yes (closed)"), ("Excluded?", "No - divested")):
+        rows = [[*H, header], [*K, value], [*R, "No" if header != "Excluded?" else "Yes"]]
+        assert names(read({"Sites": rows})) == ([KENT, RENO], []) and recognised({"Sites": rows}) is False
+
+
 # --- exclusions: a sheet that is not understood leaves nobody out ------------------------------------------------------
 def test_a_name_merged_over_two_rows_leaves_nobody_out() -> None:
     head = [*H, "Meter number", "Status"]
@@ -107,7 +140,8 @@ def test_a_name_merged_over_two_rows_leaves_nobody_out() -> None:
 @pytest.mark.parametrize("blank", [True, False])
 def test_a_sheet_of_excluded_sites_covers_its_first_table_only(title: str | None, blank: bool) -> None:
     rows = [H, R, *([[]] if blank else []), *([[title]] if title else []), H, K]
-    assert names(read({"Excluded sites": rows})) == ([KENT], [RENO])
+    listed = [title, KENT] if title and not blank else [KENT]  # a line inside a table may be a facility's name: it is shown
+    assert names(read({"Excluded sites": rows})) == (listed, [RENO])
     assert names(read({"Excluded sites": [*([[title]] if title else []), H, K]})) == (([KENT], []) if title else ([], [KENT]))
 
 
@@ -136,16 +170,32 @@ def test_a_legend_or_footnote_turns_the_statuses_off_and_is_not_a_facility(line:
     table = [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]
     for rows in ([*table, [line]], [*table, [], [line]], [[line], *table], [[line], [], *table]):
         assert names(read({"Sites": rows})) == ([KENT, RENO], []), rows
-    assert names(read({"Sites": table, "Key": [[line]]}))[1] == ([] if "tatus" in line or "xclu" in line else [RENO])
-    two = [*table, [], ["Status", "Refers to the site visit"], ["E", "Excluded from the site visit"]]
-    assert names(read({"Sites": two})) == ([KENT, RENO], [])
+    assert names(read({"Sites": table, "Key": [[line]]}))[1] == []
+    for gap in ([], [[]]):  # rows of the table all the same: listed, never dropped
+        two = [*table, *gap, ["Status", "Refers to the site visit"], ["E", "Excluded from the site visit"]]
+        assert names(read({"Sites": two})) == ([KENT, RENO, "Status", "E"], [])
 
 
-@pytest.mark.parametrize("name", ["Site visits 2025.csv", "Leaks.csv", "Facility status 2023.csv"])
-def test_a_csv_named_after_something_else_or_another_year_leaves_nobody_out(name: str) -> None:
+@pytest.mark.parametrize("name", ["Site visits 2025", "Site visit plan 2025", "Leaks", "Facility list 2023", "Facility list FY23"])
+@pytest.mark.parametrize("sheet", ["", "Sheet1", "Sites", "Facility list"])
+def test_a_file_named_after_something_else_or_another_year_leaves_nobody_out(name: str, sheet: str) -> None:
     rows = [[*H, "Status"], [*K, "Active"], [*R, "Excluded"]]
-    assert names(read({"": rows}, name)) == ([KENT, RENO], [])
-    assert names(read({"": rows}, "Facility list 2025.csv")) == ([KENT], [RENO])
+    assert names(read({sheet: rows}, f"{name}.xlsx")) == ([KENT, RENO], [])
+    for ours in ("Facility list 2025.xlsx", "Facility list FY25.xlsx", "Quillfern_sites.csv"):
+        assert names(read({sheet: rows}, ours)) == ([KENT], [RENO])
+
+
+@pytest.mark.parametrize(("cover", "stops"), [
+    ([["2025 site visits only"]], True), ([["Purpose", "2025 site visits only"]], True), ([["Facilities we plan to visit"]], True),
+    ([["Quillfern Packaging, Inc."], ["Only the sites with a meter"]], True), ([["Scope", "Scope 3"]], True),
+    ([["Quillfern Packaging, Inc."], ["GHG inventory 2025"], ["Prepared by", "J. Smith"], ["Reporting year", "2025"]], False),
+])
+@pytest.mark.parametrize("sheet", ["Cover", "Notes", "Sheet2"])
+def test_a_cover_or_notes_sheet_that_limits_the_file_leaves_nobody_out(sheet: str, cover: Rows, stops: bool) -> None:
+    table = [[*H, "Status"], [*K, "Active"], [*R, "Excluded"]]
+    gas = [["Natural gas 2025"], ["Site", "Month", "Therms"], [KENT, "Jan", "9"]]
+    assert names(read({sheet: cover, "Sites": table, "Gas": gas})) == (([KENT, RENO], []) if stops else ([KENT], [RENO]))
+    assert names(read({"Sites": table, "Gas": [["Site visits only"], *gas]}))[1] == []
 
 
 def test_the_companys_reason_is_kept_as_written() -> None:
@@ -169,3 +219,49 @@ def test_the_quillfern_list_gives_three_facilities_and_one_exclusion(title: str)
 def test_a_facility_named_like_a_word_of_a_legend_is_still_one() -> None:
     rows = [H, ["Key West Distribution Center", "1 A St"], ["Boundary Road Depot", "2 B St"], ["1", "3 C St"], ["Scope Labs", "4 D St"]]
     assert names(read({"Sites": rows}))[0] == ["Key West Distribution Center", "Boundary Road Depot", "1", "Scope Labs"]
+
+
+# --- nothing disappears unseen -----------------------------------------------------------------------------------------
+NAMES = [KENT, "Distribution facility", "Office building", "Operating facilities", "A", "E", "1", "Building", "Site 4", "Status", "Notes",
+         "Scope", "Key", "Legend", "Region", "Total Building Supply", "Total Wine", "Average Joe Gym", "End of the Road Depot",
+         "Boise ID", "Sites", "Warehouse", "*Reno", "Included", "Reno site (excluded)"]
+UNNAMED = ["", "N/A", "Confidential", "TBD", "Total facilities", "West subtotal", "Average", "Excluded sites"]
+VALUES = {"Address": ["", "12 Dock Rd", "Boise"], "City": ["", "Boise", "Reading"], "State": ["", "ID", "NO"],
+          "Type": ["", "Building", "Site", "Facility", "Vehicle", "Region"], "Business unit": ["", "Fuel", "Supplier", "Vendor", "Energy"],
+          "Status": ["", "Included", "Excluded", "Active", "In scope", "Visited"], "Account number": ["", "4417-1", "none"]}
+
+
+@pytest.mark.parametrize("columns", [[], ["Status"], ["Address"], ["City"], ["Type"], ["Address", "Status"], ["Status", "Business unit"],
+                                     ["City", "State", "Type"], ["Address", "Account number", "Status"], ["Type", "Business unit"]])
+@pytest.mark.parametrize("sheet", ["Sites", "Facility list", "Excluded sites"])
+def test_every_row_of_a_facility_table_is_a_facility_or_counted(columns: list[str], sheet: str) -> None:
+    """rows = facilities + excluded + unread + plain totals and notes, for every name beside every other value."""
+
+    pick = random.Random(f"{columns}{sheet}")
+    for _ in range(150):
+        rows: Rows = []
+        # "Region | Building" is a row of column names: a header. Beside any other value such a name is a facility's.
+        usable = [n for n in NAMES if not ({"Type", "Business unit"} & set(columns) and ft._is_column_name(n.casefold()))]
+        named = pick.sample(usable, pick.randint(1, 8))
+        for name in [*named, *pick.sample(UNNAMED, 2)]:
+            rows.append([name, *(pick.choice(VALUES[c]) for c in columns)])
+        rows = [r for r in rows if any(r)]
+        expected = len(rows)
+        rows += pick.sample([["Total"], ["Subtotal"], ["Note: estimated"], ["As of December 2025"]], 2)
+        pick.shuffle(rows)
+        at = pick.randint(0, len(rows))
+        for lines in (rows, [*rows[:at], [], *rows[at:]]):
+            found = read({sheet: [["Site", *columns], *lines]})
+            seen = len(found["facilities"]) + len(found["excluded"]) + found["unread"]
+            assert seen == expected, lines
+
+
+@pytest.mark.parametrize("rows", [
+    [["Site"], ["Distribution facility"], ["Office building"]], [["Site", "Status"], ["A", "Included"]],
+    [["Site", "City"], ["Total Building Supply", "Boise"]], [["Site", "City"], ["", "Boise"]], [["Site", "City"], ["Confidential", "Boise"]],
+    [["Site", "Type"], ["Reno Depot", "Building"]], [["Site", "Type", "Unit"], ["Reno Depot", "Vehicle", "Vendor"]],
+    [["Site", "City", "State"], ["Boise ID", "Boise", "ID"]], [H, ["Building", "1 A St"]], [["Site", "City"], ["", "Total Wine"]],
+])
+def test_a_row_that_looks_like_something_else_is_still_seen(rows: Rows) -> None:
+    found = read({"Sites": rows})
+    assert len(found["facilities"]) + found["unread"] == len(rows) - 1

@@ -3,6 +3,9 @@ documents are a fake: what is read from them is tested in ``tests/services/test_
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
 from types import SimpleNamespace
 from typing import Any
 
@@ -10,7 +13,7 @@ import pytest
 
 from backend.app.api import methodology_review as api
 from backend.app.services import facility_list, facility_tables
-from backend.tests.db.test_engagements import BASE, call, create, pytestmark, seeded  # noqa: F401
+from backend.tests.db.test_engagements import BASE, _call, call, create, pytestmark, seeded  # noqa: F401
 from backend.tests.db.test_facility_shares_db import accept, approach
 from backend.tests.db.test_methodology_review import SUGGESTION, act, review, suggest
 
@@ -99,6 +102,14 @@ def test_a_facility_the_decided_exclusions_do_not_name_stays_in_the_list() -> No
         assert act(eid, "exclusion:boundary", "accept").status_code in (200, 409)
 
 
+def test_a_rejected_exclusions_item_names_nobody_so_every_facility_stays_in_the_list() -> None:
+    eid = create()["id"]
+    assert [e["name"] for e in listing(eid)["excluded"]] == ["Reno Depot"]
+    assert act(eid, "exclusion:boundary", "reject", {"reason": "Reno is ours"}).status_code == 200
+    found = listing(eid)
+    assert found["excluded"] == [] and [f["name"] for f in found["facilities"]] == ["Kent Cannery", "Kent Plant", "Reno Depot"]
+
+
 def chosen_of(eid: str) -> tuple[str, list[dict[str, Any]]]:
     found = listing(eid)
     return found["signature"], [{k: v for k, v in f.items() if k != "source"} for f in found["facilities"]]
@@ -168,6 +179,44 @@ def test_a_second_tab_cannot_replace_the_saved_edits_of_a_waiting_list() -> None
     assert saved(out)["facilityDraft"] == draft and out.json()["settings"]["assuranceLevel"] == "Limited"
 
 
+OURS = [{"facilityId": "F1", "name": "Kent", "sharePct": 60}]
+THEIRS = [{"facilityId": "F1", "name": "Kent", "sharePct": 75}]
+
+
+def while_someone_saves(eid: str, facilities: list[dict[str, Any]], method: str, path: str, body: dict[str, Any]) -> Any:
+    """The answer to a request sent while someone else's save of the facilities is under way: it is committed after it."""
+
+    import asyncpg
+
+    async def run() -> Any:
+        other = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+        try:
+            tx = other.transaction()
+            await tx.start()
+            await other.execute("UPDATE engagements SET settings = jsonb_set(settings, '{facilities}', $2::jsonb) WHERE id = $1::uuid",
+                                eid, json.dumps(facilities))
+            ours = asyncio.ensure_future(_call(method, f"{BASE}/{eid}{path}", "a_member", body))
+            await asyncio.sleep(1.5)
+            assert not ours.done()
+            await tx.commit()
+            return await asyncio.wait_for(ours, 20)
+        finally:
+            await other.close()
+
+    return asyncio.run(run())
+
+
+def test_a_save_and_an_accept_wait_for_a_save_under_way_and_then_see_it() -> None:
+    eid = accepted({})
+    before = facilities_of(eid)
+    saved(patch(eid, facilities=OURS))
+    refused(while_someone_saves(eid, THEIRS, "PATCH", "", {"settings": {"facilities": before}, "facilities_rev": rev(eid)}))
+    assert facilities_of(eid) == THEIRS
+    done = while_someone_saves(eid, OURS, "POST", "/methodology-review/facility-shares/accept", {"signature": "", "facilities": THEIRS})
+    assert done.json()["detail"]["code"] == "facility_list_changed" and facilities_of(eid) == OURS
+    assert shares_state(eid) == "pending"
+
+
 def test_an_accept_makes_every_older_page_older() -> None:
     eid = create(settings={"facilities": [{"facilityId": "F1", "name": "Kent Cannery"}]})["id"]
     first = rev(eid)
@@ -225,6 +274,22 @@ def test_what_the_reviewer_did_survives_a_new_document(monkeypatch: pytest.Monke
     assert send(eid, *chosen_of(eid)).status_code == 200
     documents_now(monkeypatch, "Kent Cannery", "Kent Plant", "Boston", "Dover")  # and the one after it
     assert [f["name"] for f in listing(eid)["facilities"]] == ["Kent Main", "Boston", "Dover", "Troy"]
+
+
+def test_an_accepted_facility_the_documents_drop_stays_until_removed_and_a_hand_added_one_is_not_excluded(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = accepted({})
+    saved(patch(eid, facilities=[*facilities_of(eid), {"facilityId": "new-1", "name": "Reno Depot", "added": True}]))
+    documents_now(monkeypatch, "Kent Cannery", "Boston")
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory: [RENO])
+    signature, chosen = chosen_of(eid)
+    assert listing(eid)["excluded"] == [] and not (exclusion(eid)["suggestion"] or {}).get("value")
+    assert [f["name"] for f in chosen] == ["Kent Cannery", "Boston", "Reno Depot", "Kent Plant"]
+    assert send(eid, signature, chosen).status_code == 200
+    assert [f["name"] for f in facilities_of(eid)] == [f["name"] for f in chosen]
+    saved(patch(eid, facilities=[f for f in facilities_of(eid) if f["name"] != "Kent Plant"]))
+    documents_now(monkeypatch, "Kent Cannery", "Boston", "Dover")
+    assert [f["name"] for f in listing(eid)["facilities"]] == ["Kent Cannery", "Boston", "Dover", "Reno Depot"]
 
 
 def test_a_document_value_a_save_would_refuse_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -332,7 +397,6 @@ def test_500_facilities_with_numbers_are_accepted_and_saved(monkeypatch: pytest.
              "accountNumbers": [f"4417-2290-{i}-{n}" for n in range(4)],
              "meterNumbers": [f"M-88231-{i}-{n}" for n in range(4)]} for i, f in enumerate(chosen)]
     assert patch(eid, facilityDraft={"signature": signature, "facilities": full}).status_code == 200
-    assert listing(eid)["too_large"] is False
     assert send(eid, signature, full).status_code == 200
     assert len(facilities_of(eid)) == 500
     # The rest of the settings has its 64 KB to itself.

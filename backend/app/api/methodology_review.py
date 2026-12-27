@@ -688,7 +688,7 @@ async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored:
 def _list_changed() -> HTTPException:
     return HTTPException(status_code=409, detail={
         "code": "facility_list_changed",
-        "message": "The company's facility list changed. Reload the page and accept it again."})
+        "message": "The facility list changed, so check it and accept it again."})
 
 
 def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: str | None,

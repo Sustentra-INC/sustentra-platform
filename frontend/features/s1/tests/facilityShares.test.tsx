@@ -170,16 +170,10 @@ describe("An accepted company list (PRO-121)", () => {
     expect(screen.getByRole("button", { name: "Add a facility" })).toBeTruthy();
   });
 
-  it("does not show the address, account or meter numbers", () => {
-    show({}, { facilities: [{ ...CANNERY, address: "12 Dock Rd, Kent, WA 98032", gridRegion: "NWPP", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] }] });
-    for (const label of ["Street address", "Add account number", "Add meter number"]) expect(screen.queryByLabelText(label)).toBeNull();
-    expect(screen.queryByText(/4417-2290|M-8823|98032/)).toBeNull();
-  });
-
-  it("shows every facility's grid region, set or not, and an edit keeps what is hidden", () => {
-    const hidden = { address: "12 Dock Rd", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] };
+  it("shows no address, grid region, account or meter numbers, set or not, and an edit keeps them", () => {
+    const hidden = { address: "12 Dock Rd, Kent, WA 98032", gridRegion: "NWPP", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] };
     function Editing() {
-      const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities: [{ ...CANNERY, ...hidden }, { ...PLANT, gridRegion: "RFCE" }], facilityList: accepted });
+      const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities: [{ ...CANNERY, ...hidden }, PLANT], facilityList: accepted });
       return (
         <>
           <FacilitiesEditor engagement={engagement} onChange={setEngagement} gridRegions={[{ code: "NWPP", name: "Northwest" }, { code: "RFCE", name: "East" }]} />
@@ -188,29 +182,18 @@ describe("An accepted company list (PRO-121)", () => {
       );
     }
     render(<Editing />);
-    const regions = () => screen.getAllByRole("button", { name: /Grid region/ });
-    expect(regions().map((b) => b.textContent)).toEqual(["Not set", "RFCE · East"]);
-    fireEvent.click(regions()[0]);
-    fireEvent.click(screen.getByRole("option", { name: "NWPP · Northwest" }));
-    fireEvent.click(regions()[1]); // a wrong region is corrected here
-    fireEvent.click(screen.getByRole("option", { name: "NWPP · Northwest" }));
-    expect(regions().map((b) => b.textContent)).toEqual(["NWPP · Northwest", "NWPP · Northwest"]);
+    for (const label of ["Street address", "Add account number", "Add meter number"]) expect(screen.queryByLabelText(label)).toBeNull();
+    expect(screen.queryByText("Grid region")).toBeNull();
+    expect(screen.queryByText("Not set")).toBeNull();
     fireEvent.change(screen.getAllByLabelText("Facility name")[0], { target: { value: "Kent Main" } });
-    expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([{ ...CANNERY, ...hidden, name: "Kent Main", gridRegion: "NWPP" }, { ...PLANT, gridRegion: "NWPP" }]);
+    expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([{ ...CANNERY, ...hidden, name: "Kent Main" }, PLANT]);
   });
 
   it("says which rows and documents could not be read", () => {
     show({ unread: 1, unread_documents: ["Old.xlsx"], blocked_by: ["Sites.xlsx"] });
     expect(screen.getByText("1 row in the company's documents could not be read.")).toBeTruthy();
     expect(screen.getByText("Old.xlsx could not be read.")).toBeTruthy();
-    expect(screen.getByText("Sites.xlsx could not be read. An updated facility list can't be accepted until it is replaced or set aside.")).toBeTruthy();
-  });
-
-  it("does not offer Accept for a list over the limit, and says so", () => {
-    const source = { documentId: "d", fileName: "List.xlsx", quote: "Kent" };
-    show({ state: "pending", too_large: true, facilities: [{ ...CANNERY, source }] });
-    expect(screen.getByText("The facility list is over the size limit, so it can't be accepted.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(screen.getByText("Replace or set aside Sites.xlsx to accept the updated facility list.")).toBeTruthy();
   });
 });
 

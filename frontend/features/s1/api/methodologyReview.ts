@@ -297,8 +297,6 @@ export interface FacilityList {
   unread_documents?: string[];
   /** Of an accepted list: the unreadable workbooks that hold back an updated one. */
   blocked_by?: string[];
-  /** The list is over the size limit, so it cannot be accepted. */
-  too_large?: boolean;
 }
 
 export interface MethodologyReviewData {

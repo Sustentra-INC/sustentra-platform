@@ -5,7 +5,7 @@ import { useState } from "react";
 import { IconBuilding, IconPin, IconPlus, IconTrash } from "./icons";
 
 import type { FacilityList, FacilityShares, SourceAt } from "../api/methodologyReview";
-import { SHOW_FACILITY_ADDRESS_AND_NUMBERS } from "../constants/features";
+import { SHOW_FACILITY_DETAILS } from "../constants/features";
 import type { EngagementConfig, FacilityOption } from "../types";
 import { numbersOf, sharedNumberNote, sharedNumbers } from "../utils/facilityNumbers";
 import { Dropdown } from "./Dropdown";
@@ -15,8 +15,7 @@ import { ZipRegionHint } from "./ZipRegionHint";
 /**
  * The facility list: names and shares (Claire's sheet, row 6), edited on Methodology review (the "Facilities in the
  * organizational boundary" box). Edits go through the engagement, so they save with the rest of Engagement setup's data.
- * Each row also has the grid region, which decides its Scope 2 factor. The address, account and meter numbers, which place
- * its documents, are kept and not shown: see SHOW_FACILITY_ADDRESS_AND_NUMBERS.
+ * The address, grid region, account and meter numbers are kept and not shown: see SHOW_FACILITY_DETAILS.
  *
  * PRO-121: the list comes from the company's documents, and a reviewer can add to it. While the list read from them
  * (`list`, state "pending") waits, the box shows it: edits are saved as `facilityDraft`, and the box's one Accept puts it
@@ -140,7 +139,7 @@ export function FacilitiesEditor({
     set(facilities.map((f) => (f.facilityId === facilityId ? { ...f, ...patch } : f)));
   const removeFacility = (facility: FacilityOption) =>
     set(facilities.filter((f) => f.facilityId !== facility.facilityId), facility.listKey ? [...removed, facility.listKey] : removed);
-  const shared = SHOW_FACILITY_ADDRESS_AND_NUMBERS ? sharedNumbers(facilities) : [];
+  const shared = SHOW_FACILITY_DETAILS ? sharedNumbers(facilities) : [];
   const approach = shares?.approach;
   const equity = approach === "Equity Share";
   const control = approach === OPERATIONAL || approach === FINANCIAL;
@@ -154,10 +153,9 @@ export function FacilitiesEditor({
       <div className="s1-people">
         {facilities.length ? (
           <div className="s1-fac">
-            {shares || gridRegions ? (
+            {shares ? (
               <div className="s1-fac__head">
-                {gridRegions ? <span aria-hidden="true" className="s1-fac__head-region">Grid region</span> : null}
-                {shares ? <span className="s1-fac__head-share">{shareHeader}</span> : null}
+                <span className="s1-fac__head-share">{shareHeader}</span>
               </div>
             ) : null}
             {facilities.map((f) => (
@@ -166,7 +164,7 @@ export function FacilitiesEditor({
                   <IconBuilding size={18} />
                 </span>
                 <input className="s1-input s1-fac__name" aria-label="Facility name" value={f.name} autoFocus={f.facilityId === added} onChange={(e) => patchFacility(f.facilityId, { name: e.target.value })} />
-                {SHOW_FACILITY_ADDRESS_AND_NUMBERS ? (
+                {SHOW_FACILITY_DETAILS ? (
                   <div className="s1-fac__address-wrap">
                     <IconPin size={16} aria-hidden="true" />
                     <input
@@ -178,7 +176,7 @@ export function FacilitiesEditor({
                     />
                   </div>
                 ) : null}
-                {gridRegions ? (
+                {SHOW_FACILITY_DETAILS && gridRegions ? (
                   <>
                     <span id={`grl-${f.facilityId}`} className="s1-sr-only">Grid region</span>
                     <div className="s1-fac__region-wrap">
@@ -220,10 +218,10 @@ export function FacilitiesEditor({
                 <button className="s1-button s1-button--icon s1-fac__remove" type="button" aria-label={`Remove ${f.name || "facility"}`} onClick={() => removeFacility(f)}>
                   <IconTrash size={16} aria-hidden="true" />
                 </button>
-                {SHOW_FACILITY_ADDRESS_AND_NUMBERS && gridRegions && lookupZip ? (
+                {SHOW_FACILITY_DETAILS && gridRegions && lookupZip ? (
                   <ZipRegionHint address={f.address} region={f.gridRegion} lookup={lookupZip} onUse={(code) => patchFacility(f.facilityId, { gridRegion: code })} />
                 ) : null}
-                {SHOW_FACILITY_ADDRESS_AND_NUMBERS ? (
+                {SHOW_FACILITY_DETAILS ? (
                   <>
                     <FacilityNumbersField kind="account" facilityName={f.name} values={numbersOf(f, "account")} onChange={(accountNumbers) => patchFacility(f.facilityId, { accountNumbers })} />
                     <FacilityNumbersField kind="meter" facilityName={f.name} values={numbersOf(f, "meter")} onChange={(meterNumbers) => patchFacility(f.facilityId, { meterNumbers })} />
@@ -250,7 +248,7 @@ export function FacilitiesEditor({
         {list?.unread ? <span className="s1-muted">{list.unread === 1 ? "1 row" : `${list.unread} rows`} in the company&apos;s documents could not be read.</span> : null}
         {list?.unread_documents?.length ? <span className="s1-muted">{list.unread_documents.join(", ")} could not be read.</span> : null}
         {list?.blocked_by?.length ? (
-          <span className="s1-muted">{list.blocked_by.join(", ")} could not be read. An updated facility list can&apos;t be accepted until it is replaced or set aside.</span>
+          <span className="s1-muted">Replace or set aside {list.blocked_by.join(", ")} to accept the updated facility list.</span>
         ) : null}
         {!facilities.length && list ? <p className="s1-mr-none">Not detected</p> : null}
         <button className="s1-button s1-button--soft s1-people__add" type="button" onClick={addFacility}>
@@ -259,8 +257,6 @@ export function FacilitiesEditor({
         {shares && facilities.length ? (
           shares.state === "no_approach" ? (
             pending ? <span className="s1-muted">Accept the organizational boundary approach first.</span> : null
-          ) : pending && list.too_large ? (
-            <span className="s1-muted">The facility list is over the size limit, so it can&apos;t be accepted.</span>
           ) : !pending && shares.state === "accepted" ? (
             <span className="s1-fac__share-state">Accepted</span>
           ) : onAccept ? (

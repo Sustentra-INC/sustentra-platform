@@ -17,8 +17,8 @@ import {
   splitPasted,
 } from "../utils/facilityNumbers";
 
-/** The numbers are hidden (SHOW_FACILITY_ADDRESS_AND_NUMBERS): their fields still work when they are shown. */
-vi.mock("../constants/features", async (original) => ({ ...(await original<typeof import("../constants/features")>()), SHOW_FACILITY_ADDRESS_AND_NUMBERS: true }));
+/** The numbers are hidden (SHOW_FACILITY_DETAILS): their fields still work when they are shown. */
+vi.mock("../constants/features", async (original) => ({ ...(await original<typeof import("../constants/features")>()), SHOW_FACILITY_DETAILS: true }));
 
 /** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
 function renderSetup(ui: Parameters<typeof render>[0]) {

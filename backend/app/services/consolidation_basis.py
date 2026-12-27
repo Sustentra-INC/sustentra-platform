@@ -305,7 +305,7 @@ def accept_record(approach: str | None, settings: Mapping[str, Any] | None, by: 
     ventures = joint_ventures(settings)
     shares = {k: effective(approach, v, ventures.get(k)) for k, v in _entered(approach, settings, basis).items()}
     if not shares:
-        raise AcceptRefused("no_facilities", "No facility is listed in the organizational boundary yet.")
+        raise AcceptRefused("no_facilities", "Add a facility to the organizational boundary first.")
     missing = [names[k] for k, v in shares.items() if v is None]
     if missing:
         raise AcceptRefused("facility_share_missing",

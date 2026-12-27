@@ -34,11 +34,13 @@ from backend.app.services.facility_tables import UNREAD, clean, key_of, row_of, 
 
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
 DRAFT_KEY = "facilityDraft"  # the reviewer's edits of the suggested list, saved with Setup's settings
+SHARES_KEY = "facilityShares"  # consolidation_basis.ACCEPTED_KEY: the shares an Accept recorded, by facility
 ACCEPTED_KEY = "facilityList"  # which suggested list was accepted (action-owned)
 # The facility list's own cap in the engagement settings (not part of the 64 KB of the rest): about 860 bytes for each of
 # 500 facilities; one with an address and a dozen account and meter numbers takes about 500. A save carries the list and
 # the draft of a new one, and the proxy (Caddyfile) refuses a body over 1 MB, so the two together must stay under it.
 MAX_LIST_BYTES = 420 * 1024
+_STAYS_IN = r"\s*(?:included|in scope|not excluded)\b"  # a remark that is no reason to leave a facility out
 MAX_EXCLUDED_TEXT = 2000  # methodology_review.MAX_TEXT: what the exclusions item holds
 
 
@@ -161,9 +163,9 @@ def excluded_text(excluded: Iterable[Mapping[str, Any]]) -> str:
 
 def _said_excluded(rows: Sequence[Mapping[str, Any]], names: Iterable[str], exclusions: str | None) -> set[str]:
     """Of the facilities the company leaves out, those the exclusions item names or will name: a facility is never both
-    out of the list and unnamed there. ``exclusions``: the item's text when it is not this list's to write."""
+    out of the list and unnamed there. ``exclusions``: the item's text when it is not this list's to write. It names a
+    facility only as a whole entry between semicolons, ``Name`` or ``Name (reason)``: "None. Reno is included" does not."""
 
-    said: set[str] = set()
     if exclusions is None:
         taken: list[Mapping[str, Any]] = []
         for row in rows:
@@ -171,25 +173,21 @@ def _said_excluded(rows: Sequence[Mapping[str, Any]], names: Iterable[str], excl
                 taken.append(row)
         return {key_of(r["name"]) for r in taken}
     text = key_of(exclusions)
-    for name in sorted(names, key=len, reverse=True):  # "Kent Plant" does not name "Kent"
-        pattern = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
-        if pattern.search(text):
-            said.add(name)
-            text = pattern.sub(" ", text)
-    return said
+    return {n for n in names if re.search(rf"(?:^|;)\s*{re.escape(n)}\s*(?:\((?!{_STAYS_IN})[^()]*\)\s*)?(?:;|$)", text)}
 
 
 def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]], entities: Sequence[dict[str, Any]],
             existing: Sequence[Mapping[str, Any]] = (), unread_documents: Sequence[Mapping[str, Any]] = (), *,
-            earlier: Sequence[Mapping[str, Any]] = (), removed: Collection[str] = (),
-            exclusions: str | None = None) -> dict[str, Any]:
+            earlier: Sequence[Mapping[str, Any]] = (), accepted: Sequence[Mapping[str, Any]] = (),
+            removed: Collection[str] = (), exclusions: str | None = None) -> dict[str, Any]:
     """``{signature, facilities, excluded, removed, unread, unread_documents, documents, names_only}``.
 
     ``existing``: the list as the reviewer has it. A suggested facility that matches one of it by name keeps its id
     (placements survive), a name the reviewer gave it, and what the document does not give (grid region, shares, numbers,
     codes); one the reviewer added is in the list whatever the documents say. ``earlier``: facilities that only lend their
-    id and values. ``removed``: the names (``listKey``) the reviewer took out, which stay out. ``exclusions``: see
-    ``_said_excluded``. ``unread``: rows of the documents' lists that could not be read; ``unread_documents``: the
+    id and values. ``accepted``: facilities a reviewer accepted: one the documents no longer name stays until it is removed,
+    so an Accept never drops its emissions unseen. ``removed``: the names (``listKey``) the reviewer took out, which stay
+    out. ``exclusions``: see ``_said_excluded``. ``unread``: rows of the documents' lists that could not be read; ``unread_documents``: the
     workbooks that could not be (``{document_id, file_name, is_list}``); ``documents``: the ids of the documents that gave
     a facility; ``names_only``: no document lists one, the names are the entity rows'."""
 
@@ -218,6 +216,15 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     said = _said_excluded([r for r in merged.values() if r["excluded"]], merged, exclusions)
     for key, row in merged.items():
         row["excluded"] = bool(row["excluded"]) and key in said
+    # What the documents say (never ids or reviewer values): a new signature means the list is suggested again.
+    says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
+                  for k, r in merged.items())
+    signature = hashlib.sha256(json.dumps(says).encode()).hexdigest()[:16]
+    for facility in existing:  # one the reviewer added is in, whatever a document says
+        if facility.get("added"):
+            for name in (key_of(facility.get("listKey")), key_of(facility.get("name"))):
+                if name in merged:
+                    merged[name]["excluded"] = False
     left_out = [{"name": r["name"], "reason": r["reason"], "source": r["source"]} for r in merged.values() if r["excluded"]]
 
     listed = {k: r for k, r in merged.items() if not r["excluded"]}
@@ -247,12 +254,12 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
             entry["jointVenturePct"] = row["jv"]
         facilities.append(entry)
     if facilities or left_out:  # with nothing from the documents there is no list to suggest, and the reviewer's stands
-        used = {id(f) for f in mine.values()}
+        used = {id(f) for f in matched.values()}
         facilities += [dict(f) for f in existing if f.get("added") and id(f) not in used]
-    # What the documents say (never ids or reviewer values): a new signature means the list is suggested again.
-    says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
-                  for k, r in merged.items())
-    signature = hashlib.sha256(json.dumps(says).encode()).hexdigest()[:16]
+        out = {*gone, *(k for k, r in merged.items() if r["excluded"])}
+        # With a ``listKey``, so that a removal is remembered for one typed in before the lists too.
+        facilities += [{**f, "listKey": f.get("listKey") or key_of(f["name"])} for f in accepted if not f.get("added")
+                       and id(f) not in used and not out & {key_of(f.get("listKey")), key_of(f["name"])}]
     return {"signature": signature, "facilities": facilities, "excluded": left_out, "removed": sorted(gone),
             "unread": unread, "unread_documents": [dict(d) for d in unread_documents],
             "documents": sorted({str(r["source"].get("document_id")) for r in listed_rows}),
@@ -260,16 +267,22 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
 
 
 def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
-    """``suggest``'s ``existing``, ``earlier`` and ``removed``: the list as the reviewer last left it. The saved edits of a
-    list that waits for Accept come before the facility list, whose other facilities then only lend their values."""
+    """``suggest``'s ``existing``, ``earlier``, ``accepted`` and ``removed``: the list as the reviewer last left it. The
+    saved edits of a list that waits for Accept come before the facility list, whose other facilities then only lend their
+    values, and stay when they were accepted."""
 
     current = [f for f in (settings or {}).get("facilities") or [] if isinstance(f, dict) and f.get("name")]
+    shares = ((settings or {}).get(SHARES_KEY) or {}).get("shares") or {}
+    agreed = [f for f in current if accepted_of(settings) or facility_anchor_id(f) in shares]
     draft = (settings or {}).get(DRAFT_KEY)
     if not isinstance(draft, Mapping):
-        return {"existing": current, "earlier": [], "removed": (accepted_of(settings) or {}).get("removed") or []}
+        return {"existing": current, "earlier": [], "accepted": agreed,
+                "removed": (accepted_of(settings) or {}).get("removed") or []}
     edited = [f for f in draft.get("facilities") or [] if isinstance(f, dict)]
+    held = {facility_anchor_id(e) for e in edited}
     return {"existing": edited, "removed": draft.get("removed") or [],
-            "earlier": [f for f in current if facility_anchor_id(f) not in {facility_anchor_id(e) for e in edited}]}
+            "earlier": [f for f in current if facility_anchor_id(f) not in held],
+            "accepted": [f for f in agreed if facility_anchor_id(f) not in held]}
 
 
 # --- what waits for Accept -------------------------------------------------------------------------------------------
@@ -305,15 +318,13 @@ def same_list(shown: Iterable[Mapping[str, Any]], stored: Iterable[Mapping[str, 
 
 def view(suggestion: Mapping[str, Any], settings: Mapping[str, Any] | None) -> dict[str, Any]:
     """The list as the page shows it: ``suggest`` with its ``state``, the names of the workbooks that could not be read
-    (``unread_documents``) and of those that hold back an updated list (``blocked_by``), and ``too_large`` (what waits for
-    Accept is over the cap)."""
+    (``unread_documents``) and of those that hold back an updated list (``blocked_by``)."""
 
     held = {str(d["document_id"]) for d in blocking(suggestion, settings)}
     return {**{k: v for k, v in suggestion.items() if k != "documents"},
             "state": state_of(suggestion, settings),
             "unread_documents": [d["file_name"] for d in suggestion["unread_documents"] if d["document_id"] not in held],
-            "blocked_by": [d["file_name"] for d in suggestion["unread_documents"] if d["document_id"] in held],
-            "too_large": size_of(waiting(suggestion, settings)[0]) > MAX_LIST_BYTES}
+            "blocked_by": [d["file_name"] for d in suggestion["unread_documents"] if d["document_id"] in held]}
 
 
 def blocking(suggestion: Mapping[str, Any], settings: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:

@@ -1506,7 +1506,7 @@ export function BackendMethodologyReview({
                     void act(async () => {
                       const settled = (await facilities.settle?.()) ?? true;
                       // What is accepted is what this page shows and the server has.
-                      if (!settled) throw new Error("The facility list changed or isn't saved yet. Check it, then accept again.");
+                      if (!settled) throw new Error("Your facility changes aren't saved, so the list was not accepted.");
                       const done = await acceptFacilityShares(engagementId, shown).catch((error: unknown) => {
                         facilities.onRefused?.();
                         throw error;
