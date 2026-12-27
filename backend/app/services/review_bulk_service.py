@@ -60,6 +60,7 @@ EMPTY = "empty"
 NOT_SELECTED = "not_selected"
 PARTLY_READ = "partly_read"  # C-1: the document's latest read stopped in it and nobody resolved that; never lifted by include_flagged
 CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
+COUNTED_IN_TOTAL = "counted_in_total"  # PRO-124: a value of a record folded into its document's accepted total
 INVALID = "invalid"  # a value a click on Accept would refuse (or no decision can hold): left, never coerced
 UNREADABLE_FLAGS = "invalid_flags"
 # What the click needs present on the candidate (the review screen sends these as stored)
@@ -141,7 +142,8 @@ class Plan:
     accept: list[dict[str, Any]] = field(default_factory=list)  # candidates, in the order the screen lists them
     skipped: list[dict[str, Any]] = field(default_factory=list)  # {field, reason, warning_codes?}
     # The values of the document, as the Evidence tree and the review screen count them (``value_counts``): every
-    # one is either in ``accept`` or in ``skipped`` with a reason, so ``values == count + len(skipped)``.
+    # one is either in ``accept`` or in ``skipped`` with a reason, so ``values == count + len(skipped)``. A value named in
+    # ``field_keys`` that is counted in its document's total is in ``skipped`` (``counted_in_total``) but not in ``values``.
     values: int = 0
 
     @property
@@ -172,7 +174,9 @@ def plan_accept_all(
     would have been said of it. ``partly_read`` (C-1: the document's latest read stopped in it and nobody has
     resolved that): every value with no decision yet is left, ``partly_read``, even with ``include_flagged``, after
     ``category_locked``. ``fuel_differs`` (B-11): true for a fuel type value that names another fuel than its record's
-    single-fuel line: left, ``flagged`` with ``fuel_type_differs_from_line``, even with ``include_flagged``. ``field_keys`` name values by
+    single-fuel line: left, ``flagged`` with ``fuel_type_differs_from_line``, even with ``include_flagged``. A value of a record
+    folded into its document's accepted total (PRO-124) is not a value here; named in ``field_keys``, it is left as
+    ``counted_in_total``. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
 
     plan = Plan()
@@ -194,10 +198,13 @@ def plan_accept_all(
     resolutions = resolve_decisions(items, applying)
     folded = folded_record_indexes(items, resolutions)  # counted in the document's total: nothing left to accept
     for item, resolved in zip(items, resolutions):
-        if item.get("record_index") in folded:
-            continue
         key = str(item.get("candidate_id") or "")
         if key in seen:  # a read that repeats a candidate id: one value per id, as the decision is per id
+            continue
+        if item.get("record_index") in folded:
+            if wanted is not None and key in wanted:  # named, so said why it is left; not one of ``values``
+                seen.add(key)
+                plan.skipped.append({"field": key, "reason": COUNTED_IN_TOTAL})
             continue
         seen.add(key)
         flags = flag_codes(item.get("validation_flags"))

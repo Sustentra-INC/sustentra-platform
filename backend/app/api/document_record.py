@@ -391,6 +391,9 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "document_id": str(loaded.document["document_id"]),
         "record": _current(state, loaded),
         "accepted": {"by": signed["by"], "at": signed["at"]} if signed else None,
+        # Undo accept still has something to take back: an Accept that holds, or one that no longer holds (``accepted``
+        # is null) whose decisions are still kept
+        "can_undo_accept": isinstance(state.get("accepted"), dict),
         "fields": rec.fields_of(loaded.canonical),
     }
 
@@ -710,6 +713,12 @@ async def accept_record(
     if missing:
         return JSONResponse(status_code=422, content={"detail": "record_incomplete", "missing": missing})
     await run_in_threadpool(added._guard_writable, db, loaded.document, user)
+    if isinstance(state.get("accepted"), dict):
+        # an earlier Accept that no longer holds: what it wrote is taken back first (its decisions retracted, the values
+        # it removed given back, its folds undone), so this Accept's decisions are the only ones standing and Undo accept,
+        # which takes back this Accept's ids, leaves every value counted once
+        await run_in_threadpool(_take_back, loaded, list(old_ids), _removed_of(state), request, user)
+        loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
     evidence_id = str(next((i.get("evidence_id") for i in loaded.items if i.get("evidence_id")), None)
                       or loaded.document.get("evidence_id") or "")
     saved = await run_in_threadpool(
