@@ -231,7 +231,7 @@ function stamp(state: State): string {
   return new Date(CLOCK_START + state.tick * 60_000).toISOString().replace(".000Z", "Z");
 }
 
-function stateFor(engagementId: string): State {
+export function stateFor(engagementId: string): State {
   let state = states.get(engagementId);
   if (state) return state;
   state = { defs: staticCatalog(), records: [], tick: 0, rowCounter: 0, prefilled: false, revealed: new Set() };

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from openpyxl import load_workbook
 
+from backend.tests.residual_fixture import use_residual
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services import calc_line_review
 from backend.app.services import emissions_calculator as calc
@@ -63,6 +64,8 @@ def test_every_recorded_fixture_adds_up_line_by_line_and_matches_its_recorded_to
     for category in fixture_replay.FAMILIES:
         want, got = recorded["categories"].get(category), response["categories"].get(category)
         assert (want is None) == (got is None), category
+        if category.endswith("_market_based"):
+            continue  # recorded before PRO-117: market-based no longer takes location factors
         if want is None:
             continue
         assert math.isclose(got["total_co2e"], want["total_co2e"], rel_tol=TOL), category
@@ -202,7 +205,8 @@ def test_the_reported_line_status_follows_the_decided_total() -> None:
     assert line["difference_t"] == pytest.approx(250000 * 0.1 * NG_T_PER_MMBTU, rel=1e-9)
 
 
-def test_an_electricity_factor_and_mwh_move_location_and_market_based() -> None:
+def test_an_electricity_factor_and_mwh_move_location_and_market_based(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_residual(monkeypatch)
     certificates = [{"label": "RECs", "mwh": 600}]
     settings: dict[str, Any] = {"grid_regions": REGIONS, "vehicle_groups": [GROUP_ROAD], "certificates": certificates}
     before = run(mixed_store(), **settings)
@@ -219,10 +223,9 @@ def test_an_electricity_factor_and_mwh_move_location_and_market_based() -> None:
     coverage = market0["details"]["coverage"]
     market = after["categories"]["purchased_electricity_market_based"]
     assert market["details"]["coverage"] == pytest.approx(coverage)
-    assert market["total_mass_t"]["CO2"] - market0["total_mass_t"]["CO2"] == pytest.approx(
-        delta_co2 * (1 - coverage), rel=1e-9)
-    assert after["scope_totals"]["scope2_market"]["total_co2e"] - before["scope_totals"]["scope2_market"][
-        "total_co2e"] == pytest.approx(delta_co2 * (1 - coverage), rel=1e-9)
+    # a decided location factor is location-based only: the residual part of market-based does not move
+    assert market["total_mass_t"] == market0["total_mass_t"]
+    assert after["scope_totals"]["scope2_market"] == before["scope_totals"]["scope2_market"]
     _assert_lines_add_up(after)
 
     # more MWh: location-based by MWh x factor, market-based with the certificate coverage moved
@@ -368,7 +371,7 @@ def test_market_based_takes_kwh_facilities_in_mwh_and_refuses_any_other_unit() -
     facilities = [calc.FacilityElectricity("A", calc.Measure(1_200_000, "kWh"), "NYUP")]
     location = calc.electricity_location_based(facilities, ref)
     market = calc.electricity_market_based(facilities, [], ref)
-    ok, rerun = line_totals._market(market, location.lines, location, [], facilities, [], ref)
+    ok, rerun = line_totals._market(market, location, [], facilities, [], ref)
     assert ok and rerun is not None and rerun.details["total_mwh"] == pytest.approx(1200)
     odd = [calc.FacilityElectricity("A", calc.Measure(5, "GJ"), "NYUP")]
-    assert line_totals._market(market, location.lines, location, [], odd, [], ref) == (False, None)
+    assert line_totals._market(market, location, [], odd, [], ref) == (False, None)

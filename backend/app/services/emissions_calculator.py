@@ -12,7 +12,11 @@ Mobile combustion
                                 Eq 5 non-road Fuel x EF5 (g per gallon, Table 5)
 Purchased electricity (once per facility, per gas)
     location-based  Emissions = MWh x EF (lb/MWh, eGRID Table 6), then lb / 2,204.62 = metric tons
-    market-based    the same on the remainder: MWh x (1 - certificate coverage %)
+    market-based    the remainder, MWh x (1 - certificate coverage %), on the residual mix factor only
+Purchased steam and heat
+    market-based    a supplier's own factor only
+A factor a market-based figure needs and does not have leaves that gas unknown (NaN, served as null): never 0,
+never the location-based factor, and so is every total that includes it.
 Purchased industrial gases
     emissions = amount purchased; CO2e = mass x GWP
 Fugitive refrigerants and fire suppression (Simplified Material Balance, once per refrigerant)
@@ -26,6 +30,7 @@ via ``EmissionFactorReference``; nothing is assumed: a missing factor raises.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -40,6 +45,8 @@ from backend.app.reference.emission_factor_loader import (
 )
 
 GASES = ("CO2", "CH4", "N2O")
+NO_RESIDUAL_FLAG = "no_residual_mix_factor"
+NO_SUPPLIER_FLAG = "no_supplier_factor"
 LB_PER_METRIC_TON = 2204.62  # workbook: "metric tons = lb / 2,204.62"
 KG_PER_METRIC_TON = 1000.0
 G_PER_METRIC_TON = 1_000_000.0
@@ -115,6 +122,8 @@ class FacilityElectricity:
     consumption: Measure  # kWh or MWh
     egrid_subregion: str
     factors: dict[str, Factor] | None = None  # override (e.g. to reproduce a worked example)
+    # the accepted residual mix factors, market-based only: just the gases that source publishes
+    residual: dict[str, Factor] | None = None
 
 
 @dataclass
@@ -500,12 +509,16 @@ def _facility_mwh(facility: FacilityElectricity) -> tuple[float, Step | None]:
     raise CalculationError(f"Electricity for {facility.facility} must be in kWh or MWh, not {facility.consumption.unit!r}.")
 
 
-def _electricity_line(facility: FacilityElectricity, mwh: float, ref: EmissionFactorReference,
+def _electricity_line(facility: FacilityElectricity, mwh: float, factors: dict[str, Factor],
                       label: str, pre_steps: list[Step]) -> LineResult:
-    factors = facility.factors or ref.electricity(facility.egrid_subregion)
+    """A gas with no factor is unknown (NaN) and has no step; 0 MWh emits 0 whatever the factor."""
+
     line = LineResult(facility.facility, {gas: "Emissions = MWh x EF" for gas in GASES}, {}, steps=list(pre_steps))
     for gas in GASES:
-        factor = factors[gas]
+        factor = factors.get(gas)
+        if factor is None:
+            line.mass_t[gas] = 0.0 if mwh == 0 else math.nan
+            continue
         lb = mwh * factor.value
         line.steps.append(Step(f"{gas} ({label})", "MWh x EF",
                                {label: _inp(mwh, "MWh"),
@@ -524,7 +537,8 @@ def electricity_location_based(facilities: list[FacilityElectricity],
     lines = []
     for facility in facilities:
         mwh, step = _facility_mwh(facility)
-        lines.append(_electricity_line(facility, mwh, ref, "electricity", [step] if step else []))
+        factors = facility.factors or ref.electricity(facility.egrid_subregion)
+        lines.append(_electricity_line(facility, mwh, factors, "electricity", [step] if step else []))
     return _category("purchased_electricity_location_based", lines, ref, gwp_set=gwp_set)
 
 
@@ -533,8 +547,9 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
                              gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     """Certificates (1 certificate = 1 MWh) are spread across facilities pro rata to consumption.
 
-    No certificates: coverage 0%, market-based equals location-based. Certificates above
-    total consumption: coverage capped at 100% and the excess is flagged.
+    The remainder is worked on the facility's residual mix factors (``residual``) and nothing else: a gas they do
+    not publish, or every gas when there are none, is unknown. Certificates above total consumption: coverage
+    capped at 100% and the excess is flagged.
     """
 
     ref = ref or default_emission_factor_reference()
@@ -548,8 +563,6 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
     if coverage > 1:
         flags.append("certificates_exceed_consumption")
         coverage = 1.0
-    if not certificates:
-        flags.append("no_certificates_market_equals_location")
     coverage_steps = [
         Step("Total electricity covered by certificates", "sum of certificate MWh",
              {c.label: _inp(c.mwh, "MWh", c.source) for c in certificates}, covered, "MWh"),
@@ -563,7 +576,10 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
                               {"electricity": _inp(mwh, "MWh"), "coverage": _inp(coverage, "fraction")},
                               remainder, "MWh")
         pre = ([unit_step] if unit_step else []) + [remainder_step]
-        lines.append(_electricity_line(facility, remainder, ref, "remainder", pre))
+        line = _electricity_line(facility, remainder, facility.residual or {}, "remainder", pre)
+        if any(math.isnan(mass) for mass in line.mass_t.values()):
+            line.flags.append(NO_RESIDUAL_FLAG)
+        lines.append(line)
     return _category("purchased_electricity_market_based", lines, ref, flags=flags, gwp_set=gwp_set,
                      details={"covered_mwh": covered, "total_mwh": total_mwh, "coverage": coverage,
                               "coverage_steps": [asdict(s) for s in coverage_steps]})
@@ -573,11 +589,12 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
 # Scope 2 purchased steam and heat (Hub Table 7)
 # =========================================================================================
 def purchased_thermal(category: str, facilities: list[FacilityThermal], ref: EmissionFactorReference | None = None,
-                      gwp_set: str | None = DEFAULT_GWP_SET, flags: list[str] | None = None) -> CategoryResult:
+                      gwp_set: str | None = DEFAULT_GWP_SET, market_based: bool = False) -> CategoryResult:
     """Per facility: gas mass = MMBtu x EF (kg CO2, g CH4, g N2O per MMBtu); CO2e = mass x GWP.
 
     The EPA factor assumes a natural gas boiler at 80% efficiency; a supplier's own factor
-    replaces it when given (``FacilityThermal.factors``).
+    replaces it when given (``FacilityThermal.factors``). ``market_based``: no supplier-specific factor reaches
+    here (one decided on a calculation line is counted by ``line_totals``), so every gas is unknown.
     """
 
     ref = ref or default_emission_factor_reference()
@@ -585,21 +602,24 @@ def purchased_thermal(category: str, facilities: list[FacilityThermal], ref: Emi
     for facility in facilities:
         mmbtu = (facility.energy.value if _canonical(facility.energy.unit) == "MMBtu"
                  else fuel_units.convert_exact(facility.energy.value, _canonical(facility.energy.unit), "MMBtu"))
-        factors = facility.factors or ref.steam_heat()
+        factors = {} if market_based else facility.factors or ref.steam_heat()
         line = LineResult(facility.facility, {gas: "Emissions = MMBtu x EF" for gas in GASES}, {}, steps=[])
         if _canonical(facility.energy.unit) != "MMBtu":
             line.steps.append(Step("Thermal energy in MMBtu", f"{facility.energy.unit} to MMBtu",
                                    {"energy": _inp(facility.energy.value, facility.energy.unit, facility.energy.source)},
                                    mmbtu, "MMBtu"))
         for gas, per in (("CO2", KG_PER_METRIC_TON), ("CH4", G_PER_METRIC_TON), ("N2O", G_PER_METRIC_TON)):
-            factor = factors[gas]
+            factor = factors.get(gas)
+            if factor is None:
+                line.mass_t[gas] = math.nan
+                continue
             tons = mmbtu * factor.value / per
             line.steps.append(Step(f"{gas} from {facility.facility}", "MMBtu x EF",
                                    {"thermal energy": _inp(mmbtu, "MMBtu", facility.energy.source),
                                     "EF": _inp(factor.value, factor.unit, factor.source)}, tons, "t"))
             line.mass_t[gas] = tons
         lines.append(line)
-    return _category(category, lines, ref, flags=flags, gwp_set=gwp_set)
+    return _category(category, lines, ref, flags=[NO_SUPPLIER_FLAG] if market_based else None, gwp_set=gwp_set)
 
 
 # =========================================================================================

@@ -20,6 +20,7 @@ import jsonschema
 import pytest
 from openpyxl import load_workbook
 
+from backend.tests.residual_fixture import use_residual
 from backend.app.services import consolidation_basis as cb
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import share_totals
@@ -351,13 +352,14 @@ def test_the_trace_of_a_line_with_no_approach_accepted_says_so() -> None:
 
 
 # --- certificates and a facility below 100% ----------------------------------------------------------------------
-def test_certificates_with_a_facility_below_100_always_raise_the_open_item() -> None:
+def test_certificates_with_a_facility_below_100_always_raise_the_open_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_residual(monkeypatch)
     with_certs = run(energy_store(), EQUITY, SETUP, certificates=[{"label": "RECs", "mwh": 600}])
     items = [i for i in with_certs["needs_input"] if i["kind"] == "certificates_vs_boundary"]
     assert len(items) == 1 and items[0]["category"] == "purchased_electricity"
     assert "St Louis Plant" in items[0]["facilities"]
     by_key = {c["key"]: c for c in with_certs["comparisons"]}
-    assert by_key["scope2_market_total"]["inputs_incomplete"] is True
+    assert by_key["scope2_market_total"]["status"] == "not_recalculated"  # the steam has no supplier factor
     # today's maths stays: coverage 600 / 2,000, then each facility at its share (0.7 A + 0.35 B)
     a, b = grid(1200, NYUP), grid(800, RFCE)
     assert with_certs["categories"]["purchased_electricity_market_based"]["total_co2e"] == close(
@@ -484,7 +486,8 @@ def grid(mwh: float, factors: tuple[float, float, float]) -> dict[str, float]:
     return {g: mwh * f / LB for g, f in zip(("CO2", "CH4", "N2O"), factors, strict=True)}
 
 
-def test_electricity_steam_and_refrigerants_at_a_facility_below_100() -> None:
+def test_electricity_steam_and_refrigerants_at_a_facility_below_100(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_residual(monkeypatch)
     certificates = [{"label": "RECs", "mwh": 600}]  # 600 of 2,000 MWh: coverage 0.3
     response = run(energy_store(), EQUITY, SETUP, certificates=certificates)
     # location-based electricity: A (1,200 MWh NYUP) in full, B (800 MWh RFCE) at 50%
@@ -505,7 +508,8 @@ def test_electricity_steam_and_refrigerants_at_a_facility_below_100() -> None:
     # steam, 500 MMBtu at B (66.33 kg CO2, 1.25 g CH4, 0.125 g N2O per MMBtu) at 50%: location and market agree
     steam = {"CO2": 500 * 66.33 / 1000, "CH4": 500 * 1.25 / 1e6, "N2O": 500 * 0.125 / 1e6}
     assert steam["CO2"] == close(33.165)
-    for name in ("purchased_steam_location_based", "purchased_steam_market_based"):
+    assert response["categories"]["purchased_steam_market_based"]["total_co2e"] is None  # no supplier factor
+    for name in ("purchased_steam_location_based",):
         part = response["categories"][name]
         for gas in GWP:
             assert part["total_mass_t"][gas] == close(steam[gas] * 0.5)
@@ -518,10 +522,10 @@ def test_electricity_steam_and_refrigerants_at_a_facility_below_100() -> None:
     s1, s2 = response["scope_totals"]["scope1"], response["scope_totals"]["scope2_location"]
     assert s1["total_co2e"] == close(fridge * 1924 * 0.5)
     assert s2["total_co2e"] == close(want + co2e(steam) * 0.5)
-    assert response["scope_totals"]["scope2_market"]["total_co2e"] == close(co2e(market) + co2e(steam) * 0.5)
+    assert response["scope_totals"]["scope2_market"]["total_co2e"] is None  # the steam has no supplier factor
     nodes = response["rollup"]["nodes"]
     assert nodes["inventory_location_total"]["co2e_t"] == close(fridge * 1924 * 0.5 + want + co2e(steam) * 0.5)
-    assert nodes["inventory_market_total"]["co2e_t"] == close(fridge * 1924 * 0.5 + co2e(market) + co2e(steam) * 0.5)
+    assert nodes["inventory_market_total"]["co2e_t"] is None
     assert not [i for i in response["needs_input"] if i["kind"] == "consolidated_share"]
     # each of these lines carries the share and its source, as stationary lines do
     for ln in response["calculation_lines"]:
@@ -549,7 +553,8 @@ def test_a_decided_activity_at_a_50_percent_facility_moves_the_category_by_half_
     assert not [i for i in after["needs_input"] if i["kind"] == "consolidated_share"]
 
 
-def test_a_decided_emission_factor_at_a_50_percent_facility_moves_location_and_market_by_half() -> None:
+def test_a_decided_emission_factor_at_a_50_percent_facility_moves_location_and_not_the_residual(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_residual(monkeypatch)
     certificates = [{"label": "RECs", "mwh": 600}]
     key = "s2:purchased_energy:electricity:fac-stl2"
     after = run(energy_store(), EQUITY, SETUP, certificates=certificates,
@@ -561,7 +566,8 @@ def test_a_decided_emission_factor_at_a_50_percent_facility_moves_location_and_m
     assert after["categories"]["purchased_electricity_location_based"]["total_co2e"] == close(co2e(location))
     assert after["categories"]["purchased_electricity_location_based"]["total_mass_t"]["CO2"] == close(
         1200 * 240.99 / LB + 0.5 * 800 * 500.0 / LB)
-    market = total([scaled(a, 70), scaled(b, 35)])  # 30% covered by certificates; B's remainder at its 50%
+    # 30% covered by certificates; B's remainder at its 50%, on the residual factors, not the decided one
+    market = total([scaled(a, 70), scaled(grid(800, RFCE), 35)])
     assert after["categories"]["purchased_electricity_market_based"]["total_co2e"] == close(co2e(market))
     assert after["scope_totals"]["scope2_location"]["total_co2e"] == close(co2e(location) + 500 * 66.33 / 1000 * 0.5
                                                                            + 0.5 * (500 * 1.25 / 1e6 * 28

@@ -4,6 +4,8 @@ import {
   isLockedLine,
   type CategoryKey,
   type CountedAsZeroKey,
+  FACTOR_NOT_AVAILABLE,
+  NO_MARKET_FACTOR,
   type MissingReason,
   type NodeStatus,
   type OutputStatus,
@@ -130,6 +132,18 @@ function categoryOf(result: Recalculation, key: CategoryKey): RecalcCategory | n
   return (result.categories as Partial<Record<CategoryKey, RecalcCategory | null>>)[key] ?? null;
 }
 
+/** The sum, or null when any part is not available: never a partial total. */
+function sumOrNull(values: (number | null)[]): number | null {
+  return values.reduce<number | null>((sum, v) => (sum === null || v === null ? null : sum + v), 0);
+}
+
+/** A market-based figure with no residual mix or supplier factor. */
+const NO_FACTOR_STATE: ResultState = { tone: "open", label: "Not available", detail: NO_MARKET_FACTOR };
+
+function noFactor(node: NodeValue): boolean {
+  return node.co2e === null && node.missing.some((m) => m.reason === FACTOR_NOT_AVAILABLE);
+}
+
 function nodeOf(result: Recalculation, key: string, fallback: CategoryKey[]): NodeValue {
   const node = result.rollup?.nodes[key];
   if (node) {
@@ -144,7 +158,7 @@ function nodeOf(result: Recalculation, key: string, fallback: CategoryKey[]): No
     };
   }
   const parts = fallback.map((k) => categoryOf(result, k)).filter((c): c is RecalcCategory => c !== null);
-  const co2e = outputOf(result, key)?.recalculated ?? (parts.length ? parts.reduce((s, c) => s + c.total_co2e, 0) : null);
+  const co2e = outputOf(result, key)?.recalculated ?? (parts.length ? sumOrNull(parts.map((c) => c.total_co2e)) : null);
   return { co2e, status: co2e === null ? "not_available" : "complete", missing: [], countedAsZero: [], locked: false, excludesLocked: [] };
 }
 
@@ -243,6 +257,7 @@ function lineState(result: Recalculation, out: Output | null, node: NodeValue, s
   if (out?.status === "not_in_scope") return NOT_IN_SCOPE;
   const awaiting = awaitingMethodology(result, sources);
   if (awaiting) return awaitingState(awaiting);
+  if (noFactor(node)) return NO_FACTOR_STATE;
   const words = listed(sources.map((s) => SOURCE_WORDS[s]));
   if (node.status === "not_available") {
     const reasons = new Set([...node.missing, ...node.countedAsZero].map((m) => m.reason));
@@ -297,10 +312,10 @@ function uniqueIds(names: string[]): string[] {
 }
 
 /** A line's CO₂e as the totals count it: the roll-up's split into the 7 gases, else mass × GWP. */
-function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number {
+function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number | null {
   const split = rollup?.gas_split?.[line.key];
   if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), 0);
-  return Object.entries(line.mass_t).reduce((sum, [gas, mass]) => sum + mass * (category.gwp[gas]?.value ?? 0), 0);
+  return sumOrNull(Object.entries(line.mass_t).map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0))));
 }
 
 /**
@@ -518,21 +533,23 @@ function howCells(step: RecalcStep, line: RecalcLine, evidence: CategoryInput | 
 }
 
 /** The line's steps as the card's rows; the CO₂e total last, with each GWP underlined to its source. */
-function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryInput | undefined, co2e: number): CalcStep[] {
+function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryInput | undefined, co2e: number | null): CalcStep[] {
   const steps: CalcStep[] = line.steps.map((step) => ({
     step: chemistry(step.label),
     how: howCells(step, line, evidence),
     reported: null,
-    recomputed: { text: amount(step.result, step.result_unit) },
+    recomputed: { text: step.result === null ? "Not available" : amount(step.result, step.result_unit) },
   }));
   const last = line.steps[line.steps.length - 1];
-  if (last && last.result_unit === "t CO2e" && Math.abs(last.result - co2e) < 1e-6) {
+  if (co2e === null) return steps; // no total when a gas has no factor
+  if (last && last.result_unit === "t CO2e" && last.result !== null && Math.abs(last.result - co2e) < 1e-6) {
     steps[steps.length - 1] = { ...steps[steps.length - 1], total: true };
     return steps;
   }
   const order = (gas: string) => (GAS_ORDER.indexOf(gas) + 1 || GAS_ORDER.length + 1);
   const gases = Object.entries(line.mass_t).sort(([a], [b]) => order(a) - order(b));
   const how: CalcCell[] = gases.flatMap(([gas, mass], i) => {
+    if (mass === null) return []; // unreachable with a total: a missing gas leaves no total
     const gwp = category.gwp[gas];
     const term: CalcCell[] = [{ text: `${i ? " + " : ""}${chemistry(gas)} ${inputAmount(mass, "t")} × ` }];
     term.push(
@@ -730,6 +747,7 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   if (locked) state = LOCKED_STATE;
   else if (out?.status === "not_in_scope") state = NOT_IN_SCOPE;
   else if (waiting) state = awaitingState(waiting);
+  else if (noFactor(node)) state = NO_FACTOR_STATE;
   else if (node.co2e === null || (node.co2e === 0 && spec.sources.every((s) => node.countedAsZero.some((z) => z.source === s)))) {
     state = { tone: "unverifiable", label: "No reviewed evidence", detail: "Nothing in this box is recalculated from reviewed evidence yet." };
   } else if (out?.status === "incomplete") {
@@ -814,6 +832,7 @@ const GAS_GROUP: Record<string, string> = {
 
 function gasState(out: Output, tolerance: number): ResultState | undefined {
   if (out.locked) return LOCKED_STATE;
+  if (out.reason === FACTOR_NOT_AVAILABLE) return NO_FACTOR_STATE;
   switch (out.status) {
     case "within_tolerance":
       return { tone: "resolved", label: `Within ±${tolerance}%` };

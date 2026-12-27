@@ -29,14 +29,16 @@ export interface RecalcStep {
   label: string;
   formula: string;
   inputs: Record<string, RecalcInput>;
-  result: number;
+  /** null: a factor it needs is not available. */
+  result: number | null;
   result_unit: string;
 }
 
 export interface RecalcLine {
   key: string;
   equations: Record<string, string>;
-  mass_t: Record<string, number>;
+  /** null: no factor for that gas (market-based), so no figure. */
+  mass_t: Record<string, number | null>;
   steps: RecalcStep[];
   flags: string[];
   biogenic_co2_t: number;
@@ -55,9 +57,9 @@ export interface RecalcDocument {
 export interface RecalcCategory {
   category: string;
   lines: RecalcLine[];
-  total_mass_t: Record<string, number>;
-  total_co2e_t: Record<string, number>;
-  total_co2e: number;
+  total_mass_t: Record<string, number | null>;
+  total_co2e_t: Record<string, number | null>;
+  total_co2e: number | null;
   gwp: Record<string, { value: number; source: string }>;
   biogenic_co2_t: number;
   steps: RecalcStep[];
@@ -134,6 +136,9 @@ export interface RecalcComparison {
   difference: number | null;
   difference_pct: number | null;
   status: ComparisonStatus;
+  /** Why there is no recalculated figure, when the server says. */
+  reason?: string;
+  message?: string;
   tolerance_pct?: number;
   inputs_incomplete: boolean;
 }
@@ -565,7 +570,7 @@ export interface Recalculation {
   categories: Record<Exclude<CategoryKey, LaterCategory>, RecalcCategory | null> &
     Partial<Record<LaterCategory, RecalcCategory | null>>;
   /** Null when everything in the scope is locked; `excludes_locked` when it leaves some category out. */
-  scope_totals: Record<"scope1" | "scope2_location" | "scope2_market", { total_co2e: number; excludes_locked?: string[] } | null>;
+  scope_totals: Record<"scope1" | "scope2_location" | "scope2_market", { total_co2e: number | null; excludes_locked?: string[] } | null>;
   /** The categories not in scope for this engagement (sorted); only when something is locked. */
   locked_categories?: string[];
   comparisons: RecalcComparison[];
@@ -702,7 +707,8 @@ export type MissingReason =
   | "awaiting_inputs"
   | "inputs_open"
   | "vehicle_groups_missing"
-  | "gas_split_unknown";
+  | "gas_split_unknown"
+  | "factor_not_available";
 
 /** The comparison statuses plus incomplete (a partial total: never within tolerance) and
  *  needs_unit (a per-gas row whose unit, t or t CO2e, is not set). */
@@ -1001,6 +1007,8 @@ const THERMAL_FORMULA =
   "Per facility: gas mass = MMBtu delivered × EF (2025 GHG Emission Factors Hub, Table 7: 66.33 kg CO₂, 1.25 g CH₄, 0.125 g N₂O per MMBtu; " +
   "steam by weight × its heat content). CO₂e = Σ gas mass × GWP.";
 
+const SUPPLIER_FORMULA = "Per facility: gas mass = MMBtu delivered × the supplier's factor. CO₂e = Σ gas mass × GWP.";
+
 const FORMULA: Record<CategoryKey, string> = {
   stationary_combustion:
     "Per fuel: CO₂ = fuel × EF (Eq 1, heat content or carbon content where given); CH₄, N₂O = fuel × EF. " +
@@ -1016,17 +1024,21 @@ const FORMULA: Record<CategoryKey, string> = {
   purchased_electricity_location_based:
     "Per facility: gas mass (t) = MWh × eGRID subregion factor (lb/MWh) ÷ 2,204.62. CO₂e = Σ gas mass × GWP.",
   purchased_electricity_market_based:
-    "Certificate coverage = certificate MWh ÷ consumption (max 100%). Per facility: uncovered MWh × eGRID factor " +
+    "Certificate coverage = certificate MWh ÷ consumption (max 100%). Per facility: uncovered MWh × residual mix factor " +
     "(lb/MWh) ÷ 2,204.62. CO₂e = Σ gas mass × GWP.",
   purchased_steam_location_based: THERMAL_FORMULA,
-  purchased_steam_market_based: `${THERMAL_FORMULA} No supplier factor is read yet, so market-based equals location-based.`,
+  purchased_steam_market_based: SUPPLIER_FORMULA,
   purchased_heating_location_based: THERMAL_FORMULA,
-  purchased_heating_market_based: `${THERMAL_FORMULA} No supplier factor is read yet, so market-based equals location-based.`,
+  purchased_heating_market_based: SUPPLIER_FORMULA,
 };
 
+/** The reason a market-based figure with no residual mix or supplier factor carries. */
+export const FACTOR_NOT_AVAILABLE = "factor_not_available";
+export const NO_MARKET_FACTOR =
+  "No residual mix or supplier factor is available for part of the market-based figure, so there is no market-based total.";
+
 export const FLAG_NOTE: Record<string, string> = {
-  no_supplier_factor_market_equals_location:
-    "No supplier-specific steam or heat factor is read yet, so market-based uses the EPA factor (same as location-based).",
+  no_supplier_factor: "No supplier-specific steam or heat factor, so there is no market-based figure.",
   fuel_auto_matched: "Fuel matched to the EPA fuel automatically.",
   fuel_chosen_by_reviewer: "EPA fuel chosen by the reviewer.",
   diesel_matched_to_distillate_fuel_oil_no_2: "Stationary diesel treated as Distillate Fuel Oil No. 2.",
@@ -1040,7 +1052,9 @@ export const FLAG_NOTE: Record<string, string> = {
     "A vehicle newer than the EPA table's latest model year uses that latest year's factor.",
   model_year_older_than_table:
     "A vehicle older than the EPA table's first model year uses that first year's factor.",
-  no_certificates_market_equals_location: "No certificates entered, so market-based equals location-based.",
+  no_residual_mix_factor:
+    "No residual mix factor for every gas of the electricity not covered by certificates, so those market-based figures " +
+    "are not available.",
   grid_region_from_zip: "A facility's eGRID subregion came from its ZIP code (eGRID2023).",
   certificates_exceed_consumption: "Certificates exceed consumption; coverage was capped at 100%.",
   unit_converted: "Quantities were converted to the EPA factor's unit.",
@@ -1091,6 +1105,9 @@ function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: Chec
   const tolerance = c.tolerance_pct ?? 5;
   if (c.status === "not_in_scope") {
     return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Engagement setup)." };
+  }
+  if (c.reason === FACTOR_NOT_AVAILABLE) {
+    return { outcome: "could_not_check", reason: NO_MARKET_FACTOR };
   }
   if (c.status === "not_recalculated") {
     return {
@@ -1243,7 +1260,9 @@ export function recalculationRows(result: Recalculation): VerificationRow[] {
       unit: unitLabel(c.unit),
       recomputed: c.recalculated !== null ? formatNumber(c.recalculated) : null,
       recomputeReason: c.recalculated === null
-        ? c.status === "not_in_scope"
+        ? c.reason === FACTOR_NOT_AVAILABLE
+          ? "not available"
+          : c.status === "not_in_scope"
           ? "not in scope"
           : c.status === "not_recalculated"
           ? "compared under fugitive sources"
@@ -1541,15 +1560,15 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
 
   const market = result.categories.purchased_electricity_market_based;
   if (market) {
-    const noCerts = market.flags.includes("no_certificates_market_equals_location");
+    const noFactor = market.flags.includes("no_residual_mix_factor");
     rules.push({
       ruleId: "COV-S2-MARKET",
       assertion: "Market-based Scope 2 applies renewable energy certificates pro rata to each facility",
       appliesTo: ["Scope 2 (Total), market-based"],
-      status: "inputs_present",
-      reason: noCerts
-        ? "No certificates entered, so market-based equals location-based."
-        : `${formatQuantity(market.details.covered_mwh ?? 0)} of ${formatQuantity(market.details.total_mwh ?? 0)} MWh covered by certificates.`,
+      status: noFactor ? "inputs_missing" : "inputs_present",
+      reason:
+        `${formatQuantity(market.details.covered_mwh ?? 0)} of ${formatQuantity(market.details.total_mwh ?? 0)} MWh covered by certificates.` +
+        (noFactor ? ` ${FLAG_NOTE.no_residual_mix_factor}` : ""),
     });
   }
 

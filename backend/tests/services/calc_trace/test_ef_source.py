@@ -269,7 +269,7 @@ def test_the_methodology_choice_drives_the_scope() -> None:
 def test_a_gallon_line_on_subpart_c_says_so_and_is_not_calculated_on_another_source() -> None:
     response = run(physical_store("Distillate Fuel Oil No. 2", 1000, "gal"), CFR)
     line = line_of(response, DIESEL)
-    assert line["results"]["total_co2e_t"] == 0 and "calculation_failed" in line["flags"]
+    assert line["results"]["total_co2e_t"] is None and "calculation_failed" in line["flags"]
     assert ef_source.NO_FACTOR in line["flags"]
     issue = line["ef_source"]["issue"]
     assert issue["reason"] == "no_factor_in_source" and issue["missing"] == "unit" and issue["unit"] == "gal"
@@ -388,7 +388,7 @@ def test_a_picked_source_with_no_factor_for_the_line_gives_no_figure() -> None:
     store = physical_store("Distillate Fuel Oil No. 2", 1000, "gal")
     response = run(store, (HUB25, CFR), events=[event(DIESEL, CHOICE, "edited", CFR)])  # a stored pick that cannot be used
     line = line_of(response, DIESEL)
-    assert line["results"]["total_co2e_t"] == 0 and line["ef_source"]["issue"]["reason"] == "no_factor_in_source"
+    assert line["results"]["total_co2e_t"] is None and line["ef_source"]["issue"]["reason"] == "no_factor_in_source"
     assert response["categories"]["stationary_combustion"] is None  # never another source in its place
     refused = line["decisions"]["not_applied"]
     assert refused and refused[0]["reason"] == "option_not_available" and "no per-gallon factor" in refused[0]["message"]
@@ -561,7 +561,7 @@ def test_an_implausible_heat_content_blocks_the_subpart_c_line_instead_of_drivin
     store = physical_store("Distillate Fuel Oil No. 2", 1000, "gal")
     response = run(store, CFR, events=[event(DIESEL, "input|hhv|recomputed", "edited", 138.0, "MMBtu/gal")])
     line = line_of(response, DIESEL)
-    assert line["results"]["total_co2e_t"] == 0 and response["categories"]["stationary_combustion"] is None
+    assert line["results"]["total_co2e_t"] is None and response["categories"]["stationary_combustion"] is None
     asked = [n for n in response["needs_input"] if n["kind"] == "ef_source_choice"]
     assert len(asked) == 1 and asked[0]["reason"] == "hhv_implausible" and asked[0]["missing"] == "hhv"
     assert "outside" in asked[0]["message"] and asked[0]["line_keys"] == [DIESEL]

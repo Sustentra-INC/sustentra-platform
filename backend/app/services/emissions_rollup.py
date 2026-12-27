@@ -39,7 +39,8 @@ Pure: no I/O. The tables below are the whole contract; re-mapping to the chart m
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,6 +53,7 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services import emissions_calculator as calc
 
 ROLLUP_VERSION = 2
+NO_FACTOR = "factor_not_available"  # a market-based figure with no residual mix or supplier factor
 GROUPS: tuple[str, ...] = GAS_GROUPS  # the 7 gases; nothing else enters a total
 COMBUSTION_GASES = ("CO2", "CH4", "N2O")
 FLUORINATED_GASES = ("HFCs", "PFCs", "SF6", "NF3")
@@ -502,6 +504,12 @@ def _flags_for(state: _SourceState, node: Node) -> list[str]:
     return [*state.source_flags, *sorted({f for line in lines for f in line.flags})]
 
 
+def _unknown(values: Sequence[float | None]) -> bool:
+    """True when a figure could not be calculated (NaN: a factor it needs is missing)."""
+
+    return any(v is not None and math.isnan(v) for v in values)
+
+
 def _no_negative(state: _SourceState, node: Node) -> bool:
     if node.kind == "gas":
         return node.gas not in state.negative
@@ -610,7 +618,10 @@ class _Evaluator:
                 # A category that is not available counts as 0; only open work keeps a total partial.
                 complete = complete and (child.status == "complete" or not child.missing)
                 co2e_values.append(child.co2e_t if child.co2e_t is not None else 0.0)
-            return _NodeValue(sum(co2e_values), None, "complete" if complete else "partial", backed, terms,
+            total_status = "complete" if complete else "partial"
+            if _unknown(co2e_values):
+                total_status, lower_bound = "incomplete", False
+            return _NodeValue(sum(co2e_values), None, total_status, backed, terms,
                               _dedupe(missing), lower_bound, flags, counted_as_zero=_dedupe(zeroed))
         states = (self._gas_contributors(node) if node.kind == "gas"
                   else [self.states[ref.split(":", 1)[1]] for ref in node.terms])
@@ -629,6 +640,10 @@ class _Evaluator:
             if mass is not None:
                 mass_values.append(mass)
         status = "complete" if complete else "partial"
+        if any(math.isnan(v) for v in (*co2e_values, *mass_values)):  # a factor is missing: no total, never a part
+            status, lower_bound = "incomplete", False
+            missing.extend({"source": s.source.key, "reason": NO_FACTOR} for s in states
+                           if _unknown(self._source_term(node, s)[1:]))
         if node.kind == "gas":
             # One total per gas per scope, always: sources without a value add 0.
             return _NodeValue(sum(co2e_values), sum(mass_values), status, backed, terms, _dedupe(missing),
@@ -686,6 +701,9 @@ def _output(output: FinalOutput, value: _NodeValue, reported: float | None, unit
     # Status: the first rule that applies.
     if out_of_scope:
         item["status"], item["reason"] = "not_in_scope", "set_out_of_scope"
+    elif _unknown((recalculated,)):
+        item["status"], item["reason"] = "incomplete", NO_FACTOR
+        item["difference"] = item["difference_pct"] = item["within_threshold"] = None
     elif value.status == "not_available":
         reasons = {m["reason"] for m in [*value.missing, *value.counted_as_zero]}
         if reasons and reasons <= {"not_built"}:
@@ -806,6 +824,12 @@ def counted_as_zero_by_total(nodes: Mapping[str, Any], categories: Mapping[str, 
     return out
 
 
+def _check(key: str, total: float, summed: float) -> dict[str, Any]:
+    if _unknown((total, summed)):  # no total: nothing is compared
+        return {"key": key, "total": None, "sum": None, "ok": None, "reason": NO_FACTOR}
+    return {"key": key, "total": total, "sum": summed, "ok": abs(total - summed) <= 1e-9 * max(1.0, abs(total))}
+
+
 def _checks(evaluator: _Evaluator) -> list[dict[str, Any]]:
     """Each total against the sum of its gases, and each inventory total against its scopes."""
 
@@ -830,9 +854,7 @@ def _checks(evaluator: _Evaluator) -> list[dict[str, Any]]:
         total = value(total_key)
         if total is None:
             continue
-        summed = gas_sum(parts)
-        out.append({"key": key, "total": total, "sum": summed,
-                    "ok": abs(total - summed) <= 1e-9 * max(1.0, abs(total))})
+        out.append(_check(key, total, gas_sum(parts)))
     # Each category's CO2e is the sum of its gases' CO2e.
     for node in NODES:
         if node.kind != "category":
@@ -840,9 +862,7 @@ def _checks(evaluator: _Evaluator) -> list[dict[str, Any]]:
         cat = evaluator.node(node.key)
         if cat.co2e_t is None or cat.gases is None:
             continue
-        summed = sum(g["co2e_t"] for g in cat.gases.values())
-        out.append({"key": f"{node.key}_equals_gas_sum", "total": cat.co2e_t, "sum": summed,
-                    "ok": abs(cat.co2e_t - summed) <= 1e-9 * max(1.0, abs(cat.co2e_t))})
+        out.append(_check(f"{node.key}_equals_gas_sum", cat.co2e_t, sum(g["co2e_t"] for g in cat.gases.values())))
     return out
 
 

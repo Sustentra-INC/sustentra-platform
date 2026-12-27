@@ -7,6 +7,9 @@ calculator itself.
 
 from __future__ import annotations
 
+import math
+from dataclasses import replace
+
 import pytest
 
 from backend.app.reference.emission_factor_loader import (
@@ -78,7 +81,7 @@ def test_location_based_with_exact_epa_factors() -> None:
 # --- Scope 2 market-based (workbook example: 243.70 t CO2e) ------------------------------
 def test_market_based_reproduces_the_workbook_example() -> None:
     certificates = [Certificate("REC retirement report 1", 400), Certificate("REC retirement report 2", 200)]
-    result = electricity_market_based(_facilities(_workbook_factors()), certificates)
+    result = electricity_market_based(_with_residual(_workbook_factors()), certificates)
     assert result.details["covered_mwh"] == 600
     assert result.details["coverage"] == pytest.approx(0.30)
     remainders = [next(s.result for s in line.steps if s.label == "Remainder MWh") for line in result.lines]
@@ -89,11 +92,31 @@ def test_market_based_reproduces_the_workbook_example() -> None:
     assert round(result.total_co2e, 2) == 243.70
 
 
-def test_market_based_without_certificates_equals_location_based() -> None:
+def _with_residual(factors):  # type: ignore[no-untyped-def]
+    """The workbook's factors standing in as a residual mix (the test's figures, not a published mix)."""
+
+    return [replace(f, residual=f.factors) for f in _facilities(factors)]
+
+
+def test_market_based_without_a_residual_source_is_empty_not_location_based() -> None:
     market = electricity_market_based(_facilities(_workbook_factors()), [])
-    location = electricity_location_based(_facilities(_workbook_factors()))
-    assert market.total_co2e == pytest.approx(location.total_co2e)
-    assert "no_certificates_market_equals_location" in market.flags
+    for line in market.lines:
+        assert all(math.isnan(line.mass_t[gas]) for gas in ("CO2", "CH4", "N2O"))
+        assert line.steps[-1].label == "Remainder MWh"  # no factor step: none was read
+    assert math.isnan(market.total_co2e) and "no_residual_mix_factor" in market.flags
+
+
+def test_a_gas_the_residual_source_does_not_publish_stays_unknown() -> None:
+    co2_only = {"CO2": Factor(1000.0, "lb per MWh", "fixture")}
+    market = electricity_market_based([replace(f, residual=co2_only) for f in _facilities()], [])
+    assert market.total_mass_t["CO2"] == pytest.approx(2000 * 1000.0 / 2204.62)
+    assert math.isnan(market.total_mass_t["CH4"]) and math.isnan(market.total_mass_t["N2O"])
+    assert math.isnan(market.total_co2e)
+
+
+def test_fully_certified_electricity_needs_no_residual_factor() -> None:
+    market = electricity_market_based(_facilities(), [Certificate("REC", 2000)])
+    assert market.total_co2e == 0 and market.flags == []
 
 
 def test_certificates_above_consumption_cap_at_zero_and_flag() -> None:

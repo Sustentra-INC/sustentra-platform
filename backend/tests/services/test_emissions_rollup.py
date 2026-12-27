@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -42,8 +43,9 @@ def _refrigerants(*uses: calc.RefrigerantUse, gwp_set: str = "AR5") -> calc.Cate
 def _electricity(certificates: float = 600) -> tuple[calc.CategoryResult, calc.CategoryResult]:
     facilities = [calc.FacilityElectricity("Facility A", calc.Measure(1200, "MWh"), "NYUP"),
                   calc.FacilityElectricity("Facility B", calc.Measure(800, "MWh"), "RFCE")]
+    residual = [replace(f, residual=REF.electricity(f.egrid_subregion)) for f in facilities]  # a stand-in mix
     return (calc.electricity_location_based(facilities, REF),
-            calc.electricity_market_based(facilities, [calc.Certificate("REC", certificates)], REF))
+            calc.electricity_market_based(residual, [calc.Certificate("REC", certificates)], REF))
 
 
 def _scenario_a() -> dict[str, calc.CategoryResult | None]:

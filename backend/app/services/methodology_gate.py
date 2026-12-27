@@ -261,8 +261,8 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
         code = EF_S1 if family in FAMILY_EF and FAMILY_EF[family] == EF_S1 else EF_S2
         missing = [c for c in (GWP, EF_S1, EF_S2) if c in missing or c == code]
     no_evidence = "no_evidence" in (line.get("flags") or [])
-    # a mobile line the accepted source has no factor for has no figure, not a 0 (mobile reads that source since PRO-116)
-    uncalculated = (family == "mobile" and any(run.get("no_factor") for run in line.get("failed_runs") or [])
+    # a stationary or mobile line the accepted source has no factor for has no figure, not a 0
+    uncalculated = (family in ("stationary", "mobile") and any(run.get("no_factor") for run in line.get("failed_runs") or [])
                     and not (line.get("step3") or {}).get("gases"))
     if missing:
         _empty_line_results(line, mass_too=uncalculated or any(c in (EF_S1, EF_S2) for c in missing))

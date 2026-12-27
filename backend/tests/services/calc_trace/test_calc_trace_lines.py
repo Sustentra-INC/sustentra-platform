@@ -97,6 +97,8 @@ def test_the_default_response_is_byte_identical_to_before_traces_existed(name: s
     # hand in test_share_totals); every other scenario is unchanged. MVP-437: the "share" digest is re-stated once, as the 60%
     # is now an accepted Equity Share approach (Setup's typed shares are no longer read), which words the share source differently.
     # PRO-116: every digest re-stated (the accepted sources are listed, the "default" source is gone); no total changed.
+    # PRO-117: every digest re-stated: market-based electricity reads no location factor, so it is empty here (no
+    # residual mix source). Location-based and Scope 1 fields are unchanged.
     response = scenarios(with_traces=False)[name]
     assert "trace" not in json.dumps(response)
     assert _digest(response) == BEFORE[name]["sha256"]

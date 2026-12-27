@@ -241,7 +241,10 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
         for line in moved:
             for gas, ratio in (ratios.get(line.key) or {}).items():
                 if ratio != 1.0:
-                    line.mass_t[gas] = line.mass_t.get(gas, 0.0) * ratio
+                    # a share of nothing is 0 even where the factor is unknown
+                    line.mass_t[gas] = 0.0 if ratio == 0.0 else line.mass_t.get(gas, 0.0) * ratio
+                    if math.isnan(line.mass_t[gas]):
+                        continue
                     line.steps.append(calc.Step(
                         f"{gas} after the consolidated share", "market-based remainder x (share-adjusted / "
                         "calculated location-based mass)", {"ratio": {"value": ratio, "unit": "", "source": None}},

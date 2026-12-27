@@ -80,8 +80,8 @@ def test_steam_and_heat_are_recalculated_with_the_hub_table_7_factor() -> None:
     assert steam["total_co2e"] == pytest.approx(expected)
     assert "Table 7" in steam["lines"][0]["steps"][0]["inputs"]["EF"]["source"]
     market = result["categories"]["purchased_steam_market_based"]
-    assert market["total_co2e"] == pytest.approx(expected)
-    assert "no_supplier_factor_market_equals_location" in market["flags"]
+    assert market["total_co2e"] is None and market["total_mass_t"] == {"CO2": None, "CH4": None, "N2O": None}
+    assert "no_supplier_factor" in market["flags"]
     heating = result["categories"]["purchased_heating_location_based"]["total_co2e"]
     assert result["scope_totals"]["scope2_location"]["total_co2e"] == pytest.approx(expected + heating)
     comparison = next(c for c in result["comparisons"] if c["key"] == "purchased_steam_total")

@@ -435,6 +435,8 @@ def _validate_line_inputs(value: dict[str, Any]) -> None:
         raise ValueError("consolidated_shares maps each facility to a percentage from 0 to 100")
 
 
+NO_MARKET_FACTOR = ("No residual mix or supplier factor is available for part of the market-based figure, so there is "
+                    "no market-based total.")
 SETUP_SHARES_NOTICE = ("Shares typed in Setup are no longer used; shares come from the consolidation approach "
                        "accepted on Methodology Review.")
 
@@ -833,6 +835,8 @@ class EngagementRecalculationService:
         ef_choice = {scope: ef_source.of_engagement(engagement, scope) for scope in ef_source.SCOPES}
         inputs.ef_choice = ef_choice
         self._ef_problems: dict[tuple[str, str], str] = {}  # (rollup source, line or facility) -> why it has no source
+        # (rollup source, fuel or facility) -> the accepted source has no factor for it: the category has no total
+        self._no_factor: dict[tuple[str, str], str] = {}
         self._ef_used: dict[str, set[str]] = {}  # category -> the sources its figures were calculated on
         period = (_date(engagement.get("reporting_period_start")), _date(engagement.get("reporting_period_end")))
         decisions = decisions or {}
@@ -971,6 +975,7 @@ class EngagementRecalculationService:
         tag("purchased_steam", *mark)  # only what the thermal builder did not already file under its own source
         ef_problems = dict(self._ef_problems)  # the counted records' own (the off-line pass below asks again)
         ef_used = {k: set(v) for k, v in self._ef_used.items()}
+        no_factor = dict(self._no_factor)
         needs_input.extend({"kind": "ef_source_not_picked", "key": f"ef_source:{category}:{line}", "category": category,
                             "message": why, "line_keys": [] if line == "None" else [line]}
                            for (category, line), why in ef_problems.items())
@@ -1048,9 +1053,9 @@ class EngagementRecalculationService:
         for source, facilities in thermal.items():
             location = calc.purchased_thermal(f"{source}_location_based", facilities, self.reference,
                                               gwp_set=inputs.gwp_set)
-            # No supplier-specific factor or contract is read yet: market-based uses the same factor.
+            # A supplier's factor reaches market-based only from a decision on a calculation line (``line_totals``).
             market = calc.purchased_thermal(f"{source}_market_based", facilities, self.reference,
-                                            gwp_set=inputs.gwp_set, flags=["no_supplier_factor_market_equals_location"])
+                                            gwp_set=inputs.gwp_set, market_based=True)
             for result in (location, market):
                 result.details["inputs"] = [{"fuel": f.facility, "unit": "MMBtu", "quantity": f.energy.value,
                                            "documents": thermal_bills.get(f"{source}:{f.facility}", [])}
@@ -1193,11 +1198,16 @@ class EngagementRecalculationService:
         gate = methodology_gate.gate_of(gwp_choice, ef_choice)
         # a category holding a figure with no source (or no GWP) was not calculated: empty, never a part of a total
         unknown = {k for k, v in categories.items() if v is not None and methodology_gate.has_unknown(v.to_dict())}
+        # Market-based with no residual mix or supplier factor is not a missing source: the category stays, with the
+        # gases it could not work empty. It waits as a whole only when its location-based side does too.
+        unknown -= {k for k in unknown if k.endswith("_market_based")
+                    and k.replace("_market_based", "_location_based") not in unknown}
         gated = {k: gate.for_category(k) for k in categories if gate.for_category(k)}
         why_waits: dict[str, str] = {}
         for name in categories:
             source_key = name.removesuffix("_location_based").removesuffix("_market_based")  # the problems' key
-            whys = list(dict.fromkeys(w for (c, _), w in ef_problems.items() if c == source_key))
+            whys = list(dict.fromkeys(w for problems in (ef_problems, no_factor)
+                                      for (c, _), w in problems.items() if c == source_key))
             if not whys and not (name in unknown and name not in gated):
                 continue
             code = methodology_gate.category_needs(name)[-1]
@@ -1848,6 +1858,13 @@ class EngagementRecalculationService:
                 "Pick the same source on each.")
         return ef_source.NO_SOURCE
 
+    def _note_no_factor(self, source_key: str, fuel: str, entry: dict[str, Any], exc: Exception) -> None:
+        """A fuel the source has no factor for: its category has no total. Any other failure keeps today's behaviour."""
+
+        if isinstance(exc, EmissionFactorNotFoundError):
+            self._no_factor[(source_key, fuel)] = (_unusable_message(fuel, entry, exc) if entry["documents"]
+                                                   else f"{fuel}. {str(exc).rstrip('.')}.")
+
     def _source_for(self, record: ReviewedRecord, family: str, category: str,
                     inputs: RecalculationInputs) -> str:
         """The source a record is calculated on (``NO_SOURCE``: none, and why is noted for its line)."""
@@ -1928,7 +1945,9 @@ class EngagementRecalculationService:
                 if not found.available:
                     mixed = any(len(runs_on_line.get(str(self._line_of(c.record)), ())) > 1
                                 for c in entry.get("ledger", []))
-                    needs_input.append(self._source_question(source, fuel, base, found, entry, hhv, mixed))
+                    question = self._source_question(source, fuel, base, found, entry, hhv, mixed)
+                    needs_input.append(question)
+                    self._no_factor[("stationary_combustion", fuel)] = question["message"]
                     # the line stays, with no number, for the reviewer to pick a source on (it counts in no total)
                     self._ledger.contributions.extend(_set_aside(entry))
                     continue
@@ -1938,6 +1957,7 @@ class EngagementRecalculationService:
             except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
                 needs_input.append({"kind": "fuel_line", "key": f"stationary:{fuel}:{base}",
                                     "message": _unusable_message(fuel, entry, exc)})
+                self._note_no_factor("stationary_combustion", fuel, entry, exc)
                 # G1: the records stay on their line (shown, counted in no total) with the open item above
                 self._ledger.contributions.extend(_set_aside(entry))
                 continue
@@ -2078,6 +2098,7 @@ class EngagementRecalculationService:
                 except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
                     needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
                                         "message": _unusable_message(fuel, entry, exc)})
+                    self._note_no_factor("mobile_combustion", fuel, entry, exc)
                     self._ledger.contributions.extend(_set_aside(entry))  # shown on its line, counted in no total
                     del on_source[source]
                     unusable = True
@@ -2098,6 +2119,7 @@ class EngagementRecalculationService:
                 try:
                     calc.mobile_combustion([item], self.reference, gwp_set=inputs.gwp_set)
                 except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
+                    self._note_no_factor("mobile_combustion", fuel, entry, exc)
                     if entry["documents"]:  # a source that only vehicle groups are on has no records to name
                         needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
                                             "message": _unusable_message(fuel, entry, exc)})
@@ -2263,6 +2285,8 @@ class EngagementRecalculationService:
             if factor_source and scope2_source.lacks(factor_source, scope2_source.ELECTRICITY):
                 # R-4: the source has no eGRID factors: nothing is calculated, never on another source
                 self._ledger.contributions.extend(_set_aside(entry))
+                self._no_factor[("purchased_electricity", key)] = scope2_source.missing_message(
+                    factor_source, scope2_source.ELECTRICITY)
                 if not any(n.get("key") == "scope2_ef_source:purchased_electricity" for n in needs_input):
                     needs_input.append(self._scope2_item("purchased_electricity", scope2_source.ELECTRICITY, factor_source))
                 continue
@@ -2305,7 +2329,6 @@ class EngagementRecalculationService:
             if factor_source != DEFAULT_SOURCE_ID:
                 factors = scope2_source.view(self.reference, factor_source).electricity(region)
             self._ef_used.setdefault("purchased_electricity_location_based", set()).add(factor_source)
-            self._ef_used.setdefault("purchased_electricity_market_based", set()).add(factor_source)
             out.append(calc.FacilityElectricity(key, calc.Measure(entry["mwh"], "MWh",
                                                                   _reviewed_count(len(entry["documents"]), "bill")),
                                                 region, factors))
@@ -2410,6 +2433,7 @@ class EngagementRecalculationService:
         for (source, facility), entry in totals.items():
             factor_source = self._one_source(entry["sources"], source, facility)
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
+                self._no_factor[(source, facility)] = scope2_source.missing_message(factor_source, scope2_source.THERMAL)
                 for part in entry.get("parts", []):
                     part.in_total = False
                 continue
@@ -2422,8 +2446,7 @@ class EngagementRecalculationService:
             factors = None
             if factor_source != DEFAULT_SOURCE_ID:
                 factors = scope2_source.view(self.reference, factor_source).steam_heat()
-            for side in ("location_based", "market_based"):
-                self._ef_used.setdefault(f"{source}_{side}", set()).add(factor_source)
+            self._ef_used.setdefault(f"{source}_location_based", set()).add(factor_source)
             out.setdefault(source, []).append(calc.FacilityThermal(
                 facility, calc.Measure(entry["mmbtu"], "MMBtu", _reviewed_count(len(entry["documents"]), "bill")),
                 factors))
@@ -2874,10 +2897,16 @@ class EngagementRecalculationService:
             elif value is None:
                 item = {"data_point": label, "reported": reported, "recalculated": None, "difference": None,
                         "difference_pct": None, "status": "no_evidence"}
+            elif math.isnan(value):  # a factor is missing (market-based): no total, never a part of one
+                item = {"data_point": label, "reported": reported, "recalculated": None, "difference": None,
+                        "difference_pct": None, "status": "not_recalculated", "reason": rollup.NO_FACTOR,
+                        "message": NO_MARKET_FACTOR}
             else:
                 item = calc.compare(label, reported, value, tolerance)
             if key in not_in_scope:  # Setup says the engagement does not cover it: shown, never judged
                 item["status"] = "not_in_scope"
+                item.pop("reason", None)
+                item.pop("message", None)
             item.update({"key": key, "workbook_row": row, "unit": unit,
                          "inputs_incomplete": incomplete and item["status"] not in ("not_recalculated", "not_in_scope")})
             out.append(item)

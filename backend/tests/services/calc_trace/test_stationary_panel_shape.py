@@ -15,6 +15,7 @@ import pytest
 from backend.app.services.calc_trace import panel_shape
 from backend.app.services.calc_trace.model import Column, LineTrace, TraceResult
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
+from backend.tests.without_market import without_market
 from backend.tests.services.calc_trace.panel_shape_snapshot import snapshot, without_new, without_typed_share_echo
 from backend.tests.services.calc_trace.recalc_scenarios import run
 from backend.tests.services.calc_trace.test_calc_trace_decisions import line_of
@@ -298,8 +299,8 @@ def test_the_existing_recalculation_output_for_the_stationary_fixtures_is_unchan
         # can differ in the last bits (2397.306 vs 2397.3059999999996) with the same arithmetic.
         # only coal_eq3_share_0 has a 0 share, which an approach now marks as outside the boundary
         flag = name == "coal_eq3_share_0"
-        _assert_same(without_typed_share_echo(without_new(after[name]), flag),
-                     without_typed_share_echo(before[name], flag), name)
+        _assert_same(without_market(without_typed_share_echo(without_new(after[name]), flag)),
+                     without_market(without_typed_share_echo(before[name], flag)), name)
     # the fixtures do exercise the stationary lines, with and without company figures, a share and decisions
     lines = [ln for name in after for ln in after[name]["calculation_lines"]]
     assert len(lines) >= 12 and all("share_adjusted" in ln["results"] for ln in lines)

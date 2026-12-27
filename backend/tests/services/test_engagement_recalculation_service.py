@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from backend.tests.residual_fixture import use_residual
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
     materiality_tolerance,
@@ -193,7 +194,8 @@ def test_grid_region_is_required_and_never_defaulted() -> None:
     assert _by_key(result)["scope2_location_total"]["status"] == "no_evidence"
 
 
-def test_workbook_example_end_to_end_location_and_market_based() -> None:
+def test_workbook_example_end_to_end_location_and_market_based(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_residual(monkeypatch)
     settings = {"recalculation": {
         "grid_regions": {"Facility A": "NYUP", "Facility B": "RFCE"},
         "certificates": [{"label": "REC retirement report 1", "mwh": 400},
@@ -789,7 +791,8 @@ def test_vehicle_groups_are_validated() -> None:
 
 
 # --- Setup's in-scope data points -----------------------------------------------------------
-def test_data_points_set_out_of_scope_are_shown_but_never_judged() -> None:
+def test_data_points_set_out_of_scope_are_shown_but_never_judged(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_residual(monkeypatch)
     from backend.app.services.engagement_recalculation_service import CATALOGUE_KEYS, DATA_POINT_KEYS
 
     assert DATA_POINT_KEYS <= CATALOGUE_KEYS  # every compared data point can be scoped
