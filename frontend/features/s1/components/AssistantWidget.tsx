@@ -120,7 +120,7 @@ export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[
   evidence: {
     title: "Supporting documents holds every document.",
     points: [
-      "Grouped by facility and document type, with what was read from each document.",
+      "Shown By calculation line or By document type, with what was read from each document.",
       "Set a document's facility or type, withdraw it, mark it as a duplicate or superseded: these decisions change what is counted.",
       "Open a document from Supporting documents to accept, correct or enter its values.",
     ],

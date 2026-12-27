@@ -58,6 +58,8 @@ describe("built-in help", () => {
     ["Verification", "components/S1Chrome.tsx", 'label: "Verification"'],
     ["Findings and conclusions", "components/S1Chrome.tsx", 'label: "Findings and conclusions"'],
     ["Excluded documents", "components/EvidenceTree.tsx", 'title="Excluded documents"'],
+    ["By calculation line", "components/EvidenceWorkspace.tsx", "By calculation line"],
+    ["By document type", "components/EvidenceWorkspace.tsx", "By document type"],
     ["Evidence intake", "components/DashboardScreen.tsx", '>Evidence intake</span>'],
     ["Review", "components/DashboardScreen.tsx", '>Review</span>'],
     ["Assessment", "components/DashboardScreen.tsx", '>Assessment</span>'],
