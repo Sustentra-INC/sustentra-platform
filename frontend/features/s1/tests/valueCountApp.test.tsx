@@ -4,6 +4,11 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../components/BackendMethodologyReview", async (importActual) => ({
+  ...(await importActual<typeof import("../components/BackendMethodologyReview")>()),
+  BackendMethodologyReview: ({ onActivity }: { onActivity?: (entries: never[]) => void }) => <button onClick={() => onActivity?.([])}>Methodology changed</button>,
+}));
+
 import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
 import { viewToSearch } from "../utils/viewHistory";
 import liveExample from "./fixtures/recalculationLive.json";
@@ -16,7 +21,7 @@ const ENGAGEMENT = {
 const DOC = { document_id: "BILL", evidence_id: "EV-1", file_name: "bill.pdf", mime_type: "application/pdf", uploaded_by: USER.email, uploaded_at: "2026-10-28T10:00:00Z", processing_status: "completed" };
 
 // The server: one count, which a saved decision changes. ``release`` holds a save open until it is called.
-const server = { accepted: 4, toReview: 5, treeFails: false, release: null as null | (() => void), saveStarted: false };
+const server = { approach: null as string | null, accepted: 4, toReview: 5, treeFails: false, release: null as null | (() => void), saveStarted: false };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const empty = { documents: 0, values: 0, accepted: 0, to_review: 0, issues: 0, pct_accepted: 0 };
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -28,6 +33,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (path === "/engagements/ENG-1/processing-runs") return json(200, { engagement_id: "ENG-1", items: [] });
   if (path.startsWith("/engagements/ENG-1/workpaper-items")) return json(200, { items: [] });
   if (path.startsWith("/engagements/ENG-1/evidence-activity")) return json(200, { items: [], next_cursor: null });
+  if (path.endsWith("/methodology-review/boundary-approach")) return json(200, { approach: server.approach });
   if (path === "/engagements/ENG-1/recalculation") return json(200, { ...liveExample, engagement_id: "ENG-1" });
   if (path.startsWith("/engagements/ENG-1/evidence-tree")) {
     if (server.treeFails) return json(500, { detail: "The evidence service is not answering." });
@@ -62,7 +68,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
-  Object.assign(server, { accepted: 4, toReview: 5, treeFails: false, release: null, saveStarted: false });
+  Object.assign(server, { approach: null, accepted: 4, toReview: 5, treeFails: false, release: null, saveStarted: false });
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   Element.prototype.scrollTo = (() => {}) as unknown as typeof Element.prototype.scrollTo;
 });
@@ -122,5 +128,25 @@ describe("one value count on Dashboard, Requests and Findings", () => {
     nav(/^Findings and conclusions/);
     await shows("Draft working paper");
     expect(text()).not.toContain("values reviewed");
+  });
+
+  it.each([
+    ["Requests", /^Requests/, () => requests(7)],
+    ["Findings", /^Findings and conclusions/, () => findings(2, 7)],
+  ] as const)("is read again when %s is opened", async (_, button, shown) => {
+    start({ name: "dashboard" });
+    await dashboard(4, 5);
+    Object.assign(server, { accepted: 2, toReview: 7 }); // changed elsewhere, nothing done on this screen
+    nav(button);
+    await shown();
+  });
+
+  it("gives the header each Methodology change, so it reads the accepted approach again", async () => {
+    start({ name: "methodology" });
+    fireEvent.click(await screen.findByRole("button", { name: /Details/ }, SOON));
+    await shows("Boundary approachNot set");
+    server.approach = "Equity Share";
+    fireEvent.click(screen.getByRole("button", { name: "Methodology changed" }));
+    await shows("Boundary approachEquity Share");
   });
 });

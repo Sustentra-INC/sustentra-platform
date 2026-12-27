@@ -96,8 +96,8 @@ export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[
   dashboard: {
     title: "The dashboard shows this engagement as it stands.",
     points: [
-      "Evidence intake, Review, Assessment and Opinion show how far this engagement has got, from its own records.",
-      "Below them is what needs you, each with a link to the page where it is done.",
+      "Evidence intake, Review and Assessment show how far this engagement has got, from its own records; Opinion says Not issued.",
+      "Below them is what needs you and the requests waiting on the client, each with a link to its page.",
     ],
   },
   setup: {
@@ -143,7 +143,7 @@ export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[
     title: "Verification compares each reported data point with its recalculated value.",
     points: [
       "Recalculation uses reviewed values only, following the equations in the GHG Required Data workbook.",
-      "Each difference is marked above materiality or below materiality. Not reported means the client's files have no figure; Incomplete means a source is still open.",
+      "Each scope total that can be compared says above materiality, below materiality or agrees. Not entered: the client's reported figure has not been entered. Incomplete: evidence is still open, or a category is not in scope, so the total is not compared. Not in scope: left out in Engagement setup. Not calculated yet: Sustentra does not calculate it yet.",
       "Open a row to see its calculation: the formula, each input with its source document, and each factor with its EPA table and row.",
       "Grid regions are set on each facility and the GWP set on Methodology review; vehicle groups are in Engagement setup.",
       "A fuel choice, refrigerant GWP, steam heat content, renewable energy certificates or a missing reported total is entered beside the Verification row that needs it.",
@@ -162,7 +162,7 @@ export const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["materiality", "misstatement", "threshold", "tolerance"],
     answer:
-      "The materiality threshold comes from Engagement setup. On Verification each recalculated value is compared with the reported one, and a difference is marked above materiality or below materiality.",
+      "The materiality threshold comes from Engagement setup. On Verification each recalculated value is compared with the reported one, and each scope total is marked above materiality or below materiality.",
   },
   {
     keys: ["emission factor", "factor", "egrid", "epa", "gwp"],
@@ -193,7 +193,7 @@ export const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["held", "exception", "could not check", "outcome", "out of scope"],
     answer:
-      "On Verification a difference is marked above materiality or below materiality. Not reported: the client's files have no figure for it. Incomplete: a source is still open. Out of scope: not recalculated yet.",
+      "Each scope total that can be compared says above materiality, below materiality or agrees. Not entered: the client's reported figure has not been entered. Incomplete: evidence is still open, or a category is not in scope, so the total is not compared. Not in scope: left out in Engagement setup. Not calculated yet: Sustentra does not calculate it yet.",
   },
   {
     keys: ["highlight", "extraction", "document", "cross-check", "cross check", "source", "review", "accept"],

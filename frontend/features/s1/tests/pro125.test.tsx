@@ -18,6 +18,13 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 import { label } from "../../admin/AuditLog";
 import { serverValueTotals, treeValueTotals } from "../api/dashboard";
 import type { EvidenceTree } from "../api/evidenceTree";
+import type { Recalculation } from "../api/recalculation";
+import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
+import { VerificationWorkspace } from "../components/VerificationWorkspace";
+import { useVerificationStore } from "../verification/verificationStore";
+import liveExample from "./fixtures/recalculationLive.json";
+import probeExample from "./fixtures/recalculationCompareProbes.json";
+import workbookExample from "./fixtures/recalculationWorkbookExample.json";
 import { LIVE_BRIEF, LIVE_KB } from "../components/AssistantWidget";
 import { S1Chrome } from "../components/S1Chrome";
 import { engagementConfig } from "../fixtures/engagementConfig";
@@ -66,14 +73,27 @@ describe("built-in help", () => {
     ["Opinion", "components/DashboardScreen.tsx", '>Opinion</span>'],
     ["press Send", "components/EvidenceRequests.tsx", ': "Send"}'],
     ["Excel", "components/OutputScreen.tsx", "Download workpaper (Excel)"],
-    ["above materiality", "components/VerificationWorkspace.tsx", '"above" : "below"} materiality'],
-    ["below materiality", "components/VerificationWorkspace.tsx", '"above" : "below"} materiality'],
-    ["Not reported", "components/VerificationWorkspace.tsx", ">Not reported</td>"],
-    ["Incomplete", "adapters/recalculationResultsAdapter.ts", 'label: "Incomplete"'],
     ["vehicle groups", "components/SetupVehicleGroups.tsx", "Vehicle groups"],
   ])("says %s as the screen does", (name, file, drawn) => {
     expect(help).toContain(name);
     expect(source(file)).toContain(drawn);
+  });
+
+  // The Verification words are checked against what the live screen draws from saved server responses.
+  it("describes a scope total in the words Verification draws", () => {
+    const drawn = [liveExample, workbookExample, probeExample].map((response) => {
+      const { lines, boxTotals } = liveResultsFromRecalculation(response as unknown as Recalculation);
+      const Screen = () => <VerificationWorkspace lines={lines} boxTotals={boxTotals} materiality={0.05} store={useVerificationStore()} />;
+      const view = render(<Screen />);
+      const text = view.container.textContent ?? "";
+      view.unmount();
+      return text;
+    }).join(" ");
+    for (const word of ["above materiality", "below materiality", "agrees", "Not entered", "Incomplete", "Not in scope", "Not calculated yet"]) {
+      expect(drawn, word).toContain(word);
+      expect(help).toContain(word);
+    }
+    expect(help).not.toContain("Not reported");
   });
 
   it("names nothing that is gone from the screens", () => {
