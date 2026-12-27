@@ -456,13 +456,15 @@ async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[
             for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
 
 
-# (document id, content hash, whose inventory) -> the facility rows of a workbook, so a page load parses each file once.
-_WORKBOOK_ROWS: dict[tuple[str, str, facility_tables.Inventory], list[dict[str, Any]]] = {}
+# (document id, content hash, whose inventory, whether it is the facility list) -> the facility rows of a workbook, so a page load parses each file once.
+_WORKBOOK_ROWS: dict[tuple[str, str, facility_tables.Inventory, bool], list[dict[str, Any]]] = {}
 _WORKBOOK_ROWS_MAX = 128
 
 
-def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventory) -> list[dict[str, Any]] | None:
-    """The facility rows of one stored workbook or CSV (none for any other file); None for one that cannot be read."""
+def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventory,
+                   is_list: bool = False) -> list[dict[str, Any]] | None:
+    """The facility rows of one stored workbook or CSV (none for any other file); None for one that cannot be read.
+    ``is_list``: it is the company's facility list, so every row of it is accounted for."""
 
     try:
         storage = documents_api.current_upload_service().storage_service
@@ -474,7 +476,7 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
         if ParserService.parser_kind(path, document.get("mime_type")) not in (*WORKBOOK_KINDS, "csv"):
             return []
         document_id = str(document["document_id"])
-        key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri), inventory)
+        key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri), inventory, is_list)
         if key not in _WORKBOOK_ROWS:
             grid = facility_tables.grid_of(ParserService().parse_document(
                 path, document_id, "facility-list", mime_type=document.get("mime_type")))
@@ -482,7 +484,8 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
                 raise ValueError("no cells")
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
-            _WORKBOOK_ROWS[key] = facility_tables.from_grid(grid, document_id, document.get("file_name"), inventory)
+            _WORKBOOK_ROWS[key] = facility_tables.from_grid(
+                grid, document_id, document.get("file_name"), inventory, is_list)
         return _WORKBOOK_ROWS[key]
     except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
         logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",
@@ -519,7 +522,7 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
     for doc in docs:
         is_list = doc.canonical_type_id in facility_list.LIST_TYPES
         if is_list or doc.canonical_type_id in calculation_lines.SUMMARY_TYPES or calculation_lines.in_summary_block(doc.slots):
-            rows = await run_in_threadpool(_workbook_rows, doc.document, inventory)
+            rows = await run_in_threadpool(_workbook_rows, doc.document, inventory, is_list)
             if rows is None:
                 unread.append({"document_id": str(doc.document_id), "file_name": doc.document.get("file_name") or "",
                                "is_list": is_list})

@@ -139,7 +139,7 @@ def test_a_table_with_two_rows_for_a_facility_has_no_status_about_facilities() -
 ])
 def test_a_group_header_or_title_about_something_else_keeps_the_facility(above: Rows) -> None:
     table = [[*H, "Included?"], [*R, "No"]]
-    check({"Sites": [*above, *table]}, [RENO], [])
+    check({"Sites": [*above, *table]}, [RENO], [], sum(map(bool, above)))  # the lines above were not read
     below = read({"Sites": [H, K, [], *above, *table]})
     assert RENO in [f["name"] for f in below["facilities"]] and below["excluded"] == []
 
@@ -169,24 +169,31 @@ def test_a_heading_or_sheet_only_about_excluded_sites_leaves_its_table_out(name:
     "Excluded sites 2023", "Acme Foods GHG inventory 2025",
 ])
 def test_any_other_title_or_sheet_name_excludes_nothing(title: str) -> None:
-    check({"Sites": [[title], H, K, R]}, [KENT, RENO], [])
-    check({"Sites": [[title], [], H, K, R]}, [KENT, RENO], [])
+    unread = 0 if title in ("Included and excluded facilities", "Facilities (no sites excluded)") else 1  # only known words
+    check({"Sites": [[title], H, K, R]}, [KENT, RENO], [], unread)
+    check({"Sites": [[title], [], H, K, R]}, [KENT, RENO], [], unread)
     check({title: [H, K, R]}, [KENT, RENO], [])
 
 
 @pytest.mark.parametrize("after", [
-    [[], H, K], [H, K], [["Operating facilities"], K], [["Operating facilities"], H, K],
+    [[], H, K], [H, K], [["Operating facilities"], H, K],
     [[], ["Included sites"], H, K], [[], ["Facility list"], H, K],
 ])
 def test_an_excluded_section_ends_at_a_blank_row_a_one_cell_row_or_a_new_header(after: Rows) -> None:
-    line = ["Operating facilities"] if ["Operating facilities"] in after else []  # inside a table it may be a name: it is shown
-    check({"Sites": [["Excluded sites"], H, R, *after]}, [*line, KENT], [RENO])
+    check({"Sites": [["Excluded sites"], H, R, *after]}, [KENT], [RENO])
+
+
+def test_nobody_is_left_out_while_a_row_is_unread() -> None:
+    check({"Sites": [["Excluded sites"], H, R, ["Operating facilities"], K]}, [RENO, KENT], [], 1)  # no header below: any line
+    status = [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]
+    check({"Sites": status}, [KENT], [RENO])
+    check({"Sites": status, "Offices": [["Office", "Address"], ["Troy", "1 A St"]]}, [KENT, RENO], [], 2)
 
 
 def test_a_table_not_directly_under_the_heading_is_not_its_table() -> None:
-    check({"Sites": [["Excluded sites"], ["As of December 2025"], H, K]}, [KENT], [])
+    check({"Sites": [["Excluded sites"], ["As of December 2025"], H, K]}, [KENT], [], 2)
     check({"Sites": [["Excluded sites"], [], H, K]}, [KENT], [])
-    check({"Sites": [H, K, ["Excluded sites"], ["North America"], R]}, [KENT, "North America", RENO], [], 1)
+    check({"Sites": [H, K, ["Excluded sites"], ["North America"], R]}, [KENT, RENO], [], 2)
 
 
 def test_when_the_documents_disagree_the_facility_stays() -> None:
@@ -199,22 +206,23 @@ def test_when_the_documents_disagree_the_facility_stays() -> None:
 
 # --- rows -------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize(("rows", "listed", "unread"), [
-    ([H, K, [RENO]], [KENT, RENO], 0),  # only a name
-    ([H, K, [], [RENO]], [KENT, RENO], 0),
+    ([H, K[:1], [RENO]], [KENT, RENO], 0),  # a list of names
+    ([H, K, [RENO]], [KENT], 1), ([H, K, [], [RENO]], [KENT], 1),  # one cell alone can be any line: it is shown, not guessed
+    ([H, K[:1], [], ["Source: company records"]], [KENT], 1),
     ([H, K, [], [], R, B], [KENT, RENO, BOSTON], 0),
     ([H, K, [], [], [], [], R], [KENT, RENO], 0),
-    ([H, K, ["Total Energies Terminal", "x"], ["Total Wine"]], [KENT, "Total Energies Terminal", "Total Wine"], 0),
-    ([H, K, ["1042", "x"], ["1043"]], [KENT, "1042", "1043"], 0),
-    ([H, K, ["Kent Total", "4 Hill Rd"], ["Average Joe Gym"]], [KENT, "Kent Total", "Average Joe Gym"], 0),
-    ([H, K, [], ["Source: company records"], ["Prepared by J. Smith"], ["* leased"]], [KENT], 0),
+    ([H, K, ["Total Energies Terminal", "x"], ["Total Wine", "y"]], [KENT, "Total Energies Terminal", "Total Wine"], 0),
+    ([H, K, ["1042", "x"], ["1043", "y"]], [KENT, "1042", "1043"], 0),
+    ([H, K, ["Kent Total", "4 Hill Rd"], ["Average Joe Gym", "x"]], [KENT, "Kent Total", "Average Joe Gym"], 0),
+    ([H, K, [], ["Source: company records"], ["Prepared by J. Smith"], ["* leased"]], [KENT], 3),
     ([H, K, ["", "9 Port Way"], ["N/A", "9 Port Way"]], [KENT], 2),  # an address with no name
     ([H, K, ["Fugitive emissions excluded"], R], [KENT, RENO], 1),
     ([H, K, ["Excluded sites: Reno Depot"], B], [KENT, BOSTON], 1),
     ([H, K, ["Out of scope"], R], [KENT, RENO], 1),
     ([H, K, ["Excluded sites", "None"], R], [KENT, RENO], 1),
     ([H, K, ["Reno was sold in 2024"], B], [KENT, BOSTON], 1),
-    ([H, K, [], ["Month", "Usage"], ["January", "100"]], [KENT], 0),  # another table
-    ([H, K, [], ["Site", "Month", "Therms"], ["Kent", "Jan", "100"]], [KENT], 0),
+    ([H, K, [], ["Month", "Usage"], ["January", "100"]], [KENT], 2),  # another table
+    ([H, K, [], ["Site", "Month", "Therms"], ["Kent", "Jan", "100"]], [KENT], 2),
 ])
 def test_every_row_of_a_table_is_read_or_counted(rows: Rows, listed: list[str], unread: int) -> None:
     check({"Inventory": rows}, listed, [], unread)
@@ -432,8 +440,23 @@ def test_a_facility_is_left_out_only_when_the_exclusions_item_names_it() -> None
     assert out(None) == ["Kent", "Kent Plant"] == out("Kent (sold); KENT  plant") == out("Kent (sold; closed);Kent Plant")
     assert out("Troy; Kent Plant (sold)") == ["Kent Plant"] and out("None") == out("") == []
     for text in ("None. Kent is included in full.", "None. Kent", "We leave out Kent Plant.", "Kent and Kent Plant", "Not Kent",
-                 "Kent is included; Kent Plant too", "Kent (included in full)", "Kent (not excluded); Kent Plant - included"):
+                 "Kent is included; Kent Plant too"):
         assert out(text) == [], text
+
+
+@pytest.mark.parametrize("entry", ["Reno Depot (still counted)", "Reno Depot (included in full)", "Reno Depot (not excluded)",
+                                   "reno depot (sold, but we run it)", "Reno Depot ()", "Reno Depot (landlord pays)"])
+def test_an_exclusion_with_a_reason_we_do_not_know_keeps_the_facility_and_is_unread(entry: str) -> None:
+    sheets = {"Sites": [[*H, "Status"], [*K, "Excluded"], [*R, "Excluded"], [*B, "Included"]]}
+    found = after({}, sheets, exclusions=f"Kent Cannery (sold); {entry}")
+    assert names_of(found) == ([KENT, RENO, BOSTON], [])  # nobody is left out while something is unread
+    assert (found["unread"], found["unread_rows"]) == (1, [{"file_name": None, "count": 1, "rows": [entry]}])
+    for reason in ("sold", "Closed in 2024.", "leased out", "not controlled", "sold; closed"):
+        assert names_of(after({}, sheets, exclusions=f"Reno Depot ({reason})")) == ([KENT, BOSTON], [RENO])
+
+
+def test_exclusions_that_do_not_name_a_facility_leave_it_in() -> None:
+    sheets = {"Sites": [[*H, "Status"], ["Kent", "a", "Excluded"], ["Kent Plant", "b", "Excluded"], [*B, "Included"]]}
     listed = after({}, sheets, exclusions="None")
     assert [f["name"] for f in listed["facilities"]] == ["Kent", "Kent Plant", BOSTON]
     assert listed["signature"] != after({}, sheets)["signature"]  # an accepted list without them is suggested again

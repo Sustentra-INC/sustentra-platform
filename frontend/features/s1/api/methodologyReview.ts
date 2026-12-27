@@ -291,8 +291,10 @@ export interface FacilityList {
   excluded: { name: string }[];
   /** The names (`listKey`) of the company's facilities a reviewer removed: they stay out of the list. */
   removed?: string[];
-  /** Rows of the documents' lists that could not be read as a facility. */
+  /** How many rows could not be read as a facility; while there is one, no facility is left out. */
   unread?: number;
+  /** Those rows by file (null: an entry of the exclusions field), each with the text of its first ones. */
+  unread_rows?: { file_name: string | null; count: number; rows: string[] }[];
   /** Workbooks that could not be read at all, by file name. */
   unread_documents?: string[];
   /** Of an accepted list: the unreadable workbooks that hold back an updated one. */

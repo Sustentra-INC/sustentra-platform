@@ -56,7 +56,8 @@ def test_out_of_scope_facilities_are_not_in_the_list() -> None:
 def test_a_table_with_no_address_is_a_facility_list_only_on_a_sheet_named_as_one() -> None:
     rows = [["Site", "Month", "Therms"], ["Kent Cannery", "Jan", "100"]]
     assert tables("Gas 2025", rows) == []
-    assert [r["name"] for r in tables("Sites", rows)] == ["Kent Cannery"]
+    header, kent = tables("Sites", rows)  # the header has columns we do not know: it is used, and shown as unread
+    assert header["text"] == "Site, Month, Therms" and kent["name"] == "Kent Cannery"
 
 
 def test_facility_list_records_are_read_and_a_rejected_name_is_not() -> None:

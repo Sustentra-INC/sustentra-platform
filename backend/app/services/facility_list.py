@@ -5,8 +5,9 @@ Claire (24 Dec): facilities come from the company's document; the list is accept
 "Regions or specific facilities excluded from organizational boundary" item. Her sheet (Methodology review, row 6): the
 names and shares are editable and a facility can be added, on Methodology review only.
 
-Deterministic, no AI call. It reads only what is already there, in this order (rows are merged by facility name, the
-first value found wins, account and meter numbers are joined):
+Deterministic, no AI call. It reads only what is already there, in this order (rows with one name and the same or no
+address are one facility: the first value found wins, account and meter numbers are joined; the same name at another
+address is another facility):
 
 1. facility list documents (``CT-GHG-FACSRCLIST``, ``CT-FACILITY-NAME``): the name and location of each extracted record
    (a rejected value is not read);
@@ -32,7 +33,8 @@ from backend.app.reference.emission_factor_loader import default_emission_factor
 from backend.app.services import facility_identifiers as ids
 from backend.app.services.calc_trace.electricity import facility_region
 from backend.app.services.calculation_lines import facility_anchor_id, slug
-from backend.app.services.facility_tables import UNREAD, clean, key_of, row_of, says_in
+from backend.app.services.facility_tables import KNOWN_REASONS, clean, key_of, row_of, says_in, unread_row
+from backend.app.services.reviewed_evidence import same_address
 
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
 DRAFT_KEY = "facilityDraft"  # the reviewer's edits of the suggested list, saved with Setup's settings
@@ -42,7 +44,8 @@ ACCEPTED_KEY = "facilityList"  # which suggested list was accepted (action-owned
 # 500 facilities; one with an address and a dozen account and meter numbers takes about 500. A save carries the list and
 # the draft of a new one, and the proxy (Caddyfile) refuses a body over 1 MB, so the two together must stay under it.
 MAX_LIST_BYTES = 420 * 1024
-_STAYS_IN = r"\s*(?:included|in scope|not excluded)\b"  # a remark that is no reason to leave a facility out
+SHOWN_UNREAD = 3  # how many rows of a file that could not be read are shown
+AT = " @@ "  # in the key of a facility that shares its name with one at another address
 MAX_EXCLUDED_TEXT = 2000  # methodology_review.MAX_TEXT: what the exclusions item holds
 
 
@@ -65,16 +68,16 @@ def from_records(docs: Iterable[Any]) -> list[dict[str, Any]]:
         if doc.canonical_type_id not in LIST_TYPES:
             continue
         for record in doc.records:
+            source = {"document_id": str(doc.document_id), "file_name": doc.document.get("file_name")}
             name, found = _field_value(record, "facility_name")
             address, _ = _field_value(record, "location")
             if not name:
                 raw = record.fields.get("facility_name")
                 if address and (raw is None or raw.status != "rejected"):  # a reviewer's rejection is not a gap
-                    out.append(dict(UNREAD))
+                    out.append(unread_row(address, source))
                 continue
             status, _ = _field_value(record, "operating_status")
-            out.append(row_of(name, {"document_id": str(doc.document_id), "file_name": doc.document.get("file_name"),
-                                     "quote": name, "source_reference": found.source_reference},
+            out.append(row_of(name, {**source, "quote": name, "source_reference": found.source_reference},
                               address=address, excluded=False if says_in(status) else None))
     return out
 
@@ -108,21 +111,25 @@ def _hash(name: str) -> str:
     return hashlib.sha256(name.encode()).hexdigest()[:8]
 
 
-def _match(keys: Sequence[str], existing: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
-    """The existing facility of each listed one: by the name its document gave it (``listKey``), else by its name. An
-    existing facility is matched once."""
+def _match(listed: Mapping[str, Mapping[str, Any]], existing: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """The existing facility of each listed one: by the name its document gave it (``listKey``), else by its name, the one
+    with its key or address first. An existing facility is matched once."""
 
     out: dict[str, Mapping[str, Any]] = {}
     used: set[int] = set()
     for field in ("listKey", "name"):
-        by: dict[str, int] = {}
+        by: dict[str, list[int]] = {}
         for i, facility in enumerate(existing):
-            if i not in used and facility.get(field):
-                by.setdefault(key_of(facility[field]), i)
-        for key in keys:
-            if key not in out and key in by:
-                out[key] = existing[by[key]]
-                used.add(by[key])
+            if facility.get(field):
+                by.setdefault(key_of(facility[field]).split(AT)[0], []).append(i)
+        for near in (True, False):
+            for key, row in listed.items():
+                left = [] if key in out else [i for i in by.get(key_of(row["name"]), []) if i not in used]
+                found = next((i for i in left if not near or key_of(existing[i].get("listKey")) == key
+                              or same_address(existing[i].get("address"), row["address"])), None)
+                if found is not None:
+                    out[key] = existing[found]
+                    used.add(found)
     return out
 
 
@@ -163,77 +170,118 @@ def excluded_text(excluded: Iterable[Mapping[str, Any]]) -> str:
     return "; ".join(f"{e['name']} ({e['reason']})" if e.get("reason") else str(e["name"]) for e in excluded)
 
 
-def _said_excluded(rows: Sequence[Mapping[str, Any]], names: Iterable[str], exclusions: str | None) -> set[str]:
+def _said_excluded(rows: Sequence[Mapping[str, Any]], exclusions: str | None) -> tuple[set[str], list[dict[str, Any]]]:
     """Of the facilities the company leaves out, those the exclusions item names or will name: a facility is never both
     out of the list and unnamed there. ``exclusions``: the item's text when it is not this list's to write. It names a
-    facility only as a whole entry between semicolons, ``Name`` or ``Name (reason)``: "None. Reno is included" does not."""
+    facility only as a whole entry between semicolons, ``Name`` or ``Name (reason)`` with a reason we know: "Reno (still
+    counted)" could not be read, and is the second answer."""
 
     if exclusions is None:
         taken: list[Mapping[str, Any]] = []
         for row in rows:
             if len(excluded_text([*taken, row])) <= MAX_EXCLUDED_TEXT:
                 taken.append(row)
-        return {key_of(r["name"]) for r in taken}
-    text = key_of(exclusions)
-    return {n for n in names if re.search(rf"(?:^|;)\s*{re.escape(n)}\s*(?:\((?!{_STAYS_IN})[^()]*\)\s*)?(?:;|$)", text)}
+        return {key_of(r["name"]) for r in taken}, []
+    said, unread, names = set(), [], {key_of(r["name"]) for r in rows}
+    for entry in map(clean, re.findall(r"(?:[^;(]|\([^()]*\)|\()+", exclusions)):
+        named = re.fullmatch(r"(.*?)\s*\(([^()]*)\)", entry)
+        if key_of(entry) in names:
+            said.add(key_of(entry))
+        elif named and key_of(named[1]) in names:
+            if KNOWN_REASONS.match(key_of(named[2])):
+                said.add(key_of(named[1]))
+            else:
+                unread.append(unread_row(entry, {}))
+    return said, unread
+
+
+def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]], int]:
+    """The facilities the rows name, and how many rows only repeat one. One name is one facility, but for rows that give it
+    different addresses: each address is a facility then, and a row with none says only that it is not left out."""
+
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    repeated = 0
+    numbered = [{**row, "at": i} for i, row in enumerate(rows)]
+    for row in sorted(numbered, key=lambda r: not r["address"]):
+        sites = by_name.setdefault(key_of(row["name"]), [])
+        same = [s for s in sites if not row["address"] or same_address(s["address"], row["address"])]
+        if not same:
+            sites.append({**row, "accounts": list(row["accounts"]), "meters": list(row["meters"])})
+            continue
+        repeated += 1
+        for kept in same:  # out only when a document leaves it out and none has it in
+            if row["excluded"] is not None:
+                kept["excluded"] = row["excluded"] and kept["excluded"] is not False
+        if len(same) > 1:
+            continue
+        kept = same[0]
+        if row["at"] < kept["at"]:
+            kept.update({k: row[k] for k in ("at", "name", "source")})
+        kept["reason"] = kept["reason"] or row["reason"]
+        kept["jv"] = kept["jv"] if kept["jv"] is not None else row["jv"]
+        for numbers in ("accounts", "meters"):
+            kept[numbers] += [n for n in row[numbers] if n not in kept[numbers]]
+    found = {name if len(sites) == 1 else f"{name}{AT}{key_of(s['address'])}":
+             {**s, "excluded": bool(s["excluded"]) and len(sites) == 1} for name, sites in by_name.items() for s in sites}
+    return dict(sorted(found.items(), key=lambda item: item[1]["at"])), repeated
+
+
+def _by_file(unread: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The rows that could not be read, by the file they are in (none: an entry of the exclusions item)."""
+
+    out: dict[Any, dict[str, Any]] = {}
+    for row in unread:
+        file = out.setdefault(row["source"].get("document_id"), {"file_name": row["source"].get("file_name"), "count": 0, "rows": []})
+        file["count"] += 1
+        file["rows"] = [*file["rows"], row["text"]][:SHOWN_UNREAD]
+    return list(out.values())
 
 
 def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]], entities: Sequence[dict[str, Any]],
             existing: Sequence[Mapping[str, Any]] = (), unread_documents: Sequence[Mapping[str, Any]] = (), *,
             earlier: Sequence[Mapping[str, Any]] = (), accepted: Sequence[Mapping[str, Any]] = (),
             removed: Collection[str] = (), exclusions: str | None = None) -> dict[str, Any]:
-    """``{signature, facilities, excluded, removed, unread, unread_documents, documents, names_only}``.
+    """``{signature, facilities, excluded, removed, repeated, unread, unread_rows, unread_documents, documents, names_only}``.
 
     ``existing``: the list as the reviewer has it. A suggested facility that matches one of it by name keeps its id
     (placements survive), a name the reviewer gave it, and what the document does not give (grid region, shares, numbers,
     codes); one the reviewer added is in the list whatever the documents say. ``earlier``: facilities that only lend their
     id and values. ``accepted``: facilities a reviewer accepted: one the documents no longer name stays until it is removed,
     so an Accept never drops its emissions unseen. ``removed``: the names (``listKey``) the reviewer took out, which stay
-    out. ``exclusions``: see ``_said_excluded``. ``unread``: rows of the documents' lists that could not be read; ``unread_documents``: the
-    workbooks that could not be (``{document_id, file_name, is_list}``); ``documents``: the ids of the documents that gave
-    a facility; ``names_only``: no document lists one, the names are the entity rows'."""
+    out. ``exclusions``: see ``_said_excluded``. ``repeated``: how many rows name a facility another row gave. ``unread``: how
+    many rows could not be read (``unread_rows``: their first ones by file); while there is one, nobody is left out.
+    ``unread_documents``: the workbooks that could not be read (``{document_id, file_name, is_list}``); ``documents``: the
+    ids of the documents that gave a facility; ``names_only``: no document lists one, the names are the entity rows'."""
 
+    as_tables = {r["source"].get("document_id") for r in tables}  # their records are the same rows, read once more
     in_tables = {(r["source"].get("document_id"), key_of(r["name"])) for r in tables if not r.get("unread")}
-    listed_rows = [*records, *tables]
-    unread = sum(1 for r in listed_rows if r.get("unread"))
-    listed_rows = [r for r in listed_rows if not r.get("unread")]
-    merged: dict[str, dict[str, Any]] = {}
-    for row in listed_rows or list(entities):
-        key = key_of(row["name"])
-        excluded = row["excluded"]
-        if excluded is None and (row["source"].get("document_id"), key) not in in_tables:
-            excluded = False  # another document names it and does not leave it out
-        if key not in merged:
-            merged[key] = {**row, "excluded": excluded, "accounts": list(row["accounts"]), "meters": list(row["meters"])}
-            continue
-        kept = merged[key]
-        kept["address"] = kept["address"] or row["address"]
-        kept["reason"] = kept["reason"] or row["reason"]
-        kept["jv"] = kept["jv"] if kept["jv"] is not None else row["jv"]
-        # Out only when a document leaves it out and none has it in.
-        kept["excluded"] = excluded if kept["excluded"] is None else (
-            kept["excluded"] if excluded is None else kept["excluded"] and excluded)
-        for numbers in ("accounts", "meters"):
-            kept[numbers] += [n for n in row[numbers] if n not in kept[numbers]]
-    said = _said_excluded([r for r in merged.values() if r["excluded"]], merged, exclusions)
-    for key, row in merged.items():
-        row["excluded"] = bool(row["excluded"]) and key in said
+    unread = [r for r in [*records, *tables] if r.get("unread") and not (r in records and r["source"].get("document_id") in as_tables)]
+    listed_rows = []
+    for row in (r for r in [*records, *tables] if not r.get("unread")):
+        if row["excluded"] is None:
+            again = (row["source"].get("document_id"), key_of(row["name"])) in in_tables
+            # another document names it and does not leave it out
+            row = {**row, "address": ""} if again else {**row, "excluded": False}
+        listed_rows.append(row)
+    merged, repeated = _merged(listed_rows or entities)
+    said, not_read = _said_excluded([r for r in merged.values() if r["excluded"]], exclusions)
+    unread += not_read
+    for row in merged.values():
+        row["excluded"] = row["excluded"] and not unread and key_of(row["name"]) in said
     # What the documents say (never ids or reviewer values): a new signature means the list is suggested again.
     says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
                   for k, r in merged.items())
     signature = hashlib.sha256(json.dumps(says).encode()).hexdigest()[:16]
-    for facility in existing:  # one the reviewer added is in, whatever a document says
-        if facility.get("added"):
-            for name in (key_of(facility.get("listKey")), key_of(facility.get("name"))):
-                if name in merged:
-                    merged[name]["excluded"] = False
+    added = {key_of(f.get(k)) for f in existing if f.get("added") for k in ("listKey", "name")}
+    for key, row in merged.items():  # one the reviewer added is in, whatever a document says
+        row["excluded"] = row["excluded"] and not added & {key, key_of(row["name"])}
     left_out = [{"name": r["name"], "reason": r["reason"], "source": r["source"]} for r in merged.values() if r["excluded"]]
 
     listed = {k: r for k, r in merged.items() if not r["excluded"]}
-    mine = _match(list(listed), existing)
+    mine = _match(listed, existing)
     gone = {key_of(k) for k in removed} - set(mine)
     listed = {k: r for k, r in listed.items() if k not in gone}
-    matched = {**_match([k for k in listed if k not in mine], earlier), **mine}
+    matched = {**_match({k: r for k, r in listed.items() if k not in mine}, earlier), **mine}
     ids_of = _ids(list(listed), matched, [*existing, *earlier])
     facilities: list[dict[str, Any]] = []
     for key, row in listed.items():
@@ -242,7 +290,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
                                                      ids.KINDS[ids.ACCOUNT][0], ids.KINDS[ids.METER][0],
                                                      "address") if old.get(k) not in (None, "", [])}
         # A name that is not the one the document gave is the reviewer's.
-        renamed = old.get("listKey") and str(old.get("name") or "").strip() and key_of(old["name"]) != old["listKey"]
+        renamed = old.get("listKey") and str(old.get("name") or "").strip() and key_of(old["name"]) != old["listKey"].split(AT)[0]
         entry.update({"facilityId": ids_of[key], "name": old["name"] if renamed else row["name"], "listKey": key,
                       "source": row["source"]})
         if row["address"]:
@@ -263,7 +311,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
         facilities += [{**f, "listKey": f.get("listKey") or key_of(f["name"])} for f in accepted if not f.get("added")
                        and id(f) not in used and not out & {key_of(f.get("listKey")), key_of(f["name"])}]
     return {"signature": signature, "facilities": facilities, "excluded": left_out, "removed": sorted(gone),
-            "unread": unread, "unread_documents": [dict(d) for d in unread_documents],
+            "repeated": repeated, "unread": len(unread), "unread_rows": _by_file(unread), "unread_documents": [dict(d) for d in unread_documents],
             "documents": sorted({str(r["source"].get("document_id")) for r in listed_rows}),
             "names_only": bool(facilities) and not listed_rows}
 

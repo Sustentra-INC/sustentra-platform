@@ -302,6 +302,13 @@ def _address_rank(bill: _Address, setup: _Address) -> int | None:
     return 0 if bill.unit is None else 1  # a suite on the bill that Setup does not have is ignored
 
 
+def same_address(one: Any, other: Any) -> bool:
+    """Whether two addresses are written for the same place, by the rules a bill is placed with, or word for word."""
+
+    a, b = _Address(one), _Address(other)
+    return bool(a.full) and (a.full == b.full or _address_rank(a, b) is not None or _address_rank(b, a) is not None)
+
+
 _US_STATES = {
     "al": "Alabama", "ak": "Alaska", "az": "Arizona", "ar": "Arkansas", "ca": "California", "co": "Colorado",
     "ct": "Connecticut", "de": "Delaware", "dc": "District of Columbia", "fl": "Florida", "ga": "Georgia",

@@ -3,9 +3,9 @@ out of scope, and whether the file is the company's facility list and nothing el
 
 Two readings of a sheet, on purpose:
 
-* ``from_grid`` reads every facility it can find (a facility or site name beside an address, or on a sheet named as a
-  facility list), whatever else the table has. Inside such a table only a plain "Total" or "Subtotal" row and a note line
-  are skipped; every other row with a filled cell is a facility or is counted (``UNREAD``).
+* ``read_rows`` reads every facility it can find (a facility or site name beside an address, or on a sheet named as a
+  facility list), whatever else the table has. Every filled row of a sheet it reads ends in one group: a header or title, a
+  plain total, the facility or facilities it names, or unread. Unread is what is left over, so no row is lost unseen.
 * ``_understood`` is the one strict check: a sheet where every column, every status and every line of text around the
   tables is on a short known list, with one row for each facility. Only such a sheet can leave a facility out (which
   removes its emissions), and only a file of such sheets is recognised as a facility list (which takes it out of the
@@ -21,13 +21,14 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import takewhile
 from typing import Any, NamedTuple
 
 from backend.app.services import facility_identifiers as ids
 from backend.app.services.company_column.grid import Cell, Grid, from_parser_output
 
 MAX_TEXT = 200
-UNREAD = {"unread": True}  # stands in the rows for one that could not be read as a facility
+HEADER, TOTAL = "header", "total"  # what a row of a sheet is when it names no facility and is no gap
 OUT, IN, OTHER = "out", "in", "other"  # what a status says: out of the inventory, in it, or nothing about it
 
 
@@ -46,6 +47,12 @@ def row_of(name: str, source: Mapping[str, Any], *, address: str = "", accounts:
 
     return {"name": name, "address": address, "accounts": list(accounts), "meters": list(meters), "jv": jv,
             "excluded": excluded, "reason": reason, "source": dict(source)}
+
+
+def unread_row(text: str, source: Mapping[str, Any]) -> dict[str, Any]:
+    """Stands in the rows for one that could not be read as a facility, with its text."""
+
+    return {"unread": True, "text": clean(text), "source": dict(source)}
 
 
 def _label(text: str) -> str:
@@ -82,9 +89,9 @@ _STATUS_KINDS = ("status", "in", "out")
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
 _WHEN = (rf"(?:,?\s*(?:in |on )?(?:(?:{_MONTH} (?:\d{{1,2}},? )?|\d{{1,2}} {_MONTH} )?(?:19|20)\d{{2}}|"
          r"(?:19|20)\d{2}-\d{2}(?:-\d{2})?|\d{1,2}/\d{1,2}/(?:\d{2}){1,2}))?")
-_REASON = (r"(?:sold|divested|closed|not owned|leased out|no operational control|no financial control|de minimis)"
-           rf"{_WHEN}")
-_NOTE_REASON = re.compile(rf"^{_REASON}\.?$")
+_REASON = (r"(?:sold|divested|closed|not owned|leased out|not controlled|no operational control|no financial control|"
+           rf"de minimis){_WHEN}")
+KNOWN_REASONS = re.compile(rf"^{_REASON}\.?(?:\s*[;,]\s*{_REASON}\.?)*$")
 _WITH_REASON = rf"(?:\s*(?:[-–—:;,]\s*(?P<a>{_REASON})|\(\s*(?P<b>{_REASON})\s*\)))?\s*\.?$"
 _SAYS_OUT = re.compile(rf"^(?:out[ -]of[ -]{_WHOLE}|excluded?(?: from {_WHOLE})?|not included(?: in {_WHOLE})?|"
                        rf"not in {_WHOLE}|outside (?:of )?{_WHOLE}){_WITH_REASON}")
@@ -113,7 +120,6 @@ _HARMLESS_NOTE = re.compile(
     rf"^(?:(?:prepared|reviewed|approved|updated|last updated|compiled) (?:by|on)\b.{{0,60}}|source: company records|"
     rf"(?:as of|date:?) (?:{_MONTH} )?(?:\d{{1,2}},? )?(?:19|20)\d{{2}}|page \d+(?: of \d+)?)\.?$")
 _ABOUT_STATUS = re.compile(r"\bstatus|\bscope\b|\bboundary\b|\bexclu|\binclu|\blegend\b|=")
-_LEGEND_SHEET = re.compile(r"\b(?:legend|key|notes?|read ?me|definitions?|glossary|instructions?|codes?)\b")
 # A register of something else by site. Its columns are usually unknown too; this is for one whose columns are not.
 _OTHER_SUBJECT = re.compile(
     r"\b(?:contacts?|customers?|suppliers?|vendors?|haul\w*|carriers?|trucks?|vehicles?|fleet|tanks?|hvac|cooling|"
@@ -124,30 +130,30 @@ _OTHER_SUBJECT = re.compile(
 
 # --- what the wide reading needs ------------------------------------------------------------------------------------
 _WIDE: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("name", re.compile(r"^(?:facility or site|facility/site|facility|site|building)(?: name)?$")),
+    ("name", re.compile(r"^(?:facility or site|facility site|facility|site|building)(?: name)?$")),
     ("address", re.compile(r"\baddress\b|^location$")),
-    ("account", re.compile(r"\b(?:account|acct)\b\.?\s*(?:number|no\.?|#|id)?s?$")),
-    ("meter", re.compile(r"\bmeter\b\s*(?:number|no\.?|#|id)?s?$")),
-    ("share", re.compile(r"joint venture|\bjv\b|ownership|equity (?:share|interest|%)")),
+    ("account", re.compile(r"\b(?:account|acct)(?: (?:number|no|id))?(?: ?s)?$")),
+    ("meter", re.compile(r"\bmeter(?: (?:number|no|id))?(?: ?s)?$")),
+    ("share", re.compile(r"\bjoint venture\b|\bjv\b|\bownership\b|\bequity\b")),
 )
 _PERCENT = re.compile(r"^(\d{1,3}(?:\.\d+)?)\s*(%?)$")
-_NOTE = re.compile(r"^(?:(?:notes?|source|date|version|disclaimer)\s*:|\*+\s|(?:prepared|reviewed|approved|updated|"
-                   r"last updated|compiled) (?:by|on)\b|as of\b|page \d+(?: of \d+)?$|end of (?:list|table|report|file)$)")
-_EXPLAINS = re.compile(r"^(?:status|legend)\b|^key\s*:|\bexclud|\binclud|\bout[ -]of[ -]scope\b|=")
+# What a facility's name does not have in a table the strict check understands: a mark, a colon, a word of an explanation.
+_EXPLAINS = re.compile(r"^\W|[:=]|^(?:status|legend)\b|\bexclud|\binclud|\bout[ -]of[ -]scope\b")
 _SENTENCE = re.compile(r"\b(?:is|are|was|were|has|have|been|refers?|means?|indicates?|shows?|applies)\b")
+_PLAIN_NUMBER = re.compile(r"^[$€£]?[\d.,\s]+%?$")
+_TITLE_OF_A_LIST = re.compile(r"\b(?:facilities|sites|locations|buildings|properties|lists?|register|inventory)\b")
 _TOTAL = re.compile(r"^(?:(?:grand )?totals?|sub[ -]?totals?)\s*:?$")
 # Not a facility's name, unless the row has an address, an account or a meter: such a row is counted as unread.
 _SUM_ROW = re.compile(r"^sub[ -]?totals?\b|\b(?:sub[ -]?)?totals?\s*:?$|^total (?:number of )?(?:facilities|sites|locations|"
                       r"buildings|properties)\b|^total \(|^(?:average|count|sum)\s*:?$")
 _PLACEHOLDER = re.compile(r"^(?:n/?a|tbd|tbc|none|nil|various|confidential|see notes?|[-–—]+)\.?$|^(?:copyright\b|©)")
-_LEGEND_WORD = re.compile(r"^(?:status|legend|key|notes?|scope(?: \d)?)\s*:?$")
-# The column names of another kind of table: two of them in a row end the facility table above.
+# The column names of another kind of table.
 _OTHER_HEADERS = frozenset((
     "month year date period quarter fuel usage consumption quantity amount unit units cost kwh mwh therms mmbtu source "
     "category supplier vendor invoice activity description contact email phone role version vehicle distance value").split()) | {
     "fuel type", "emission source", "source type", "start date", "end date", "service period", "vehicle type"}
-_NUMBER_HEADER = re.compile(r"^(?:#|(?:account|activity|asset|building|document|equipment|facility|location|meter|site|source|"
-                            r"unit|vehicle) (?:id|no\.?|number|type|code|name))$")
+_NUMBER_HEADER = re.compile(r"^(?:(?:account|activity|asset|building|document|equipment|facility|location|meter|site|source|"
+                            r"unit|vehicle) )?(?:id|no|number|type|code|name)$")
 # A quantity in a notes column: the file is then a record of usage by site, not a list of the sites.
 _USAGE = re.compile(r"^[\d,.]+$|\d\s*(?:[kmg]?wh|gj|mj|therms?|dth|(?:mm|m)?btu|[cm]cf|m3|gal(?:lon)?s?|lit(?:er|re)s?|kg|"
                     r"lbs?|pounds?|(?:metric |short )?tons?|tonnes?|miles?|km|co2e?)\b")
@@ -277,7 +283,7 @@ def _understood(grid: Grid, sheet: str, file_name: str, inventory: Inventory | N
             out = heading is not None and bool(_OUT_HEADING.match(key_of(heading)))
             table, columns, heading = _Table(header, out or (sheet_out and not tables), number - 1 if out else 0), header, None
             tables.append(table)
-        elif len(row) == 1 and not (table and len(table.columns) == 1 and not _is_text(row[0].text)):
+        elif len(row) == 1 and not (table and len(table.columns) == 1 and not _is_heading(row[0].text)):
             text = key_of(row[0].text)
             table, heading = None, None
             if _HARMLESS_NOTE.match(text) and not _ABOUT_STATUS.search(text):
@@ -296,17 +302,10 @@ def _understood(grid: Grid, sheet: str, file_name: str, inventory: Inventory | N
                 out = bool(_OUT_HEADING.match(heading))
                 table, heading = _Table(columns, out, number - 1 if out else 0), None
                 tables.append(table)
-            if _other_table(row) or not _strict_row(table, row):
+            if _heads_columns(row) or not _strict_row(table, row):
                 return None
             table.rows.append(row)
     return tables
-
-
-def _is_text(text: str) -> bool:
-    """A line about the table, not a facility's name, in a table of names only."""
-
-    said = key_of(text)
-    return bool(_NOTE.match(said) or _HARMLESS_NOTE.match(said) or _is_heading(said) or _explains(said))
 
 
 def _is_heading(text: str) -> bool:
@@ -316,31 +315,26 @@ def _is_heading(text: str) -> bool:
 
 
 def _strict_row(table: _Table, row: Sequence[Cell]) -> bool:
-    """One facility of its own: its name first seen here, nothing in a column with no header, every status known."""
+    """One facility of its own: not on an earlier row, nothing in a column with no header, every status known."""
 
     if any(c.column not in table.columns for c in row):
         return False
     names = [key_of(c.text) for c in table.of(row, "name")]
-    if not names or _legend_row(table, row, names[0]) or _explains(names[0]) or any(
-            p.search(names[0]) for p in (_PLACEHOLDER, _TOTAL, _SUM_ROW)):
+    if not names or any(p.search(names[0]) for p in (_PLACEHOLDER, _TOTAL, _SUM_ROW)) or any(
+            _explains(key_of(c.text)) for c in row if table.columns[c.column][0] not in ("notes", *_STATUS_KINDS)):
         return False
-    if any(key_of(c.text) == names[0] for r in table.rows for c in table.of(r, "name")):
-        return False
+    for other in table.rows:  # the same name again is one facility on two rows, unless both rows give their own address
+        places = {_label(" ".join(c.text for c in table.of(r, "address", "place"))) for r in (row, other)}
+        if key_of(table.of(other, "name")[0].text) == names[0] and (len(places) == 1 or "" in places):
+            return False
     return all(_says(*table.columns[c.column], c.text)[0] for c in table.of(row, *_STATUS_KINDS))
 
 
-def _legend_row(table: _Table, row: Sequence[Cell], name: str) -> bool:
-    """A row that explains the table's codes, not a facility: "Status | what it means", "E | Excluded from the visit"."""
-
-    others = [key_of(c.text) for c in row if table.columns[c.column][0] not in ("name", *_STATUS_KINDS)]
-    return bool(_LEGEND_WORD.match(name)) or (len(name) == 1 and any(_explains(t) or _ABOUT_STATUS.search(t) for t in others))
-
-
 def _is_text_sheet(grid: Grid, sheet: str) -> bool:
-    """A sheet with no table (a cover, notes): no row has more than a label and its value, and none is a header."""
+    """A sheet with no table (a cover, notes), however wide its lines are."""
 
-    rows = [grid.row(sheet, n) for n in grid.rows(sheet)]
-    return all(len(r) <= 2 and not (_strict_columns(r) or _other_table(r) or _wide_columns(r, sheet)) for r in rows)
+    return not any(_strict_columns(r) or _heads_columns(r) or _wide_columns(r, sheet) for r in (
+        grid.row(sheet, n) for n in grid.rows(sheet)))
 
 
 def _plain_line(text: str, inventory: Inventory | None) -> bool:
@@ -358,8 +352,6 @@ def _limited(grid: Grid, inventory: Inventory) -> bool:
 
     for sheet in grid.sheets:
         lines = [" ".join(c.text for c in grid.row(sheet, n)) for n in grid.rows(sheet)]
-        if _LEGEND_SHEET.search(_label(sheet)) and any(_ABOUT_STATUS.search(key_of(line)) for line in lines):
-            return True
         if any(len(grid.row(sheet, n)) <= 2 and _LIMITS.search(key_of(line)) for n, line in zip(grid.rows(sheet), lines)):
             return True
         if _is_text_sheet(grid, sheet) and not all(_plain_line(line, inventory) for line in lines):
@@ -381,7 +373,7 @@ def _left_out(grid: Grid, file_name: str, inventory: Inventory) -> tuple[dict[tu
                 said = [_says(*table.columns[c.column], c.text) for c in table.of(row, *_STATUS_KINDS)]
                 notes = [clean(c.text) for c in table.of(row, "notes")]
                 says = {s for s, _ in said}
-                if IN in says or not (table.left_out or OUT in says) or not all(_NOTE_REASON.match(key_of(n)) for n in notes):
+                if IN in says or not (table.left_out or OUT in says) or not all(KNOWN_REASONS.match(key_of(n)) for n in notes):
                     continue
                 reasons = [r.rstrip(".") for r in (*(r for _, r in said), *notes) if r]
                 out[(sheet, row[0].row)] = "; ".join(dict.fromkeys(reasons))
@@ -429,13 +421,30 @@ def grid_of(parser_output: Mapping[str, Any]) -> Grid:
     return grid
 
 
-def from_grid(grid: Grid, document_id: str, file_name: str | None,
-              inventory: Inventory = Inventory()) -> list[dict[str, Any]]:
-    """The facility rows of a workbook's facility tables, and an ``UNREAD`` for each row that could not be read."""
+def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: Inventory = Inventory(),
+              is_list: bool = False) -> dict[tuple[str, int], str | list[dict[str, Any]]]:
+    """What every filled row is, by sheet and row: ``HEADER`` (a title too), ``TOTAL``, or what it holds (its facilities, or
+    one ``unread_row``). Of the company's facility list (``is_list``) every sheet; of another workbook only the sheets with
+    a facility table or an address column."""
 
     left_out, headings = _left_out(grid, file_name or "", inventory)
     source = {"document_id": document_id, "file_name": file_name}
-    return [row for sheet in grid.sheets for row in _read_sheet(grid, sheet, source, left_out, headings)]
+    out: dict[tuple[str, int], str | list[dict[str, Any]]] = {}
+    for sheet in grid.sheets:
+        rows = {number: grid.row(sheet, number) for number in grid.rows(sheet)}
+        read = _read_sheet(rows, sheet, source, left_out, headings, inventory, is_list)
+        if is_list or read or any(len(row) > 1 and "address" in map(_wide_kind, row) for row in rows.values()):
+            for number, row in rows.items():
+                out[(sheet, number)] = read.get(number) or [unread_row(", ".join(c.text for c in row), source)]
+    return out
+
+
+def from_grid(grid: Grid, document_id: str, file_name: str | None, inventory: Inventory = Inventory(),
+              is_list: bool = False) -> list[dict[str, Any]]:
+    """The facilities of a workbook's rows, and an ``unread_row`` for each row that could not be read."""
+
+    return [entry for group in read_rows(grid, document_id, file_name, inventory, is_list).values()
+            if not isinstance(group, str) for entry in group]
 
 
 def _numbers(text: str) -> list[str]:
@@ -443,70 +452,16 @@ def _numbers(text: str) -> list[str]:
     return [p for p in parts if p and any(c.isdigit() for c in p) and ids.check_value(p) is None]
 
 
-def _share(cell: Cell | None) -> float | None:
+def _share(text: str) -> float | None:
     """A joint venture percentage as written: above 0 and below 100. A bare number of 1 or less is not guessed at."""
 
-    match = _PERCENT.match(cell.text.strip()) if cell else None
+    match = _PERCENT.match(text.strip())
     if not match:
         return None
     value = float(match.group(1))
     if not match.group(2) and value <= 1:
         return None
     return value if 0 < value < 100 else None
-
-
-def _wide_columns(row: Sequence[Cell], sheet: str) -> dict[str, list[int]] | None:
-    """The columns of a facility table's header: a facility name with an address, or on a sheet named as a facility list,
-    or in a header the strict check knows whole."""
-
-    columns = _wide_kinds(row)
-    if "name" not in columns:
-        return None
-    named = _LIST_SHEET.match(key_of(sheet)) or _OUT_HEADING.match(key_of(sheet))
-    return columns if "address" in columns or named or (len(row) > 1 and _strict_columns(row)) else None
-
-
-def _wide_kinds(row: Sequence[Cell]) -> dict[str, list[int]]:
-    columns: dict[str, list[int]] = {}
-    for cell in row:
-        label = key_of(cell.text).rstrip(":*")
-        if kind := next((k for k, pattern in _WIDE if pattern.search(label)), None):
-            columns.setdefault(kind, []).append(cell.column)
-    return columns
-
-
-def _header_labels(row: Sequence[Cell]) -> list[str]:
-    return [re.sub(r"\s*\(.*\)$", "", key_of(c.text)).rstrip(":*") for c in row]
-
-
-def _other_table(row: Sequence[Cell]) -> bool:
-    """Whether a header row is that of another kind of table."""
-
-    labels = _header_labels(row)
-    known = sum(1 for label in labels if label in _OTHER_HEADERS)
-    return known >= 2 or (known == 1 and any(_WIDE[0][1].match(label) for label in labels))
-
-
-def _is_column_name(label: str) -> bool:
-    if label in _OTHER_HEADERS or _NUMBER_HEADER.match(label):
-        return True
-    return not (_SAYS_OUT.match(label) or _SAYS_IN.match(label)) and (  # "In scope" is a status, not a header
-        any(p.search(label) for _, p in _WIDE) or any(p.match(_label(label)) for _, p in _COLUMNS))
-
-
-def _is_header(row: Sequence[Cell], columns: Mapping[str, list[int]], name_header: str) -> bool:
-    """Whether a row inside a facility table is the header of another table. "Building | 1 A St" or "Reno | Building" is a
-    facility: at least two cells must be column names, the one in the name column among them. A single cell must repeat
-    the name header, and a row with nothing in the name column must head a facility name and an address."""
-
-    labels = _header_labels(row)
-    names = {c.column for c in row} & set(columns["name"])
-    if not names:
-        return {"name", "address"} <= set(_wide_kinds(row))
-    if len(row) == 1:
-        return labels[0] == name_header or (labels[0].endswith(" name") and bool(_WIDE[0][1].match(labels[0])))
-    known = {c.column for c, label in zip(row, labels) if _is_column_name(label)}
-    return len(known) >= 2 and names <= known
 
 
 def _explains(text: str) -> bool:
@@ -517,59 +472,134 @@ def _explains(text: str) -> bool:
     return bool(_EXPLAINS.search(said)) or (len(said.split()) >= 4 and bool(_SENTENCE.search(said)))
 
 
-def _read_sheet(grid: Grid, sheet: str, source: Mapping[str, Any], left_out: Mapping[tuple[str, int], str],
-                headings: Collection[tuple[str, int]]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    columns: dict[str, list[int]] | None = None  # of the facility table the row is in, or None outside of one
-    name_header = ""
-    numbers = grid.rows(sheet)
-    for index, number in enumerate(numbers):
-        row = grid.row(sheet, number)
-        if columns is None or _is_header(row, columns, name_header):
-            found = _wide_columns(row, sheet)
-            if found is None and columns is not None and not _other_table(row):
-                kinds = _wide_kinds(row)
-                found = kinds if "name" in kinds else columns  # an unknown header: what follows is still read or counted
-            columns = found
-            name_header = next((_header_labels([c])[0] for c in row if found and c.column == found.get("name", [0])[0]), name_header)
-        elif len(row) == 1:
-            text = key_of(row[0].text)
-            following = grid.row(sheet, numbers[index + 1]) if index + 1 < len(numbers) else []
-            # A line with a blank row above it and a header right below it is the next table's title.
-            title = bool(following) and number > numbers[index - 1] + 1 and _is_header(following, columns, name_header)
-            if not (title or (sheet, number) in headings or _TOTAL.match(text) or _NOTE.match(text)):
-                out.append(dict(UNREAD) if _explains(text) else _facility(columns, row, sheet, source, left_out))
-        elif not _total_row(columns, row):
-            out.append(_facility(columns, row, sheet, source, left_out))
+def _wide_kind(cell: Cell) -> str:
+    return next((kind for kind, pattern in _WIDE if pattern.search(_label(cell.text))), "")
+
+
+def _is_column_name(text: str) -> bool:
+    label = _label(text)
+    return text == "#" or label in _OTHER_HEADERS or bool(_NUMBER_HEADER.match(label)) or (
+        not _is_status(text) and any(p.match(label) for _, p in _COLUMNS))
+
+
+def _is_status(text: str) -> bool:
+    """"Included" and "In scope" are values, although a column can have such a name."""
+
+    return bool(_SAYS_OUT.match(key_of(text)) or _SAYS_IN.match(key_of(text)))
+
+
+def _heads_columns(row: Sequence[Cell]) -> bool:
+    """Whether a row is a header, of any table: its first cell and another are column names. "Building | 1 A St" is not."""
+
+    return _is_column_name(row[0].text) and sum(_is_column_name(c.text) for c in row) > 1
+
+
+def _wide_columns(row: Sequence[Cell], sheet: str, is_list: bool = False) -> bool:
+    """Whether a row is the header of a facility table: a facility name with an address, or in a facility list or on a sheet
+    named as one, or in a header the strict check knows whole."""
+
+    kinds = {_wide_kind(c) for c in row}
+    named = is_list or _LIST_SHEET.match(key_of(sheet)) or _OUT_HEADING.match(key_of(sheet))
+    return "name" in kinds and bool("address" in kinds or (len(row) > 1 and _strict_columns(row)) or (
+        named and _is_column_name(row[0].text) and any(_COLUMNS[0][1].match(_label(c.text)) for c in row)))
+
+
+def _is_title(row: Sequence[Cell], inventory: Inventory) -> bool:
+    """One line with nothing but known words, that names a list of places or the company."""
+
+    label = _label(row[0].text)
+    return len(row) == 1 and _known_title(row[0].text, inventory) and bool(
+        _TITLE_OF_A_LIST.search(label) or (inventory.company and inventory.company in label))
+
+
+def _lists(header: Sequence[Cell]) -> list[dict[int, str]]:
+    """The columns of each list of a header, column -> kind. The next list starts at a name or address header seen before,
+    or at an unknown one after an empty column."""
+
+    out: list[dict[int, str]] = [{}]
+    seen: set[str] = set()
+    for cell in header:
+        kind, label = _wide_kind(cell), _label(cell.text)
+        apart = bool(out[-1]) and cell.column - 1 not in out[-1] and not kind and not _is_column_name(cell.text)
+        if apart or (kind in ("name", "address") and label in seen):
+            out.append({})
+            seen = set()
+        seen.add(label)
+        out[-1][cell.column] = kind
     return out
 
 
-def _placed(columns: Mapping[str, list[int]], row: Sequence[Cell]) -> bool:
-    return bool({c.column for c in row} & {c for kind in ("address", "account", "meter") for c in columns.get(kind, [])})
+def _read_sheet(rows: dict[int, list[Cell]], sheet: str, source: Mapping[str, Any],
+                left_out: Mapping[tuple[str, int], str], headings: Collection[tuple[str, int]], inventory: Inventory,
+                is_list: bool) -> dict[int, str | list[dict[str, Any]]]:
+    """The rows of a sheet that are understood. A row that is not in the answer is unread."""
+
+    heads: set[int] = set()  # rows that can be a facility table's header
+    titles: set[int] = set()  # lines with such a header below them
+    below = False
+    for number, row in reversed(rows.items()):
+        if _wide_columns(row, sheet, is_list):
+            heads.add(number)
+        elif below and _is_title(row, inventory):
+            titles.add(number)
+        below = number in heads or number in titles
+
+    out: dict[int, str | list[dict[str, Any]]] = {}
+    header: dict[int, str] | None = None  # of the table the row is in: column -> its name; None outside of one
+    lists: list[dict[int, str]] = []
+    names_only = False  # no row of the table has more than a name: one cell is then a name, else it can be any line
+    last = 0
+    for number, row in rows.items():
+        labels = {c.column: _label(c.text) for c in row}
+        names_only = names_only and number == last + 1
+        last = number
+        if (sheet, number) in headings or number in titles:
+            out[number] = HEADER
+        elif header is not None and (labels == header or (
+                len(row) == 1 and lists[0].get(row[0].column) == "name" and _strict_columns(row))):
+            out[number] = HEADER  # the same header again
+        elif number in heads and (header is None or (_strict_columns(row) and not any(_is_status(c.text) for c in row))):
+            header, lists = labels, _lists(row)
+            under = [rows[n] for n in takewhile(lambda n: n not in heads, (n for n in rows if n > number))]
+            names_only = all(len(r) == 1 for r in under)
+            # "Building | 1 A St" may be a facility, and "Site name | Kent" over "Address | 1 A St" a form: such a header is
+            # used, and counted as unread.
+            if _strict_columns(row) or ("address" in map(_wide_kind, row) and under
+                                        and not any(_is_column_name(r[0].text) for r in under)):
+                out[number] = HEADER
+        elif header is None:
+            continue
+        elif len(row) > 1 and (_heads_columns(row) or any(_is_column_name(c.text) and (
+                header.get(c.column) == labels[c.column] or (_wide_kind(c) != "name" and any(
+                    columns.get(c.column) == "name" for columns in lists))) for c in row)):
+            header = None  # another table: its rows are unread, until a header we can read
+        elif _TOTAL.match(key_of(row[0].text)) and all(_PLAIN_NUMBER.match(c.text) for c in row[1:]):
+            out[number] = TOTAL
+        elif (len(row) > 1 or names_only) and labels.keys() <= header.keys():
+            found = [_facility(columns, [c for c in row if c.column in columns], sheet, source, left_out)
+                     for columns in lists if labels.keys() & columns.keys()]
+            if all(found):
+                out[number] = [f for f in found if f]
+    return out
 
 
-def _total_row(columns: Mapping[str, list[int]], row: Sequence[Cell]) -> bool:
-    """A plain "Total" or "Subtotal" row: the word is its name, or its first cell when it has no name."""
+def _facility(columns: Mapping[int, str], cells: Sequence[Cell], sheet: str, source: Mapping[str, Any],
+              left_out: Mapping[tuple[str, int], str]) -> dict[str, Any] | None:
+    """The facility of one row of a list, or None when the row does not name exactly one."""
 
-    name = next((c for c in row if c.column in columns["name"]), None)
-    return bool(_TOTAL.match(key_of((name or row[0]).text))) and not (name and _placed(columns, row))
+    def texts(kind: str) -> list[str]:
+        return [c.text for c in cells if columns[c.column] == kind]
 
-
-def _facility(columns: Mapping[str, list[int]], row: Sequence[Cell], sheet: str, source: Mapping[str, Any],
-              left_out: Mapping[tuple[str, int], str]) -> dict[str, Any]:
-    """The facility of one row, or ``UNREAD`` when the row does not name one."""
-
-    cells = {c.column: c for c in row}
-    name_cell = next((cells[c] for c in columns["name"] if c in cells), None)
-    text = key_of(name_cell.text) if name_cell else ""
-    if name_cell is None or any(p.search(text) for p in (_PLACEHOLDER, _OUT_HEADING, _TOTAL, _NOTE)) or (
-            _SUM_ROW.search(text) and not _placed(columns, row)):
-        return dict(UNREAD)
-    name, place = clean(name_cell.text), (sheet, name_cell.row)
+    names = [c for c in cells if columns[c.column] == "name"]
+    text = key_of(names[0].text) if len(names) == 1 else ""
+    if not text or any(p.search(text) for p in (_PLACEHOLDER, _OUT_HEADING, _TOTAL)) or (
+            _SUM_ROW.search(text) and not (texts("address") or texts("account") or texts("meter"))):
+        return None
+    name, place = clean(names[0].text), (sheet, names[0].row)
     return row_of(
-        name, {**source, "quote": name, "source_reference": {"sheet_name": sheet or None, "cell_or_range": name_cell.ref}},
-        address=", ".join(clean(cells[c].text) for c in columns.get("address", []) if c in cells)[:MAX_TEXT],
-        accounts=[n for c in columns.get("account", []) if c in cells for n in _numbers(cells[c].text)],
-        meters=[n for c in columns.get("meter", []) if c in cells for n in _numbers(cells[c].text)],
-        jv=next((s for s in (_share(cells.get(c)) for c in columns.get("share", [])) if s is not None), None),
+        name, {**source, "quote": name, "source_reference": {"sheet_name": sheet or None, "cell_or_range": names[0].ref}},
+        address=", ".join(map(clean, texts("address")))[:MAX_TEXT],
+        accounts=[n for t in texts("account") for n in _numbers(t)],
+        meters=[n for t in texts("meter") for n in _numbers(t)],
+        jv=next((s for t in texts("share") if (s := _share(t)) is not None), None),
         excluded=place in left_out, reason=left_out.get(place, ""))

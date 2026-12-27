@@ -35,6 +35,16 @@ export function facilityAnchor(f: Pick<FacilityOption, "facilityId" | "name">): 
   return `name-${slug || "none"}`;
 }
 
+const SHOWN_CHARACTERS = 40;
+
+/** "3 rows in Sites.xlsx could not be read: 'As of Right Mall', 'Source: Boise' and 1 more." */
+function unreadNote({ file_name, count, rows }: NonNullable<FacilityList["unread_rows"]>[number]): string {
+  const what = file_name === null ? (count === 1 ? "entry" : "entries") : count === 1 ? "row" : "rows";
+  const shown = rows.map((text) => `'${text.length > SHOWN_CHARACTERS ? `${text.slice(0, SHOWN_CHARACTERS).trimEnd()}…` : text}'`).join(", ");
+  const more = count > rows.length ? ` and ${count - rows.length} more` : "";
+  return `${count} ${what} in ${file_name ?? "the excluded facilities"} could not be read: ${shown}${more}.`;
+}
+
 const OPERATIONAL = "Operational Control";
 const FINANCIAL = "Financial Control";
 
@@ -259,7 +269,7 @@ export function FacilitiesEditor({
             ))}
           </ul>
         ) : null}
-        {list?.unread ? <span className="s1-muted">{list.unread === 1 ? "1 row" : `${list.unread} rows`} in the company&apos;s documents could not be read.</span> : null}
+        {list?.unread_rows?.map((file, i) => <span className="s1-muted" key={i}>{unreadNote(file)}</span>)}
         {list?.unread_documents?.length ? <span className="s1-muted">{list.unread_documents.join(", ")} could not be read.</span> : null}
         {list?.blocked_by?.length ? (
           <span className="s1-muted">Replace or set aside {list.blocked_by.join(", ")} to accept the updated facility list.</span>

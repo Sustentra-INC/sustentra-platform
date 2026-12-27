@@ -1,5 +1,13 @@
 # Changelog
 
+## The company's facility list says which rows it could not read (PRO-121, 27 Dec 2026)
+
+No migration. `GET .../methodology-review` has `facility_list` (see `methodology-review.md`): the facilities read from the company's documents, those it leaves out, and what was not read.
+
+- Every filled row of a facility list is a facility, a header or title, a plain total, or unread. `unread` counts the unread ones and `unread_rows` gives them by file with the text of the first three. While there is one, `excluded` is empty.
+- `repeated` counts the rows that name a facility again. One name at two addresses is two facilities, neither excluded.
+- An entry `Name (reason)` of the exclusions item leaves a facility out only for a reason we know; any other is counted as unread.
+
 ## One grid region per facility (PRO-121, 27 Dec 2026)
 
 No migration, no route or shape change. **A figure moves only for a facility whose two stored regions differ.**

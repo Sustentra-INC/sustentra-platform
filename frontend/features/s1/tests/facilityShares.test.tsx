@@ -241,8 +241,19 @@ describe("An accepted company list (PRO-121)", () => {
   });
 
   it("says which rows and documents could not be read", () => {
-    show({ unread: 1, unread_documents: ["Old.xlsx"], blocked_by: ["Sites.xlsx"] });
-    expect(screen.getByText("1 row in the company's documents could not be read.")).toBeTruthy();
+    show({
+      unread: 7,
+      unread_rows: [
+        { file_name: "Sites.xlsx", count: 5, rows: ["* Kent plant", "As of Right Mall", "Riverside Distribution Center North, 1 Industrial Parkway"] },
+        { file_name: "List.pdf", count: 1, rows: ["9 Port Way"] },
+        { file_name: null, count: 1, rows: ["Reno (still counted)"] },
+      ],
+      unread_documents: ["Old.xlsx"],
+      blocked_by: ["Sites.xlsx"],
+    });
+    expect(screen.getByText("5 rows in Sites.xlsx could not be read: '* Kent plant', 'As of Right Mall', 'Riverside Distribution Center North, 1 I…' and 2 more.")).toBeTruthy();
+    expect(screen.getByText("1 row in List.pdf could not be read: '9 Port Way'.")).toBeTruthy();
+    expect(screen.getByText("1 entry in the excluded facilities could not be read: 'Reno (still counted)'.")).toBeTruthy();
     expect(screen.getByText("Old.xlsx could not be read.")).toBeTruthy();
     expect(screen.getByText("Replace or set aside Sites.xlsx to accept the updated facility list.")).toBeTruthy();
   });
