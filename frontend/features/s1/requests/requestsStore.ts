@@ -20,6 +20,8 @@ export interface AskDraft {
   period: string | null;
   arrival?: string | null;
   sourcePage?: number | null;
+  /** `calculation_line` only. */
+  lineKey?: string | null;
   type: RequestType;
   whatIsNeeded: string;
   raisedByName: string;
@@ -107,6 +109,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
         period: draft.period,
         sourcePage: draft.sourcePage ?? null,
         arrival: draft.arrival ?? null,
+        ...(draft.lineKey ? { lineKey: draft.lineKey } : {}),
       },
       raisedByName: draft.raisedByName,
       raisedByLogin: draft.raisedByLogin,
