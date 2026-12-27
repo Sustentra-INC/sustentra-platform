@@ -42,7 +42,7 @@ describe("one row per accepted record", () => {
   it("shows a quantity as its document prints it, and a second one with it", () => {
     const readings = [{ documentId: "feb", methodologyFieldId: "activity_quantity", value: "128.4", unit: "MMBtu", rawText: "1,284", asPrinted: { value: "1,284", unit: "therm", converted: true } } as unknown as ReviewValue];
     const [r] = acceptedRows(schedule([record({ activity_quantity: [{ number: 128.4, unit: "MMBtu" }, { number: 1246, unit: "ccf" }] })]), [], readings);
-    expect(r.quantities.map((q) => q.text)).toEqual(["1,284 therm", "1246 ccf"]);
+    expect(r.quantities.map((q) => q.text)).toEqual(["1,284 therm", "1,246 ccf"]);
   });
 
   it("leaves out what is empty; a real 0 stays", () => {
@@ -67,7 +67,7 @@ describe("the table", () => {
     cleanup();
     draw([record({ other_values: [{ label: "Heat content (HHV)", number: 1036, unit: "Btu/scf", value: null }, { label: "Meter set", number: null, unit: null, value: "North yard" }], description: "Split between two buildings" })]);
     expect(headers()).toEqual(["Period / Date", "Activity quantity", "Other values", "Description", "Source", "Accepted by"]);
-    expect(screen.getByRole("table")).toHaveTextContent("Heat content (HHV): 1036 Btu/scfMeter set: North yardSplit between two buildings");
+    expect(screen.getByRole("table")).toHaveTextContent("Heat content (HHV): 1,036 Btu/scfMeter set: North yardSplit between two buildings");
   });
 
   it("each value opens the document at that value, and the file icon opens the file", () => {

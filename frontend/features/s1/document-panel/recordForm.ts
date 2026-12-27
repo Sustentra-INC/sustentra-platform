@@ -142,11 +142,17 @@ function printedPairs(readings: ReviewValue[]): PrintedPair[] {
   });
 }
 
+/** "1975" -> "1,975": a number the document does not print is shown with the thousands commas a reviewer types. */
+function grouped(number: string): string {
+  const [, whole, rest] = /^(\d{4,})(\.\d+)?$/.exec(number) ?? [];
+  return whole ? `${whole.replace(/\B(?=(\d{3})+$)/g, ",")}${rest ?? ""}` : number;
+}
+
 function showPair(slot: string, pair: RecordPair, printed: PrintedPair[]): FormPair {
   const number = pair.number === null ? "" : String(pair.number);
   const unit = pair.unit ?? "";
   const as = printed.find((p) => p.slot === slot && sameNumber(p.value, toNumber(number)) && sameWord(p.unit, unit));
-  return { number: as?.number ?? number, unit: as?.printedUnit ?? unit, numberLocation: pair.number_location, unitLocation: pair.unit_location };
+  return { number: as?.number ?? (slot || unit ? grouped(number) : number), unit: as?.printedUnit ?? unit, numberLocation: pair.number_location, unitLocation: pair.unit_location };
 }
 
 /** A quantity as its document prints it ("1,284" therm for 128.4 MMBtu); as given when the read has none like it. `field`: the read's name for it. */

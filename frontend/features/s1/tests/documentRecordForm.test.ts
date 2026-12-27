@@ -60,7 +60,7 @@ describe("a record in the boxes", () => {
   });
 
   it("leaves a figure the read has nothing like as it is given", () => {
-    expect(asPrinted("activity_quantity", "2131", "ccf", [QUANTITY])).toEqual({ number: "2131", unit: "ccf" });
+    expect(asPrinted("activity_quantity", "2131", "ccf", [QUANTITY])).toEqual({ number: "2,131", unit: "ccf" });
     expect(asPrinted("activity_quantity", "128.4", "MMBtu", [QUANTITY])).toEqual({ number: "1,284", unit: "therm" });
   });
 
@@ -70,6 +70,14 @@ describe("a record in the boxes", () => {
 });
 
 describe("numbers and dates", () => {
+  it("shows a number the document does not print with thousands commas, and never a year or an id", () => {
+    expect(asPrinted("activity_quantity", "1975", "therm", []).number).toBe("1,975");
+    expect(asPrinted("activity_quantity", "1234567.5", "therm", []).number).toBe("1,234,567.5");
+    expect(asPrinted("activity_quantity", "975", "therm", []).number).toBe("975");
+    expect(asPrinted("model_year", "2019", "", []).number).toBe("2019");
+    expect(asPrinted("account_number", "55211234", "", []).number).toBe("55211234");
+  });
+
   it("takes digits with a point and thousands commas, and nothing else", () => {
     for (const ok of ["5130", "5,130", "1,284.5", "0"]) expect(isNumberText(ok), ok).toBe(true);
     for (const bad of ["", "5,13", "abc", "1.2.3", "-4", "5 130", "1e5"]) expect(isNumberText(bad), bad).toBe(false);

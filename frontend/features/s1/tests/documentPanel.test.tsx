@@ -382,11 +382,11 @@ describe("nothing typed is lost", () => {
     await ready();
     server.record = { ...RECORD, quantity: { ...RECORD.quantity, number: 2200 } };
     type("Fuel quantity", "1,300");
-    expect(await screen.findByText("The record changed before your changes were saved: Fuel quantity is now 2200 therm.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("The record changed before your changes were saved: Fuel quantity is now 2,200 therm.", undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(server.puts).toHaveLength(0);
     expect(box("Fuel quantity")).toHaveValue("1,300");
     press("Use the changed record");
-    expect(box("Fuel quantity")).toHaveValue("2200");
+    expect(box("Fuel quantity")).toHaveValue("2,200");
     press("Undo");
     expect(box("Fuel quantity")).toHaveValue("1,300");
   });
