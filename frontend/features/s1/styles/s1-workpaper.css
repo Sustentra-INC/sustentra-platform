@@ -3970,7 +3970,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-sch-crumbs__here { font-weight: var(--weight-medium); color: var(--ink); }
 .s1-sch-meta__kind { font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); }
 .s1-sch-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--text-md); color: var(--ink-2); }
-.s1-sch-head__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.s1-sch-head__actions { margin-inline-start: auto; justify-content: flex-end; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .s1-sch-head__open { height: var(--page-action-h); gap: var(--sp-1-5); border-radius: var(--r-card-sm); font-size: var(--text-md); font-weight: var(--weight-strong); }
 .s1-sch-head__open { padding: 0 var(--sp-4); }
 
