@@ -596,6 +596,18 @@ async def get_methodology_review(
     }
 
 
+@router.get("/engagements/{engagement_id}/methodology-review/boundary-approach", response_model=dict[str, Any])
+async def get_boundary_approach(
+    engagement_id: str,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """PRO-125: the accepted organizational boundary approach, else ``null``. Small: the header reads it."""
+
+    engagement = await _visible(db, engagement_id, user)
+    return {"approach": await consolidation_basis.accepted_approach(db, engagement["id"])}
+
+
 @router.get("/engagements/{engagement_id}/methodology-review/auto-read", response_model=dict[str, Any])
 async def get_auto_read(
     engagement_id: str,

@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from typing import Any
 
+from backend.app.core.security_primitives import hash_token
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     BASE,
+    ORG_B,
     _admin,
     call,
     create,
@@ -85,3 +88,24 @@ def test_a_share_outside_0_to_100_is_refused_and_readers_cannot_accept() -> None
     assert save_shares(eid, 140, None).status_code == 422
     approach(eid, "Operational Control")
     assert accept(eid, "b_member").status_code == 404
+
+
+def test_the_header_reads_only_the_accepted_boundary_approach() -> None:
+    eid = create()["id"]
+
+    def read(token: str = "a_member") -> Any:
+        return call("GET", f"{BASE}/{eid}/methodology-review/boundary-approach", token)
+
+    assert read().json() == {"approach": None}
+    suggest(eid, "consolidation_approach", {**SUGGESTION, "value": "Operational Control"})
+    assert read().json() == {"approach": None}  # suggested, not accepted
+    assert act(eid, "consolidation_approach", "accept").status_code == 200
+    assert read().json() == {"approach": "Operational Control"}
+    assert read("b_member").status_code == 404
+    other_admin, token = uuid.uuid4(), "b_admin"
+    asyncio.run(_admin("INSERT INTO users (id, org_id, email, role) VALUES ($1, $2, 'admin@beta.test', 'org_admin')",
+                       other_admin, ORG_B))
+    asyncio.run(_admin("INSERT INTO sessions (user_id, org_id, token_hash, created_at, expires_at, last_seen_at) "
+                       "VALUES ($1, $2, $3, now(), now() + interval '1 day', now())",
+                       other_admin, ORG_B, hash_token(token)))
+    assert read(token).status_code == 404

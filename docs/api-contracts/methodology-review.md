@@ -159,6 +159,10 @@ Conventions:
 - Errors: `409 {code, message}`: `no_approach_confirmed` ("Accept the organizational boundary approach first."), `no_facilities`, `facility_share_missing` ("Enter a share for every facility before accepting: ..."), `facility_list_changed` (no list sent, one from an older read, or not the list the server has), `facility_share_not_allowed` (a sent share the approach does not allow). `422`: a facility with no name ("Every facility needs a name."), `facility_list_too_large` (the list is over its 420 KB cap). `409 busy_try_again` under contention.
 - Shares are saved with the facility list through `PATCH /engagements/{id}` (`settings.facilities[].sharePct` and `jointVenturePct`, 0 to 100). The recalculation reads a saved share at once; it does not wait for this Accept.
 
+## GET /api/v1/engagements/{engagement_id}/methodology-review/boundary-approach  `[PRO-125]`
+
+The accepted organizational boundary approach, for the header's Details. Who: readers. Response `200`: `{"approach": "Operational Control"}`, or `{"approach": null}` while none is accepted (an edited value waiting for Accept is not accepted). Unknown or invisible engagement: 404.
+
 ## GET /api/v1/engagements/{engagement_id}/methodology-review/auto-read  `[live on staging]`
 
 Small status, polled while a read is running (about every 3 seconds).

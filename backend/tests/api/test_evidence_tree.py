@@ -79,7 +79,9 @@ def test_a_reader_gets_the_tree(act_as, wired: FakeStore) -> None:
         response = client.get("/v1/engagements/ENG-1/evidence-tree")
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"blocks", "facilities", "lines", "set_aside", "vehicle_groups", "anchors_for_contractual"}
+    assert set(body) == {"blocks", "facilities", "lines", "set_aside", "vehicle_groups", "anchors_for_contractual",
+                         "value_totals"}
+    assert body["value_totals"] == {"accepted": 6, "to_review": 0}
     assert body["anchors_for_contractual"] == "company" and body["vehicle_groups"] == []
     assert set(body["blocks"]) == {"summary", "summary_counts", "summary_folders", "unassigned", "unassigned_counts", "supporting",
                                    "summary_pendingFromRequests", "summary_superseded", "unassigned_pendingFromRequests",
