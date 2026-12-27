@@ -45,9 +45,9 @@ def test_ar5_versus_ar6_changes_the_ch4_and_n2o_contribution_on_a_natural_gas_li
     assert (ar5["gwp_set"], ar6["gwp_set"]) == ("AR5", "AR6")
     # The hub-level arithmetic for 28,100 MMBtu (the demo golden): CH4 0.0281 t, N2O 0.00281 t
     ref = default_emission_factor_reference()
-    assert 0.0281 * ref.gwp("CH4", "AR5").value == pytest.approx(0.7868)
+    assert 0.0281 * ref.gwp("CH4", "AR5", "stationary_combustion").value == pytest.approx(0.7868)
     assert 0.00281 * ref.gwp("N2O", "AR5").value == pytest.approx(0.74465)
-    assert 0.0281 * ref.gwp("CH4", "AR6").value == pytest.approx(0.7587)
+    assert 0.0281 * ref.gwp("CH4", "AR6", "stationary_combustion").value == pytest.approx(0.7587)
     assert 0.00281 * ref.gwp("N2O", "AR6").value == pytest.approx(0.76713)
 
 
