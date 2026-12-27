@@ -1881,7 +1881,9 @@ class EngagementRecalculationService:
         names = {facility_anchor_id(f): f.get("name") for f in self._facilities}
         for part in contributions:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, part) if filing is not None else None
-            anchor = line.anchor_id if line is not None and line.anchor_kind == "facility" else None
+            if line is not None and line.anchor_kind != "facility":
+                return False  # counted on a vehicle group's line, in full, whatever facility the record names
+            anchor = line.anchor_id if line is not None else None
             if anchor is None:
                 setup = self._setup_facility(part.record)
                 anchor = facility_anchor_id(setup) if setup else None
@@ -2838,7 +2840,7 @@ class EngagementRecalculationService:
                 return False
             reads = [backend.get(node.basis) or backend.get("location")
                      for backend in (rollup.SOURCE_BY_KEY[t.split(":", 1)[1]].backend for t in node.terms)]
-            return any(reads) and not any(name in gated for name in reads)
+            return not any(name in gated for name in reads)
 
         for key, node in response["rollup"]["nodes"].items():
             if node.get("scope") not in scopes or worked_beside(key):

@@ -292,7 +292,7 @@ function lineState(result: Recalculation, out: Output | null, node: NodeValue, s
   const awaiting = awaitingMethodology(result, sources);
   if (awaiting) return awaiting;
   const scope = boxCategories(spec.box);
-  if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) {
+  if (noFactor(node) || (out?.reason ?? node.reason) === FACTOR_NOT_AVAILABLE) {
     const own = spec.categories.some((c) => result.categories[c]?.total_co2e === null || result.methodology_gate?.categories[c]);
     return missingFactorState(result, own ? spec.categories : scope);
   }
@@ -751,11 +751,11 @@ const BOX_SPECS: { box: ResultBoxKey; output: string; categories: CategoryKey[];
   },
 ];
 
-/** "Counted as 0 (not calculated yet): process sources, agricultural sources". */
 function boxCategories(box: ResultBoxKey): CategoryKey[] {
   return BOX_SPECS.find((s) => s.box === box)?.categories ?? [];
 }
 
+/** "Counted as 0 (not calculated yet): process sources, agricultural sources". */
 function countedAsZero(items: RollupMissing[]): string[] {
   const byReason = new Map<string, string[]>();
   for (const item of items) {

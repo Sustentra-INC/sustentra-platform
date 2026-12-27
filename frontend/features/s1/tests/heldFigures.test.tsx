@@ -41,6 +41,27 @@ describe("a category worked beside a held one", () => {
   });
 });
 
+describe("lines that no missing factor touches, in a held scope", () => {
+  it.each([
+    ["mobileLacking", "s1-process"],
+    ["mobileLacking", "s1-agricultural"],
+    ["heatingLacking", "s2l-cooling"],
+    ["heatingLacking", "s2m-cooling"],
+  ] as const)("%s: %s says it is not calculated yet, not that a factor is not available", (name, id) => {
+    expect(lineOf(cases[name], id).state).toMatchObject({ label: "Not calculated yet" });
+  });
+
+  it.each(["s2l-heating", "s2m-heating"])("%s is held and says why", (id) => {
+    const basis = id.startsWith("s2m") ? "market" : "location";
+    const line = lineOf(cases.heatingLacking, id);
+    expect(line.recomputed).toBeNull();
+    expect(line.state).toMatchObject({
+      label: "Not available",
+      detail: cases.heatingLacking.methodology_gate!.categories[`purchased_heating_${basis}_based`].message,
+    });
+  });
+});
+
 describe("an empty market-based facility figure", () => {
   it("says why beside it, not that there is no data quality signal", () => {
     const facilities = lineOf(cases.mobileLacking, "s2m-electricity").facilities!;
