@@ -582,8 +582,9 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
         if any(math.isnan(mass) for mass in line.mass_t.values()):
             line.flags.append(NO_RESIDUAL_FLAG)
         lines.append(line)
+    residual_mix = {"residual_mix": True} if any(f.residual is not None for f in facilities) else {}
     return _category("purchased_electricity_market_based", lines, ref, flags=flags, gwp_set=gwp_set,
-                     details={"covered_mwh": covered, "total_mwh": total_mwh, "coverage": coverage,
+                     details={**residual_mix, "covered_mwh": covered, "total_mwh": total_mwh, "coverage": coverage,
                               "coverage_steps": [asdict(s) for s in coverage_steps]})
 
 

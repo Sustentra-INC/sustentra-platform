@@ -241,14 +241,20 @@ const AWAITING_METHODOLOGY_DETAIL = "Awaiting Accept on Methodology review: acce
  * The gate's message when these sources have evidence worked whose CO₂e waits for Accept on Methodology review
  * (the rollup says so with `awaiting_methodology`); null otherwise. Said once, by the category or scope it covers.
  */
-function awaitingMethodology(result: Recalculation, sources: RollupSourceKey[]): string | null {
+function awaitingMethodology(result: Recalculation, sources: RollupSourceKey[]): ResultState | null {
   const waiting = sources.map((s) => result.rollup?.categories[s]).filter((c): c is RollupCategory => c?.status === "awaiting_methodology");
   if (!waiting.length) return null;
-  return Array.from(new Set(waiting.map((c) => c.message).filter(Boolean))).join(" ") || AWAITING_METHODOLOGY_DETAIL;
+  const detail = Array.from(new Set(waiting.map((c) => c.message).filter(Boolean))).join(" ") || AWAITING_METHODOLOGY_DETAIL;
+  // The source is accepted and has no factor: nothing on Methodology review is waiting for an accept.
+  const lacking = waiting.every((c) => c.reason === FACTOR_NOT_AVAILABLE);
+  return { tone: "open", label: lacking ? "Not available" : "Awaiting Methodology accept", detail };
 }
 
-function awaitingState(detail: string): ResultState {
-  return { tone: "open", label: "Awaiting Methodology accept", detail };
+/** A total held for a missing factor: the gate's own sentence when it has one, else the market-based one. */
+function missingFactorState(result: Recalculation): ResultState {
+  const held = Object.values(result.methodology_gate?.categories ?? {}).filter((c) => c.reason === FACTOR_NOT_AVAILABLE);
+  const detail = Array.from(new Set(held.map((c) => c.message))).join(" ");
+  return detail ? { ...NO_FACTOR_STATE, detail } : NO_FACTOR_STATE;
 }
 
 /** A line's state from its node and sources; none when its numbers say it all. */
@@ -256,8 +262,8 @@ function lineState(result: Recalculation, out: Output | null, node: NodeValue, s
   if (out?.locked || node.locked) return LOCKED_STATE;
   if (out?.status === "not_in_scope") return NOT_IN_SCOPE;
   const awaiting = awaitingMethodology(result, sources);
-  if (awaiting) return awaitingState(awaiting);
-  if (noFactor(node)) return NO_FACTOR_STATE;
+  if (awaiting) return awaiting;
+  if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) return missingFactorState(result);
   const words = listed(sources.map((s) => SOURCE_WORDS[s]));
   if (node.status === "not_available") {
     const reasons = new Set([...node.missing, ...node.countedAsZero].map((m) => m.reason));
@@ -660,7 +666,7 @@ function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
   const locked = Boolean(out?.locked || node.locked);
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
   const facilities = waiting
-    ? awaitingFacilities(result.calculation_lines ?? [], spec, waiting)
+    ? awaitingFacilities(result.calculation_lines ?? [], spec, waiting.detail ?? "")
     : key && !locked
       ? breakdown(result, key, spec.sources[0], spec.box === "scope1")
       : [];
@@ -746,8 +752,8 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   let state: ResultState | undefined;
   if (locked) state = LOCKED_STATE;
   else if (out?.status === "not_in_scope") state = NOT_IN_SCOPE;
-  else if (waiting) state = awaitingState(waiting);
-  else if (noFactor(node)) state = NO_FACTOR_STATE;
+  else if (waiting) state = waiting;
+  else if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) state = missingFactorState(result);
   else if (node.co2e === null || (node.co2e === 0 && spec.sources.every((s) => node.countedAsZero.some((z) => z.source === s)))) {
     state = { tone: "unverifiable", label: "No reviewed evidence", detail: "Nothing in this box is recalculated from reviewed evidence yet." };
   } else if (out?.status === "incomplete") {

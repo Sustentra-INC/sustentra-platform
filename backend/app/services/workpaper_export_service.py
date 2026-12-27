@@ -63,6 +63,21 @@ _GATE_PREFIXES["inventory_location"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES
 _GATE_PREFIXES["inventory_market"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES["scope2_market"]
 
 
+def _comparison_outcome(item: dict[str, Any]) -> Any:
+    """A Data points outcome. A figure held for its factor or for Methodology review says that, not its status."""
+
+    reason = str(item.get("reason"))
+    if reason in ("factor_not_available", "methodology_not_accepted"):
+        return _REASON[reason]
+    return _STATUS.get(str(item.get("status")), item.get("status"))
+
+
+def _source_status(category: dict[str, Any]) -> Any:
+    if category.get("status") == "awaiting_methodology" and category.get("reason") == "factor_not_available":
+        return "Not available"
+    return _SOURCE_STATUS.get(str(category.get("status")), category.get("status"))
+
+
 def _category_words(key: str) -> str:
     words = key.replace("_location_based", " (location-based)").replace("_market_based", " (market-based)")
     return words.replace("_", " ").capitalize()
@@ -78,6 +93,7 @@ _REASON = {
     "methodology_not_accepted": "Awaiting Accept on Methodology review (GWP set or emission factor source)",
     "awaiting_inputs": "Evidence waiting on reviewer inputs",
     "set_out_of_scope": "Set out of scope in Setup",
+    "factor_not_available": "Not available (a factor is missing)",
 }
 _MISSING = {
     "not_built": "not built yet",
@@ -86,6 +102,7 @@ _MISSING = {
     "inputs_open": "questions open",
     "vehicle_groups_missing": "no vehicle groups for CH4/N2O",
     "gas_split_unknown": "blend's gas split unknown",
+    "factor_not_available": "factor not available",
 }
 _SOURCE_STATUS = {
     "calculated": "Calculated",
@@ -354,7 +371,7 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
     _sheet(
         book, "Categories",
         ["Category", "Scope", "Workbook row", "Status", "Open questions", "Reviewer's reason it is absent", "Notes"],
-        [[c.get("label"), c.get("scope"), c.get("workbook_row"), _SOURCE_STATUS.get(str(c.get("status")), c.get("status")),
+        [[c.get("label"), c.get("scope"), c.get("workbook_row"), _source_status(c),
           c.get("open_items"), c.get("absent_reason"), ", ".join(c.get("flags") or [])]
          for c in categories.values()],
         [48, 10, 12, 26, 14, 44, 40],
@@ -1221,11 +1238,13 @@ def build_workbook_with_fingerprint(
         rows = [[f"  Note on {label}", "Includes categories counted as 0, not calculated: "
                                        + _missing(listed, zero_labels)]] if listed else []
         # Claire's Q2: a total that waits for Methodology review says so, in words
-        waiting = [k for k in ((recalculation.get("methodology_gate") or {}).get("categories") or {})
-                   if any(k.startswith(p) for p in _GATE_PREFIXES.get(name, ()))]
-        if waiting:
-            rows.append([f"  Note on {label}", "Awaiting Accept on Methodology review: "
-                         + ", ".join(_category_words(k) for k in waiting)])
+        held = {k: v for k, v in ((recalculation.get("methodology_gate") or {}).get("categories") or {}).items()
+                if any(k.startswith(p) for p in _GATE_PREFIXES.get(name, ()))}
+        for words, missing_factor in (("Awaiting Accept on Methodology review", False), ("Not available", True)):
+            named = [_category_words(k) for k, v in held.items()
+                     if (v.get("reason") == "factor_not_available") is missing_factor]
+            if named:
+                rows.append([f"  Note on {label}", f"{words}: " + ", ".join(named)])
         return rows
 
     summary: list[list[Any]] = [
@@ -1277,7 +1296,7 @@ def build_workbook_with_fingerprint(
         ["Workbook row", "Data point", "Unit", "Reported", "Recalculated", "Difference", "Difference %",
          "Outcome", "Inputs incomplete"],
         [[c.get("workbook_row"), c.get("data_point"), c.get("unit"), c.get("reported"), c.get("recalculated"),
-          c.get("difference"), c.get("difference_pct"), _STATUS.get(str(c.get("status")), c.get("status")),
+          c.get("difference"), c.get("difference_pct"), _comparison_outcome(c),
           "yes" if c.get("inputs_incomplete") else ""]
          for c in recalculation.get("comparisons") or []],
         [12, 52, 10, 14, 14, 14, 13, 44, 16],
