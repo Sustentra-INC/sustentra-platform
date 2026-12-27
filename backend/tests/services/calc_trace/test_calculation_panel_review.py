@@ -296,3 +296,31 @@ def test_values_entered_on_a_line_say_a_reviewer_entered_them() -> None:
     assert row["gwp"] == {"value": 50, "source": "Entered by a reviewer for this line"}
     steps = [s for ln in after["categories"]["stationary_combustion"]["lines"] for s in ln["steps"]]
     assert "entered by a reviewer for this line" in str([s for s in steps if "consolidated share" in str(s)])
+
+
+def test_a_facility_with_no_share_has_no_company_total_either() -> None:
+    """Unknown is empty, never 0: the company's own total takes the same share as ours."""
+
+    basis = boundary.basis("Equity Share", {boundary.A: 100.0, boundary.B: 50.0})  # no share for Chicago
+    key = boundary.line(boundary.run(boundary.gas_store(), basis), boundary.C, "natural-gas")["key"]
+    result = boundary.run(boundary.gas_store(), basis, reported_activity={key: {"quantity": 250, "unit": "MMBtu"}})
+    line = boundary.line(result, boundary.C, "natural-gas")
+    assert line["company"]["results"]["total_co2e_t"] is None and line["results"]["company_total_co2e_t"] is None
+    assert line["company"]["results"]["sum_co2e_t"] > 0  # what the company did give stays
+
+
+# --- a record edited while its operator is switched keeps its own sign -----------------------------------------------
+@pytest.mark.parametrize("automatic, earlier, typed, stored", [
+    (5000, None, -4800, 4800), (5000, None, 4800, 4800), (-5000, None, 4800, -4800), (5000, -4900, 4800, -4800)])
+def test_an_edit_under_a_switch_keeps_the_records_own_sign(automatic: float, earlier: float | None, typed: float,
+                                                           stored: float) -> None:
+    item = {"id": "activity.total", "label": "Activity data", "recomputed": {"value": 45000, "unit": "MMBtu"}}
+    row = {"id": FEB, "label": "FEB.pdf", "recomputed": {"value": automatic, "unit": "MMBtu"}}
+
+    def edit(record: dict, value: float, switched: bool) -> dict:
+        return review.decide_input(record, item, row, "recomputed", "edit", value=value, unit="MMBtu", reason="Read again",
+                                   actor=ACTOR, now=NOW, panel="stationary", switched=switched)
+
+    record = edit({}, earlier, False) if earlier is not None else {}
+    assert edit(record, typed, True)["decision"]["value"] == stored
+    assert edit(record, typed, False)["decision"]["value"] == typed

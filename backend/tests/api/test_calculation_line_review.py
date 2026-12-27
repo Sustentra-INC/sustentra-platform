@@ -668,6 +668,36 @@ def test_a_step1_records_operator_is_switched_audited_and_reverted_through_the_r
     assert "credit memo" not in repr(rows.audit)
 
 
+def test_a_record_edited_while_switched_goes_back_to_its_own_sign_when_the_switch_is_reverted(
+        act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: ANN001, F811
+    """PRO-112: switch to −, edit the value (typed with the sign the row shows), revert the switch: a + record again."""
+
+    from backend.tests.services.test_calculation_lines import _gas as gas_record
+
+    for doc, amount, start, end in (("GAS-1", 1000, "2025-01-01", "2025-01-31"), ("GAS-2", 200, "2025-02-01", "2025-02-28")):
+        wired.add_document(doc, "CT-S1-FUELQTY", [gas_record(amount, start, end, plant="Facility A")], org_id=str(ORG_A))
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        lines = client.get("/v1/engagements/ENG-1/recalculation").json()["calculation_lines"]
+        key = next(ln["key"] for ln in lines if ":stationary:" in ln["key"])
+
+        def step1() -> tuple[list[str], float]:
+            item = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()["trace"]["inputs"]["activity.total"]
+            return [r["operator"] for r in item["rows"]], item["recomputed"]["value"]
+
+        row = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()["trace"]["inputs"]["activity.total"]["rows"][1]["id"]
+        path = f"{BASE}/{key}/inputs/activity.total/{row}"
+        assert client.post(f"{path}/operator", json={"action": "edit", "value": "−", "reason": "A credit memo"}).status_code == 200
+        edited = {"action": "edit", "value": -180, "unit": "MMBtu", "reason": "Read again"}
+        preview = client.post(f"/v1/engagements/ENG-1/recalculation/lines/{key}/preview", json={"changes": [
+            {"target": "input", "id": f"activity.total/{row}", "side": "recomputed", **edited}]})
+        assert preview.status_code == 200, preview.text
+        assert client.post(f"{path}/recomputed", json=edited).status_code == 200
+        assert step1() == (["+", "−"], 820)
+        assert client.post(f"{path}/operator", json={"action": "revert"}).status_code == 200
+        assert step1() == (["+", "+"], 1180)
+
+
 def test_a_line_with_one_record_is_marked_a_credit_and_set_back_through_the_route(
         act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: ANN001, F811
     """The line nets below 0, so it counts nowhere; its working is still served, so the reviewer can undo it."""

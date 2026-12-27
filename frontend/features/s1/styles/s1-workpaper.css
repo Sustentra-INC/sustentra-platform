@@ -5137,7 +5137,7 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-sp-eq td.s1-sp-v .s1-cp-src { text-align: right; overflow-wrap: normal; }
 .s1-sp-eq td.s1-sp-v .s1-cp-diff { display: block; }
 .s1-sp-eq .s1-sp-op { padding-inline: var(--sp-1); }
-.s1-sp-eq .s1-cp-actioncell { flex-wrap: nowrap; }
+.s1-sp-eq .s1-cp-actioncell { flex-wrap: nowrap; gap: 0; }
 .s1-sp-t1 { table-layout: auto; }
 .s1-sp-t1 th { overflow-wrap: normal; }
 .s1-sp-t1 td { overflow-wrap: anywhere; }
@@ -5165,6 +5165,8 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 /* A dropdown inside a working is written at the size of the figures beside it, so Eq2's seven columns fit without scrolling. */
 .s1-sp-eq .s1-dd__trigger { padding-inline: var(--sp-2); gap: var(--sp-1); }
 .s1-sp-eq .s1-dd__primary { font-size: var(--text-sm); }
+.s1-sp-eq .s1-cp-actioncell .s1-button--icon { width: 1.75rem; min-width: 0; padding-inline: 0; }
+.s1-vw-box .s1-vw-table .s1-sp-eq .s1-sp-op { padding-inline: 0; }
 .s1-sp-eq .s1-sp-side, .s1-sp-eq th.s1-sp-sidecol { padding-inline-start: var(--sp-2); }
 .s1-sp-sec__body { padding-inline: var(--sp-3); }
 .s1-sp-sec__head { padding-inline: var(--sp-3); }

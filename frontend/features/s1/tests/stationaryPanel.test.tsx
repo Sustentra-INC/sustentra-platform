@@ -458,7 +458,11 @@ describe("what the review of 27 December found", () => {
     fireEvent.click(row);
     expect(screen.getByText(sentence)).toBeTruthy(); // the summary, before the working arrives
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
-    expect(screen.getAllByText(sentence)).toHaveLength(1);
+    // Once at the top, and once more under the Total's heading, where the negative total is.
+    expect(screen.getAllByText(sentence)).toHaveLength(2);
+    const results = within(screen.getByRole("region", { name: "Results" }));
+    expect(results.getByText(sentence).previousElementSibling?.textContent).toBe("Total mtCO₂e of Kansas City Plant / Natural gas / Scope 1");
+    expect(results.getByText(sentence).nextElementSibling?.querySelector("table")?.getAttribute("aria-label")).toMatch(/^Total mtCO₂e of/);
     cleanup();
     await open(traceOf("credit"));
     expect(screen.queryByText(sentence)).toBeNull();
@@ -492,6 +496,10 @@ describe("what the review of 27 December found", () => {
     summary("unmapped");
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "10.612 mt", "10.61 mtCO₂e", "×", "—", "=", "—", "", "—"]);
     expect(document.body.textContent).not.toMatch(/null|undefined|NaN/);
+    cleanup();
+    summary("unmapped_company"); // the company's total takes the same share: unknown, never 0
+    expect(grid("Results · CO₂")[1][2]).toBe("13.27 mtCO₂e");
+    expect(grid("Total").slice(1).map((r) => r.at(-1))).toEqual(["—", "—"]);
   });
 
   it("shows one conversion per unit in Step 2 of a line that mixes units, on the working and on its summary", async () => {
@@ -508,10 +516,22 @@ describe("what the review of 27 December found", () => {
     expect(rows()).toEqual(both);
   });
 
+  it("never says not reported beside a company figure typed in Setup on a line that mixes units", async () => {
+    server.trace = traceOf("mixed");
+    const total = () => grid("Step 1 · Activity data").find((r) => r[0] === "Total")![1];
+    render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), companySource: "typed" }} />);
+    await screen.findByRole("region", { name: "Results" });
+    const first = within(screen.getAllByRole("table", { name: "Step 1 · Activity data" })[0]).getAllByRole("row").at(-1)!;
+    expect(first.children[1].textContent?.trim()).toBe("Typed in Setup");
+    cleanup();
+    render(<StationaryFallback line={lineOf("mixed")} extras={{ ...extras(), companySource: "typed" }} />);
+    expect(total()).toBe("—");
+  });
+
   it("does not take a GWP before a set is accepted, and says where it is chosen", async () => {
     await open(traceOf("waiting_gwp"));
     expect(screen.queryByRole("button", { name: /^Actions for .*warming potential/ })).toBeNull();
-    const cell = within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByTitle(/the GWP is chosen for the whole engagement on the Methodology page/);
+    const cell = within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByTitle(/the GWP is chosen for the whole engagement on Methodology review/);
     expect(cell.textContent).toBe("—");
     // The share-adjusted mass needs no GWP.
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "2,387.70 mt", "—", "×", "100%", "=", "2,387.70 mt (−53.06)", "", "—"]);

@@ -139,8 +139,8 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
               })}
               <tr className="s1-sp-t1__total">
                 <td>Total</td>
-                {/* A line that is not counted is served without its company activity: the working has it. */}
-                <td>{company ? fixed(company.activity.quantity, company.activity.unit) : extras.notCounted ? DASH : <Missing />}</td>
+                {/* A line that is not counted, or that mixes units, is served without the company activity it has: never "not reported". */}
+                <td>{company ? fixed(company.activity.quantity, company.activity.unit) : extras.notCounted || extras.companySource ? DASH : <Missing />}</td>
                 <td className="s1-sp-plus s1-sp-shade">=</td>
                 <td className="s1-sp-shade is-result">
                   {amount(total)}

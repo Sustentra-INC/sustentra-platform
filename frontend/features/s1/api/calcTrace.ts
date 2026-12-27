@@ -163,7 +163,7 @@ export interface TraceInput {
   rows?: TraceInputRow[];
   /** Whether a reviewer can accept or edit the recomputed value for this line (the POST answers 409 otherwise). */
   decidable?: boolean;
-  /** Why not, when `decidable` is false (e.g. "the GWP is chosen for the whole engagement on the Methodology page"). */
+  /** Why not, when `decidable` is false (e.g. "the GWP is chosen for the whole engagement on Methodology review"). */
   why_not?: string | null;
   /** A default the line uses where nothing is stated yet, until a reviewer decides the input:
    *  "Default: <value> (<source>) · not confirmed". */

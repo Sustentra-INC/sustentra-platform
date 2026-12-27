@@ -367,6 +367,9 @@ def null_unmapped(built: Built) -> None:
             for key in ("company_total_co2e_t", "difference_to_company_t"):
                 if key in results:
                     results[key] = None
+        company = (line.get("company") or {}).get("results")  # the company's own total takes the same share
+        if isinstance(company, dict) and "total_co2e_t" in company:
+            company["total_co2e_t"] = None
         line["difference_t"] = line["difference_pct_of_base"] = None
         line["status"] = "not_reported" if line.get("status") != "not_reported" else line["status"]
         if "trace" in line:

@@ -173,7 +173,7 @@ def _source(decision: Mapping[str, Any], record: Mapping[str, Any]) -> SourceRef
 # a GWP value on a line"); no other panel's working reads them
 STATIONARY_ALSO = ("unit_conversion", "share")
 STATIONARY_ALSO_GAS = ("ef2.", "gwp.")
-GWP_ELSEWHERE = "the GWP is chosen for the whole engagement on the Methodology page"
+GWP_ELSEWHERE = "the GWP is chosen for the whole engagement on Methodology review"
 BIOGENIC_GWP = "this fuel's CO₂ is biogenic: it is reported apart and has no GWP in the working"
 SHARE_FIXED = {
     "unmapped": "this facility has no consolidated share yet: enter it on Methodology review",

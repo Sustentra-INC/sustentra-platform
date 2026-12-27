@@ -2,12 +2,14 @@
 
 ## Stationary panel, after its review: company share, lines at 0 or less, share of 0, conversions per unit (27 Dec 2026, PRO-112)
 
-No migration, no new route. Category and scope totals do not change until a reviewer decides something.
+No migration, no new route. Totals do not change, except in a stationary category that has a line at 0 or less. There, the other lines' consolidated shares and saved decisions now count.
 
 - With a share entered on a line that has a company figure, the share-adjusted blocks (`results.gas.*`, `results.gas_total`) are served again. The company side is multiplied by the company's own share. Before, all of them were missing.
 - A line at 0 or less (`negative_activity_total`) keeps the company's `reported_total_co2e_t` (was `null`), and `step1.total` has the decisions worked in.
 - `share` on a stationary line takes 0. The line then counts 0.
 - `gwp.<gas>` is `decidable: false` with a `why_not` until a GWP set is accepted. Its `stale` message names the two sets.
+- A facility with no share: `company.results.total_co2e_t` is `null` (was 0).
+- An edit of a Step 1 record whose operator was switched keeps the sign the record has without the switch, so reverting the switch gives that sign back.
 - While only the GWP set waits, `results.share_adjusted.mass_t` and the trace's share-adjusted mass blocks are served.
 - A line that mixes fuels or units: one `conversion` block per calculation, and `step2.runs[]` (additive).
 - The masses in `results.gas.*` and `results.gas_total` state their `display`; the numbers are not rounded.
@@ -15,7 +17,7 @@ No migration, no new route. Category and scope totals do not change until a revi
 
 ## Stationary panel: every field editable, credits on any record, notes per box (27 Dec 2026, PRO-112, PRO-114, PRO-109)
 
-No migration, no new route. **No number changes until a reviewer edits one.**
+No migration, no new route. Totals do not change, except in a stationary category that has a line at 0 or less. There, the other lines' consolidated shares and saved decisions now count.
 
 - `gwp.<gas>` and `share` of a stationary line are `decidable: true` and take the input decision route. An entered GWP wins over the engagement's set for that line. `why_not` stays where the facility has no share, is outside the boundary, or the line mixes fuels or units.
 - A stationary line whose accepted records add up to 0 or less now carries its `trace` and `decisions` (before: neither), so a record can be marked a credit and switched back. `results` stays `null` and no total counts it. Fixed with it: such a line no longer stops the consolidated share, or the decisions, of the other lines of the category.

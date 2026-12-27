@@ -436,7 +436,7 @@ function Records({ block, first, ctx, trace, companySource }: { trace: LineTrace
             <tr className="s1-sp-t1__total">
               <td>Total</td>
               <td>
-                {companyTotal ? (confirmed(total) && total.source ? <TraceSourceNote label={companyTotal} side="company" source={total.source} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : <Missing />}
+                {companyTotal ? (confirmed(total) && total.source ? <TraceSourceNote label={companyTotal} side="company" source={total.source} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : companySource ? null : <Missing />}
                 {total ? <CompanyValueControls value={total} /> : null}
                 {companySource ? <span className="s1-muted"> {COMPANY_SOURCE_TEXT[companySource]}</span> : null}
               </td>
@@ -626,7 +626,7 @@ const termOf = (column: string) => (op: TraceOperation) => op.terms.find((t) => 
 export const totalHead = (gas: string) => `${GAS_LABEL[gas] ?? gas} (mtCO₂e) (share-adjusted)`;
 export const RESULT_HEADS = { mass: "Mass (mt)", co2e: "mtCO₂e", share: "Consolidated share (%)", massShare: "Mass (mt) (share-adjusted)", co2eShare: "mtCO₂e (share-adjusted)", total: "Total (mtCO₂e)" };
 
-function Results({ blocks, ctx }: { blocks: TraceBlock[]; ctx: Ctx }) {
+function Results({ blocks, ctx, notCounted }: { blocks: TraceBlock[]; ctx: Ctx; notCounted?: boolean }) {
   const find = (id: string) => blocks.find((b) => b.id === id);
   const total = find("results.total");
   const gasTotal = find("results.gas_total");
@@ -703,6 +703,7 @@ function Results({ blocks, ctx }: { blocks: TraceBlock[]; ctx: Ctx }) {
           <div className="s1-sp-gas__head">
             <strong>{totalName}</strong>
           </div>
+          {notCounted ? <NotCounted /> : null}
           <EquationTable cols={totalCols} name={totalName} even />
         </div>
       ) : null}
@@ -863,7 +864,7 @@ export function StationaryTrace({
         {step1.length ? <Step1 trace={trace} blocks={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} /> : null}
         {step2.length ? <Step2 trace={trace} blocks={step2} ctx={ctx} /> : null}
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} />
-        <Results blocks={blocks} ctx={ctx} />
+        <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} />
 
         {engagementId ? <LineHistory engagementId={engagementId} lineKey={lineKey} version={trace} /> : null}
         <StationaryFoot extras={extras} lineKey={lineKey} />

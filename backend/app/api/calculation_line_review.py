@@ -134,7 +134,7 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
 
 
 def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs: dict[str, Any],
-           record: dict[str, Any], actor: Any, now: datetime) -> Callable[..., dict[str, Any]]:
+           record: dict[str, Any], actor: Any, now: datetime, switched: bool) -> Callable[..., dict[str, Any]]:
     """The move on a stream, as ``make(trace, record)`` for ``rules.Proposal``: the stream's new record, made from
     the line's automatic trace and the stream's current record (``record``, or the one passed in). Shared by the
     decision POSTs and the preview (BE-11n), so both make exactly the same record."""
@@ -156,7 +156,7 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
                                   unit=inputs.get("unit"), reason=inputs.get("reason"),
                                   document_id=inputs.get("document_id"), actor=actor, now=now,
                                   basis=rules.basis_of(trace, row if row is not None else item),
-                                  panel=str(trace.get("panel") or "") or None)
+                                  panel=str(trace.get("panel") or "") or None, switched=switched)
 
     return make
 
@@ -179,7 +179,7 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
     record = stored["record"] if stored else rules.new_record(stream)
     now, actor = datetime.now(UTC), actor_of(user)
     make = _mover(target=target, target_id=target_id, side=side, action=action, inputs=inputs, record=record,
-                  actor=actor, now=now)
+                  actor=actor, now=now, switched=rules.is_switched(events, line_key, target_id))
 
     proposal = rules.Proposal(line_key, stream, make)
     others = [e for e in events if not (e.get("line_key") == line_key and e.get("stream") == stream)]
@@ -420,7 +420,8 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
         inputs = {"option_id": change.option_id, "value": change.value, "unit": change.unit,
                   "reason": change.reason, "document_id": change.document_id}
         make = _mover(target=change.target, target_id=target_id, side=side, action=change.action, inputs=inputs,
-                      record=record, actor=actor, now=now)
+                      record=record, actor=actor, now=now,
+                      switched=rules.is_switched(current.values(), line_key, target_id))
         proposal = rules.Proposal(line_key, stream, make)
         others = [e for k, e in current.items() if k != (line_key, stream)]
         result = await recalculation_api.run_recalculation(db, engagement, user, line_decisions=others,
