@@ -1,0 +1,123 @@
+{
+ "categories": {
+  "agricultural_sources": {
+   "flags": [],
+   "open_items": 0,
+   "status": "not_built"
+  },
+  "fugitive_purchased_gases": {
+   "flags": [],
+   "open_items": 0,
+   "status": "not_built"
+  },
+  "fugitive_refrigerants": {
+   "flags": [],
+   "open_items": 0,
+   "status": "calculated"
+  },
+  "mobile_combustion": {
+   "flags": [],
+   "open_items": 0,
+   "status": "no_evidence"
+  },
+  "process_sources": {
+   "flags": [],
+   "open_items": 0,
+   "status": "not_built"
+  },
+  "purchased_cooling": {
+   "flags": [],
+   "open_items": 0,
+   "status": "not_built"
+  },
+  "purchased_electricity": {
+   "flags": [],
+   "open_items": 0,
+   "status": "calculated"
+  },
+  "purchased_heating": {
+   "flags": [],
+   "open_items": 0,
+   "status": "no_evidence"
+  },
+  "purchased_steam": {
+   "flags": [],
+   "open_items": 0,
+   "status": "calculated"
+  },
+  "stationary_combustion": {
+   "flags": [],
+   "open_items": 2,
+   "status": "partial"
+  }
+ },
+ "comparisons": {
+  "biogenic_co2": "not_reported",
+  "fugitive_total": "not_reported",
+  "mobile_combustion_total": "no_evidence",
+  "purchased_electricity_total": "not_reported",
+  "purchased_heating_total": "no_evidence",
+  "purchased_steam_total": "not_reported",
+  "scope1_ch4": "not_reported",
+  "scope1_co2": "not_reported",
+  "scope1_hfcs": "not_recalculated",
+  "scope1_n2o": "not_reported",
+  "scope1_pfcs": "not_recalculated",
+  "scope1_sf6": "not_recalculated",
+  "scope1_total": "not_reported",
+  "scope2_ch4": "not_reported",
+  "scope2_co2": "not_reported",
+  "scope2_location_total": "not_reported",
+  "scope2_market_total": "not_reported",
+  "scope2_n2o": "not_reported",
+  "stationary_combustion_total": "not_reported"
+ },
+ "lines": {
+  "biogenic:biogenic:wood-and-wood-residuals:fac-stl2": {
+   "flags": [
+    "biogenic_co2_reported_separately",
+    "fuel_chosen_by_reviewer"
+   ],
+   "inputs_incomplete": true
+  },
+  "s1:fugitive:r-410a:fac-stl2": {
+   "flags": [],
+   "inputs_incomplete": false
+  },
+  "s1:stationary:natural-gas:fac-chi3": {
+   "flags": [
+    "fuel_auto_matched",
+    "outside_consolidation_boundary"
+   ],
+   "inputs_incomplete": true
+  },
+  "s1:stationary:natural-gas:fac-kc01": {
+   "flags": [
+    "fuel_auto_matched"
+   ],
+   "inputs_incomplete": true
+  },
+  "s1:stationary:propane:fac-kc01": {
+   "flags": [
+    "no_evidence"
+   ],
+   "inputs_incomplete": true
+  },
+  "s2:purchased_energy:electricity:fac-kc01": {
+   "flags": [],
+   "inputs_incomplete": false
+  },
+  "s2:purchased_energy:electricity:fac-stl2": {
+   "flags": [],
+   "inputs_incomplete": false
+  },
+  "s2:purchased_energy:steam:fac-stl2": {
+   "flags": [],
+   "inputs_incomplete": false
+  }
+ },
+ "needs_input": [
+  "moved_across_share | moved_across_share:GAS-STL:GAS-STL.pdf | GAS-STL.pdf: this record belongs to St Louis Plant (40%), but it was moved to Kansas City Plant (100%), so it counts at 100%. Confirm it.",
+  "not_on_a_line | not_on_a_line:stationary_combustion:facility_not_in_setup | 1 accepted record not counted in this category: its facility is not in Setup. Add it in Setup."
+ ]
+}

@@ -213,7 +213,7 @@ def test_the_keys_of_facility_and_company_lines_are_unchanged() -> None:
 
 # --- a stored plan that is wrong -------------------------------------------------------------------------------------
 BAD_LINES = [
-    [], [_entry(), _named("entity", "B")], [_named("entity", "A+"), _named("entity", "A-")], "lines", [None],
+    [], [_entry(), _named("entity", "B")], [_named("entity", "A."), _named("entity", "A-")], "lines", [None],
     [_entry("planet")], [_entry("entity", "custom-a", "A")], [_entry("entity", "entity-A B", "A")],
     [_entry(anchor="someone")], [_entry(label="")], [_entry(label="x" * 121)], [_entry(label="a\x00b")],
     [_entry(label="\ud800")], [_entry(members=[{"kind": "card", "value": "1"}])],
@@ -289,7 +289,7 @@ def test_a_line_of_any_anchor_feeds_the_calculation_its_fuel_does(kind: str) -> 
 def test_a_line_the_user_names_gets_its_anchor_from_the_server() -> None:
     mine = {"category": "stationary", "level2_label": "Propane", "anchor_kind": "custom", "label": "Kitchen"}
     [line] = cl.normalize_evidence_lines([mine])
-    assert line["key"] == "s1:stationary:propane:custom-kitchen"
+    assert line["key"] == "s1:stationary:propane:own-kitchen"
 
     def check(entry: dict[str, Any]) -> None:
         cl.check_new_lines(cl.normalize_evidence_lines([entry]), stored_keys=set(), facilities=[KC], vehicle_groups=[])

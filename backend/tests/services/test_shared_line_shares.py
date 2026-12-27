@@ -177,7 +177,7 @@ def test_the_total_of_a_multi_region_line_cannot_be_typed_over() -> None:
 
 def test_a_custom_line_follows_the_same_rule() -> None:
     name = "Boilers"
-    anchor = cl.named_anchor_id("custom", name)
+    anchor = cl.user_anchor_id(name)
     own = cl.normalize_evidence_lines([{"category": "stationary", "level2_label": "Natural gas",
                                         "anchor_kind": "custom", "anchor_id": anchor, "label": name}])
     store = _store()

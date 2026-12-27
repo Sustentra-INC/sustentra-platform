@@ -98,6 +98,14 @@ def test_figures_are_unchanged(scenario: str, short: str, approach: str | None) 
     golden.check(f"{scenario}_{short}", golden.figures(response))
 
 
+def test_open_items_flags_and_statuses_are_unchanged() -> None:
+    build, settings, decisions = SCENARIOS["moved_and_reported"]
+    store = build()
+    response = EngagementRecalculationService(store, store, store).recalculate(
+        _engagement(settings, "Equity Share"), _own, decisions)
+    golden.check("moved_and_reported_equity_words", golden.words(response))
+
+
 @pytest.mark.parametrize("scenario", SCENARIOS)
 def test_evidence_lines_are_unchanged(scenario: str) -> None:
     build, settings, decisions = SCENARIOS[scenario]

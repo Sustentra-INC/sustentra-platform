@@ -1,5 +1,15 @@
 # Changelog
 
+## Calculation line keys and gates, after review (PRO-97, 27 Dec 2026)
+
+No figure changes.
+
+- A line a user names (`anchor_kind: "custom"`) is keyed `...:own-<name>` (`-2`, `-3` when a stored, renamed or deleted line has the key; deleted ones are kept in the server-owned setting `retiredLineKeys`). Its label must differ from every line shown under its fuel: `409 That line already exists. Use the existing line.` on create and rename.
+- `custom` lines are refused (422) under contractual instruments, steam, heat or cooling, and biogenic.
+- A company line's label is always `Company-wide`; renaming one is `422`. A null character in a name is `422`.
+- Names that differ in a dropped character or a minus sign no longer share a key, and a name has the same key however its accents are encoded.
+- The verification sign-off's settings fingerprint counts only `calculationLines.levels`, and only when it has some.
+
 ## Company-wide and named lines: each bill keeps its own share and grid region (PRO-97, 27 Dec 2026)
 
 A calculation line that holds several facilities' bills (Company-wide, a group the documents named, or a line a user typed; never a facility line or a Setup vehicle group):

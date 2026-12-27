@@ -158,8 +158,14 @@ def _stored_lines(engagement: dict[str, Any]) -> list[dict[str, Any]]:
     return [entry for entry in raw if isinstance(entry, dict)] if isinstance(raw, list) else []
 
 
-async def _save_lines(db: AsyncSession, engagement: dict[str, Any], lines: list[dict[str, Any]]) -> None:
-    settings = {**(engagement.get("settings") or {}), "evidenceLines": lines}
+async def _save_lines(db: AsyncSession, engagement: dict[str, Any], lines: list[dict[str, Any]],
+                      gone: list[dict[str, Any]] | None = None, **more: Any) -> None:
+    """``gone``: lines being deleted; the key of one a reviewer named is kept so it is never given out again."""
+
+    settings = {**(engagement.get("settings") or {}), "evidenceLines": lines, **more}
+    retired = [str(line.get("key")) for line in gone or [] if line.get("anchor_kind") == "custom"]
+    if retired:
+        settings[cl.RETIRED_KEYS] = sorted({*cl.retired_keys(settings), *retired})
     await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
 
 
@@ -245,6 +251,15 @@ def _place_label(loaded: Loaded, key: str) -> str:
     return line.label if line.level2_label.lower() in line.label.lower() else f"{line.level2_label} · {line.label}"
 
 
+def _unique_label(loaded: Loaded, category: str, level2: str, label: str, *, but: str | None = None) -> None:
+    """A line a reviewer names never reads the same as another line shown under its fuel (409)."""
+
+    wanted = cl.folder_name_key(label)
+    if any(ln.category == category and ln.level2 == level2 and ln.key != but and cl.folder_name_key(ln.label) == wanted
+           for ln in loaded.lines):
+        raise HTTPException(status_code=409, detail="That line already exists. Use the existing line.")
+
+
 def _answer(lines: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
     return {**extra, "evidenceLines": lines}
 
@@ -294,6 +309,17 @@ async def create_line(
         raise _reserved(entry["level2_label"] if cl.is_reserved_name(entry["level2_label"]) else "general", "fuel")
     if cl.is_reserved_name(entry["label"]):
         raise _reserved(entry["label"], "line")
+    if entry["anchor_kind"] == "custom":
+        if wanted.get("anchor_id") not in (None, cl.user_anchor_id(entry["label"])):
+            raise HTTPException(status_code=422, detail="Leave out anchor_id for a line you name.")
+        loaded, _ = await _load(db, engagement, user)
+        _unique_label(loaded, entry["category"], entry["level2"], entry["label"])
+        taken = {str(line.get("key")) for line in stored} | set(cl.retired_keys(engagement.get("settings")))
+        number = 1
+        while entry["key"] in taken:  # a renamed or deleted line has it
+            number += 1
+            entry = cl.normalize_line({**{k: v for k, v in wanted.items() if k != "key"},
+                                       "anchor_id": cl.user_anchor_id(entry["label"], number)})
     if entry["key"] in {line.get("key") for line in stored}:
         raise HTTPException(status_code=409, detail="That line already exists. Use the existing line.")
     if len(stored) >= cl.MAX_EVIDENCE_LINES:
@@ -351,6 +377,14 @@ async def rename_line(
         return _answer(stored, line=found)
     if cl.is_reserved_name(label):
         raise _reserved(label, "line")
+    if "\x00" in label:
+        raise HTTPException(status_code=422, detail="A name can't hold a null character.")
+    if found.get("anchor_kind") == "company":
+        raise HTTPException(status_code=422, detail=f"This line is always named {cl.COMPANY_LABEL}.")
+    if found.get("anchor_kind") == "custom":
+        loaded, _ = await _load(db, engagement, user)
+        level2 = str(found.get("level2") or cl.slug(str(found.get("level2_label"))))
+        _unique_label(loaded, str(found.get("category")), level2, label, but=line_key)
     renamed = {**found, "label": label}
     lines = [renamed if line is found else line for line in stored]
     await _save_lines(db, engagement, lines)
@@ -378,7 +412,7 @@ async def delete_line(
     found = await _own_line(db, engagement, user, line_key, {line.key for line in loaded.system})
     changed, moved = await _move_to_unassigned(db, engagement, user, loaded, decisions, {line_key})
     lines = [line for line in stored if line is not found]
-    await _save_lines(db, engagement, lines)
+    await _save_lines(db, engagement, lines, gone=[found])
     await _audit(db, request, user, LINE_DELETED, engagement,
                  {"line_key": line_key, "label": str(found.get("label")), "documents_moved": moved})
     return _answer(lines, documents_moved=moved, documents=changed)
@@ -512,8 +546,8 @@ async def delete_fuel(
     changed, moved = await _move_to_unassigned(db, engagement, user, loaded, decisions, gone)
     lines = [line for line in _stored_lines(engagement) if line.get("key") not in gone]
     names = {k: v for k, v in cl.stored_level2_names(engagement.get("settings")).items() if k != cl.level2_id(category, level2)}
-    settings = {**(engagement.get("settings") or {}), "evidenceLines": lines, cl.LEVEL2_NAMES_KEY: names}
-    await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
+    await _save_lines(db, engagement, lines, gone=[ln for ln in _stored_lines(engagement) if ln.get("key") in gone],
+                      **{cl.LEVEL2_NAMES_KEY: names})
     await _audit(db, request, user, LEVEL2_DELETED, engagement,
                  {"category": category, "level2": level2, "label": group[0].level2_label,
                   "lines_deleted": len(gone), "documents_moved": moved})

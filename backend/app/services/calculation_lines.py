@@ -33,6 +33,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
+from backend.app.services.facility_tables import key_of
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
     MOBILE,
@@ -94,6 +95,8 @@ ANCHOR_KINDS = ("facility", "company", "vehicle_group", "country", "entity", "gr
 # which no Setup vehicle group's id can be (``GROUP_ID``).
 ANCHOR_PREFIX = {"country": "country", "entity": "entity", "grid_region": "grid", "vehicle_group": "vgrp",
                  "custom": "custom"}
+USER_PREFIX = "own"  # a line a reviewer names: never a key the plan's lines can take
+RETIRED_KEYS = "retiredLineKeys"  # settings: the keys of deleted named lines, never given out again
 COMPANY_ANCHOR = "company"
 COMPANY_LABEL = "Company-wide"
 MAX_EVIDENCE_LINES = 200
@@ -158,6 +161,10 @@ def slug(text: Any) -> str:
     return _slug_str(str(text or ""))
 
 
+_KEPT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-.,_")
+_MINUS = re.compile(r"(?:^|[\s(])-[0-9]")
+
+
 @lru_cache(maxsize=32768)
 def _slug_str(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60].strip("-") or "none"
@@ -165,15 +172,43 @@ def _slug_str(text: str) -> str:
 
 def named_anchor_id(kind: str, name: str) -> str:
     """The anchor id of a named group (``grid-camx``), fixed when the line is made. A short hash of the name is added
-    when the slug does not hold the whole of it (cut, or letters dropped), so two names never share a key; names that
-    differ only in case, spacing or punctuation may share one."""
+    when the slug does not hold the whole of it (cut, or a character other than a space, hyphen, dot, comma or
+    underscore dropped, or a minus sign), so two printed names never share a key; names that differ only in case, spacing or those
+    marks may share one."""
 
-    prefix, short = ANCHOR_PREFIX[kind], slug(name)
-    whole = short.replace("-", "") == "".join(c for c in name.lower() if c.isalnum())
+    return _named(ANCHOR_PREFIX[kind], name)
+
+
+def _named(prefix: str, name: str) -> str:
+    name = unicodedata.normalize("NFC", name)
+    short, lower = slug(name), name.lower()
+    body = re.sub(r"[^a-z0-9]+", "-", lower).strip("-")
+    whole = bool(body) and len(body) <= 60 and all(c.isspace() or c in _KEPT for c in lower) \
+        and not _MINUS.search(lower)  # "Region -1": that hyphen is a sign, so dropping it loses something
     if whole and len(prefix) + 1 + len(short) <= 60:
         return f"{prefix}-{short}"
-    same = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    same = " ".join(name.casefold().split())
     return slug(f"{prefix}-{hashlib.sha256(same.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}-{short}")
+
+
+def user_anchor_id(label: str, number: int = 1) -> str:
+    """The anchor id of a line a reviewer names; ``number`` 2 and up when the key of the plain one is taken."""
+
+    base = _named(USER_PREFIX, label)
+    if number < 2:
+        return base
+    suffix = f"-{number}"
+    return base[:60 - len(suffix)].rstrip("-") + suffix
+
+
+def _is_user_anchor(anchor: str, label: str) -> bool:
+    numbered = re.search(r"-([1-9][0-9]{0,5})$", anchor)
+    return anchor == user_anchor_id(label) or (numbered is not None and anchor == user_anchor_id(label, int(numbered[1])))
+
+
+def retired_keys(settings: Any) -> list[str]:
+    raw = settings.get(RETIRED_KEYS) if isinstance(settings, dict) else None
+    return [key for key in raw if isinstance(key, str)] if isinstance(raw, list) else []
 
 
 def line_key(scope: str, category: str, level2: str, anchor_kind: str, anchor_id: str) -> str:
@@ -242,6 +277,17 @@ def make_line(category: str, level2: str, level2_label: str, anchor_kind: str, a
 
 def facility_anchor_id(facility: dict[str, Any]) -> str:
     return str(facility.get("facilityId") or f"name-{slug(facility.get('name'))}")
+
+
+def planned_facility_anchor(facility: dict[str, Any]) -> str:
+    """A facility's anchor in the plan: its id as a key holds it. A facility with no id and no Latin letter in its
+    name gets a hash of the name, so two of them never share one (the default lines' keys stay as they are)."""
+
+    name = unicodedata.normalize("NFC", str(facility.get("name") or ""))
+    if not facility.get("facilityId") and not re.search(r"[a-z]", name.lower()):
+        same = " ".join(name.casefold().split())
+        return f"name-{hashlib.sha256(same.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}"
+    return slug(facility_anchor_id(facility))
 
 
 def vehicle_group_label(group: dict[str, Any]) -> str:
@@ -401,9 +447,11 @@ def _normalize_entry(entry: Any) -> dict[str, Any]:
         raise ValueError(f"anchor_kind must be one of: {', '.join(ANCHOR_KINDS)}")
     if len(entry["label"]) > MAX_LABEL or len(entry["level2_label"]) > MAX_LABEL:
         raise ValueError(f"labels must be at most {MAX_LABEL} characters")
+    if any("\x00" in str(entry.get(name) or "") for name in ("label", "level2_label", "level2", "anchor_id")):
+        raise ValueError("A name can't hold a null character.")
     anchor_id = entry.get("anchor_id") or (COMPANY_ANCHOR if kind == "company" else None)
     if anchor_id is None and kind == "custom":
-        anchor_id = named_anchor_id(kind, entry["label"].strip())
+        anchor_id = user_anchor_id(entry["label"].strip())
     if not isinstance(anchor_id, str) or not anchor_id.strip():
         raise ValueError("each facility or vehicle group line needs anchor_id")
     level2 = entry.get("level2") or slug(entry["level2_label"])
@@ -415,7 +463,7 @@ def _normalize_entry(entry: Any) -> dict[str, Any]:
     normal = {"key": key, "scope": scope, "category": category, "level2": slug(level2),
               "level2_label": entry["level2_label"].strip(), "anchor_kind": kind,
               "anchor_id": COMPANY_ANCHOR if kind == "company" else anchor_id.strip(),
-              "label": entry["label"].strip()}
+              "label": COMPANY_LABEL if kind == "company" else entry["label"].strip()}
     for name in _STAMP_FIELDS:
         if isinstance(entry.get(name), str) and entry[name]:
             normal[name] = entry[name][:64]
@@ -491,7 +539,10 @@ def check_new_lines(lines: list[dict[str, Any]], *, stored_keys: set[str], facil
             raise ValueError("A biogenic, steam, heat or cooling line sits on a facility, not the whole company.")
         if kind in ("country", "entity", "grid_region"):
             raise ValueError("Pick the whole company or a facility, or type a name for the line.")
-        if kind == "custom" and anchor != named_anchor_id(kind, line["label"]):
+        if kind == "custom" and not split_by_documents(line["category"], line["level2"]):
+            raise ValueError("Contractual instruments apply to the whole company." if line["category"] == "contractual"
+                             else "A biogenic, steam, heat or cooling line sits on a facility, not a name you type.")
+        if kind == "custom" and not _is_user_anchor(anchor, line["label"]):
             raise ValueError("Leave out anchor_id for a line you name.")
         if kind == "facility" and not facilities:
             raise ValueError("Accept the company's facility list in Methodology review first, then add the line.")
@@ -754,14 +805,16 @@ def _same_name(name: Any) -> str:
 def planned_line(category: str, level2: str, level2_label: str, planned: PlannedLine,
                  facilities: list[dict[str, Any]]) -> CalculationLine:
     """The system line of one line of the plan. A facility line is linked to the facility with its id, else to the one
-    facility with exactly its name (a line named before the facility list was accepted keeps its key); ``facility_id``
-    is None when neither is there any more."""
+    facility a document gave its name (``listKey``: it may have been renamed since), else to the one with exactly its
+    name; ``facility_id`` is None when none is there any more."""
 
     line = make_line(category, level2, level2_label, planned.anchor_kind, planned.anchor_id, planned.label,
                      created_by_user=False)
     if planned.anchor_kind != "facility":
         return line
-    found = [f for f in facilities if facility_anchor_id(f) == planned.anchor_id] \
+    found = [f for f in facilities
+             if planned.anchor_id in (facility_anchor_id(f), planned_facility_anchor(f))] \
+        or [f for f in facilities if f.get("listKey") and key_of(f["listKey"]) == key_of(planned.label)] \
         or [f for f in facilities if _same_name(f.get("name")) == _same_name(planned.label)]
     if len(found) != 1:
         return replace(line, facility_id=None)
@@ -784,9 +837,13 @@ def default_lines(placements: Iterable[RecordPlacement], facilities: list[dict[s
         assert category and level2 and level2_label  # filtered above
         follows = split_by_documents(category, level2)
         planned = plan.lines_for(category, level2) if plan is not None and follows else ()
+        found = [planned_line(category, level2, level2_label, entry, facilities) for entry in planned]
+        # ("name-none" is what facilities with no id and no Latin letter share as an id: not one facility)
+        linked = [line.facility_id for line in found if line.facility_id not in (None, "name-none")]
+        if len(set(linked)) != len(linked):
+            planned = ()  # two lines of the plan are one facility now: a split is taken whole or not at all
         if planned:
-            for entry in planned:
-                line = planned_line(category, level2, level2_label, entry, facilities)
+            for line in found:
                 lines.setdefault(line.key, line)
         elif company_wide_by_default and (follows or (category == "biogenic" and anchor_kind == "vehicle_group")):
             line = make_line(category, level2, level2_label, "company", COMPANY_ANCHOR, COMPANY_LABEL,

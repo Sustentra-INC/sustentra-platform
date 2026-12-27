@@ -786,7 +786,9 @@ def _group_name(split: str, name: str, document: DocumentView, line: DocumentLin
 
 
 def _identity(name: str) -> str:
-    return re.sub(r"[\W_]+", " ", norm(name)).strip() or norm(name)
+    """Two lines of a split with the same identity would share a key."""
+
+    return cl.named_anchor_id("custom", name)
 
 
 def _members(members: Sequence[Member], views: Mapping[str, DocumentView], label: str,
@@ -818,7 +820,7 @@ def _line(split: str, line: Line, views: Mapping[str, DocumentView], facilities:
         label = str(named[0]["name"])
         if not (_names(found[1].text, label, names) or _names(_sheet(found[1]), label, names)):
             return None
-        return PlanLine("facility", cl.facility_anchor_id(dict(named[0])), label,
+        return PlanLine("facility", cl.planned_facility_anchor(dict(named[0])), label,
                         _members(line.members, views, label, names))
     name = _group_name(split, line.name, found[0], found[1], ref)
     if not name:

@@ -65,7 +65,9 @@ def single_fuel(line: CalculationLine | None, ref: EmissionFactorReference, kind
             return None
         names = ref.stationary_fuel_types()
     else:
-        if line.family != "mobile" or line.category not in ("mobile", "biogenic"):
+        # A mobile line on a facility waits for the record's fuel type to be accepted until the plan places records
+        # (PRO-97 task 6), so no figure moves before then.
+        if line.family != "mobile" or line.category not in ("mobile", "biogenic") or line.anchor_kind == "facility":
             return None
         names = [row["fuel_type"] for row in ref.data["mobile_co2"]]
     found = [name for name in names if slug(name) == line.level2]

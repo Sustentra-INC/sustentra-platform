@@ -83,7 +83,11 @@ def _line(category: str, level2: str, entry: Any) -> PlannedLine:
     if kind == "company":
         if anchor != cl.COMPANY_ANCHOR:
             raise ValueError(f"a company line's anchor_id is {cl.COMPANY_ANCHOR}")
-    elif kind != "facility" and (cl.slug(anchor) != anchor or not anchor.startswith(f"{cl.ANCHOR_PREFIX[kind]}-")):
+    elif kind == "facility":
+        others = tuple(f"{prefix}-" for prefix in (*cl.ANCHOR_PREFIX.values(), cl.USER_PREFIX))
+        if cl.slug(anchor) != anchor or anchor == cl.COMPANY_ANCHOR or anchor.startswith(others):
+            raise ValueError("anchor_id of a facility line is its facility's (calculation_lines.planned_facility_anchor)")
+    elif (cl.slug(anchor) != anchor or not anchor.startswith(f"{cl.ANCHOR_PREFIX[kind]}-")):
         raise ValueError(f"anchor_id of a {kind} line is made by calculation_lines.named_anchor_id")
     members = entry.get("members", [])
     if not isinstance(members, list) or len(members) > MAX_MEMBERS:
@@ -93,7 +97,7 @@ def _line(category: str, level2: str, entry: Any) -> PlannedLine:
         if not isinstance(member, dict) or set(member) != {"kind", "value"} or member["kind"] not in MEMBER_KINDS:
             raise ValueError(f"each member takes a kind ({', '.join(MEMBER_KINDS)}) and a value")
         found.append(Member(member["kind"], _text(member["value"], MAX_VALUE, "value")))
-    return PlannedLine(kind, anchor, label, tuple(found))
+    return PlannedLine(kind, anchor, cl.COMPANY_LABEL if kind == "company" else label, tuple(found))
 
 
 def _level(key: Any, entry: Any) -> tuple[PlannedLine, ...]:
@@ -114,6 +118,10 @@ def _level(key: Any, entry: Any) -> tuple[PlannedLine, ...]:
     keys = {cl.line_key(cl.CATEGORY_SCOPE[category], category, level2, ln.anchor_kind, ln.anchor_id) for ln in found}
     if len(keys) != len(found):
         raise ValueError(f"{key}: two lines share a key")
+    names = [" ".join(unicodedata.normalize("NFKC", ln.label).split()).casefold()
+             for ln in found if ln.anchor_kind == "facility"]
+    if len(set(names)) != len(names):
+        raise ValueError(f"{key}: two lines are one facility")
     return found
 
 

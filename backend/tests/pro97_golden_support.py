@@ -147,3 +147,26 @@ def check(name: str, actual: Mapping[str, Any]) -> None:
         shown = "\n".join(sorted(moved)[:_MOVES_SHOWN])
         more = f"\n... and {len(moved) - _MOVES_SHOWN} more" if len(moved) > _MOVES_SHOWN else ""
         raise AssertionError(f"{name}: {len(moved)} figure(s) or line(s) moved from the snapshot:\n{shown}{more}")
+
+
+def words(response: Mapping[str, Any]) -> dict[str, Any]:
+    """What a response says rather than counts: each line's flags, each category's status, flags and open items, each
+    comparison's status and why, and what still needs a person."""
+
+    def said(item: Any) -> str:
+        if not isinstance(item, Mapping):
+            return str(item)
+        return " | ".join(str(item[k]) for k in ("kind", "key", "status", "reason", "message") if item.get(k) is not None)
+
+    lines = [*(response.get("calculation_lines") or []), *(response.get("calculation_unplaced") or [])]
+    return {
+        "lines": {str(line.get("key") or f"{line.get('level2')}:{line.get('reason')}"): {
+            "flags": sorted(line.get("flags") or []), "inputs_incomplete": bool(line.get("inputs_incomplete"))}
+            for line in lines},
+        "categories": {name: {"status": value.get("status"), "flags": sorted(value.get("flags") or []),
+                              "open_items": value.get("open_items")}
+                       for name, value in ((response.get("rollup") or {}).get("categories") or {}).items()},
+        "comparisons": {str(row.get("key")): said({k: v for k, v in row.items() if k != "key"})
+                        for row in response.get("comparisons") or []},
+        "needs_input": sorted(said(i) for i in response.get("needs_input") or []),
+    }

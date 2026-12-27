@@ -141,6 +141,8 @@ SETTINGS_NOT_COUNTED = frozenset({
     "materialityThresholdPct",  # derived echo of materialityThreshold
     "regulation", "regulationJurisdiction", "conclusionType", "assuranceLevel", "assuranceStandard",
     "boundaryApproach", "scopeBoundaryStatement", "methodology", "verifierEmail", "dataScope",
+    "calculationLines",  # only its levels count (``compute_basis``): what was read or dismissed moves no number
+    "retiredLineKeys",
 })
 
 # One query. Comments and request items are NOT part of it. A methodology row counts only once a reviewer
@@ -181,6 +183,9 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
     row = (await db.execute(_BASIS, {"eid": engagement["id"], "meta": META_KEY})).mappings().one()
     settings = engagement.get("settings")
     counted = {k: v for k, v in settings.items() if k not in SETTINGS_NOT_COUNTED} if isinstance(settings, dict) else {}
+    plan = settings.get("calculationLines") if isinstance(settings, dict) else None
+    if isinstance(plan, dict) and plan.get("levels"):
+        counted["calculationLines"] = {"levels": plan["levels"]}
     return {"methodology": row["methodology"], "values": row["values"], "lines": row["lines"],
             "documents": row["documents"], "settings": evidence_cache.digest(counted),
             "rules": CALCULATION_RULES_VERSION}

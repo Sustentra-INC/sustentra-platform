@@ -1310,6 +1310,7 @@ class Filing:
     # Documents moved onto a line of another type whose re-read has not finished (or failed): their records, still
     # of the old type, count on no line until the new read arrives.
     awaiting_reread: frozenset[str] = frozenset()
+    plan: line_plan.LinePlan = field(default_factory=line_plan.LinePlan)  # read once per recalculation (PRO-97)
 
     def in_summary_block(self, record: ReviewedRecord) -> bool:
         """True when the record's document sits in Block 1 (reference only), by placement and not by type."""
@@ -1349,7 +1350,8 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
                                company=company)
         for r in records}
-    system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, line_plan.read_plan(settings))
+    plan = line_plan.read_plan(settings)
+    system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, plan)
     known = {line.key: line for line in cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))}
     by_document: dict[str, list[ReviewedRecord]] = {}
     for record in records:
@@ -1364,7 +1366,7 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
                 slot_of[id(by_document[doc][index])] = slot
     awaiting = frozenset(doc for doc, recs in by_document.items()
                          if cl.reread_pending(decisions.get(doc), recs[0].canonical_type_id) is not None)
-    return Filing(placements, known, slot_of, awaiting)
+    return Filing(placements, known, slot_of, awaiting, plan)
 
 
 def _unmapped_item(own_id: str, name: str, family: str, resolved: basis.Share) -> dict[str, Any]:
@@ -1457,7 +1459,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     # The company's figures for a line with no evidence: a line of zero, so the gap shows.
     wanted = sorted(set(inputs.reported_lines) | set(inputs.reported_activity))
-    plan = line_plan.read_plan(settings)
+    plan = filing.plan
     unknown: list[dict[str, str]] = []
     for key in wanted:
         if key in buckets:
