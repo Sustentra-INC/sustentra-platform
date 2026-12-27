@@ -58,7 +58,8 @@ export function acceptedRows(schedule: LineSchedule, shown: { row: ScheduleRow; 
   const quantityOf = (r: ScheduleRow) => r.activity_quantity.candidate_id ?? r.candidate_id;
   const isRecordOf = (record: AcceptedValuesRow, r: ScheduleRow) => record.source.document_id === r.document_id && record.source.candidate_id === quantityOf(r);
 
-  const ofRecords = records.map((record, i): AcceptedRow => {
+  const ofRecords = records.map((given, i): AcceptedRow => {
+    const record = byDistance(given);
     const { document_id: documentId, file_name: fileName } = record.source;
     const same = shown.find(({ row }) => isRecordOf(record, row));
     return {
@@ -69,11 +70,15 @@ export function acceptedRows(schedule: LineSchedule, shown: { row: ScheduleRow; 
       periodAt: "record:period",
       sortBy: readDate((record.period_date ?? "").split(" – ")[0]),
       quantities: record.activity_quantity
-        .map((q, n) => ({ text: pairText(documentId, n ? "alternate_quantity" : "activity_quantity", q.number, q.unit), at: n ? "record:quantity_second" : "record:quantity" }))
+        .map((q, n) => ({
+          text: pairText(documentId, record !== given ? "distance" : n ? "alternate_quantity" : "activity_quantity", q.number, q.unit),
+          at: record !== given ? `record:${DISTANCE}` : n ? "record:quantity_second" : "record:quantity",
+        }))
         .filter((q) => q.text),
-      others: record.other_values.map((o) => ({
+      others: record.other_values.map((o, i) => ({
         text: `${o.label}: ${isEmpty(o.value) ? pairText(documentId, HAS_PRINTED[o.label] ?? "", o.number, o.unit) : o.value}`,
-        at: `record:${o.label}`,
+        // Two can have one label: the second is "#2".
+        at: `record:${o.label}${record.other_values.slice(0, i).some((x) => x.label === o.label) ? `#${record.other_values.slice(0, i + 1).filter((x) => x.label === o.label).length}` : ""}`,
       })),
       description: record.description ?? "",
       sourceAt: "record:quantity",
@@ -114,6 +119,22 @@ export function acceptedRows(schedule: LineSchedule, shown: { row: ScheduleRow; 
     return a.fileName.localeCompare(b.fileName);
   });
 }
+
+const DISTANCE = "Distance";
+
+/** A mobile record that has only a distance: that is its activity quantity (sheet, "Document review", Mobile Combustion). */
+function byDistance(record: AcceptedValuesRow): AcceptedValuesRow {
+  const distance = record.activity_quantity.some((q) => !isEmpty(q.number)) ? undefined : record.other_values.find((o) => o.label === DISTANCE && !isEmpty(o.number));
+  return distance
+    ? { ...record, activity_quantity: [{ number: distance.number, unit: distance.unit }], other_values: record.other_values.filter((o) => o !== distance) }
+    : record;
+}
+
+/** Whether every accepted record of the line has a distance and no fuel quantity. */
+export const onlyDistances = (schedule: Pick<LineSchedule, "accepted_values">): boolean => {
+  const rows = schedule.accepted_values?.rows ?? [];
+  return rows.length > 0 && rows.every((r) => byDistance(r) !== r);
+};
 
 /** The other values a document can print another way than the calculation uses them. */
 const HAS_PRINTED: Record<string, string> = { "Heat content (HHV)": "heat_content", Distance: "distance" };
@@ -172,7 +193,11 @@ export function AcceptedValuesTable({ rows, onOpenDocument }: { rows: AcceptedRo
               </td>
               <td>{values(r, "Activity quantity", r.quantities)}</td>
               {others ? <td>{values(r, "Other values", r.others)}</td> : null}
-              {description ? <td className="s1-sch-values__text">{r.description}</td> : null}
+              {description ? (
+                <td className="s1-sch-values__text">
+                  {r.description ? <ValueLink row={r} column="Description" value={{ text: r.description, at: "record:description" }} onOpenDocument={onOpenDocument} /> : null}
+                </td>
+              ) : null}
               <td className="s1-sch-values__icon">
                 <button className="s1-sch-values__btn" type="button" aria-label={`Open ${r.fileName}`} title={r.fileName} onClick={() => onOpenDocument(r.documentId, r.sourceAt)}>
                   <FileText size={16} aria-hidden />

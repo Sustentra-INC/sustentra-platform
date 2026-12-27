@@ -7,12 +7,13 @@ vi.mock("../api/evidenceTree", async (importOriginal) => ({
 }));
 
 import { SUPPORTING_UNASSIGNED } from "../api/evidenceTree";
-import { fieldOfValue, recordMarks } from "../document-panel/highlights";
-import { isMixed, recordNumbers, recordsByLine, recordsLabel } from "../document-panel/lines";
+import { fieldOfValue, markDrawer, recordMarks } from "../document-panel/highlights";
+import { recordNumbers, recordsByLine, recordsLabel } from "../document-panel/lines";
 import { wordsIn } from "../document-panel/PageTextLayer";
-import { wordsOf } from "../document-panel/pdfText";
+import { menuPlace, toolbarItems } from "../document-panel/SelectionToolbar";
+import { pageWords, wordsOf } from "../document-panel/pdfText";
 import type { DocumentRecord, RecordFields } from "../document-panel/recordClient";
-import { asPrinted, datesIn, emptyPair, emptyRequired, invalidFields, isNumberText, mergeForms, readDate, toForm, toRecord, type RecordForm } from "../document-panel/recordForm";
+import { asPrinted, creditsOf, datesIn, emptyPair, emptyRequired, invalidFields, isNumberText, mergeForms, readDate, toForm, toRecord, type RecordForm } from "../document-panel/recordForm";
 import { addable, applySelection, pairPartOf, type DocumentSelection } from "../document-panel/selection";
 import { formatStampTime, stampInitials } from "../document-panel/stamp";
 import type { ReviewValue } from "../types/review";
@@ -163,7 +164,7 @@ describe("text selected on the document", () => {
   });
 
   it("adds a value and a reference, with an id of their own", () => {
-    const added = applySelection(form(), { do: "add", type: "heat_content", part: "number" }, picked("1,036 Btu/scf"));
+    const added = applySelection(form(), { do: "add", type: "heat_content", label: "Heat content (HHV)", part: "number" }, picked("1,036 Btu/scf"));
     expect(added.form.others[0]).toMatchObject({ type: "heat_content", number: "1,036", unit: "" });
     expect(added.field).toBe(`other:${added.form.others[0].id}`);
     const pair = applySelection(form(), { do: "new_reference" }, picked("LG-55"));
@@ -171,13 +172,64 @@ describe("text selected on the document", () => {
   });
 
   it("offers a value that can be there once only until it is", () => {
-    const { form: f } = applySelection(form(), { do: "add", type: "heat_content", part: "number" }, picked("1,036"));
+    const { form: f } = applySelection(form(), { do: "add", type: "heat_content", label: "Heat content (HHV)", part: "number" }, picked("1,036"));
     expect(addable(FIELDS.add_a_value, f).map((o) => o.type)).toEqual(["quantity_second", "other_value"]);
     expect(addable(FIELDS.add_a_value, { ...f, second: emptyPair() }).map((o) => o.type)).toEqual(["other_value"]);
   });
 });
 
+describe("the selection menu", () => {
+  it("a value added from selected text has its label at once; one of the reviewer's own waits for theirs", () => {
+    const items = toolbarItems(form(), FIELDS).add;
+    const add = (key: string) => applySelection(form(), items.find((i) => i.key === key)!.target, picked("1,036")).form.others[0];
+    expect(add("add:heat_content").label).toBe("Heat content (HHV)");
+    expect(add("add:other_value").label).toBe("");
+  });
+
+  it("offers a pair that has no label yet, by its value or in words", () => {
+    const refs = [{ id: "r1", label: "", value: "LG-55", location: null }, { id: "r2", label: "", value: "", location: null }];
+    const items = toolbarItems(form({ references: refs }), FIELDS).references;
+    expect(items.map((i) => i.label)).toEqual(["LG-55", "Pair with no label"]);
+    expect(applySelection(form({ references: refs }), items[1].target, picked("M-9")).form.references[1]).toMatchObject({ label: "", value: "M-9" });
+  });
+
+  it("stays on the screen: it flips, and scrolls when it is taller than the room", () => {
+    const screen = { width: 1280, height: 800 };
+    const at = (left: number, top: number) => ({ left, right: left + 100, top, bottom: top + 30 });
+    expect(menuPlace(at(200, 100), { width: 300, height: 400 }, screen, false)).toMatchObject({ left: 200, top: 130 });
+    expect(menuPlace(at(1150, 100), { width: 300, height: 400 }, screen, false).left).toBe(972);
+    expect(menuPlace(at(200, 700), { width: 300, height: 400 }, screen, false).top).toBe(300);
+    const long = menuPlace(at(200, 300), { width: 300, height: 2000 }, screen, false);
+    expect([long.top, long.top + long.maxHeight]).toEqual([330, 792]);
+    expect(menuPlace(at(1100, 700), { width: 120, height: 80 }, screen, true)).toMatchObject({ left: 980, top: 700 });
+    expect(menuPlace(at(200, 760), { width: 120, height: 80 }, screen, true)).toMatchObject({ left: 300, top: 712 });
+  });
+});
+
 describe("highlights", () => {
+  const meter = (n: number, value: string) => reading({ id: `candidate:m${n}`, methodologyFieldId: "meter_number", value, span: { page: 1, x: 0.1 * n, y: 0.5, w: 0.05, h: 0.02 } });
+  it("a second meter number being edited keeps its own highlight, not the first one's", () => {
+    const f = form({ references: [{ id: "ref-meter_number", label: "Meter number", value: "M-1", location: null }, { id: "ref-meter_number-r2", label: "Meter number", value: "M-2", location: null }] });
+    const place = (g: RecordForm) => recordMarks(g, FIELDS, [meter(1, "M-1"), meter(2, "M-2")], false).filter((m) => m.field === "ref:ref-meter_number-r2").map((m) => m.span?.x);
+    expect(place(f)).toEqual([0.2]);
+    expect(place({ ...f, references: [f.references[0], { ...f.references[1], value: "M-29" }] })).toEqual([0.2]);
+  });
+
+  it("typing redraws only the field typed in, and nothing when each highlight says its own words", () => {
+    const rows = Array.from({ length: 1000 }, (_, n) => reading({ id: `candidate:q${n}`, recordIndex: n + 1, methodologyFieldId: "activity_quantity", value: String(n), unit: "therm", span: { page: 1, x: 0.1, y: 0.1, w: 0.1, h: 0.02 } }));
+    const draw = markDrawer();
+    const first = draw(form(), FIELDS, rows, false);
+    expect(first).toHaveLength(1000);
+    expect(draw(form({ quantity: { ...form().quantity, number: "9" } }), FIELDS, rows, false)).toBe(first);
+    expect(draw(form(), FIELDS, rows, true)[0].reviewState).toBe("accepted");
+  });
+
+  it("two other values of one name have a link each", () => {
+    const other = (id: string) => ({ ...applySelection(form(), { do: "add", type: "other_value", label: "Other value" }, picked("x")).form.others[0], id, label: "Site load" });
+    const f = form({ others: [other("a"), other("b")] });
+    expect(["record:Site load", "record:Site load#2"].map((at) => fieldOfValue(at, f, FIELDS, []))).toEqual(["other:a", "other:b"]);
+  });
+
   it("record items are solid and reference information dashed, green once accepted", () => {
     const account = reading({ id: "candidate:a", methodologyFieldId: "account_number", value: "88-1", span: { page: 1, x: 0.5, y: 0.5, w: 0.1, h: 0.02 } });
     const marks = recordMarks(form(), FIELDS, [QUANTITY, account], false);
@@ -217,9 +269,6 @@ describe("a document on several lines", () => {
   const at = (recordIndex: number, over: Partial<ReviewValue> = {}) => reading({ recordIndex, methodologyFieldId: "fuel_type", value: "natural_gas", ...over });
   it("numbers its records and says when they are never added up", () => {
     expect(recordNumbers([at(3), at(1), at(1), reading({})])).toEqual([1, 3]);
-    expect(isMixed([at(1), at(2)])).toBe(false);
-    expect(isMixed([at(1), at(2, { value: "diesel" })])).toBe(true);
-    expect(isMixed([at(1), at(2, { methodologyFieldId: "facility_name", value: "Kent" }), at(3, { methodologyFieldId: "facility_name", value: "Erie" })])).toBe(true);
   });
 
   it("names records as their cards are numbered", () => {
@@ -233,7 +282,26 @@ describe("a document on several lines", () => {
   });
 });
 
+describe("a credit", () => {
+  const credit = [reading({ methodologyFieldId: "activity_quantity", value: "-1284" })];
+  const typed = (number: string) => form({ quantity: { ...form().quantity, number } });
+  it("a minus sign is a number only where the document's own figure is negative", () => {
+    const record = toRecord(form(), FIELDS, []);
+    expect(invalidFields(typed("-1,284"), creditsOf(record, credit)).size).toBe(0);
+    expect([...invalidFields(typed("-1,284"), creditsOf(record, [])).keys()]).toEqual(["quantity.number"]);
+    expect([...creditsOf({ ...record, quantity: { ...record.quantity, number: -5 } }, [])]).toEqual(["quantity"]);
+  });
+});
+
+const getDocument = vi.hoisted(() => vi.fn(() => ({ promise: Promise.reject(new Error("no file")) })));
+vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {}, getDocument }));
+
 describe("the words of a PDF page", () => {
+  it("no code in the file can run", async () => {
+    expect(await pageWords("d1", 1)).toEqual([]);
+    expect(getDocument).toHaveBeenCalledWith(expect.objectContaining({ isEvalSupported: false, withCredentials: true }));
+  });
+
   const viewport = { width: 600, height: 800, transform: [1, 0, 0, -1, 0, 800] };
   it("sit on the picture as shares of the page; blank and sideways runs are left out", () => {
     const words = wordsOf([

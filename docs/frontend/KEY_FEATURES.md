@@ -32,7 +32,15 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - A warning with no field, and the suggested type, at the top of the Record box — `frontend/features/s1/tests/documentPanel.test.tsx` › "puts a warning with no field at the top of the Record box, named, and nothing for a value taken out of the record"
 - A bill with two quantities: choose the one that counts — `frontend/features/s1/tests/documentPanel.test.tsx` › "asks which of two printed quantities counts, and saves the choice"
 - Select words or draw a box in the document to fill a field — `frontend/features/s1/tests/documentPanel.test.tsx` › "a box drawn on a scan offers Record and Reference information, and links the place"
-- A document with several records: the others are reviewed one by one — `frontend/features/s1/tests/documentPanel.test.tsx` › "the record is the first one's; the others are reviewed one by one, and named"
+- A document with several records: the others are reviewed one by one — `frontend/features/s1/tests/documentPanel.test.tsx` › "the record is the first one's, as the server says; the others are reviewed one by one, and named"
+- Accept stops when a colleague's change came in, shows it, and is pressed again — `frontend/features/s1/tests/documentPanel.test.tsx` › "Accept stops when saving first took in a colleague's change: it shows, and Accept is pressed again"
+- Leaving with something typed asks first, from the side menu, another document, another engagement and Sign out — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "the side menu asks first; Go back stays with the text, Close without saving leaves"
+- A correction being typed in the value by value review asks too — `frontend/features/s1/tests/documentPanel.test.tsx` › "closing with a correction typed asks; Go back keeps it, Close without saving closes"
+- A session that ends says the last change wasn't saved — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "says the last change wasn't saved, and keeps nothing of it"
+- A field that blocks the save is named — `frontend/features/s1/tests/documentPanel.test.tsx` › "a credit read from the document saves, and a field that blocks the save is named"
+- Why the quantity of several records is empty — `frontend/features/s1/tests/documentPanel.test.tsx` › "says why the quantity of several records is empty, until it is filled in"
+- The selection menu stays on the screen — `frontend/features/s1/tests/documentRecordForm.test.ts` › "stays on the screen: it flips, and scrolls when it is taller than the room"
+- A document split between Block 1 and a line opens with the record on the line only — `frontend/features/s1/tests/documentPanel.test.tsx` › "the records of it that sit in Block 1 show nowhere, and their readings are not this record's"
 
 ## Value by value review and the page view
 

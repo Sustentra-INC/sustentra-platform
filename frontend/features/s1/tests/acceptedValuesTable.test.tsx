@@ -82,6 +82,24 @@ describe("the table", () => {
     expect(open).toHaveBeenLastCalledWith("feb", "record:quantity");
   });
 
+  it("a description opens the document at it, and two other values of one name open their own", () => {
+    const other = (value: string) => ({ label: "Site load", number: null, unit: null, value });
+    const open = draw([record({ other_values: [other("A"), other("B")], description: "Split between two buildings" })]);
+    fireEvent.click(screen.getByRole("button", { name: "Description Split between two buildings: open feb.pdf" }));
+    expect(open).toHaveBeenLastCalledWith("feb", "record:description");
+    fireEvent.click(screen.getByRole("button", { name: "Other values Site load: A: open feb.pdf" }));
+    expect(open).toHaveBeenLastCalledWith("feb", "record:Site load");
+    fireEvent.click(screen.getByRole("button", { name: "Other values Site load: B: open feb.pdf" }));
+    expect(open).toHaveBeenLastCalledWith("feb", "record:Site load#2");
+  });
+
+  it("a record that has only a distance has it as its activity quantity", () => {
+    const open = draw([record({ activity_quantity: [], other_values: [{ label: "Distance", number: 412, unit: "mi", value: null }] })]);
+    expect(headers()).not.toContain("Other values");
+    fireEvent.click(screen.getByRole("button", { name: "Activity quantity 412 mi: open feb.pdf" }));
+    expect(open).toHaveBeenLastCalledWith("feb", "record:Distance");
+  });
+
   it("says who accepted it on hover and to the keyboard: initials, never an email", () => {
     draw([record({ accepted_by: { name: "casey.quinn@example.com", at: "2025-03-02T14:41:00" } })]);
     const clock = screen.getByRole("img", { name: /^Accepted by CQ · 03\/02\/25, 2:41\sPM$/ });
@@ -102,6 +120,10 @@ describe("the activity quantity's name (document review sheet, C43 to C46)", () 
     expect(note("mobile", "Diesel")).toBe("Activity quantity: Fuel quantity");
     expect(note("purchased_energy", "Electricity")).toBe("Activity quantity: Electricity quantity");
     expect(note("contractual", "RECs")).toBe("Activity quantity: Certificates retired");
+    const distance = { activity_quantity: [], other_values: [{ label: "Distance", number: 412, unit: "mi", value: null }] };
+    const mobile = (rows: object[]) => activityQuantityNote({ line: { category: "mobile", level2_label: "Diesel" }, accepted_values: { rows } } as unknown as LineSchedule);
+    expect(mobile([distance])).toBe("Activity quantity: Distance");
+    expect(mobile([distance, { activity_quantity: [{ number: 5, unit: "gal" }], other_values: [] }])).toBe("Activity quantity: Fuel quantity");
     expect(note("purchased_energy", "Steam")).toBe("Activity quantity: from the server");
     expect(note("fugitive", "R-410A")).toBe("Activity quantity: from the server");
   });

@@ -12,7 +12,7 @@ import { REJECT } from "../constants/copy";
 import type { EvidenceItem } from "../types";
 import type { ReviewValue } from "../types/review";
 import { TWO_QUANTITIES, warningWords } from "../utils/valueWarnings";
-import { fieldOfReading } from "./highlights";
+import { fieldOfReading, indexOf } from "./highlights";
 import type { RecordFields } from "./recordClient";
 import { partText, readDate, showDate, type RecordForm } from "./recordForm";
 
@@ -61,12 +61,18 @@ function sameText(v: ReviewValue, value: string, box: string): boolean {
   return a === b || a.replace(/ /g, "") === b.replace(/ /g, "") || b.startsWith(`${a} `) || a.startsWith(`${b} `);
 }
 
+const onSeveral = (v: ReviewValue, readings: ReviewValue[]) => (indexOf(readings).records.get(v.methodologyFieldId ?? "") ?? 0) > 1;
+
+/** Whether a reading can have a note at all: most of a long list has none. */
+const hasNote = (v: ReviewValue) =>
+  Boolean(v.missing || v.warnings?.length || v.asPrinted?.converted || v.ai || v.estimatedRead || v.rereadChanged || v.valueChangedSinceReview) ||
+  v.reviewState === "corrected" || v.reviewState === "rejected";
+
 /** Whether the box still holds what was read. Several records are added up (or listed), so their boxes hold no one read. */
 function holds(v: ReviewValue, field: string | null, form: RecordForm, readings: ReviewValue[]): boolean {
   const box = boxText(v, field, form);
   if (box === null || field === "fuel") return true;
-  const records = new Set(readings.filter((r) => r.methodologyFieldId === v.methodologyFieldId).map((r) => r.recordIndex ?? null));
-  return records.size > 1 || sameText(v, shown(v).value, box) || sameText(v, v.value, box) || Boolean(v.rawText && sameText(v, v.rawText, box));
+  return onSeveral(v, readings) || sameText(v, shown(v).value, box) || sameText(v, v.value, box) || Boolean(v.rawText && sameText(v, v.rawText, box));
 }
 
 interface Note {
@@ -93,7 +99,7 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
     if (waiting && !box?.trim()) parts.push(["missing", <div key="missing">Not found on the document</div>]);
   } else {
     const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")) : [];
-    if (v.asPrinted?.converted && held && v.methodologyFieldId !== "activity_unit") parts.push([`${v.value} ${v.unit}`, <div key="converted">{`= ${v.value}${v.unit ? ` ${v.unit}` : ""}, used in the calculation`}</div>]);
+    if (v.asPrinted?.converted && held && v.methodologyFieldId !== "activity_unit" && !onSeveral(v, readings)) parts.push([`${v.value} ${v.unit}`, <div key="converted">{`= ${v.value}${v.unit ? ` ${v.unit}` : ""}, used in the calculation`}</div>]);
     if (v.reviewState === "corrected") {
       const was = v.originalValue ? showDate(v.originalValue) || v.originalValue : null;
       parts.push([`was ${was}`, <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
@@ -169,15 +175,16 @@ export function RecordNotes({
   children: ReactNode;
 } & NoteSources) {
   const byField = useMemo(() => {
-    const out = new Map<string, Note[]>();
+    const out = new Map<string, Map<string, Note>>();
     for (const v of readings) {
-      if (v.withdrawn || v.methodologyFieldId === "quantity_basis") continue;
-      const field = fieldOfReading(v, form, fields);
+      if (v.withdrawn || v.methodologyFieldId === "quantity_basis" || !hasNote(v)) continue;
+      const field = fieldOfReading(v, form, fields, readings);
       const note = noteOf(v, field, form, readings, accepted);
-      const list = out.get(field ?? TOP) ?? [];
       if (!note) continue;
-      const same = list.find((n) => n.key === note.key);
-      if (!same) out.set(field ?? TOP, [...list, note]);
+      const list = out.get(field ?? TOP) ?? new Map<string, Note>();
+      out.set(field ?? TOP, list);
+      const same = list.get(note.key);
+      if (!same) list.set(note.key, note);
       else if (same.of !== note.of) same.of = undefined;
     }
     return out;
@@ -186,7 +193,7 @@ export function RecordNotes({
   const held = useHeldBack(readings, accepted, check);
 
   const of = (field: string): ReactNode => {
-    const list = <NoteList notes={byField.get(field) ?? []} />;
+    const list = <NoteList notes={[...(byField.get(field)?.values() ?? [])]} />;
     if (field === TOP)
       return (
         <>

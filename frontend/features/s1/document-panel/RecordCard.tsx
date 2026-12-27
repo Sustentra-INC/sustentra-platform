@@ -1,12 +1,12 @@
 "use client";
 
 import { Redo2, Undo2 } from "lucide-react";
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Dropdown } from "../components/Dropdown";
 import { formatStampTime, stampInitials } from "./stamp";
 import { emptyPair, HAS_OWN_LABEL, HAS_UNIT, LIMITS, newId, readDate, showDate, type FormOther, type FormPair, type RecordForm } from "./recordForm";
-import type { AddValueOption, RecordFields } from "./recordClient";
+import type { AddValueOption, RecordAnswer, RecordFields } from "./recordClient";
 import { addable } from "./selection";
 import { FieldNotes, TopNotes } from "./notes";
 import type { DocumentRecordState, RecordNotice } from "./useDocumentRecord";
@@ -54,6 +54,12 @@ export function RecordCard({
     const boxes = Array.from(at?.querySelectorAll<HTMLInputElement>("input, textarea") ?? []);
     (boxes.find((b) => !b.value) ?? boxes[0])?.focus({ preventScroll: true });
   }, [focus]);
+
+  // A document that has only a distance shows only that (sheet, Mobile Combustion: "show whichever the document has"); its
+  // quantity is then one of the values to add.
+  const distanceOnly = Boolean(form && !form.quantity.number.trim() && !form.quantity.unit.trim() && form.others.some((o) => o.type === "distance"));
+  const [quantityOpen, setQuantityOpen] = useState(!distanceOnly);
+  if (!quantityOpen && !distanceOnly) setQuantityOpen(true);
 
   if (!form || !answer) return null;
   const { fields } = answer;
@@ -121,8 +127,11 @@ export function RecordCard({
           </div>
         ) : null}
         <PeriodField state={state} form={form} selected={selected === "period"} readOnly={readOnly} onSelect={() => onSelect("period")} />
-        <PairField name="quantity" label={fields.quantity_label} pair={form.quantity} state={state} readOnly={readOnly} selected={selected === "quantity"}
-          onSelect={() => onSelect("quantity")} onChange={(patch, key) => change((f) => ({ ...f, quantity: { ...f.quantity, ...patch } }), key)} />
+        {quantityOpen ? (
+          <PairField name="quantity" label={fields.quantity_label} pair={form.quantity} state={state} readOnly={readOnly} selected={selected === "quantity"}
+            note={answer.quantity_gap && !form.quantity.number.trim() ? QUANTITY_GAP[answer.quantity_gap] : undefined}
+            onSelect={() => onSelect("quantity")} onChange={(patch, key) => change((f) => ({ ...f, quantity: { ...f.quantity, ...patch } }), key)} />
+        ) : null}
         {form.second ? (
           <PairField name="quantity_second" label={fields.quantity_second_label} pair={form.second} state={state} readOnly={readOnly} selected={selected === "quantity_second"}
             onSelect={() => onSelect("quantity_second")}
@@ -139,7 +148,12 @@ export function RecordCard({
               change((f) => ({ ...f, others: f.others.filter((x) => x.id !== o.id) }));
             }} />
         ))}
-        {readOnly ? null : <AddAValue fields={fields} form={form} onAdd={(option) => {
+        {readOnly ? null : <AddAValue fields={fields} form={form} withQuantity={!quantityOpen} onAdd={(option) => {
+          if (option === "quantity") {
+            focusNext('[data-field="quantity"] input');
+            setQuantityOpen(true);
+            return;
+          }
           const id = newId("v");
           focusNext(option.type === "quantity_second" ? '[data-field="quantity_second"] input' : `[data-field="other:${id}"] input`);
           change((f) =>
@@ -215,6 +229,13 @@ export function RecordCard({
   );
 }
 
+/** Why the total of a document's records is empty. */
+const QUANTITY_GAP: Record<NonNullable<RecordAnswer["quantity_gap"]>, string> = {
+  units_differ: "Not added up: the records have different units.",
+  unit_missing: "Not added up: a record has no unit.",
+  number_missing: "Not added up: a record has no quantity.",
+};
+
 const ADD_A_VALUE = "[data-add='value'] button";
 
 /* ------------------------------------- what went wrong, or changed ------------------------------------- */
@@ -250,6 +271,11 @@ function Notice({ state }: { state: DocumentRecordState }) {
             )}
           </div>
         </div>
+      ) : null}
+      {state.save === "failed" && state.invalidText ? (
+        <p className="s1-field-error" role="alert">
+          Not saved. {state.invalidText}
+        </p>
       ) : null}
       {state.save === "failed" && state.saveProblem ? (
         <p className="s1-field-error" role="alert">
@@ -386,7 +412,7 @@ function PairBoxes({ name, label, pair, state, readOnly, onSelect, onChange }: {
   );
 }
 
-function PairField({ name, label, pair, selected, onDelete, ...rest }: {
+function PairField({ name, label, pair, selected, onDelete, note, ...rest }: {
   name: string;
   label: string;
   pair: FormPair;
@@ -396,10 +422,17 @@ function PairField({ name, label, pair, selected, onDelete, ...rest }: {
   onSelect: () => void;
   onChange: (patch: Partial<FormPair>, key: string) => void;
   onDelete?: () => void;
+  /** Said under the boxes. */
+  note?: string;
 }) {
   return (
     <Field name={name} label={label} selected={selected} onDelete={rest.readOnly ? undefined : onDelete}>
-      {() => <PairBoxes name={name} label={label} pair={pair} {...rest} />}
+      {() => (
+        <>
+          <PairBoxes name={name} label={label} pair={pair} {...rest} />
+          {note ? <div className="s1-dp-notes s1-muted">{note}</div> : null}
+        </>
+      )}
     </Field>
   );
 }
@@ -471,7 +504,13 @@ function PeriodField({ state, form, selected, readOnly, onSelect }: { state: Doc
   );
 }
 
-function AddAValue({ fields, form, onAdd }: { fields: RecordFields; form: RecordForm; onAdd: (option: AddValueOption) => void }) {
+function AddAValue({ fields, form, withQuantity, onAdd }: {
+  fields: RecordFields;
+  form: RecordForm;
+  /** The document's own quantity is not on the screen, so it can be added. */
+  withQuantity: boolean;
+  onAdd: (option: AddValueOption | "quantity") => void;
+}) {
   const labelId = useId();
   const options = addable(fields.add_a_value, form);
   return (
@@ -479,8 +518,9 @@ function AddAValue({ fields, form, onAdd }: { fields: RecordFields; form: Record
       <span id={labelId} className="s1-dp-label">
         Add a value
       </span>
-      <Dropdown labelId={labelId} value="" placeholder="+ Choose a value to add" options={options.map((o) => ({ value: o.type, label: o.label }))}
+      <Dropdown labelId={labelId} value="" placeholder="+ Choose a value to add" options={[...(withQuantity ? [{ value: "quantity", label: fields.quantity_label }] : []), ...options.map((o) => ({ value: o.type as string, label: o.label }))]}
         onChange={(type) => {
+          if (type === "quantity") onAdd(type);
           const option = options.find((o) => o.type === type);
           if (option) onAdd(option);
         }} />

@@ -5,12 +5,14 @@ import { useCallback, useMemo, useState } from "react";
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import type { ReviewValue } from "../types/review";
 import { DocumentSource, type SourceFile } from "./DocumentSource";
-import { fieldOfValue, recordMarks } from "./highlights";
+import { fieldOfValue, markDrawer, type RecordMark } from "./highlights";
 import { RecordNotes, type NoteSources } from "./notes";
 import { RecordCard } from "./RecordCard";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { applySelection, type DocumentSelection, type SelectionTarget } from "./selection";
 import type { DocumentRecordState } from "./useDocumentRecord";
+
+const NO_MARKS: RecordMark[] = [];
 
 /** A document with its record: the file on the left, the Record and Reference information boxes on the right. */
 export function RecordReview({
@@ -46,7 +48,8 @@ export function RecordReview({
     if (field) setAsked({ field });
   }
 
-  const marks = useMemo(() => (form && answer ? recordMarks(form, answer.fields, readings, Boolean(state.accepted)) : []), [form, answer, readings, state.accepted]);
+  const [draw] = useState(markDrawer);
+  const marks = useMemo(() => (form && answer ? draw(form, answer.fields, readings, Boolean(state.accepted)) : NO_MARKS), [draw, form, answer, readings, state.accepted]);
   const select = useCallback((field: string) => setAsked((cur) => (cur?.field === field ? cur : { field })), []);
   const pick = useCallback((field: string) => {
     setAsked({ field });

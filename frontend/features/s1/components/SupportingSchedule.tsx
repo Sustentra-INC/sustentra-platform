@@ -13,7 +13,7 @@ import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromi
 import type { AskDraft } from "../requests/requestsStore";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { useToast } from "./Toast";
-import { AcceptedValuesTable, acceptedRows } from "./AcceptedValuesTable";
+import { AcceptedValuesTable, acceptedRows, onlyDistances } from "./AcceptedValuesTable";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { IconArrowRight, IconChevronDown, IconAiSparkle } from "./icons";
 
@@ -294,10 +294,11 @@ function reportingYear(period: LineSchedule["reporting_period"]): string | null 
 }
 
 /** The line's activity quantity by the sheet's names ("Document review", rows 43 to 46); the server's own words for the categories it leaves out. */
-export function activityQuantityNote({ line, activity_quantity_note }: Pick<LineSchedule, "line" | "activity_quantity_note">): string | null {
+export function activityQuantityNote(schedule: Pick<LineSchedule, "line" | "activity_quantity_note" | "accepted_values">): string | null {
+  const { line, activity_quantity_note } = schedule;
   const name =
     line.category === "stationary" || line.category === "mobile"
-      ? "Fuel quantity"
+      ? line.category === "mobile" && onlyDistances(schedule) ? "Distance" : "Fuel quantity"
       : line.category === "purchased_energy" && /electric/i.test(line.level2_label)
         ? "Electricity quantity"
         : line.category === "contractual"

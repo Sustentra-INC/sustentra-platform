@@ -8,7 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../document-panel/pdfText", () => ({ pageWords: async () => [] }));
 
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
+import { TypedGuard } from "../document-panel/leave";
 import type { DocumentRecord, RecordAnswer } from "../document-panel/recordClient";
+import { ExtractionReview } from "../components/ExtractionReview";
+import { engagementConfig } from "../fixtures/engagementConfig";
 import { ApiError } from "../../../lib/api";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import type { ReviewValue } from "../types/review";
@@ -37,17 +40,37 @@ const server = {
   accepted: null as RecordAnswer["accepted"],
   version: "1",
   fields: FIELDS,
+  others: [] as number[],
+  reference: [] as number[],
+  gap: null as RecordAnswer["quantity_gap"],
   /** Answers the next call of a kind with this instead. */
   refuse: {} as Partial<Record<"GET" | "PUT" | "accept", { status: number; body: unknown } | "offline">>,
   calls: [] as string[],
   puts: [] as (DocumentRecord & { version: string })[],
+  /** Holds each save until it is let go. */
+  hold: null as Promise<void> | null,
+  open: 0,
+  most: 0,
 };
 const answer = (): RecordAnswer => ({
-  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], version: server.version, fields: server.fields,
+  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, reference_records: server.reference, quantity_gap: server.gap, version: server.version, fields: server.fields,
 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (!/\/record(\/|$)/.test(String(input))) return respond(input, init);
+  server.open += 1;
+  server.most = Math.max(server.most, server.open);
+  await new Promise((r) => setTimeout(r, 1));
+  if (init?.method === "PUT" && server.hold) await server.hold;
+  try {
+    return await respond(input, init);
+  } finally {
+    server.open -= 1;
+  }
+}
+
+async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = String(input);
   if (path.endsWith("/pages")) return json(200, { pages: 1 });
   if (!/\/record(\/|$)/.test(path)) return json(404, { detail: "Not found." });
@@ -82,7 +105,7 @@ const guard: { current: LeaveGuard | null } = { current: null };
 
 function Harness({ over, onClosed }: { over: Partial<ReviewProps>; onClosed: () => void }) {
   const [open, setOpen] = useState(false);
-  const close = () => void (guard.current?.() ?? Promise.resolve(true)).then((ok) => {
+  const close = () => void (guard.current?.ask() ?? Promise.resolve(true)).then((ok) => {
     if (!ok) return;
     setOpen(false);
     onClosed();
@@ -127,14 +150,20 @@ const ready = () => screen.findByRole("textbox", { name: "Fuel quantity" });
 const saved = (n = 1) => waitFor(() => expect(server.puts.length).toBeGreaterThanOrEqual(n), { timeout: 3000 });
 
 beforeEach(() => {
-  Object.assign(server, { record: RECORD, accepted: null, version: "1", fields: FIELDS, refuse: {}, calls: [], puts: [] });
+  Object.assign(server, { record: RECORD, accepted: null, version: "1", fields: FIELDS, others: [], reference: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
   guard.current = null;
   clearKeptEdits();
   vi.stubGlobal("fetch", vi.fn(serve));
   Element.prototype.scrollIntoView = () => undefined; // jsdom has none
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // A panel that goes away saves what is unsaved: its calls end before the next test's server starts.
+  await waitFor(async () => {
+    expect(server.open).toBe(0);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(server.open).toBe(0);
+  });
   vi.unstubAllGlobals();
 });
 
@@ -437,6 +466,242 @@ describe("nothing typed is lost", () => {
   });
 });
 
+describe("two people, one record", () => {
+  const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
+
+  it("Accept saves what is typed first, one call after another", async () => {
+    await openPanel();
+    await ready();
+    type("Fuel quantity", "1,300");
+    press("Accept");
+    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(server.calls.filter((c) => c !== "GET")).toEqual(["PUT", "accept"]);
+    expect(server.puts[0].quantity.number).toBe("1,300");
+    expect(server.most).toBe(1);
+  });
+
+  it("Accept stops when saving first took in a colleague's change: it shows, and Accept is pressed again", async () => {
+    await openPanel();
+    await ready();
+    server.record = { ...RECORD, fuel: "Propane" };
+    type("Fuel quantity", "1,300");
+    press("Accept");
+    expect(await screen.findByText("The document changed: Natural gas is now Propane.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled());
+    expect(server.puts).toHaveLength(1);
+    expect(server.calls).not.toContain("accept");
+    press("Accept");
+    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(server.record.fuel).toBe("Propane");
+  });
+
+  it("Accept pressed while a save is on its way waits for it, and stops for the change that came with it", async () => {
+    await openPanel();
+    await ready();
+    let go = () => undefined as void;
+    server.hold = new Promise((r) => (go = r));
+    type("Fuel quantity", "1,300");
+    await waitFor(() => expect(server.most).toBe(1));
+    await wait(750);
+    server.record = { ...RECORD, fuel: "Propane" };
+    server.version = "2";
+    press("Accept");
+    server.hold = null;
+    go();
+    expect(await screen.findByText("The document changed: Natural gas is now Propane.")).toBeInTheDocument();
+    await wait(50);
+    expect(server.calls).not.toContain("accept");
+  });
+
+  it("a second change under the notice is added to it, not put in its place", async () => {
+    await openPanel();
+    await ready();
+    server.record = { ...RECORD, fuel: "Propane" };
+    type("Fuel quantity", "1,300");
+    await saved();
+    server.record = { ...server.record, period_end: "2024-02-02" };
+    type("Fuel quantity", "1,301");
+    await saved(2);
+    expect(screen.getByRole("alert")).toHaveTextContent("Natural gas is now Propane");
+    expect(screen.getByRole("alert")).toHaveTextContent("02/02/24");
+  });
+
+  it("typing on while a save is on its way is saved next, and never called a failure", async () => {
+    await openPanel();
+    await ready();
+    for (let n = 0; n < 7; n += 1) {
+      let go = () => undefined as void;
+      server.hold = new Promise((r) => (go = r));
+      type("Fuel quantity", `1,30${n}`);
+      await wait(620);
+      type("Fuel quantity", `1,31${n}`);
+      go();
+      await wait(20);
+      expect(screen.queryByText(/^Not saved/)).toBeNull();
+    }
+    server.hold = null;
+    await waitFor(() => expect(server.record.quantity.number).toBe("1,316"), { timeout: 3000 });
+    expect(screen.queryByText(/^Not saved/)).toBeNull();
+    expect(server.most).toBe(1);
+  }, 15000);
+
+  it("nothing is saved while the reviewer chooses between two versions", async () => {
+    await openPanel();
+    await ready();
+    server.record = { ...RECORD, quantity: { ...RECORD.quantity, number: 2200 } };
+    type("Fuel quantity", "1,300");
+    await screen.findByRole("button", { name: "Keep my changes" }, { timeout: 3000 });
+    type("Fuel quantity", "1,301");
+    await wait(800);
+    expect(server.puts).toHaveLength(0);
+    press("Keep my changes");
+    await saved();
+    expect(server.puts[0].quantity.number).toBe("1,301");
+  });
+
+  it("the choice also says what else changed there", async () => {
+    await openPanel();
+    await ready();
+    server.record = { ...RECORD, fuel: "Propane", quantity: { ...RECORD.quantity, number: 2200 } };
+    type("Fuel quantity", "1,300");
+    fireEvent.click(await screen.findByRole("button", { name: "Keep my changes" }, { timeout: 3000 }));
+    expect(await screen.findByText("The document changed: Natural gas is now Propane.")).toBeInTheDocument();
+  });
+
+  it("a colleague accepted while the reviewer typed: they choose, and the Accept is not overwritten unasked", async () => {
+    await openPanel();
+    await ready();
+    server.accepted = { by: "Jordan Dale", at: "2026-12-27T09:00:00" };
+    type("Fuel quantity", "1,300");
+    expect(await screen.findByText(/Jordan Dale|JD/, undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(server.puts).toHaveLength(0);
+    expect(server.accepted).not.toBeNull();
+  });
+
+  it("back in this window, a colleague's Accept shows", async () => {
+    await openPanel();
+    await ready();
+    server.accepted = { by: "Jordan Dale", at: "2026-12-27T09:00:00" };
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText(/^Accepted by JD · /)).toBeInTheDocument();
+  });
+
+  it("Close without saving drops the edits: the record opens as it is saved", async () => {
+    const { onClosed, unmount } = await openPanel();
+    await ready();
+    type("Fuel quantity", "lots");
+    press("Close document view");
+    fireEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(onClosed).toHaveBeenCalled());
+    await wait(20);
+    unmount();
+    await openPanel();
+    await ready();
+    expect(box("Fuel quantity")).toHaveValue("1,284");
+  });
+
+  it("edits left behind come back only on their own document, in their own engagement", async () => {
+    const onLost = vi.fn();
+    const first = await openPanel({ onLost });
+    await ready();
+    server.refuse.GET = "offline";
+    type("Fuel quantity", "1,300");
+    first.unmount();
+    await waitFor(() => expect(onLost).toHaveBeenCalled());
+    for (const over of [{ engagementId: "e2" }, { file: { documentId: "d2", filename: "feb.pdf", format: "pdf" } as ReviewProps["file"] }]) {
+      const other = await openPanel(over);
+      await ready();
+      expect(box("Fuel quantity")).toHaveValue("1,284");
+      other.unmount();
+    }
+    await openPanel();
+    await waitFor(() => expect(box("Fuel quantity")).toHaveValue("1,300"));
+  });
+
+  it("Undo accept is off for someone who can only read", async () => {
+    server.accepted = { by: "Casey Quinn", at: "2026-12-27T14:41:00" };
+    await openPanel({ readOnly: true });
+    await ready();
+    expect(screen.getByRole("button", { name: "Undo accept" })).toBeDisabled();
+  });
+});
+
+describe("a value reviewed one by one in the panel", () => {
+  const review: ReviewProps["fieldReview"] = (_line, onGuard) => (
+    <TypedGuard onGuard={onGuard}>
+      {(onTyped) => <ExtractionReview engagement={engagementConfig} values={[{ ...READINGS[0], whatItIs: "Fuel quantity", period: "2024-01-03 to 2024-02-01" } as ReviewValue]} onValuesChange={() => undefined} initialDocumentId="d1" onSaveAsk={vi.fn()} onTyped={onTyped} />}
+    </TypedGuard>
+  );
+  const correct = async () => {
+    server.refuse.GET = { status: 409, body: { detail: "no_record_for_type" } };
+    const view = await openPanel({ fieldReview: review });
+    fireEvent.click(await screen.findByRole("button", { name: "Correct" }));
+    const value = document.querySelector<HTMLInputElement>(".s1-xr-edit input")!;
+    fireEvent.change(value, { target: { value: "1,300" } });
+    return { ...view, value };
+  };
+
+  it("closing with a correction typed asks; Go back keeps it, Close without saving closes", async () => {
+    const { onClosed, value } = await correct();
+    press("Close document view");
+    const ask = await screen.findByRole("dialog", { name: "Your changes aren't saved" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Go back" }));
+    expect(value).toHaveValue("1,300");
+    expect(onClosed).not.toHaveBeenCalled();
+    press("Close document view");
+    fireEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(onClosed).toHaveBeenCalled());
+  });
+
+  it("Escape in the form leaves the form only; after that nothing is asked", async () => {
+    const { onClosed, value } = await correct();
+    fireEvent.keyDown(value, { key: "Escape" });
+    await waitFor(() => expect(document.querySelector(".s1-xr-edit")).toBeNull());
+    expect(screen.getByRole("dialog", { name: "jan.pdf" })).toBeInTheDocument();
+    expect(onClosed).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(onClosed).toHaveBeenCalled());
+  });
+});
+
+describe("why something is missing or not saved", () => {
+  it("a credit read from the document saves, and a field that blocks the save is named", async () => {
+    server.record = { ...RECORD, quantity: { ...RECORD.quantity, number: -1284 } };
+    await openPanel({ readings: [reading({ id: "candidate:q", methodologyFieldId: "activity_quantity", value: "-1284", unit: "therm" })] });
+    await ready();
+    expect(box("Fuel quantity")).toHaveValue("-1,284");
+    type("Level 2", "Propane");
+    await saved();
+    expect(server.puts[0].quantity.number).toBe(-1284);
+    type("Fuel quantity", "lots");
+    expect(await screen.findByText("Not saved. Fuel quantity: Enter a number, such as 5,130.", undefined, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("says why the quantity of several records is empty, until it is filled in", async () => {
+    server.record = { ...RECORD, quantity: { number: null, unit: null, number_location: null, unit_location: null } };
+    server.gap = "units_differ";
+    await openPanel();
+    await ready();
+    expect(screen.getByText("Not added up: the records have different units.")).toBeInTheDocument();
+    type("Fuel quantity", "10");
+    expect(screen.queryByText(/^Not added up/)).toBeNull();
+  });
+
+  it("a mobile document with only a distance shows only that; the fuel quantity can be added", async () => {
+    server.fields = { ...FIELDS, category: "mobile" };
+    server.record = {
+      ...RECORD, quantity: { number: null, unit: null, number_location: null, unit_location: null },
+      other_values: [{ id: "o1", type: "distance", label: "Distance", number: 412, unit: "mi", value: null, number_location: null, unit_location: null, location: null }],
+    } as DocumentRecord;
+    await openPanel({ readings: [] });
+    expect(await screen.findByRole("textbox", { name: "Distance" })).toHaveValue("412");
+    expect(screen.queryByRole("textbox", { name: "Fuel quantity" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Add a value/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Fuel quantity" }));
+    await waitFor(() => expect(box("Fuel quantity")).toHaveFocus());
+  });
+});
+
 describe("highlights and selected text (PRO-102)", () => {
   const marks = () => screen.findAllByRole("button", { name: /^Select / });
 
@@ -498,13 +763,43 @@ describe("highlights and selected text (PRO-102)", () => {
 });
 
 describe("a document with records of several fuels", () => {
+  it("two sites of one fuel are named too: the server says which records the record does not hold", async () => {
+    server.others = [2];
+    await openPanel({ readings: [1, 2].map((n) => reading({ id: `candidate:s${n}`, recordIndex: n, methodologyFieldId: "service_address", value: `${n} Main St` })) });
+    await ready();
+    const picks = await screen.findByRole("group", { name: "Records on this document" });
+    fireEvent.click(within(picks).getByRole("button", { name: "Record 2" }));
+    expect(await screen.findByText("Values one by one: 2")).toBeInTheDocument();
+  });
+
+  it("the records of it that sit in Block 1 show nowhere, and their readings are not this record's", async () => {
+    server.reference = [1];
+    server.others = [3];
+    await openPanel({
+      readings: [1, 2, 3].flatMap((n) => [
+        reading({ id: `candidate:q${n}`, recordIndex: n, methodologyFieldId: "activity_quantity", value: String(100 * n), span: { page: 1, x: 0.1, y: 0.1 * n, w: 0.1, h: 0.02 } }),
+      ]),
+    });
+    await ready();
+    const picks = await screen.findByRole("group", { name: "Records on this document" });
+    expect(within(picks).getAllByRole("button").map((b) => b.textContent)).toEqual(["Record 2", "Record 3"]);
+    expect(await screen.findAllByRole("button", { name: /^Select Fuel quantity/ })).toHaveLength(1);
+  });
+
+  it("records that are one total show no choice, whatever their fuels are called", async () => {
+    await openPanel({ readings: ["natural_gas", "Natural Gas"].map((value, n) => reading({ id: `candidate:n${n}`, recordIndex: n + 1, methodologyFieldId: "fuel_type", value })) });
+    await ready();
+    expect(screen.queryByRole("group", { name: "Records on this document" })).toBeNull();
+  });
+
   const several = [1, 2, 3].flatMap((n) => [
     reading({ id: `candidate:f${n}`, recordIndex: n, methodologyFieldId: "fuel_type", value: n === 1 ? "natural_gas" : "diesel" }),
   ]);
-  it("the record is the first one's; the others are reviewed one by one, and named", async () => {
+  it("the record is the first one's, as the server says; the others are reviewed one by one, and named", async () => {
+    server.others = [2, 3];
     await openPanel({ readings: several });
     await ready();
-    const picks = screen.getByRole("group", { name: "Records on this document" });
+    const picks = await screen.findByRole("group", { name: "Records on this document" });
     expect(within(picks).getByRole("button", { name: "Record 1" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(within(picks).getByRole("button", { name: "Records 2 to 3" }));
     expect(await screen.findByText("Values one by one: 2,3")).toBeInTheDocument();
@@ -513,6 +808,7 @@ describe("a document with records of several fuels", () => {
   });
 
   it("opens on the record a link names", async () => {
+    server.others = [2, 3];
     await openPanel({ readings: several, valueId: "candidate:f3" });
     expect(await screen.findByText("Values one by one: 2,3")).toBeInTheDocument();
   });

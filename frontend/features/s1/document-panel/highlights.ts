@@ -29,43 +29,112 @@ function placeOf(location: RecordLocation, text: string): Pick<PageMark, "span" 
 
 const norm = (text: string) => text.toLowerCase().replace(/[\s,]+/g, " ").trim();
 
-export function recordMarks(form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean): RecordMark[] {
-  const reviewState = accepted ? "accepted" : "to_review";
-  const out: RecordMark[] = [];
-  const add = (field: string, part: string, text: string, location: RecordLocation | null, from: string[], kind: RecordMark["kind"], only?: (v: ReviewValue) => boolean) => {
-    const label = `${partLabel(field, form, fields)}: ${text}`;
-    const common = { field, kind, label, reviewState } as const;
-    if (location) {
-      out.push({ ...common, id: `${field}|${part}`, ...placeOf(location, text) });
-      return;
-    }
-    // The read's own highlight. A total is read in several places: each is shown.
-    const read = readings.filter((v) => from.includes(v.methodologyFieldId ?? "") && !v.missing && (v.span || v.anchor));
-    const mine = only ? read.filter(only) : read;
-    (mine.length ? mine : read).forEach((v, i) => out.push({ ...common, id: `${field}|${part}|${i}`, span: v.span ?? null, anchor: v.anchor ?? null, rawText: v.rawText ?? null }));
-  };
-  const pair = (field: string, p: FormPair, numberFrom: string[], unitFrom: string[]) => {
-    const text = [p.number, p.unit].filter(Boolean).join(" ");
-    add(field, "number", text, p.numberLocation, numberFrom, "record");
-    add(field, "unit", text, p.unitLocation, unitFrom, "record");
-  };
-  if (fields.level2) add("fuel", "value", form.level2, form.level2Location, ["fuel_type"], "record");
-  if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record");
-  else add("period", "value", form.date, form.dateLocation, ["transaction_date"], "record");
-  pair("quantity", form.quantity, ["activity_quantity"], ["activity_unit"]);
-  if (form.second) pair("quantity_second", form.second, ["alternate_quantity"], []);
-  for (const o of form.others) {
-    const from = FIELD_OF_OTHER[o.type] ? [FIELD_OF_OTHER[o.type]] : [];
-    if (HAS_UNIT.has(o.type)) pair(`other:${o.id}`, o, from, []);
-    else add(`other:${o.id}`, "value", o.value, o.location, from, "record");
-  }
-  for (const r of form.references) {
-    // "ref-meter_number", and "ref-meter_number-r2" for a further one the read found.
-    const from = /^ref-(.+?)(?:-r\d+)?$/.exec(r.id)?.[1];
-    add(`ref:${r.id}`, "value", r.value, r.location, from ? [from] : [], "reference", (v) => norm(v.value) === norm(r.value));
-  }
-  return out;
+/** The readings by the field they were read for, worked out once for each list of them. */
+interface ReadingIndex {
+  byField: Map<string, ReviewValue[]>;
+  /** How many records of the document each field was read on. */
+  records: Map<string, number>;
 }
+const indexes = new WeakMap<ReviewValue[], ReadingIndex>();
+export function indexOf(readings: ReviewValue[]): ReadingIndex {
+  const known = indexes.get(readings);
+  if (known) return known;
+  const byField = new Map<string, ReviewValue[]>();
+  for (const v of readings) {
+    const list = byField.get(v.methodologyFieldId ?? "");
+    if (list) list.push(v);
+    else byField.set(v.methodologyFieldId ?? "", [v]);
+  }
+  const index = { byField, records: new Map([...byField].map(([field, list]) => [field, new Set(list.map((v) => v.recordIndex ?? null)).size])) };
+  indexes.set(readings, index);
+  return index;
+}
+
+/** Of the values read for a reference field, the ones a pair of the record is about: those that read what it holds; once
+ *  it is edited, those of its own place in the list ("ref-meter_number-r2" is the second different one). */
+function readOfReference(id: string, value: string, read: ReviewValue[]): ReviewValue[] {
+  const same = read.filter((v) => norm(v.value) === norm(value));
+  if (same.length) return same;
+  const own = [...new Set(read.map((v) => norm(v.value)))][Number(/-r(\d+)$/.exec(id)?.[1] ?? 1) - 1];
+  return read.filter((v) => norm(v.value) === own);
+}
+
+/** What a reading is on the page, in its own words: a total is read in many places, and each says what is printed there. */
+function printed(v: ReviewValue): string {
+  const { value, unit } = v.asPrinted ?? { value: v.rawText ?? v.value, unit: v.unit };
+  return [value, unit].filter(Boolean).join(" ");
+}
+
+/** Draws a record's highlights. It keeps what it drew: typing in one field redraws only that field's, and the list stays
+ *  the same list while nothing on the document changes, however many rows the document has. */
+export function markDrawer(): (form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean) => RecordMark[] {
+  let parts = new Map<string, { of: unknown[]; marks: RecordMark[] }>();
+  let last: RecordMark[] = [];
+  return (form, fields, readings, accepted) => {
+    const reviewState = accepted ? "accepted" : "to_review";
+    const { byField } = indexOf(readings);
+    const now: typeof parts = new Map();
+    const keep = (key: string, of: unknown[], draw: () => RecordMark[]) => {
+      const was = parts.get(key);
+      now.set(key, was && was.of.length === of.length && was.of.every((x, i) => Object.is(x, of[i])) ? was : { of, marks: draw() });
+    };
+    const add = (field: string, part: string, text: string, location: RecordLocation | null, from: string[], kind: RecordMark["kind"]) => {
+      const id = `${field}|${part}`;
+      const name = partLabel(field, form, fields);
+      const common = { field, kind, reviewState } as const;
+      if (location) {
+        keep(id, [name, text, location, reviewState], () => [{ ...common, label: `${name}: ${text}`, id, ...placeOf(location, text) }]);
+        return;
+      }
+      const all = from.flatMap((f) => byField.get(f) ?? []);
+      const mine = kind === "reference" && all.length > 1 ? readOfReference(field, text, all) : all;
+      const read = mine.length === 1 ? text : null;
+      // One reading: it says what the record holds. Several: each says its own, so typing changes none of them.
+      const about = field === "fuel" && read === null ? "" : name;
+      const which = kind === "reference" ? mine.map((v) => v.id).join("|") : "";
+      keep(id, [about, read, readings, which, reviewState], () =>
+        // The read's own highlight. A total is read in several places: each is shown.
+        mine
+          .filter((v) => !v.missing && (v.span || v.anchor))
+          .map((v, i) => ({
+            ...common,
+            label: [about, read ?? printed(v)].filter(Boolean).join(": "),
+            id: `${id}|${i}`,
+            span: v.span ?? null,
+            anchor: v.anchor ?? null,
+            rawText: v.rawText ?? null,
+          }))
+      );
+    };
+    const pair = (field: string, p: FormPair, numberFrom: string[], unitFrom: string[]) => {
+      const text = [p.number, p.unit].filter(Boolean).join(" ");
+      add(field, "number", text, p.numberLocation, numberFrom, "record");
+      add(field, "unit", text, p.unitLocation, unitFrom, "record");
+    };
+    if (fields.level2) add("fuel", "value", form.level2, form.level2Location, ["fuel_type"], "record");
+    if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record");
+    else add("period", "value", form.date, form.dateLocation, ["transaction_date"], "record");
+    pair("quantity", form.quantity, ["activity_quantity"], ["activity_unit"]);
+    if (form.second) pair("quantity_second", form.second, ["alternate_quantity"], []);
+    for (const o of form.others) {
+      const from = FIELD_OF_OTHER[o.type] ? [FIELD_OF_OTHER[o.type]] : [];
+      if (HAS_UNIT.has(o.type)) pair(`other:${o.id}`, o, from, []);
+      else add(`other:${o.id}`, "value", o.value, o.location, from, "record");
+    }
+    for (const r of form.references) {
+      // "ref-meter_number", and "ref-meter_number-r2" for a further one the read found.
+      const from = /^ref-(.+?)(?:-r\d+)?$/.exec(r.id)?.[1];
+      add(`ref:${r.id}`, "value", r.value, r.location, from ? [from] : [], "reference");
+    }
+    const same = now.size === parts.size && [...now].every(([key, part]) => parts.get(key) === part);
+    parts = now;
+    if (!same) last = [...now.values()].flatMap((part) => part.marks);
+    return last;
+  };
+}
+
+/** The highlights of a record, drawn once. */
+export const recordMarks = (form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean): RecordMark[] => markDrawer()(form, fields, readings, accepted);
 
 /** The first page a field is on, for the page view to open at. */
 export function firstSpan(marks: RecordMark[], field: string | null): ReviewSpan | null {
@@ -78,15 +147,19 @@ export function fieldOfValue(valueId: string | undefined, form: RecordForm, fiel
   if (valueId.startsWith("record:")) {
     const name = valueId.slice("record:".length);
     if (["fuel", "period", "quantity", "quantity_second", "description"].includes(name)) return name;
-    const other = form.others.find((o) => partLabel(`other:${o.id}`, form, fields) === name);
-    return other ? `other:${other.id}` : null;
+    const others = form.others.filter((o) => partLabel(`other:${o.id}`, form, fields) === name);
+    if (others.length) return `other:${others[0].id}`;
+    // "record:Other#2": the second of two with one label.
+    const [, label, nth] = /^(.*)#(\d+)$/.exec(name) ?? [];
+    const one = label === undefined ? undefined : form.others.filter((o) => partLabel(`other:${o.id}`, form, fields) === label)[Number(nth) - 1];
+    return one ? `other:${one.id}` : null;
   }
   const value = readings.find((v) => v.id === valueId);
-  return value ? fieldOfReading(value, form, fields) : null;
+  return value ? fieldOfReading(value, form, fields, readings) : null;
 }
 
 /** The part of the record that holds a value the read made, or null when the record has no box for it. */
-export function fieldOfReading(value: ReviewValue, form: RecordForm, fields: RecordFields): string | null {
+export function fieldOfReading(value: ReviewValue, form: RecordForm, fields: RecordFields, readings: ReviewValue[]): string | null {
   const field = value.methodologyFieldId ?? "";
   if (field === "fuel_type") return fields.level2 ? "fuel" : null;
   if (["service_period_start", "service_period_end", "transaction_date"].includes(field)) return "period";
@@ -96,6 +169,7 @@ export function fieldOfReading(value: ReviewValue, form: RecordForm, fields: Rec
   if (other) return `other:${other.id}`;
   // "ref-meter_number", and "ref-meter_number-r2" for a further one the read found: the one that holds this value.
   const own = form.references.filter((r) => r.id === `ref-${field}` || r.id.startsWith(`ref-${field}-r`));
-  const ref = own.find((r) => norm(r.value) === norm(value.value)) ?? own[0];
+  const ref = own.find((r) => norm(r.value) === norm(value.value))
+    ?? (own.length > 1 ? own.find((r) => readOfReference(r.id, r.value, indexOf(readings).byField.get(field) ?? []).includes(value)) : undefined) ?? own[0];
   return ref ? `ref:${ref.id}` : null;
 }

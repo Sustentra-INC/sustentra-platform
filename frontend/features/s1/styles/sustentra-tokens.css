@@ -278,6 +278,7 @@
   --provisional-marker-padding-block: 1px;
   --underline-offset: 2px;
   --menu-min-width: 190px;
+  --menu-max-width: 320px;  /* menus whose items are a client's own words: a longer one wraps */
   --menu-w:         250px;   /* floating action menu panel width */
   --menu-item-h:     34px;   /* action menu item row height */
   --menu-sep-my:      5px;   /* separator vertical margin */
@@ -291,8 +292,8 @@
   --xr-addform-page-col: 70px;   /* page-number field width in the add-value form */
   --xr-panel-w:     380px;   /* review panel width */
   --dp-w:          66.6667vw;   /* document panel: about two thirds of the screen (Claire's sheet, document review B5) */
-  --dp-w-min:      840px;   /* document panel: narrowest at which the document and its boxes sit side by side */
-  --dp-card-w:     380px;   /* document panel: the Record and Reference information boxes */
+  --dp-w-min:      720px;   /* document panel: narrowest at which the document and its boxes sit side by side; the tree keeps the rest */
+  --dp-card-w:     clamp(320px, 50vw - 260px, 380px);   /* document panel: the Record and Reference information boxes */
   --dd-hlform-w:    296px;   /* extract pick popover width */
 
   /* Supporting schedule: page actions */

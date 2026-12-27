@@ -15,7 +15,7 @@ export type PairPart = "number" | "unit";
 /** What the toolbar's items name. */
 export type SelectionTarget =
   | { do: "replace"; field: string; part?: PairPart }
-  | { do: "add"; type: AddValueOption["type"]; part?: PairPart }
+  | { do: "add"; type: AddValueOption["type"]; label: string; part?: PairPart }
   | { do: "new_reference" };
 
 const clean = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -48,7 +48,7 @@ export function applySelection(form: RecordForm, target: SelectionTarget, select
   if (target.do === "add") {
     if (target.type === "quantity_second") return { form: { ...form, second: fill(form.second ?? emptyPair(), target.part ?? "number") }, field: "quantity_second" };
     const id = newId("v");
-    const blank = { ...emptyPair(), id, type: target.type, label: "", value: "", location: null };
+    const blank = { ...emptyPair(), id, type: target.type, label: HAS_OWN_LABEL.has(target.type) ? "" : target.label, value: "", location: null };
     const item = HAS_UNIT.has(target.type) ? fill(blank, target.part ?? "number") : { ...blank, value: text, location };
     return { form: { ...form, others: [...form.others, item] }, field: `other:${id}` };
   }

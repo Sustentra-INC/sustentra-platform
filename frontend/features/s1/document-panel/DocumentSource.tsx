@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { memo, useMemo, useRef } from "react";
 
 import { apiPath } from "../../../lib/api";
 import { BackendPageView } from "../components/BackendPageView";
@@ -45,8 +45,9 @@ export function contentSelection(root: HTMLElement, isCsv: boolean, target: Elem
   return { text: words, location: { kind: "line", line: Number(line.dataset.line) }, rect: rectOf(selected!.getRangeAt(0).cloneRange()) };
 }
 
-/** The document on the left of the panel, with the record's highlights on it and text the reviewer can select. */
-export function DocumentSource({
+/** The document on the left of the panel, with the record's highlights on it and text the reviewer can select. Drawn again
+ *  only when something on it changes: a long workbook is slow to draw, and typing in the record is not. */
+export const DocumentSource = memo(function DocumentSource({
   file,
   marks,
   selected,
@@ -118,4 +119,4 @@ export function DocumentSource({
       This file has no page view. <a href={apiPath(`/documents/${encodeURIComponent(file.documentId)}/download`)}>Download it</a> to check the value.
     </div>
   );
-}
+});

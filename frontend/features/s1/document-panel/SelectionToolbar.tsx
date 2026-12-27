@@ -27,9 +27,62 @@ export function toolbarItems(form: RecordForm, fields: RecordFields): { replace:
       ...(form.second ? [replace("quantity_second", true)] : []),
       ...form.others.map((o) => replace(`other:${o.id}`, HAS_UNIT.has(o.type))),
     ],
-    add: addable(fields.add_a_value, form).map((o) => ({ key: `add:${o.type}`, label: o.label, pair: o.has_unit, target: { do: "add", type: o.type } })),
-    references: form.references.filter((r) => r.label.trim()).map((r) => replace(`ref:${r.id}`, false)),
+    add: addable(fields.add_a_value, form).map((o) => ({ key: `add:${o.type}`, label: o.label, pair: o.has_unit, target: { do: "add", type: o.type, label: o.label } })),
+    // A pair just added has no label yet: it goes by its value, or by the button's own words.
+    references: form.references.map((r) => ({ ...replace(`ref:${r.id}`, false), ...(r.label.trim() ? {} : { label: r.value.trim() || "Pair with no label" }) })),
   };
+}
+
+/** Kept this far from the edges of the screen. */
+const EDGE = 8;
+
+/** Where an open menu goes, all of it on the screen: under its button (over it when there is more room there), or beside
+ *  its row (on the other side when that has the room). What does not fit in height scrolls. */
+export function menuPlace(anchor: Pick<DOMRect, "left" | "right" | "top" | "bottom">, size: { width: number; height: number }, screen: { width: number; height: number }, beside: boolean) {
+  const inside = (at: number, length: number, of: number) => Math.max(EDGE, Math.min(at, of - length - EDGE));
+  if (beside) {
+    const right = anchor.right + size.width + EDGE <= screen.width;
+    return { left: inside(right ? anchor.right : anchor.left - size.width, size.width, screen.width), top: inside(anchor.top, size.height, screen.height), maxHeight: screen.height - 2 * EDGE };
+  }
+  const below = screen.height - anchor.bottom - EDGE;
+  const above = anchor.top - EDGE;
+  const under = size.height <= below || below >= above;
+  const maxHeight = Math.max(0, under ? below : above);
+  return { left: inside(anchor.left, size.width, screen.width), top: under ? anchor.bottom : anchor.top - Math.min(size.height, maxHeight), maxHeight };
+}
+
+/** An open menu of the toolbar, placed from its real size next to what opened it (its element's parent). */
+function Menu({ beside = false, moved, label, className, which, children }: {
+  beside?: boolean;
+  /** Changes when the toolbar moves. */
+  moved: unknown;
+  label: string;
+  className: string;
+  which?: string;
+  children: ReactNode;
+}) {
+  const el = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<ReturnType<typeof menuPlace> | null>(null);
+  useLayoutEffect(() => {
+    const measure = (e?: Event) => {
+      const menu = el.current;
+      if (!menu?.parentElement || e?.target === menu) return;
+      const size = { width: menu.offsetWidth, height: menu.scrollHeight };
+      setPlace(menuPlace(menu.parentElement.getBoundingClientRect(), size, { width: window.innerWidth, height: window.innerHeight }, beside));
+    };
+    measure();
+    window.addEventListener("scroll", measure, true);
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("scroll", measure, true);
+      window.removeEventListener("resize", measure);
+    };
+  }, [beside, moved]);
+  return (
+    <div ref={el} className={className} role="menu" aria-label={label} data-menu={which} style={place ?? { left: 0, top: 0, visibility: "hidden" }}>
+      {children}
+    </div>
+  );
 }
 
 /**
@@ -167,13 +220,13 @@ export function SelectionToolbar({
         {item.pair ? <span aria-hidden>▸</span> : null}
       </button>
       {item.pair && pair === item.key && item.target.do !== "new_reference" ? (
-        <div className="s1-dp-sel__sub" role="menu" aria-label={item.label}>
+        <Menu beside moved={place} className="s1-dp-sel__menu" label={item.label}>
           {(["number", "unit"] as const).map((part) => (
             <button key={part} type="button" role="menuitem" tabIndex={-1} className="s1-dp-sel__item" data-part={part} onClick={() => onPick({ ...item.target, part } as SelectionTarget)}>
               {part === "number" ? "Number" : "Unit"}
             </button>
           ))}
-        </div>
+        </Menu>
       ) : null}
     </div>
   );
@@ -201,9 +254,9 @@ export function SelectionToolbar({
         <span aria-hidden>▸</span>
       </button>
       {menu === which ? (
-        <div className="s1-dp-sel__menu" role="menu" aria-label={label} data-menu={which}>
+        <Menu moved={place} className="s1-dp-sel__menu" label={label} which={which}>
           {children}
-        </div>
+        </Menu>
       ) : null}
     </div>
   );
