@@ -85,7 +85,7 @@ def gwp_file_cite(name: str, formula: str | None, gwp_set: str) -> str:
     """How a single gas's GWP is cited: the file's name, the gas, the set. The file is one unnumbered table (AR4, AR5 and
     AR6 columns) with no table or row numbers, so none is given. Methane is the file's non-fossil row."""
 
-    if formula == "CH4":  # the served values (AR4 25, AR5 28, AR6 27) are the file's non-fossil rows
+    if formula == "CH4":  # the file words methane by origin; the fossil value is cited by ``methane_gwp``
         name = "Methane – non-fossil"
     if name in _PDF_NAMES:
         gas = _PDF_NAMES[name]
@@ -98,6 +98,32 @@ DEFAULT_GWP_SET = "AR5"  # the base file's own set (and the calculator's signatu
 # needs a factor cannot come out as a number. The recalculation serves an unknown figure as null, never 0.
 NO_SOURCE = ""
 NO_SOURCE_NAME = "no emission factor source"
+
+# The fixed rule for the methane GWP (Claire, 24 Dec; "Methane GWP Instructions", GWP Values document, page 1):
+# the fossil value is for fugitive emissions from fossil fuel sources (oil and gas systems, coal mining) and for
+# industrial processes whose methane carbon is fossil (carbide, ethylene production); every other source, combustion of
+# fossil fuels included, takes the non-fossil value. Every emission source is listed: a new one is added here with its
+# origin before it can be calculated.
+FOSSIL_METHANE, NON_FOSSIL_METHANE = "fossil", "non_fossil"
+METHANE_ORIGIN: dict[str, str] = {
+    "oil_and_gas_fugitive": FOSSIL_METHANE,
+    "coal_mining_fugitive": FOSSIL_METHANE,
+    "fossil_carbon_process": FOSSIL_METHANE,
+    "combustion": NON_FOSSIL_METHANE,  # the calculation lines: fuel burned and purchased energy
+    "stationary_combustion": NON_FOSSIL_METHANE,
+    "mobile_combustion": NON_FOSSIL_METHANE,
+    **{f"purchased_{energy}_{basis}_based": NON_FOSSIL_METHANE
+       for energy in ("electricity", "steam", "heating", "cooling") for basis in ("location", "market")},
+    "fugitive_refrigerants": NON_FOSSIL_METHANE,
+    "purchased_gases": NON_FOSSIL_METHANE,
+}
+
+
+class UnknownMethaneSourceError(ValueError):
+    """A methane GWP was asked for a source ``METHANE_ORIGIN`` does not list: neither value is assumed."""
+
+
+METHANE_FOSSIL_PATH = _EF_DIR / "methane_fossil_gwp.json"
 
 # IPCC Fourth Assessment Report, 100-year GWPs of the combustion gases (WG1, Table 2.14), with its citation.
 # Like AR6, AR4 has no HFC, PFC, SF6 or NF3 values here: a reviewer enters those (refrigerant_gwps).
@@ -168,7 +194,26 @@ class EmissionFactorReference:
             self._gwp[_norm(row["ashrae"])] = row
 
     # --- GWP --------------------------------------------------------------------------
-    def gwp(self, gas: str, gwp_set: str | None = DEFAULT_GWP_SET) -> Factor:
+    def methane_gwp(self, gwp_set: str | None, source: str | None) -> Factor:
+        """The methane GWP of a set for an emission source (``METHANE_ORIGIN``)."""
+
+        origin = METHANE_ORIGIN.get(source or "")
+        if origin is None:
+            raise UnknownMethaneSourceError(
+                f"Methane GWP asked for emission source {source!r}; add it to METHANE_ORIGIN as fossil or non-fossil.")
+        if origin == NON_FOSSIL_METHANE or gwp_set not in GWP_SETS:  # no set, or an unknown one: handled below
+            return self._set_gwp("CH4", gwp_set)
+        value = _ar6_fossil_methane() if gwp_set == "AR6" else _fossil_methane_values()[gwp_set]
+        return Factor(value, "kg CO2e per kg", f"{GWP_DATABASE}, Methane – fossil (CH4), {gwp_set}")
+
+    def gwp(self, gas: str, gwp_set: str | None = DEFAULT_GWP_SET, source: str | None = None) -> Factor:
+        """A gas's or blend's GWP in a set. Methane also needs the emission ``source``: see ``methane_gwp``."""
+
+        if gas_group_of(gas) == "CH4":
+            return self.methane_gwp(gwp_set, source)
+        return self._set_gwp(gas, gwp_set)
+
+    def _set_gwp(self, gas: str, gwp_set: str | None) -> Factor:
         if gwp_set is None:  # no GWP set accepted: unknown, so no CO2e can come out of it
             return Factor(float("nan"), "kg CO2e per kg", "")
         if gwp_set == "AR6":
@@ -184,15 +229,16 @@ class EmissionFactorReference:
             return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", _cite(self.dataset, row["source"]) + " (IPCC AR5)")
         return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", gwp_file_cite(row["name"], row.get("formula"), "AR5"))
 
-    def gas_groups(self, gas: str) -> dict[str, dict[str, float]] | None:
+    def gas_groups(self, gas: str, gwp_set: str = "AR5") -> dict[str, dict[str, Any]] | None:
         """Which reported gas groups a gas or refrigerant blend is made of.
 
         Returns {group: {"mass_fraction": f, "co2e_fraction": g}}: a pure gas is one group at
         1.0; a Table 12 blend splits by its composition, mass by weight percent and CO2e by
-        each component's share of the blend's CO2e (weight percent x Table 11 GWP), so the
-        groups add up to the blend's own CO2e. Components outside the groups (HCFCs,
-        hydrocarbons) carry mass but no CO2e here, as in Table 12. None when the gas is not
-        in the Hub (its split is unknown).
+        each component's share of the blend's CO2e (weight percent x the component's GWP in
+        ``gwp_set``), so the groups add up to the blend's own CO2e. Components outside the groups
+        (HCFCs, hydrocarbons) carry mass but no CO2e here, as in Table 12. ``co2e_fraction`` is
+        None in every group when the split needs component GWPs and the set lacks one: no other
+        set's value is used. None when the gas is not in the Hub (its split is unknown).
         """
 
         row = self._gwp.get(_norm(gas))
@@ -209,17 +255,24 @@ class EmissionFactorReference:
                 parts.append((match.group(2), float(match.group(1)) / 100))
         weights: dict[str, float] = {}
         masses: dict[str, float] = {}
+        lacking = False
         for component, fraction in parts:
             group = gas_group_of(component)
             if group is None:
                 continue
             masses[group] = masses.get(group, 0.0) + fraction
-            component_row = self._gwp.get(_norm(component))
-            gwp = float(component_row["gwp_100yr"]) if component_row is not None else 0.0
+            try:
+                gwp = self.gwp(component, gwp_set, source="fugitive_refrigerants").value
+            except EmissionFactorNotFoundError:
+                gwp, lacking = 0.0, True
             weights[group] = weights.get(group, 0.0) + fraction * gwp
         total = sum(weights.values())
+        # One group holding the whole blend takes all of its CO2e: no component GWP is needed for that.
+        if lacking and len(masses) == 1 and sum(masses.values()) >= 1 - 1e-9:
+            return {group: {"mass_fraction": masses[group], "co2e_fraction": 1.0} for group in masses}
         return {group: {"mass_fraction": masses[group],
-                        "co2e_fraction": (weights[group] / total) if total else 0.0} for group in masses}
+                        "co2e_fraction": None if lacking else (weights[group] / total) if total else 0.0}
+                for group in masses}
 
     # --- Scope 2 electricity ----------------------------------------------------------
     def egrid_subregions(self) -> list[dict[str, Any]]:
@@ -370,6 +423,18 @@ def _ar6_values() -> dict[str, tuple[float, str]]:
             formula = value["chemical_formula"]
             out[_norm(formula)] = (float(value["gwp"]), gwp_file_cite(_GAS_NAMES.get(formula, formula), formula, "AR6"))
     return out
+
+
+@lru_cache(maxsize=1)
+def _ar6_fossil_methane() -> float:
+    library = json.loads(AR6_LIBRARY_PATH.read_text(encoding="utf-8-sig"))
+    return next(float(v["gwp"]) for s in library["gwp_sets"] for v in s["values"] if v["gwp_key"] == "CH4_FOSSIL")
+
+
+@lru_cache(maxsize=1)
+def _fossil_methane_values() -> dict[str, float]:
+    data = json.loads(METHANE_FOSSIL_PATH.read_text(encoding="utf-8"))
+    return {k: float(v) for k, v in data["values"].items()}
 
 
 @lru_cache(maxsize=1)

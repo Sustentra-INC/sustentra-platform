@@ -11,12 +11,15 @@ import pytest
 from backend.app.reference.emission_factor_loader import (
     AR6_LIBRARY_PATH,
     DEFAULT_PATH,
+    METHANE_ORIGIN,
     EmissionFactorNotFoundError,
+    UnknownMethaneSourceError,
     default_emission_factor_reference,
 )
 
 pytest.importorskip("openpyxl")
 
+from backend.app.services.emissions_rollup import SOURCES
 from backend.scripts.build_emission_factor_reference import DEFAULT_SOURCE, build  # noqa: E402
 
 
@@ -64,20 +67,20 @@ def test_vehicle_descriptions_and_open_model_years_parse_correctly(ref) -> None:
 
 
 def test_gwp_sets(ref) -> None:
-    assert [ref.gwp(g).value for g in ("CO2", "CH4", "N2O", "SF6", "NF3")] == [1, 28, 265, 23500, 16100]
-    assert ref.gwp("CH4").source == "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
+    assert [ref.gwp(g, source=BURNED).value for g in ("CO2", "CH4", "N2O", "SF6", "NF3")] == [1, 28, 265, 23500, 16100]
+    assert ref.gwp("CH4", source=BURNED).source == "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
     assert ref.gwp("R-410A").source == "2025 GHG Emission Factors Hub, Table 12, row 575 (IPCC AR5)"
-    assert ref.gwp("CH4", "AR6").source == "GWP (Global-Warming-Potential) Values (August 2024), Methane \u2013 non-fossil (CH4), AR6"
+    assert ref.gwp("CH4", "AR6", BURNED).source == "GWP (Global-Warming-Potential) Values (August 2024), Methane \u2013 non-fossil (CH4), AR6"
     assert ref.gwp("R-410A").value == 1924  # Table 12 refrigerant blend
-    assert [ref.gwp(g, "AR6").value for g in ("CO2", "CH4", "N2O")] == [1, 27.0, 273]
+    assert [ref.gwp(g, "AR6", BURNED).value for g in ("CO2", "CH4", "N2O")] == [1, 27.0, 273]
     with pytest.raises(EmissionFactorNotFoundError):
         ref.gwp("SF6", "AR6")  # the AR6 library set covers combustion gases only
-    assert [ref.gwp(g, "AR4").value for g in ("CO2", "CH4", "N2O")] == [1, 25, 298]
-    assert ref.gwp("CH4", "AR4").source == "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR4"
+    assert [ref.gwp(g, "AR4", BURNED).value for g in ("CO2", "CH4", "N2O")] == [1, 25, 298]
+    assert ref.gwp("CH4", "AR4", BURNED).source == "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR4"
     with pytest.raises(EmissionFactorNotFoundError):
         ref.gwp("SF6", "AR4")  # no AR4 values for the fluorinated gases: the reviewer enters them
     with pytest.raises(EmissionFactorNotFoundError):
-        ref.gwp("CH4", "AR3")
+        ref.gwp("CH4", "AR3", BURNED)
 
 
 def test_unknown_lookups_raise_instead_of_guessing(ref) -> None:
@@ -99,6 +102,43 @@ def test_matches_the_curated_stationary_library(ref) -> None:
         assert math.isclose(theirs["co2"]["value"], ours["per_energy"]["co2_kg_per_mmbtu"])
         assert math.isclose(theirs["ch4"]["value"], ours["per_energy"]["ch4_g_per_mmbtu"])
         assert math.isclose(theirs["n2o"]["value"], ours["per_energy"]["n2o_g_per_mmbtu"])
+
+
+# --- methane: fossil or non-fossil (Claire, 24 Dec) -----------------------------------------
+BURNED = "stationary_combustion"
+FOSSIL_SOURCES = ("oil_and_gas_fugitive", "coal_mining_fugitive", "fossil_carbon_process")
+
+
+@pytest.mark.parametrize(("gwp_set", "fossil", "non_fossil"), [("AR4", 25, 25), ("AR5", 30, 28), ("AR6", 29.8, 27.0)])
+def test_methane_takes_the_fossil_value_only_for_fossil_sources(ref, gwp_set: str, fossil: float,
+                                                                non_fossil: float) -> None:
+    for source, origin in METHANE_ORIGIN.items():
+        factor = ref.methane_gwp(gwp_set, source)
+        assert factor.value == (fossil if source in FOSSIL_SOURCES else non_fossil), source
+        assert origin == ("fossil" if source in FOSSIL_SOURCES else "non_fossil"), source
+        word = "fossil" if source in FOSSIL_SOURCES else "non-fossil"
+        assert factor.source.endswith(f", Methane – {word} (CH4), {gwp_set}"), source
+    assert ref.gwp("Methane", gwp_set, "coal_mining_fugitive").value == fossil
+
+
+@pytest.mark.parametrize("source", [None, "", "process_sources", "agricultural_sources", "fugitive"])
+def test_methane_from_an_unlisted_source_is_refused_not_guessed(ref, source: str | None) -> None:
+    for gwp_set in ("AR5", "AR6", None):
+        with pytest.raises(UnknownMethaneSourceError, match="METHANE_ORIGIN"):
+            ref.gwp("CH4", gwp_set, source)
+
+
+def test_every_category_the_product_calculates_has_a_methane_origin_and_none_is_fossil() -> None:
+    built = {key for source in SOURCES if source.built for key in source.backend.values()}
+    assert built and built <= set(METHANE_ORIGIN)
+    assert {METHANE_ORIGIN[key] for key in built} == {"non_fossil"}
+
+
+def test_a_blend_the_set_cannot_split_has_no_co2e_fractions(ref) -> None:
+    for gwp_set in ("AR4", "AR6"):
+        assert {v["co2e_fraction"] for v in ref.gas_groups("R-508A", gwp_set).values()} == {None}
+        assert ref.gas_groups("R-401A", gwp_set)["HFCs"]["co2e_fraction"] is None  # HFC share of the whole unknown
+        assert ref.gas_groups("R-410A", gwp_set)["HFCs"]["co2e_fraction"] == 1.0  # one gas group: nothing to divide
 
 
 # --- reported gas groups (HFCs, PFCs, SF6, NF3, CO2...) ------------------------------------

@@ -21,10 +21,10 @@ AR4_NAMES = {"co2": "Carbon dioxide (CO2)", "ch4": "Methane – non-fossil (CH4)
 
 @pytest.mark.parametrize("gas", sorted(OLD_AR4_GWPS))
 def test_each_ar4_gwp_equals_the_old_constant(gas: str) -> None:
-    factor = default_emission_factor_reference().gwp(gas, "AR4")
+    factor = default_emission_factor_reference().gwp(gas, "AR4", "stationary_combustion")
     assert factor.value == OLD_AR4_GWPS[gas]
     assert factor.unit == "kg CO2e per kg" and factor.source == f"GWP (Global-Warming-Potential) Values (August 2024), {AR4_NAMES[gas]}, AR4"
-    assert default_emission_factor_reference().gwp(gas.upper(), "AR4").value == OLD_AR4_GWPS[gas]
+    assert default_emission_factor_reference().gwp(gas.upper(), "AR4", "stationary_combustion").value == OLD_AR4_GWPS[gas]
 
 
 def test_ar4_data_file_holds_only_those_gases_with_a_citation() -> None:

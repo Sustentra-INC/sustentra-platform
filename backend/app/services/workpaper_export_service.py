@@ -72,6 +72,7 @@ _REASON = {
     "lower_bound": "Already above the reported value, and the missing categories can only add",
     "reported_zero": "Reported as 0",
     "partial_total": "Missing categories could still change the result",
+    "gas_split_no_component_gwp": "The accepted GWP set has no value for a blend's component, so no CO2e by gas",
     "unit_unconfirmed": "Set whether the company reported tonnes of gas or t CO2e",
     "not_built": "Category not built yet",
     "no_evidence": "No reviewed evidence",

@@ -220,6 +220,25 @@ describe("a refrigerant's material balance in the Source pane", () => {
   });
 });
 
+describe("a blend the accepted GWP set cannot split by gas", () => {
+  const BLEND = structuredClone(refrigerantExample) as unknown as Recalculation;
+  const split = BLEND.rollup!.categories.fugitive_refrigerants.gas_split!["R-410A"];
+  const counted = split.groups.HFCs!.co2e_t!;
+  split.groups = { HFCs: { mass_t: split.groups.HFCs!.mass_t, co2e_t: null } };
+  split.unsplit_co2e_t = counted;
+  const hfcs = BLEND.rollup!.final_outputs.find((o) => o.key === "scope1_hfcs")!;
+  Object.assign(hfcs, { status: "incomplete", reason: "gas_split_no_component_gwp", recalculated: null });
+
+  it("keeps the line's CO2e and says the gas has no split", () => {
+    const [before] = byId(refrigerantExample as unknown as Recalculation)["s1-fugitive"].facilities ?? [];
+    const [after] = byId(BLEND)["s1-fugitive"].facilities ?? [];
+    expect(after.steps.map((s) => s.recomputed?.text)).toEqual(before.steps.map((s) => s.recomputed?.text));
+    const row = liveResultsFromRecalculation(BLEND).gasRows.find((r) => r.key === "scope1_hfcs")!;
+    expect(row.recomputed).toBeNull();
+    expect(row.state?.label).toBe("No gas split");
+  });
+});
+
 describe("the calculation panel on live data", () => {
   const line = byId(LIVE);
   const text = (cells: { text: string }[]) => cells.map((c) => c.text).join("");

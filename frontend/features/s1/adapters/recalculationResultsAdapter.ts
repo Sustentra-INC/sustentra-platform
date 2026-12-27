@@ -299,7 +299,7 @@ function uniqueIds(names: string[]): string[] {
 /** A line's CO₂e as the totals count it: the roll-up's split into the 7 gases, else mass × GWP. */
 function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number {
   const split = rollup?.gas_split?.[line.key];
-  if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), 0);
+  if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), split.unsplit_co2e_t ?? 0);
   return Object.entries(line.mass_t).reduce((sum, [gas, mass]) => sum + mass * (category.gwp[gas]?.value ?? 0), 0);
 }
 
@@ -820,6 +820,12 @@ function gasState(out: Output, tolerance: number): ResultState | undefined {
     case "exceeds_tolerance":
       return { tone: "blocking", label: `Exceeds ±${tolerance}%` };
     case "incomplete":
+      if (out.reason === "gas_split_no_component_gwp")
+        return {
+          tone: "open",
+          label: "No gas split",
+          detail: "The accepted GWP set has no value for a refrigerant blend's component, so its CO₂e is not split by gas. The blend still counts in the totals.",
+        };
       return { tone: "open", label: "Incomplete", detail: "A source is still open, so the recalculated value is a lower bound." };
     case "needs_unit":
       return {
