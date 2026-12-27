@@ -25,6 +25,21 @@ No migration, no new route. No total, category, line or mass figure changes unde
 - Flags: `gas_split_no_component_gwp` (new). `gas_split_uses_ar5_ratios` is now raised under AR5 only. `kyoto_share_uses_ar5_blend_gwp` (new): under AR4 or AR6, a blend with an HCFC or hydrocarbon share is still counted up to mass x the Hub's AR5 blend GWP, as before.
 - `final_outputs[]` compared in t CO2e with no split: `status: "incomplete"`, `reason: "gas_split_no_component_gwp"`, `recalculated: null`. With no reported value the status stays `not_reported` and carries the same `reason`.
 
+## A missing factor stays empty, and nothing is taken from another source (PRO-117, 27 Dec 2026)
+
+No migration, no new route, no new field on a request. With every factor available on the accepted sources, no figure changes.
+
+- Market-based electricity with a residual mix source accepted for Scope 2 (Green-e): the part not covered by certificates reads that source only, never the Hub or eGRID. A gas it does not give is `null`, not 0. Its values are not loaded yet, so the part is `null`. Flag `no_residual_mix_factor`. Certificates covering everything still give 0. With no residual source accepted, market-based is worked on the accepted Scope 2 source, as before. Steam and heat are unchanged.
+- That market-based category stays in `categories`: a gas with no factor is `null` in `lines[].mass_t`, `total_mass_t`, `total_co2e_t`, and `total_co2e` is `null`; the same in `scope_totals.scope2_market`. `ef_sources_used` lists no source for it. `comparisons[]` for `scope2_market_total`: `status: "not_recalculated"`, `reason: "factor_not_available"`, `message`. Roll-up nodes and final outputs that include a missing figure are `status: "incomplete"` with that reason, and their checks have `ok: null`.
+- A fuel or facility the accepted source has no factor (or table) for: its category, its scope total and the roll-up of that scope are `null` with the reason in `methodology_gate`, never a total that leaves it out. Steam and heating categories nothing was calculated for are then present in `categories` as `null`, so no Scope 2 total leaves them out. Where the only thing missing is the factor, the reason is `factor_not_available` (not `methodology_not_accepted`) on `methodology_gate.categories.<c>` (`awaiting: []`), `rollup.categories.<s>`, comparisons, roll-up nodes, final outputs and checks. Records that are unreviewed, held or excluded behave as before, and so does the category total beside a heat content outside its range.
+- A stationary or mobile line with a run the accepted source has no factor for serves no line total (`null`, never 0 or the other runs' sum). The runs that were worked keep their `step3.gases` rows.
+- A line none of whose runs could be calculated (a unit the factor does not take, a heat content outside its range) serves `null` figures, never 0. Totals are unchanged.
+- `categories.purchased_electricity_market_based.details.residual_mix: true` (additive) when a residual mix source is accepted.
+- Only what is missing is empty. In a scope held only for a factor, a category nothing is missing from keeps its own roll-up total (e.g. `purchased_electricity_total`); the scope, gas and inventory totals that include the held one stay `null`.
+- A facility with a 0% consolidated share holds no total back for a missing factor: its share is 0, and `no_residual_mix_factor` is not raised for it. A record counted on a vehicle group's line counts in full, whatever facility it names, so its missing factor still holds the totals.
+- The sign-off's calculation rules version is now `2026-12-27-pro-117-missing-factor`, so earlier sign-offs read "changed since signing".
+- Workpaper export: a figure that is not there prints "not available" in Working inputs; the unsplit-blend note drops "It still counts in the totals." when the Scope 1 total is empty; the per-gas HFC, PFC and SF6 data points say they are not compared yet.
+
 ## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
 
 No migration, no new route. **This changes numbers on purpose**: nothing is calculated on a source or set nobody accepted.

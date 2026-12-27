@@ -37,12 +37,12 @@ describe("demo backend: values off a calculation line are not counted", () => {
     const off = await recalculation();
     expect(off.uncounted_values?.accepted_records).toBeGreaterThan(0);
     expect(off.uncounted_values?.documents.map((d) => d.document_id)).toContain(doc);
-    expect(off.scope_totals.scope1!.total_co2e).toBeLessThan(before.scope_totals.scope1!.total_co2e);
+    expect(off.scope_totals.scope1!.total_co2e).toBeLessThan(before.scope_totals.scope1!.total_co2e!);
 
     await move("supporting:unassigned", KENT_GAS);
     const back = await recalculation();
     expect(back.uncounted_values?.accepted_records ?? 0).toBe(0);
-    expect(back.scope_totals.scope1!.total_co2e).toBeCloseTo(before.scope_totals.scope1!.total_co2e, 6);
+    expect(back.scope_totals.scope1!.total_co2e).toBeCloseTo(before.scope_totals.scope1!.total_co2e!, 6);
   });
 
   it("words the notice by records and by documents, and says nothing for none", () => {

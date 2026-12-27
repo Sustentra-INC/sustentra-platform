@@ -11,7 +11,8 @@ of its calculated ones: the category line of its calculator run (its fuel, or it
 by gas, as a step of its own (so the Working sheet shows it), and the category is totalled again (``retotal``). The
 category total is therefore Σ lines (decided) + unplaced. Market-based electricity follows: run again on the decided
 MWh (certificate coverage moves with the total), with a facility whose factor was decided worked as its decided
-location-based mass x (1 - coverage), exactly what the market-based calculator does with a facility's own factor.
+location-based mass x (1 - coverage), exactly what the market-based calculator does with a facility's own factor. With a
+residual mix source accepted a decided factor is location-based only.
 
 Fugitive refrigerants (``_apply_fugitive``) are by refrigerant, not by gas: a decided line moves its refrigerant's mass,
 and a refrigerant the category could not count (no GWP) is counted from the lines whose component GWPs are decided.
@@ -295,11 +296,15 @@ def _market(market: calc.CategoryResult | None, location_lines: list[calc.LineRe
     except (calc.CalculationError, EmissionFactorNotFoundError):
         return False, None
     coverage = float(rerun.details["coverage"])
+    residual = {f.facility for f in facilities if f.residual is not None}
     by_key = {line.key: line for line in location_lines}
     flags_of = {line.key: line.flags for line in market.lines}
     for line in rerun.lines:
         line.flags = sorted({*line.flags, *flags_of.get(line.key, [])})
         if line.key not in changed:
+            continue
+        if line.key in residual:  # the decided factor is location-based: market-based keeps the residual mix
+            line.flags = sorted({*line.flags, FLAG})
             continue
         decided = by_key[line.key]
         for gas in calc.GASES:  # a decided factor: the market-based remainder uses it as the location-based does

@@ -72,7 +72,7 @@ def test_a_blocked_line_offers_the_bills_and_the_pick_calculates_it(act_as, rows
         shown = preview(client, key, choose("hhv_source", "bill", "Bills' heat content"))
         assert shown.status_code == 200, shown.text
         body = shown.json()
-        assert body["before"]["line_total_co2e_t"] == 0.0
+        assert body["before"]["line_total_co2e_t"] is None
         assert body["after"]["line_total_co2e_t"] == pytest.approx(CO2E, rel=1e-12)
         assert persisted(rows) == before and totals(client)["categories"]["stationary_combustion"] is None
 
