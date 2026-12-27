@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { apiPath } from "../../../lib/api";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
+import type { ValueTotals } from "../api/dashboard";
 import {
   describeLeftOut,
   coverageFromRecalculation,
@@ -34,6 +35,7 @@ export function BackendOutputScreen({
   values,
   asks,
   findings,
+  valueTotals,
   onError,
 }: {
   engagement: EngagementConfig;
@@ -41,6 +43,8 @@ export function BackendOutputScreen({
   values: ReviewValue[];
   asks: Ask[];
   findings: Finding[];
+  /** The server's value count. null: not read, so no line. undefined (the demo): the page counts its own values. */
+  valueTotals?: ValueTotals | null;
   onError: (error: unknown) => boolean;
 }) {
   const [result, setResult] = useState<Recalculation | null>(null);
@@ -100,7 +104,7 @@ export function BackendOutputScreen({
     <OutputScreen
       engagement={engagement}
       figures={dashboardFigures({ evidence, values, asks, findings, coverage: coverageFromRecalculation(current) })}
-      live={{ ...output.live, onError }}
+      live={{ ...output.live, onError, valueTotals }}
     />
   );
 }
@@ -127,6 +131,7 @@ export function liveOutputFrom(
           : apiPath(`/engagements/${encodeURIComponent(result.engagement_id)}/export`),
       // The demo's fixed file is not a kept download: no list there.
       savedCopiesFor: process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? undefined : result.engagement_id,
+      boundaryApproach: result.consolidation_approach ?? null,
       gwpBasis: gwpLabel(result),
       efSources: efSourceLabels(result),
       efSourceRows: efSourceRows(result),
