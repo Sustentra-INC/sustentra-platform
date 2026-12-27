@@ -375,7 +375,7 @@ function Step1Block({
 }) {
   const total = line.step1.total;
   // Months counted in another unit than the total show their amount in the total's unit too.
-  const mixed = line.step1.rows.some((r) => r.unit !== total.unit);
+  const mixed = total.unit !== null && line.step1.rows.some((r) => r.unit !== total.unit);
   return (
     <StepBlock title="Step 1 · Activity data">
       <div className="s1-vw-scroll">
@@ -430,7 +430,7 @@ function Step1Block({
                 )}
               </td>
               <td className="s1-vw-num s1-cp-rec">
-                {qty(total.quantity)} {total.unit}
+                {total.quantity === null ? "—" : `${qty(total.quantity)} ${total.unit}`}
               </td>
               {mixed ? <td /> : null}
             </tr>
@@ -715,12 +715,13 @@ function CompanyForm({
   onCancel: () => void;
 }) {
   const current = settings.reported_activity?.[line.key];
+  const lineUnit = line.step1.total.unit ?? line.step1.rows[0]?.unit ?? "";
   const [total, setTotal] = useState(settings.reported_lines?.[line.key]?.toString() ?? "");
   const [activity, setActivity] = useState(current?.quantity.toString() ?? "");
-  const [unit, setUnit] = useState(current?.unit ?? line.step1.total.unit);
+  const [unit, setUnit] = useState(current?.unit ?? lineUnit);
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
-  const units = unitsFor(line.step1.total.unit);
+  const units = unitsFor(lineUnit);
   const options = units.includes(unit) ? units : [unit, ...units];
 
   const number = (text: string) => (text.trim() === "" ? null : Number(text.replace(/,/g, "")));
@@ -749,7 +750,7 @@ function CompanyForm({
       <div className="s1-vw-label">Company figures · {line.label}</div>
       <div className="s1-cp-fields">
         <label className="s1-vw-field">
-          <span>Company total (t CO₂e)</span>
+          <span>Company total ({line.counts_toward === "stationary" ? "mtCO₂e" : "t CO₂e"})</span>
           <input className="s1-input" inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
         </label>
         <label className="s1-vw-field">
@@ -794,6 +795,7 @@ function LineDetail({
   onOpenDocument,
   onOpenEvidence,
   onRegisterFinding,
+  onAddToRequest,
   inputs,
   engagementId,
   onDecided,
@@ -815,6 +817,7 @@ function LineDetail({
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   onOpenEvidence?: (lineKey: string) => void;
   onRegisterFinding?: (line: CalculationLine) => void;
+  onAddToRequest?: (line: CalculationLine) => void;
 }) {
   const [box, setBox] = useState<"examination" | "company" | null>(null);
   const stationary = line.counts_toward === "stationary";
@@ -856,6 +859,8 @@ function LineDetail({
     },
     companySource: line.company_source,
     registerFinding: onRegisterFinding ? () => onRegisterFinding(line) : undefined,
+    addToRequest: onAddToRequest ? () => onAddToRequest(line) : undefined,
+    openRecords: onOpenEvidence ? () => onOpenEvidence(line.key) : undefined,
   };
 
   return (
@@ -876,16 +881,17 @@ function LineDetail({
             <>
               <NotAppliedNote entries={line.decisions?.not_applied ?? []} />
               <Step1Block line={line} onOpenDocument={onOpenDocument} />
-              <FugitiveResultsBlock line={line} />
+              {line.results ? <FugitiveResultsBlock line={line} /> : null}
             </>
           ) : (
             <>
               <NotAppliedNote entries={line.decisions?.not_applied ?? []} />
-              <MethodBlock line={line} />
+              {/* A line whose records add up to 0 or less has its records and nothing after them. */}
+              {line.method && line.step3 ? <MethodBlock line={line} /> : null}
               <Step1Block line={line} onOpenDocument={onOpenDocument} />
-              <Step2Block line={line} />
-              <Step3Block line={line} gwpLabel={gwpSet} />
-              <ResultsBlock line={line} />
+              {line.step2 ? <Step2Block line={line} /> : null}
+              {line.method && line.step3 ? <Step3Block line={line} gwpLabel={gwpSet} /> : null}
+              {line.results ? <ResultsBlock line={line} /> : null}
             </>
           )
         }
@@ -969,7 +975,10 @@ export function CalculationPanels({
   onDecided,
   canDecide,
   onRegisterFinding,
+  onAddToRequest,
 }: {
+  /** Opens the Add to requests window about a stationary line (PRO-109). */
+  onAddToRequest?: (line: CalculationLine) => void;
   /** Register a finding on a line (Verification's finding dialog). */
   onRegisterFinding?: (line: CalculationLine) => void;
   /** False for a read-only role: the trace shows decisions but offers no action. */
@@ -1102,8 +1111,8 @@ export function CalculationPanels({
                         <th>{panel.firstColumn}</th>
                         <th>{panel.anchor} · unit</th>
                         {claire ? null : <th className="s1-vw-num">Consolidated share</th>}
-                        <th className="s1-vw-num">Reported (t CO₂e)</th>
-                        <th className="s1-vw-num">Recomputed (t CO₂e)</th>
+                        <th className="s1-vw-num">Reported ({claire ? "mtCO₂e" : "t CO₂e"})</th>
+                        <th className="s1-vw-num">Recomputed ({claire ? "mtCO₂e" : "t CO₂e"})</th>
                         <th className="s1-vw-num">Difference</th>
                         {claire ? null : <th>Examined</th>}
                         {claire ? null : <th className="s1-cp-notes-col" aria-label="Notes" />}
@@ -1125,7 +1134,7 @@ export function CalculationPanels({
                               <td>{line.level2}</td>
                               <td>
                                 <button className="s1-vw-rowbtn" type="button" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.key)}>
-                                  {line.label} · {line.step1.total.unit}
+                                  {line.step1.total.unit ? `${line.label} · ${line.step1.total.unit}` : line.label}
                                 </button>
                               </td>
                               {claire ? null : <td className="s1-vw-num">{line.consolidated_share_pct}%</td>}
@@ -1169,6 +1178,7 @@ export function CalculationPanels({
                                     onOpenDocument={onOpenDocument}
                                     onOpenEvidence={onOpenEvidence}
                                     onRegisterFinding={onRegisterFinding}
+                                    onAddToRequest={onAddToRequest}
                                     siblings={panelLines}
                                     inputs={inputs}
                                     engagementId={engagementId}

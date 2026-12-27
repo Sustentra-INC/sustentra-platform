@@ -2181,15 +2181,16 @@ html, body { margin: 0; padding: 0; }
 .s1-vw-rowbtn:focus-visible, .s1-vw-input:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 
 /* The calculation panel: slides in from the right over the boxes; Esc or × closes */
-.s1-vw-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; --vw-panel-max: calc(100vw - var(--rail-width)); width: min(var(--vw-panel-w, 84rem), var(--vw-panel-max)); max-width: var(--vw-panel-max); display: flex; flex-direction: column; container-type: inline-size; background: var(--sf-page); border-left: var(--border-strong); transition: transform 280ms var(--vw-ease-drawer), opacity 200ms var(--ease-out); }
+.s1-vw-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; --vw-panel-max: calc(100vw - var(--rail-width)); width: min(var(--vw-panel-w, 96rem), var(--vw-panel-max)); max-width: var(--vw-panel-max); display: flex; flex-direction: column; container-type: inline-size; background: var(--sf-page); border-left: var(--border-strong); transition: transform 280ms var(--vw-ease-drawer), opacity 200ms var(--ease-out); }
 .s1-vw-panel.is-maximized { width: var(--vw-panel-max); }
 /* The panel's content scrolls (down only) inside it, so the drag handle on its left edge stays put. */
 .s1-vw-panel__scroll { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4); }
 @starting-style { .s1-vw-panel { transform: translateX(100%); opacity: 0.6; } }
 .s1-vw-panel__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
-/* Source sits beside the calculation when the panel is wide enough (not the page: the panel can be pulled narrower), and folds when it is maximized. */
-@container (min-width: 64rem) {
-  .s1-vw-panel__grid { grid-template-columns: minmax(0, 1.4fr) minmax(18rem, 0.6fr); }
+/* Source sits beside the calculation when the panel is wide enough for a step's whole working next to it (not the page: the
+   panel can be pulled narrower); below that it sits under the calculation. It folds when it is maximized. */
+@container (min-width: 94rem) {
+  .s1-vw-panel__grid { grid-template-columns: minmax(0, 1fr) 18rem; }
   .s1-vw-pane--source { position: sticky; top: 0; max-height: calc(100vh - 2 * var(--sp-4)); overflow-y: auto; }
   .s1-vw-panel.is-maximized .s1-vw-panel__grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -5040,7 +5041,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-sp-pick__label { font-size: var(--text-sm); color: var(--ink-3); }
 .s1-sp-gas { display: flex; flex-direction: column; gap: var(--sp-2); }
 .s1-sp-gas__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); font-size: var(--text-sm); }
-.s1-sp-gas__opts { color: var(--ink-3); }
 .s1-sp-eq, .s1-sp-t1 { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .s1-sp-eq th, .s1-sp-t1 th { padding: var(--sp-2); font-size: var(--text-sm); font-weight: var(--weight-regular); text-align: left; vertical-align: bottom; color: var(--ink-3); }
 .s1-sp-t1 th { font-weight: var(--weight-strong); letter-spacing: 0.06em; text-transform: uppercase; }

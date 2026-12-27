@@ -17,7 +17,8 @@ A decision is shown on the trace here (``with_decisions``) and read into the lin
 ``calc_trace/decisions`` (F3b): an accepted or edited value on the recomputed side is an operand, a pending AI
 suggestion never is. So a value that would reach the arithmetic is checked here first: a number above 0, in the
 input's own unit, on an input a line can decide (the activity, an emission factor, a distance). The GWP, the
-consolidated share, the unit conversion and the grid region are set for the whole engagement: 409.
+consolidated share, the unit conversion and the grid region are set for the whole engagement: 409, except on a
+stationary line, where every field of the panel can be changed for that line (PRO-114).
 
 A decision on a line that no longer exists (deleted or renamed) is kept and listed as orphaned, never applied to
 another line (``split_orphans``).

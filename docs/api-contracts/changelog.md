@@ -1,5 +1,18 @@
 # Changelog
 
+## Stationary panel: every field editable, credits on any record, notes per box (27 Dec 2026, PRO-112, PRO-114, PRO-109)
+
+No migration, no new route. **No number changes until a reviewer edits one.**
+
+- `gwp.<gas>` and `share` of a stationary line are `decidable: true` and take the input decision route. An entered GWP wins over the engagement's set for that line. `why_not` stays where the facility has no share, is outside the boundary, or the line mixes fuels or units.
+- A stationary line whose accepted records add up to 0 or less now carries its `trace` and `decisions` (before: neither), so a record can be marked a credit and switched back. `results` stays `null` and no total counts it. Fixed with it: such a line no longer stops the consolidated share, or the decisions, of the other lines of the category.
+- A biogenic CO2 has no company figure (`company` absent) when the company gave none; it was 0.
+- Every record of a line that mixes fuels or units has its `period` and `operator` (before: only the first calculation's).
+- Trace: `box_notes.method` and `box_notes.step3` (see verification.md).
+- `GET .../company-workbook` gains `inventory_workbooks`.
+- The labels of the `unit_conversion` options read as Claire's sheet writes them: "therms → mmBtu · × 0.1", "No conversion · × 1". Ids and factors are unchanged.
+- The line's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey`.
+
 ## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
 
 No migration, no new route. **This changes numbers on purpose**: nothing is calculated on a source or set nobody accepted.

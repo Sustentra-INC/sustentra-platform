@@ -2,6 +2,7 @@
 
 import { METHODOLOGY_HOVER } from "./methodologyDependency";
 import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type {
   DecisionEntry,
@@ -55,12 +56,15 @@ export function OperandValue({
   inputs,
   withDifference,
   isResult = false,
-  allDifferences = false,
   onOpenDocument,
+  text: worded,
+  empty: blank,
 }: {
   operand: TraceOperand;
-  /** Show the backend's difference after any numeric recomputed figure, not only a result's. */
-  allDifferences?: boolean;
+  /** The value in the panel's own words ("therms → mmBtu · × 0.1"), instead of its number and unit. */
+  text?: string;
+  /** What a value the line does not have reads, instead of "not reported" / "Awaiting review". */
+  empty?: ReactNode;
   /** A boxed result cell: the only operand (with the Step 1 total) that carries a numeric difference, as on the boards. */
   isResult?: boolean;
   column?: TraceColumn;
@@ -70,12 +74,12 @@ export function OperandValue({
   withDifference: boolean;
   onOpenDocument?: OpenDocument;
 }) {
-  const text = isPending(operand, inputs, side) ? null : operandText(operand, column);
+  const text = isPending(operand, inputs, side) ? null : (worded ?? operandText(operand, column));
   const input = operand.input_id ? inputs[operand.input_id] : undefined;
   // The company's grid region is the one company-side value a reviewer enters here (it is never an operand).
   const companyRegion = side === "company" && input?.id === "grid_region" && input.company ? input : null;
   if (text === null) {
-    const empty = <em className="s1-muted">{side === "company" ? "not reported" : "Awaiting review"}</em>;
+    const empty = blank ?? <em className="s1-muted">{side === "company" ? "not reported" : "Awaiting review"}</em>;
     if (companyRegion) return <InputActions input={companyRegion} forSide="company" onOpenDocument={onOpenDocument}>{empty}</InputActions>;
     // A value a reviewer must enter (a blend component's GWP the reference data lacks) is entered where it is awaited.
     if (side === "recomputed" && input?.recomputed && input.decidable === true && operand.value === null) return <InputActions input={input} onOpenDocument={onOpenDocument}>{empty}</InputActions>;
@@ -85,7 +89,7 @@ export function OperandValue({
     side === "recomputed" && withDifference
       ? operand.differs === true && typeof operand.value === "string"
         ? "differs"
-        : isResult || allDifferences
+        : isResult
           ? differenceText(operand.difference, operand.value, column?.display)
           : null
       : null;

@@ -28,7 +28,12 @@ import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig, RecalculationSettings } from "../types";
 import type { Finding } from "../types/verification";
 import type { VerificationStore } from "../verification/verificationStore";
+import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromise";
+import type { AskDraft } from "../requests/requestsStore";
+import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { CalculationPanels, panelIds } from "./CalculationPanels";
+import { lineTarget, reportingYear } from "./SupportingSchedule";
+import { useToast } from "./Toast";
 import { openFlagChecks, QualityChecksPanel, QualityFlagLines } from "./QualityChecksPanel";
 import { SHOW_RECALCULATION_INPUTS_BOX } from "../constants/features";
 import { neededInputRows, openInputCounts, rowsBlockedByInput } from "./NeededInputs";
@@ -97,7 +102,12 @@ export function BackendVerificationResults({
   onOpenEvidenceTree,
   canDecide = true,
   saveProblem = null,
+  onSaveAsk,
+  serverRecordsActor = false,
 }: {
+  /** Saves a request; with it, a stationary line's panel offers Add to request. */
+  onSaveAsk?: (draft: AskDraft) => MaybePromise<unknown>;
+  serverRecordsActor?: boolean;
   /** The last save that failed (an examination or a finding), shown at the top of the page. */
   saveProblem?: { title: string; message: string } | null;
   /** False for a role that cannot write (provider_admin): decision states show, no action does. */
@@ -123,6 +133,9 @@ export function BackendVerificationResults({
   const signOffs = useContext(SignOffContext);
   const engagementId = engagement.engagementId;
   const [result, setResult] = useState<Recalculation | null>(null);
+  const [asking, setAsking] = useState<AddToRequestsTarget | null>(null);
+  const askingOpen = useStillOpen(asking);
+  const { show: flash, toast } = useToast();
   const [reference, setReference] = useState<RecalculationReference | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -273,10 +286,32 @@ export function BackendVerificationResults({
       signOffs?.refresh();
     },
     canDecide,
+    onAddToRequest:
+      onSaveAsk && canDecide
+        ? (line: CalculationLine) =>
+            setAsking(lineTarget({ key: line.key, label: line.label, level2_label: line.level2, facility_id: line.facility_id }, reportingYear(engagement.reportingPeriod), engagement))
+        : undefined,
   };
 
   return (
     <>
+      {asking && onSaveAsk ? (
+        <AddToRequestsModal
+          target={asking}
+          engagement={engagement}
+          serverRecordsActor={serverRecordsActor}
+          onCancel={() => setAsking(null)}
+          onAdd={(draft) => {
+            const mine = asking;
+            return andThen(onSaveAsk(draft), () => {
+              if (!askingOpen(mine)) return;
+              setAsking(null);
+              flash("Added to requests · not yet sent");
+            });
+          }}
+        />
+      ) : null}
+      {toast}
       <VerificationSaveProblem problem={saveProblem} />
       {result.gwp_blocked ? (
         <p className="s1-vw-red" role="alert">

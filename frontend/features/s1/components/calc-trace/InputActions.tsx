@@ -65,7 +65,8 @@ export function InputActions({
   const decision = side?.decision && side.decision.status !== "pending" ? side.decision : null;
   const status = decision?.status ?? null;
   const rawUnit = unitOf(sides);
-  const unit = rawUnit ? prettyUnit(rawUnit) : "";
+  // A GWP has no unit on the panel (Claire's sheet, E22: N/A); the request still carries it.
+  const unit = rawUnit && !input.id.startsWith("gwp.") ? prettyUnit(rawUnit) : "";
   const numeric = isNumeric(sides);
 
   const mark = decision ? (

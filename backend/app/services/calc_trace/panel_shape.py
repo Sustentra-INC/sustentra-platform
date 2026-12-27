@@ -148,12 +148,14 @@ def _step1_records(trace: LineTrace, line: dict[str, Any]) -> None:
     """Step 1's records, each with its Period / Date and its operator (PRO-112): ``+`` unless the record is
     subtracted (a negative accepted value, or the reviewer's switch)."""
 
-    item = trace.inputs.get("activity.total")
-    if item is None or not item.rows:
+    # a line that mixes fuels or units has the records of its other calculations in inputs of their own
+    rows = [r for i, item in trace.inputs.items() if i.split("#", 1)[0] == "activity.total" for r in item.rows or []]
+    if not rows:
         return
-    parts = [r for r in line["step1"]["rows"] if r.get("counted_in_base") is not None]
-    ids = {f"{r['document_id']}/{r['candidate_id'] or i}": r for i, r in enumerate(parts)}
-    for row in item.rows:
+    counted = [r for r in line["step1"]["rows"] if r.get("counted_in_base") is not None]
+    ids = {f"{r['document_id']}/{r['candidate_id']}": r for r in line["step1"]["rows"] if r.get("candidate_id")}
+    ids.update({f"{r['document_id']}/{r['candidate_id'] or i}": r for i, r in enumerate(counted)})
+    for row in rows:
         row.operator = "−" if row.operator == "−" else "+"
         source = ids.get(row.id)
         row.period = None if source is None or row.date_missing else period_text(
@@ -210,6 +212,9 @@ def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
     if not gases:
         return []
     out: list[TraceBlock] = []
+    # a gas with no fossil run counts 0 for the company too, but only where the company gave figures: never a made-up 0
+    has_company = any(b.company is not None for pair in runs.values() for part in pair for b in part)
+    none_theirs = 0.0 if has_company else None
     totals_mine: list[Term] = []
     totals_company: list[Term] = []
     for gas in gases:
@@ -220,10 +225,10 @@ def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
         fossil = [b for b in emissions if b.id.partition(".")[2] in counted]
         biogenic = [b for b in emissions if b.id.partition(".")[2] not in counted]
         mass = _sum([_value(b.recomputed) for b in fossil]) if fossil else 0.0
-        mass_company = _sum([_value(b.company) for b in fossil]) if fossil else 0.0
+        mass_company = _sum([_value(b.company) for b in fossil]) if fossil else none_theirs
         # a biogenic CO2 run has no Step 4 block: its CO2e is 0 and is reported apart
         co2e = _sum([_value(b.recomputed) for b in gwps]) if gwps else 0.0
-        co2e_company = (_sum([_value(b.company) for b in gwps]) if gwps else 0.0)
+        co2e_company = _sum([_value(b.company) for b in gwps]) if gwps else none_theirs
         label = GAS_LABEL[gas]
         gas_blocks = (
             ("mass", "t", "Mass (mt) (share-adjusted)", mass, mass_company,

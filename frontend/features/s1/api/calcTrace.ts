@@ -319,6 +319,8 @@ export interface LineTrace {
   result: TraceResult;
   method_mismatch: boolean;
   flags: string[];
+  /** Stationary lines only: the notes threads of the boxes that are no block of the trace. */
+  box_notes?: Record<"method" | "step3", { notes_key: string | null; notes_count: number }>;
   /** Stationary lines only: the company workbook's values for the line. */
   company_values?: CompanyValue[];
 }
@@ -419,6 +421,8 @@ export interface CompanyWorkbookLocated {
 
 /** GET .../company-workbook answer: every company value, per line and engagement-wide. */
 export interface CompanyWorkbook {
+  /** The documents read as the company's inventory workbook: what Read workbook starts on. */
+  inventory_workbooks?: string[];
   document_id: string | null;
   located_at: string | null;
   lines: Record<string, CompanyValue[]>;
@@ -466,11 +470,11 @@ export function isWorkbookFile(fileName: string | null | undefined, mimeType?: s
 }
 
 /** The engagement's Excel workbooks (.xlsx, .xlsm, .xls, or a spreadsheet MIME type), from GET /engagements/{id}/documents: what Read workbook can be pointed at. */
-export async function listWorkbookDocuments(engagementId: string): Promise<{ document_id: string; file_name: string }[]> {
-  const res = await api<{ items?: { document_id: string; file_name: string; mime_type?: string | null }[] }>(`/engagements/${encodeURIComponent(engagementId)}/documents`);
+export async function listWorkbookDocuments(engagementId: string): Promise<{ document_id: string; file_name: string; excluded?: boolean }[]> {
+  const res = await api<{ items?: { document_id: string; file_name: string; mime_type?: string | null; set_aside?: string | null }[] }>(`/engagements/${encodeURIComponent(engagementId)}/documents`);
   return (res?.items ?? [])
     .filter((d) => isWorkbookFile(d.file_name, d.mime_type))
-    .map((d) => ({ document_id: d.document_id, file_name: d.file_name }));
+    .map((d) => ({ document_id: d.document_id, file_name: d.file_name, ...(d.set_aside ? { excluded: true } : {}) }));
 }
 
 /** POST .../company-workbook/locate. 404/422: not a workbook of this engagement; 409: no stationary lines or category locked. */

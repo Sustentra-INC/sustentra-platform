@@ -145,6 +145,19 @@ def test_locate_review_and_the_trace(act_as, company: Rows) -> None:  # noqa: AN
     assert "1000" not in blob and "Kansas City" not in blob  # never a value or a cell's text
 
 
+def test_the_inventory_workbooks_are_named_and_no_other_spreadsheet(  # noqa: ANN001
+        act_as, company: Rows, monkeypatch: pytest.MonkeyPatch) -> None:
+    """C8: Read workbook starts on the engagement's inventory workbook, not on a refrigerant log."""
+
+    act_as("org_member", ORG_A)
+    runs: dict[str, dict[str, Any]] = {"LOG": {"canonical_type_id": "CT-S1-REFRIG-LOG"}, "NEW": {}}
+    monkeypatch.setattr(company_api.documents_api, "latest_pipeline_runs", lambda engagement_id: runs)
+    with TestClient(app) as client:
+        assert client.get(BASE).json()["inventory_workbooks"] == []
+        runs["WB-1"] = {"canonical_type_id": "CT-GHG-WORKBOOK"}
+        assert client.get(BASE).json()["inventory_workbooks"] == ["WB-1"]
+
+
 def test_refusals(act_as, company: Rows) -> None:  # noqa: ANN001
     act_as("org_member", ORG_A)
     with TestClient(app) as client:

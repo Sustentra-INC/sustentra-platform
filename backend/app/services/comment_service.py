@@ -153,6 +153,15 @@ def box_key(line_key: str, block_id: str) -> str | None:
     return key if len(key) <= MAX_KEY else None
 
 
+# The boxes of the stationary panel that are no block of its trace (PRO-112: "Every box has a Notes icon at the top
+# right"): Calculation method, and Step 3 as a whole. ``trace.box_notes`` carries their finished keys.
+PANEL_BOXES = {"stationary": {"method": "box:method", "step3": "box:step3"}}
+
+
+def _panel_boxes(trace: Any) -> dict[str, str]:
+    return PANEL_BOXES.get(str(trace.get("panel")), {}) if isinstance(trace, dict) else {}
+
+
 def _blocks_of(trace: Any) -> list[dict[str, Any]]:
     if not isinstance(trace, dict):
         return []
@@ -170,7 +179,9 @@ def _index_of(result: Mapping[str, Any]) -> dict[str, tuple[bool, frozenset[str]
         if line.get("key") is None:
             continue
         line_key = str(line["key"])
-        keys = {k for b in _blocks_of(line.get("trace")) if (k := box_key(line_key, str(b.get("id")))) is not None}
+        trace = line.get("trace")
+        ids = [*(str(b.get("id")) for b in _blocks_of(trace)), *_panel_boxes(trace).values()]
+        keys = {k for i in ids if (k := box_key(line_key, i)) is not None}
         out[box_prefix(line_key)] = (bool(line.get("locked")), frozenset(keys))
     return out
 
@@ -279,7 +290,7 @@ async def section_note_counts(db: AsyncSession, engagement_id: Any) -> dict[str,
 
 def with_note_counts(trace: dict[str, Any], line_key: str, counts: Mapping[str, int]) -> dict[str, Any]:
     """``notes_key`` (the ``target_key`` to post) and ``notes_count`` on every block of ``trace`` (in place; the
-    caller's own copy). A number only, never a note's text. ``unplaced_notes``: the live notes of this line whose box
+    caller's own copy), and in ``box_notes`` for the stationary panel's boxes that are no block (``PANEL_BOXES``). A number only, never a note's text. ``unplaced_notes``: the live notes of this line whose box
     is not in the trace now (the line went from one calculation to two, or back, a box was renamed): one entry per
     box key, ``{notes_key, notes_count, latest_note_at}``, so the panel can list them. Empty when none."""
 
@@ -290,6 +301,11 @@ def with_note_counts(trace: dict[str, Any], line_key: str, counts: Mapping[str, 
         block["notes_count"] = counts.get(key, 0) if key is not None else 0
         if key is not None:
             placed.add(key)
+    boxes = {name: box_key(line_key, box_id) for name, box_id in _panel_boxes(trace).items()}
+    if boxes:
+        trace["box_notes"] = {name: {"notes_key": key, "notes_count": counts.get(key, 0) if key is not None else 0}
+                              for name, key in boxes.items()}
+        placed.update(key for key in boxes.values() if key is not None)
     trace["unplaced_notes"] = [
         {"notes_key": key, "notes_count": int(n),
          "latest_note_at": (getattr(n, "latest").isoformat() if getattr(n, "latest", None) is not None else None)}

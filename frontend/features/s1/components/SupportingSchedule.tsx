@@ -307,11 +307,12 @@ export function SupportingSchedule({ engagementId, engagement, onSaveAsk, server
 /* =============================== helpers =============================== */
 
 /** "<Line> · <Level 2>", unless the server's label already names the fuel. */
-const scheduleName = (line: LineSchedule["line"]) =>
+type NamedLine = Pick<LineSchedule["line"], "key" | "label" | "level2_label" | "facility_id">;
+const scheduleName = (line: Pick<NamedLine, "label" | "level2_label">) =>
   line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.label} · ${line.level2_label}`;
 
-/** The line, as the Add to requests window's target. */
-function lineTarget(line: LineSchedule["line"], year: string | null, engagement: EngagementConfig): AddToRequestsTarget {
+/** The line, as the Add to requests window's target (also from the line's calculation panel). */
+export function lineTarget(line: NamedLine, year: string | null, engagement: EngagementConfig): AddToRequestsTarget {
   const name = scheduleName(line);
   const facility = engagement.facilities.find((f) => f.facilityId === line.facility_id)?.name ?? null;
   const period = year ? `FY ${year}` : null;
@@ -352,7 +353,7 @@ export function historySentence(h: ScheduleHistoryEntry): string {
   return h.superseded_by_reread ? `${sentence} (no longer applies: the document was re-read)` : sentence;
 }
 
-function reportingYear(period: LineSchedule["reporting_period"]): string | null {
+export function reportingYear(period: LineSchedule["reporting_period"]): string | null {
   const a = period.start?.slice(0, 4);
   const b = period.end?.slice(0, 4);
   if (!a) return null;

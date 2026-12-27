@@ -666,3 +666,57 @@ def test_a_step1_records_operator_is_switched_audited_and_reverted_through_the_r
     assert [(a["metadata"]["side"], a["metadata"]["action"]) for a in rows.audit] == [("operator", "edit"),
                                                                                        ("operator", "revert")]
     assert "credit memo" not in repr(rows.audit)
+
+
+def test_a_line_with_one_record_is_marked_a_credit_and_set_back_through_the_route(
+        act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: ANN001, F811
+    """The line nets below 0, so it counts nowhere; its working is still served, so the reviewer can undo it."""
+
+    from backend.tests.services.test_calculation_lines import _gas as gas_record
+
+    wired.add_document("GAS-1", "CT-S1-FUELQTY", [gas_record(1000, "2025-01-01", "2025-01-31", plant="Facility A")],
+                       org_id=str(ORG_A))
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        lines = client.get("/v1/engagements/ENG-1/recalculation").json()["calculation_lines"]
+        key = next(ln["key"] for ln in lines if ":stationary:" in ln["key"])
+        trace_path = f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace"
+        before = client.get(trace_path).json()["trace"]
+        row = before["inputs"]["activity.total"]["rows"][0]["id"]
+        path = f"{BASE}/{key}/inputs/activity.total/{row}/operator"
+        assert client.post(path, json={"action": "edit", "value": "−", "reason": "A credit memo"}).status_code == 200
+        shown = client.get(trace_path).json()["trace"]
+        assert shown["inputs"]["activity.total"]["recomputed"]["value"] == \
+            -before["inputs"]["activity.total"]["recomputed"]["value"]
+        assert shown["result"]["recomputed"] == pytest.approx(-before["result"]["recomputed"], rel=1e-12)
+        assert shown["inputs"]["activity.total"]["rows"][0]["operator_decision"]["reason"] == "A credit memo"
+        assert client.post(path, json={"action": "revert"}).status_code == 200
+        assert client.get(trace_path).json()["trace"]["result"] == before["result"]
+
+
+def test_a_gwp_and_the_share_are_changed_on_a_stationary_line_through_the_route(
+        act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: ANN001, F811
+    """PRO-114: "All fields stay editable, so the user can change a GWP value on a line"."""
+
+    from backend.tests.services.test_calculation_lines import _gas as gas_record
+
+    wired.add_document("GAS-1", "CT-S1-FUELQTY", [gas_record(1000, "2025-01-01", "2025-01-31", plant="Facility A")],
+                       org_id=str(ORG_A))
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        lines = client.get("/v1/engagements/ENG-1/recalculation").json()["calculation_lines"]
+        key = next(ln["key"] for ln in lines if ":stationary:" in ln["key"])
+        trace_path = f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace"
+        inputs = client.get(trace_path).json()["trace"]["inputs"]
+        for input_id, value in (("gwp.CH4", 25), ("share", 40)):
+            done = client.post(f"{BASE}/{key}/inputs/{input_id}/recomputed", json={
+                "action": "edit", "value": value, "unit": inputs[input_id]["recomputed"]["unit"],
+                "reason": "Per the methodology memo"})
+            assert done.status_code == 200, done.text
+        after = client.get("/v1/engagements/ENG-1/recalculation").json()
+        line = next(ln for ln in after["calculation_lines"] if ln["key"] == key)
+        mass = line["results"]["mass_t"]
+        assert line["consolidated_share_pct"] == 40
+        assert line["results"]["gas_co2e_t"]["CH4"] == pytest.approx(mass["CH4"] * 25, rel=1e-12)
+        assert after["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
+            line["results"]["sum_co2e_t"] * 0.4, rel=1e-12)

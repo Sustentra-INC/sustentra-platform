@@ -72,6 +72,7 @@ BIOGENIC_FLAG = "biogenic_co2_reported_separately"
 PERIOD_FLAGS_OF_COUNTED_RECORDS = frozenset({"counted_outside_reporting_period", "crosses_reporting_period"})
 log = logging.getLogger(__name__)
 NO_FIGURE_FLAG = "negative_activity_total"  # BE-11k
+ENTERED_ON_LINE = "Entered by a reviewer for this line"  # PRO-114
 
 
 class Proposal(Protocol):
@@ -112,6 +113,9 @@ class DecidedLine:
         results["gas_co2e_t"] = {g: figures.gas_co2e_t.get(g, results["gas_co2e_t"].get(g, 0.0)) for g in calc.GASES}
         results["sum_co2e_t"], results["total_co2e_t"] = figures.sum_co2e_t, figures.total_co2e_t
         results["biogenic_co2_t"] = figures.biogenic_co2_t
+        if figures.share_pct is not None:  # PRO-114: the consolidated share a reviewer entered for the line
+            out["consolidated_share_pct"] = figures.share_pct
+            out["consolidated_share_source"] = {"kind": "entered", "field": "share"}
         if self.family == "stationary":
             results["share_adjusted"] = share_adjusted(
                 results["mass_t"], results["gas_co2e_t"], float(out["consolidated_share_pct"]),
@@ -138,6 +142,8 @@ class DecidedLine:
                 row["ef"]["source"], row["unit_conversion"] = worked["ef_source"], worked["unit_conversion"]
                 out["method"]["equations"][row["gas"]] = worked["equation"]  # the label names the equation used
             row["mass_t"], row["co2e_t"] = worked["mass_t"], worked["co2e_t"]
+            if "gwp" in worked:  # PRO-114: the GWP a reviewer entered for this gas on the line
+                row["gwp"] = {"value": worked["gwp"], "source": ENTERED_ON_LINE}
             if row.get("company_co2e_t") is not None:
                 row["difference_to_company_t"] = row["co2e_t"] - row["company_co2e_t"]
         self._summary_distance()
@@ -518,11 +524,40 @@ class _Builder:
         finally:
             self.ref = base
 
+    def _no_figure_worked(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+        """A stationary line whose records net to 0 or below, with its working: the trace (every record with its
+        operator, and the total as it is, 0 or negative) and what happened to its decisions, so a reviewer can mark a
+        credit on it and undo it. The line itself still has no ``results``, so no category or scope counts it."""
+
+        out = self._no_figure_line(bucket, share_pct)
+        if not (self.with_traces or self.proposal is not None):
+            return out
+        counted, asked = len(self.decided), len(self.needs_input)
+        try:
+            worked = self._worked(bucket, share_pct)
+        except Exception as exc:  # noqa: BLE001 - the line stays as it was, without its working
+            log.warning("the working of a line with no figure could not be built: %s", type(exc).__name__)
+            return out
+        finally:
+            del self.decided[counted:], self.needs_input[asked:]  # nothing of it is counted or asked twice
+        for held in (self.parts, self.sources):
+            held.pop(id(worked), None)
+        for key in ("trace", "decisions"):
+            if key in worked:
+                out[key] = worked[key]
+        return out
+
     def _assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         family = bucket.family
         if (bucket.line is not None and bucket.line.key in self.ledger.no_figure) or (
                 family == "steam" and bucket.contribs and bucket.contribs[0].sub[0] in self.ledger.steam_no_figure):
-            return self._no_figure_line(bucket, share_pct)
+            return (self._no_figure_worked if family == "stationary" else self._no_figure_line)(bucket, share_pct)
+        return self._worked(bucket, share_pct)
+
+    def _worked(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+        """The line with its figures (``_assemble``, for a line that has them)."""
+
+        family = bucket.family
         if self._scope2_lacks(family):  # R-4: the Scope 2 source has no factor for it: shown, not worked, not counted
             return self._no_figure_line(bucket, share_pct, ef_source.NO_FACTOR)
         if family == "fugitive":  # the simplified material balance of one refrigerant (``calc_trace/fugitive``)
@@ -822,6 +857,8 @@ class _Builder:
         if family == "stationary" and run is not None:  # the equations a line can be worked on (C1)
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
             context["fuel"], context["decided"] = run[0], stationary.site_decided(records)
+            if bucket.unmapped or bucket.excluded:  # PRO-114: no share of its own here to change on the line
+                context["share_fixed"] = "unmapped" if bucket.unmapped else "excluded"
             context["company_method"] = method_source.company_method_of_line(
                 bucket.line.key if bucket.line is not None else None)  # BE-11i: the line's default equation follows it
             # BE-11e: the line's emission factor source: the scope's, the one it is calculated on, and why it cannot be

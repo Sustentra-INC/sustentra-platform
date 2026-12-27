@@ -2380,6 +2380,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}
             onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
             onOpenEvidenceTree={() => setActiveView({ name: "evidence" })}
+            onSaveAsk={requests.saveAsk}
+            serverRecordsActor={dataMode === "backend"}
           />
         ) : activeView.name === "output" ? (
           <BackendOutputScreen

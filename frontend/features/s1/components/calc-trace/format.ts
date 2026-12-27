@@ -34,7 +34,7 @@ export function formatNumber(value: number, display?: Display, digits?: number):
 
 /** "t CO2e" reads "t CO₂e"; the wire carries plain ASCII. */
 export function prettyUnit(unit: string | undefined): string {
-  return (unit ?? "").replace(/CO2/g, "CO₂").replace(/CH4/g, "CH₄").replace(/N2O/g, "N₂O");
+  return (unit ?? "").replace(/CO2/g, "CO₂").replace(/CH4/g, "CH₄").replace(/N2O/g, "N₂O").replace(/_/g, " ");
 }
 
 /** "2025-01-31" as "01/31/25"; null when it is not a date. */

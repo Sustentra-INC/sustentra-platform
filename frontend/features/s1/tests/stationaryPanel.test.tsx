@@ -38,13 +38,15 @@ import type { StationaryExtras } from "../components/calc-trace/StationaryTrace"
 import { TraceSection } from "../components/calc-trace/TraceSection";
 import { READ_ONLY_TEXT } from "../components/calc-trace/TraceActions";
 import { periodText } from "../components/calc-trace/format";
+import { optionsOf, shownIn } from "./dropdown";
 import { useVerificationStore } from "../verification/verificationStore";
 import real from "./fixtures/stationaryPanelTraces.json";
 
 /*
  * What the backend serves for a stationary line (backend/tests/services/calc_trace helpers), at a 60% share with a company
  * figure of 46,000 MMBtu: `added` is 40,000 + 5,000; `credit` is 40,000 and a record of −5,000; `waiting` has no accepted
- * source or GWP set; `wood` has biogenic CO₂. `lines` are recalculation lines, `zero` one whose records add up to 0.
+ * source or GWP set (`waiting_no_company`: nor a company figure); `wood` has biogenic CO₂; `one` is one record of 5,000,
+ * `one_credit` the same with −; `mixed` is 750 MMBtu and 1,000 ccf; `eq2` and `eq3` are coal; `therms` is 650,000 therms. `lines` are recalculation lines, `zero` one whose records add up to 0.
  */
 type Name = keyof typeof real.traces;
 const traceOf = (name: Name) => structuredClone(real.traces[name]) as unknown as LineTrace;
@@ -66,7 +68,6 @@ const step1 = () => within(screen.getByRole("table", { name: "Step 1 · Activity
 const RESULT_ROW = ["Mass (mt)", "mtCO₂e", "", "Consolidated share (%)", "", "Mass (mt) (share-adjusted)", "", "mtCO₂e (share-adjusted)"];
 
 const FEB = "Operator of 02/01/25 · FEB.pdf";
-const JAN = "Operator of 01/01/25 – 01/31/25 · JAN.pdf";
 async function switchFeb(user: ReturnType<typeof userEvent.setup>, from = "+", to = "−") {
   await user.click(screen.getByRole("button", { name: `${FEB}: ${from}` }));
   await user.type(screen.getByLabelText(`Reason: ${FEB}`), "It is a credit memo");
@@ -97,19 +98,19 @@ describe("gas order (PRO-108)", () => {
 describe("Step 1 (PRO-112)", () => {
   it("heads the records Period / Date and gives each its date or range and its operator", async () => {
     await open(traceOf("added"));
-    expect(step1().getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Period / Date", "Operator", "Company values", "Recomputed (accepted values)"]);
+    expect(step1().getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Period / Date", "Company values", "Operator", "Recomputed (accepted values)"]);
     const [, jan, feb, total] = grid("Step 1 · Activity data");
-    expect(jan.slice(0, 3)).toEqual(["01/01/25 – 01/31/25", "+", "not reported"]);
+    expect(jan.slice(0, 3)).toEqual(["01/01/25 – 01/31/25", "not reported", "+"]);
     expect(jan[3]).toBe("40,000.00 MMBtu");
-    expect(feb.slice(0, 2)).toEqual(["02/01/25", "+"]);
-    expect(total[2]).toContain("46,000.00 MMBtu");
+    expect([feb[0], feb[2]]).toEqual(["02/01/25", "+"]);
+    expect(total[1]).toContain("46,000.00 MMBtu");
     expect(total[3]).toContain("45,000.00 MMBtu (−1,000.00)");
   });
 
   it("shows a credit as − and its size, and the total with it subtracted", async () => {
     await open(traceOf("credit"));
     const [, , feb, total] = grid("Step 1 · Activity data");
-    expect(feb[1]).toBe("−");
+    expect(feb[2]).toBe("−");
     expect(feb[3]).toBe("5,000.00 MMBtu");
     expect(total[3]).toContain("35,000.00 MMBtu");
   });
@@ -134,7 +135,7 @@ describe("Step 1 (PRO-112)", () => {
     await open(fifty);
     const rows = grid("Step 1 · Activity data");
     expect(rows).toHaveLength(52);
-    expect(rows.slice(1, 51).map((r) => r[1])).toEqual(Array.from({ length: 50 }, (_, i) => (i % 2 ? "−" : "+")));
+    expect(rows.slice(1, 51).map((r) => r[2])).toEqual(Array.from({ length: 50 }, (_, i) => (i % 2 ? "−" : "+")));
     expect(rows[51][0]).toBe("Total");
   });
 
@@ -147,8 +148,8 @@ describe("Step 1 (PRO-112)", () => {
     expect(periodText("x", "y")).toBeNull();
     render(<StationaryFallback line={lineOf("credit")} extras={extras()} />);
     const rows = grid("Step 1 · Activity data");
-    expect(rows[1]).toEqual(["01/01/25 – 01/31/25", "+", "not reported", "40,000 MMBtu"]);
-    expect(rows[2]).toEqual(["02/01/25", "−", "not reported", "5,000 MMBtu"]);
+    expect(rows[1]).toEqual(["01/01/25 – 01/31/25", "not reported", "+", "40,000 MMBtu"]);
+    expect(rows[2]).toEqual(["02/01/25", "not reported", "−", "5,000 MMBtu"]);
   });
 });
 
@@ -221,7 +222,7 @@ describe("switching a record's operator (PRO-112)", () => {
   it("is plain text for a role that can only read, and once the server answers 403", async () => {
     await open(traceOf("credit"), { canDecide: false });
     expect(screen.queryByRole("button", { name: /^Operator of/ })).toBeNull();
-    expect(grid("Step 1 · Activity data").slice(1, 3).map((r) => r[1])).toEqual(["+", "−"]);
+    expect(grid("Step 1 · Activity data").slice(1, 3).map((r) => r[2])).toEqual(["+", "−"]);
     cleanup();
     const user = userEvent.setup();
     server.postError = new ApiError(403, "no", null, null);
@@ -229,14 +230,117 @@ describe("switching a record's operator (PRO-112)", () => {
     await switchFeb(user);
     expect(await screen.findByText(new RegExp(READ_ONLY_TEXT))).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Operator of/ })).toBeNull();
-    expect(grid("Step 1 · Activity data")[2][1]).toBe("+");
+    expect(grid("Step 1 · Activity data")[2][2]).toBe("+");
   });
 
-  it("is not offered where subtracting the record would leave the line at 0 or less", async () => {
-    await open(traceOf("added")); // 45,000 − 2 × 40,000
-    expect(screen.queryByRole("button", { name: `${JAN}: +` })).toBeNull();
-    expect(step1().getByTitle("Can't be changed: the accepted records would add up to 0 or less").textContent).toBe("+");
-    expect(screen.getByRole("button", { name: `${FEB}: +` })).toBeTruthy();
+  it("is offered on every record, also where the line then adds up to 0 or less, and can be switched back", async () => {
+    const user = userEvent.setup();
+    server.after = traceOf("one_credit");
+    await open(traceOf("one")); // one record of 5,000
+    const name = "Operator of 02/01/25 – 02/28/25 · FEB.pdf";
+    await user.click(screen.getByRole("button", { name: `${name}: +` }));
+    await user.type(screen.getByLabelText(`Reason: ${name}`), "It is a credit memo");
+    await user.click(screen.getByRole("button", { name: "Use −" }));
+    expect(await screen.findByRole("button", { name: `${name}: −` })).toBeTruthy();
+    expect(grid("Step 1 · Activity data").at(-1)).toEqual(["Total", "not reported", "=", "-5,000.00 MMBtu"]);
+    expect(grid(/^Total mtCO₂e of/)[2].at(-1)).toBe("-265.57 mtCO₂e");
+    expect(document.querySelector("[title*='0 or less']")).toBeNull();
+  });
+});
+
+describe("the panel as Claire's sheet has it", () => {
+  const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
+  const buttons = (name: string) => screen.getAllByLabelText(name).filter((e) => e.tagName === "BUTTON");
+
+  it("shows a difference on outputs only: none on an input of any step (A10)", async () => {
+    await open(traceOf("added"));
+    const withDiff = (name: string | RegExp) => {
+      const [head, , recomputed] = grid(name);
+      return head.filter((_, i) => / \([+−]/.test(recomputed[i] ?? ""));
+    };
+    expect(grid("Step 1 · Activity data").slice(1, 3).every((r) => !r[3]!.includes("("))).toBe(true);
+    expect(withDiff("Step 2 · Conversion")).toEqual(["Activity data (unit converted)"]);
+    expect(withDiff("Step 3 · CO₂")).toEqual(["Mass (mt)", "CO₂ (mtCO₂e)"]);
+    expect(withDiff("Results · CO₂")).toEqual(["Mass (mt) (share-adjusted)", "mtCO₂e (share-adjusted)"]);
+    expect(withDiff(/^Total mtCO₂e of/)).toEqual(["Total (mtCO₂e)"]);
+  });
+
+  it("names the method, the equations and the conversions in the sheet's words (rows 5, 10, 12, 20)", async () => {
+    await open(traceOf("therms"));
+    expect(within(screen.getByRole("region", { name: "Calculation method" })).getByText("EPA stationary combustion guidance (2023)")).toBeTruthy();
+    expect(grid("Step 2 · Conversion")[1][3]).toBe("therms → mmBtu · × 0.1");
+    expect(optionsOf(buttons("Unit conversion")[0]).map((o) => o.label)).toContain("therms → mmBtu · × 0.1");
+    expect(optionsOf(buttons("CO2 equation")[0]).map((o) => o.label)).toEqual(["Eq1 · Fuel × EF", "Eq2 · Fuel × HHV × EF", "Eq3 · Fuel × CC × 44/12"]);
+    expect(optionsOf(buttons("CH4 equation")[0]).map((o) => o.label)).toEqual(["Eq1 · Fuel × EF", "Eq2 · Fuel × HHV × EF"]);
+    expect(step3().queryByText(/^Options:/)).toBeNull();
+    expect(step3().queryByText("Heat content source")).toBeNull();
+    const conversion = (name: string) => step3().getByRole("button", { name });
+    const three = ["kg → mt · × 0.001", "g → mt · × 0.000001", "short tons → mt · × 0.907185"];
+    expect(optionsOf(conversion("Unit conversion · CO₂")).map((o) => o.label)).toEqual(three);
+    expect(shownIn(conversion("Unit conversion · CO₂"))).toBe(three[0]);
+    expect(shownIn(conversion("Unit conversion · CH₄"))).toBe(three[1]);
+    // A GWP is a plain number (row 22).
+    expect(grid("Step 3 · CH₄")[2][9]).toBe("28");
+  });
+
+  it("writes Eq3 as the sheet does: carbon content × 44/12 × short tons to mt", async () => {
+    await open(traceOf("eq3"));
+    const [head, , recomputed] = grid("Step 3 · CO₂");
+    expect(head.filter(Boolean)).toEqual(["Activity data (unit converted)", "Carbon content (CC)", "44/12", "Unit conversion", "Mass (mt)", "GWP", "CO₂ (mtCO₂e)"]);
+    expect(recomputed.slice(1)).toEqual(["1,000 short ton", "×", "75 %", "×", "44/12", "×", "short tons → mt · × 0.907185", "=", "2,494.76 mt", "×", "1", "=", "2,494.76 mtCO₂e"]);
+  });
+
+  it("keeps Step 3's columns on a line waiting for a source, with the values it has", async () => {
+    await open(traceOf("waiting_no_company"));
+    const [head, company, recomputed] = grid("Step 3 · CO₂");
+    expect(head.filter(Boolean)).toEqual(["Activity data (unit converted)", "Emission factor", "Unit conversion", "Mass (mt)", "GWP", "CO₂ (mtCO₂e)"]);
+    expect(company.slice(1)).toEqual(["—", "×", "—", "×", "—", "=", "—", "×", "—", "=", "—"]);
+    expect(recomputed.slice(1)).toEqual(["45,000.00 MMBtu", "×", "—", "×", "kg → mt · × 0.001", "=", "—", "×", "—", "=", "—"]);
+  });
+
+  it("shows Steps 1 and 3 of a line that mixes units: one table per unit", async () => {
+    await open(traceOf("mixed"));
+    const tables = (name: string) => screen.getAllByRole("table", { name }).map((t) => within(t).getAllByRole("row").map((r) => Array.from(r.children).map((c) => c.textContent)));
+    expect(tables("Step 1 · Activity data").map((t) => t.slice(1))).toEqual([
+      [["01/01/25 – 01/31/25", "not reported", "+", "750.00 MMBtu"], ["Total", "not reported", "=", "750.00 MMBtu"]],
+      [["02/01/25 – 02/28/25", "not reported", "+", "1,000.00 ccf"], ["Total", "not reported", "=", "1,000.00 ccf"]],
+    ]);
+    expect(tables("Step 3 · CO₂").map((t) => [t[2][1], t[2].at(-1)])).toEqual([["750 MMBtu", "39.80 mtCO₂e"], ["100,000 scf", "5.44 mtCO₂e"]]);
+    expect(step3().getAllByText("Equation")).toHaveLength(3); // one choice per gas, for both
+  });
+
+  it("offers an edit on the GWP and the consolidated share, with no unit on the GWP (PRO-114)", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("added"));
+    await user.click(step3().getByRole("button", { name: "Actions for CH₄ global warming potential" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^Edit/ }));
+    const field = screen.getByLabelText("Value: CH₄ global warming potential");
+    await user.clear(field);
+    await user.type(field, "30");
+    await user.type(screen.getByLabelText("Reason: CH₄ global warming potential"), "Fossil methane");
+    expect(step3().queryByText(/t CO₂e\/t/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    expect(server.posts[0]).toMatchObject({ path: "/engagements/E1/calculation-lines/k/inputs/gwp.CH4/recomputed", body: { action: "edit", value: 30, reason: "Fossil methane" } });
+    expect(within(screen.getByRole("region", { name: "Results" })).getAllByRole("button", { name: /^Actions for .*[Ss]hare/ }).length).toBeGreaterThan(0);
+  });
+
+  it("has one Notes icon per box, and keeps a gas's own notes reachable while it has some (A8)", async () => {
+    const t = traceOf("added");
+    const gasKey = t.steps.flatMap((s) => s.blocks).find((b) => b.id === "emissions.CO2")!.notes_key!;
+    server.trace = t;
+    const counts = new Map([[`calc_box|${gasKey}`, 1]]);
+    const notes = { api: {}, counts, me: { userId: null, isAdmin: false }, onChanged: () => {} } as unknown as NotesContextValue;
+    render(
+      <NotesContext.Provider value={notes}>
+        <TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={extras()} />
+      </NotesContext.Provider>
+    );
+    await screen.findByRole("region", { name: "Results" });
+    const names = screen.getAllByRole("button", { name: /[Nn]otes? / }).map((b) => b.getAttribute("aria-label"));
+    expect(names).toHaveLength(7); // five boxes, the gas that has a note, and the line's own at the foot
+    for (const box of ["Calculation method", "Step 1", "Step 2", "Step 3", "Results"]) expect(names.filter((n) => n!.endsWith(` ${box}`))).toHaveLength(1);
+    expect(names.filter((n) => n!.endsWith("Step 3 · CO₂"))).toHaveLength(1);
   });
 });
 
@@ -305,7 +409,7 @@ describe("a line whose records add up to 0 or less", () => {
     expect(Array.from(row.closest("tr")!.children).slice(3).map((c) => c.textContent)).toEqual(["—", "—"]);
     fireEvent.click(row);
     await waitFor(() => expect(server.gets).toBe(1));
-    expect(grid("Step 1 · Activity data")[1].slice(0, 2)).toEqual(["01/01/25 – 01/31/25", "+"]);
+    expect(grid("Step 1 · Activity data")[1].slice(0, 3)).toEqual(["01/01/25 – 01/31/25", "not reported", "+"]);
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "—", "—", "×", "100%", "=", "—", "", "—"]);
     expect(grid("Total")[2].at(-1)).toBe("—");
   });

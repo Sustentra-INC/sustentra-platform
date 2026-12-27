@@ -3,7 +3,7 @@
 import type { CalcGas, CalcLineGas, CalculationLine } from "../../api/recalculation";
 import { periodText } from "./format";
 import { formatGasTonnes, formatInputQuantity } from "../../utils/verificationTable";
-import { DASH, EquationTable, GAS_ORDER, Missing, RESULT_HEADS, Section, StationaryFoot, recordSize, totalHead, type Col, type StationaryExtras } from "./StationaryTrace";
+import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, RESULT_HEADS, Section, StationaryFoot, conversionText, massUnit, recordSize, totalHead, type Col, type StationaryExtras } from "./StationaryTrace";
 
 /**
  * Claire's stationary layout filled from the line's summary numbers (`calculation_lines`), for while the step-by-step
@@ -13,9 +13,12 @@ import { DASH, EquationTable, GAS_ORDER, Missing, RESULT_HEADS, Section, Station
  */
 
 const GAS_LABEL: Record<CalcGas, string> = { CO2: "CO₂", CH4: "CH₄", N2O: "N₂O" };
-const METHOD_EQUATION = "Emissions (mtCO₂e) = Σ per gas [ Fuel × emission factor × GWP ], equation chosen per gas";
 const qty = formatInputQuantity;
-const factorText = (v: number) => (v === 1 ? "×1" : `×${qty(v)}`);
+const stepTwo = (s: { from_unit: string; to_unit: string; factor: number } | undefined) => (s && conversionText({ value: s.factor, unit: `${s.to_unit}/${s.from_unit}` })) || DASH;
+/** Step 3's conversion: from the factor's mass unit ("kg/MMBtu") to mt. */
+const stepThree = (x: CalcLineGas) => MASS_CONVERSION.find((m) => m.value === massUnit(x.ef.unit.split("/")[0]))?.label ?? `× ${qty(x.unit_conversion)}`;
+/** "Eq. 1", as the summary has it, in the sheet's words. */
+const equationName = (text: string) => EQUATION_NAME[text.replace(/^Eq\. (\d).*$/, "eq_$1")] ?? text;
 /** "650,000 therms", or empty where the units do not add up to one total. */
 const amount = (q: { quantity: number | null; unit: string | null } | undefined) => (q && q.quantity !== null ? `${qty(q.quantity)} ${q.unit}` : DASH);
 
@@ -35,7 +38,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
     return [
       { key: "activity", head: "Activity data (unit converted)", company: val(c, (x) => `${qty(x.activity.value)} ${x.activity.unit}`), recomputed: val(g, (x) => `${qty(x.activity.value)} ${x.activity.unit}`), op: "×" },
       { key: "ef", head: "Emission factor", company: val(c, (x) => `${qty(x.ef.value)} ${x.ef.unit}`), recomputed: val(g, (x) => `${qty(x.ef.value)} ${x.ef.unit}`), op: "×" },
-      { key: "conv", head: "Unit conversion", company: val(c, (x) => factorText(x.unit_conversion)), recomputed: val(g, (x) => factorText(x.unit_conversion)), op: "=" },
+      { key: "conv", head: "Unit conversion", company: val(c, stepThree), recomputed: val(g, stepThree), op: "=" },
       { key: "mass", head: "Mass (mt)", company: val(c, (x) => formatGasTonnes(x.mass_t)), recomputed: val(g, (x) => formatGasTonnes(x.mass_t)), op: "×", result: true },
       { key: "gwp", head: "GWP", company: val(c, (x) => qty(x.gwp.value)), recomputed: val(g, (x) => qty(x.gwp.value)), op: "=" },
       {
@@ -65,12 +68,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
 
   return (
     <div className="s1-sp-detail" data-trace-state="summary">
-      <Section title="Calculation method">
-        <span className="s1-sp-pill">{line.method?.route ?? DASH}</span>
-        <p className="s1-sp-eqline">
-          <span className="s1-sp-pick__label">Equation</span> <span className="s1-sp-code">{METHOD_EQUATION}</span>
-        </p>
-      </Section>
+      <CalculationMethod />
 
       <Section title="Step 1 · Activity data" aside={extras.companyFigures?.button}>
         <div className="s1-vw-scroll">
@@ -78,10 +76,10 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             <thead>
               <tr>
                 <th>Period / Date</th>
+                <th>Company values</th>
                 <th>
                   <span className="s1-cp-sr">Operator</span>
                 </th>
-                <th>Company values</th>
                 <th>Recomputed (accepted values)</th>
               </tr>
             </thead>
@@ -91,26 +89,31 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
                 return (
                   <tr key={`${r.document_id}:${i}`}>
                     <td className="s1-sp-period">
-                      {onOpenDocument ? (
-                        <button className="s1-linklike" type="button" aria-label={`${period} · ${r.file_name ?? r.document_id}`} onClick={() => onOpenDocument(r.document_id, r.candidate_id ?? undefined)}>
+                      {extras.openRecords || onOpenDocument ? (
+                        <button
+                          className="s1-linklike"
+                          type="button"
+                          aria-label={`${period} · ${r.file_name ?? r.document_id}`}
+                          onClick={() => (extras.openRecords ? extras.openRecords() : onOpenDocument?.(r.document_id, r.candidate_id ?? undefined))}
+                        >
                           {period}
                         </button>
                       ) : (
                         period
                       )}
                     </td>
-                    <td className="s1-sp-plus">{r.operator}</td>
                     <td>
                       <Missing />
                     </td>
+                    <td className="s1-sp-plus s1-sp-shade">{r.operator}</td>
                     <td className="s1-sp-shade">{r.quantity === null ? DASH : `${qty(Number(recordSize(r.counted_quantity, r.operator)))} ${r.unit}`}</td>
                   </tr>
                 );
               })}
               <tr className="s1-sp-t1__total">
                 <td>Total</td>
-                <td className="s1-sp-plus">=</td>
                 <td>{company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : <Missing />}</td>
+                <td className="s1-sp-plus s1-sp-shade">=</td>
                 <td className="s1-sp-shade is-result">
                   {amount(total)}
                 </td>
@@ -126,7 +129,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
           name="Step 2 · Conversion"
           cols={[
             { key: "a", head: "Activity data", company: company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : DASH, recomputed: amount(total), op: "×" },
-            { key: "f", head: "Unit conversion", company: company ? factorText(company.step2.factor) : DASH, recomputed: line.step2 ? factorText(line.step2.factor) : DASH, op: "=" },
+            { key: "f", head: "Unit conversion", company: stepTwo(company?.step2), recomputed: stepTwo(line.step2), op: "=" },
             { key: "c", head: "Activity data (unit converted)", company: company ? `${qty(company.step2.result.quantity)} ${company.step2.result.unit}` : DASH, recomputed: amount(line.step2?.result), result: true },
           ]}
         />
@@ -151,7 +154,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
               <strong>{GAS_LABEL[gas]}</strong>
               {line.method?.equations[gas] ? (
                 <>
-                  <span className="s1-sp-pick__label">Equation</span> {line.method.equations[gas]}
+                  <span className="s1-sp-pick__label">Equation</span> {equationName(line.method.equations[gas])}
                 </>
               ) : null}
             </div>

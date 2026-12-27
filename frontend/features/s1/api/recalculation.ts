@@ -351,6 +351,8 @@ export interface CalculationLine {
   label: string;
   facility_id: string | null;
   consolidated_share_pct: number;
+  /** A line whose records add up to 0 or less is served without `method`, `step2` and `step3`, with `results` null and a
+   *  Step 1 total that can have no quantity: check them before reading a line that may be one. */
   method: { route: string; equations: Partial<Record<CalcGas, string>> };
   step1: { rows: CalcLineStep1Row[]; total: CalcQuantity };
   step2: CalcLineStep2;
