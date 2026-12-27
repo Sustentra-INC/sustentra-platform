@@ -83,7 +83,7 @@ def test_one_bill_without_an_accepted_hhv_keeps_the_line_an_open_item() -> None:
     response = run(bills(("B1", 10_000, CCF_103), ("B2", 30_000, None)), CFR, on_bills())
     assert reasons(response) == ["no_factor_in_source"]
     assert response["categories"]["stationary_combustion"] is None
-    assert line_of(response, NG)["results"]["total_co2e_t"] == 0.0
+    assert line_of(response, NG)["results"]["total_co2e_t"] is None
 
 
 def test_a_bill_hhv_nobody_accepted_or_outside_the_band_never_counts() -> None:

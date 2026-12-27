@@ -8,6 +8,7 @@ import { TracePanel } from "../components/calc-trace/TracePanel";
 import { panelIds } from "../components/CalculationPanels";
 import { demoApi } from "../demo-backend";
 import { resetDemoDecisions } from "../demo-backend/calcTrace/decisions";
+import { resetDemoMethodology, stateFor } from "../demo-backend/methodology";
 
 const E = "ENG-CASCADE-2025";
 const block = (t: LineTrace, id: string) => t.steps.flatMap((s) => s.blocks).find((b) => b.id === id)!;
@@ -19,6 +20,9 @@ const trace = async (key: string) => (await demoApi<LineTraceResponse>(`/engagem
 
 beforeEach(async () => {
   resetDemoDecisions();
+  resetDemoMethodology();
+  // The seed accepts eGRID for Scope 2, which holds no steam factors: these panels are worked on the 2025 Hub.
+  stateFor(E).records.find((r) => r.fieldId.startsWith("factor:scope2"))!.decision!.value = { database: "2025 GHG Emission Factors Hub" };
   recalc = await demoApi<Recalculation>(`/engagements/${E}/recalculation`);
   line = (recalc.calculation_lines ?? []).find((l) => l.counts_toward === "steam")!;
 });
@@ -31,6 +35,14 @@ describe("purchased steam: mass × net enthalpy and four emission factor options
     expect(line.step1.total.quantity).toBe(15800);
     expect(panelIds(recalc.calculation_lines ?? [])).toContain("steam");
     expect(recalc.categories.purchased_steam_location_based!.total_co2e).toBeCloseTo(line.results.sum_co2e_t!, 9);
+  });
+
+  it("has no figure for steam when the only accepted Scope 2 source is eGRID", async () => {
+    resetDemoMethodology();
+    const seeded = await demoApi<Recalculation>(`/engagements/${E}/recalculation`);
+    expect(seeded.categories.purchased_steam_location_based).toBeNull();
+    expect((seeded.calculation_lines ?? []).find((l) => l.counts_toward === "steam")!.results.total_co2e_t).toBeNull();
+    expect(seeded.needs_input.map((n) => n.kind)).toContain("scope2_ef_source");
   });
 
   it("works 15,800 Mlb × 1,048 Btu/lb to 16,558.4 MMBtu and EPA Table 7 to 1,098.318672 t CO₂", async () => {

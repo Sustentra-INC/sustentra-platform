@@ -528,6 +528,34 @@ describe("what the review of 27 December found", () => {
     expect(total()).toBe("—");
   });
 
+  it.each([["no_factor", "whole"], ["no_factor_mixed", "part"], ["no_factor_no_share", "whole"]] as const)("says a figure is not available, and why, where the accepted source has no factor (%s)", async (name, missing) => {
+    const line = lineOf(name);
+    const noFactor = line.failed_runs!.filter((f) => f.no_factor);
+    const reason = /^Not available: .*has no per-gallon factor for Distillate Fuel Oil No\. 2/;
+    server.trace = traceOf(name);
+    render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), noFactor }} />);
+    await screen.findByRole("region", { name: "Results" });
+    const check = () => {
+      expect(screen.getByText(reason)).toBeTruthy();
+      expect(screen.queryByText(/Awaiting review/)).toBeNull();
+      const results = within(screen.getByRole("region", { name: "Results" }));
+      expect(results.getAllByText("Not available").length).toBeGreaterThan(0);
+      if (missing === "whole") {
+        expect(within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).getByText("Not available")).toBeTruthy();
+        expect(document.body.textContent).not.toMatch(/\b0(\.0+)? (MMBtu|mt)|No conversion/);
+      } else {
+        expect(document.body.textContent).toContain("36.98 mt"); // the part that was worked stays
+        const table = results.getAllByRole("table").at(-1)!;
+        expect(within(table).getAllByRole("row").at(-1)!.lastElementChild!.textContent).toBe("Not available");
+      }
+    };
+    check();
+    cleanup();
+    render(<StationaryFallback line={line} extras={{ ...extras(), noFactor }} />);
+    check();
+    expect(grid("Step 1 · Activity data").at(-1)!.at(-1)).toBe("—"); // never the other records' sum
+  });
+
   it("does not take a GWP before a set is accepted, and says where it is chosen", async () => {
     await open(traceOf("waiting_gwp"));
     expect(screen.queryByRole("button", { name: /^Actions for .*warming potential/ })).toBeNull();

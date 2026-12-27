@@ -47,7 +47,7 @@ describe("fugitive refrigerants, simplified material balance (C4)", () => {
     expect(t.steps.find((s) => s.id === "gwp")!.note).toContain("counts in the totals");
     // the lines add up to the category the totals use
     const sum = lines.reduce((s, l) => s + l.results.sum_co2e_t!, 0);
-    expect(sum).toBeCloseTo(recalc.categories.fugitive_refrigerants!.total_co2e, 9);
+    expect(sum).toBeCloseTo(recalc.categories.fugitive_refrigerants!.total_co2e!, 9);
   });
 
   it("draws the method pills, Step 1's records and Step 3's blend and component rows", async () => {

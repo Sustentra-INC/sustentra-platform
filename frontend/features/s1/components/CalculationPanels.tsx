@@ -34,7 +34,7 @@ import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
 import { shareText } from "./calc-trace/format";
 import { StationaryFallback } from "./calc-trace/StationaryFallback";
-import type { StationaryExtras } from "./calc-trace/StationaryTrace";
+import { NOT_AVAILABLE, type StationaryExtras } from "./calc-trace/StationaryTrace";
 import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
@@ -300,7 +300,9 @@ function SourceNote({
   );
 }
 
-const NOT_AVAILABLE = <span className="s1-muted">Not available</span>;
+/** The parts of a stationary line the accepted source has no factor for, while the line has no total for it. */
+const noFactorOf = (line: CalculationLine) =>
+  line.counts_toward === "stationary" && (line.results?.total_co2e_t ?? null) === null ? (line.failed_runs ?? []).filter((f) => f.no_factor) : [];
 
 /** "(+344.9)": the backend's own difference, shown beside the recomputed figure. Nothing when it gives none. */
 function Paren({ value }: { value: number | null | undefined }) {
@@ -847,6 +849,7 @@ function LineDetail({
     name: title,
     gwpSet: gwpSetName,
     notCounted: line.status === "negative_activity_total",
+    noFactor: noFactorOf(line),
     accept: {
       key,
       rollup: { key: examinationKey("s1-stationary", fuelSlug(line.level2)), siblings: siblings.filter((l) => l.level2 === line.level2 && l.category !== "biogenic").map((l) => examinationKey("calc", l.key)) },
@@ -1149,7 +1152,7 @@ export function CalculationPanels({
                                 {line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t)}
                               </td>
                               <td className="s1-vw-num">
-                                {line.smb?.mixed ? <span className="s1-muted">Mixed refrigerants</span> : formatGasTonnes(line.results?.total_co2e_t)}
+                                {line.smb?.mixed ? <span className="s1-muted">Mixed refrigerants</span> : noFactorOf(line).length ? NOT_AVAILABLE : formatGasTonnes(line.results?.total_co2e_t)}
                               </td>
                               <td className="s1-vw-num">
                                 <DiffChip value={line.difference_t ?? null} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />

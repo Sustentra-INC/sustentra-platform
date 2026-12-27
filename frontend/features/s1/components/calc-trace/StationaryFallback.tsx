@@ -3,7 +3,7 @@
 import type { CalcGas, CalcLineGas, CalcLineStep1Row, CalculationLine } from "../../api/recalculation";
 import { alignedDisplay, differenceText, formatNumber, periodText, shareText } from "./format";
 import { formatInputQuantity } from "../../utils/verificationTable";
-import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, NotCounted, RESULT_HEADS, Section, StationaryFoot, conversionText, massUnit, recordSize, totalHead, type Col, type StationaryExtras } from "./StationaryTrace";
+import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, NOT_AVAILABLE, NotCounted, RESULT_HEADS, Section, StationaryFoot, conversionText, massUnit, recordSize, totalHead, type Col, type StationaryExtras } from "./StationaryTrace";
 
 /**
  * Claire's stationary layout filled from the line's summary numbers (`calculation_lines`), for while the step-by-step
@@ -37,11 +37,17 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
   const company = line.company;
   // A line that mixes units or fuels has a conversion each, and no one total to add its records up to.
   const runs = line.step2?.runs ?? [];
-  const total = runs.length ? { quantity: null, unit: null } : line.step1.total;
+  const summed = runs.length ? { quantity: null, unit: null } : line.step1.total;
+  // With a part that could not be calculated, the served total leaves that part out: it is not the records' total.
+  const total = line.failed_runs?.length ? { quantity: null, unit: null } : summed;
+  // Nothing was calculated: Step 2 has no figure, not a 0 converted by 1.
+  const nothing = Boolean(line.failed_runs?.length) && !line.step3?.gases.length;
+  const noFactor = extras.noFactor ?? [];
   const mine = (gas: CalcGas): CalcLineGas | undefined => line.step3?.gases.find((g) => g.gas === gas);
   const theirs = (gas: CalcGas): CalcLineGas | undefined => company?.step3.gases.find((g) => g.gas === gas);
   const val = (x: CalcLineGas | undefined, pick: (x: CalcLineGas) => string) => (x ? pick(x) : DASH);
   const gases = line.results ? GAS_ORDER.filter((g) => mine(g)) : GAS_ORDER;
+  const none = noFactor.length && !gases.length ? NOT_AVAILABLE : null;
   const share = shareText(line.consolidated_share_pct);
   // A share a reviewer typed on the line is Sustentra's side only; the company's own comes with the trace.
   const companyShare = company && line.consolidated_share_source?.kind !== "entered" ? share : DASH;
@@ -53,7 +59,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
     const counted = typeof value === "number" ? value : r.counted_quantity;
     const switched = decided(r, "operator");
     const operator: "+" | "−" | undefined = switched === "+" || switched === "−" ? switched : typeof value === "number" ? (value < 0 ? "−" : "+") : r.operator;
-    return { operator, size: r.quantity === null && typeof value !== "number" ? DASH : fixed(Number(recordSize(counted, operator)), (typeof value === "number" ? (total.unit ?? r.unit) : r.unit)) };
+    return { operator, size: r.quantity === null && typeof value !== "number" ? DASH : fixed(Number(recordSize(counted, operator)), (typeof value === "number" ? (summed.unit ?? r.unit) : r.unit)) };
   };
 
   const perGas = (gas: CalcGas, g: CalcLineGas | undefined): Col[] => {
@@ -94,6 +100,11 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
   return (
     <div className="s1-sp-detail" data-trace-state="summary">
       {extras.notCounted ? <NotCounted /> : null}
+      {noFactor.map((f) => (
+        <p key={f.message} className="s1-cp-note" role="status">
+          Not available: {f.message}
+        </p>
+      ))}
       <CalculationMethod />
 
       <Section title="Step 1 · Activity data" aside={extras.companyFigures?.button}>
@@ -153,12 +164,12 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
       </Section>
 
       <Section title="Step 2 · Conversion">
-        {(runs.length ? runs : [line.step2]).map((own, i) => (
+        {(nothing ? [undefined] : runs.length ? runs : [line.step2]).map((own, i) => (
           <EquationTable
             key={i}
             name="Step 2 · Conversion"
             cols={[
-              { key: "a", head: "Activity data", company: company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : DASH, recomputed: own && "activity" in own ? `${qty(own.activity.quantity)} ${own.activity.unit}` : known(total.quantity) ? `${qty(total.quantity)} ${total.unit}` : DASH, op: "×" },
+              { key: "a", head: "Activity data", company: company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : DASH, recomputed: own && "activity" in own ? `${qty(own.activity.quantity)} ${own.activity.unit}` : known(summed.quantity) && !nothing ? `${qty(summed.quantity)} ${summed.unit}` : DASH, op: "×" },
               { key: "f", head: "Unit conversion", company: stepTwo(company?.step2), recomputed: stepTwo(own), op: "=" },
               { key: "c", head: "Activity data (unit converted)", company: company ? fixed(company.step2.result.quantity, company.step2.result.unit) : DASH, recomputed: amount(own?.result), result: true },
             ]}
@@ -179,6 +190,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
           </>
         }
       >
+        {none}
         {gases.map((gas) => (
           <div key={gas} className="s1-sp-gas">
             <div className="s1-sp-gas__head">
@@ -216,7 +228,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             name="Total"
             cols={[
               ...gases.map((gas, i): Col => ({ key: gas, head: totalHead(gas), company: DASH, recomputed: co2e(line.results?.share_adjusted?.co2e_t[gas]), op: i < gases.length - 1 ? "+" : "=" })),
-              { key: "total", head: RESULT_HEADS.total, company: co2e(company?.results.total_co2e_t), recomputed: co2e(line.results?.total_co2e_t), result: true },
+              { key: "total", head: RESULT_HEADS.total, company: co2e(company?.results.total_co2e_t), recomputed: noFactor.length && !known(line.results?.total_co2e_t) ? NOT_AVAILABLE : co2e(line.results?.total_co2e_t), result: true },
             ]}
           />
         </div>

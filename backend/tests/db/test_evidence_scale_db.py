@@ -70,6 +70,8 @@ def cold_statements(get: Callable[..., Any], engagement_id: str, name: str) -> t
     evidence_cache.LOADED.clear()
     evidence_cache.RECALCULATION.clear()
     counter = scale.StatementCounter()
+    # the session's last_seen_at is written once a minute: kept fresh, so no read counts that write by chance
+    scale.run_admin(ADMIN_URL or "", "UPDATE sessions SET last_seen_at = now()")
     with counter.counting():
         response = read(get, engagement_id, name)
     assert response.status_code == 200, response.text[:300]

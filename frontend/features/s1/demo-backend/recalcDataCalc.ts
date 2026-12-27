@@ -200,6 +200,8 @@ export interface Calculated {
   awaiting: RecalcAwaitingReview[];
   excluded: ExcludedRecord[];
   categories: Partial<Record<CategoryKey, RecalcCategory | null>>;
+  /** Scope 2 sources are accepted and none holds steam factors: steam has no figure. */
+  noSteamSource?: boolean;
 }
 export type CalcLineBuild = LineBuild;
 
@@ -477,7 +479,7 @@ export function buildCategories(c: Calculated): Partial<Record<CategoryKey, Reca
     if (!c.inputs.certificates.length) out.purchased_electricity_market_based.flags = ["no_certificates_market_equals_location"];
   }
   // Purchased steam: one category line per facility, the sum of its steam lines (location- and market-based alike).
-  const steam = by("steam");
+  const steam = c.noSteamSource ? [] : by("steam");
   if (steam.length) {
     const facilities = [...new Set(steam.map((l) => l.facilityName ?? l.line.label))];
     const recLines: RecalcLine[] = facilities.map((name) => {

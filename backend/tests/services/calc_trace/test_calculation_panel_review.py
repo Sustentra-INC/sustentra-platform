@@ -22,6 +22,7 @@ from backend.tests.services.calc_trace.test_calc_trace_decisions import block, e
 from backend.tests.services.calc_trace.test_stationary_equations import COAL_KW, SCHEMA, solid_store
 from backend.tests.services.calc_trace.test_stationary_step1_equations import ACTOR, FEB, NOW, store, switch
 from backend.tests.services import test_share_totals as boundary
+from backend.tests.services.share_basis import with_equity_shares
 from backend.tests.services.test_calculation_lines import GAS_KC, GAS_STL, KC, STL, _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
 
@@ -324,3 +325,28 @@ def test_an_edit_under_a_switch_keeps_the_records_own_sign(automatic: float, ear
     record = edit({}, earlier, False) if earlier is not None else {}
     assert edit(record, typed, True)["decision"]["value"] == stored
     assert edit(record, typed, False)["decision"]["value"] == typed
+
+
+# --- PRO-117 on this panel: no factor in the accepted source ----------------------------------------------------------
+@pytest.mark.parametrize("share, scope1", [(None, None), (50.0, None), (0.0, 21.2458)])
+def test_a_missing_factor_empties_the_total_unless_the_facility_has_a_share_of_zero(share: float | None,
+                                                                                  scope1: float | None) -> None:
+    """1,000 gal of fuel oil on Subpart C, which has no per-gallon factor, beside 400 MMBtu of gas (21.2458 t)."""
+
+    oil = {**_gas(1000, fuel="Distillate Fuel Oil No. 2"), "activity_quantity": (1000, "gal"), "activity_unit": ("gal", None)}
+    fake = FakeStore()
+    fake.add_document("OIL", "CT-S1-FUELQTY", [oil])
+    fake.add_document("GAS", "CT-S1-FUELQTY", [_gas(400, plant=STL["name"])])
+    engagement: dict[str, Any] = {
+        "id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+        "methodology_ef_sources": ef_accepted(s1=("epa_40cfr98_subpart_c",)), "methodology_gwp": gwp_accepted("AR5"),
+        "settings": {"facilities": [KC, STL], "recalculation": {}}}
+    if share is not None:
+        engagement = with_equity_shares(engagement, {"fac-kc01": share})
+    response = EngagementRecalculationService(fake, fake, fake).recalculate(engagement, _own, None, with_traces=True)
+    line = next(ln for ln in response["calculation_lines"] if "distillate" in ln["key"])
+    assert line["results"]["total_co2e_t"] is None and line["trace"]["result"]["recomputed"] is None
+    assert [r["no_factor"] for r in line["failed_runs"]] == [True]
+    assert line["failed_runs"][0]["why"] == line["trace"]["blocking"][0]["message"]  # the panel's reason
+    total = (response["scope_totals"]["scope1"] or {}).get("total_co2e")
+    assert total is None if scope1 is None else total == pytest.approx(scope1, rel=1e-9)

@@ -3,6 +3,7 @@
 import { Fragment, useContext, useRef, useState, type ReactNode } from "react";
 
 import { decideInput, type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceColumn, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation, type TraceOperator } from "../../api/calcTrace";
+import type { CalcLineFailedRun } from "../../api/recalculation";
 import { NoteButton } from "../Notes";
 import { signoffKey } from "../../api/signoffs";
 import { isExamined } from "../../types/verification";
@@ -31,6 +32,8 @@ type Inputs = Record<string, TraceInput>;
 type Side = "company" | "recomputed";
 
 export const DASH = "—";
+/** A figure the accepted source has no factor for: never 0, never a formula with the blank filled in. */
+export const NOT_AVAILABLE = <span className="s1-muted">Not available</span>;
 const GAS_LABEL: Record<string, string> = { CO2: "CO₂", CH4: "CH₄", N2O: "N₂O" };
 /** The order of the gases in Step 3, Results and the Total (Claire's spec, PRO-108). */
 export const GAS_ORDER = ["CO2", "CH4", "N2O"] as const;
@@ -538,7 +541,7 @@ function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined
 
 const conversionsOf = (blocks: TraceBlock[]) => blocks.filter((b) => b.id.split("#")[0] === "conversion");
 
-function Step3({ trace, blocks, gwpSet, efSource, ctx }: { trace: LineTrace; blocks: TraceBlock[]; gwpSet: string | null; efSource: string | null; ctx: Ctx }) {
+function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: LineTrace; blocks: TraceBlock[]; gwpSet: string | null; efSource: string | null; ctx: Ctx; noFactor?: boolean }) {
   // One per gas, or one per unit or fuel of the gas on a line that mixes them.
   const emissions = (gas: string) => blocks.filter((b) => b.id.split("#")[0] === `emissions.${gas}`);
   const gwpOf = (block: TraceBlock) => blocks.find((b) => b.id === block.id.replace(/^emissions\./, "gwp."));
@@ -578,6 +581,7 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx }: { trace: LineTrace; blo
         </>
       }
     >
+      {noFactor && !gases.length ? NOT_AVAILABLE : null}
       {gases.map((gas) => {
         const runs = emissions(gas);
         const block = runs[0];
@@ -626,7 +630,7 @@ const termOf = (column: string) => (op: TraceOperation) => op.terms.find((t) => 
 export const totalHead = (gas: string) => `${GAS_LABEL[gas] ?? gas} (mtCO₂e) (share-adjusted)`;
 export const RESULT_HEADS = { mass: "Mass (mt)", co2e: "mtCO₂e", share: "Consolidated share (%)", massShare: "Mass (mt) (share-adjusted)", co2eShare: "mtCO₂e (share-adjusted)", total: "Total (mtCO₂e)" };
 
-function Results({ blocks, ctx, notCounted }: { blocks: TraceBlock[]; ctx: Ctx; notCounted?: boolean }) {
+function Results({ blocks, ctx, notCounted, noFactor }: { blocks: TraceBlock[]; ctx: Ctx; notCounted?: boolean; noFactor?: boolean }) {
   const find = (id: string) => blocks.find((b) => b.id === id);
   const total = find("results.total");
   const gasTotal = find("results.gas_total");
@@ -668,6 +672,7 @@ function Results({ blocks, ctx, notCounted }: { blocks: TraceBlock[]; ctx: Ctx; 
     // Without the per-gas total (a line the backend could not add it to), the line's own total.
     { key: "total", head: RESULT_HEADS.total, ...cells((side) => figureOf(gasTotal?.recomputed || gasTotal?.company ? gasTotal : total, side, resultOf), true), result: true },
   ];
+  if (noFactor && !isKnown(figureOf(gasTotal, "recomputed", resultOf)) && !isKnown(figureOf(total, "recomputed", resultOf))) totalCols[totalCols.length - 1].recomputed = NOT_AVAILABLE;
   const totalName = gasTotal?.display_name ?? total?.display_name ?? total?.label;
 
   return (
@@ -698,6 +703,7 @@ function Results({ blocks, ctx, notCounted }: { blocks: TraceBlock[]; ctx: Ctx; 
           </div>
         );
       })}
+      {noFactor && !gases.length ? NOT_AVAILABLE : null}
       {totalName ? (
         <div className="s1-sp-gas">
           <div className="s1-sp-gas__head">
@@ -731,6 +737,8 @@ export interface StationaryExtras {
   gwpSet: string | null;
   /** The line's records add up to 0 or less, so it is in no total: said at the top of the panel. */
   notCounted?: boolean;
+  /** The parts of the line the accepted source has no factor for: the line has no total, and the panel says why. */
+  noFactor?: CalcLineFailedRun[];
   accept: AcceptProps;
   /** "Edit company figures" until the "+" works: a small button in the Step 1 header, and its form under the table. */
   companyFigures?: { button: ReactNode; form: ReactNode };
@@ -830,7 +838,7 @@ export function StationaryTrace({
   /** Set where the line's history can be read. */
   engagementId?: string;
 }) {
-  const { gwpSet } = extras;
+  const { gwpSet, noFactor = [] } = extras;
   const ctx: Ctx = { inputs: trace.inputs ?? {}, onOpenDocument, onOpenRecords: extras.openRecords };
   const blocks = (trace.steps ?? []).flatMap((s) => s.blocks ?? []);
   const step1 = blocks.filter((b) => b.id.split("#")[0] === "activity");
@@ -850,7 +858,7 @@ export function StationaryTrace({
         <NotAppliedNote entries={onLine} />
         {(trace.blocking ?? []).map((b) => (
           <p key={b.input_id} className="s1-cp-note" role="status">
-            Awaiting review: {b.message}
+            {noFactor.some((f) => f.message === b.message || f.why === b.message) ? "Not available" : "Awaiting review"}: {b.message}
           </p>
         ))}
         {trace.state === "partial" ? (
@@ -863,8 +871,8 @@ export function StationaryTrace({
 
         {step1.length ? <Step1 trace={trace} blocks={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} /> : null}
         {step2.length ? <Step2 trace={trace} blocks={step2} ctx={ctx} /> : null}
-        <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} />
-        <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} />
+        <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} noFactor={noFactor.length > 0} />
+        <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} />
 
         {engagementId ? <LineHistory engagementId={engagementId} lineKey={lineKey} version={trace} /> : null}
         <StationaryFoot extras={extras} lineKey={lineKey} />
