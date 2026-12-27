@@ -28,7 +28,9 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
+from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services import facility_identifiers as ids
+from backend.app.services.calc_trace.electricity import facility_region
 from backend.app.services.calculation_lines import facility_anchor_id, slug
 from backend.app.services.facility_tables import UNREAD, clean, key_of, row_of, says_in
 
@@ -269,9 +271,13 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
 def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     """``suggest``'s ``existing``, ``earlier``, ``accepted`` and ``removed``: the list as the reviewer last left it. The
     saved edits of a list that waits for Accept come before the facility list, whose other facilities then only lend their
-    values, and stay when they were accepted."""
+    values, and stay when they were accepted. A facility with no grid region takes the one chosen for it earlier under
+    Recalculation inputs: that choice goes by its name, which the company's list may write another way."""
 
-    current = [f for f in (settings or {}).get("facilities") or [] if isinstance(f, dict) and f.get("name")]
+    chosen = ((settings or {}).get("recalculation") or {}).get("grid_regions") or {}
+    current = [{**f, "gridRegion": region[0]} if not f.get("gridRegion") and (region := facility_region(
+                   None, chosen.get(f["name"]), default_emission_factor_reference())) else f
+               for f in (settings or {}).get("facilities") or [] if isinstance(f, dict) and f.get("name")]
     shares = ((settings or {}).get(SHARES_KEY) or {}).get("shares") or {}
     agreed = [f for f in current if accepted_of(settings) or facility_anchor_id(f) in shares]
     draft = (settings or {}).get(DRAFT_KEY)

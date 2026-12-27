@@ -79,12 +79,6 @@ export function RecalculationInputs({
       ...Object.keys(draft.grid_regions ?? {}),
     ])
   );
-  // With no saved choice, the region the calculation uses for the facility (its stored one, or its ZIP code's): shown, and
-  // saved as a choice only when it is picked. The choice the last result used may just have been cleared: not shown.
-  const usedRegion = (facility: string) => {
-    const used = result.categories.purchased_electricity_location_based?.details.inputs?.find((i) => i.fuel === facility);
-    return used?.grid_region_source?.startsWith("chosen") ? "" : used?.grid_region ?? "";
-  };
   const fuelAsks = asks.filter((a) => a.kind === "fuel_choice");
   const gwpAsks = asks.filter((a) => a.kind === "refrigerant_gwp");
   const steamAsks = asks.filter((a) => a.kind === "steam_heat_content");
@@ -221,7 +215,7 @@ export function RecalculationInputs({
                       </span>
                       <Dropdown
                         ariaLabel={`Grid region: ${facility}`}
-                        value={draft.grid_regions?.[facility] ?? usedRegion(facility)}
+                        value={draft.grid_regions?.[facility] ?? ""}
                         onChange={(next) => setRegion(facility, next)}
                         options={[{ value: "", label: "Choose a subregion" }, ...choices.map((r) => ({ value: r.egrid_subregion, label: `${r.egrid_subregion} · ${r.name}` }))]}
                       />

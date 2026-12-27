@@ -848,6 +848,32 @@ def test_a_zip_with_several_subregions_asks_with_just_those() -> None:
     assert source == "chosen under Recalculation inputs"
 
 
+@pytest.mark.parametrize("own, chosen, expected", [
+    ("RFCE", "NYUP", ("RFCE", "set in Setup")),  # PRO-121: the facility's own wins over the choice saved earlier
+    ("RFCE", None, ("RFCE", "set in Setup")),
+    ("NYUP", "NYUP", ("NYUP", "set in Setup")),
+    (None, "NYUP", ("NYUP", "chosen under Recalculation inputs")),
+    ("", "NYUP", ("NYUP", "chosen under Recalculation inputs")),
+    (None, None, None),
+])
+def test_a_facility_has_one_grid_region_its_own_before_a_choice_saved_earlier(
+        own: str | None, chosen: str | None, expected: tuple[str, str] | None) -> None:
+    store = FakeStore()
+    store.add_document("BILL-C", "CT-S2-ELEC", [_elec(500, "Facility C", "1 Main St, Ardsley, NY 10501")])
+    result = _service(store).recalculate(_engagement(
+        facilities=[{"facilityId": "F1", "name": "Facility C", "gridRegion": own}],
+        recalculation={"grid_regions": {"Facility C": chosen} if chosen else {}}), _own)
+    location = result["categories"]["purchased_electricity_location_based"]
+    if expected is None:
+        assert location is None and [n["kind"] for n in result["needs_input"]] == ["grid_region"]
+        return
+    used = location["details"]["inputs"][0]
+    assert (used["grid_region"], used["grid_region_source"]) == expected and result["needs_input"] == []
+    alone = _service(store).recalculate(_engagement(facilities=[
+        {"facilityId": "F1", "name": "Facility C", "gridRegion": expected[0]}]), _own)
+    assert location["total_co2e_t"] == alone["categories"]["purchased_electricity_location_based"]["total_co2e_t"]
+
+
 # --- review findings: records that would net a negative or vanish silently --------------------
 def test_refrigerant_records_that_cannot_be_right_are_asked_about_not_netted() -> None:
     store = FakeStore()

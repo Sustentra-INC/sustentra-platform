@@ -411,6 +411,16 @@ def test_an_added_facility_a_document_excludes_is_in_the_list_and_not_in_the_exc
     assert names_of(after({}, sheets)) == ([KENT], [RENO])
 
 
+def test_a_region_chosen_earlier_by_name_becomes_the_facilitys_own_in_the_companys_list() -> None:
+    typed = [{"facilityId": "F1", "name": "KENT CANNERY"}, {"facilityId": "F2", "name": RENO, "gridRegion": "RFCE"},
+             {"facilityId": "F3", "name": BOSTON}]
+    settings = {"facilities": typed, "recalculation": {
+        "grid_regions": {"KENT CANNERY": "NWPP", RENO: "NYUP", BOSTON: "not a region"}}}
+    found = after(settings, FULL)["facilities"]
+    assert [(f["facilityId"], f["name"], f.get("gridRegion")) for f in found] == [
+        ("F1", KENT, "NWPP"), ("F2", RENO, "RFCE"), ("F3", BOSTON, None)]
+
+
 def test_facilities_typed_before_the_list_are_replaced_by_it() -> None:
     assert [f["name"] for f in after({"facilities": [{"facilityId": "F9", "name": "Typed in"}]}, FULL)["facilities"]] == [KENT, RENO, BOSTON]
 

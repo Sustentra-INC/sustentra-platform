@@ -12,7 +12,7 @@ import { Dropdown } from "./Dropdown";
  * The recalculation inputs that have no other screen, each shown as one compact line next to the category row
  * that needs it, and only while it is needed: the EPA fuel choice, a refrigerant GWP, steam heat content, renewable
  * energy certificates (market-based electricity with none entered) and a reported total that is missing. Everything
- * else the old Recalculation inputs box held lives elsewhere (vehicle groups in Setup,
+ * else the old Recalculation inputs box held lives elsewhere (grid region on the facility, vehicle groups in Setup,
  * the GWP set in Methodology review). SHOW_RECALCULATION_INPUTS_BOX brings the whole box back.
  */
 

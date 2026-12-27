@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { IconBuilding, IconPin, IconPlus, IconTrash } from "./icons";
 
 import type { FacilityList, FacilityShares, SourceAt } from "../api/methodologyReview";
-import { SHOW_FACILITY_DETAILS } from "../constants/features";
+import { SHOW_FACILITY_ADDRESS_AND_NUMBERS } from "../constants/features";
 import type { EngagementConfig, FacilityOption } from "../types";
 import { numbersOf, sharedNumberNote, sharedNumbers } from "../utils/facilityNumbers";
 import { Dropdown } from "./Dropdown";
@@ -15,7 +15,8 @@ import { ZipRegionHint } from "./ZipRegionHint";
 /**
  * The facility list: names and shares (Claire's sheet, row 6), edited on Methodology review (the "Facilities in the
  * organizational boundary" box). Edits go through the engagement, so they save with the rest of Engagement setup's data.
- * The address, grid region, account and meter numbers are kept and not shown: see SHOW_FACILITY_DETAILS.
+ * Each row also has the grid region, which decides its Scope 2 factor. The address, account and meter numbers, which place
+ * its documents, are kept and not shown: see SHOW_FACILITY_ADDRESS_AND_NUMBERS.
  *
  * PRO-121: the list comes from the company's documents, and a reviewer can add to it. While the list read from them
  * (`list`, state "pending") waits, the box shows it: edits are saved as `facilityDraft`, and the box's one Accept puts it
@@ -135,11 +136,23 @@ export function FacilitiesEditor({
     setAdded(facilityId);
     set([...facilities, { facilityId, name: "", added: true }]);
   };
-  const patchFacility = (facilityId: string, patch: Partial<FacilityOption>) =>
-    set(facilities.map((f) => (f.facilityId === facilityId ? { ...f, ...patch } : f)));
+  /** A region chosen earlier under Recalculation inputs, which goes by the facility's name: it counts, and shows, while the
+   *  facility has none of its own (the server's `electricity.facility_region`). */
+  const chosenRegion = (f: FacilityOption) => gridRegions?.find((r) => r.code === engagement.recalculation?.grid_regions?.[f.name])?.code;
+  // A facility keeps that region when it is renamed: it becomes its own at the first edit of the name.
+  const renamed = useRef(new Set<string>());
+  const patchFacility = (facilityId: string, patch: Partial<FacilityOption>) => {
+    const keepsRegion = patch.name !== undefined && !renamed.current.has(facilityId);
+    if (keepsRegion) renamed.current.add(facilityId);
+    set(facilities.map((f) => {
+      if (f.facilityId !== facilityId) return f;
+      const region = keepsRegion && !f.gridRegion ? chosenRegion(f) : undefined;
+      return { ...f, ...(region ? { gridRegion: region } : {}), ...patch };
+    }));
+  };
   const removeFacility = (facility: FacilityOption) =>
     set(facilities.filter((f) => f.facilityId !== facility.facilityId), facility.listKey ? [...removed, facility.listKey] : removed);
-  const shared = SHOW_FACILITY_DETAILS ? sharedNumbers(facilities) : [];
+  const shared = SHOW_FACILITY_ADDRESS_AND_NUMBERS ? sharedNumbers(facilities) : [];
   const approach = shares?.approach;
   const equity = approach === "Equity Share";
   const control = approach === OPERATIONAL || approach === FINANCIAL;
@@ -153,9 +166,10 @@ export function FacilitiesEditor({
       <div className="s1-people">
         {facilities.length ? (
           <div className="s1-fac">
-            {shares ? (
+            {shares || gridRegions ? (
               <div className="s1-fac__head">
-                <span className="s1-fac__head-share">{shareHeader}</span>
+                {gridRegions ? <span aria-hidden="true" className="s1-fac__head-region">Grid region</span> : null}
+                {shares ? <span className="s1-fac__head-share">{shareHeader}</span> : null}
               </div>
             ) : null}
             {facilities.map((f) => (
@@ -164,7 +178,7 @@ export function FacilitiesEditor({
                   <IconBuilding size={18} />
                 </span>
                 <input className="s1-input s1-fac__name" aria-label="Facility name" value={f.name} autoFocus={f.facilityId === added} onChange={(e) => patchFacility(f.facilityId, { name: e.target.value })} />
-                {SHOW_FACILITY_DETAILS ? (
+                {SHOW_FACILITY_ADDRESS_AND_NUMBERS ? (
                   <div className="s1-fac__address-wrap">
                     <IconPin size={16} aria-hidden="true" />
                     <input
@@ -176,14 +190,14 @@ export function FacilitiesEditor({
                     />
                   </div>
                 ) : null}
-                {SHOW_FACILITY_DETAILS && gridRegions ? (
+                {gridRegions ? (
                   <>
                     <span id={`grl-${f.facilityId}`} className="s1-sr-only">Grid region</span>
                     <div className="s1-fac__region-wrap">
                       <Dropdown
-                        value={f.gridRegion ?? ""}
+                        value={f.gridRegion || chosenRegion(f) || ""}
                         onChange={(v) => patchFacility(f.facilityId, { gridRegion: v || undefined })}
-                        options={[{ value: "", label: "Not set" }, ...gridRegions.map((r) => ({ value: r.code, label: `${r.code} · ${r.name}` }))]}
+                        options={[...(chosenRegion(f) ? [] : [{ value: "", label: "Not set" }]), ...gridRegions.map((r) => ({ value: r.code, label: `${r.code} · ${r.name}` }))]}
                         placeholder="Not set"
                         labelId={`grl-${f.facilityId}`}
                       />
@@ -218,10 +232,10 @@ export function FacilitiesEditor({
                 <button className="s1-button s1-button--icon s1-fac__remove" type="button" aria-label={`Remove ${f.name || "facility"}`} onClick={() => removeFacility(f)}>
                   <IconTrash size={16} aria-hidden="true" />
                 </button>
-                {SHOW_FACILITY_DETAILS && gridRegions && lookupZip ? (
+                {SHOW_FACILITY_ADDRESS_AND_NUMBERS && gridRegions && lookupZip ? (
                   <ZipRegionHint address={f.address} region={f.gridRegion} lookup={lookupZip} onUse={(code) => patchFacility(f.facilityId, { gridRegion: code })} />
                 ) : null}
-                {SHOW_FACILITY_DETAILS ? (
+                {SHOW_FACILITY_ADDRESS_AND_NUMBERS ? (
                   <>
                     <FacilityNumbersField kind="account" facilityName={f.name} values={numbersOf(f, "account")} onChange={(accountNumbers) => patchFacility(f.facilityId, { accountNumbers })} />
                     <FacilityNumbersField kind="meter" facilityName={f.name} values={numbersOf(f, "meter")} onChange={(meterNumbers) => patchFacility(f.facilityId, { meterNumbers })} />

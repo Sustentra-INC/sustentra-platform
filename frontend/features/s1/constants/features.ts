@@ -27,13 +27,12 @@ export const SHOW_SETUP_DATA_POINTS: boolean = false;
 export const SHOW_RECALCULATION_INPUTS_BOX: boolean = false;
 
 /**
- * SHOW_FACILITY_DETAILS: a facility's address (with its ZIP hint), grid region, account numbers and meter numbers (with the
+ * SHOW_FACILITY_ADDRESS_AND_NUMBERS: a facility's address (with its ZIP hint), account numbers and meter numbers (with the
  * "on two facilities" note) on Methodology review. Off: Claire's sheet (row 6) gives the list two columns, Facility and
- * Share. The data stays, is saved with every edit and is still used to place documents and to pick the Scope 2 factor; the
- * grid region's own field is in the Recalculation inputs box on Verification, whose choice wins (that box is off too, so
- * no screen sets a region while both are). true brings them back.
+ * Share. The data stays, is saved with every edit and is still used to place documents. The grid region is not covered: it
+ * always shows, as it decides the Scope 2 factor and no other screen sets it. true brings them back.
  */
-export const SHOW_FACILITY_DETAILS: boolean = false;
+export const SHOW_FACILITY_ADDRESS_AND_NUMBERS: boolean = false;
 
 /**
  * SHOW_METHODOLOGY_BIOGENIC: the Biogenic emissions box on Methodology review. Off: Claire's sheet marks it "delay" (grey,

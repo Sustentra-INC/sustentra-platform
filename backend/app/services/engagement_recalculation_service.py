@@ -53,6 +53,7 @@ from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
+from backend.app.services.calc_trace import electricity as electricity_trace
 from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source, ef_sources_used, scope2_source
@@ -2270,17 +2271,10 @@ class EngagementRecalculationService:
                 if not any(n.get("key") == "scope2_ef_source:purchased_electricity" for n in needs_input):
                     needs_input.append(self._scope2_item("purchased_electricity", scope2_source.ELECTRICITY, factor_source))
                 continue
-            # A choice on the results screen wins, then the facility's region from Setup, then
-            # its ZIP code when EPA maps that ZIP code to a single subregion.
-            region = inputs.grid_regions.get(key)
-            source = "chosen under Recalculation inputs"
-            if not region and entry.get("setup_region"):
-                region, source = entry["setup_region"], "set in Setup"
-            if region:
-                try:
-                    self.reference.electricity(region)
-                except EmissionFactorNotFoundError:
-                    region = None
+            # PRO-121: the facility's own region wins, then a choice saved earlier under Recalculation inputs, then its
+            # ZIP code when EPA maps that ZIP code to a single subregion.
+            region, source = electricity_trace.facility_region(
+                entry.get("setup_region"), inputs.grid_regions.get(key), self.reference) or (None, "")
             zip_code = egrid_zip.zip_from_address(entry.get("setup_address")) or egrid_zip.zip_from_address(
                 entry.get("address"))
             candidates = egrid_zip.subregions_for_zip(zip_code)

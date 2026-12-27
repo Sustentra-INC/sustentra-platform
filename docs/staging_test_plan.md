@@ -65,10 +65,10 @@ sips -s format heic backend/tests/services/data/textract_regression/electric_bil
 3. Upload the company's facility list (a workbook or CSV with site names and addresses), or its GHG workbook with a
    facility list tab. On Methodology review, the
    Organizational boundary box shows that list; a facility the workbook marks out of scope is under the exclusions item
-   instead, with the reason the workbook gives. Each row shows the facility's name
-   and share; its address, grid region, account and meter numbers are kept but not shown.
-4. Accept the consolidation approach and accept the list.
-   Reload: the list is still there. Rename a facility and use "Add a facility":
+   instead, with the reason the workbook gives. Each row shows the facility's name, grid
+   region and share; its address, account and meter numbers are kept but not shown.
+4. Accept the consolidation approach, set each facility's grid region, and accept the list.
+   Reload: the list is still there. Change a grid region that was set, rename a facility and use "Add a facility":
    each is saved and the box asks for Accept again. Refresh the page by its link: the box still opens.
 5. Open the same engagement in a second tab, change a share in the first, then one in the second without reloading: the
    second tab says its facility changes were not saved and shows the first tab's list.

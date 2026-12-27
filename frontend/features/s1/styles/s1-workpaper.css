@@ -1730,34 +1730,44 @@ html { font-size: 82%; }
 .s1-rc__awaitrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--sp-3); padding: var(--sp-1-5) 0; border-top: var(--hairline-width) solid var(--line); }
 .s1-rc__awaitfields { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s1-rc__awaitrow > :first-child { min-width: 0; overflow-wrap: anywhere; text-align: left; }
-/* The facility list of Methodology review. */
+/* Setup facilities: flex rows with icon, name, address, optional grid region. */
 .s1-fac { display: flex; flex-direction: column; gap: var(--sp-2-5); }
-/* One grid for the head and every row, so name, share and remove line up. */
-.s1-fac__head, .s1-fac__row { display: grid; grid-template-columns: var(--button-h) minmax(0, 1fr) var(--fac-share-w) var(--button-h); align-items: start; gap: var(--sp-2-5); padding: var(--sp-2-5); }
+/* One grid for the head and every row, so name, grid region, share and remove line up. */
+.s1-fac__head, .s1-fac__row { display: grid; grid-template-columns: var(--button-h) minmax(0, 1fr) var(--fac-region-w) var(--fac-share-w) var(--button-h); align-items: start; gap: var(--sp-2-5); padding: var(--sp-2-5); }
 .s1-fac__head { align-items: end; padding-block: var(--sp-2-5) 0; font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); }
-.s1-fac__head-share { grid-column: 3; }
+.s1-fac__head-region { grid-column: 3; }
+.s1-fac__head-share { grid-column: 4; }
 .s1-fac__row { border-radius: var(--r-card); background: var(--sf-sunken); }
-.s1-fac__source, .s1-fac__address-wrap, .s1-fac__region-wrap { grid-column: 1 / -1; }
+.s1-fac__source, .s1-fac__address-wrap { grid-column: 1 / -1; }
 .s1-fac__source { font-size: var(--text-xs); }
 .s1-fac__icon { flex: none; width: var(--button-h); height: var(--button-h); border-radius: var(--r-md); background: var(--accent-soft); color: var(--brand-dark); display: inline-flex; align-items: center; justify-content: center; }
 .s1-fac__name { grid-column: 2; min-width: 0; }
+.s1-fac__region-wrap { grid-column: 3; min-width: 0; }
 .s1-fac__address-wrap { box-sizing: border-box; display: flex; align-items: center; gap: var(--sp-2); height: var(--input-h); padding: 0 var(--sp-3); border-radius: var(--r-md); border: var(--border-strong); background: var(--sf-card); }
 .s1-fac__address-wrap:has(:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-fac__hint { grid-column: 1 / -1; margin: 0; font-size: var(--text-sm); color: var(--ink-3); }
 /* Trash button at the end of a Setup row (facilities, client contacts, team). */
 /* PRO-20 facility share column: a plain placeholder for Debo to restyle. */
-.s1-fac__share { grid-column: 3; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-md); }
+.s1-fac__share { grid-column: 4; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-md); }
 .s1-fac__share > span:first-child { line-height: var(--input-h); }
 .s1-fac__row .s1-dd, .s1-fac__share .s1-input { display: block; width: 100%; }
-.s1-fac__remove { grid-column: 4; }
+.s1-fac__remove { grid-column: 5; }
 .s1-fac__row > .s1-fac__icon, .s1-fac__row > .s1-fac__remove { margin-top: calc((var(--input-h) - var(--button-h)) / 2); }
 .s1-fac__share-state { font-size: var(--text-sm); color: var(--ink-2); }
 @media (max-width: 75rem) { /* narrow: the rows drop their icon, as in Setup */
   .s1-fac__icon { display: none; }
-  .s1-fac__head, .s1-fac__row { grid-template-columns: minmax(0, 1fr) var(--fac-share-w) var(--button-h); }
+  .s1-fac__head, .s1-fac__row { grid-template-columns: minmax(0, 1fr) var(--fac-region-w) var(--fac-share-w) var(--button-h); }
   .s1-fac__name { grid-column: 1; }
+  .s1-fac__region-wrap, .s1-fac__head-region { grid-column: 2; }
+  .s1-fac__share, .s1-fac__head-share { grid-column: 3; }
+  .s1-fac__remove { grid-column: 4; }
+}
+@media (max-width: 62.5rem) { /* the name on a line of its own, above its grid region and share */
+  .s1-fac__head, .s1-fac__row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) var(--button-h); }
+  .s1-fac__name { grid-column: 1 / 3; }
+  .s1-fac__remove { grid-column: 3; grid-row: 1; }
+  .s1-fac__region-wrap, .s1-fac__head-region { grid-column: 1; }
   .s1-fac__share, .s1-fac__head-share { grid-column: 2; }
-  .s1-fac__remove { grid-column: 3; }
 }
 .s1-relate { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); padding: var(--sp-2) 0; }
 .s1-relate label { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); min-width: 0; }

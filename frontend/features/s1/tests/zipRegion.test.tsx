@@ -6,7 +6,7 @@ import { recalculationRows, zipFromAddress, type Recalculation, type Recalculati
 import { RecalculationInputs } from "../components/RecalculationInputs";
 import { ZipRegionHint } from "../components/ZipRegionHint";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
-import { choose, optionsOf } from "./dropdown";
+import { optionsOf } from "./dropdown";
 
 const RESULT = workbookExample as unknown as Recalculation;
 
@@ -53,40 +53,6 @@ describe("grid region from a ZIP code", () => {
     const field = screen.getByText("Facility C").closest("label")!;
     const options = optionsOf(within(field).getByRole("button", { name: "Grid region: Facility C" })).map((o) => o.value);
     expect(options).toEqual(["", "NYCW", "NYUP"]);
-  });
-
-  it("shows the region the calculation uses while none is chosen, and saves it only when it is picked", () => {
-    const location = RESULT.categories.purchased_electricity_location_based!;
-    const facility = location.lines[0].key;
-    const using = (grid_region_source: string): Recalculation => ({
-      ...RESULT,
-      categories: {
-        ...RESULT.categories,
-        purchased_electricity_location_based: { ...location, details: { ...location.details, inputs: [{ fuel: facility, unit: "MWh", quantity: 1, documents: [], grid_region: "NYUP", grid_region_source }] } },
-      },
-    });
-    const reference: RecalculationReference = {
-      dataset: "2025 GHG Emission Factors Hub", gwp_sets: ["AR5"], stationary_fuels: [], mobile_fuels: [], reported_data_points: [],
-      egrid_subregions: [{ egrid_subregion: "NYUP", name: "NPCC Upstate NY" }, { egrid_subregion: "RFCE", name: "RFC East" }],
-    };
-    const region = () => screen.getByRole("button", { name: `Grid region: ${facility}` });
-    for (const source of ["set in Setup", "ZIP 12207 (eGRID2023)"]) {
-      const onSave = vi.fn();
-      const { unmount } = render(<RecalculationInputs result={using(source)} reference={reference} settings={{}} saving={false} error={null} onSave={onSave} />);
-      if (!screen.queryByRole("button", { name: "Save and recalculate" })) fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
-      expect(region().textContent).toContain("NYUP");
-      fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" })); // other inputs
-      expect(onSave.mock.calls[0][0].grid_regions ?? {}).toEqual({});
-      choose(region(), "RFCE");
-      fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
-      expect(onSave.mock.calls[1][0].grid_regions).toEqual({ [facility]: "RFCE" });
-      unmount();
-    }
-    // A choice being cleared does not stay on show as if it were the facility's own region.
-    render(<RecalculationInputs result={using("chosen under Recalculation inputs")} reference={reference} settings={{ grid_regions: { [facility]: "NYUP" } }} saving={false} error={null} onSave={vi.fn()} />);
-    if (!screen.queryByRole("button", { name: "Save and recalculate" })) fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
-    choose(region(), "");
-    expect(region().textContent).toBe("Choose a subregion");
   });
 
   it("names the subregion and its ZIP code in the working", () => {

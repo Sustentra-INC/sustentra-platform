@@ -1,5 +1,15 @@
 # Changelog
 
+## One grid region per facility (PRO-121, 27 Dec 2026)
+
+No migration, no route or shape change. **A figure moves only for a facility whose two stored regions differ.**
+
+- A facility's own region (`settings.facilities[].gridRegion`, set on Methodology review) now wins over a choice saved earlier under Recalculation inputs (`settings.recalculation.grid_regions`), which no screen shows or changes. It was the other way round.
+- With no region of its own, the earlier choice still counts, then a ZIP code with a single subregion, as before. `facility_list` gives such a facility the earlier choice as its `gridRegion`, so an Accept that writes its name another way does not lose it.
+- A region picked on a calculation line (`choices/grid_region`) works as before. One made while the line used the earlier choice reads `stale` when the facility's own region differs, as for any change of region.
+- `grid_region_source` is "set in Setup" when both are stored.
+- The calculation rules version is raised, so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
 ## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)
 
 No migration, no new route. No total, category, line or mass figure changes under AR4, AR5 or AR6.

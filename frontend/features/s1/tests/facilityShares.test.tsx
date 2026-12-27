@@ -7,6 +7,7 @@ import type { FacilityList, FacilityShares } from "../api/methodologyReview";
 import { FacilitiesEditor, facilityAnchor } from "../components/FacilitiesEditor";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, FacilityOption } from "../types/engagement";
+import { choose, optionsOf, valueOf } from "./dropdown";
 
 const CANNERY: FacilityOption = { facilityId: "F1", name: "Kent Cannery", sharePct: 40 };
 const PLANT: FacilityOption = { facilityId: "F2", name: "Kent Plant" };
@@ -170,10 +171,16 @@ describe("An accepted company list (PRO-121)", () => {
     expect(screen.getByRole("button", { name: "Add a facility" })).toBeTruthy();
   });
 
-  it("shows no address, grid region, account or meter numbers, set or not, and an edit keeps them", () => {
-    const hidden = { address: "12 Dock Rd, Kent, WA 98032", gridRegion: "NWPP", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] };
+  it("does not show the address, account or meter numbers", () => {
+    show({}, { facilities: [{ ...CANNERY, address: "12 Dock Rd, Kent, WA 98032", gridRegion: "NWPP", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] }] });
+    for (const label of ["Street address", "Add account number", "Add meter number"]) expect(screen.queryByLabelText(label)).toBeNull();
+    expect(screen.queryByText(/4417-2290|M-8823|98032/)).toBeNull();
+  });
+
+  it("shows every facility's grid region, set or not, and an edit keeps what is hidden", () => {
+    const hidden = { address: "12 Dock Rd", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] };
     function Editing() {
-      const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities: [{ ...CANNERY, ...hidden }, PLANT], facilityList: accepted });
+      const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities: [{ ...CANNERY, ...hidden }, { ...PLANT, gridRegion: "RFCE" }], facilityList: accepted });
       return (
         <>
           <FacilitiesEditor engagement={engagement} onChange={setEngagement} gridRegions={[{ code: "NWPP", name: "Northwest" }, { code: "RFCE", name: "East" }]} />
@@ -182,11 +189,55 @@ describe("An accepted company list (PRO-121)", () => {
       );
     }
     render(<Editing />);
-    for (const label of ["Street address", "Add account number", "Add meter number"]) expect(screen.queryByLabelText(label)).toBeNull();
-    expect(screen.queryByText("Grid region")).toBeNull();
-    expect(screen.queryByText("Not set")).toBeNull();
+    const regions = () => screen.getAllByRole("button", { name: /Grid region/ });
+    expect(regions().map((b) => b.textContent)).toEqual(["Not set", "RFCE · East"]);
+    fireEvent.click(regions()[0]);
+    fireEvent.click(screen.getByRole("option", { name: "NWPP · Northwest" }));
+    fireEvent.click(regions()[1]); // a wrong region is corrected here
+    fireEvent.click(screen.getByRole("option", { name: "NWPP · Northwest" }));
+    expect(regions().map((b) => b.textContent)).toEqual(["NWPP · Northwest", "NWPP · Northwest"]);
     fireEvent.change(screen.getAllByLabelText("Facility name")[0], { target: { value: "Kent Main" } });
-    expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([{ ...CANNERY, ...hidden, name: "Kent Main" }, PLANT]);
+    expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([{ ...CANNERY, ...hidden, name: "Kent Main", gridRegion: "NWPP" }, { ...PLANT, gridRegion: "NWPP" }]);
+  });
+
+  describe("with a region chosen earlier under Recalculation inputs", () => {
+    const REGIONS = [{ code: "NWPP", name: "Northwest" }, { code: "RFCE", name: "East" }];
+    function Editing({ facilities }: { facilities: FacilityOption[] }) {
+      const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities, facilityList: accepted, recalculation: { grid_regions: { [CANNERY.name]: "NWPP" } } });
+      return (
+        <>
+          <FacilitiesEditor engagement={engagement} onChange={setEngagement} gridRegions={REGIONS} />
+          <output>{JSON.stringify(engagement.facilities)}</output>
+        </>
+      );
+    }
+    const regions = () => screen.getAllByRole("button", { name: /Grid region/ });
+    const kept = () => JSON.parse(screen.getByRole("status").textContent!) as FacilityOption[];
+
+    it("shows it while the facility has none of its own, and a region picked here is the facility's own", () => {
+      render(<Editing facilities={[CANNERY, PLANT]} />);
+      expect(regions().map(valueOf)).toEqual(["NWPP", ""]);
+      expect(optionsOf(regions()[0]).map((o) => o.value)).toEqual(["NWPP", "RFCE"]); // "Not set" would not be true
+      expect(kept()).toEqual([CANNERY, PLANT]); // showing it saves nothing
+      choose(regions()[0], "RFCE");
+      expect(regions().map(valueOf)).toEqual(["RFCE", ""]);
+      expect(kept()).toEqual([{ ...CANNERY, gridRegion: "RFCE" }, PLANT]);
+    });
+
+    it("shows the facility's own region when the two differ", () => {
+      render(<Editing facilities={[{ ...CANNERY, gridRegion: "RFCE" }]} />);
+      expect(regions().map(valueOf)).toEqual(["RFCE"]);
+    });
+
+    it("keeps it through a rename, and gives it to no other facility typed through that name", () => {
+      render(<Editing facilities={[CANNERY, PLANT]} />);
+      const type = (row: number, name: string) => fireEvent.change(screen.getAllByLabelText("Facility name")[row], { target: { value: name } });
+      type(0, "Kent Canner");
+      type(0, "Kent Main");
+      for (const name of ["Kent", "Kent Cannery", "Kent Cannery Annex"]) type(1, name);
+      expect(kept()).toEqual([{ ...CANNERY, name: "Kent Main", gridRegion: "NWPP" }, { ...PLANT, name: "Kent Cannery Annex" }]);
+      expect(regions().map(valueOf)).toEqual(["NWPP", ""]);
+    });
   });
 
   it("says which rows and documents could not be read", () => {

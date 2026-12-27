@@ -1,8 +1,8 @@
 """Electricity trace, location-based: MWh x eGRID subregion factor (lb per MWh) x metric tons per lb.
 
 The grid region is a line of its own in Step 1 (board 04): the company's region (a company-side input a reviewer
-enters or accepts: ``input|grid_region|company``) against the region the recomputed side works on (a Recalculation
-input, Setup, or the facility's ZIP code), with ``differs`` when they are not the same subregion. We recompute on
+enters or accepts: ``input|grid_region|company``) against the region the recomputed side works on (the
+facility's own, a Recalculation input saved earlier, or its ZIP code's), with ``differs`` when they are not the same subregion. We recompute on
 the ZIP region unless the reviewer chooses otherwise. A ZIP code EPA gives two subregions is a *choice* of the line
 (``grid_region``, one option per subregion): the reviewer picks, and the pick is worked into the line's totals as the
 factors of the picked subregion (``calc_trace/decisions``). The recomputed ``grid_region`` input stays set for the
@@ -31,6 +31,7 @@ from backend.app.services.calc_trace.model import (
 REGION_CHOICE = "grid_region"
 REGION_INPUT = "grid_region"
 COMPANY_REGION_STREAM = "input|grid_region|company"
+SET_ON_FACILITY, CHOSEN_BEFORE = "set in Setup", "chosen under Recalculation inputs"
 GASES = ("CO2", "CH4", "N2O")
 # "NWPP", "NWPP · WECC Northwest", "NWPP - WECC Northwest", "NWPP (WECC Northwest)": a code, then at most its name.
 _CODE_THEN_NAME = re.compile(r"([A-Za-z0-9]{3,8})(?:\s*[-–—·:(]?\s*(.*?)\)?)?")
@@ -77,6 +78,19 @@ def canonical(region: Any, ref: EmissionFactorReference) -> str | None:
     for row in ref.egrid_subregions():
         if row["egrid_subregion"].casefold() == region.strip().casefold():
             return str(row["egrid_subregion"])
+    return None
+
+
+def facility_region(own: Any, chosen: Any, ref: EmissionFactorReference) -> tuple[str, str] | None:
+    """A facility's grid region and where it comes from: its own (``settings.facilities[].gridRegion``), else a choice
+    saved earlier under Recalculation inputs, which no screen shows or changes now. None: neither names a subregion."""
+
+    for region, source in ((own, SET_ON_FACILITY), (chosen, CHOSEN_BEFORE)):
+        try:
+            if region and ref.electricity(str(region)):
+                return str(region), source
+        except EmissionFactorNotFoundError:
+            continue
     return None
 
 
@@ -132,10 +146,10 @@ def context(ref: EmissionFactorReference, *, region: str | None, chosen: str | N
     used = canonical(region, ref)
     source: str | None = None
     if used is not None:
-        if canonical(chosen, ref) == used:
-            source = "chosen under Recalculation inputs"
-        elif canonical(setup_region, ref) == used:
-            source = "set in Setup"
+        if canonical(setup_region, ref) == used:  # in the order of ``facility_region``
+            source = SET_ON_FACILITY
+        elif canonical(chosen, ref) == used:
+            source = CHOSEN_BEFORE
         elif len(candidates) == 1 and candidates[0] == used:
             source = f"ZIP {zip_code} ({egrid_zip.DATASET})"
     return {"grid_region": used, "grid_region_source": source, "zip": zip_code, "zip_regions": candidates,
