@@ -52,6 +52,7 @@ from backend.app.services import (
 )
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
+from backend.app.services import document_total as dt
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import stationary as stationary_trace
@@ -628,9 +629,6 @@ def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None, str
     return (meter or None), (int(page) if isinstance(page, int) else None), (str(kind) if kind and meter else None)
 
 
-COUNTED_IN_TOTAL = "Counted in the document's total"  # PRO-124: the value list's word for a folded value
-
-
 def record_key_of(record: ReviewedRecord) -> str:
     """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index."""
 
@@ -681,9 +679,14 @@ class EngagementRecalculationService:
         return await evidence_cache.stamp(db, engagement, self._upload, self._pipeline, self._reviews, fresh=fresh)
 
     # ---------------------------------------------------------------------------------
-    def evidence_register(self, engagement_id: str, can_see: Callable[[dict], bool]) -> dict[str, list[dict[str, Any]]]:
+    def evidence_register(self, engagement_id: str, can_see: Callable[[dict], bool],
+                          placing: dt.Placing | None = None) -> dict[str, list[dict[str, Any]]]:
         """Every document of the engagement and every extracted value with its latest review,
-        for the workpaper export (what was read, what the reviewer decided, who and when)."""
+        for the workpaper export (what was read, what the reviewer decided, who and when). A value counted in its
+        document's accepted total says so, and the total's own values are listed after the document's (PRO-124).
+        ``placing``: the engagement's Setup and document decisions (``document_total.Placing``)."""
+
+        placing = placing or dt.Placing(lambda: self.reference)
 
         documents: list[dict[str, Any]] = []
         values: list[dict[str, Any]] = []
@@ -710,14 +713,20 @@ class EngagementRecalculationService:
             })
             reviews = reviews_for_latest_type(results, read.reviews)
             read_items = items_with_added(latest.get("items") or [], reviews)  # B-1 phase 2: records added by hand
-            for item, resolved in zip(read_items, resolve_decisions(read_items, reviews)):
+            found = dt.counted(document, str(latest.get("canonical_type_id") or ""), latest.get("items") or [], reviews,
+                               placing)
+            pairs = [*zip(read_items, resolve_decisions(read_items, reviews)), *found.total_items]
+            for number, (item, resolved) in enumerate(pairs):
                 review = resolved.decision or {}
+                if number < len(read_items) and item.get("record_index") in found.in_total and found.accept is not None:
+                    review = {"decision": dt.COUNTED_IN_TOTAL_LABEL, "reviewer_id": found.accept.values[0]["reviewer_id"],
+                              "reviewed_at": found.accept.values[0]["reviewed_at"]}
                 values.append({
                     "file_name": document.get("file_name"), "record_index": item.get("record_index"),
                     "document_id": document_id, "candidate_id": item.get("candidate_id"),
                     "field": item.get("display_label") or item.get("field_name"),
                     "extracted": item.get("normalized_value"), "unit": item.get("unit"),
-                    "decision": (COUNTED_IN_TOTAL if review.get("folded_into_total") else review.get("decision"))
+                    "decision": review.get("decision")
                     or ("Suggested by Sustentra's AI (not reviewed)" if _suggested(item)
                         else "not reviewed (re-read, value changed)" if resolved.reread_changed else "not reviewed"),
                     "suggested_by_claude": _suggested(item),
@@ -790,7 +799,10 @@ class EngagementRecalculationService:
         return DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see)
 
     def reviewed_records(self, engagement_id: str, can_see: Callable[[dict], bool],
-                         reads: DocumentReads | None = None) -> list[ReviewedRecord]:
+                         reads: DocumentReads | None = None, placing: dt.Placing | None = None) -> list[ReviewedRecord]:
+        """The records that count or wait for review (``document_total.counted``)."""
+
+        placing = placing or dt.Placing(lambda: self.reference)
         records: list[ReviewedRecord] = []
         for read in reads or self._reads(engagement_id, can_see):
             document, results = read.document, read.results
@@ -804,7 +816,7 @@ class EngagementRecalculationService:
             if isinstance(latest.get("facility_suggestion"), dict):
                 self._suggested_facilities[document_id] = latest["facility_suggestion"]
             reviews = reviews_for_latest_type(results, read.reviews)
-            records.extend(group_reviewed_records(document, canonical_type_id, latest.get("items") or [], reviews))
+            records.extend(dt.counted(document, canonical_type_id, latest.get("items") or [], reviews, placing).records)
         return records
 
     # ---------------------------------------------------------------------------------
@@ -863,7 +875,8 @@ class EngagementRecalculationService:
             inputs.reported, inputs.reported_units, figures,
             reported_totals.period_years(period[0], period[1]))
         inputs.reported, inputs.reported_units = reported, reported_units
-        placed, set_aside = self._apply_decisions(self.reviewed_records(engagement_id, can_see, reads), decisions)
+        placed, set_aside = self._apply_decisions(self.reviewed_records(
+            engagement_id, can_see, reads, dt.Placing.of(engagement, decisions, lambda: self.reference)), decisions)
         if not gwp_choice["supported"]:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
         self._facilities = setup_facilities(engagement.get("settings"))

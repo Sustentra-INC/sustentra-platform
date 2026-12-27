@@ -25,10 +25,12 @@ from sqlalchemy.exc import DBAPIError
 from backend.app.repositories import s1_stores
 from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import category_lock, engagement_service, workpaper_item_service
+from backend.app.services import document_total as dt
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.note_text import NoteInvalid, clean_note
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.app.services.reviewed_evidence import (
+    DOCUMENT_TOTAL,
     added_candidates,
     added_record_numbers,
     items_with_added,
@@ -37,7 +39,6 @@ from backend.app.services.reviewed_evidence import (
     reviews_for_latest_type,
     retracted_ids,
     without_retracted,
-    folded_record_indexes,
 )
 
 router = APIRouter(prefix="/v1", tags=["reviews"])
@@ -112,26 +113,42 @@ def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
         return None
 
 
-COUNTED_IN_TOTAL_CODE = "counted_in_total"
+COUNTED_IN_TOTAL_CODE = dt.COUNTED_IN_TOTAL
 COUNTED_IN_TOTAL_MESSAGE = "This value is counted in the document's total. Undo accept to change it."
 
 
-def refuse_counted_in_total(results: list[dict], decisions: list[dict], candidates: list[dict]) -> None:
-    """409 ``counted_in_total`` for a decision on a value of a record that is folded into its document's accepted total
-    (PRO-124): the figure counts there, so it is changed by undoing the Accept. ``decisions``: the document's, as read
-    under its lock."""
+def refuse_counted_in_total(db: AsyncSession, document: dict, results: list[dict], decisions: list[dict],
+                            candidates: list[dict]) -> None:
+    """409 ``counted_in_total`` for a decision on a value of a record counted in its document's accepted total, or on the
+    total's own value (PRO-124): the figure counts there, so it is changed in the record or by undoing the Accept.
+    ``decisions``: the document's, as read under its lock."""
 
-    if not results:
+    if not results or not any(d.get(DOCUMENT_TOTAL) for d in decisions):
         return
-    applying = reviews_for_latest_type(results, decisions)
-    items = items_with_added([i for i in (results[-1].get("items") or []) if isinstance(i, dict)], applying)
-    folded = folded_record_indexes(items, resolve_decisions(items, applying))
-    if not folded:
+    from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
+
+    found = counted_now(db, document, results, decisions, lambda: tree_api._service().reference)
+    if not found.in_total:
         return
+    items = items_with_added(results[-1].get("items") or [], reviews_for_latest_type(results, decisions))
     index_of = {i.get("candidate_id"): i.get("record_index") for i in items}
-    if any(index_of.get(c.get("candidate_id"), c.get("record_index")) in folded for c in candidates):
+    total = {i.get("candidate_id") for i, _ in found.total_items}
+    if any(c.get("candidate_id") in total or index_of.get(c.get("candidate_id"), c.get("record_index")) in found.in_total
+           for c in candidates):
         raise HTTPException(status_code=409,
                             detail={"code": COUNTED_IN_TOTAL_CODE, "message": COUNTED_IN_TOTAL_MESSAGE})
+
+
+def counted_now(db: AsyncSession, document: dict, results: list[dict], decisions: list[dict],
+                reference: Any) -> dt.Counted:
+    """``document_total.counted`` for one document, with its engagement's Setup as it stands (a worker's thread)."""
+
+    engagement_id, document_id = document.get("engagement_id"), str(document.get("document_id"))
+    engagement = anyio.from_thread.run(engagement_service.get_engagement, db, str(engagement_id)) if engagement_id else None
+    saved = anyio.from_thread.run(_saved_decision, db, engagement, document) if engagement else None
+    return dt.counted(document, str(results[-1].get("canonical_type_id") or ""), results[-1].get("items") or [],
+                      reviews_for_latest_type(results, decisions),
+                      dt.Placing.of(engagement, {document_id: saved or {}}, reference))
 
 
 async def _locked_engagement(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> Any:
@@ -220,6 +237,9 @@ def review_field(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     refuse_archived_document(db, document)
+    if "::total-" in candidate_id:  # PRO-124: a value of the document's total is changed in the record, never on its own
+        raise HTTPException(status_code=409,
+                            detail={"code": COUNTED_IN_TOTAL_CODE, "message": COUNTED_IN_TOTAL_MESSAGE})
     if "::added-" in candidate_id:
         # B-1 phase 2: a value a reviewer added has no read candidate; the one the server built is used, never the client's
         stored = added_candidates(visible(_service.list_by_document(document_id), user)).get(candidate_id)
@@ -251,7 +271,7 @@ def review_field(
     results = visible(current_pipeline_service().list_extraction_results_by_document(document_id), user)
 
     def plan(stored: list[dict]) -> list[dict]:
-        refuse_counted_in_total(results, visible(stored, user), [candidate])
+        refuse_counted_in_total(db, document, results, visible(stored, user), [candidate])
         return [{"candidate": candidate, "decision": payload.decision, "reviewer_id": reviewer_id,
                  "reviewed_value": reviewed_value, "reviewed_unit": reviewed_unit, "reviewer_note": note or None,
                  "org_id": org_of(user)}]
@@ -303,7 +323,9 @@ def with_location_keys(decisions: list[dict], live: set[str] | None = None) -> l
     out = []
     for d in decisions:
         shown = {"reviewed_location": None, "added_by_reviewer": False, "reviewer_entered": False,
-                 "retracts_review_decision_id": None, "added_record": None, "entered_group": None, "folded_into_total": False, **d, "live": str(d.get("review_decision_id")) in live}
+                 "retracts_review_decision_id": None, "added_record": None, "entered_group": None,
+                 "accept_id": None, "document_total": False, **{k: v for k, v in d.items() if k != "accept"},
+                 "live": str(d.get("review_decision_id")) in live}
         if str(d.get("review_decision_id")) in taken_back:
             shown["removed_by_decision_id"] = taken_back[str(d.get("review_decision_id"))]
         out.append(shown)

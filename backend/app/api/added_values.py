@@ -645,7 +645,7 @@ def add_value(
         require_evidence(str(entry["candidate"]["evidence_id"]), user)
     audit = _audit(request, user, document, evidence_id, run_id or reviews_api._latest_run_id(evidence_id, document_id))
     def checked_entries(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        reviews_api.refuse_counted_in_total(results, visible(stored, user), [e["candidate"] for e in entries])
+        reviews_api.refuse_counted_in_total(db, document, results, visible(stored, user), [e["candidate"] for e in entries])
         return entries
 
     try:
@@ -704,7 +704,7 @@ def remove_value(
         members = [d for d in decisions if d.get("reviewer_entered") and d.get("decision") == "edited"
                    and str(d.get("review_decision_id")) not in gone
                    and (d is target or (group and d.get("entered_group") == group))]
-        reviews_api.refuse_counted_in_total(results, decisions, [d["candidate_snapshot"] for d in members])
+        reviews_api.refuse_counted_in_total(db, document, results, decisions, [d["candidate_snapshot"] for d in members])
         return [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email,
                  "org_id": org_of(user), "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
                 for d in members]

@@ -18,6 +18,8 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
 from backend.app.services import accepted_values, ai_facility, ai_value_check
 from backend.app.services import calculation_lines as cl
+from backend.app.services import document_record as rec
+from backend.app.services import document_total as dt
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.ai_read_progress import summary as ai_read_summary
@@ -34,7 +36,6 @@ from backend.app.services.reviewed_evidence import (
     VALUE_CHANGED,
     ReviewedRecord,
     _norm_text as norm_text,
-    group_reviewed_records,
     reviews_for_latest_type,
     set_aside_reason,
     supersede_edges,
@@ -103,6 +104,8 @@ class DocState:
     facility_suggestion: dict[str, Any] | None = None
     # the document's latest pipeline run says its read stopped with nothing to review (``halted``, ``halt_code``,
     # ``halt_reason``: services/halt_text.document_halt)
+    # the Accept of the document's record while it holds (``document_total.counted``)
+    accept: dt.Accept | None = None
     halt: dict[str, Any] = field(
         default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False,
                                  "partly_read": False, "partly_read_reason": [], "partly_read_resolved": None})
@@ -180,8 +183,8 @@ class EvidenceTreeService:
         decisions = {str(document.get("document_id")): decision or {}}
         latest = results[-1] if results else {}
         canonical = str(latest.get("canonical_type_id") or "") or None
-        records = group_reviewed_records(document, canonical or "", latest.get("items") or [],
-                                         reviews_for_latest_type(results, reviews))
+        records = dt.counted(document, canonical or "", latest.get("items") or [], reviews_for_latest_type(results, reviews),
+                             dt.Placing.of(engagement, decisions, lambda: self.reference)).records
         placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
                                       vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
                                       company=engagement.get("client_name")) for r in records]
@@ -216,6 +219,7 @@ class EvidenceTreeService:
         facilities = setup_facilities(settings)
         inputs = parse_inputs(settings)
         engagement_id = str(engagement.get("id") or engagement.get("engagement_id"))
+        placing = dt.Placing.of(engagement, decisions, lambda: self.reference)
         docs: list[DocState] = []
         set_aside: list[dict[str, Any]] = []
         aside: list[DocState] = []
@@ -231,9 +235,10 @@ class EvidenceTreeService:
             latest = results[-1] if results else {}
             canonical = str(latest.get("canonical_type_id") or "") or None
             reviews = reviews_for_latest_type(results, read.reviews)
-            records = group_reviewed_records(document, canonical or "", latest.get("items") or [], reviews,
-                                             with_history=True)
-            state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), records,
+            found = dt.counted(document, canonical or "", latest.get("items") or [], reviews, placing, with_history=True,
+                               state=(decisions.get(document_id) or {}).get(rec.KEY))
+            state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), found.records,
+                             accept=found.accept,
                              facility_suggestion=latest.get("facility_suggestion") or None,
                              halt=self._halt(runs.get(document_id), document, latest, reading.get(document_id),
                                              decisions.get(document_id)))
@@ -894,7 +899,7 @@ class EvidenceTreeService:
             "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},
                                                               loaded.company),
             "values": values,
-            "accepted_values": accepted_values.accepted_values(on_line, decisions or {}, self._quantity_source,
+            "accepted_values": accepted_values.accepted_values(on_line, self._quantity_source,
                                                                 self._value_place),
             "rows": rows,
             "columns": self._columns(rows),

@@ -17,8 +17,8 @@ shape (``kind`` ``page`` with ``page`` and ``region``, ``cell`` with ``sheet`` a
 become the decisions' ``reviewed_location`` when the record is accepted (``to_place``).
 
 PRO-124: a document has one record. Where the read found several usage figures (two meters, twelve months), the record
-holds their total and the period from the earliest start to the latest end; Accept marks the other read records as
-folded into it (``folded_into_total``), so they are counted once, in the total.
+holds their total and the period from the earliest start to the latest end. Accepted, that total is kept apart from the
+read's records (``services/document_total``), which then do not count.
 
 This module is pure: it reads no store and writes none.
 """
@@ -33,13 +33,14 @@ from typing import Any
 from uuid import uuid4
 
 from backend.app.domain import fuel_units
-from backend.app.services.bill_alternate import ALTERNATE_FIELD
+from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
     MOBILE,
     REVIEWED,
     STATIONARY,
-    folded_record_indexes,
+    Resolution,
+    group_reviewed_records,
     resolve_decisions,
     to_date,
     to_number,
@@ -62,7 +63,6 @@ MAX_TEXT = 200
 MAX_DESCRIPTION = 2000
 MAX_OTHER_VALUES = 30
 MAX_REFERENCE = 50
-FOLDED = "folded_into_total"  # on the decision that folds another read record into the document's one record
 YEAR = re.compile(r"^[1-9]\d{3}$")
 
 # The sheet's "Fields by emission category" table (Document review, rows 42-49), the one place the labels live.
@@ -195,16 +195,22 @@ def _blank(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def _standing(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, tuple[Any, Any]]:
-    """Field name -> (value, unit) as the document stands now: the reviewer's accepted or edited value, else what the
-    read found. A rejected or more-evidence decision leaves the field empty."""
+def standing(items: list[dict[str, Any]], resolutions: list[Resolution]) -> dict[str, tuple[Any, Any]]:
+    """Field name -> (value, unit) as the items stand now: the reviewer's accepted or edited value, else what the
+    read found. A rejected or more-evidence decision leaves the field empty. Of two readings of one field the reviewed one
+    stands, as it does where the values are counted. ``resolutions``: of the same items."""
 
     out: dict[str, tuple[Any, Any]] = {}
-    for item, resolved in zip(items, resolve_decisions(items, decisions)):
+    reviewed: set[str] = set()
+    for item, resolved in zip(items, resolutions):
         name = str(item.get("field_name"))
         decision = resolved.decision
         if decision is not None and decision.get("decision") in REVIEWED:
             value, unit = decision.get("reviewed_value"), decision.get("reviewed_unit") or item.get("unit")
+            if name not in reviewed:
+                reviewed.add(name)
+                out[name] = (value, unit)
+                continue
         elif decision is not None:
             value, unit = None, None
         else:
@@ -228,14 +234,7 @@ def _places(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dic
     return out
 
 
-def is_folded(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> bool:
-    """Whether the document's other records are folded into its one record now: grouping's own rule (an Accept that has
-    not been undone, on values a re-read has not replaced). ``decisions``: those of the latest read's type."""
-
-    return bool(folded_record_indexes(items, resolve_decisions(items, decisions)))
-
-
-def _records_of(items: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]], list[dict[str, Any]]]:
+def records_of(items: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]], list[dict[str, Any]]]:
     """(the read's records in order, the items that belong to none of them: document-level fields beside numbered
     records)."""
 
@@ -282,29 +281,43 @@ def _total(stands: list[dict[str, tuple[Any, Any]]], name: str, unit_field: str 
     return (int(total) if total == total.to_integral_value() else float(total)), unit
 
 
+def _other_quantity_first(stand: dict[str, tuple[Any, Any]]) -> dict[str, tuple[Any, Any]]:
+    """The values of a record whose second quantity is the one that counts, with the two quantities exchanged."""
+
+    first, second = stand.get("activity_quantity", (None, None)), stand[ALTERNATE_FIELD]
+    unit = first[1] if not _blank(first[1]) else stand.get("activity_unit", (None, None))[0]
+    return {**stand, "activity_quantity": second, "activity_unit": (second[1], None), ALTERNATE_FIELD: (first[0], unit)}
+
+
 def _merged(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> tuple[
         dict[str, tuple[Any, Any]], dict[str, dict[str, Any] | None], list[tuple[str, str]], bool]:
     """(the document's values, their highlight places, further Reference values, whether it totals several records).
 
     One read record: its own values. Several: quantities (and distance) are summed, the period runs from the earliest
     start to the latest end, a value the records disagree on is left empty, and every different Reference value is kept
-    (``further``: field name and value, after the first). A record whose quantity a reviewer rejected is not added.
-    Once the others are folded in (Accept), the one record's own values are the document's: its quantity is the total."""
+    (``further``: field name and value, after the first). A record whose quantity a reviewer rejected is not added."""
 
-    records, loose = _records_of(items)
-    if len(records) <= 1 or is_folded(items, decisions):
+    records, loose = records_of(items)
+    if len(records) <= 1:
         mine = records[0] if records else loose
-        return _standing(mine, decisions), _places(mine, decisions), [], False
+        return standing(mine, resolve_decisions(mine, decisions)), _places(mine, decisions), [], False
     config = TYPES[canonical_type_id]
-    stands = [_standing(r, decisions) for r in records]
+    resolved_of = {id(i): r for i, r in zip(items, resolve_decisions(items, decisions))}  # worked out once for them all
+
+    def stand_of(some: list[dict[str, Any]]) -> dict[str, tuple[Any, Any]]:
+        return standing(some, [resolved_of[id(i)] for i in some])
+
+    stands = [stand_of(r) for r in records]
+    if any(i.get("field_name") == BASIS_FIELD for i in items):  # E7: of a bill's two quantities, add up the one that counts
+        swapped = {r.record_index for r in group_reviewed_records({}, canonical_type_id, items, decisions) if r.swapped}
+        stands = [_other_quantity_first(s) if r[0].get("record_index") in swapped else s for r, s in zip(records, stands)]
     usage = []
     for record, stand in zip(records, stands):
-        quantity = [r.decision for i, r in zip(record, resolve_decisions(record, decisions))
-                    if i.get("field_name") == "activity_quantity"]
+        quantity = [resolved_of[id(i)].decision for i in record if i.get("field_name") == "activity_quantity"]
         rejected = bool(quantity) and all(d is not None and d.get("decision") == "rejected" for d in quantity)
         if not rejected and ("activity_quantity" in stand or "distance" in stand):
             usage.append(stand)
-    everywhere = [*stands, _standing(loose, decisions)]
+    everywhere = [*stands, stand_of(loose)]
 
     def distinct(name: str, among: list[dict[str, tuple[Any, Any]]]) -> list[tuple[Any, Any]]:
         found: dict[str, tuple[Any, Any]] = {}
@@ -506,7 +519,9 @@ def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None =
 
     others_in = raw.get("other_values") or []
     reference_in = raw.get("reference") or []
-    if len(others_in) > MAX_OTHER_VALUES or len(reference_in) > MAX_REFERENCE:
+    # the pairs the read filled are not the reviewer's to answer for: a fuel log can print a vehicle on every line
+    typed = [one for one in reference_in if not str(one.get("id") or "").startswith("ref-")]
+    if len(others_in) > MAX_OTHER_VALUES or len(typed) > MAX_REFERENCE:
         raise RecordInvalid("too_many_values")
     used: set[str] = set()
 
@@ -769,6 +784,14 @@ def record_fields(canonical_type_id: str) -> set[str]:
     return names
 
 
+def usage_fields(canonical_type_id: str) -> set[str]:
+    """The fields of a total that come only from the records added up in it: a record whose quantity was rejected gives
+    it no second quantity, dates or other value (its fuel and Reference information are still the document's)."""
+
+    config = TYPES[canonical_type_id]
+    return record_fields(canonical_type_id) - {config["fuel"], "activity_quantity", *(n for n, _ in _reference_of(canonical_type_id))}
+
+
 def standing_fuel(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> Any:
     """The read's fuel (electricity: energy type) as it stands, None when there is none or the records disagree."""
 
@@ -824,6 +847,10 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
                 elif key == "date":
                     out["date_location"] = place(name)
                 changed.append(key)
+        elif several and name in ("activity_quantity", "activity_unit"):  # the figure as it adds up now, its unit with it
+            changed += [f"quantity.{part}" for part in ("number", "unit")
+                        if out["quantity"][part] != current["quantity"][part] and f"quantity.{part}" not in changed]
+            out["quantity"] = {**current["quantity"]}
         elif name == "activity_quantity":
             out["quantity"]["number"] = _number(value(name))
             out["quantity"]["number_location"] = place(name)
@@ -852,3 +879,42 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
                 [p for p in current["reference"] if of_field(p)]
             changed.append(pair_id)
     return out, changed
+
+
+FIGURES = ("quantity", "quantity_second", "date_kind", "period_start", "period_end", "date", "period_location",
+           "date_location")
+
+
+def differences(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
+    """The names (as ``overlay`` gives them) of the values two versions of the record differ in, places left out."""
+
+    names = [k for k in ("fuel", "period_start", "period_end", "date") if before.get(k) != now.get(k)]
+    names += [f"quantity.{part}" for part in ("number", "unit") if before["quantity"][part] != now["quantity"][part]]
+
+    def pair(record: dict[str, Any]) -> tuple[Any, Any] | None:
+        second = record.get("quantity_second")
+        return (second["number"], second["unit"]) if second else None
+
+    def listed(record: dict[str, Any], key: str) -> dict[str, tuple[Any, ...]]:
+        return {str(o["id"]): (o.get("number"), o.get("unit"), o.get("value")) for o in record.get(key) or []}
+
+    if pair(before) != pair(now):
+        names.append("quantity_second")
+    for key in ("other_values", "reference"):
+        old, new = listed(before, key), listed(now, key)
+        names += [i for i in dict.fromkeys([*old, *new]) if old.get(i) != new.get(i)]
+    return names
+
+
+def refreshed(before: dict[str, Any], now: dict[str, Any]) -> dict[str, Any]:
+    """``before`` with every value the read gives taken from ``now`` (the figures, the dates, the other values and
+    Reference pairs that have a read field). What only the reviewer wrote is kept: the Level 2, the description, carbon
+    content, the generic values and their own Reference pairs."""
+
+    return {
+        **before, **{k: now[k] for k in FIGURES},
+        "other_values": [o for o in now["other_values"] if o["type"] in FIELD_OF_OTHER]
+        + [o for o in before.get("other_values") or [] if o["type"] not in FIELD_OF_OTHER],
+        "reference": [*now["reference"], *(p for p in before.get("reference") or []
+                                           if not str(p["id"]).startswith("ref-"))],
+    }

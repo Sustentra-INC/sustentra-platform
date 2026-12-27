@@ -19,17 +19,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
 # AI-first (ai_first_extraction): the two readers contradict on facility, fuel or kind (the document is held), or Sustentra's
 # AI's quote for a value is not on the document (no place to check it against), or only the rules read the value (it
 # may repeat a record Sustentra's AI read another way): a person decides each one
 from backend.app.services.ai_first_extraction import AI_DID_NOT_READ, AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT
+from backend.app.services.document_total import COUNTED_IN_TOTAL, Placing, counted
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DATED_TYPES,
     PERIOD_FIELDS,
-    folded_record_indexes,
-    group_reviewed_records,
     items_with_added,
     resolve_decisions,
     reviews_for_latest_type,
@@ -60,7 +60,7 @@ EMPTY = "empty"
 NOT_SELECTED = "not_selected"
 PARTLY_READ = "partly_read"  # C-1: the document's latest read stopped in it and nobody resolved that; never lifted by include_flagged
 CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
-COUNTED_IN_TOTAL = "counted_in_total"  # PRO-124: a value of a record folded into its document's accepted total
+# ``COUNTED_IN_TOTAL`` (PRO-124): a value of a record counted in its document's accepted total
 INVALID = "invalid"  # a value a click on Accept would refuse (or no decision can hold): left, never coerced
 UNREADABLE_FLAGS = "invalid_flags"
 # What the click needs present on the candidate (the review screen sends these as stored)
@@ -162,6 +162,7 @@ def plan_accept_all(
     locked: bool = False,
     partly_read: bool = False,
     fuel_differs: Callable[[dict[str, Any]], bool] | None = None,
+    placing: Placing | None = None,
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
 
@@ -175,8 +176,8 @@ def plan_accept_all(
     resolved that): every value with no decision yet is left, ``partly_read``, even with ``include_flagged``, after
     ``category_locked``. ``fuel_differs`` (B-11): true for a fuel type value that names another fuel than its record's
     single-fuel line: left, ``flagged`` with ``fuel_type_differs_from_line``, even with ``include_flagged``. A value of a record
-    folded into its document's accepted total (PRO-124) is not a value here; named in ``field_keys``, it is left as
-    ``counted_in_total``. ``field_keys`` name values by
+    counted in its document's accepted total (PRO-124) is not a value here, the total's own values are; named in
+    ``field_keys``, it is left as ``counted_in_total``. ``placing``: the engagement's Setup and document decisions. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
 
     plan = Plan()
@@ -191,17 +192,16 @@ def plan_accept_all(
                                                              if k.startswith("candidate:"))}
     # BE-15d: the records with no date, as the decisions leave them (a rejected date is no date)
     canonical = str(latest.get("canonical_type_id") or "")
-    undated = {r.record_index for r in group_reviewed_records(
-        {"document_id": document_id, "file_name": None}, canonical, items, applying)
-        if r.date_missing} if canonical in DATED_TYPES else set()
+    found = counted({"document_id": document_id, "file_name": None}, canonical, latest.get("items") or [], applying,
+                    placing or Placing(default_emission_factor_reference))
+    undated = {r.record_index for r in found.records if r.date_missing} if canonical in DATED_TYPES else set()
     seen: set[str] = set()
-    resolutions = resolve_decisions(items, applying)
-    folded = folded_record_indexes(items, resolutions)  # counted in the document's total: nothing left to accept
-    for item, resolved in zip(items, resolutions):
+    pairs = [*zip(items, resolve_decisions(items, applying)), *found.total_items]
+    for number, (item, resolved) in enumerate(pairs):
         key = str(item.get("candidate_id") or "")
         if key in seen:  # a read that repeats a candidate id: one value per id, as the decision is per id
             continue
-        if item.get("record_index") in folded:
+        if number < len(items) and item.get("record_index") in found.in_total:
             if wanted is not None and key in wanted:  # named, so said why it is left; not one of ``values``
                 seen.add(key)
                 plan.skipped.append({"field": key, "reason": COUNTED_IN_TOTAL})

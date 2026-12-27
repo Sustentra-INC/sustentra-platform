@@ -36,6 +36,9 @@ AI_SUGGESTED = "ai_suggested"  # validation flag of a value Claude read (service
 VALUE_CHANGED = "extracted_value_changed_since_review"
 # The review screen's words for a decision that no longer applies to the re-read value.
 REREAD_NOTE = "The document was re-read and this value changed. Review it again."
+# PRO-124: on the decisions of a document's accepted total (``services/document_total``), which are on candidates of the
+# total itself and on no value of the read.
+DOCUMENT_TOTAL = "document_total"
 PERIOD_FIELDS = ("service_period_start", "service_period_end")
 # The document types whose records carry a date (a service period, transaction date or service date): only they
 # can be ``date_missing`` (BE-15d). A document of any other type has no date to miss.
@@ -818,7 +821,7 @@ class ReviewedRecord:
     # two or more Setup facilities, a facility chosen for the whole document never moves a record whose own row names
     # another one.
     document_places: DocumentPlaces | None = None
-    # PRO-124: the document's other read records are folded into this one, which holds their total
+    # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
     holds_total: bool = False
 
     @property
@@ -1349,17 +1352,20 @@ def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
     that identifies one record of the read. Decisions are matched within their own document only.
     The latest decision that applies wins."""
 
-    decisions = without_retracted(reviews)  # B-1: a value a reviewer added and removed is as if never added
+    # B-1: a value a reviewer added and removed is as if never added. A document's total (PRO-124) is no decision on any
+    # value of the read: only ``document_total`` reads it.
+    decisions = [d for d in without_retracted(reviews) if not d.get(DOCUMENT_TOTAL)]
+    decided_keys = [_decision_key(decisions, i) for i in range(len(decisions))]
     by_id: dict[str, list[int]] = {}
-    by_field: dict[tuple[str, str], list[int]] = {}
+    by_record: dict[tuple[str, str, str | None], list[int]] = {}  # the decisions on a field of a record, by its identity
     for i, d in enumerate(decisions):
         by_id.setdefault(str(d.get("candidate_id")), []).append(i)
         snap = d.get("candidate_snapshot")
         named = snap.get("field_name") if isinstance(snap, dict) else None
-        by_field.setdefault((_doc_of(d), str(named or d.get("field_name"))), []).append(i)
+        by_record.setdefault((_doc_of(d), str(named or d.get("field_name")), record_identity(decided_keys[i])),
+                             []).append(i)
     periods = item_periods(items)
     read_keys = _keys_by_record(items)
-    decided_keys = [_decision_key(decisions, i) for i in range(len(decisions))]
     decided_periods: dict[int, tuple[Any, Any]] = {}
     item_key_of = [record_key_of(i) or read_keys.get((_doc_of(i), i.get("record_index"))) for i in items]
     identities = Counter((_doc_of(i), str(i.get("field_name")), record_identity(k))
@@ -1371,8 +1377,7 @@ def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
         twin = bool(read_id) and identities[(_doc_of(item), str(item.get("field_name")), read_id)] > 1
         moved: list[int] = []
         if read_id and not twin:
-            moved = [i for i in by_field.get((_doc_of(item), str(item.get("field_name"))), [])
-                     if i not in direct and record_identity(decided_keys[i]) == read_id]
+            moved = [i for i in by_record.get((_doc_of(item), str(item.get("field_name")), read_id), []) if i not in direct]
         considered = sorted(set(direct) | set(moved))
         applying: list[tuple[int, EffectiveDecision]] = []
         history: list[dict] = []
@@ -1447,6 +1452,15 @@ def _moment(value: Any) -> datetime | None:
         return None
 
 
+def _without_old_folds(reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The decisions without those made up to the last ``folded_into_total`` mark (an earlier form of PRO-124: the total
+    was written on the first read record and the others were marked). Those decisions cannot tell the total from the
+    record's own figure, so none of them counts: the document's values wait for review again."""
+
+    last = max((i for i, d in enumerate(reviews) if d.get("folded_into_total")), default=-1)
+    return reviews if last < 0 else reviews[last + 1:]
+
+
 def reviews_for_latest_type(results: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The decisions that can apply to the document's latest read. A read as another document type
     (a re-read after a move onto a line of another type, or a type the reviewer set) is a new set of values:
@@ -1454,6 +1468,7 @@ def reviews_for_latest_type(results: list[dict[str, Any]], reviews: list[dict[st
     It stays in the record. ``results`` oldest first. A decision or read with no usable time is kept, and a read
     that had no type (nothing was identified) is not a type change."""
 
+    reviews = _without_old_folds(reviews)
     cutoff = None
     for earlier, later in zip(results, results[1:]):
         before, after = earlier.get("canonical_type_id"), later.get("canonical_type_id")
@@ -1526,72 +1541,63 @@ def mark_review_targets(items: list[dict[str, Any]], reviews: Iterable[dict[str,
     return out
 
 
-def folded_record_indexes(items: list[dict[str, Any]], resolutions: list[Resolution]) -> set[Any]:
-    """The records (by ``record_index``) counted in their document's total and not on their own (PRO-124): one of their
-    values carries the fold mark, on a decision that still applies to this read. The one rule for grouping, the
-    document record and accept-all."""
+def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: bool = False) -> ReviewedField:
+    """One extracted value with the review decision that applies to it."""
 
-    return {item.get("record_index") for item, resolved in zip(items, resolutions)
-            if any(d.get("folded_into_total") and not d.get("superseded_by_reread") for d in resolved.history)}
+    review = resolved.decision
+    status = str(review.get("decision")) if review else "unreviewed"
+    value = None
+    ai_reads: list[Any] = []
+    ai_pending = False
+    ai_value: Any = None
+    extracted = item.get("normalized_value")
+    unit = item.get("unit")
+    if review and status in REVIEWED:
+        value = review.get("reviewed_value")
+        unit = review.get("reviewed_unit") or unit
+    elif AI_SUGGESTED in (item.get("validation_flags") or []):
+        # Claude's suggestion is not evidence until a reviewer accepts or edits it: nothing
+        # downstream (best(), unit_of(), the calculation) may read it before then.
+        if status == "unreviewed" and str(item.get("field_name")) in AI_IDENTIFIER_FIELDS:
+            ai_reads = [extracted]  # shown under Source identifiers only, labelled as Claude's reading
+        ai_pending = status == "unreviewed" and not _blank(extracted)
+        ai_value = extracted if ai_pending else None
+        extracted, unit = None, None
+    return ReviewedField(
+        name=str(item.get("field_name")), extracted=extracted, unit=unit,
+        status=status, value=value, source_reference=item.get("source_reference"),
+        candidate_id=None if item.get("candidate_id") is None else str(item.get("candidate_id")),
+        reviewer=review.get("reviewer_id") if review else None,
+        reviewed_at=review.get("reviewed_at") if review else None,
+        decision_id=str(review["review_decision_id"]) if review and review.get("review_decision_id") else None,
+        reviewed_location=review.get("reviewed_location") if review and isinstance(review.get("reviewed_location"), dict) else None,
+        history=list(resolved.history) if with_history else [],
+        reread_changed=resolved.reread_changed,
+        flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
+        ai_pending=ai_pending, ai_value=ai_value,
+        not_found_required="field_not_found" in (item.get("validation_flags") or []),
+        ai_check=_ai_check_state(item),
+        ai_alternative=dict(item["ai_alternative"]) if isinstance(item.get("ai_alternative"), dict) else None)
 
 
 def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, items: list[dict[str, Any]],
                            reviews: Iterable[dict[str, Any]], with_history: bool = False) -> list[ReviewedRecord]:
     """One document's extracted items grouped into records (by ``record_index``), each field
     carrying the review decision that applies to it (and, with ``with_history``, every decision on it).
-    ``reviews``: the document's stored decisions, oldest first."""
+    ``reviews``: the document's stored decisions, oldest first. These are the records the read made and reviewers
+    added; which of them count when the document has an accepted total is ``document_total.counted``'s answer."""
 
     document_id = str(document.get("document_id"))
     reviews = list(reviews)
     items = items_with_added(items, reviews)  # B-1 phase 2: the records reviewers made by hand
     candidates: dict[int | None, dict[str, list[ReviewedField]]] = {}
-    resolutions = resolve_decisions(items, reviews)
-    folded = folded_record_indexes(items, resolutions)  # their values are in the document's total: never counted again
-    for item, resolved in zip(items, resolutions):
-        review = resolved.decision
-        status = str(review.get("decision")) if review else "unreviewed"
-        value = None
-        ai_reads: list[Any] = []
-        ai_pending = False
-        ai_value: Any = None
-        extracted = item.get("normalized_value")
-        unit = item.get("unit")
-        if review and status in REVIEWED:
-            value = review.get("reviewed_value")
-            unit = review.get("reviewed_unit") or unit
-        elif AI_SUGGESTED in (item.get("validation_flags") or []):
-            # Claude's suggestion is not evidence until a reviewer accepts or edits it: nothing
-            # downstream (best(), unit_of(), the calculation) may read it before then.
-            if status == "unreviewed" and str(item.get("field_name")) in AI_IDENTIFIER_FIELDS:
-                ai_reads = [extracted]  # shown under Source identifiers only, labelled as Claude's reading
-            ai_pending = status == "unreviewed" and not _blank(extracted)
-            ai_value = extracted if ai_pending else None
-            extracted, unit = None, None
-        candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(ReviewedField(
-            name=str(item.get("field_name")), extracted=extracted, unit=unit,
-            status=status, value=value, source_reference=item.get("source_reference"),
-            candidate_id=None if item.get("candidate_id") is None else str(item.get("candidate_id")),
-            reviewer=review.get("reviewer_id") if review else None,
-            reviewed_at=review.get("reviewed_at") if review else None,
-            decision_id=str(review["review_decision_id"]) if review and review.get("review_decision_id") else None,
-            reviewed_location=review.get("reviewed_location") if review and isinstance(review.get("reviewed_location"), dict) else None,
-            history=list(resolved.history) if with_history else [],
-            reread_changed=resolved.reread_changed,
-            flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
-            ai_pending=ai_pending, ai_value=ai_value,
-            not_found_required="field_not_found" in (item.get("validation_flags") or []),
-            ai_check=_ai_check_state(item),
-            ai_alternative=dict(item["ai_alternative"]) if isinstance(item.get("ai_alternative"), dict) else None))
+    for item, resolved in zip(items, resolve_decisions(items, reviews)):
+        candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(
+            reviewed_field(item, resolved, with_history))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
     records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
-               for record_index, fields in grouped.items() if record_index not in folded]
-    for record in records if folded else ():
-        record.holds_total = True
-        day, period = record.fields.get("transaction_date"), record.fields.get("service_period_start")
-        if canonical_type_id == MOBILE and period is not None and period.status in REVIEWED \
-                and (day is None or day.status not in REVIEWED):
-            record.fields.pop("transaction_date", None)
+               for record_index, fields in grouped.items()]
     for record in records:
         if record.has_alternate:
             _apply_basis(record)
