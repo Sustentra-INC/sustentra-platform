@@ -43,7 +43,7 @@ describe("grid region from a ZIP code", () => {
         message: "Choose the eGRID subregion for Facility C: ZIP 10501 is served by NYCW or NYUP." }],
     };
     const reference: RecalculationReference = {
-      dataset: "2025 GHG Emission Factors Hub", gwp_sets: ["AR5"], default_gwp_set: "AR5",
+      dataset: "2025 GHG Emission Factors Hub", gwp_sets: ["AR5"],
       egrid_subregions: [{ egrid_subregion: "NYCW", name: "NPCC NYC/Westchester" },
         { egrid_subregion: "NYUP", name: "NPCC Upstate NY" }, { egrid_subregion: "RFCE", name: "RFC East" }],
       stationary_fuels: [], mobile_fuels: [], reported_data_points: [],

@@ -118,7 +118,8 @@ def test_the_rules_refuse_what_does_not_apply_or_has_no_factor() -> None:
     with pytest.raises(review.ReviewInvalid, match="not one of this line's options"):
         review.decide_choice(new, pick, "choose", option_id="stone_to_kilo", actor=ACTOR, now=NOW)
     # the line's source has no per-scf factor for the result unit: refused with its code, never computed
-    on_cfr = run(store("natural_gas", 1000, "ccf"), line_decisions=[event(GAS, "choice|ef_source|", "edited", CFR)])
+    on_cfr = run(store("natural_gas", 1000, "ccf"), line_decisions=[event(GAS, "choice|ef_source|", "edited", CFR)],
+                 accepted=("epa_ghg_hub_2025", CFR))
     blocked = choice_of(on_cfr, GAS)
     assert [o["id"] for o in blocked["options"]] == ["ccf_to_scf"]
     assert not blocked["options"][0]["available"] and blocked["options"][0]["code"] == "no_factor_in_source"
@@ -128,7 +129,8 @@ def test_the_rules_refuse_what_does_not_apply_or_has_no_factor() -> None:
     assert caught.value.code == "no_factor_in_source"
     # a line in therms on the same source is fine: its result unit has a (per-energy) factor
     ok = choice_of(run(store("natural_gas", 650000, "therm"),
-                       line_decisions=[event(GAS, "choice|ef_source|", "edited", CFR)]), GAS)
+                       line_decisions=[event(GAS, "choice|ef_source|", "edited", CFR)],
+                 accepted=("epa_ghg_hub_2025", CFR)), GAS)
     assert ok["options"][0]["available"]
 
 

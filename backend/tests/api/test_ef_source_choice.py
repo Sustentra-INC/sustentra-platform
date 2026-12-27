@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.main import app
 from backend.app.services import ef_source
 from backend.tests.api.conftest import ORG_A
@@ -37,23 +38,43 @@ def totals(client: TestClient) -> dict[str, Any]:
     return {part: body[part] for part in ("categories", "scope_totals", "comparisons", "rollup")}
 
 
+def accepted(monkeypatch: pytest.MonkeyPatch, *s1: str) -> None:
+    async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
+        return ef_accepted(s1=s1)
+
+    monkeypatch.setattr(ef_source, "load_choice", methodology)
+
+
+def pick_source(client: TestClient, key: str, source_id: str) -> None:
+    posted = client.post(f"{BASE}/{key}/choices/ef_source",
+                         json={"action": "choose", "option_id": source_id, "reason": "the company's database"})
+    assert posted.status_code == 200, posted.text
+
+
 def test_choose_a_source_for_a_line_then_switch_back_restores_every_total(act_as, rows: Rows,  # noqa: ANN001, F811
-                                                                         wired: FakeStore) -> None:  # noqa: F811
+                                                                         wired: FakeStore,  # noqa: F811
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    accepted(monkeypatch, HUB25, CFR)
     add_fuel(wired, "Petroleum Coke (Solid)", 1000, "MMBtu", "COKE")
     add_fuel(wired, "natural_gas", 1000, "MMBtu", "GAS")
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
+        # two sources accepted: neither line has a figure until its source is picked
+        assert totals(client)["categories"]["stationary_combustion"] is None
+        for fuel in ("petroleum-coke", "natural-gas"):
+            pick_source(client, stationary(client, fuel)["key"], HUB25)
         original = totals(client)
         line = stationary(client, "petroleum-coke")
         key = line["key"]
         trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
         pick = next(c for c in trace["choices"] if c["id"] == "ef_source")
-        assert pick["chosen"] == HUB25 and pick["chosen_by"] == "default" and pick["depends_on"] == ["ef_source"]  # E9: also while unconfirmed
-        assert [o["id"] for o in pick["options"]] == [HUB25, HUB24, CFR] and all(o["available"] for o in pick["options"])
+        assert pick["chosen"] == HUB25 and pick["chosen_by"] == "reviewer"
+        assert [o["id"] for o in pick["options"]] == [HUB25, HUB24, CFR]
+        assert [o["available"] for o in pick["options"]] == [True, False, True]  # only the accepted ones
         before_ch4 = line["results"]["mass_t"]["CH4"]
         assert before_ch4 == pytest.approx(0.032, rel=1e-12)
 
-        # a different source than the default needs a reason; one request switches every gas
+        # a pick needs a reason; one request switches every gas
         no_reason = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": CFR})
         assert no_reason.status_code == 422 and "reason" in no_reason.json()["detail"], no_reason.text
         chosen = client.post(f"{BASE}/{key}/choices/ef_source",
@@ -63,7 +84,7 @@ def test_choose_a_source_for_a_line_then_switch_back_restores_every_total(act_as
         moved = stationary(client, "petroleum-coke")
         assert moved["results"]["mass_t"]["CH4"] == pytest.approx(0.003, rel=1e-12)
         assert moved["results"]["mass_t"]["N2O"] == pytest.approx(0.0006, rel=1e-12)
-        assert moved["ef_source"] == {"id": CFR, "scope_default": HUB25, "chosen_by": "reviewer"}
+        assert moved["ef_source"] == {"id": CFR, "scope_default": None, "chosen_by": "reviewer"}
         now = totals(client)
         drop = (0.032 - 0.003) * 28 + (0.0042 - 0.0006) * 265
         assert now["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
@@ -76,17 +97,15 @@ def test_choose_a_source_for_a_line_then_switch_back_restores_every_total(act_as
         assert next(c for c in shown["trace"]["choices"] if c["id"] == "ef_source")["decision"]["value"] == CFR  # the decision shows on the choice
         assert shown["decisions"]["applied"][0]["id"] == "ef_source"
 
-        # and back: the same request with the scope's source (no reason is needed to return to the default)
-        back = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": HUB25})
-        assert back.status_code == 200, back.text
+        # and back
+        pick_source(client, key, HUB25)
         assert totals(client) == original  # every total as it was, bit for bit
-        assert stationary(client, "petroleum-coke")["ef_source"]["chosen_by"] == "default"
         # revert through the decision's own history works as well
         assert client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "revert"}).status_code == 200
-    assert [a["metadata"]["action"] for a in rows.audit] == ["choose", "choose", "revert"]
+    assert [a["metadata"]["action"] for a in rows.audit] == ["choose", "choose", "choose", "choose", "revert"]
     assert all(a["event_type"] == "calc_line_decision" and a["metadata"]["id"] == "ef_source" for a in rows.audit)
     assert "40 CFR" not in repr(rows.audit)  # never a reason or a value
-    assert [e["seq"] for e in rows.events] == [1, 2, 3]  # add-only: three rows for the one stream
+    assert [e["seq"] for e in rows.events if e["line_key"] == key] == [1, 2, 3, 4]  # add-only, one stream
 
 
 def test_a_source_with_no_factor_for_the_line_is_refused_up_front_and_writes_nothing(act_as, rows: Rows,  # noqa: ANN001, F811
@@ -97,10 +116,10 @@ def test_a_source_with_no_factor_for_the_line_is_refused_up_front_and_writes_not
         key = stationary(client, "distillate")["key"]
         trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
         options = {o["id"]: o for c in trace["choices"] if c["id"] == "ef_source" for o in c["options"]}
-        assert options[HUB25]["available"] and not options[CFR]["available"]
+        assert options[HUB25]["available"] and not options[CFR]["available"]  # not accepted
         refused = client.post(f"{BASE}/{key}/choices/ef_source",
                               json={"action": "choose", "option_id": CFR, "reason": "company database"})
-        assert refused.status_code == 409 and "no per-gallon factor" in refused.json()["detail"], refused.text
+        assert refused.status_code == 409 and "isn't an accepted source" in refused.json()["detail"], refused.text
         unknown = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": "ipcc_2006",
                                                                           "reason": "x"})
         assert unknown.status_code == 422
@@ -109,10 +128,7 @@ def test_a_source_with_no_factor_for_the_line_is_refused_up_front_and_writes_not
 
 def test_a_scope_on_subpart_c_asks_for_a_choice_on_a_gallon_line_and_the_pick_resolves_it(  # noqa: ANN001
         act_as, rows: Rows, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
-        return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
-
-    monkeypatch.setattr(ef_source, "load_choice", methodology)
+    accepted(monkeypatch, CFR)
     add_fuel(wired, "Distillate Fuel Oil No. 2", 1000, "gallon", "OIL")
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
@@ -121,9 +137,8 @@ def test_a_scope_on_subpart_c_asks_for_a_choice_on_a_gallon_line_and_the_pick_re
         assert len(asked) == 1 and asked[0]["reason"] == "no_factor_in_source" and asked[0]["options"] == [HUB25]  # Hub 2024 is retired: not offered
         key = asked[0]["line_keys"][0]
         assert body["categories"]["stationary_combustion"] is None  # nothing counted from another source
-        picked = client.post(f"{BASE}/{key}/choices/ef_source",
-                             json={"action": "choose", "option_id": HUB25, "reason": "gallon-based bills"})
-        assert picked.status_code == 200, picked.text
+        accepted(monkeypatch, CFR, HUB25)  # Methodology accepts the Hub beside it; the reviewer picks it here
+        pick_source(client, key, HUB25)
         after = client.get(LINES).json()
         assert not [n for n in after["needs_input"] if n["kind"] == "ef_source_choice"]
         assert after["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
@@ -144,28 +159,20 @@ def test_a_locked_stationary_category_takes_no_source_decision(act_as, rows: Row
     assert rows.events == [] and rows.audit == []
 
 
-def test_switching_back_follows_the_scope_so_a_later_methodology_change_moves_the_line(  # noqa: ANN001
+def test_a_line_that_follows_the_scope_moves_with_a_later_methodology_change(  # noqa: ANN001
         act_as, rows: Rows, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     add_fuel(wired, "Petroleum Coke (Solid)", 1000, "MMBtu", "COKE")
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
         key = stationary(client, "petroleum-coke")["key"]
-        assert client.post(f"{BASE}/{key}/choices/ef_source", json={
-            "action": "choose", "option_id": CFR, "reason": "company reports on 40 CFR 98"}).status_code == 200
-        back = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": HUB25})
-        assert back.status_code == 200 and back.json()["decision"]["value"] == "follow_scope", back.text
-
-        async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
-            return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
-
-        monkeypatch.setattr(ef_source, "load_choice", methodology)  # Methodology moves the scope to Subpart C
+        # the scope's one accepted source: picking it needs no reason and is stored as following, never as a pin
+        again = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": HUB25})
+        assert again.status_code == 200 and again.json()["decision"]["value"] == "follow_scope", again.text
+        accepted(monkeypatch, CFR)  # Methodology moves the scope to Subpart C
         line = stationary(client, "petroleum-coke")
         assert line["ef_source"] == {"id": CFR, "scope_default": CFR, "chosen_by": "default"}  # the line followed
         assert line["results"]["mass_t"]["CH4"] == pytest.approx(0.003, rel=1e-12)
-        # a pick of the scope's own source needs no reason and is stored as following, never as a pin
-        again = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": CFR})
-        assert again.status_code == 200 and again.json()["decision"]["value"] == "follow_scope"
-    assert [a["metadata"]["action"] for a in rows.audit] == ["choose", "choose", "choose"]  # each with its audit event
+    assert [a["metadata"]["action"] for a in rows.audit] == ["choose"]
 
 
 def test_a_line_blocked_on_an_implausible_heat_content_can_be_corrected_on_the_line(  # noqa: ANN001
@@ -174,7 +181,7 @@ def test_a_line_blocked_on_an_implausible_heat_content_can_be_corrected_on_the_l
     keeps its ``hhv`` input, with the expected range; the reviewer corrects it there and the figure appears."""
 
     async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
-        return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
+        return ef_accepted(s1=(CFR,))
 
     monkeypatch.setattr(ef_source, "load_choice", methodology)
     add_fuel(wired, "Distillate Fuel Oil No. 2", 1000, "gallon", "OIL")

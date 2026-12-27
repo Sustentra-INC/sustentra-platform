@@ -152,7 +152,9 @@ export interface RecalcNeedsInput {
     | "thermal_type"
     | "company_activity"
     | "calculation_lines"
-    | "possible_double_count";
+    | "possible_double_count"
+    | "ef_source_not_picked"
+    | "scope2_ef_source";
   /** Absent on a calculation_lines item (the lines could not be built at all). */
   key?: string;
   message?: string;
@@ -541,9 +543,9 @@ export interface Recalculation {
     scopes: { scope1: EfSourceUsed[]; scope2_location: EfSourceUsed[]; scope2_market: EfSourceUsed[] };
     categories: Record<string, EfSourceUsed[]>;
   };
-  /** The set the numbers use: the one chosen in Methodology review (AR5 when none is confirmed). */
+  /** The set the numbers use: the one accepted in Methodology review (null: none, and nothing that needs it is calculated). */
   gwp_set: string | null;
-  /** The Methodology review row that drove the choice (null: the default). */
+  /** The Methodology review row that drove the choice (null: nothing accepted). */
   gwp_row?: string | null;
   /** The set the refrigerant GWPs use: another one when a use note limits a set to refrigerants. */
   /** @deprecated One GWP set per engagement (Claire's Q5): always equal to `gwp_set`. */
@@ -554,7 +556,7 @@ export interface Recalculation {
   gwp_horizon?: string;
   /** What Results and the workpaper print: the set, and where it came from. */
   gwp_label?: string;
-  gwp_source?: "methodology" | "default" | "settings";
+  gwp_source?: "methodology" | "none";
   /** Set when the Methodology choice cannot be calculated (e.g. a 500-year horizon); nothing is calculated then. */
   gwp_blocked?: string | null;
   reporting_period: { start: string | null; end: string | null };
@@ -896,7 +898,6 @@ export interface DataPointOption {
 export interface RecalculationReference {
   dataset: string;
   gwp_sets: string[];
-  default_gwp_set: string;
   egrid_subregions: { egrid_subregion: string; name: string }[];
   stationary_fuels: string[];
   mobile_fuels: string[];

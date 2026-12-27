@@ -129,5 +129,5 @@ def test_a_line_that_computes_without_a_heat_content_does_not_move() -> None:
 
 def test_a_line_pinned_to_subpart_c_on_a_hub_scope_uses_the_bills_too() -> None:
     pin = event(NG, "choice|ef_source|", "edited", CFR)
-    response = run(bills(*TWO), HUB25, [pin, *on_bills()])
+    response = run(bills(*TWO), (HUB25, CFR), [pin, *on_bills()])
     assert response["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(CO2E_4180, rel=1e-12)

@@ -61,7 +61,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
     monkeypatch.setattr(recalculation_api, "copy_store", lambda db: memory)
 
     async def no_methodology_choice(db, engagement_id):  # noqa: ANN001, ANN202
-        return getattr(store, "gwp_choice", None) or recalculation_api.methodology_gwp.default_choice()
+        return getattr(store, "gwp_choice", None) or recalculation_api.methodology_gwp.no_choice()
 
     monkeypatch.setattr(recalculation_api.methodology_gwp, "load_choice", no_methodology_choice)
     app.dependency_overrides[get_db_session] = no_db
@@ -136,13 +136,14 @@ def test_reference_lists_the_input_choices(act_as) -> None:
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
         body = client.get("/v1/reference/recalculation").json()
-    assert body["gwp_sets"] == ["AR4", "AR5", "AR6"] and body["default_gwp_set"] == "AR5"
+    assert body["gwp_sets"] == ["AR4", "AR5", "AR6"] and "default_gwp_set" not in body
     assert len(body["egrid_subregions"]) == 28 and len(body["stationary_fuels"]) == 63
-    assert body["dataset"] == "2025 GHG Emission Factors Hub"  # the default stays Hub 2025
+    assert body["dataset"] == "2025 GHG Emission Factors Hub"  # the base file the fuel names and vehicle types come from
     # PRO-7 A1: Claire's four sources (retired ones are not offered); edition is deprecated (the Year column is dropped), the source's year
-    assert [(s["id"], s["default"], s["available"]) for s in body["ef_sources"]] == [
-        ("epa_ghg_hub_2025", True, True), ("green_e_residual_mix_2025", False, False),
-        ("egrid_2023", False, False), ("desnz_ghg_conversion_2026", False, False)]
+    assert not any("default" in s for s in body["ef_sources"])
+    assert [(s["id"], s["available"]) for s in body["ef_sources"]] == [
+        ("epa_ghg_hub_2025", True), ("green_e_residual_mix_2025", False),
+        ("egrid_2023", False), ("desnz_ghg_conversion_2026", False)]
     assert [s["edition"] for s in body["ef_sources"]] == ["2025", "2025", "2023", "2026"]  # deprecated, never empty
     hub = body["ef_sources"][0]
     assert hub["stationary_fuel_count"] == 63 and len(hub["source_sha256"]) == 64 and hub["source_file"]
@@ -256,7 +257,7 @@ def test_results_and_workpaper_state_the_methodology_gwp_set(act_as, wired: Fake
     with TestClient(app) as client:
         default = client.get("/v1/engagements/ENG-1/recalculation").json()
         assert default["gwp_set"] == "AR5"
-        assert default["gwp_label"] == "AR5 (default — not set in Methodology review)"
+        assert default["gwp_label"] == "AR5 · 100-year (Methodology review)"
         assert _workpaper_basis(client.get("/v1/engagements/ENG-1/export").content) == default["gwp_label"]
 
         _choose(wired, "AR6", "100-year")  # the reviewer accepts AR6 in Methodology: the next read follows it
@@ -434,7 +435,7 @@ def test_a_gwp_row_edited_but_not_accepted_shows_no_line_or_scope_total(
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
         body = client.get("/v1/engagements/ENG-1/recalculation").json()
-    assert body["gwp_source"] == "default" and body["methodology_gate"]["gwp_set_accepted"] is False
+    assert body["gwp_source"] == "none" and body["methodology_gate"]["gwp_set_accepted"] is False
     assert body["calculation_lines"][0]["results"]["total_co2e_t"] is None
     assert body["scope_totals"]["scope2_location"] is None
 

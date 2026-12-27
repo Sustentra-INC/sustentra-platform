@@ -7,7 +7,8 @@ A recomputed value that depends on a Methodology review choice is shown only onc
   combustion read the Scope 1 source, purchased electricity, steam, heating and cooling the Scope 2 source. Fugitive
   refrigerants and purchased gases read no emission factor source, only GWPs.
 
-Until then the calculation still runs underneath (the arithmetic stays checked), but what is served is empty: the
+Nothing is defaulted: with no accepted source the factors are unknown and with no accepted set the GWPs are
+(``emission_factor_loader.NO_SOURCE``), so no such figure is calculated. What is served is empty: the
 trace's dependent inputs read ``awaiting_review`` with no value, the dependent blocks and the Results carry no
 recomputed operation, the line's recomputed figures are null, and so are the categories, scope totals, comparisons and
 rollup figures they feed. ``reason`` says why in plain words. A company value never fills in for a missing one.
@@ -74,6 +75,31 @@ class Gate:
                 "ef_source_accepted": {"s1": EF_S1 not in self.missing, "s2": EF_S2 not in self.missing},
                 "awaiting": [c for c in (GWP, EF_S1, EF_S2) if c in self.missing],
                 "messages": [MESSAGES[c] for c in (GWP, EF_S1, EF_S2) if c in self.missing]}
+
+
+def has_unknown(value: Any) -> bool:
+    """True when a figure that could not be calculated (NaN: no factor or no GWP) sits anywhere in ``value``."""
+
+    if isinstance(value, float):
+        return value != value
+    if isinstance(value, Mapping):
+        return any(has_unknown(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(has_unknown(v) for v in value)
+    return False
+
+
+def emptied(value: Any) -> Any:
+    """``value`` with every figure that could not be calculated served as null, never as a number (in place)."""
+
+    if isinstance(value, dict):
+        for key, item in value.items():
+            value[key] = emptied(item)
+    elif isinstance(value, list):
+        value[:] = [emptied(item) for item in value]
+    elif isinstance(value, float) and value != value:
+        return None
+    return value
 
 
 def gate_of(gwp_choice: GwpChoice, ef_choice: Mapping[str, Mapping[str, Any]]) -> Gate:
@@ -230,17 +256,23 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
 
     family = _COUNTS_TOWARD_PANEL.get(str(line.get("counts_toward") or ""), "")
     missing = gate.for_family(family) if family in FAMILY_EF else gate.needs((GWP, EF_S1, EF_S2))
-    if (line.get("ef_source") or {}).get("chosen_by") == "reviewer":  # a source a reviewer pinned on the line itself
-        missing = [c for c in missing if c not in (EF_S1, EF_S2)]
+    own = str((line.get("ef_source") or {}).get("message") or "")  # why this line has no source of its own
+    if own:
+        code = EF_S1 if family in FAMILY_EF and FAMILY_EF[family] == EF_S1 else EF_S2
+        missing = [c for c in (GWP, EF_S1, EF_S2) if c in missing or c == code]
     no_evidence = "no_evidence" in (line.get("flags") or [])
+    # a mobile line the accepted source has no factor for has no figure, not a 0 (mobile reads that source since PRO-116)
+    uncalculated = (family == "mobile" and any(run.get("no_factor") for run in line.get("failed_runs") or [])
+                    and not (line.get("step3") or {}).get("gases"))
     if missing:
-        _empty_line_results(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
+        _empty_line_results(line, mass_too=uncalculated or any(c in (EF_S1, EF_S2) for c in missing))
         _empty_company_computed(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
-        line["recomputed_awaiting"] = {"reason": REASON, "awaiting": missing, "message": message(missing)}
+        text = " ".join(dict.fromkeys(own if own and c in (EF_S1, EF_S2) else MESSAGES[c] for c in missing))
+        line["recomputed_awaiting"] = {"reason": REASON, "awaiting": missing, "message": text}
         if line.get("status") in ("within", "above"):
             line["status"] = "awaiting_review"
         line["trace"] = mask_trace(line.get("trace"), missing) if "trace" in line else line.get("trace")
-    elif no_evidence:
+    elif no_evidence or uncalculated:
         _empty_line_results(line, mass_too=True)
         if line.get("status") in ("within", "above"):  # nothing recomputed to judge against the company's figure
             line["status"] = "awaiting_review"

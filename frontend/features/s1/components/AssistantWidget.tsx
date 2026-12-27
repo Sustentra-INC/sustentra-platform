@@ -167,7 +167,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["emission factor", "factor", "egrid", "epa", "gwp"],
     answer:
-      "Factors come from the 2025 GHG Emission Factors Hub: Table 1 for fuel burned on site, Table 2 for vehicle fuel, Table 6 (eGRID subregions) for electricity, and Tables 11 and 12 for GWPs (AR5 unless AR6 is chosen under Recalculation inputs). Show working names the table and row of every factor used.",
+      "Factors come from the emission factor source accepted on Methodology review for each scope, and GWPs from the GWP set accepted there. Show working names the table and row of every factor used.",
   },
   {
     keys: ["scope 2", "location", "market", "location-based", "market-based", "electricity", "certificate"],

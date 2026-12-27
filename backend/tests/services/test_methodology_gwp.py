@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
-from backend.app.services.methodology_gwp import DEFAULT_LABEL, choice_from_record, default_choice
+from backend.app.services.methodology_gwp import NOT_SET_LABEL, choice_from_record, no_choice
 from backend.tests.services.test_recalculation_lines import GAS_KC, _by_key, _engagement, _gas_store, _service
 from backend.tests.services.test_engagement_recalculation_service import _own
 
@@ -58,14 +58,14 @@ def test_ar4_is_supported_too() -> None:
 
 
 @pytest.mark.parametrize("record", [None, _record(None), _record("pending"), _record("rejected")])
-def test_no_confirmed_choice_keeps_ar5_and_says_so(record: dict | None) -> None:
+def test_no_confirmed_choice_has_no_set_and_says_so(record: dict | None) -> None:
     choice = choice_from_record(record)
-    assert choice == default_choice()
+    assert choice == no_choice()
     result = _run(choice)
-    assert result["gwp_set"] == "AR5" and result["gwp_source"] == "default"
-    assert result["gwp_label"] == DEFAULT_LABEL == "AR5 (default — not set in Methodology review)"
+    assert result["gwp_set"] is None and result["gwp_source"] == "none"
+    assert result["gwp_label"] == NOT_SET_LABEL == "GWP set not accepted in Methodology review"
     assert result["gwp_blocked"] is None
-    # Claire's Q2 (16 Dec): the default is not accepted, so no CO2e is shown (it was 1.82 on AR5 before)
+    # nothing accepted: no CO2e is calculated
     assert _kc_gas_co2e(result)["CH4"] is None and result["methodology_gate"]["gwp_set_accepted"] is False
 
 
@@ -91,13 +91,12 @@ from backend.tests.services.test_engagement_recalculation_service import _engage
 from backend.tests.services.test_engagement_recalculation_service import _service as _plain_service  # noqa: E402
 
 
-def test_a_rejected_ar6_and_an_accepted_ar5_row_say_ar5_confirmed_not_default() -> None:
+def test_a_rejected_ar6_and_an_accepted_ar5_row_say_ar5() -> None:
     choice = choice_from_records({
         "gwp": _record("rejected", "AR6"),
         "gwp:ab12cd": {"decision": {"status": "accepted", "value": {"set": "AR5", "horizon": "100-year"}}},
     })
     assert choice["set"] == "AR5" and choice["source"] == "methodology" and choice["row"] == "gwp:ab12cd"
-    assert "default" not in choice["label"]
     assert choice["label"] == "AR5 · 100-year (Methodology review, GWP set row 2)"
     result = _run(choice)
     assert result["gwp_set"] == "AR5" and result["gwp_source"] == "methodology" and result["gwp_row"] == "gwp:ab12cd"
@@ -125,8 +124,9 @@ def test_a_blocked_result_names_no_set() -> None:
 
 def test_the_retired_settings_input_never_chooses_the_set() -> None:
     engagement = _engagement(recalculation={"gwp_set": "AR6"})  # an old save: ignored
+    engagement["methodology_gwp"] = no_choice()
     result = _service(_gas_store()).recalculate(engagement, _own)
-    assert result["gwp_set"] == "AR5" and result["gwp_label"] == DEFAULT_LABEL
+    assert result["gwp_set"] is None and result["gwp_label"] == NOT_SET_LABEL
 
 
 # --- refrigerants under AR4 / AR6 -----------------------------------------------------------
@@ -161,7 +161,7 @@ def test_an_entered_gwp_applies_only_under_the_set_it_was_entered_under() -> Non
     ask = next(n for n in other["needs_input"] if n["kind"] == "refrigerant_gwp")
     assert "AR6 value" in ask["message"] and "chose AR4" in ask["message"]
     legacy = {"refrigerant_gwps": {"R-410A": 2088}}  # saved without a set: none is assumed, under any set
-    for choice in (ar6, default_choice()):
+    for choice in (ar6, no_choice()):
         unsure = _fridge(choice, **legacy)
         assert unsure["categories"]["fugitive_refrigerants"] is None
         ask = next(n for n in unsure["needs_input"] if n["kind"] == "refrigerant_gwp")
@@ -177,7 +177,7 @@ def test_a_blocked_gwp_choice_reaches_the_line_schedule_and_is_never_called_calc
     schedule = _tree_service(_schedule_store()).schedule(engagement, _own, GAS_KC)
     assert schedule is not None
     assert schedule["calculated"] is False and "not supported for calculation" in schedule["calculation_blocked"]
-    engagement["methodology_gwp"] = default_choice()
+    engagement["methodology_gwp"] = no_choice()
     schedule = _tree_service(_schedule_store()).schedule(engagement, _own, GAS_KC)
     assert schedule is not None and schedule["calculated"] is True and schedule["calculation_blocked"] is None
 
