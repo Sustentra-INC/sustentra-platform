@@ -116,6 +116,14 @@ def basis_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, An
     return {"approach": approach, "entities": entities}
 
 
+async def accepted_approach(db: AsyncSession, engagement_id: uuid.UUID | str) -> str | None:
+    """The accepted organizational boundary approach, else None (PRO-125: the header and Sustentra's AI read this)."""
+
+    rows = await workpaper_item_service.get_items(db, engagement_id, KIND, [APPROACH_FIELD])  # type: ignore[arg-type]
+    found = basis_from_records({str(r["item_key"]): r["payload"] for r in rows})
+    return found["approach"] if found else None
+
+
 async def load_basis(db: AsyncSession, engagement_id: uuid.UUID | str,
                      settings: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
     from backend.app.services import consolidation_mapping  # a leaf of this module: imported here to keep it so

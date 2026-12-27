@@ -55,7 +55,10 @@ export function DashboardScreen({
   onOpenReview,
   cards = {},
   queueProblems = [],
+  boundaryApproach = "Not set",
 }: {
+  /** Accepted on Methodology review (the header of these Details). */
+  boundaryApproach?: string;
   engagement: EngagementConfig;
   figures: DashboardFigures;
   onNavigate?: (key: NavKey) => void;
@@ -176,7 +179,7 @@ export function DashboardScreen({
           </div>
           <div className="s1-dash__detail-item">
             <span className="s1-dash__detail-label">Boundary approach</span>
-            <span className="s1-dash__detail-value">{engagement.boundaryApproach}</span>
+            <span className="s1-dash__detail-value">{boundaryApproach}</span>
           </div>
         </section>
       )}

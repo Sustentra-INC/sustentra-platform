@@ -1,5 +1,21 @@
 # Changelog
 
+## One server count of values, and the accepted boundary approach (27 Dec 2026, PRO-125)
+
+No migration. Additive only.
+
+- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value once; a document with a row in Summary documents adds nothing. Dashboard, Requests and Findings read it.
+- New `GET /engagements/{id}/methodology-review/boundary-approach`: the accepted consolidation approach, or `null`.
+
+## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)
+
+No migration, no new route. No total, category, line or mass figure changes under AR4, AR5 or AR6.
+
+- Methane takes the fossil or non-fossil value by its emission source (`METHANE_ORIGIN`, `emission_factor_loader`). Fossil values are loaded: AR5 30, AR6 29.8 (AR4 has no fossil value and is refused). Every category calculated today is non-fossil, so no number moves. A source not listed raises an error.
+- AR4 and AR6: a blend whose split needs component GWPs no longer borrows the AR5 ones. `rollup.categories.fugitive_refrigerants.gas_split.<gas>.groups.<group>.co2e_t`, the gas nodes' `co2e_t`, their `terms[].co2e_t`, the category `gases.<group>.co2e_t` and `candidates.co2e_t` can be `null`. New `gas_split.<gas>.unsplit_co2e_t` (additive) holds the CO2e that counts.
+- Flags: `gas_split_no_component_gwp` (new). `gas_split_uses_ar5_ratios` is now raised under AR5 only. `kyoto_share_uses_ar5_blend_gwp` (new): under AR4 or AR6, a blend with an HCFC or hydrocarbon share is still counted up to mass x the Hub's AR5 blend GWP, as before.
+- `final_outputs[]` compared in t CO2e with no split: `status: "incomplete"`, `reason: "gas_split_no_component_gwp"`, `recalculated: null`. With no reported value the status stays `not_reported` and carries the same `reason`.
+
 ## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
 
 No migration, no new route. **This changes numbers on purpose**: nothing is calculated on a source or set nobody accepted.
@@ -14,6 +30,14 @@ No migration, no new route. **This changes numbers on purpose**: nothing is calc
 - A line's `ef_source.id` and `scope_default` are `null` when there is none, with `message` saying why.
 - A mobile line with nothing calculated because the accepted source has no factor for it serves `null` figures, not 0 (`failed_runs[].no_factor`, additive).
 - A facility whose electricity or steam lines pick different sources is not calculated, and `needs_input` `ef_source_not_picked` says why. Its `category` is the roll-up source (`purchased_electricity`, `purchased_steam`, …).
+
+## Assigning a document or a line no longer answers 500 (27 Dec 2026, PRO-60)
+
+No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `document` or `line` target now reads the engagement's stores in the caller's organization. Before, no S1 scope was bound on the task routes, so with the Postgres stores the request failed with 500.
+
+## Supporting documents: row buttons and small fixes (27 Dec 2026, PRO-57, 60, 61, 65, 66, 67, 81, 89, 106, 110)
+
+Frontend only: no route, field or number changes. The data point review's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey` (see `requests.md`); **Assign to…** is gone from that header only; document menus keep it. The tree's "Set aside" fold is called "Excluded documents".
 
 ## One record per document: the document's total (27 Dec 2026, PRO-124)
 
