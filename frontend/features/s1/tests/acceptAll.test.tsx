@@ -75,7 +75,6 @@ function Screen({
       }
       initialDocumentId="DOC-1"
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
       onPersistReject={onPersistReject}
       acceptAll={api}
       onAcceptedAll={onAcceptedAll}

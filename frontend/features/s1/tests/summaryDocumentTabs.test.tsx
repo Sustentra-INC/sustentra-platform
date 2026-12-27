@@ -73,7 +73,6 @@ function element(values: ReviewValue[], facts: MethodologyFacts | undefined, dee
       initialDocumentId="DOC-1"
       typeItem={DOC}
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
       facts={facts}
       factsDeepLinked={deep}
       renderPage={(_id, span, onPickBox, marks, pick): ReactNode => {

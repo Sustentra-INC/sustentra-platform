@@ -270,48 +270,30 @@ export function useMethodologyFacts({
 export function SummaryDocumentReview({
   engagementId,
   documentId,
-  fileName,
   at,
-  backLabel,
-  onBack,
   onError,
   renderViewer,
 }: {
   engagementId: string;
   documentId: string;
-  fileName?: string;
   at?: { fieldId?: string; entry?: number; page?: number };
-  backLabel: string;
-  onBack: () => void;
   onError?: (error: unknown) => boolean;
   renderViewer: (props: SummaryViewerProps) => ReactNode;
 }) {
   const facts = useMethodologyFacts({ engagementId, documentId, at, onError });
   if (!facts.ready) {
     return (
-      <section className="s1-content s1-xr">
-        <button className="s1-linklike s1-backlink" type="button" onClick={onBack}>
-          ‹ Back to {backLabel}
-        </button>
+      <section className="s1-content s1-xr s1-xr--plain">
         <p role={facts.loadError ? "alert" : "status"}>{facts.loadError ?? "Opening the document."}</p>
       </section>
     );
   }
-  // The same grid as every other document's review (ExtractionReview): navigator, the document in the
-  // middle, the values on the right (the stylesheet orders the panes; the document comes first in the markup).
+  // The same two panes as every other document's review: the document, and its values on the right.
   return (
     <section className="s1-content s1-xr">
       <div className="s1-xr-grid">
-        <aside className="s1-xr-nav" aria-label="Navigator">
-          <button className="s1-linklike s1-backlink s1-xr-back" type="button" onClick={onBack}>
-            ‹ Back to {backLabel}
-          </button>
-        </aside>
         <aside className="s1-xr-source" aria-label="Source">
           <div className="s1-xr-src">
-            <div className="s1-xr-src-head">
-              <div className="s1-xr-src-fn">{fileName}</div>
-            </div>
             <div className="s1-xr-src-body">
               <div className="s1-xr-page s1-xr-realpage">
                 {renderViewer({
@@ -353,7 +335,7 @@ export function WithMethodologyFacts({
   const facts = useMethodologyFacts({ engagementId, documentId, at, onError });
   if (!facts.ready && !facts.loadError) {
     return (
-      <section className="s1-content">
+      <section className="s1-content s1-xr s1-xr--plain">
         <p role="status">Opening the document.</p>
       </section>
     );

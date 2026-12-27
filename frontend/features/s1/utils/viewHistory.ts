@@ -27,8 +27,9 @@ export type WorkpaperView =
       name: "extraction";
       documentId: string;
       mode?: "snippet" | "manual";
-      nodeKey?: string;
       valueId?: string;
+      /** The calculation line it was opened from: a document on several lines shows that line's values. */
+      lineKey?: string;
       /** Opened from a methodology source: the cited page, the methodology field and its list entry whose quote is highlighted. */
       page?: number;
       field?: string;
@@ -63,7 +64,7 @@ export function viewToSearch(view: WorkpaperView, engagementId = ""): string {
   if (view.name === "extraction") {
     p.set("doc", view.documentId);
     if (view.valueId) p.set("value", view.valueId);
-    if (view.nodeKey) p.set("node", view.nodeKey);
+    if (view.lineKey) p.set("line", view.lineKey);
     if (view.page) p.set("page", String(view.page));
     if (view.field) p.set("field", view.field);
     if (view.field && view.entry !== undefined) p.set("entry", String(view.entry));
@@ -95,8 +96,8 @@ export function parseViewFromSearch(search: string): WorkpaperView | null {
         name: "extraction",
         documentId: doc,
         mode: "snippet",
-        nodeKey: p.get("node") ?? undefined,
         valueId: p.get("value") ?? undefined,
+        ...(p.get("line") ? { lineKey: p.get("line") as string } : {}),
         ...positive(p.get("page"), "page"),
         ...(p.get("field") ? { field: p.get("field") as string, ...positive(p.get("entry"), "entry", 0) } : {}),
       };

@@ -911,7 +911,6 @@ describe("Extraction review waits for the server", () => {
           initialDocumentId={documentId}
           onSaveAsk={onSaveAsk}
           serverRecordsActor={serverRecordsActor}
-          onBack={vi.fn()}
           reviewerName="Thanishque"
         />
       );

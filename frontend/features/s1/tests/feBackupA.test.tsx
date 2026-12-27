@@ -115,7 +115,6 @@ function Harness({ initial, onPersistCorrect }: { initial: ReviewValue[]; onPers
       onValuesChange={(update) => setValues(update)}
       initialDocumentId="DOC-1"
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
       reviewerName="Rae Reviewer"
       onPersistCorrect={onPersistCorrect}
     />
@@ -193,7 +192,7 @@ describe("Accept all holds a value Sustentra's AI read differently", () => {
     const api = { preview: vi.fn().mockResolvedValue(preview), accept: vi.fn() };
     function Screen() {
       const [values, setValues] = useState(valuesOf([candidate("account_number", "5521"), candidate("meter_number", "MTR-1", ["ai_disagrees"])]));
-      return <ExtractionReview engagement={engagementConfig} values={values} onValuesChange={(u) => setValues(u)} initialDocumentId="DOC-1" onSaveAsk={vi.fn()} onBack={vi.fn()} acceptAll={api} reviewerName="R" />;
+      return <ExtractionReview engagement={engagementConfig} values={values} onValuesChange={(u) => setValues(u)} initialDocumentId="DOC-1" onSaveAsk={vi.fn()} acceptAll={api} reviewerName="R" />;
     }
     render(<Screen />);
     expect(await screen.findByRole("button", { name: "1 value needs a look first" })).toBeInTheDocument();

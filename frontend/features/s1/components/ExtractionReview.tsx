@@ -26,17 +26,11 @@ import { Dialog } from "./Dialog";
 import { Dropdown } from "./Dropdown";
 import type { AddedValueLocation } from "../api/addedValues";
 import type { MethodologyFacts } from "./SummaryDocumentReview";
-import { PaneToggle, useReviewPanes } from "./ReviewPanes";
 import { useToast } from "./Toast";
 
 /**
- * Extraction Review (screen 3), built to the 09/16 revision. Three panes:
- * navigator (facility -> type, entity-level workbook sections, not-yet-known) ·
- * values as cards · source at the page with the selected value highlighted.
- *
- * Correct: per the revision, the button is rendered and the record shape is
- * wired (corrected values keep the machine original visible), but the inline
- * edit surface is deferred pending verifier feedback — see onCorrect.
+ * A document's values reviewed one by one: its source with the values highlighted, and the values as cards. It is what
+ * the document panel shows for a type that has no record (document-panel/DocumentPanel.tsx).
  */
 
 interface ExtractionReviewProps {
@@ -46,8 +40,8 @@ interface ExtractionReviewProps {
    *  judgment survives navigation. Same pattern as the requests/findings stores. */
   onValuesChange: (updater: (cur: ReviewValue[]) => ReviewValue[]) => void;
   initialDocumentId?: string | null;
-  /** The opened document's file name, said when no value was read from it. */
-  initialDocumentName?: string;
+  /** The calculation line these values are for, when the document is on several and only this line's show. */
+  lineLabel?: string;
   /** The opened document's evidence row: its header says when Claude suggested the type. */
   typeItem?: EvidenceItem;
   /** The document sits in Block 1 (Summary documents and workbook): reference only, so no values to review.
@@ -57,10 +51,6 @@ interface ExtractionReviewProps {
   onPlaceOnFacility?: (documentId: string, facilityId: string) => Promise<void>;
   /** Open with this value selected (a link from the assistant). */
   initialValueId?: string;
-  /** Facility->type (or entity/not-yet-known) node the clicked row maps to, so
-   *  a row whose exact document has no extracted value still deep-links to the
-   *  right node rather than the first one. */
-  initialNodeKey?: string;
   /** Saves an ask; returns it so the value's record can point at it. It may answer after the
    *  server has: the value turns "requested" only once the save has gone through. */
   onSaveAsk: (draft: AskDraft) => MaybePromise<Ask | void>;
@@ -69,9 +59,6 @@ interface ExtractionReviewProps {
   serverRecordsActor?: boolean;
   /** The engagement's asks: a card added to requests says whether its request was sent. */
   asks?: Ask[];
-  onBack: () => void;
-  /** Where the back link goes ("evidence", "schedule", "dashboard", ...). */
-  backLabel?: string;
   /** A company summary document: the Methodology facts read from it, as a second tab beside its reported figures, with
    *  their highlights on the same page. */
   facts?: MethodologyFacts;
@@ -180,17 +167,14 @@ export function ExtractionReview({
   values,
   onValuesChange,
   initialDocumentId,
-  initialDocumentName,
+  lineLabel,
   typeItem,
   inSummaryBlock,
   onPlaceOnFacility,
   initialValueId,
-  initialNodeKey,
   onSaveAsk,
   serverRecordsActor = false,
   asks = NO_ASKS,
-  onBack,
-  backLabel = "evidence",
   renderPage,
   reviewerName = "M. Osei",
   onPersistAccept,
@@ -212,32 +196,21 @@ export function ExtractionReview({
   // A card's latest request decides whether it is requested (resolved or withdrawn: back to review).
   // A document in Block 1 is reference only: whatever values it holds are not offered for review.
   const items = useMemo(
-    () => withRequestsFromAsks(inSummaryBlock && initialDocumentId ? values.filter((v) => v.documentId !== initialDocumentId) : values, asks),
+    () => withRequestsFromAsks(initialDocumentId ? values.filter((v) => !inSummaryBlock && v.documentId === initialDocumentId) : values, asks),
     [values, asks, inSummaryBlock, initialDocumentId]
   );
 
-  const initial = useMemo(
-    () => resolveInitial(items, initialDocumentId, initialNodeKey, initialValueId),
-    [items, initialDocumentId, initialNodeKey, initialValueId]
-  );
-
-  // A document with no values: say so, rather than open another document's value.
-  const docHasValues = (list: ReviewValue[]) => !initialDocumentId || list.some((v) => v.documentId === initialDocumentId);
-  const unreadDocument = !docHasValues(items) ? (initialDocumentName ?? "this document") : null;
-  const [nodeKey, setNodeKey] = useState<string>(initial.nodeKey);
-  const [selectedId, setSelectedId] = useState<string | null>(docHasValues(items) ? initial.valueId : null);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(initial.rootKey ? [initial.rootKey] : []));
+  // The value a link names, else the first.
+  const initial = useMemo(() => (items.find((v) => v.id === initialValueId) ?? items[0])?.id ?? null, [items, initialValueId]);
+  const [selectedId, setSelectedId] = useState<string | null>(initial);
   // A reload or a link opens this page before the workspace has loaded: the values arrive after
-  // mount. Pick the document, value and navigator node once they do, as the in-app path does.
+  // mount. Pick the value once they do, as the in-app path does.
   const [seeded, setSeeded] = useState(items.length > 0);
   if (!seeded && items.length > 0) {
     setSeeded(true);
-    setNodeKey(initial.nodeKey);
-    setSelectedId(docHasValues(items) ? initial.valueId : null);
-    setExpanded(new Set(initial.rootKey ? [initial.rootKey] : []));
+    setSelectedId(initial);
   }
   const [filter, setFilter] = useState<ValueReviewState | null>(null);
-  const { panes, toggle: togglePane } = useReviewPanes(engagement.signedInLogin);
   // A long document: show the values of one page at a time.
   const [pageFilter, setPageFilter] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
@@ -269,10 +242,8 @@ export function ExtractionReview({
   // The shared toast: safe to hand to the page drawn during render (renderPage).
   const { show: flash, toast } = useToast();
 
-  const tree = useMemo(() => buildTree(items, engagement), [items, engagement]);
   const askById = useMemo(() => new Map(asks.map((a) => [a.id, a])), [asks]);
-  const nodeValues = useMemo(() => valuesForNode(items, nodeKey), [items, nodeKey]);
-  const filtered = nodeValues.filter(
+  const filtered = items.filter(
     (v) => (!filter || v.reviewState === filter) && (pageFilter === null || v.page === pageFilter)
   );
   const selected = items.find((v) => v.id === selectedId) ?? null;
@@ -282,20 +253,9 @@ export function ExtractionReview({
   // Counted by value, as the Evidence tree and Accept all count them: cards only group how the values are listed.
   const counts = useMemo(() => {
     const c = { to_review: 0, accepted: 0, corrected: 0, requested: 0, rejected: 0 };
-    nodeValues.forEach((v) => (c[v.reviewState] += 1));
+    items.forEach((v) => (c[v.reviewState] += 1));
     return c;
-  }, [nodeValues]);
-
-  const flatNodeOrder = useMemo(() => flattenSelectableNodes(tree), [tree]);
-
-  function selectNode(key: string) {
-    setNodeKey(key);
-    setFilter(null);
-    setPageFilter(null);
-    const first = valuesForNode(items, key);
-    const firstToReview = first.find((v) => v.reviewState === "to_review") ?? first[0];
-    setSelectedId(firstToReview?.id ?? null);
-  }
+  }, [items]);
 
   function selectValue(v: ReviewValue) {
     setSelectedId(v.id);
@@ -331,12 +291,7 @@ export function ExtractionReview({
 
   function focusValue(match: ReviewValue) {
     setTab("values");
-    const nk = nodeKeyForValue(match);
-    if (nk !== nodeKey) {
-      setNodeKey(nk);
-      setFilter(null);
-      setExpanded((s) => new Set(s).add(rootKeyOf(match)));
-    }
+    if (filter && match.reviewState !== filter) setFilter(null);
     if (pageFilter !== null && match.page !== pageFilter) setPageFilter(null);
     setSelectedId(match.id);
     setScrollTo((cur) => ({ id: match.id, tick: (cur?.tick ?? 0) + 1 }));
@@ -553,7 +508,7 @@ export function ExtractionReview({
   }
 
   // Each document shown asks for its preview when it opens (once; a decision on it asks again).
-  const shownDocuments = [...new Set(nodeValues.map((v) => v.documentId))].join("\n");
+  const shownDocuments = [...new Set(items.map((v) => v.documentId))].join("\n");
   const previewAsked = useRef(new Set<string>());
   useEffect(() => {
     if (!acceptAllApi) return;
@@ -645,32 +600,11 @@ export function ExtractionReview({
     }
   }
 
+  /** The next value to review, once these are decided. */
   function advanceFrom(done: Set<string>) {
-    // next to-review in the current node, else first to-review in the next node
-    const here = valuesForNode(items, nodeKey).filter((x) => !done.has(x.id));
-    const next = here.find((x) => x.reviewState === "to_review");
-    if (next) {
-      setSelectedId(next.id);
-      return;
-    }
-    const idx = flatNodeOrder.indexOf(nodeKey);
-    for (let i = idx + 1; i < flatNodeOrder.length; i += 1) {
-      const nk = flatNodeOrder[i];
-      const first = valuesForNode(items, nk).find((x) => x.reviewState === "to_review");
-      if (first) {
-        setNodeKey(nk);
-        setSelectedId(first.id);
-        setExpanded((s) => new Set(s).add(rootKeyFromNode(nk)));
-        return;
-      }
-    }
+    const next = items.find((x) => !done.has(x.id) && x.reviewState === "to_review");
+    if (next) setSelectedId(next.id);
   }
-
-  // Correct: per the revision, the control is present and the record shape is
-  // wired (corrected values keep the machine original visible), but the inline
-  // editor is deferred — the button renders disabled with a reason.
-  // TODO(product): build the inline editor (number · unit · field · facility ·
-  // period, with "not a value" last) once verifier feedback lands.
 
   function openAddToRequests(vs: ReviewValue[]) {
     const v = vs[0];
@@ -859,49 +793,40 @@ export function ExtractionReview({
 
   // A document with no values (a summary document is not value-extracted) is still a document:
   // draw it whole, with a note on why there is nothing to review.
-  if (initialDocumentId && !docHasValues(items)) {
+  if (initialDocumentId && items.length === 0) {
     const stillReading =
       typeItem !== undefined &&
       (typeItem.reading !== undefined || ["not_ingested", "ingested"].includes(typeItem.processingState));
     const viewer = stillReading || !renderPage ? null : renderPage(initialDocumentId, null, undefined, [], undefined);
     const summary = inSummaryBlock ?? isSummaryDocument(typeItem);
-    if (stillReading || viewer || summary || items.length === 0) {
-      return (
-        <section className="s1-content s1-xr">
-          <button className="s1-linklike s1-backlink" type="button" onClick={onBack}>
-            ‹ Back to {backLabel}
-          </button>
-          {unreadDocument ? <h2>{unreadDocument}</h2> : null}
-          {stillReading ? (
-            <p className="s1-xr-unread" role="status">
-              This document is still being read. It will open here when it is ready.
-            </p>
-          ) : summary ? (
-            <p className="s1-xr-unread" role="status">
-              Company-prepared summary document. Its facts are read in Methodology review, not here.{" "}
-              {onOpenMethodology ? (
-                <button className="s1-button s1-button--compact" type="button" onClick={onOpenMethodology}>
-                  Open Methodology review
-                </button>
-              ) : null}
-            </p>
-          ) : (
-            <p className="s1-xr-unread" role="status">
-              No values were read from this document. You can set its document type or move it from {backLabel}.
-            </p>
-          )}
-          {stillReading ? <div className="s1-ws-empty" aria-busy="true">Loading document…</div> : viewer}
-        </section>
-      );
-    }
+    return (
+      <section className="s1-content s1-xr s1-xr--plain">
+        {stillReading ? (
+          <p className="s1-xr-unread" role="status">
+            This document is still being read. It will open here when it is ready.
+          </p>
+        ) : summary ? (
+          <p className="s1-xr-unread" role="status">
+            Company-prepared summary document. Its facts are read in Methodology review, not here.{" "}
+            {onOpenMethodology ? (
+              <button className="s1-button s1-button--compact" type="button" onClick={onOpenMethodology}>
+                Open Methodology review
+              </button>
+            ) : null}
+          </p>
+        ) : (
+          <p className="s1-xr-unread" role="status">
+            No values were read from this document. You can set its document type or move it from supporting documents.
+          </p>
+        )}
+        {stillReading ? <div className="s1-ws-empty" aria-busy="true">Loading document…</div> : viewer}
+      </section>
+    );
   }
 
   if (items.length === 0) {
     return (
-      <section className="s1-content s1-xr">
-        <button className="s1-linklike s1-backlink" type="button" onClick={onBack}>
-          ‹ Back to {backLabel}
-        </button>
+      <section className="s1-content s1-xr s1-xr--plain">
         <div className="s1-ws-empty">No values to review yet.</div>
       </section>
     );
@@ -909,66 +834,9 @@ export function ExtractionReview({
 
   return (
     <section className="s1-content s1-xr">
-      <div className={`s1-xr-grid${panes.list ? " s1-xr-grid--list-folded" : ""}${panes.panel ? " s1-xr-grid--panel-folded" : ""}`}>
-        {/* Navigator */}
-        <aside className="s1-xr-nav" aria-label="Navigator">
-          <div className="s1-xr-pane-bar">
-            <button className="s1-linklike s1-backlink s1-xr-back" type="button" onClick={onBack}>
-              ‹ Back to {backLabel}
-            </button>
-            <PaneToggle side="list" folded={false} onToggle={() => togglePane("list")} />
-          </div>
-          {tree.map((root) => (
-            <div key={root.key} className="s1-xr-navgroup">
-              <button
-                className={`s1-xr-node s1-xr-node--root${root.toReview === 0 ? " is-dim" : ""}${nodeKey === root.key ? " is-on" : ""}`}
-                type="button"
-                onClick={() => {
-                  setExpanded((s) => {
-                    const next = new Set(s);
-                    if (next.has(root.key)) next.delete(root.key);
-                    else next.add(root.key);
-                    return next;
-                  });
-                  selectNode(root.key);
-                }}
-              >
-                <span className="s1-xr-caret">{expanded.has(root.key) ? "▾" : "▸"}</span>
-                <span className="s1-xr-node__label">{root.label}</span>
-                <span className="s1-xr-node__count">{root.toReview === 0 ? "✓" : root.toReview}</span>
-              </button>
-              {expanded.has(root.key)
-                ? root.children.map((child) => (
-                    <button
-                      key={child.key}
-                      className={`s1-xr-node s1-xr-node--child${child.toReview === 0 ? " is-dim" : ""}${nodeKey === child.key ? " is-on" : ""}`}
-                      type="button"
-                      onClick={() => selectNode(child.key)}
-                    >
-                      <span className="s1-xr-node__label">{child.label}</span>
-                      <span className="s1-xr-node__count">{child.toReview === 0 ? "✓" : child.toReview}</span>
-                    </button>
-                  ))
-                : null}
-            </div>
-          ))}
-        </aside>
-        {panes.list ? (
-          <div className="s1-xr-edge s1-xr-edge--list">
-            <PaneToggle side="list" folded onToggle={() => togglePane("list")} />
-            <button className="s1-linklike s1-xr-edge__back" type="button" aria-label={`Back to ${backLabel}`} onClick={onBack}>
-              ‹
-            </button>
-          </div>
-        ) : null}
-
+      <div className="s1-xr-grid">
         {/* Values */}
         <div className="s1-xr-values" ref={valuesPane} tabIndex={-1} onKeyDown={onListKey}>
-          {facts && tab === "facts" ? (
-            <div className="s1-xr-pane-bar s1-xr-pane-bar--end">
-              <PaneToggle side="panel" folded={false} onToggle={() => togglePane("panel")} />
-            </div>
-          ) : null}
           {facts ? (
             <div className="s1-xr-tabs s1-ws-factabs s1-ws-factabs--seg" role="tablist" aria-label="What was read from this document">
               {(["values", "facts"] as const).map((key) => (
@@ -997,15 +865,14 @@ export function ExtractionReview({
             <div className="s1-xr-vhead__top">
               <div className="s1-xr-vhead__title">
                 <span className="s1-xr-vhead__context">Reviewing</span>
-                <h2>{nodeHeaderLabel(nodeKey, engagement)}</h2>
+                <h2>{lineLabel ?? facilityLabel(selected ?? items[0], engagement)}</h2>
               </div>
               <div className="s1-xr-vhead__tools">
-                {selected ?? nodeValues[0] ? (
+                {selected ?? items[0] ? (
                   <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
                     <Plus aria-hidden /> Add a value
                   </button>
                 ) : null}
-                <PaneToggle side="panel" folded={false} onToggle={() => togglePane("panel")} />
               </div>
             </div>
             {typeItem ? <AiTypeNote item={typeItem} /> : null}
@@ -1043,19 +910,14 @@ export function ExtractionReview({
             ) : null}
           </div>
 
-          {unreadDocument && !selectedId ? (
-            <p className="s1-xr-unread" role="status">
-              No values were read from <strong>{unreadDocument}</strong>. The cards below are the other documents here.
-            </p>
-          ) : null}
 
-          {adding && (selected ?? nodeValues[0]) ? (
+          {adding && (selected ?? items[0]) ? (
             <AddValueForm
-              fields={onPersistAdd ? addableFields(items, (selected ?? nodeValues[0]).documentId, (selected ?? nodeValues[0]).recordIndex ?? null) : undefined}
-              base={(selected ?? nodeValues[0]) as ReviewValue}
-              suggestions={[...new Set(items.filter((x) => x.documentType === (selected ?? nodeValues[0])?.documentType).map((x) => x.whatItIs))]}
+              fields={onPersistAdd ? addableFields(items, (selected ?? items[0]).documentId, (selected ?? items[0]).recordIndex ?? null) : undefined}
+              base={(selected ?? items[0]) as ReviewValue}
+              suggestions={[...new Set(items.filter((x) => x.documentType === (selected ?? items[0])?.documentType).map((x) => x.whatItIs))]}
               onCancel={() => setAdding(false)}
-              onAdd={(entry) => addValue((selected ?? nodeValues[0]) as ReviewValue, entry)}
+              onAdd={(entry) => addValue((selected ?? items[0]) as ReviewValue, entry)}
             />
           ) : null}
 
@@ -1144,7 +1006,7 @@ export function ExtractionReview({
                   </div>
                   {(() => {
                     const docId = group.values[0]?.documentId;
-                    const pages = [...new Set(nodeValues.filter((x) => x.documentId === docId).map((x) => x.page))].sort((a, b) => a - b);
+                    const pages = [...new Set(items.filter((x) => x.documentId === docId).map((x) => x.page))].sort((a, b) => a - b);
                     if (pages.length < 2) return null;
                     return (
                       <div className="s1-xr-pages" role="group" aria-label="Values by page">
@@ -1164,11 +1026,11 @@ export function ExtractionReview({
                             aria-pressed={pageFilter === n}
                             onClick={() => {
                               setPageFilter(n);
-                              const first = nodeValues.find((x) => x.documentId === docId && x.page === n);
+                              const first = items.find((x) => x.documentId === docId && x.page === n);
                               if (first) setSelectedId(first.id);
                             }}
                           >
-                            p.{n} <span>{nodeValues.filter((x) => x.documentId === docId && x.page === n).length}</span>
+                            p.{n} <span>{items.filter((x) => x.documentId === docId && x.page === n).length}</span>
                           </button>
                         ))}
                       </div>
@@ -1205,12 +1067,6 @@ export function ExtractionReview({
             </>
           )}
         </div>
-
-        {panes.panel ? (
-          <div className="s1-xr-edge s1-xr-edge--panel">
-            <PaneToggle side="panel" folded onToggle={() => togglePane("panel")} />
-          </div>
-        ) : null}
 
         {/* Source */}
         <aside className="s1-xr-source" aria-label="Source">
@@ -1910,12 +1766,11 @@ function SourcePane({
   const setPage = (nextPage: number) => setPageState({ id: value.id, page: nextPage });
   return (
     <div className="s1-xr-src">
+      {/* The document's name is the panel's title. */}
+      {realPage && value.reviewToken ? null : (
       <div className="s1-xr-src-head">
         <div className="s1-xr-src-info">
-          <div className="s1-xr-src-fn">{value.filename}</div>
-          {realPage && value.reviewToken ? null : (
-            <div className="s1-muted">{realPage ? "Click a highlighted figure to review it." : "Highlight unavailable for this value."}</div>
-          )}
+          <div className="s1-muted">{realPage ? "Click a highlighted figure to review it." : "Highlight unavailable for this value."}</div>
         </div>
         {value.sourceKind !== "text" && !realPage && !value.span ? (
           <div className="s1-xr-pager">
@@ -1934,6 +1789,7 @@ function SourcePane({
           </div>
         ) : null}
       </div>
+      )}
       <div className="s1-xr-src-body">
         {realPage ? (
           <div className="s1-xr-page s1-xr-realpage">{realPage}</div>
@@ -2031,159 +1887,14 @@ function SheetView({ value }: { value: ReviewValue }) {
   );
 }
 
-/* =============================== tree helpers =============================== */
+/* =============================== helpers =============================== */
 
-interface TreeNode {
-  key: string;
-  label: string;
-  toReview: number;
-  children: Array<{ key: string; label: string; toReview: number }>;
+/** Whose values these are, over the cards. */
+function facilityLabel(v: ReviewValue, engagement: EngagementConfig): string {
+  if (v.entityLevel) return "Entity-level";
+  if (v.notYetKnown) return "Not yet known";
+  return engagement.facilities.find((f) => f.facilityId === v.facilityId)?.name ?? "Facility";
 }
-
-function buildTree(items: ReviewValue[], engagement: EngagementConfig): TreeNode[] {
-  const nodes: TreeNode[] = [];
-  const toReview = (vs: ReviewValue[]) => vs.filter((v) => v.reviewState === "to_review").length;
-
-  // Entity-level first (spec: node at the top).
-  const entity = items.filter((v) => v.entityLevel);
-  if (entity.length) {
-    const children: TreeNode["children"] = [];
-    const sections: Array<["general" | "scope1" | "scope2", string]> = [
-      ["general", "General"],
-      ["scope1", "Scope 1"],
-      ["scope2", "Scope 2"],
-    ];
-    sections.forEach(([s, label]) => {
-      const vs = entity.filter((v) => v.section === s);
-      if (vs.length) children.push({ key: `E|S:${s}`, label, toReview: toReview(vs) });
-    });
-    const typed = entity.filter((v) => !v.section);
-    distinct(typed.map((v) => v.documentType)).forEach((t) => {
-      const vs = typed.filter((v) => v.documentType === t);
-      children.push({ key: `E|T:${t}`, label: t, toReview: toReview(vs) });
-    });
-    nodes.push({ key: "E", label: "Entity-level", toReview: toReview(entity), children });
-  }
-
-  // Facilities in Setup order.
-  engagement.facilities.forEach((f) => {
-    const vs = items.filter((v) => v.facilityId === f.facilityId && !v.entityLevel && !v.notYetKnown);
-    if (!vs.length) return;
-    const children = distinct(vs.map((v) => v.documentType)).map((t) => {
-      const tv = vs.filter((v) => v.documentType === t);
-      return { key: `F:${f.facilityId}|T:${t}`, label: t, toReview: toReview(tv) };
-    });
-    nodes.push({ key: `F:${f.facilityId}`, label: f.name, toReview: toReview(vs), children });
-  });
-
-  // Not yet known last.
-  const nyk = items.filter((v) => v.notYetKnown);
-  if (nyk.length) {
-    const children = distinct(nyk.map((v) => v.documentType)).map((t) => {
-      const tv = nyk.filter((v) => v.documentType === t);
-      return { key: `N|T:${t}`, label: t, toReview: toReview(tv) };
-    });
-    nodes.push({ key: "N", label: "Not yet known", toReview: toReview(nyk), children });
-  }
-
-  return nodes;
-}
-
-function flattenSelectableNodes(tree: TreeNode[]): string[] {
-  const out: string[] = [];
-  tree.forEach((root) => {
-    out.push(root.key);
-    root.children.forEach((c) => out.push(c.key));
-  });
-  return out;
-}
-
-function valuesForNode(items: ReviewValue[], key: string): ReviewValue[] {
-  if (!key) return [];
-  if (key === "E") return items.filter((v) => v.entityLevel);
-  if (key === "N") return items.filter((v) => v.notYetKnown);
-  if (key.startsWith("E|S:")) {
-    const s = key.slice(4);
-    return items.filter((v) => v.entityLevel && v.section === s);
-  }
-  if (key.startsWith("E|T:")) {
-    const t = key.slice(4);
-    return items.filter((v) => v.entityLevel && !v.section && v.documentType === t);
-  }
-  if (key.startsWith("N|T:")) {
-    const t = key.slice(4);
-    return items.filter((v) => v.notYetKnown && v.documentType === t);
-  }
-  if (key.includes("|T:")) {
-    const [fac, typePart] = key.split("|T:");
-    const fid = fac.slice(2);
-    return items.filter((v) => v.facilityId === fid && !v.entityLevel && !v.notYetKnown && v.documentType === typePart);
-  }
-  if (key.startsWith("F:")) {
-    const fid = key.slice(2);
-    return items.filter((v) => v.facilityId === fid && !v.entityLevel && !v.notYetKnown);
-  }
-  return [];
-}
-
-function nodeKeyForValue(v: ReviewValue): string {
-  if (v.entityLevel) return v.section ? `E|S:${v.section}` : `E|T:${v.documentType}`;
-  if (v.notYetKnown) return `N|T:${v.documentType}`;
-  return `F:${v.facilityId}|T:${v.documentType}`;
-}
-
-function rootKeyOf(v: ReviewValue): string {
-  if (v.entityLevel) return "E";
-  if (v.notYetKnown) return "N";
-  return `F:${v.facilityId}`;
-}
-
-/**
- * Resolve the initial selection. Prefer the exact document's value; otherwise
- * the node the clicked row maps to; otherwise that node's root; otherwise the
- * first value. So every Workspace row deep-links to the right place.
- */
-function resolveInitial(
-  items: ReviewValue[],
-  docId: string | null | undefined,
-  nodeKeyHint: string | undefined,
-  valueId?: string
-): { nodeKey: string; valueId: string | null; rootKey: string | null } {
-  if (!items.length) return { nodeKey: "", valueId: null, rootKey: null };
-  const byValue = valueId ? items.find((v) => v.id === valueId) : undefined;
-  if (byValue) return { nodeKey: nodeKeyForValue(byValue), valueId: byValue.id, rootKey: rootKeyOf(byValue) };
-  const byDoc = docId ? items.find((v) => v.documentId === docId) : undefined;
-  if (byDoc) return { nodeKey: nodeKeyForValue(byDoc), valueId: byDoc.id, rootKey: rootKeyOf(byDoc) };
-  if (nodeKeyHint) {
-    const atHint = valuesForNode(items, nodeKeyHint);
-    if (atHint.length) {
-      const f = atHint.find((v) => v.reviewState === "to_review") ?? atHint[0];
-      return { nodeKey: nodeKeyHint, valueId: f.id, rootKey: rootKeyFromNode(nodeKeyHint) };
-    }
-    const root = rootKeyFromNode(nodeKeyHint);
-    const atRoot = valuesForNode(items, root);
-    if (atRoot.length) {
-      const f = atRoot.find((v) => v.reviewState === "to_review") ?? atRoot[0];
-      return { nodeKey: root, valueId: f.id, rootKey: root };
-    }
-  }
-  const first = items[0];
-  return { nodeKey: nodeKeyForValue(first), valueId: first.id, rootKey: rootKeyOf(first) };
-}
-
-function rootKeyFromNode(key: string): string {
-  if (key.startsWith("E")) return "E";
-  if (key.startsWith("N")) return "N";
-  return key.split("|")[0];
-}
-
-function nodeHeaderLabel(key: string, engagement: EngagementConfig): string {
-  if (key === "E" || key.startsWith("E|")) return "Entity-level";
-  if (key === "N" || key.startsWith("N|")) return "Not yet known";
-  const fid = key.slice(2).split("|")[0];
-  return engagement.facilities.find((f) => f.facilityId === fid)?.name ?? "Facility";
-}
-
 
 /** The scopes a reading feeds, as chips: location- and market-based share one, whether they
  *  come as two values (the demo) or one value placed in both (a backend quantity). */

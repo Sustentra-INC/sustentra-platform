@@ -973,28 +973,6 @@ select:focus-visible,
    all values resolve to existing tokens (no raw px in this file).
    ========================================================================== */
 .s1-xr { padding: 0; }
-.s1-xr-grid {
-  display: grid; grid-template-columns: var(--rail-width) minmax(0, 1fr) 21rem;
-  height: 78vh; min-height: 32rem; border: var(--border-hairline); border-radius: var(--radius-card);
-  overflow: hidden; background: var(--sf-card);
-}
-.s1-xr-nav { border-right: var(--border-hairline); overflow-y: auto; padding: var(--sp-2) 0; }
-.s1-xr-back { display: block; padding: var(--sp-2) var(--sp-4); }
-.s1-xr-navgroup { display: flex; flex-direction: column; }
-.s1-xr-node {
-  display: flex; align-items: center; gap: var(--sp-2); width: 100%; text-align: left;
-  background: none; border: none; cursor: pointer; color: var(--ink); font: inherit;
-  font-size: var(--text-sm); padding: var(--sp-1) var(--sp-4);
-}
-.s1-xr-node:hover { background: var(--sf-sunken); }
-.s1-xr-node--root { font-weight: var(--weight-strong); }
-.s1-xr-node--child { padding-left: var(--sp-6); color: var(--ink-2); }
-.s1-xr-node.is-on { background: var(--state-active-bg); box-shadow: inset var(--nav-current-marker-width) 0 0 var(--state-active-fg); }
-.s1-xr-node.is-dim { color: var(--ink-3); }
-.s1-xr-caret { width: var(--sp-3); color: var(--ink-3); font-size: var(--text-sm); }
-.s1-xr-node__label { flex: 1; }
-.s1-xr-node__count { font-variant-numeric: tabular-nums; color: var(--ink-3); font-size: var(--text-sm); }
-.s1-xr-node.is-dim .s1-xr-node__count { color: var(--state-resolved-fg); }
 
 .s1-xr-values { overflow-y: auto; padding: 0 var(--sp-4) var(--sp-5); }
 .s1-xr-vhead { position: sticky; top: 0; background: var(--sf-card); padding: var(--sp-3) 0; border-bottom: var(--border-hairline); z-index: 2; }
@@ -1227,10 +1205,6 @@ select:focus-visible,
 .s1-table td { padding: var(--sp-3); }
 
 /* ---- Extraction Review: the hero. Give every pane real space. ---- */
-.s1-xr-grid { grid-template-columns: 17rem minmax(0, 1fr) 27rem; height: 80vh; min-height: 40rem; border-radius: 0.9rem; }
-.s1-xr-nav { padding: var(--sp-3) 0; }
-.s1-xr-node { padding: var(--sp-2) var(--sp-4); }
-.s1-xr-node--child { padding-left: var(--sp-6); }
 .s1-xr-values { padding: 0 var(--sp-5) var(--sp-6); }
 .s1-xr-vhead { padding: var(--sp-4) 0; }
 .s1-xr-vhead h2 { font-size: var(--text-md); }
@@ -1251,7 +1225,6 @@ select:focus-visible,
 .s1-band { border-radius: 0.75rem; padding: var(--sp-5); }
 
 /* Polish tweaks: rebalance Extraction columns, keep card actions on one line */
-.s1-xr-grid { grid-template-columns: 16rem minmax(0, 1fr) 25rem; }
 .s1-xr-actions .s1-button { padding: var(--sp-1) var(--sp-3); }
 /* Card actions wrap inside the card instead of spilling over its edge. */
 .s1-xr-actions { flex-wrap: wrap; align-items: center; }
@@ -1398,7 +1371,6 @@ select:focus-visible,
   .s1-table-wrap { overflow-x: auto; }
   .s1-table { table-layout: auto; min-width: 44rem; }  /* scroll the table, not the page */
   .s1-button, .s1-tab, .s1-ws-factab, .s1-cr-filter, .s1-actlog__kind, .s1-cv__tab { min-height: 2.75rem; }
-  .s1-xr-grid { grid-template-columns: 1fr; height: auto; }
   .s1-setup-grid { grid-template-columns: 1fr; }
   .s1-setup-inline { flex-wrap: wrap; }
 }
@@ -1412,16 +1384,9 @@ select:focus-visible,
    Check coverage — professional line icons + status tiles (no emoji).
    ========================================================================== */
 
-/* ===================================================================
-   Full-screen Extraction Review — document centre stage, matching on the
-   right, navigator on the left. Runs outside the rail/nav chrome.
-   ========================================================================== */
-/* Keep the process nav on top so extraction is part of the flow, not a dead end */
-
-/* Reorder panes: navigator (1) · document (2) · matching (3) */
-.s1-xr-nav { order: 1; }
-.s1-xr-source { order: 2; }
-.s1-xr-values { order: 3; }
+/* Document review one value at a time: the document (1), its values (2). */
+.s1-xr-source { order: 1; }
+.s1-xr-values { order: 2; }
 
 /* Document pane — the PDF, centre stage on its own light ground */
 .s1-xr-source {
@@ -1632,22 +1597,6 @@ html { font-size: 82%; }
 
 
 /* activity feed */
-
-/* ===================================================================
-   Extraction inside the chrome — document centre, matching right, navigator
-   left. The rail and the step-header stay exactly where they are on every
-   other screen, so entering/leaving extraction never shifts the layout.
-   ========================================================================== */
-.s1-xr-grid {
-  grid-template-columns: 17rem minmax(0, 1fr) 26rem;
-  height: calc(100vh - 9rem); min-height: 34rem;
-  border: var(--border-hairline); border-radius: var(--radius-card); overflow: hidden;
-}
-
-/* Extraction stacks on a phone (must come after the grid rule above). */
-@media (max-width: 48rem) {
-  .s1-xr-grid { grid-template-columns: 1fr; height: auto; min-height: 0; overflow: visible; }
-}
 
 /* ===================================================================
    Vivian feedback: collapsible rail, un-cut table headers, real modal backdrop.
@@ -3585,7 +3534,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-xr-key { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-3); padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); color: var(--ink-2); background: var(--sf-page); border: var(--border-hairline); border-radius: var(--radius-input); }
 .s1-xr-key__count { font-size: var(--text-sm); color: var(--ink-2); }
 .s1-xr-key__count strong { color: var(--ink); font-weight: var(--weight-strong); }
-.s1-xr-key__keys { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
 .s1-xr-key__top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .s1-xr-key__pick { flex: none; }
 
@@ -3974,8 +3922,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-sch-head__open { height: var(--page-action-h); gap: var(--sp-1-5); border-radius: var(--r-card-sm); font-size: var(--text-md); font-weight: var(--weight-strong); }
 .s1-sch-head__open { padding: 0 var(--sp-4); }
 
-.s1-sch-top { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: stretch; }
-.s1-sch-top .s1-panel, .s1-sch .s1-panel { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
+.s1-sch .s1-panel { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
 .s1-sch .s1-panel { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
 .s1-sch .s1-panel h2 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-strong); }
 /* Accepted values: one row per record; pending rows tinted with a state pill. */
@@ -3985,39 +3932,34 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-sch-vals__note { margin: 0; font-size: var(--text-sm); color: var(--ink-3); }
 .s1-sch-vals__empty { margin: 0; padding: var(--card-pad-lg); font-size: var(--text-base); color: var(--ink-3); }
 .s1-sch-values { overflow-x: auto; }
-.s1-sch-values .s1-table { min-width: var(--sch-table-min-w); table-layout: fixed; border-collapse: collapse; }
+.s1-sch-values .s1-table { table-layout: auto; min-width: var(--sch-table-min-w); border-collapse: collapse; }
 .s1-sch-values .s1-table th {
-  position: static; height: auto; padding: var(--sp-2) var(--sp-1-5); background: var(--sf-sunken); border-bottom: 0;
+  position: static; height: auto; padding: var(--sp-2) var(--sp-3); background: var(--sf-sunken); border-bottom: 0; text-align: left; white-space: nowrap;
   font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); text-transform: none; letter-spacing: 0;
 }
 .s1-sch-values .s1-table td {
-  height: var(--table-row-h-lg); padding: 0 var(--sp-1-5); vertical-align: middle;
+  height: var(--table-row-h-lg); padding: var(--sp-2) var(--sp-3); vertical-align: middle;
   border-bottom: 0; border-top: var(--hairline-width) solid var(--sf-inset);
-  font-size: var(--text-base); color: var(--ink);
+  font-size: var(--text-base); font-weight: var(--weight-regular); color: var(--ink); font-variant-numeric: tabular-nums;
 }
 .s1-sch-values .s1-table th:first-child, .s1-sch-values .s1-table td:first-child { padding-left: var(--card-pad-lg); }
 .s1-sch-values .s1-table th:last-child, .s1-sch-values .s1-table td:last-child { padding-right: var(--card-pad-lg); }
-.s1-sch-values .s1-table th.s1-num, .s1-sch-values .s1-table td.s1-num { text-align: right; }
 .s1-sch-values .s1-table tbody tr:hover { background: var(--accent-softer); }
-.s1-sch-values .s1-table tr.s1-sch-row--pending td { background: var(--ws-gr-warn-bg); }
-.s1-sch-values__days { width: var(--sch-col-days); }
-.s1-sch-values .s1-table td.s1-sch-values__days { color: var(--ink-2); }
-.s1-sch-values__doc { width: var(--sch-col-doc); }
-.s1-sch-values__period { font-weight: var(--weight-medium); }
-/* Service period never squeezes: a floor, otherwise its 1.4 share of the flexible columns. */
-.s1-sch-values .s1-table th.s1-sch-values__period { width: max(var(--sch-col-period-min), 24%); }
-.s1-sch-values__period > span:first-child { margin-right: var(--sp-2); white-space: nowrap; }
+.s1-sch-values__line { display: block; line-height: var(--leading-body); white-space: nowrap; }
+.s1-sch-values__line--long { white-space: normal; overflow-wrap: anywhere; }
+.s1-sch-values__period > .s1-linklike, .s1-sch-values__period > span:first-child { white-space: nowrap; }
+.s1-sch-values__period > * { margin-right: var(--sp-2); }
 .s1-sch-values__period .s1-state { vertical-align: middle; }
-.s1-sch-values__qty { font-size: var(--text-md); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; }
-.s1-sch-values__unit { font-weight: var(--weight-medium); color: var(--ink-3); }
+.s1-sch-values__text { white-space: pre-line; overflow-wrap: anywhere; }
+/* Source and Accepted by: icons, narrow, at the far right. */
+.s1-sch-values .s1-table th.s1-sch-values__icon, .s1-sch-values .s1-table td.s1-sch-values__icon { width: var(--sch-col-icon); text-align: center; }
+.s1-sch-values__btn { display: inline-flex; align-items: center; justify-content: center; width: var(--icon-btn-quiet-size); height: var(--icon-btn-quiet-size); padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ink-2); }
+button.s1-sch-values__btn { color: var(--accent); cursor: pointer; }
+button.s1-sch-values__btn:hover { background: var(--accent-soft); }
+.s1-sch-values__btn:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.s1-sch-values__tip { position: fixed; z-index: 90; margin-top: var(--sp-1); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-xs); background: var(--ink); color: var(--on-brand); font-size: var(--text-sm); white-space: nowrap; pointer-events: none; }
 .s1-sch-row__flag { font-size: var(--text-sm); font-weight: var(--weight-regular); color: var(--ink-3); }
-.s1-sch-who { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--ink-2); }
-.s1-sch-who__at { color: var(--ink-3); }
-/* The file name in the values table: the shared document link, with its icon and one clipped line. */
-.s1-sch-doclink { display: inline-flex; align-items: center; gap: var(--sp-1-5); max-width: 100%; min-width: 0; }
-.s1-sch-doclink svg { flex: none; }
-.s1-sch-doclink span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Line history: folded by default; who, what, when per event. */
+.s1-sch-values .s1-linklike { font-size: inherit; text-align: left; }
 .s1-sch-hist { padding: var(--sp-4-5) var(--card-pad-lg); border-radius: var(--r-lg); background: var(--sf-card); box-shadow: var(--shadow-card-soft); }
 .s1-sch-hist summary { display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; list-style: none; border-radius: var(--r-sm); }
 .s1-sch-hist summary::-webkit-details-marker { display: none; }
@@ -4037,10 +3979,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Staging additions on the data point review: the waiting notice, values that open their page, and a header that stays
    while the windowed table scrolls. */
 .s1-sch-waiting { margin: 0; font-size: var(--text-sm); }
-.s1-sch-nopage { font-size: var(--text-sm); }
-.s1-sch-values .s1-linklike { font-size: inherit; text-align: right; }
-.s1-sch-values { max-height: 22rem; overflow: auto; }
-.s1-sch-values .s1-table thead th { position: sticky; top: 0; z-index: 1; }
 .s1-chip { display: inline-block; padding: 0 var(--sp-2); font-size: var(--text-sm); font-weight: var(--weight-regular); color: var(--ink-2); background: var(--sf-sunken); border: var(--border-hairline); border-radius: var(--radius-chip); white-space: nowrap; }
 .s1-et-bar { align-items: center; justify-content: space-between; }
 .s1-et-bar__fold { display: inline-flex; gap: var(--sp-1); }
@@ -4072,13 +4010,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 
 
 
-/* Extraction review navigator: group titles strong, counts regular small figures on the right. */
-.s1-xr-node { align-items: baseline; padding: var(--sp-2) var(--sp-4); font-size: var(--text-md); line-height: var(--leading-tight); }
-.s1-xr-node--root { font-weight: var(--weight-strong); }
-.s1-xr-node--child { padding-left: calc(var(--sp-4) + var(--sp-3) + var(--sp-2)); font-weight: var(--weight-regular); }
-.s1-xr-node__label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.s1-xr-node__count, .s1-xr-node--root .s1-xr-node__count { flex: none; min-width: var(--sp-5); font-size: var(--text-sm); font-weight: var(--weight-regular); color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
-.s1-xr-node.is-dim .s1-xr-node__count { color: var(--state-resolved-fg); }
 
 /* Document column: the page uses the column. A sheet fills it (and scrolls inside itself when
    wider); a page or image scales to it up to a sensible limit. No empty gutters. */
@@ -4447,20 +4378,15 @@ button.s1-ai__ref:active { transform: scale(0.97); }
    Document view — frame, icon rail, navigator (Ticket 7, sections 2–5)
    ========================================================================== */
 
-/* Step 2 — Page frame: extraction takes the full shell main area, no page scroll */
-.s1-shell > .s1-main:has(.s1-xr) { padding: 0; display: flex; flex-direction: column; overflow: hidden; height: 100vh; }
-/* The document view fills the window: the top row and context bar keep the same gutter as its panels. */
-.s1-shell > .s1-main:has(.s1-xr) > .s1-toprow { flex: none; margin: var(--sp-3) var(--sp-3) var(--sp-3) 0; }
-.s1-shell > .s1-main:has(.s1-xr) > .s1-ctx { flex: none; margin: 0 var(--sp-3) 0 0; }
+/* Step 2 — The document view's panel holds it: the document, and its values on the right. */
 .s1-xr { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+/* A document with no values to list: the reason, then the document. */
+.s1-xr.s1-xr--plain { flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); overflow: auto; }
+.s1-xr--plain > * { flex: none; }
+.s1-xr--plain > .s1-xr-unread { margin: 0; }
 .s1-xr-grid {
-  flex: 1; min-width: 0; display: grid;
-  grid-template-columns: clamp(var(--xr-nav-min), 18vw, var(--xr-nav-w)) minmax(0, 1fr) clamp(var(--xr-panel-min), 28vw, var(--xr-panel-w));
-  column-gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-3) var(--sp-3) 0;
-  /* As tall as the space left under the top rows, padding included: nothing hangs below the window. */
-  height: auto; min-height: 0; box-sizing: border-box;
-  border: none; border-radius: 0; background: transparent; overflow: hidden;
+  flex: 1; min-width: 0; min-height: 0; box-sizing: border-box; display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(var(--xr-panel-w), 1fr); column-gap: var(--sp-4); padding: var(--sp-4); overflow: hidden;
 }
 
 /* Step 3 — Collapsed icon rail: 72 px, centered 44 px items */
@@ -4473,30 +4399,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   width: var(--icon-btn-lg); height: var(--icon-btn-lg);
   padding: 0; border-radius: var(--r-card-sm); margin: 0 auto;
 }
-
-/* Step 4 — Document navigator: 240 px card panel */
-.s1-xr-nav {
-  border-right: none; overflow-y: auto;
-  background: var(--sf-card); border-radius: var(--r-lg);
-  box-shadow: var(--shadow-card-soft);
-}
-.s1-xr-back {
-  display: inline-flex; align-items: center; gap: var(--sp-1-5);
-  height: var(--button-h-sm); padding: 0 var(--sp-2-5) 0 var(--sp-1-5);
-  border-radius: var(--r-seg); background: var(--sf-page);
-  color: var(--ink-2); font-size: var(--text-base); font-weight: var(--weight-strong);
-  margin: var(--sp-3) var(--sp-3) var(--sp-2);
-  text-decoration: none; border: 0; cursor: pointer;
-}
-.s1-xr-back:hover { background: var(--accent-softer); color: var(--ink); }
-.s1-xr-node {
-  min-height: var(--row-height-compact);
-  padding: var(--sp-1-5) var(--sp-2-5);
-  border-radius: var(--r-seg);
-  font-size: var(--text-base);
-}
-.s1-xr-node--child { padding-left: var(--sp-5); }
-.s1-xr-node__count { font-size: var(--text-sm); font-weight: var(--weight-strong); }
 
 /* Step 5 — Document viewer shell */
 .s1-xr-source {
@@ -4511,11 +4413,10 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   box-shadow: var(--shadow-card-soft);
 }
 
-/* Mobile: flatten extraction when shell stacks to vertical */
+/* Mobile: the document over its values */
 @media (max-width: 48rem) {
-  .s1-shell > .s1-main:has(.s1-xr) { height: auto; overflow: visible; }
-  .s1-xr { flex-direction: column; overflow: visible; }
-  .s1-xr-grid { grid-template-columns: 1fr; min-height: 0; overflow: visible; padding: var(--sp-3); row-gap: var(--sp-3); column-gap: 0; }
+  .s1-xr { overflow: auto; }
+  .s1-xr-grid { grid-template-columns: 1fr; row-gap: var(--sp-3); column-gap: 0; padding: var(--sp-3); overflow: visible; }
 }
 
 /* ============================================================
@@ -4568,7 +4469,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   height: auto;
   min-height: 0;
   padding: var(--sp-half) var(--sp-2);
-  margin: 0 calc(-1 * var(--sp-2));
+  margin: 0; /* the chip's own padding is the cell's: its words line up with the cells round it */
   border-radius: var(--r-xs);
 }
 
@@ -4937,18 +4838,9 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 
 
 /* ===================================================================
-   Document review (9 Dec): the list and the review panel fold to their edge, and
-   the header over the cards (counts, key, card) sits on one grid.
+   Document review, one value at a time: the header over the cards (counts, key, card) sits on one grid.
    ========================================================================== */
-.s1-xr-pane-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding-right: var(--sp-2); }
-.s1-xr-pane-bar--end { justify-content: flex-end; padding: var(--sp-2) 0 0; }
-.s1-xr-pane-bar .s1-xr-back { flex: 1; min-width: 0; }
-.s1-xr-pane-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--button-h-sm); height: var(--button-h-sm); padding: 0; color: var(--ink-3); background: none; border: 0; border-radius: var(--r-sm); cursor: pointer; }
-.s1-xr-pane-toggle:hover { color: var(--accent); background: var(--accent-softer); }
-.s1-xr-pane-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-xr-vhead__tools { display: flex; align-items: center; gap: var(--sp-2); }
-.s1-xr-edge { display: none; }
-.s1-xr-edge__back { padding: 0; font-size: var(--text-md); }
 
 /* Header over the cards: one column, one gap, every box the full width of the panel. */
 .s1-xr-vhead { display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -4960,18 +4852,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-xr-vhead .s1-explain__btn { padding: 0; font-weight: var(--weight-strong); color: var(--accent); text-align: left; background: none; border: 0; }
 .s1-xr-vhead .s1-ai-facility { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 
-@media (min-width: 48.01rem) {
-  .s1-xr-grid--list-folded { grid-template-columns: calc(var(--icon-btn-lg) + var(--sp-2)) minmax(0, 1fr) clamp(var(--xr-panel-min), 28vw, var(--xr-panel-w)); }
-  .s1-xr-grid--panel-folded { grid-template-columns: clamp(var(--xr-nav-min), 18vw, var(--xr-nav-w)) minmax(0, 1fr) calc(var(--icon-btn-lg) + var(--sp-2)); }
-  .s1-xr-grid--list-folded.s1-xr-grid--panel-folded { grid-template-columns: calc(var(--icon-btn-lg) + var(--sp-2)) minmax(0, 1fr) calc(var(--icon-btn-lg) + var(--sp-2)); }
-  .s1-xr-grid--list-folded > .s1-xr-nav, .s1-xr-grid--panel-folded > .s1-xr-values { display: none; }
-  .s1-xr-edge { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding-top: var(--sp-2); background: var(--sf-card); border-radius: var(--r-card); }
-  .s1-xr-edge--list { order: 1; }
-  .s1-xr-edge--panel { order: 3; }
-}
-@media (max-width: 48rem) {
-  .s1-xr-pane-toggle, .s1-xr-edge { display: none; }
-}
 /* Methodology review, box by box: the header's buttons, the box's history, the marker on an edited field. */
 .s1-mb-boxhead { justify-content: space-between; }
 .s1-mb-boxactions { justify-content: flex-end; }

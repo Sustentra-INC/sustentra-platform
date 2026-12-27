@@ -105,7 +105,7 @@ interface EvidenceWorkspaceProps {
   /** Lifts manual edits (set type/facility, note, withdraw, mark relationship)
    *  to app state so they survive navigation. Same pattern as the other stores. */
   onEvidenceChange: (updater: (cur: EvidenceItem[]) => EvidenceItem[]) => void;
-  onOpenExtraction: (documentId: string) => void;
+  onOpenExtraction: (documentId: string, lineKey?: string) => void;
   onOpenRequests?: () => void;
   onOpenSetup?: () => void;
   onOpenMethodology?: () => void;
@@ -1219,7 +1219,7 @@ function RowMenu({
 
 /* ======================= Add to requests target ======================= */
 
-function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequestsTarget {
+export function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequestsTarget {
   const facility = facilityLabel(item);
   const period = periodLabel(item);
   const arrival = item.answeredRequestNumber != null ? `Answered request ${item.answeredRequestNumber}` : "Uploaded";

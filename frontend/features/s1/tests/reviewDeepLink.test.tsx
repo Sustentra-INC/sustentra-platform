@@ -46,11 +46,8 @@ function review(vs: ReviewValue[], extra: { valueId?: string; docId?: string } =
       values={vs}
       onValuesChange={vi.fn()}
       initialDocumentId={extra.docId ?? "DOC-1"}
-      initialDocumentName="kent_electric_feb.pdf"
       initialValueId={extra.valueId ?? "candidate:activity_quantity"}
-      initialNodeKey="N"
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
     />
   );
 }
@@ -59,16 +56,14 @@ const grid = (c: HTMLElement) => c.querySelector(".s1-xr-grid")!.textContent;
 afterEach(cleanup);
 
 describe("a review link opened before the workspace has loaded", () => {
-  it("shows the same document, value and node once the values arrive", () => {
+  it("shows the same document and value once the values arrive", () => {
     const mounted = render(review(values()));
     const expected = grid(mounted.container);
-    const selectedNode = mounted.container.querySelector(".s1-xr-node.is-on")?.textContent;
     mounted.unmount();
 
     const late = render(review([])); // reload: nothing loaded yet
     late.rerender(review(values())); // data arrives after mount
     expect(grid(late.container)).toBe(expected);
-    expect(late.container.querySelector(".s1-xr-node.is-on")?.textContent).toBe(selectedNode);
     expect(screen.queryByText("Select a value to open its source.")).toBeNull();
     expect(late.container.querySelectorAll(".s1-xr-card").length).toBeGreaterThan(0);
   });
@@ -97,7 +92,7 @@ describe("the real app in fixture mode", () => {
     const value = manufacturerValues[0];
     window.history.replaceState(
       null, "",
-      `/?${viewToSearch({ name: "extraction", documentId: value.documentId, mode: "snippet", valueId: value.id, nodeKey: "N" })}`
+      `/?${viewToSearch({ name: "extraction", documentId: value.documentId, mode: "snippet", valueId: value.id })}`
     );
     const { container } = render(<S1WorkpaperApp />);
     expect(container.querySelectorAll(".s1-xr-card").length).toBeGreaterThan(0);

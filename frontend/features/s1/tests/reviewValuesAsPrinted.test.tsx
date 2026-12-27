@@ -157,7 +157,6 @@ describe("a backend card as printed", () => {
           initialDocumentId="DOC-1"
           initialValueId={values[0].id}
           onSaveAsk={onSaveAsk}
-          onBack={vi.fn()}
           onPersistAccept={onPersistAccept}
           onPersistCorrect={() => Promise.resolve()}
         />

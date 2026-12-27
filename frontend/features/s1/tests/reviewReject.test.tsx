@@ -59,7 +59,6 @@ function Harness(props: {
       onValuesChange={(update) => setValues(update)}
       initialDocumentId="DOC-1"
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
       reviewerName="Rae Reviewer"
       onPersistReject={props.onPersistReject}
       onPersistAccept={props.onPersistAccept}

@@ -166,7 +166,6 @@ describe("from the extraction to the review screen", () => {
         onValuesChange={() => {}}
         initialDocumentId="DOC"
         onSaveAsk={() => {}}
-        onBack={() => {}}
         renderPage={(documentId, _span, _box, pageMarks, pick) => (
           <DocumentContentView documentId={documentId} marks={pageMarks ?? []} selectedId={pick?.selectedId ?? null}
             onPickAmong={pick?.onPickAmong} />
