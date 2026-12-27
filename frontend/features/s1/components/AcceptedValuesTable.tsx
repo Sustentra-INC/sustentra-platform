@@ -158,7 +158,9 @@ export function AcceptedValuesTable({ rows, onOpenDocument }: { rows: AcceptedRo
             <tr key={r.key}>
               <td className="s1-sch-values__period">
                 {r.period ? (
-                  r.periodAt ? <ValueLink row={r} column="Period / Date" value={{ text: r.period, at: r.periodAt }} onOpenDocument={onOpenDocument} /> : <span>{r.period}</span>
+                  <span className="s1-sch-values__line">
+                    {r.periodAt ? <ValueLink row={r} column="Period / Date" value={{ text: r.period, at: r.periodAt }} onOpenDocument={onOpenDocument} /> : r.period}
+                  </span>
                 ) : null}
                 {r.notes.map((note) => (
                   <span key={note} className="s1-sch-row__flag">

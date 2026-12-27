@@ -930,10 +930,9 @@ export function ExtractionReview({
               return (
                 <div key={group.key} className="s1-xr-group">
                   <div className="s1-xr-doc">
-                    <span className="s1-xr-doc__fn">{group.filename}</span>
                     <span className="s1-muted">{readablePeriod(group.period)}</span>
                     {group.values.length > REVIEW_CAP ? (
-                      <span className="s1-muted"> · {group.values.length} values from one file</span>
+                      <span className="s1-muted">{group.values.length} values from one file</span>
                     ) : null}
                     {(() => {
                       const docId = group.values[0]?.documentId;
@@ -1915,13 +1914,13 @@ function scopeLabels(vs: ReviewValue[]): string[] {
   return scopeChips(vs).map((chip) => chip.label);
 }
 
-function groupValues(values: ReviewValue[]): Array<{ key: string; filename: string; period: string; values: ReviewValue[] }> {
+function groupValues(values: ReviewValue[]): Array<{ key: string; period: string; values: ReviewValue[] }> {
   const map = new Map<string, ReviewValue[]>();
   values.forEach((v) => {
     const key = `${v.filename}__${v.period}`;
     map.set(key, [...(map.get(key) ?? []), v]);
   });
-  return Array.from(map.entries()).map(([key, vs]) => ({ key, filename: vs[0].filename, period: vs[0].period, values: vs }));
+  return Array.from(map.entries()).map(([key, vs]) => ({ key, period: vs[0].period, values: vs }));
 }
 
 function distinct(xs: string[]): string[] {

@@ -1,5 +1,9 @@
 # Changelog
 
+## The document panel uses the record routes (27 Dec 2026, PRO-100 to PRO-103, PRO-105)
+
+Front end only; no migration, no route or response change. Opening a document calls `GET .../documents/{document_id}/record`; edits `PUT` it, Accept posts `record/accept` and Undo accept posts `record/undo-accept`. `409 no_record_for_type` shows the value by value review in the same panel. `409 record_out_of_date` reloads the record and keeps what the reviewer typed. The Accepted values table reads `accepted_values` of the schedule.
+
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 
 No migration, no AI call, no new route, no number changes. A Scope 1 factor row's `mismatch` is now raised when an emission factor the company column holds from the workbook differs by more than 0.5% from the factor of the source the row names; it no longer depends on the workbook naming a source, and the cited source text is no longer compared. Factor rows gain `database_name` (the listed source's full name, or `null`). Issues resolved against the old comparison open again if the new one finds a difference. The page's emission factor boxes have two columns, Database and Issue ("Mismatch"), with the row's actions in the Issue cell.

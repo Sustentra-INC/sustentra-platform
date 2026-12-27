@@ -125,3 +125,7 @@
 .s1-dp-sel__group { display: block; padding: var(--sp-1-5) var(--sp-2) var(--sp-half); font-size: var(--text-xs); font-weight: var(--weight-strong); letter-spacing: 0.06em; text-transform: uppercase; color: var(--on-brand-muted); }
 .s1-dp-sel__key { flex: none; width: var(--sp-2-5); height: var(--sp-2-5); border-radius: var(--sp-half); background: var(--hl-to-review-hover); }
 .s1-dp-sel__key--reference { width: var(--sp-3); height: 0; border-radius: 0; background: none; border-bottom: 0.125rem dashed var(--on-brand-muted); }
+
+/* The value counts of today's review, narrower here than on a full page: no label is cut. */
+.s1-dp .s1-xr-filters { gap: var(--sp-1); }
+.s1-dp .s1-xr-filter { padding-inline: var(--sp-1); align-items: center; }

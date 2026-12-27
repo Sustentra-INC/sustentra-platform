@@ -396,6 +396,13 @@ function TextMark({ markRef, className, title, onPick, children, ...rest }: { ma
       className={className}
       title={title}
       aria-label={rest["aria-label"]}
+      onMouseDown={(e) => {
+        // The browser would move the focus here, and drop a selection that starts at the first letter. The keyboard still
+        // reaches it.
+        const mark = e.currentTarget;
+        mark.removeAttribute("tabindex");
+        setTimeout(() => mark.setAttribute("tabindex", "0"));
+      }}
       onClick={() => {
         // The end of a drag over the words is a selection, not a click on them.
         if (!window.getSelection()?.toString().trim()) onPick();

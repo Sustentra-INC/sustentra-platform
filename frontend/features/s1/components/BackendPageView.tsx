@@ -283,7 +283,7 @@ export function BackendPageView({
           ) : null}
         </div>
       </div>
-      {!span && !pageNote && !overlay ? <p className="s1-muted s1-pv__note">The value&rsquo;s position was not recorded; check it on the page.</p> : null}
+      {!span && !pageNote && !selectedMarkIds ? <p className="s1-muted s1-pv__note">The value&rsquo;s position was not recorded; check it on the page.</p> : null}
     </div>
   );
 }

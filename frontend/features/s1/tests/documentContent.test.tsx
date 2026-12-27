@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const content = vi.hoisted(() => ({ body: {} as unknown }));
@@ -126,6 +126,18 @@ describe("the file drawn with its values marked", () => {
     expect((await screen.findByRole("button", { name: "Select fuel, to review" })).textContent).toBe("Diesel");
     // Not in any single cell: the row number is the mark.
     expect(screen.getByRole("button", { name: "Select site, to review" }).textContent).toBe("2");
+  });
+
+  // A browser drops a selection that starts on an element as it takes the focus, so "1,975 therms" could not be
+  // selected from its first letter once the number was highlighted.
+  it("does not take the focus from the mouse, so the words in a highlight can be selected; the keyboard still reaches it", async () => {
+    content.body = { kind: "lines", truncated: false, lines: ["Natural gas used: 1,975 therms"] };
+    render(<DocumentContentView documentId="d1" marks={marks(["q", { kind: "line", line: 1 }, "1,975"])} selectedId="" onPickAmong={vi.fn()} />);
+    const mark = await screen.findByRole("button", { name: /Select q/ });
+    expect(mark.getAttribute("tabindex")).toBe("0");
+    fireEvent.mouseDown(mark);
+    expect(mark.hasAttribute("tabindex")).toBe(false);
+    await waitFor(() => expect(mark.getAttribute("tabindex")).toBe("0"));
   });
 
   it("says when the file cannot be shown", async () => {

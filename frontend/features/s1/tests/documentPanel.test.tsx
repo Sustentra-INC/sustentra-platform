@@ -170,6 +170,8 @@ describe("the panel (PRO-100)", () => {
     expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: /^\+ Add/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
+    // No value was asked for, so none is missing its place.
+    expect(screen.queryByText(/position was not recorded/)).toBeNull();
   });
 });
 
