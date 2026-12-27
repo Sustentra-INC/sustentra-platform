@@ -345,12 +345,12 @@ def document_summary(doc: DocState, loaded: Loaded, folders: Sequence[Folder],
     printed = {" ".join(str(p).split()) for r in doc.records if (p := r.best("facility_name"))}
     facility = names.get(anchor) if anchor else (printed.pop() if len(printed) == 1 else None)
     path = path_of(doc.slots, folders, decision)
-    reference = cl.in_summary_block(doc.slots)
+    reference = cl.wholly_in_summary_block(doc.slots)
     start, end = (min(starts) if starts else None), (max(ends) if ends else None)
     return {"document_id": doc.document_id, "file_name": doc.document.get("file_name"), "facility": facility,
             "period": period_label(start, end), "period_start": start.isoformat() if start else None,
             "period_end": end.isoformat() if end else None, "folder": path,
-            "accepted_values": 0 if reference else cl.tally(doc.records)["accepted"],
+            "accepted_values": cl.tally(cl.records_outside_summary_block(doc.slots, doc.records))["accepted"],
             "kind": REFERENCE if reference else SUPPORTING, "_anchor": anchor}
 
 
@@ -474,10 +474,10 @@ def placement_payload(existing: Mapping[str, Any], document_id: str, folder: Fol
 
 def old_folder(old: DocState, folders: Sequence[Folder], decision: Mapping[str, Any] | None) -> Folder | None:
     """The folder the document being replaced sits in now: its largest place that is a folder (a Block 1 document: its
-    Block 1 folder). None when it sits only in an Unassigned place (the new document then goes there too)."""
+    Block 1 folder; a split document: a place outside Block 1). None when it sits only in an Unassigned place (the new document then goes there too)."""
 
     ids = {f.folder_id for f in folders if f.folder_id}
-    for slot in sorted(old.slots, key=lambda s: -len(s.records)):
+    for slot in sorted(cl.own_slots(old.slots), key=lambda s: -len(s.records)):
         if slot.target == cl.BLOCK_SUMMARY:
             folder_id = cl.document_folder(dict(decision) if decision else None, {i for i in ids if i})
             return next((f for f in folders if folder_id and f.folder_id == folder_id), None) or \
@@ -520,7 +520,7 @@ def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapp
             continue
         # Just saved and not read yet: it is an arrival already (its values are not known), so the banner appears now.
         still_reading = not doc.records and str(doc.document.get("processing_status") or "").lower() in READING_STATES
-        waiting = None if still_reading else (0 if cl.in_summary_block(doc.slots) else cl.tally(doc.records)["to_review"])
+        waiting = None if still_reading else cl.tally(cl.records_outside_summary_block(doc.slots, doc.records))["to_review"]
         if waiting == 0 or (since and at <= since) or (dismissed_at and at <= dismissed_at):
             continue
         old_id = origin.get("replaced_document_id")

@@ -23,7 +23,7 @@ so both stay in ``GET /documents/{id}/reviews``.
 
 Writers only (``s1_writer``: org_admin, org_member; a provider_admin gets 403). Refused: an archived engagement
 (409 ``Engagement is archived.``, as the review route), a document being read (409 ``document_processing``), set aside (409
-``document_set_aside``), a Block 1 reference document (409 ``reference_document``), a locked emission category (409
+``document_set_aside``), a Block 1 reference record (409 ``reference_document``), a locked emission category (409
 ``category_locked``), a lock timeout (409 ``busy_try_again``), another org's document (404).
 
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
@@ -69,6 +69,7 @@ from backend.app.services.review_decision_service import AuditContext
 from backend.app.services.reviewed_evidence import (
     added_candidates,
     ADDED_BY_REVIEWER,
+    ReviewedRecord,
     added_record_numbers,
     items_with_added,
     record_key_of,
@@ -233,20 +234,22 @@ def _checked_value(value: str | int | float, value_type: str | None) -> str | in
     return value
 
 
-async def _checked_state(db: AsyncSession, document: dict[str, Any], user: CurrentUser, split: bool = False) -> None:
+async def _checked_state(db: AsyncSession, document: dict[str, Any], user: CurrentUser,
+                         per_record: bool = False) -> list[ReviewedRecord]:
     """The document where it stands on the Evidence page, refused when a value may not be added or taken back now.
-    ``split``: the caller leaves alone the records that sit in Block 1, so a document with others outside it is allowed."""
+    With a row in Block 1 it is refused; ``per_record``: only when all of it is there, else its records that are in
+    Block 1 are answered and the caller refuses those."""
 
     if str(document.get("processing_status") or "").lower() in READING_STATES:
         raise _refuse(409, "document_processing")
     engagement_id = document.get("engagement_id")
     if not engagement_id:
-        return
+        return []
     from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
 
     engagement = await engagement_service.get_engagement(db, str(engagement_id))
     if engagement is None:
-        return
+        return []
     document_id = str(document["document_id"])
     try:
         service = tree_api._service()
@@ -261,16 +264,20 @@ async def _checked_state(db: AsyncSession, document: dict[str, Any], user: Curre
     state = next((d for d in loaded.docs if d.document_id == document_id), None)
     if state is None:
         raise HTTPException(status_code=404, detail="Document not found.")
-    if cl.in_summary_block(state.slots) and not (split and any(s.target != cl.BLOCK_SUMMARY for s in state.slots)):
+    refused = cl.wholly_in_summary_block if per_record else cl.in_summary_block
+    if refused(state.slots):
         raise _refuse(409, "reference_document")
+    return cl.reference_records(state.slots, state.records)
 
 
-def _guard_writable(db: AsyncSession, document: dict[str, Any], user: CurrentUser, split: bool = False) -> None:
+def _guard_writable(db: AsyncSession, document: dict[str, Any], user: CurrentUser,
+                    per_record: bool = False) -> list[ReviewedRecord]:
     """Archived, being read, set aside, a reference document, a locked category: refused, in that order."""
 
     documents_api.refuse_archived_document(db, document)
-    anyio.from_thread.run(_checked_state, db, document, user, split)
+    reference = anyio.from_thread.run(_checked_state, db, document, user, per_record)
     reviews_api._refuse_if_locked(db, document, "edited", user)
+    return reference
 
 
 def stored_file(document_id: str, user: CurrentUser) -> tuple[dict[str, Any], Path]:
@@ -559,7 +566,7 @@ def add_value(
     (the record's current index) and, for a record a reviewer built, ``added_record`` (its identity)."""
 
     document = _visible_document(document_id, user)
-    _guard_writable(db, document, user)
+    reference = _guard_writable(db, document, user, per_record=True)
     service = reviews_api.current_service()
 
     results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
@@ -571,6 +578,9 @@ def add_value(
     canonical = latest.get("canonical_type_id")
     added = added_candidates(decisions)
     numbers = added_record_numbers(items_with_added(items, decisions))
+    index = payload.record_index if payload.record is None else numbers.get(payload.record)
+    if index != "new" and index in {r.record_index for r in reference}:
+        raise _refuse(409, "reference_document")
     merged = items_with_added(items, decisions)  # the decision that stands on each candidate, judged in its record
     standing = {str(i.get("candidate_id")): r.decision for i, r in zip(merged, resolve_decisions(merged, decisions))}
     fresh = f"added-{uuid4().hex[:12]}" if payload.record_index == "new" else None
@@ -673,13 +683,16 @@ def remove_value(
     value of this document, 409 ``already_removed`` for one taken back already."""
 
     document = _visible_document(document_id, user)
-    _guard_writable(db, document, user)
+    reference = _guard_writable(db, document, user, per_record=True)
     service = reviews_api.current_service()
     first = next((d for d in visible(service.list_by_document(document_id), user)
                   if str(d.get("review_decision_id")) == review_decision_id and d.get("reviewer_entered")
                   and d.get("decision") == "edited"), None)
     if first is None:
         raise _refuse(404, "added_value_not_found")
+    candidate_id = str(first["candidate_snapshot"].get("candidate_id"))
+    if any(v.candidate_id == candidate_id for r in reference for f in r.fields.values() for v in f.each()):
+        raise _refuse(409, "reference_document")
     evidence_id = str(first.get("evidence_id") or "")
     require_evidence(evidence_id, user)
 

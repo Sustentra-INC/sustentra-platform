@@ -28,7 +28,7 @@ const read = (id: string) => ({
 const counts = { documents: 0, values: 0, accepted: 0, to_review: 0, issues: 0, pct_accepted: 0 };
 const row = (id: string): TreeDocRow => ({
   document_id: id, file_name: `${id}.pdf`, period_start: null, period_end: null, facility_id: null, facility_name: null, processing_status: "completed",
-  detected_type: "Stationary fuel consumption record", also_in: [], values: 1, accepted: 0, flags: [], value_family: null, placement_from: "block:unassigned",
+  detected_type: "Stationary fuel consumption record", also_in: [], values: 1, accepted: 0, flags: [], value_family: null, placement_from: "block:unassigned", valuesToAccept: 1,
 });
 const TREE = {
   blocks: { summary: [], summary_counts: counts, unassigned: [row("jan"), row("feb")], unassigned_counts: { ...counts, documents: 2 }, supporting: { scopes: [], unassigned: [] } },
@@ -40,7 +40,7 @@ const RECORD = {
 };
 const FIELDS = { category: "stationary", quantity_label: "Fuel quantity", quantity_second_label: null, level2: true, reference_labels: [], add_a_value: [] };
 
-const server = { summary: [] as string[], whole: false, record: true, signedOut: false, puts: 0, logout: 0 };
+const server = { summary: [] as string[], whole: false, alone: false, record: true, signedOut: false, puts: 0, logout: 0 };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = String(input).replace(/^\/api\/v1/, "");
@@ -62,8 +62,8 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (m) {
     if (m[2] === "") return json(200, engagement(m[1], "Acme"));
     if (m[2] === "/documents") return json(200, { items: m[1] === "ENG-1" ? [doc("jan"), doc("feb")] : [] });
-    if (m[2] === "/documents/review-state") return json(200, { engagement_id: m[1], items: m[1] === "ENG-1" ? [read("jan"), read("feb")] : [] });
-    if (m[2].startsWith("/evidence-tree")) return json(200, { ...TREE, blocks: { ...TREE.blocks, summary: server.summary.map(row), unassigned: server.whole ? [row("feb")] : TREE.blocks.unassigned } });
+    if (m[2] === "/documents/review-state") return json(200, { engagement_id: m[1], items: m[1] === "ENG-1" ? (server.alone ? [read("jan")] : [read("jan"), read("feb")]) : [] });
+    if (m[2].startsWith("/evidence-tree")) return json(200, { ...TREE, value_totals: { accepted: 0, to_review: 1 }, blocks: { ...TREE.blocks, summary: server.summary.map(row), unassigned: server.whole ? [row("feb")] : TREE.blocks.unassigned } });
     if (m[2].startsWith("/workpaper-items")) return json(200, { items: [] });
   }
   if (/\/pages$/.test(path)) return json(200, { pages: 1 });
@@ -93,7 +93,7 @@ const answer = async (name: string) => {
 const view = () => new URLSearchParams(window.location.search).get("view");
 
 beforeEach(() => {
-  Object.assign(server, { summary: [], whole: false, record: true, signedOut: false, puts: 0, logout: 0 });
+  Object.assign(server, { summary: [], whole: false, alone: false, record: true, signedOut: false, puts: 0, logout: 0 });
   clearKeptEdits();
   window.localStorage.clear();
   vi.stubGlobal("fetch", fetchMock);
@@ -172,6 +172,16 @@ describe("a document split between Block 1 and a line", () => {
     server.whole = true;
     await openDocument();
     expect(screen.queryByRole("textbox", { name: "Fuel quantity" })).toBeNull();
+  });
+
+  it("is where Requests goes when only its values wait for review", async () => {
+    Object.assign(server, { summary: ["jan"], alone: true });
+    window.history.replaceState(null, "", "/?view=requests&e=ENG-1");
+    render(<S1WorkpaperApp user={USER} />);
+    fireEvent.click(await screen.findByRole("button", { name: /waiting for review|Review/ }));
+    await settle();
+    expect(new URLSearchParams(window.location.search).get("doc")).toBe("jan");
+    expect(await quantity()).toHaveValue("1284");
   });
 });
 

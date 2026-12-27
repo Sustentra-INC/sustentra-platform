@@ -413,12 +413,18 @@ export function placementOfDocuments(tree: EvidenceTree): Map<string, "summary" 
   for (const d of tree.blocks.summary) where.set(d.document_id, "summary"); // Block 1 wins when a document is in several places
   return where;
 }
-/** The documents split between Block 1 and other places: reference only for the records in Block 1, not as a whole. */
-export function splitDocuments(tree: EvidenceTree): Set<string> {
-  const outside = new Set([...tree.blocks.unassigned, ...tree.blocks.supporting.unassigned].map((d) => d.document_id));
-  for (const s of tree.blocks.supporting.scopes)
-    for (const c of s.categories) for (const l2 of c.level2s) for (const n of l2.lines) for (const d of n.documents) outside.add(d.document_id);
-  return new Set(tree.blocks.summary.map((d) => d.document_id).filter((id) => outside.has(id)));
+/** The documents split between Block 1 and other places, with how many values wait outside it: only the records in
+ *  Block 1 are reference only. */
+export function splitDocuments(tree: EvidenceTree): Map<string, number> {
+  const { summary, unassigned, supporting } = tree.blocks;
+  const outside = [
+    ...unassigned,
+    ...supporting.unassigned,
+    ...supporting.scopes.flatMap((s) => s.categories.flatMap((c) => [...c.level2s.flatMap((l2) => l2.lines.flatMap((n) => n.documents)), ...(c.general?.documents ?? [])])),
+  ];
+  const waiting = new Map<string, number>();
+  for (const d of outside) waiting.set(d.document_id, (waiting.get(d.document_id) ?? 0) + (d.valuesToAccept ?? 0));
+  return new Map(summary.flatMap((d) => (waiting.has(d.document_id) ? [[d.document_id, waiting.get(d.document_id)!] as const] : [])));
 }
 
 /** Every row of the tree (each document once), and every superseded row. */

@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 
 from backend.app.api import evidence_tree as tree_api
+from backend.app.api import review_bulk
+from backend.app.services import engagement_service
 from backend.app.services.calculation_lines import BLOCK_SUMMARY, BLOCK_UNASSIGNED, CLIENT_UPLOADS
 from backend.tests.api.conftest import ORG_A
 from backend.tests.api.test_review_bulk import ENG, WORKBOOK, _bill, env  # noqa: F401 - the fixture
@@ -63,9 +65,23 @@ def _places(env: dict[str, Any], document_id: str) -> list[str]:
     return [d["placement_from"] for f in folders for d in f["documents"] if d["document_id"] == document_id]
 
 
-def test_a_document_with_a_row_in_the_summary_documents_has_nothing_waiting(
-        env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tree_api, "_visible", _with_settings({}))
+def _tree_sum(env: dict[str, Any]) -> dict[str, int]:
+    """The tree's own counts of every place a value is reviewed, added up (no document here is in two of them twice)."""
+
+    blocks = env["client"].get("/v1/engagements/ENG-1/evidence-tree").json()["blocks"]
+    supporting = blocks["supporting"]
+    counts = [*(s["counts"] for s in supporting["scopes"]), supporting["unassigned_counts"],
+              blocks["unassigned_counts"], supporting["client_uploads"]["counts"]]
+    return {key: sum(c[key] for c in counts) for key in ("accepted", "to_review")}
+
+
+def _split(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """BILL, and MIXED with its first record still on a line and its second moved to the Summary documents."""
+
+    settings = _with_settings({})
+    monkeypatch.setattr(tree_api, "_visible", settings)
+    for name in ("_visible", "require_open_engagement", "_lock_engagement"):  # accept all reads the same engagement
+        monkeypatch.setattr(review_bulk, name, settings)
     rows = _bill("MIXED", 2)
     for item in rows:  # the second record names no known facility, so it is filed apart from the first
         if item["record_index"] == 2 and item["field_name"] == "facility_name":
@@ -75,11 +91,51 @@ def test_a_document_with_a_row_in_the_summary_documents_has_nothing_waiting(
     assert _totals(env) == {"accepted": 0, "to_review": 18}
     places = _places(env, "MIXED")
     assert len(places) == 2
-    env["decisions"]["MIXED"] = {"documentId": "MIXED", "placements": [{"from": places[0], "to": BLOCK_SUMMARY}]}
-    assert _places(env, "MIXED") == [places[1]]  # one row is still on the Supporting evidence side
-    assert _totals(env) == {"accepted": 0, "to_review": 6}  # BILL only: MIXED cannot be accepted
-    assert env["client"].post("/v1/engagements/ENG-1/documents/MIXED/accept-all",
-                              json={"expected_count": 6}).status_code == 409
+    line = next(p for p in places if not p.endswith(":general"))
+    other = next(p for p in places if p != line)
+    env["decisions"]["MIXED"] = {"documentId": "MIXED", "placements": [{"from": other, "to": BLOCK_SUMMARY}]}
+    assert _places(env, "MIXED") == [line]  # one record is still on the Supporting evidence side
+
+
+def test_only_the_record_in_the_summary_documents_is_reference(
+        env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    _split(env, monkeypatch)
+    assert _totals(env) == {"accepted": 0, "to_review": 12} == _tree_sum(env)
+    url = "/v1/engagements/ENG-1/documents/MIXED/accept-all"
+    preview = env["client"].get(f"{url}/preview").json()
+    assert (preview["would_accept"], preview["values"], preview["skipped"]) == (6, 6, [])
+    response = env["client"].post(url, json={"expected_count": 6})
+    assert response.status_code == 200, response.text
+    assert response.json()["accepted"] == 6 and response.json()["held"] == {}
+    assert {r["candidate_id"].rsplit("::", 1)[1] for r in env["repository"].list_all()} == {"r1"}
+    assert _totals(env) == {"accepted": 6, "to_review": 6} == _tree_sum(env)
+
+
+def test_a_value_can_be_added_to_the_record_on_a_line_and_not_to_the_one_in_the_summary_documents(
+        env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    _split(env, monkeypatch)
+
+    async def engagement(*_: Any) -> dict[str, Any]:
+        return {"id": ENG, "org_id": ORG_A, "status": "active", "settings": {"facilities": [FACILITY]}}
+
+    monkeypatch.setattr(engagement_service, "get_engagement", engagement)
+
+    def add(record: int) -> Any:
+        return env["client"].post("/v1/documents/MIXED/added-values", json={
+            "field_name": "activity_quantity", "record_index": record, "value": "12", "unit": "MMBtu", "note": "page 1"})
+
+    assert (add(2).status_code, add(2).json()) == (409, {"detail": "reference_document"})
+    assert env["repository"].list_all() == []
+    assert add(1).status_code == 201, add(1).text
+
+
+def test_a_document_wholly_in_the_summary_documents_counts_nothing_and_is_refused(env: dict[str, Any]) -> None:
+    env["add"]("BOOK", _bill("BOOK", 2))
+    env["decisions"]["BOOK"] = {"documentId": "BOOK", "placements": [{"from": "*", "to": BLOCK_SUMMARY}]}
+    assert _totals(env) == {"accepted": 0, "to_review": 0}
+    response = env["client"].post("/v1/engagements/ENG-1/documents/BOOK/accept-all", json={})
+    assert (response.status_code, response.json()) == (409, {"detail": "reference_document"})
+    assert env["repository"].list_all() == []
 
 
 def test_counts_values_on_a_line_and_unassigned_and_leaves_out_a_locked_category(

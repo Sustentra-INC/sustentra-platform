@@ -8,7 +8,7 @@ No migration, no new route. Three fields added to every answer of `GET`, `PUT`, 
 - `quantity_gap` (`"units_differ" | "unit_missing" | "number_missing" | null`): why the total of several records is empty.
 - `reference_records` (`[record_index]`): of a document split between Block 1 and other places, the records in Block 1.
 
-`409 reference_document` is now answered by the record's writes only when every place of the document is Block 1. For a split document the record is the first one outside Block 1, and Accept and Undo accept touch only that one. A draft saved for a record that was then moved to Block 1 is not used for another record.
+`409 reference_document` is now answered by the record's writes only when every place of the document is Block 1, or the record itself is there (the rule of the entry below, `added_values._guard_writable(per_record=True)`). For a split document the record is the first one outside Block 1, and Accept and Undo accept touch only that one. A draft saved for a record that was then moved to Block 1 is not used for another record.
 
 ## A value the document's record leaves out is not counted (27 Dec 2026, PRO-101)
 
@@ -22,11 +22,20 @@ No migration, no new route. **This changes counts on purpose**: after Accept, a 
 
 Front end only; no migration, no route or response change. Opening a document calls `GET .../documents/{document_id}/record`; edits `PUT` it, Accept posts `record/accept` and Undo accept posts `record/undo-accept`. `409 no_record_for_type` shows the value by value review in the same panel. `409 record_out_of_date` reloads the record and keeps what the reviewer typed. The Accepted values table reads `accepted_values` of the schedule.
 
+## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
+
+No migration, no new route or field. No calculated figure moves. For a document split between Summary documents and elsewhere, the records elsewhere are now treated as any supporting record:
+
+- `value_totals` counts them.
+- Accept all and its preview accept them; `409 reference_document` only for a document wholly in Summary documents.
+- `POST` / `DELETE .../added-values` allow them; `409 reference_document` for a record that sits in Summary documents.
+- Replace from a request: the document is a supporting one (`kind_mismatch`), its replacement goes to a place outside Summary documents, and `accepted_values` / `values_to_accept` count these records.
+
 ## One server count of values, and the accepted boundary approach (27 Dec 2026, PRO-125)
 
 No migration. Additive only.
 
-- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value once; a document with a row in Summary documents adds nothing. Dashboard, Requests and Findings read it.
+- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value once; a record in Summary documents adds nothing, a split document's other records count. Dashboard, Requests and Findings read it.
 - New `GET /engagements/{id}/methodology-review/boundary-approach`: the accepted consolidation approach, or `null`.
 
 ## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)

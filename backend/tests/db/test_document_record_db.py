@@ -976,6 +976,10 @@ def lines_of(engagement_id: str) -> dict[str, str]:
             for level2 in c["level2s"] for n in level2["lines"] if n["documents"]}
 
 
+def value_totals(engagement_id: str) -> dict[str, int]:
+    return call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()["value_totals"]
+
+
 def move(engagement_id: str, source: str, target: str) -> None:
     moved = call("POST", f"{BASE}/{engagement_id}/documents/{DOC}/placements", "a_member", {"from": source, "to": target})
     assert moved.status_code == 200, moved.text
@@ -990,15 +994,19 @@ def test_a_split_documents_record_is_the_one_outside_block_1_and_only_that_is_ac
     shown = record_of(engagement_id)
     assert (shown["other_records"], shown["reference_records"]) == ([], [3 - outside])
     assert shown["record"]["quantity"]["number"] == quantity
-    edited = put(engagement_id, {**shown["record"], "description": "One site"})
+    waiting = value_totals(engagement_id)["to_review"]
+    edited = put(engagement_id, {**shown["record"], "description": "One site", "quantity": {"number": 77, "unit": "MMBtu"}})
     assert edited.status_code == 200, edited.text
     accepted = call("POST", url(engagement_id, "/accept"), "a_member")
     assert accepted.status_code == 200 and accepted.json()["accepted"], accepted.text
-    assert record_of(engagement_id)["accepted"] is not None
+    assert record_of(engagement_id)["accepted"] is not None and record_of(engagement_id)["record"]["quantity"]["number"] == 77
     assert {d["candidate_snapshot"]["record_index"] for d in decisions()} == {outside}
+    counts = value_totals(engagement_id)  # only the record outside Block 1 is counted, and all of it is accepted
+    assert counts["to_review"] == 0 and 0 < counts["accepted"] <= waiting + 1
     undone = call("POST", url(engagement_id, "/undo-accept"), "a_member")
     assert undone.status_code == 200 and undone.json()["accepted"] is None
     assert undone.json()["record"]["description"] == "One site"
+    assert value_totals(engagement_id) == {"accepted": 0, "to_review": waiting}
     assert {d["candidate_snapshot"]["record_index"] for d in decisions()} == {outside}
 
 

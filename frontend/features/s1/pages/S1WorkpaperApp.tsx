@@ -282,7 +282,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [placements, setPlacements] = useState<ReturnType<typeof placementOfDocuments> | null>(null);
   // The calculation lines each document is on, from the same read of the tree.
   const [documentLines, setDocumentLines] = useState<Map<string, DocumentLine[]>>(() => new Map());
-  const [split, setSplit] = useState<ReadonlySet<string>>(() => new Set());
+  const [split, setSplit] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   // The server's value counts from the same tree read, for the engagement they belong to (PRO-125).
   const [valueTotals, setValueTotals] = useState<{ id: string; totals: ValueTotals | null } | null>(null);
@@ -1342,7 +1342,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   /** A company summary document, or one opened from a methodology source, that has no extracted values: it opens with its methodology facts. */
   function isSummaryView(documentId: string, field?: string): boolean {
-    if (reviewValuesView.some((v) => v.documentId === documentId)) return false;
+    if (openableValues.some((v) => v.documentId === documentId)) return false;
     return Boolean(field) || inSummaryBlock(documentId);
   }
 
@@ -1470,7 +1470,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   /** The dashboard's "values waiting for review": the review, at the first such value (Evidence if none are loaded). */
   function openFirstReview(documentIds?: string[]) {
     const next = firstValueToReview(reviewValuesView, documentIds);
+    // A split document has values waiting on its line; the panel opens at that record.
+    const halfWaiting = [...split].find(([id, waiting]) => waiting > 0 && (!documentIds || documentIds.includes(id)))?.[0];
     if (next) openExtraction(next.documentId, next.valueId);
+    else if (halfWaiting) openExtraction(halfWaiting);
     else setActiveView({ name: "evidence" });
   }
 

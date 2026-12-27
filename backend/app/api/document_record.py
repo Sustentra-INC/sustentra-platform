@@ -159,9 +159,17 @@ async def _reference_records(db: AsyncSession, engagement: dict[str, Any], user:
     service = tree_api._service()
     loaded, _decisions = await tree_api.loaded_for(db, engagement, user, service, await service.cache_stamp(db, engagement))
     state = next((d for d in loaded.docs if d.document_id == document_id), None)
-    if state is None or all(s.target == cl.BLOCK_SUMMARY for s in state.slots):
+    if state is None or cl.wholly_in_summary_block(state.slots):
         return frozenset()
-    return frozenset(state.records[n].record_index for s in state.slots if s.target == cl.BLOCK_SUMMARY for n in s.records)
+    return frozenset(r.record_index for r in cl.reference_records(state.slots, state.records))
+
+
+def _guard_writable(db: AsyncSession, loaded: Loaded, user: CurrentUser) -> None:
+    """The refusals of a value added by hand, for the record shown: the document wholly in Block 1, or this record."""
+
+    reference = added._guard_writable(db, loaded.document, user, per_record=True)
+    if loaded.index in {r.record_index for r in reference}:
+        raise _refuse(409, "reference_document")
 
 
 def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: frozenset[Any] = frozenset()) -> Loaded:
@@ -522,7 +530,7 @@ async def save_record(
         raise _refuse(422, str(exc)) from None
     if record == _current(state, loaded):  # nothing changed: nothing is un-accepted, taken back or written
         return _shown(state, loaded)
-    await run_in_threadpool(added._guard_writable, db, loaded.document, user, True)  # a locked document: its code, before any file is read
+    await run_in_threadpool(_guard_writable, db, loaded, user)  # a locked document: its code, before any file is read
     record = await run_in_threadpool(_with_checked_places, record, _current(state, loaded), loaded.document, document_id, user)
     if record == _current(state, loaded):
         return _shown(state, loaded)
@@ -567,7 +575,7 @@ async def accept_record(
     missing = rec.missing_fields(record)
     if missing:
         return JSONResponse(status_code=422, content={"detail": "record_incomplete", "missing": missing})
-    await run_in_threadpool(added._guard_writable, db, loaded.document, user, True)
+    await run_in_threadpool(_guard_writable, db, loaded, user)
     evidence_id = str(next((i.get("evidence_id") for i in loaded.items if i.get("evidence_id")), None)
                       or loaded.document.get("evidence_id") or "")
     saved = await run_in_threadpool(
@@ -605,7 +613,7 @@ async def undo_accept(
     ids = _ids_of(state)
     if not isinstance(state.get("accepted"), dict):
         raise _refuse(409, "not_accepted")
-    await run_in_threadpool(added._guard_writable, db, loaded.document, user, True)
+    await run_in_threadpool(_guard_writable, db, loaded, user)
     changed = _changed_since(state, loaded, set(ids))  # decided one by one since: the record takes those values
     await run_in_threadpool(_take_back, loaded, ids, _removed_of(state), request, user)
     loaded = await run_in_threadpool(_reload, loaded, user)
