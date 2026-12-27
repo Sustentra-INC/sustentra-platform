@@ -46,7 +46,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from backend.app.domain.refrigerants import find_refrigerant
+from backend.app.domain.refrigerants import read_refrigerant
 from backend.app.reference.emission_factor_loader import (
     GAS_GROUPS,
     EmissionFactorNotFoundError,
@@ -419,7 +419,7 @@ def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, 
 def _outside_the_seven(gas: str) -> bool:
     """A gas identified as none of the 7 (ammonia, a hydrocarbon, a single HFO), not one still to be identified."""
 
-    found = find_refrigerant(gas)
+    found = read_refrigerant(gas)
     return found is not None and found.family == "other"
 
 

@@ -146,6 +146,7 @@ export interface RecalcNeedsInput {
     | "fuel_line"
     | "mobile"
     | "refrigerant_gwp"
+    | "refrigerant_gwp_not_used"
     | "vehicle_group"
     | "refrigerant_record"
     | "steam_heat_content"
@@ -158,6 +159,8 @@ export interface RecalcNeedsInput {
   /** Absent on a calculation_lines item (the lines could not be built at all). */
   key?: string;
   message?: string;
+  /** A refrigerant_gwp item: the GWP is asked because the reference data has none. */
+  not_in_reference?: boolean;
   /** possible_double_count: the finding's short label, id, trigger and documents (absent from an older backend). */
   title?: string;
   finding_id?: string;
@@ -1634,12 +1637,15 @@ function refrigerantRule(result: Recalculation): CoverageRule {
   const category = result.categories.fugitive_refrigerants ?? null;
   const waiting = awaitingFor(result, "CT-S1-REFRSVC");
   const gwps = result.needs_input.filter((n) => n.kind === "refrigerant_gwp");
+  const unusedGwps = result.needs_input.filter((n) => n.kind === "refrigerant_gwp_not_used");
   const amounts = result.needs_input.filter((n) => n.kind === "quantity" && /refrigerant|equipment_capacity/.test(n.key ?? ""));
+  const unlisted = gwps.filter((g) => g.not_in_reference);
+  const otherGwps = gwps.filter((g) => !g.not_in_reference);
   const hcfcs = (result.excluded ?? []).filter((e) => e.reason === "montreal_protocol_gas");
   const hcfcNote = hcfcs.length
     ? ` ${hcfcs.length} record(s) of CFCs or HCFCs (${listed(hcfcs.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
     : "";
-  if (waiting.length || gwps.length || amounts.length) {
+  if (waiting.length || gwps.length || amounts.length || unusedGwps.length) {
     return {
       ...base,
       status: "inputs_missing",
@@ -1648,9 +1654,10 @@ function refrigerantRule(result: Recalculation): CoverageRule {
       reason: [
         category ? `Recalculated so far: ${category.lines.map((l) => l.key).join(", ")}` : "",
         waiting.length ? `${count(waiting.length, "record")} awaiting review (${listed(waiting)})` : "",
-        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
+        unlisted.length ? `GWP needed for ${listed(unlisted.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
+        otherGwps.length ? `GWP needed for ${listed(otherGwps.map((g) => g.key ?? ""))}` : "",
         amounts.length ? amounts.map((a) => a.message).join(" ") : "",
-      ].filter(Boolean).join(". ") + "." + hcfcNote,
+      ].filter(Boolean).join(". ") + "." + unusedGwps.map((n) => ` ${n.message}`).join("") + hcfcNote,
     };
   }
   if (category) {

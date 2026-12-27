@@ -12,12 +12,15 @@ Lookups never guess: an unknown fuel, subregion, vehicle or gas raises
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from backend.app.domain.refrigerants import read_refrigerant
 
 _EF_DIR = Path(__file__).resolve().parents[3] / "reference-data" / "emission-factors"
 
@@ -240,7 +243,10 @@ class EmissionFactorReference:
         if row is None or "composition" not in row:
             return None
         found = [_PART.match(part) for part in str(row["composition"]).split(",")]
-        return [(m.group(2), float(m.group(1)) / 100) for m in found if m]
+        parts = [(m.group(2), float(m.group(1)) / 100) for m in found if m]
+        if len(parts) != len(found) or not math.isclose(sum(share for _, share in parts), 1.0, abs_tol=1e-8):
+            raise ValueError(f"The composition of {gas} cannot be read, or does not add up to 100%: {row['composition']!r}.")
+        return parts
 
     def hcfc_or_hydrocarbon_parts(self, gas: str) -> list[str]:
         """The components that rule out one GWP for a whole blend: it would count them with the rest. (An HFO's GWP is
@@ -294,6 +300,8 @@ class EmissionFactorReference:
             return _ar4_gwp(gas)
         if gwp_set != "AR5":
             raise EmissionFactorNotFoundError(f"Unknown GWP set {gwp_set!r}; use one of {GWP_SETS}.")
+        if row is None and (listed := _component_factor(gas, "AR5")) is not None:
+            return listed  # a gas the Hub lacks that the GWP Values document gives
         if row is None:
             raise EmissionFactorNotFoundError(f"No GWP for {gas!r} in {self.dataset} (Tables 11-12).")
         if "ashrae" in row:  # a Table 12 blend: the GWP file has no blends, so the Hub's own table and row stay
@@ -315,6 +323,9 @@ class EmissionFactorReference:
 
         parts = self.blend_parts(gas)
         if parts is None:  # a single gas
+            found = read_refrigerant(gas)
+            if found is not None and found.family == "mixture":
+                return None
             row = self._gwp.get(_norm(gas))
             group = gas_group_of(gas) if row is None else gas_group_of(row["name"]) or gas_group_of(row["formula"])
             return {group: {"mass_fraction": 1.0, "co2e_fraction": 1.0}} if group else None
@@ -523,7 +534,7 @@ def _blends_not_in_hub() -> list[dict[str, Any]]:
 @lru_cache(maxsize=1)
 def _blend_component_values() -> dict[str, dict[str, Any]]:
     data = json.loads(BLEND_COMPONENT_PATH.read_text(encoding="utf-8"))
-    return {_norm(v["name"]): v for v in data["values"]}
+    return {**{_norm(v["formula"]): v for v in data["values"]}, **{_norm(v["name"]): v for v in data["values"]}}
 
 
 def _component_factor(gas: str, gwp_set: str) -> Factor | None:

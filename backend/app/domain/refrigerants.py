@@ -18,7 +18,8 @@ from dataclasses import dataclass
 
 # Pure HFCs in the Hub's Table 11, by R-number suffix ("R-134a" is "HFC-134a").
 _HFC = ("23", "32", "41", "125", "134", "134a", "143", "143a", "152", "152a", "161", "227ea", "236cb", "236ea",
-        "236fa", "245ca", "245fa", "365mfc", "43-10mee")
+        "236fa", "245ca", "245fa", "365mfc", "43-10mee",
+        "227ca", "245cb", "245ea", "245eb", "263fb", "272ca", "329p")
 _HCFC = ("21", "22", "31", "123", "124", "141b", "142b", "225ca", "225cb")
 _CFC = ("11", "12", "13", "113", "114", "115", "500", "502", "503")
 # Natural and low-GWP refrigerants: not in the Hub tables; the reviewer gives the GWP.
@@ -48,10 +49,29 @@ _R_NUMBER = re.compile(r"(?<![a-z0-9])(?:r|refrigerant|freon|hfc|hcfc|cfc)[- ]?(
 _CO2 = re.compile(r"(?<![a-z0-9])(?:r[- ]?744|co2|carbon dioxide)(?![a-z0-9])")
 
 
+# What a record's refrigerant field may say in words. None of these is an HFC or a PFC.
+_OUTSIDE_WORDS: tuple[tuple[str, str], ...] = (
+    (r"(?<![a-z])(?:ammonia|nh3)(?![a-z0-9])", _OTHER["717"]),
+    (r"(?<![a-z])iso[- ]?butane(?![a-z])", _OTHER["600a"]),
+    (r"(?<![a-z])(?<!fluoro)(?<!fluoro-)(?<!fluoro )(?<!iso-)(?<!iso )butane(?![a-z])", _OTHER["600"]),
+    (r"(?<![a-z])iso[- ]?pentane(?![a-z])", "R-601a (isopentane)"),
+    (r"(?<![a-z])(?<!fluoro)(?<!fluoro-)(?<!fluoro )propane(?![a-z])", _OTHER["290"]),
+    (r"(?<![a-z])(?<!fluoro)(?<!fluoro-)(?<!fluoro )propylene(?![a-z])(?! glycol)", _OTHER["1270"]),
+)
+# An HFO keeps its own name and isomer: the GWP Values document lists them that way.
+_HFO = re.compile(r"(?<![a-z0-9])(hfo|hcfo)[- ]?(\d{4}[a-z]{0,3})(\([ez]\))?(?![a-z0-9])")
+# Perfluorocarbons by name or R-number.
+_PFC = re.compile(r"(?<![a-z0-9])(?:pfc[- ]?(?:c[- ]?(?=318))?(c216|31[- ]10|41[- ]12|51[- ]14|61[- ]16|71[- ]18|91[- ]18|"
+                  r"1114|1216|318|218|116|14)|r[- ]?c?[- ]?(318|218|116|14))(?![a-z0-9])")
+# A second number written onto the first: "R-32/125", "R-404A+507A".
+_SHORTHAND = re.compile(r"(?<![a-z0-9])(?:r|hfc|hcfc|cfc|hfo)[- ]?\d{2,4}[a-z]{0,3}\s*[/+&]\s*(\d{2,4}[a-z]{0,3})"
+                        r"(?![a-z0-9])(?!\s*(?:lbs?|oz|kg|g|pounds?)(?![a-z]))")
+
+
 @dataclass(frozen=True)
 class Refrigerant:
     name: str  # the EPA Hub's name when it has one ("R-410A", "HFC-134a", "SF6")
-    family: str  # hfc | pfc | sf6 | nf3 | co2 | blend | hcfc | cfc | halon | other
+    family: str  # hfc | pfc | sf6 | nf3 | co2 | blend | hcfc | cfc | halon | other | mixture
     raw: str  # the text it was read from
 
     @property
@@ -100,6 +120,62 @@ def find_refrigerant(text: str) -> Refrigerant | None:
     if match:
         return Refrigerant("CO2", "co2", match.group(0))
     return None
+
+
+def _outside_named(low: str) -> list[tuple[str, str]]:
+    """(name, matched text) of each HFO, HCFO, unsaturated R-1xxx, hydrocarbon or ammonia written in ``low``."""
+
+    found = [(f"{m.group(1).upper()}-{m.group(2)}{(m.group(3) or '').upper()}", m.group(0)) for m in _HFO.finditer(low)]
+    for m in _R_NUMBER.finditer(low):
+        if re.fullmatch(r"1[1-4]\d\d[a-z]{0,3}", m.group(1)) and not _HFO.search(m.group(0)):
+            found.append((_OTHER.get(m.group(1), f"R-{m.group(1)}"), m.group(0)))
+    for pattern, name in _OUTSIDE_WORDS:
+        found.extend((name, m.group(0)) for m in re.finditer(pattern, low))
+    return found
+
+
+def _names_in(low: str) -> set[str]:
+    """Every different gas ``low`` names."""
+
+    names = {name for name, _ in _outside_named(low)}
+    for pattern, name, family in _TRADE_NAMES:
+        names.update("Halon" if family == "halon" else name for _ in re.finditer(pattern, low))
+    names.update(name for pattern, name in _FAMILY_WORDS if re.search(pattern, low))
+    names.update(f"PFC-{(m.group(1) or m.group(2)).replace(' ', '-')}" for m in _PFC.finditer(low))
+    for m in _R_NUMBER.finditer(low):
+        prefix = re.match(r"[a-z]+", m.group(0))
+        found = _from_number(m.group(1), prefix.group(0) if prefix else "r", m.group(0))
+        if found is not None and found.name not in names and not (found.family == "halon"):
+            names.add(found.name)
+    if _CO2.search(low):
+        names.add("CO2")
+    return names
+
+
+def is_mixture(value: str) -> bool:
+    """A written mixture: more than one gas named, or a gas with a percentage. Its make-up is not known."""
+
+    low = " ".join(str(value).lower().split())
+    names = _names_in(low)
+    if len(names) > 1 or ("%" in low and names):
+        return True
+    known = {*_HFC, *_HCFC, *_CFC, *_OTHER}
+    return any(m.group(1) in known or re.fullmatch(r"[45]\d\d[a-z]?", m.group(1)) for m in _SHORTHAND.finditer(low))
+
+
+def read_refrigerant(value: str) -> Refrigerant | None:
+    """What a record's refrigerant field names, the whole field: a written mixture is not its first gas, and HFOs,
+    hydrocarbons, ammonia and PFCs are known by their written names. Else as ``find_refrigerant``."""
+
+    low = " ".join(str(value).lower().split())
+    if is_mixture(low):
+        return Refrigerant(" ".join(str(value).split()).upper(), "mixture", low)
+    for name, raw in _outside_named(low):
+        return Refrigerant(name, "other", raw)
+    match = _PFC.search(low)
+    if match:
+        return Refrigerant(f"PFC-{(match.group(1) or match.group(2)).replace(' ', '-')}", "pfc", match.group(0))
+    return find_refrigerant(value)
 
 
 # =========================================================================================

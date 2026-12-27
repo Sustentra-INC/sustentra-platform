@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -268,6 +269,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_runs",
                                               message="Not applied: this line mixes fuels or units. Move the other "
                                                       "records to their own line first."))
+            continue
+        if _set_not_known(found, decision):
+            outcome.not_applied.append(_entry(
+                target, target_id, side, status=status, reason="gwp_set_changed",
+                message="Not applied: this component GWP was entered under another GWP set, or before the set was "
+                        "recorded with it. Enter it again to use it."))
             continue
         stale = _stale(out, found, decision)
         if stale is not None:
@@ -671,6 +678,17 @@ def _same(a: Any, b: Any) -> bool:
             and not isinstance(b, bool):
         return math.isclose(float(a), float(b), rel_tol=1e-12, abs_tol=1e-12)
     return bool(a == b)
+
+
+def _set_not_known(found: Any, decision: Mapping[str, Any]) -> bool:
+    """A component GWP typed while the set held none for it: nothing but the recorded set says which set it is a value
+    of, so it is used only under that one."""
+
+    then = _basis(decision)
+    if then is None or then.get("value") is not None or not str(found.id).startswith(fugitive.COMPONENT_GWP):
+        return False
+    now = re.search(r"\((AR\d), ", str(found.label))
+    return now is not None and then.get("gwp_set") != now.group(1)
 
 
 def _stale(trace: LineTrace, found: Any, decision: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:

@@ -63,6 +63,7 @@ _STATUS = {
 _ROLLUP_FLAGS = {
     "gas_split_no_component_gwp": _REASON_NO_SPLIT,
     "gas_split_unknown": _REASON_UNKNOWN_SPLIT,
+    "excluded_gas": "Has a gas outside the seven, which is not counted.",
 }
 _GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds (Claire's Q2 note)
     "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),
@@ -1268,6 +1269,8 @@ def build_workbook_with_fingerprint(
         *_ef_source_rows(recalculation),
         ["Scope 1 recalculated (t CO2e)", total("scope1")],
         *zero_note("scope1", "Scope 1"),
+        *[["  Note on Scope 1", str(i.get("message"))] for i in recalculation.get("needs_input") or []
+          if isinstance(i, Mapping) and i.get("kind") == "refrigerant_gwp_not_used"],
         ["Scope 2 location-based recalculated (t CO2e)", total("scope2_location")],
         *zero_note("scope2_location", "Scope 2 location-based"),
         ["Scope 2 market-based recalculated (t CO2e)", total("scope2_market")],
@@ -1325,6 +1328,10 @@ def build_workbook_with_fingerprint(
     )
 
     working: list[list[Any]] = []
+    splits = ((rollup or {}).get("categories") or {}).get("fugitive_refrigerants", {}).get("gas_split") or {}
+    # a gas none of which is in a total says so on its line
+    left_out = {gas for gas, split in splits.items()
+                if "excluded_gas" in (split.get("flags") or []) and not split.get("groups")}
     for key, category in (recalculation.get("categories") or {}).items():
         if not category:
             continue
@@ -1335,7 +1342,10 @@ def build_workbook_with_fingerprint(
                     + (f" [{i.get('source')}]" if i.get("source") else "")
                     for name, i in (step.get("inputs") or {}).items()
                 )
-                working.append([key, line.get("key"), step.get("label"), step.get("formula"), inputs,
+                named = line.get("key")
+                if key == "fugitive_refrigerants" and named in left_out:
+                    named = f"{named} (not counted)"
+                working.append([key, named, step.get("label"), step.get("formula"), inputs,
                                 step.get("result"), step.get("result_unit")])
         for step in category.get("steps") or []:
             inputs = "; ".join(f"{name} = {i.get('value')} {i.get('unit') or ''}".strip()

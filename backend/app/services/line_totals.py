@@ -122,7 +122,41 @@ def refuse(line: dict[str, Any], default_trace: Callable[[dict[str, Any]], dict[
             kept.append(entry)
     report["applied"] = kept
     if "trace" in line:  # the working shown is the one counted: the calculated one
-        line["trace"] = default_trace(line) if default_trace is not None else None
+        line["trace"] = _keep_entered(default_trace(line) if default_trace is not None else None, line["trace"])
+
+
+def _keep_entered(trace: dict[str, Any] | None, entered: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A blocked line counts nothing whatever was typed, so the component GWPs typed on it stay in its working, to go
+    on from."""
+
+    if trace and entered and trace.get("state") == "blocked":
+        for input_id, item in (entered.get("inputs") or {}).items():
+            if input_id.startswith("component_gwp.") and input_id in trace["inputs"]:
+                trace["inputs"][input_id]["recomputed"] = item.get("recomputed")
+    return trace
+
+
+def _refuse_gwps(item: DecidedLine, reason: str, message: str) -> DecidedLine | None:
+    """Its component GWPs are not counted; the line's other decisions (a quantity) still are. Returns the line to count
+    without them, or None when there is nothing to count."""
+
+    if item.without_gwps is None:
+        _refuse(item, reason, message)
+        return None
+    other = item.without_gwps()
+    typed = [{**{k: v for k, v in e.items() if k != "value"}, "reason": reason, "message": message}
+             for e in item.decided.applied if str(e.get("id", "")).startswith("component_gwp.")]
+    item.line["decisions"] = {"applied": other.applied, "not_applied": [*other.not_applied, *typed]}
+    if "trace" in item.line:
+        item.line["trace"] = _keep_entered(other.trace, item.line["trace"])
+    item.decided = other
+    if other.figures is None:
+        return None
+    for row in other.figures.rows.values():  # the reference's components: nothing of the category's GWP record moves
+        row.pop("components", None)
+        row.pop("excluded_per_t", None)
+    item.figures = other.figures
+    return item
 
 
 def _refuse(item: DecidedLine, reason: str, message: str) -> None:
@@ -439,12 +473,14 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
                 usable.append(item)
             else:
                 what = "the same component GWPs" if same_gwp else f"{float(decided_gwp):,.6g}"
-                _refuse(item, "gwp_differs_between_lines",
+                # Kept when saved (the decision route): the other lines can only be decided one at a time.
+                if (rest := _refuse_gwps(item, "gwp_waits_for_other_lines",
                         f"Not applied: one refrigerant counts on one GWP, and another {gas} line does not give "
-                        f"{what}. Decide the same component GWPs on every {gas} line.")
+                        f"{what}. Decide the same component GWPs on every {gas} line.")) is not None:
+                    usable.append(rest)
         elif gas in added and not _same_figures(added[gas][0], _blend_figures(item.figures.rows[gas])):
             first = added[gas][1].line
-            _refuse(item, "gwp_differs_between_lines",
+            _refuse_gwps(item, "gwp_differs_between_lines",
                     f"Not applied: the {gas} line at {first.get('label') or first.get('key')} was decided first, with "
                     f"component GWPs that give {gas} a GWP of {added[gas][0][0]:,.6g}. Decide the same component GWPs "
                     f"here, or change that line's.")

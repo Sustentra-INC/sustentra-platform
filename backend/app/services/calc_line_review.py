@@ -108,6 +108,14 @@ class Refused(ReviewConflict):
         self.code = code
 
 
+def component_gwp_set(item: Mapping[str, Any]) -> str | None:
+    """The GWP set a component GWP input asks for ("HFC-32 GWP (AR6, 100-year)"), None for any other input or when
+    none is accepted."""
+
+    found = re.search(r"\((AR\d), ", str(item.get("label") or ""))
+    return found.group(1) if found and str(item.get("id") or "").startswith("component_gwp.") else None
+
+
 def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
              choice: Mapping[str, Any] | None = None) -> str:
     """What a recomputed decision replaces, as stored with it (compact JSON, so a revert restores it as text): the
@@ -123,9 +131,11 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
     source: Mapping[str, Any] = side["source"] if isinstance(side.get("source"), Mapping) else {}
     grid = (((trace.get("inputs") or {}).get("grid_region") or {}).get("recomputed") or {})
     citation = source.get("citation")
-    return json.dumps({"value": side.get("value"), "unit": side.get("unit"),
-                       "source": str(citation)[:MAX_CITATION] if citation else None,
-                       "grid_region": grid.get("value")}, separators=(",", ":"), ensure_ascii=False)
+    found = {"value": side.get("value"), "unit": side.get("unit"),
+             "source": str(citation)[:MAX_CITATION] if citation else None, "grid_region": grid.get("value")}
+    if gwp_set := component_gwp_set(holder or {}):
+        found["gwp_set"] = gwp_set
+    return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
 
 
 # --- streams and keys ------------------------------------------------------------------------------

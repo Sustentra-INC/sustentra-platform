@@ -1,5 +1,18 @@
 # Changelog
 
+## GWPs from the GWP Values document; gases named in words; written mixtures (PRO-126/127 review, 27 Dec 2026)
+
+No migration, no new route. **This changes numbers on purpose.**
+
+- Every HFC, PFC, SF6 and NF3 the GWP Values document gives a plain number for now has that AR4 and AR6 value (AR5 stays the Hub's; a gas the Hub lacks takes the document's AR5). They count without a GWP being entered. Blank, `<` and `>` cells still ask.
+- HFOs, HCFOs, hydrocarbons and ammonia written by name are read as such and are in no total. CO2 and R-744 as a refrigerant stay in the CO2 row.
+- A refrigerant field naming more than one gas, or a percentage, is not its first gas: its make-up is unknown, it asks for a GWP, and its HFC and PFC figures are `null`.
+- `needs_input` items of kind `refrigerant_gwp` carry `not_in_reference: true` when the reference has no value. `refrigerant_gwp_not_used` is built after the lines' decisions, only for a refrigerant that counts, and is in the workpaper's Summary.
+- Component GWPs: a value equal to the set's own keeps a Hub blend's GWP. The stored decision basis records `gwp_set`; one typed while the set had no value, under another or no recorded set, is not applied (`gwp_set_changed`).
+- A component GWP waiting for the refrigerant's other lines is **saved** and returned in `decisions.not_applied` with `gwp_waits_for_other_lines` (no `409`). A refused component GWP leaves the line's other decisions counted, and a blocked line keeps the typed values in its trace.
+- The company side of a fugitive line is worked on the line's GWP whenever one was worked.
+- Trace blocks of a gas that is not counted end "(not counted)", as does its line on the workpaper's Working sheet.
+
 ## One Scope 1 total (PRO-127, 27 Dec 2026)
 
 No migration, no new route or field. **This changes numbers on purpose**: a gas outside the 7 with an entered GWP (ammonia, a hydrocarbon, a single HFO) is no longer in `categories.fugitive_refrigerants.total_co2e`, so it is out of `scope_totals`, `comparisons`, the workpaper's Summary and everything else built on the category, as the roll-up already had it. Its line keeps its own figure and `rollup.categories.fugitive_refrigerants` shows it under `excluded`.

@@ -74,12 +74,10 @@ def test_gwp_sets(ref) -> None:
     assert ref.gwp("CH4", "AR6", BURNED).source == "GWP (Global-Warming-Potential) Values (August 2024), Methane \u2013 non-fossil (CH4), AR6"
     assert ref.gwp("R-410A").value == 1924  # Table 12 refrigerant blend
     assert [ref.gwp(g, "AR6", BURNED).value for g in ("CO2", "CH4", "N2O")] == [1, 27.0, 273]
-    with pytest.raises(EmissionFactorNotFoundError):
-        ref.gwp("SF6", "AR6")  # the AR6 library set covers combustion gases only
+    assert [ref.gwp(g, "AR6").value for g in ("SF6", "NF3")] == [24300, 17400]  # the GWP Values document
     assert [ref.gwp(g, "AR4", BURNED).value for g in ("CO2", "CH4", "N2O")] == [1, 25, 298]
     assert ref.gwp("CH4", "AR4", BURNED).source == "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR4"
-    with pytest.raises(EmissionFactorNotFoundError):
-        ref.gwp("SF6", "AR4")  # no AR4 values for the fluorinated gases: the reviewer enters them
+    assert [ref.gwp(g, "AR4").value for g in ("SF6", "NF3")] == [22800, 17200]
     with pytest.raises(EmissionFactorNotFoundError):
         ref.gwp("CH4", "AR3", BURNED)
 

@@ -110,7 +110,7 @@ def test_r404a_simplified_material_balance_is_the_plans_example_exactly() -> Non
     assert {k: (t[1]["operand"]["value"], t[2]["operand"]["value"]) for k, t in components.items()} == {
         "component.HFC-125": (0.44, 3170), "component.HFC-143a": (0.52, 4800), "component.HFC-134a": (0.04, 1300)}
     note = next(s for s in trace["steps"] if s["id"] == "gwp")["note"]
-    assert "3,943" in note and "3,942.8" in note and "counts in the totals" in note
+    assert "3,943" in note and "3,942.8" in note and "for reference" in note
     # the line, its trace and the category say the same number, to the last digit
     assert line["results"]["total_co2e_t"] == 177.06295677609
     assert trace["result"]["recomputed"] == line["results"]["total_co2e_t"]
@@ -270,7 +270,7 @@ def test_an_engagement_gwp_for_r448a_counts_and_the_components_are_shown() -> No
     assert trace["state"] == "complete"
     assert block(trace, "co2e")["recomputed"]["result"]["value"] == pytest.approx(10 * T_PER_LB * 1387, rel=1e-12)
     note = next(s for s in trace["steps"] if s["id"] == "gwp")["note"]
-    assert "shown for reference" in note
+    assert "for reference" in note
     assert category(response)["total_co2e"] == trace["result"]["recomputed"]
 
 
@@ -639,7 +639,7 @@ def test_two_lines_of_a_counted_blend_must_give_one_component_gwp() -> None:
     one = ar6_run(*plants, line_decisions=[gwp_event(R402A_KC, "HFC-125", 4000)])
     assert category(one)["total_co2e"] == pytest.approx(2 * T * 2244)  # not applied, and said so
     refused = line_of(one, R402A_KC)["decisions"]["not_applied"]
-    assert [r["reason"] for r in refused] == ["gwp_differs_between_lines"]
+    assert [r["reason"] for r in refused] == ["gwp_waits_for_other_lines"]
     both = ar6_run(*plants, line_decisions=[gwp_event(k, "HFC-125", 4000) for k in (R402A_KC, R402A_STL)])
     assert both_totals(both) == (pytest.approx(2 * T * 2400), pytest.approx(2 * T * 2400))
 
@@ -653,16 +653,31 @@ def test_a_component_outside_the_total_typed_on_one_line_is_not_used_for_the_oth
         assert excluded_co2e(response) == pytest.approx(plain)
         for key in typed:
             [refused] = line_of(response, key)["decisions"]["not_applied"]
-            assert refused["reason"] == "gwp_differs_between_lines"
+            assert refused["reason"] == "gwp_waits_for_other_lines"
             assert "does not give the same component GWPs" in refused["message"]
     agreed = ar6_run(*plants, line_decisions=[gwp_event(k, "HCFC-22", 2000) for k in keys])
     assert excluded_co2e(agreed) == pytest.approx(2 * T * 0.38 * 2000)
     assert all(not line_of(agreed, k)["decisions"]["not_applied"] for k in keys)
 
 
-def test_a_component_gwp_typed_while_the_set_had_none_is_still_used() -> None:
+def _typed_when_the_set_had_none(**basis: Any) -> dict:
     typed = gwp_event(R402A_KC, "HFC-125", 3500)
     typed["record"]["decision"]["basis"] = json.dumps(
-        {"value": None, "unit": "t CO2e/t", "source": None, "grid_region": None})
-    response = ar6_run(line_decisions=[typed])
+        {"value": None, "unit": "t CO2e/t", "source": None, "grid_region": None, **basis})
+    return typed
+
+
+def test_a_component_gwp_typed_while_the_set_had_none_is_used_under_that_set() -> None:
+    response = ar6_run(line_decisions=[_typed_when_the_set_had_none(gwp_set="AR6")])
     assert category(response)["total_co2e"] == pytest.approx(T * 0.60 * 3500)
+
+
+@pytest.mark.parametrize("basis", [{"gwp_set": "AR4"}, {}], ids=["another set", "no set recorded"])
+def test_a_component_gwp_typed_under_no_known_or_another_set_is_reported_not_applied(basis: dict) -> None:
+    response = ar6_run(line_decisions=[_typed_when_the_set_had_none(**basis)])
+    assert category(response)["total_co2e"] == pytest.approx(T * 2244)  # the set's own values
+    [refused] = line_of(response, R402A_KC)["decisions"]["not_applied"]
+    assert refused["reason"] == "gwp_set_changed"
+
+
+# --- one table of every blend ----------------------------------------------------------------------------------------
