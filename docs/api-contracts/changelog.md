@@ -31,6 +31,13 @@ No migration, no new route. **This changes numbers on purpose** (AR4 and AR6 ref
 - `categories.fugitive_refrigerants.gwp.<gas>` may carry `excluded_per_t` and `components` (additive). `excluded.co2e_t` is the HCFC (and HFO) part and is in no total.
 - Flag `kyoto_share_uses_ar5_blend_gwp` is removed. `gas_split_no_component_gwp` stays, but no blend in today's reference data can raise it.
 
+## One server count of values, and the accepted boundary approach (27 Dec 2026, PRO-125)
+
+No migration. Additive only.
+
+- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value once; a document with a row in Summary documents adds nothing. Dashboard, Requests and Findings read it.
+- New `GET /engagements/{id}/methodology-review/boundary-approach`: the accepted consolidation approach, or `null`.
+
 ## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)
 
 No migration, no new route. No total, category, line or mass figure changes under AR4, AR5 or AR6.

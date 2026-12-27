@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import set_tenant
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import engagement_setup, methodology_review, workpaper_item_service
+from backend.app.services import consolidation_basis, engagement_setup, methodology_review, workpaper_item_service
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
@@ -100,8 +100,10 @@ async def get_engagement(ctx: Context, db: AsyncSession, args: ToolArgs, refs: C
     contacts = [{"id": c.get("id"), **_pick(c, ("name", "company", "title"))}
                 for c in settings.get("clientContacts") or [] if isinstance(c, dict)]
     assurance = {k: clip(settings.get(k), 200) for k in (
-        "regulation", "regulationJurisdiction", "assuranceLevel", "assuranceStandard", "boundaryApproach",
+        "regulation", "regulationJurisdiction", "assuranceLevel", "assuranceStandard",
         "conclusionType", "materialityThreshold") if settings.get(k) not in (None, "")}
+    # PRO-125: the approach accepted on Methodology review, as on screen; never the old Setup field.
+    assurance["boundaryApproach"] = await consolidation_basis.accepted_approach(db, e["id"]) or "not set"
     return {"ref": "eng:setup", "name": clip(e.get("name"), 200), "client": clip(e.get("client_name"), 200),
             "status": e.get("status"),
             "reporting_period": {"start": str(e.get("reporting_period_start") or "") or None,

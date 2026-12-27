@@ -192,6 +192,13 @@ export function setupSaveChangesNothing(config: EngagementConfig, saved: Backend
   );
 }
 
+/** The boundary approach accepted on Methodology review; null while none is. */
+export function getBoundaryApproach(id: string): Promise<string | null> {
+  return api<{ approach: string | null }>(`/engagements/${encodeURIComponent(id)}/methodology-review/boundary-approach`).then(
+    (answer) => answer.approach
+  );
+}
+
 export async function listEngagements(): Promise<BackendEngagement[]> {
   return (await api<{ items: BackendEngagement[] }>("/engagements")).items;
 }

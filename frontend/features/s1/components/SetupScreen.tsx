@@ -509,7 +509,7 @@ export function unusedLogin(team: TeamMember[]): string {
   return `login${n}`;
 }
 
-/** The engagement team in the W-03 row look (name, initial, title, login). Each row has an id of its own (never saved) and is
+/** The engagement team in the W-03 row look (name, initial, title; login when members are typed in). Each row has an id of its own (never saved) and is
  *  keyed by it, so editing a row keeps the cursor in the field. In backend mode members are picked from the company's
  *  people (or invited) instead of typed, and an invited member's row says so. */
 function TeamRows({
@@ -535,22 +535,24 @@ function TeamRows({
   };
   // The directory could not be read: members are typed in, as before, with a short line saying why.
   const picking = directory && !directory.error;
+  // Login is shown only where members are typed in by hand; a picked member's saved login stays as it is.
+  const row = `s1-people__row s1-people__row--team${picking ? " s1-people__row--picked" : ""}`;
   const invited = (m: TeamMember) =>
     directory?.members.find((p) => p.email.toLowerCase() === m.login.toLowerCase())?.status === "invited";
   return (
     <div className="s1-people">
       {team.length > 0 && (
-        <div className="s1-people__head s1-people__row--team" aria-hidden="true">
+        <div className={row.replace("s1-people__row ", "s1-people__head ")} aria-hidden="true">
           <span className="s1-people__avatar" />
           <span>Name</span>
           <span>Initial</span>
           <span>Title</span>
-          <span>Login</span>
+          {picking ? null : <span>Login</span>}
           <span />
         </div>
       )}
       {team.map((m, i) => (
-        <div className="s1-people__row s1-people__row--team" key={ids[i] ?? `member-${i}`}>
+        <div className={row} key={ids[i] ?? `member-${i}`}>
           <PersonAvatar name={m.name} initial={m.initials} />
           <input
             className="s1-input s1-people__name"
@@ -577,15 +579,17 @@ function TeamRows({
             onChange={(e) => patchMember(i, { title: e.target.value })}
           />
           {/* A member picked from the company's people signs in with that account: their login is not typed over. */}
-          <input
-            className="s1-input s1-num"
-            aria-label="Login"
-            placeholder="login"
-            title={m.login || undefined}
-            value={m.login}
-            readOnly={Boolean(m.userId)}
-            onChange={(e) => patchMember(i, { login: e.target.value })}
-          />
+          {picking ? null : (
+            <input
+              className="s1-input s1-num"
+              aria-label="Login"
+              placeholder="login"
+              title={m.login || undefined}
+              value={m.login}
+              readOnly={Boolean(m.userId)}
+              onChange={(e) => patchMember(i, { login: e.target.value })}
+            />
+          )}
           {i === lastMember
             ? (
                 [

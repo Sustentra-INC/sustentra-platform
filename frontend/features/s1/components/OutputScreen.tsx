@@ -26,6 +26,10 @@ export interface LiveOutput {
   savedCopiesFor?: string;
   /** The screen's handler for an ended session (true when it dealt with it). */
   onError?: (error: unknown) => boolean;
+  /** Accepted on Methodology review; null or absent while none is. */
+  boundaryApproach?: string | null;
+  /** The engagement's value counts (the server's, as on the Dashboard); null while unknown: no line is shown. */
+  valueTotals?: { accepted: number; toReview: number } | null;
   /** The GWP set as Results names it, e.g. "AR5 · 100-year (Methodology review)". */
   gwpBasis: string;
   /** The emission factor sources the figures were calculated on, as the server names them; empty when it names none. */
@@ -40,7 +44,6 @@ export interface LiveOutput {
   basisLines: string[];
 }
 
-// Setup has no boundary field; it is set in the methodology review, so no place is named here.
 const NOT_SET = "Not set";
 
 /**
@@ -139,7 +142,7 @@ export function OutputScreen({
           <MetaItem label="Reporting period" value={period} />
           <MetaItem label="Regulation" value={engagement?.regulation || NOT_SET} />
           <MetaItem label="Assurance level" value={engagement?.assuranceLevel || NOT_SET} />
-          <MetaItem label="Boundary approach" value={engagement?.boundaryApproach || NOT_SET} />
+          <MetaItem label="Boundary approach" value={live.boundaryApproach || NOT_SET} />
           <MetaItem label="Methodology" value={engagement?.methodology || "GHG Protocol Corporate Standard"} />
           {live.efSourceRows?.length ? (
             live.efSourceRows.map((row) => <MetaItem key={row.label} label={row.label} value={row.value} />)
@@ -307,9 +310,13 @@ export function OutputScreen({
                   <li>
                     <strong>{figures.documents}</strong> source documents
                   </li>
-                  <li>
-                    <strong>{figures.valuesReviewed}</strong> of {figures.valuesReviewed + figures.valuesToReview} values reviewed
-                  </li>
+                  {live.valueTotals === null ? null : (
+                    <li>
+                      <strong>{live.valueTotals?.accepted ?? figures.valuesReviewed}</strong> of{" "}
+                      {live.valueTotals ? live.valueTotals.accepted + live.valueTotals.toReview : figures.valuesReviewed + figures.valuesToReview}{" "}
+                      values reviewed
+                    </li>
+                  )}
                   {SHOW_COVERAGE && figures.coverage ? (
                     <li>
                       <strong>{figures.coverage.present}</strong> of {figures.coverage.inScope} in-scope

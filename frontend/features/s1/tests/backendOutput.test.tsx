@@ -208,7 +208,7 @@ describe("the live statement", () => {
       cause: "Completeness", magnitude: "n/a", status: "Open", withClientSince: null, registeredBy: "Dana",
     };
     renderOutput(
-      LIVE,
+      { ...LIVE, consolidation_approach: "Operational Control" },
       {
         clientName: "Acme Foods",
         signedInName: "Dana",
@@ -223,7 +223,9 @@ describe("the live statement", () => {
     expect(screen.getByRole("button", { name: /Download workpaper \(Excel\)/ })).toBeTruthy();
     // The demo's toast-only exports are not offered here.
     expect(screen.queryByRole("button", { name: /Corrections register|Evidence index|Download statement/ })).toBeNull();
-    expect(screen.getByText("Operational control")).toBeTruthy();
+    // PRO-125: the approach accepted on Methodology review, not the old Setup field.
+    expect(screen.getByText("Operational Control")).toBeTruthy();
+    expect(screen.queryByText("Operational control")).toBeNull();
     expect(screen.getByText(/differs from the evidence by \+8\.9% of its reported total/)).toBeTruthy();
     expect(screen.getByText(/Not compared yet: Scope 1 \(incomplete\)/)).toBeTruthy();
     expect(screen.getByText(/The verifier writes the conclusion when the report is issued/)).toBeTruthy();
