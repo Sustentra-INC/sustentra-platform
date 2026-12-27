@@ -53,6 +53,7 @@ from backend.app.services import (
 )
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
+from backend.app.services import document_total as dt
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import stationary as stationary_trace
@@ -679,9 +680,14 @@ class EngagementRecalculationService:
         return await evidence_cache.stamp(db, engagement, self._upload, self._pipeline, self._reviews, fresh=fresh)
 
     # ---------------------------------------------------------------------------------
-    def evidence_register(self, engagement_id: str, can_see: Callable[[dict], bool]) -> dict[str, list[dict[str, Any]]]:
+    def evidence_register(self, engagement_id: str, can_see: Callable[[dict], bool],
+                          placing: dt.Placing | None = None) -> dict[str, list[dict[str, Any]]]:
         """Every document of the engagement and every extracted value with its latest review,
-        for the workpaper export (what was read, what the reviewer decided, who and when)."""
+        for the workpaper export (what was read, what the reviewer decided, who and when). A value counted in its
+        document's accepted total says so, and the total's own values are listed after the document's (PRO-124).
+        ``placing``: the engagement's Setup and document decisions (``document_total.Placing``)."""
+
+        placing = placing or dt.Placing(lambda: self.reference)
 
         documents: list[dict[str, Any]] = []
         values: list[dict[str, Any]] = []
@@ -708,8 +714,14 @@ class EngagementRecalculationService:
             })
             reviews = reviews_for_latest_type(results, read.reviews)
             read_items = items_with_added(latest.get("items") or [], reviews)  # B-1 phase 2: records added by hand
-            for item, resolved in zip(read_items, resolve_decisions(read_items, reviews)):
+            found = dt.counted(document, str(latest.get("canonical_type_id") or ""), latest.get("items") or [], reviews,
+                               placing)
+            pairs = [*zip(read_items, resolve_decisions(read_items, reviews)), *found.total_items]
+            for number, (item, resolved) in enumerate(pairs):
                 review = resolved.decision or {}
+                if number < len(read_items) and item.get("record_index") in found.in_total and found.accept is not None:
+                    review = {"decision": dt.COUNTED_IN_TOTAL_LABEL, "reviewer_id": found.accept.values[0]["reviewer_id"],
+                              "reviewed_at": found.accept.values[0]["reviewed_at"]}
                 values.append({
                     "file_name": document.get("file_name"), "record_index": item.get("record_index"),
                     "document_id": document_id, "candidate_id": item.get("candidate_id"),
@@ -788,7 +800,10 @@ class EngagementRecalculationService:
         return DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see)
 
     def reviewed_records(self, engagement_id: str, can_see: Callable[[dict], bool],
-                         reads: DocumentReads | None = None) -> list[ReviewedRecord]:
+                         reads: DocumentReads | None = None, placing: dt.Placing | None = None) -> list[ReviewedRecord]:
+        """The records that count or wait for review (``document_total.counted``)."""
+
+        placing = placing or dt.Placing(lambda: self.reference)
         records: list[ReviewedRecord] = []
         for read in reads or self._reads(engagement_id, can_see):
             document, results = read.document, read.results
@@ -802,7 +817,7 @@ class EngagementRecalculationService:
             if isinstance(latest.get("facility_suggestion"), dict):
                 self._suggested_facilities[document_id] = latest["facility_suggestion"]
             reviews = reviews_for_latest_type(results, read.reviews)
-            records.extend(group_reviewed_records(document, canonical_type_id, latest.get("items") or [], reviews))
+            records.extend(dt.counted(document, canonical_type_id, latest.get("items") or [], reviews, placing).records)
         return records
 
     # ---------------------------------------------------------------------------------
@@ -860,7 +875,8 @@ class EngagementRecalculationService:
             inputs.reported, inputs.reported_units, figures,
             reported_totals.period_years(period[0], period[1]))
         inputs.reported, inputs.reported_units = reported, reported_units
-        placed, set_aside = self._apply_decisions(self.reviewed_records(engagement_id, can_see, reads), decisions)
+        placed, set_aside = self._apply_decisions(self.reviewed_records(
+            engagement_id, can_see, reads, dt.Placing.of(engagement, decisions, lambda: self.reference)), decisions)
         if not gwp_choice["supported"]:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
         self._facilities = setup_facilities(engagement.get("settings"))
@@ -2045,8 +2061,10 @@ class EngagementRecalculationService:
         for record in (r for r in records if r.canonical_type_id == MOBILE):
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
-            day = record.dated("transaction_date")
-            flag = _period_flag(day, day, period)
+            start = end = record.dated("transaction_date")
+            if record.period_dated:
+                start, end = record.dated("service_period_start"), record.dated("service_period_end")
+            flag = _period_flag(start, end, period)
             amount = self._quantity(record)
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
@@ -2069,11 +2087,13 @@ class EngagementRecalculationService:
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit})
-            entry["flags"].update(flags + _outside_flags(flag))
+            # a total dated by its period can cross the reporting period, as a bill can
+            period_flags = ([flag] if flag else []) if record.period_dated else _outside_flags(flag)
+            entry["flags"].update(flags + period_flags)
             entry.setdefault("ledger", []).append(Contribution(
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
-                1.0, day, day, sorted(flags + ([flag] if flag else [])),
-                **period_facts(day, day, period, record.date_missing)))
+                1.0, start, end, sorted(flags + ([flag] if flag else [])),
+                **period_facts(start, end, period, record.date_missing)))
         lines = {fuel.lower() for fuel, _, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()

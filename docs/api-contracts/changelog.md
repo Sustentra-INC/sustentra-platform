@@ -24,6 +24,17 @@ No migration, no new route. **This changes numbers on purpose**: nothing is calc
 - A mobile line with nothing calculated because the accepted source has no factor for it serves `null` figures, not 0 (`failed_runs[].no_factor`, additive).
 - A facility whose electricity or steam lines pick different sources is not calculated, and `needs_input` `ef_source_not_picked` says why. Its `category` is the roll-up source (`purchased_electricity`, `purchased_steam`, …).
 
+## One record per document: the document's total (27 Dec 2026, PRO-124)
+
+No migration, no AI call. **This changes numbers on purpose**: a document with several usage figures for one facility and one fuel is one record holding their total, once its record is accepted.
+
+- `GET`, `PUT .../record` and `POST .../record/accept`, `/undo-accept`: the record of such a document holds the total and the whole period; records on several facilities or fuels are never added up. New in the answer: `can_undo_accept`, `counted_in_total` (the read's records counted in the accepted total), `version`; `fields.level2`. The `PUT` takes an optional `version`, and Accept an optional body `{ "version" }`: `409 record_out_of_date` with `fields: []` when the document's values changed since.
+- `fuel` is the document's Level 2 (Scope 1 only, `null` for electricity); one shared Reference information list; `distance` is read; a model year is four digits (`422 value_invalid`).
+- Accept is one transaction. The total is saved as decisions of its own (`document_total`), never on a read value, so Undo accept leaves the read's values as they were. A re-read, an added record or a Setup change that alters what was added up ends the accepted total at once; Accept answers `409 record_out_of_date` once with the figures refreshed.
+- A decision on a value counted in an accepted total: `409 {"detail": {"code": "counted_in_total", "message"}}` from the review `PUT` and added values `POST` and `DELETE`; accept-all lists it as `counted_in_total` when `field_keys` names it.
+- Every decision carries `accept_id` and `document_total` (`contracts/review_decision.schema.json`, which also has `accept`, never served). New activity event `review_values_counted_in_total`.
+- Records accepted before this release stay accepted while the document has one read record; with several, the accepted first record keeps counting on its own until the total is accepted.
+
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 
 No migration, no AI call, no new route, no number changes. A Scope 1 factor row's `mismatch` is now raised when an emission factor the company column holds from the workbook differs by more than 0.5% from the factor of the source the row names; it no longer depends on the workbook naming a source, and the cited source text is no longer compared. Factor rows gain `database_name` (the listed source's full name, or `null`). Issues resolved against the old comparison open again if the new one finds a difference. The page's emission factor boxes have two columns, Database and Issue ("Mismatch"), with the row's actions in the Issue cell.
