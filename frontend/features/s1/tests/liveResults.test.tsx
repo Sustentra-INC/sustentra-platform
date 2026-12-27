@@ -229,6 +229,13 @@ describe("a blend the accepted GWP set cannot split by gas", () => {
   const hfcs = BLEND.rollup!.final_outputs.find((o) => o.key === "scope1_hfcs")!;
   Object.assign(hfcs, { status: "incomplete", reason: "gas_split_no_component_gwp", recalculated: null });
 
+  it("says why with no reported value too", () => {
+    const blank = structuredClone(BLEND);
+    Object.assign(blank.rollup!.final_outputs.find((o) => o.key === "scope1_hfcs")!, { status: "not_reported", reported: null });
+    const row = liveResultsFromRecalculation(blank).gasRows.find((r) => r.key === "scope1_hfcs")!;
+    expect(row.state?.label).toBe("No gas split");
+  });
+
   it("keeps the line's CO2e and says the gas has no split", () => {
     const [before] = byId(refrigerantExample as unknown as Recalculation)["s1-fugitive"].facilities ?? [];
     const [after] = byId(BLEND)["s1-fugitive"].facilities ?? [];
@@ -236,6 +243,7 @@ describe("a blend the accepted GWP set cannot split by gas", () => {
     const row = liveResultsFromRecalculation(BLEND).gasRows.find((r) => r.key === "scope1_hfcs")!;
     expect(row.recomputed).toBeNull();
     expect(row.state?.label).toBe("No gas split");
+    expect(row.state?.detail).toContain(`no ${BLEND.gwp_set} GWP for a component of this blend`);
   });
 });
 

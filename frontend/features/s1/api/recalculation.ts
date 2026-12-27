@@ -779,7 +779,8 @@ export interface RollupNode {
   lower_bound: boolean;
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
-  gases?: Partial<Record<GasGroup, GasAmount>>;
+  /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
+  gases?: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];

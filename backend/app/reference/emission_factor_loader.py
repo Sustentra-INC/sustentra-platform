@@ -203,7 +203,9 @@ class EmissionFactorReference:
                 f"Methane GWP asked for emission source {source!r}; add it to METHANE_ORIGIN as fossil or non-fossil.")
         if origin == NON_FOSSIL_METHANE or gwp_set not in GWP_SETS:  # no set, or an unknown one: handled below
             return self._set_gwp("CH4", gwp_set)
-        value = _ar6_fossil_methane() if gwp_set == "AR6" else _fossil_methane_values()[gwp_set]
+        value = _ar6_fossil_methane() if gwp_set == "AR6" else _fossil_methane_values().get(gwp_set)
+        if value is None:
+            raise EmissionFactorNotFoundError(f"The {gwp_set} set has no GWP for fossil methane.")
         return Factor(value, "kg CO2e per kg", f"{GWP_DATABASE}, Methane – fossil (CH4), {gwp_set}")
 
     def gwp(self, gas: str, gwp_set: str | None = DEFAULT_GWP_SET, source: str | None = None) -> Factor:

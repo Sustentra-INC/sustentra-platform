@@ -812,20 +812,21 @@ const GAS_GROUP: Record<string, string> = {
   scope2_market: "Scope 2, market-based",
 };
 
-function gasState(out: Output, tolerance: number): ResultState | undefined {
+function gasState(out: Output, tolerance: number, gwpSet: string | null): ResultState | undefined {
   if (out.locked) return LOCKED_STATE;
+  // With or without a reported value: the reason the recomputed cell is blank.
+  if (out.reason === "gas_split_no_component_gwp")
+    return {
+      tone: "open",
+      label: "No gas split",
+      detail: `Sustentra's reference data has no ${gwpSet} GWP for a component of this blend, so CO₂e is not split by gas. It still counts in the totals.`,
+    };
   switch (out.status) {
     case "within_tolerance":
       return { tone: "resolved", label: `Within ±${tolerance}%` };
     case "exceeds_tolerance":
       return { tone: "blocking", label: `Exceeds ±${tolerance}%` };
     case "incomplete":
-      if (out.reason === "gas_split_no_component_gwp")
-        return {
-          tone: "open",
-          label: "No gas split",
-          detail: "The accepted GWP set has no value for a refrigerant blend's component, so its CO₂e is not split by gas. The blend still counts in the totals.",
-        };
       return { tone: "open", label: "Incomplete", detail: "A source is still open, so the recalculated value is a lower bound." };
     case "needs_unit":
       return {
@@ -859,7 +860,7 @@ function gasRows(result: Recalculation): GasResultRow[] {
     const partial = rolled?.status === "partial" && !(rolled.excludes_locked?.length && !rolled.missing?.length);
     // A value with no reported figure to compare still says it is a lower bound while its sources are open.
     const state =
-      gasState(out, result.tolerance_pct) ??
+      gasState(out, result.tolerance_pct, result.gwp_set) ??
       (partial ? { tone: "open" as const, label: "Partial", detail: "A source is still open, so this recalculated value is a lower bound." } : undefined);
     return [{
       key,

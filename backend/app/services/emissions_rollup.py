@@ -720,6 +720,8 @@ def _output(output: FinalOutput, value: _NodeValue, reported: float | None, unit
             item["reason"] = "awaiting_inputs" if "awaiting_inputs" in reasons else "no_evidence"
     elif reported is None:
         item["status"] = "not_reported"
+        if measure == "co2e_t" and recalculated is None:  # a blend's split is empty: say why the figure is blank
+            item["reason"] = "gas_split_no_component_gwp"
     elif measure is None:
         item["status"], item["reason"] = "needs_unit", "unit_unconfirmed"
         hints = [unit for unit, key in (("t", "mass_t"), ("t CO2e", "co2e_t"))

@@ -109,7 +109,7 @@ BURNED = "stationary_combustion"
 FOSSIL_SOURCES = ("oil_and_gas_fugitive", "coal_mining_fugitive", "fossil_carbon_process")
 
 
-@pytest.mark.parametrize(("gwp_set", "fossil", "non_fossil"), [("AR4", 25, 25), ("AR5", 30, 28), ("AR6", 29.8, 27.0)])
+@pytest.mark.parametrize(("gwp_set", "fossil", "non_fossil"), [("AR5", 30, 28), ("AR6", 29.8, 27.0)])
 def test_methane_takes_the_fossil_value_only_for_fossil_sources(ref, gwp_set: str, fossil: float,
                                                                 non_fossil: float) -> None:
     for source, origin in METHANE_ORIGIN.items():
@@ -132,6 +132,15 @@ def test_every_category_the_product_calculates_has_a_methane_origin_and_none_is_
     built = {key for source in SOURCES if source.built for key in source.backend.values()}
     assert built and built <= set(METHANE_ORIGIN)
     assert {METHANE_ORIGIN[key] for key in built} == {"non_fossil"}
+
+
+def test_ar4_has_a_non_fossil_methane_value_and_no_fossil_one(ref) -> None:
+    for source, origin in METHANE_ORIGIN.items():
+        if origin == "non_fossil":
+            assert ref.methane_gwp("AR4", source).value == 25, source
+            continue
+        with pytest.raises(EmissionFactorNotFoundError, match="fossil methane"):
+            ref.methane_gwp("AR4", source)
 
 
 def test_a_blend_the_set_cannot_split_has_no_co2e_fractions(ref) -> None:

@@ -44,6 +44,8 @@ from backend.app.services.reviewed_evidence import add_exact_copies, exact_copie
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _LINK_FONT = Font(color="0563C1", underline="single")
+_REASON_NO_SPLIT = ("Sustentra's reference data has no {set} GWP for a component of this blend, so CO₂e is not split "
+                    "by gas. It still counts in the totals.")
 _STATUS = {
     "within_tolerance": "Held",
     "exceeds_tolerance": "Exception",
@@ -53,6 +55,12 @@ _STATUS = {
     "not_in_scope": "Not in scope (set in Setup)",
     "incomplete": "Not concluded (the total is missing categories)",
     "needs_unit": "Could not check (reported unit not confirmed: t or t CO2e)",
+}
+# Roll-up flags a reader needs in words: why the gas rows don't add up to their total.
+_ROLLUP_FLAGS = {
+    "gas_split_no_component_gwp": _REASON_NO_SPLIT,
+    "kyoto_share_uses_ar5_blend_gwp": ("A blend with an HCFC or hydrocarbon share is counted at the 2025 GHG Emission "
+                                       "Factors Hub's AR5 blend GWP, not the entered one."),
 }
 _GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds (Claire's Q2 note)
     "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),
@@ -72,7 +80,7 @@ _REASON = {
     "lower_bound": "Already above the reported value, and the missing categories can only add",
     "reported_zero": "Reported as 0",
     "partial_total": "Missing categories could still change the result",
-    "gas_split_no_component_gwp": "The accepted GWP set has no value for a blend's component, so no CO2e by gas",
+    "gas_split_no_component_gwp": _REASON_NO_SPLIT,
     "unit_unconfirmed": "Set whether the company reported tonnes of gas or t CO2e",
     "not_built": "Category not built yet",
     "no_evidence": "No reviewed evidence",
@@ -321,6 +329,20 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
 
     categories = rollup.get("categories") or {}
     labels = {key: str(c.get("label") or key) for key, c in categories.items()}
+    gwp_set = str(rollup.get("gwp_set"))
+
+    def outcome(o: dict[str, Any]) -> Any:
+        if o.get("status") == "incomplete" and o.get("reason") == "gas_split_no_component_gwp":
+            return "Not concluded (no split by gas)"  # nothing is missing from the total
+        return _STATUS.get(str(o.get("status")), o.get("status"))
+
+    def why(o: dict[str, Any]) -> Any:
+        text = _REASON.get(str(o.get("reason")), o.get("reason"))
+        return text.replace("{set}", gwp_set) if isinstance(text, str) else text
+
+    def flag_words(flags: list[str] | None) -> str:
+        return ", ".join(_ROLLUP_FLAGS.get(f, f).replace("{set}", gwp_set) for f in flags or [])
+
     _sheet(
         book, "Final outputs",
         ["Workbook row", "Data point", "Requirement", "Unit", "Reported", "Recalculated", "Difference",
@@ -328,7 +350,7 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
         [[o.get("workbook_row"), o.get("label"), o.get("requirement"), o.get("unit"), o.get("reported"),
           o.get("recalculated"), o.get("difference"), o.get("difference_pct"),
           {True: "yes", False: "no"}.get(o.get("within_threshold"), ""),
-          _STATUS.get(str(o.get("status")), o.get("status")), _REASON.get(str(o.get("reason")), o.get("reason")),
+          outcome(o), why(o),
           _NODE_STATUS.get(str(o.get("completeness")), o.get("completeness")), _missing(o.get("missing"), labels),
           _missing(o.get("counted_as_zero"), labels)]
          for o in rollup.get("final_outputs") or []],
@@ -345,7 +367,7 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
         ["Step", "Line", "t CO2e", "t of gas", "Status", "Adds up", "Missing", "Notes", "Counted as 0"],
         [[steps.get(nodes[key].get("step"), nodes[key].get("step")), nodes[key].get("label"), nodes[key].get("co2e_t"),
           nodes[key].get("mass_t"), _NODE_STATUS.get(str(nodes[key].get("status")), nodes[key].get("status")),
-          nodes[key].get("formula"), _missing(nodes[key].get("missing"), labels), ", ".join(nodes[key].get("flags") or []),
+          nodes[key].get("formula"), _missing(nodes[key].get("missing"), labels), flag_words(nodes[key].get("flags")),
           _missing(nodes[key].get("counted_as_zero"), labels)]
          for key in order if key in nodes],
         [40, 52, 14, 12, 14, 52, 60, 40, 60],
@@ -356,7 +378,7 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
         book, "Categories",
         ["Category", "Scope", "Workbook row", "Status", "Open questions", "Reviewer's reason it is absent", "Notes"],
         [[c.get("label"), c.get("scope"), c.get("workbook_row"), _SOURCE_STATUS.get(str(c.get("status")), c.get("status")),
-          c.get("open_items"), c.get("absent_reason"), ", ".join(c.get("flags") or [])]
+          c.get("open_items"), c.get("absent_reason"), flag_words(c.get("flags"))]
          for c in categories.values()],
         [48, 10, 12, 26, 14, 44, 40],
     )

@@ -6,10 +6,11 @@ import json
 from typing import Any
 
 import pytest
+from openpyxl import Workbook
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services import emissions_calculator as calc
-from backend.app.services import emissions_rollup
+from backend.app.services import emissions_rollup, workpaper_export_service
 from backend.app.services.emissions_rollup import (
     FINAL_OUTPUT_KEYS,
     FINAL_OUTPUTS,
@@ -293,6 +294,29 @@ def test_a_blend_the_accepted_set_cannot_split_leaves_the_gases_empty_and_the_to
     assert (in_co2e["status"], in_co2e["reason"], in_co2e["recalculated"]) == (
         "incomplete", "gas_split_no_component_gwp", None)
     assert _out(result, "scope1_pfcs")["status"] == "within_tolerance"  # compared in tonnes of gas, as before
+    blank = _out(_rollup({"fugitive_refrigerants": fugitive}, absent=ABSENT_A, gwp_set=gwp_set,
+                         units={"scope1_hfcs": "t CO2e"}), "scope1_hfcs")
+    assert (blank["status"], blank["reason"], blank["recalculated"]) == (
+        "not_reported", "gas_split_no_component_gwp", None)
+
+
+def test_the_workpaper_says_why_a_gas_has_no_split() -> None:
+    fugitive = calc.refrigerants([calc.RefrigerantUse("R-508A", "kg", serviced=10, gwp_override=13000),
+                                  calc.RefrigerantUse("R-402A", "kg", serviced=10, gwp_override=2989)], REF,
+                                 gwp_set="AR6")
+    result = _rollup({"fugitive_refrigerants": fugitive}, absent=ABSENT_A, gwp_set="AR6",
+                     reported={"scope1_hfcs": 130.0}, units={"scope1_hfcs": "t CO2e", "scope1_pfcs": "t CO2e"})
+    book = Workbook()
+    workpaper_export_service._rollup_sheets(book, result, lambda _key: None)
+    rows = {name: [[cell.value for cell in row] for row in book[name].iter_rows()] for name in book.sheetnames}
+    words = ("Sustentra's reference data has no AR6 GWP for a component of this blend, so CO₂e is not split by gas. "
+             "It still counts in the totals.")
+    final = {row[1]: row for row in rows["Final outputs"]}
+    assert final["Scope 1 HFCs"][9:11] == ["Not concluded (no split by gas)", words]
+    assert final["Scope 1 PFCs"][10] == words  # no reported value: the blank figure still has its reason
+    notes = next(row[7] for row in rows["Roll-up"] if row[1] == "Scope 1 (Total)")
+    assert words in notes and "AR5 blend GWP" in notes
+    assert not any(code in str(rows) for code in ("gas_split_no_component_gwp", "kyoto_share_uses_ar5_blend_gwp"))
 
 
 def test_biogenic_co2_is_a_placeholder_outside_every_total(monkeypatch: pytest.MonkeyPatch) -> None:

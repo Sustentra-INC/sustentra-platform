@@ -1,6 +1,6 @@
 {
-  "description": "100-year GWP of fossil-origin methane for the sets the AR6 library does not hold. Which emission sources take it is fixed in backend/app/reference/emission_factor_loader.py (METHANE_ORIGIN). AR6's fossil value (29.8) is the CH4_FOSSIL entry of reference-data/config/libraries/emission_factor_library.json. AR4 publishes one methane value, used for both origins.",
+  "description": "100-year GWP of fossil-origin methane for the sets the AR6 library does not hold. Which emission sources take it is fixed in backend/app/reference/emission_factor_loader.py (METHANE_ORIGIN). AR6's fossil value (29.8) is the CH4_FOSSIL entry of reference-data/config/libraries/emission_factor_library.json. The GWP Values document prints AR4 'Methane - fossil: N/A', so AR4 has no fossil value here.",
   "horizon": "100-year",
   "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane GWP Instructions (page 1)",
-  "values": {"AR4": 25, "AR5": 30}
+  "values": {"AR5": 30}
 }
