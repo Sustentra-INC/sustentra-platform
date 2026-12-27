@@ -30,7 +30,7 @@ Accepted keys (any other key is `422`):
 | `recalculation` | object | inputs for the calculation, see below |
 | `evidenceLines`, `evidenceFolders`, `evidenceLevel2Names`, `requestCategories` | server-owned | changed only by their own routes (Evidence actions, request categories). Whatever you send for them is **dropped** and the stored value is kept, so a stale autosave cannot delete or bring back a line, folder, fuel name or category. They are present in `GET`; echoing them is harmless |
 
-Size: the stored settings (without the four server-owned keys) must be at most 64 KB: `422 {"detail": "settings_too_large"}`.
+Size: the stored settings (without the four server-owned keys) must be at most 64 KB: `422 {"detail": "settings_too_large"}`. `facilities` and `facilityDraft` are not counted: each may take up to 420 KB, else `422 {"detail": {"code": "facility_list_too_large", "message"}}`.
 
 ### facility (inside `facilities`)
 
@@ -38,7 +38,7 @@ Size: the stored settings (without the four server-owned keys) must be at most 6
 { "facilityId": "fac-kc01", "name": "Kent Cannery", "address": "12 Dock Rd, Kent WA 98032", "gridRegion": "NWPP", "accountNumbers": ["4417-2290-31"], "meterNumbers": ["M-88231"] }
 ```
 
-`facilityId` and `name` are chosen by the client and kept as sent. `gridRegion` must be a known eGRID subregion (`GET /api/v1/reference/recalculation` -> `egrid_subregions`), else `422`. Account and meter numbers are checked for format and count (at most a fixed number per facility); a bad one is `422` with a sentence.
+`facilityId` and `name` are chosen by the client and kept as sent. `gridRegion` must be a known eGRID subregion (`GET /api/v1/reference/recalculation` -> `egrid_subregions`), else `422`. Account and meter numbers are checked for format and count (at most a fixed number per facility); a bad one is `422` with a sentence. `sharePct` and `jointVenturePct` (0 to 100) and `listKey` are optional. `[PRO-121]` The list comes from the company's documents through Methodology review's Accept (see `methodology-review.md`, `facility_list`); `settings.facilityDraft` holds the reviewer's edits of the suggested list (same facility shape, plus its `signature`) and `settings.facilityList` which list was accepted (written only by that Accept). Before any list is accepted, `PATCH` refuses (`422 {code: "facility_not_listed"}`) a `facilities` entry whose `facilityId` is not already stored. Once one is accepted (`settings.facilityList` is set), a `PATCH` never adds, removes or renames a facility. `facilities` and `facilityDraft` are the exception to "every key you leave out is deleted": left out, the stored ones stay, so send them only when this page changed them. Of an accepted list send only the changed fields of the changed facilities (`{facilityId, sharePct: 0}`; `null` clears one) with `settings.facilityList` exactly as read; send a draft with `was`, the `rev` of the stored draft the page had. Facility changes prepared before the last Accept, or to a draft someone else changed meanwhile, are not taken: the rest of the save goes through and the answer has `facilities_not_saved` (one sentence to show; `null` otherwise).
 
 ### clientContacts (each entry)
 

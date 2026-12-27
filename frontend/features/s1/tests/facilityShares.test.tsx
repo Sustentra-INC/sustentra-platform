@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { FacilityShares } from "../api/methodologyReview";
+import type { FacilityList, FacilityShares } from "../api/methodologyReview";
 import { FacilitiesEditor, facilityAnchor } from "../components/FacilitiesEditor";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, FacilityOption } from "../types/engagement";
@@ -21,13 +21,13 @@ function Harness({ shares, onAccept, onSaved }: { shares?: FacilityShares; onAcc
         onSaved?.(next.facilities);
       }}
       shares={shares}
-      onAcceptShares={onAccept}
+      onAccept={onAccept}
     />
   );
 }
 
 describe("Organizational boundary: the facility share column (PRO-20)", () => {
-  it("names the approach in the header; under control every share is 100 and 'Changed from' shows until accepted", () => {
+  it("names the approach in the header; under control a share is 0 or 100 and 'Changed from' shows until accepted", () => {
     const onAccept = vi.fn();
     render(
       <Harness
@@ -81,6 +81,98 @@ describe("Organizational boundary: the facility share column (PRO-20)", () => {
     unmount();
     render(<Harness onAccept={() => {}} shares={{ approach: null, state: "no_approach", rows: [] }} />);
     expect(screen.getByText("Share (%)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+});
+
+describe("The company's facility list (PRO-121)", () => {
+  const source = { documentId: "doc-1", fileName: "Facility list.xlsx", quote: "Kent Cannery" };
+  const list = {
+    state: "pending" as const,
+    signature: "s1",
+    facilities: [
+      { facilityId: "facility-kent-cannery", name: "Kent Cannery", jointVenturePct: 50, source },
+      { facilityId: "facility-kent-plant", name: "Kent Plant", source: { ...source, quote: "Kent Plant" } },
+    ],
+    excluded: [],
+  };
+  const shares: FacilityShares = { approach: "Financial Control", state: "pending", rows: [] };
+
+  function Pending({ onAccept, onSaved }: { onAccept: (s?: unknown) => void; onSaved: (next: EngagementConfig) => void }) {
+    const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities: [CANNERY] });
+    return (
+      <FacilitiesEditor
+        engagement={engagement}
+        onChange={(next) => {
+          setEngagement(next);
+          onSaved(next);
+        }}
+        shares={shares}
+        list={list}
+        onAccept={onAccept}
+      />
+    );
+  }
+
+  it("shows the suggested list with its source, keeps edits as a draft, and accepts the whole list once", () => {
+    const onAccept = vi.fn();
+    const saved = vi.fn();
+    render(<Pending onAccept={onAccept} onSaved={saved} />);
+    expect(screen.getAllByRole("button", { name: "Facility list.xlsx" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /Add facility|Add as facility/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Kent Plant" }));
+    fireEvent.change(screen.getByDisplayValue("Kent Cannery"), { target: { value: "Kent Cannery 2" } });
+    const next: EngagementConfig = saved.mock.lastCall![0];
+    expect(next.facilities).toEqual([CANNERY]); // nothing is taken over before Accept
+    expect(next.facilityDraft).toEqual({ signature: "s1", facilities: [{ facilityId: "facility-kent-cannery", name: "Kent Cannery 2", jointVenturePct: 50 }] });
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(onAccept).toHaveBeenCalledWith(next.facilityDraft);
+  });
+
+  it("offers 0, 100 or the joint venture's % under Financial Control", () => {
+    const saved = vi.fn();
+    render(<Pending onAccept={() => {}} onSaved={saved} />);
+    fireEvent.click(screen.getByRole("button", { name: "Share (Financial Control), Kent Cannery" }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["100%", "0%", "50% (joint venture)"]);
+    fireEvent.click(screen.getByRole("option", { name: "50% (joint venture)" }));
+    expect(saved.mock.lastCall![0].facilityDraft.facilities[0].sharePct).toBe(50);
+    expect(screen.getByLabelText("Joint venture %, Kent Cannery")).toBeTruthy();
+  });
+});
+
+describe("An accepted company list (PRO-121)", () => {
+  const accepted = { signature: "s1", at: "2026-12-27T10:00:00Z" };
+  const show = (list: Partial<FacilityList>, engagement: Partial<EngagementConfig> = {}) =>
+    render(
+      <FacilitiesEditor
+        engagement={{ ...engagementConfig, facilities: [CANNERY], facilityList: accepted, ...engagement }}
+        onChange={() => {}}
+        shares={{ approach: "Equity Share", state: "pending", rows: [] }}
+        list={{ state: "accepted", signature: "s1", facilities: [], excluded: [], ...list }}
+        onAccept={() => {}}
+      />,
+    );
+
+  it.each(["accepted", "none"] as const)("keeps the names and offers no Remove (documents: %s); shares and numbers stay editable", (state) => {
+    show({ state });
+    expect((screen.getByLabelText("Facility name") as HTMLInputElement).readOnly).toBe(true);
+    expect(screen.queryByRole("button", { name: "Remove Kent Cannery" })).toBeNull();
+    expect((screen.getByLabelText("Share (Equity Share), Kent Cannery") as HTMLInputElement).readOnly).toBe(false);
+    expect(screen.getByLabelText("Add account number")).toBeTruthy();
+  });
+
+  it("says which rows and documents could not be read, and when the documents exclude the whole list", () => {
+    show({ unread: 1, unread_documents: ["Old.xlsx"], blocked_by: ["Sites.xlsx"], all_excluded: true });
+    expect(screen.getByText("1 row in the company's documents could not be read.")).toBeTruthy();
+    expect(screen.getByText("Old.xlsx could not be read.")).toBeTruthy();
+    expect(screen.getByText("Sites.xlsx could not be read. An updated facility list can't be accepted until it is replaced or set aside.")).toBeTruthy();
+    expect(screen.getByText("The company's documents now list all of these facilities as out of scope.")).toBeTruthy();
+  });
+
+  it("does not offer Accept for a list over the limit, and says so", () => {
+    const source = { documentId: "d", fileName: "List.xlsx", quote: "Kent" };
+    show({ state: "pending", too_large: true, facilities: [{ ...CANNERY, source }] });
+    expect(screen.getByText("The facility list is over the size limit, so it can't be accepted.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   });
 });

@@ -523,6 +523,10 @@ def validate_facilities(value: Any) -> None:
         if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
                                   or not math.isfinite(share) or not 0 <= share <= 100):
             raise ValueError(f"facility {facility.get('name')!r}: the share must be a number from 0 to 100")
+        jv = facility.get("jointVenturePct")  # PRO-121: read under Financial Control only
+        if jv is not None and (isinstance(jv, bool) or not isinstance(jv, (int, float))
+                               or not math.isfinite(jv) or not 0 <= jv <= 100):
+            raise ValueError(f"facility {facility.get('name')!r}: the joint venture share must be a number from 0 to 100")
         region = facility.get("gridRegion")
         if region:
             try:

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EvidenceItem, FacilityOption } from "../types";
-import { applyDocumentView, decisionFromEdit, unmatchedFacilities, type DocumentFacts } from "../utils/documentView";
+import { applyDocumentView, decisionFromEdit, type DocumentFacts } from "../utils/documentView";
 import { matchFacility } from "../utils/facilityMatch";
 
 const FACILITIES: FacilityOption[] = [
@@ -73,11 +73,5 @@ describe("documents as the screens show them", () => {
     expect([changed.typeConfirmed, changed.detectedType]).toEqual([true, "Stationary fuel consumption record"]);
     // Without a decision, the machine's guess stays unconfirmed.
     expect(applyDocumentView([guessed], new Map(), {}, FACILITIES)[0].typeConfirmed).toBeUndefined();
-  });
-
-  it("offers the facilities found on bills that match nothing yet", () => {
-    expect(unmatchedFacilities(facts, FACILITIES)).toEqual([
-      { name: "Harborview Cold Storage", address: "210 Dock Street, Erie, PA" },
-    ]);
   });
 });

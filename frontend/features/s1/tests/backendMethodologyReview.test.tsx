@@ -809,7 +809,7 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
       { ...d0, field_id: "reporting_period", group: "boundary", label: "Reporting period", kind: "date_range" },
       { ...d0, field_id: "consolidation_approach", group: "boundary", label: "Consolidation approach", kind: "enum", allowed: ["Operational Control"] },
       { ...d0, field_id: "boundary:acquisitions", group: "boundary", label: "Acquisitions and divestitures", kind: "text" },
-      { ...d0, field_id: "exclusion:boundary", group: "exclusions", box: "boundary", label: "Excluded from organizational boundary", kind: "text" },
+      { ...d0, field_id: "exclusion:boundary", group: "exclusions", box: "boundary", label: "Regions or specific facilities excluded from organizational boundary", kind: "text" },
       { ...d0, field_id: "exclusion:inventory", group: "exclusions", label: "Excluded from this inventory", kind: "text" },
       ...["electricity", "heating", "steam", "cooling"].flatMap((k) => [
         { ...d0, field_id: `category:location:${k}`, group: "scope2", box: "scope2_location", label: `Location-based Purchased ${k[0].toUpperCase()}${k.slice(1)}`, kind: "enum", allowed: ["Yes", "No"] },
@@ -839,15 +839,26 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
     ],
   });
 
+  it("names an out-of-scope facility beside the boundary exclusions only when the item does not name it", async () => {
+    const source = { document_id: "d1", file_name: "List.xlsx", quote: "Reno" };
+    const facility_list = { state: "pending", signature: "s", facilities: [], excluded: [{ name: "Reno", source }, { name: "Lodi", source }] };
+    const withValue = (value: string) => ({ ...full(), facility_list, fields: full().fields.map((f) => (f.field_id === "exclusion:boundary" ? { ...f, suggestion: sug(value) } : f)) });
+    await open(vi.fn(), withValue("Reno; Lodi"));
+    expect(screen.queryByText(/Listed as out of scope/)).toBeNull();
+    cleanup();
+    await open(vi.fn(), withValue("The RENO depot"));
+    expect(screen.getByText("Listed as out of scope: Lodi")).toBeTruthy();
+  });
+
   it("puts the boundary exclusion with the boundary, after the entities and before the other exclusions", async () => {
     await open(vi.fn(), full());
     const boundary = screen.getByRole("heading", { name: "Organizational boundary" }).closest("section") as HTMLElement;
-    expect(within(boundary).getByText("Excluded from organizational boundary")).toBeTruthy();
+    expect(within(boundary).getByText("Regions or specific facilities excluded from organizational boundary")).toBeTruthy();
     const text = boundary.textContent ?? "";
-    expect(text.indexOf("Entities")).toBeLessThan(text.indexOf("Excluded from organizational boundary"));
-    expect(text.indexOf("Excluded from organizational boundary")).toBeLessThan(text.indexOf("Acquisitions and divestitures"));
+    expect(text.indexOf("Entities")).toBeLessThan(text.indexOf("Regions or specific facilities excluded from organizational boundary"));
+    expect(text.indexOf("Regions or specific facilities excluded from organizational boundary")).toBeLessThan(text.indexOf("Acquisitions and divestitures"));
     const exclusions = screen.getByRole("heading", { name: "Exclusions" }).closest("section") as HTMLElement;
-    expect(within(exclusions).queryByText("Excluded from organizational boundary")).toBeNull();
+    expect(within(exclusions).queryByText("Regions or specific facilities excluded from organizational boundary")).toBeNull();
     expect(within(exclusions).getByText("Excluded from this inventory")).toBeTruthy();
   });
 

@@ -61,8 +61,13 @@ sips -s format heic backend/tests/services/data/textract_regression/electric_bil
 
 1. Create an engagement: client, reporting period, regulation, methodology, data scope,
    assurance level, materiality.
-2. Add three facilities with addresses (the ZIP code picks the eGRID subregion).
-3. Reload: everything you entered is still there.
+2. Reload: everything you entered is still there.
+3. Upload the company's facility list (a workbook or CSV with site names and addresses), or its GHG workbook with a
+   facility list tab. On Methodology review, the
+   Organizational boundary box shows that list; a facility the workbook marks out of scope is under the exclusions item
+   instead. Facilities can't be added by hand.
+4. Accept the consolidation approach, set each grid region (the ZIP code suggests the eGRID subregion), and accept the
+   list. Reload: the list is still there, its names can't be edited and nothing can be removed.
 
 ## 3. Upload
 

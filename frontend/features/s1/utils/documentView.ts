@@ -12,6 +12,7 @@ export const BACKEND_TYPE_IDS: Record<string, string> = {
   "Refrigerant service record": "CT-S1-REFRSVC",
   "Purchased electricity record": "CT-S2-ELEC",
   "Purchased steam, heat or cooling record": "CT-S2-THERMAL",
+  "Facility list": "CT-GHG-FACSRCLIST",
 };
 
 /** What one record of a document says about where it belongs (only values placement may read). */
@@ -335,20 +336,4 @@ export function decisionFromEdit(before: EvidenceItem, after: EvidenceItem, prio
     changed = true;
   }
   return changed ? decision : null;
-}
-
-/** Facilities named on bills that match no Setup facility yet (one entry per name). */
-export function unmatchedFacilities(
-  facts: Map<string, DocumentFacts>,
-  facilities: FacilityOption[],
-  company?: string | null
-): { name: string; address: string | null }[] {
-  const seen = new Map<string, { name: string; address: string | null }>();
-  facts.forEach((fact) => {
-    const name = fact.facilityName ?? fact.address;
-    if (!name || matchFacility(fact.facilityName, fact.address, facilities, company)) return;
-    const key = name.trim().toLowerCase();
-    if (!seen.has(key)) seen.set(key, { name: name.trim(), address: fact.address });
-  });
-  return [...seen.values()];
 }

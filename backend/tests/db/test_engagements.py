@@ -154,7 +154,8 @@ def test_list_get_and_update() -> None:
     assert updated.status_code == 200, updated.text
     body = updated.json()
     assert body["client_name"] == "Acme Foods Ltd"
-    assert body["settings"] == {"dataScope": "Scope 1 & 2"}  # settings are replaced as a whole
+    # Settings are replaced as a whole, except the facility list: it stays when a save does not send it (PRO-121).
+    assert body["settings"] == {"dataScope": "Scope 1 & 2", "facilities": SETUP["facilities"]}
     assert body["name"] == "First" and body["updated_at"] > first["updated_at"]
     assert [e["id"] for e in call("GET", BASE).json()["items"]] == [first["id"], second["id"]]
 

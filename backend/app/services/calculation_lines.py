@@ -462,9 +462,9 @@ def check_new_lines(lines: list[dict[str, Any]], *, stored_keys: set[str], facil
         if kind == "company" and line["category"] != "contractual":
             raise ValueError("Only contractual instruments can apply to the whole company.")
         if kind == "facility" and not facilities:
-            raise ValueError("Add a facility in Setup first, then add the line.")
+            raise ValueError("Accept the company's facility list in Methodology review first, then add the line.")
         if kind == "facility" and anchor not in facility_ids:
-            raise ValueError("That facility isn't in Setup. Pick a facility from the list, or add it in Setup first.")
+            raise ValueError("That facility isn't in the facility list. Pick one from the list on Methodology review.")
         if kind == "vehicle_group" and anchor not in group_ids:
             raise ValueError("That vehicle group isn't in Setup. Pick one from the list, or add it in Setup first.")
 
