@@ -59,8 +59,6 @@ _STATUS = {
 # Roll-up flags a reader needs in words: why the gas rows don't add up to their total.
 _ROLLUP_FLAGS = {
     "gas_split_no_component_gwp": _REASON_NO_SPLIT,
-    "kyoto_share_uses_ar5_blend_gwp": ("A blend with an HCFC or hydrocarbon share is counted at the 2025 GHG Emission "
-                                       "Factors Hub's AR5 blend GWP, not the entered one."),
 }
 _GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds (Claire's Q2 note)
     "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),

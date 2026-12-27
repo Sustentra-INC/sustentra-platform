@@ -353,10 +353,21 @@ def fugitive_sums(lines: Iterable[Mapping[str, Any]], *, after_share: bool = Tru
     return out
 
 
+def _every_line_gives(gas: str, value: float, decided: list[DecidedLine], every: list[dict[str, Any]]) -> bool:
+    """True when each line of ``gas`` with service records is decided, and each gives this GWP."""
+
+    given = {id(d.line): (d.figures.rows.get(gas) or {}).get("gwp") for d in decided if d.sub[0] == gas}
+    lines = [ln for ln in every if ln.get("counts_toward") == "fugitive" and (ln.get("smb") or {}).get("gas") == gas
+             and (ln.get("step1") or {}).get("rows")]
+    return all(isinstance(v := given.get(id(ln)), (int, float)) and math.isclose(v, value, rel_tol=1e-12, abs_tol=0.0)
+               for ln in lines)
+
+
 def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: list[DecidedLine],
                     every: list[dict[str, Any]], tolerance: float) -> list[DecidedLine]:
     """The fugitive category moved by its lines' decisions. A refrigerant the category counted takes each decided
-    line's change of mass (its GWP is the category's: a line cannot decide it). A refrigerant it could not count (no
+    line's change of mass, and the GWP decided component GWPs give it once every line of it gives the same one. A
+    refrigerant it could not count (no
     GWP) is counted from the lines whose component GWPs are decided, at the blend GWP they give; every such line of
     one refrigerant must give the same GWP. Then the category is totalled again as ``calc.refrigerants`` totals it."""
 
@@ -381,10 +392,16 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
         if not isinstance(decided_gwp, (int, float)) or gas not in item.figures.mass_t:
             _refuse(item, "could_not_count", "Not applied: the decision could not be counted in the totals.")
         elif gas in counted:
-            if not math.isclose(float(decided_gwp), float(gwp[gas]["value"]), rel_tol=1e-12, abs_tol=0.0):
-                _refuse(item, "could_not_count", "Not applied: the line's GWP is not the one its category uses.")
-            else:
+            if math.isclose(float(decided_gwp), float(gwp[gas]["value"]), rel_tol=1e-12, abs_tol=0.0):
                 usable.append(item)
+            elif "components" not in item.figures.rows[gas]:
+                _refuse(item, "could_not_count", "Not applied: the line's GWP is not the one its category uses.")
+            elif _every_line_gives(gas, float(decided_gwp), mine, every):
+                usable.append(item)
+            else:
+                _refuse(item, "gwp_differs_between_lines",
+                        f"Not applied: one refrigerant counts on one GWP, and another {gas} line does not give "
+                        f"{float(decided_gwp):,.6g}. Decide the same component GWPs on every {gas} line.")
         elif gas in added and not math.isclose(added[gas][0], float(decided_gwp), rel_tol=1e-12, abs_tol=0.0):
             first = added[gas][1].line
             _refuse(item, "gwp_differs_between_lines",
@@ -396,6 +413,18 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
             usable.append(item)
     if not usable:
         return []
+    for item in usable:
+        gas = item.sub[0]
+        row = item.figures.rows[gas]
+        if "components" not in row:
+            continue
+        record = gwp.setdefault(gas, {})
+        if gas in counted and not math.isclose(float(row["gwp"]), float(record["value"]), rel_tol=1e-12, abs_tol=0.0):
+            record.update(value=float(row["gwp"]), source=DECIDED_GWP_SOURCE)
+        record["components"] = row["components"]
+        record.pop("excluded_per_t", None)
+        if row["excluded_per_t"]:
+            record["excluded_per_t"] = row["excluded_per_t"]
     new_lines = {line.key: copy.deepcopy(line) for line in category.lines} if category else {}
     details = copy.deepcopy(category.details) if category else {}
     for item in usable:
@@ -404,7 +433,8 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
         if line is None:  # a refrigerant counted for the first time, from its decided lines
             line = new_lines[gas] = calc.LineResult(gas, {gas: calc.REFRIGERANT_EQUATION}, {gas: 0.0})
             own = (added[gas][1].line.get("smb") or {}).get("gwp")  # a GWP the line had (no record yet), else decided
-            gwp[gas] = {"value": added[gas][0], "source": own.get("source") if own else DECIDED_GWP_SOURCE}
+            gwp.setdefault(gas, {}).update(
+                value=added[gas][0], source=own.get("source") if own else DECIDED_GWP_SOURCE)
         if gas in added:  # the Working sheet lists the records it counted, as for every other refrigerant
             entry = next((e for e in details.setdefault("inputs", []) if e.get("fuel") == gas), None)
             if entry is None:

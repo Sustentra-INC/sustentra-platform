@@ -478,19 +478,133 @@
   },
   "r448a": {
    "categories": {
-    "fugitive_refrigerants": null,
+    "stationary_combustion": null,
     "mobile_combustion": null,
+    "fugitive_refrigerants": {
+     "category": "fugitive_refrigerants",
+     "lines": [
+      {
+       "key": "R-448A",
+       "equations": {
+        "R-448A": "(P_N - C_N) + P_S + (C_D - R_D)"
+       },
+       "mass_t": {
+        "R-448A": 0.0045359237
+       },
+       "steps": [
+        {
+         "label": "R-448A emitted",
+         "formula": "(P_N - C_N) + P_S + (C_D - R_D)",
+         "inputs": {
+          "P_S (added when servicing)": {
+           "value": 10.0,
+           "unit": "lb",
+           "source": "1 reviewed record"
+          }
+         },
+         "result": 10.0,
+         "result_unit": "lb"
+        },
+        {
+         "label": "R-448A emitted in metric tons",
+         "formula": "lb to metric tons",
+         "inputs": {
+          "mass": {
+           "value": 10.0,
+           "unit": "lb",
+           "source": null
+          }
+         },
+         "result": 0.0045359237,
+         "result_unit": "t"
+        },
+        {
+         "label": "R-448A in CO2e",
+         "formula": "mass x GWP",
+         "inputs": {
+          "mass": {
+           "value": 0.0045359237,
+           "unit": "t",
+           "source": null
+          },
+          "GWP": {
+           "value": 1273.22,
+           "unit": "",
+           "source": "GWP (Global-Warming-Potential) Values (August 2024), R-448A = 26% HFC-32 × 677 + 26% HFC-125 × 3,170 + 21% HFC-134a × 1,300, AR5"
+          }
+         },
+         "result": 5.775228773314,
+         "result_unit": "t CO2e"
+        }
+       ],
+       "flags": [],
+       "biogenic_co2_t": 0.0
+      }
+     ],
+     "total_mass_t": {
+      "R-448A": 0.0045359237
+     },
+     "total_co2e_t": {
+      "R-448A": 5.775228773314
+     },
+     "total_co2e": 5.775228773314,
+     "gwp": {
+      "R-448A": {
+       "value": 1273.22,
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), R-448A = 26% HFC-32 × 677 + 26% HFC-125 × 3,170 + 21% HFC-134a × 1,300, AR5"
+      }
+     },
+     "biogenic_co2_t": 0.0,
+     "steps": [
+      {
+       "label": "Total refrigerant emissions in CO2e",
+       "formula": "sum of each refrigerant's emissions in CO2e",
+       "inputs": {
+        "R-448A": {
+         "value": 5.775228773314,
+         "unit": "t CO2e",
+         "source": null
+        }
+       },
+       "result": 5.775228773314,
+       "result_unit": "t CO2e"
+      }
+     ],
+     "flags": [],
+     "details": {
+      "inputs": [
+       {
+        "fuel": "R-448A",
+        "unit": "lb",
+        "quantity": 10.0,
+        "documents": [
+         {
+          "document_id": "R448",
+          "record": "R448.pdf",
+          "service_type": "service",
+          "quantity": 10.0,
+          "unit": "lb"
+         }
+        ]
+       }
+      ]
+     },
+     "gwp_set": "AR5"
+    },
     "purchased_electricity_location_based": null,
-    "purchased_electricity_market_based": null,
-    "stationary_combustion": null
+    "purchased_electricity_market_based": null
    },
    "lines": {
     "s1:fugitive:r-448a:fac-kc01": {
-     "biogenic_co2_t": 0.0,
-     "gas_co2e_t": {},
-     "mass_t": {},
-     "sum_co2e_t": 0.0,
-     "total_co2e_t": 0.0
+     "mass_t": {
+      "R-448A": 0.0045359237
+     },
+     "gas_co2e_t": {
+      "R-448A": 5.775228773314
+     },
+     "sum_co2e_t": 5.775228773314,
+     "total_co2e_t": 5.775228773314,
+     "biogenic_co2_t": 0.0
     }
    }
   }

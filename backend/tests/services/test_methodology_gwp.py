@@ -142,13 +142,11 @@ def _fridge(choice: Any, **recalculation: Any) -> dict:
     return _plain_service(_fridge_store()).recalculate(engagement, _own)
 
 
-def test_an_hfc_blend_has_no_ar6_gwp_in_the_reference_data_and_asks_for_one() -> None:
+def test_an_hfc_blend_takes_its_ar6_gwp_from_its_components() -> None:
     result = _fridge(choice_from_record(_record("accepted", "AR6")))
-    ask = next(n for n in result["needs_input"] if n["kind"] == "refrigerant_gwp")
-    assert ask["message"].startswith("No AR6 GWP for R-410A in Sustentra's reference data")
-    assert "Hub" not in ask["message"]
-    assert result["categories"]["fugitive_refrigerants"] is None
-    assert _fridge(choice_from_record(_record("accepted", "AR5")))["categories"]["fugitive_refrigerants"] is not None
+    used = result["categories"]["fugitive_refrigerants"]["gwp"]["R-410A"]
+    assert used["value"] == pytest.approx(0.5 * 771 + 0.5 * 3740) and used["source"].endswith("AR6")
+    assert not any(n["kind"] == "refrigerant_gwp" for n in result["needs_input"])
 
 
 def test_an_entered_gwp_applies_only_under_the_set_it_was_entered_under() -> None:

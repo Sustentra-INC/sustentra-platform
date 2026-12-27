@@ -370,7 +370,9 @@ def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, 
     for line in result.lines:
         mass = float(line.mass_t.get(line.key, 0.0))
         co2e = float(line.steps[-1].result) if line.steps else 0.0
-        groups = ref.gas_groups(line.key, result.gwp_set or "AR5")  # no set: every figure is unknown anyway
+        record = result.gwp.get(line.key, {})
+        # no set: every figure is unknown anyway
+        groups = ref.gas_groups(line.key, result.gwp_set or "AR5", record.get("components"))
         split: dict[str, dict[str, Any]] = {}
         flags: list[str] = []
         unsplit = 0.0
@@ -381,30 +383,21 @@ def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, 
             flags.append("excluded_gas" if found is not None and found.family == "other" else "gas_split_unknown")
         else:
             hub = _hub_gwp_ar5(ref, line.key)
-            used = result.gwp.get(line.key, {}).get("value")
-            # Not the Hub's own GWP: an entered one, or another set's.
-            entered = (result.gwp_set != "AR5" or hub is None or used is None or abs(float(used) - hub) > 1e-9)
-            grouped = co2e
-            if entered and hub is not None and groups and sum(g["mass_fraction"] for g in groups.values()) < 1 - 1e-9:
-                # An entered GWP (safety data sheet, AR6) for a blend with HCFCs or hydrocarbons may
-                # count those too: only the Kyoto components' Table 12 share goes to the gas groups.
-                kyoto = mass * hub
-                grouped = kyoto if abs(kyoto) < abs(co2e) else co2e
-                if result.gwp_set == "AR5":
-                    flags.append("gas_split_uses_ar5_ratios")
-                elif grouped != co2e:  # the Kyoto share of the total still comes from the Hub's AR5 blend GWP
-                    flags.append("kyoto_share_uses_ar5_blend_gwp")
-            elif entered and len(groups) > 1 and result.gwp_set == "AR5":
+            used = record.get("value")
+            # A GWP entered for the whole blend under AR5 is split in the ratios of its components' AR5 GWPs.
+            if (result.gwp_set == "AR5" and len(groups) > 1
+                    and (hub is None or used is None or abs(float(used) - hub) > 1e-9)):
                 flags.append("gas_split_uses_ar5_ratios")
-            empty = grouped != 0 and any(share["co2e_fraction"] is None for share in groups.values())
+            empty = co2e != 0 and any(share["co2e_fraction"] is None for share in groups.values())
             if empty:
-                unsplit = grouped
+                unsplit = co2e
                 flags.append("gas_split_no_component_gwp")
             for group, share in groups.items():
                 split[group] = {"mass_t": mass * share["mass_fraction"],
-                                "co2e_t": None if empty else grouped * (share["co2e_fraction"] or 0.0)}
+                                "co2e_t": None if empty else co2e * (share["co2e_fraction"] or 0.0)}
+            # The line's CO2e is its HFCs' and PFCs' alone; what the rest would be is kept apart, never counted.
             excluded = {"mass_t": mass - sum(v["mass_t"] for v in split.values()),
-                        "co2e_t": co2e - (unsplit if empty else sum(v["co2e_t"] for v in split.values()))}
+                        "co2e_t": mass * float(record.get("excluded_per_t", 0.0))}
             if abs(excluded["mass_t"]) > EPSILON or abs(excluded["co2e_t"]) > EPSILON:
                 flags.append("excluded_gas")
             else:

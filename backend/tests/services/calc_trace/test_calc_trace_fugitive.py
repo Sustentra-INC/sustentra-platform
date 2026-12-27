@@ -22,6 +22,7 @@ from backend.app.services.calc_line_review import Refused, decide_input
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.app.services.request_service import Actor
 from backend.app.services.review_field import ReviewInvalid
+from backend.tests.methodology_gate_support import ef_accepted, gwp_accepted
 from backend.tests.services.calc_trace.fixture_replay import FIXTURES
 from backend.tests.services.calc_trace.test_calc_trace_decisions import block, event, line_of
 from backend.tests.services.test_calculation_lines import GAS_KC, KC, STL
@@ -36,6 +37,15 @@ R448A_KC = "s1:fugitive:r-448a:fac-kc01"
 R448A_STL = "s1:fugitive:r-448a:fac-stl2"
 R410A_KC = "s1:fugitive:r-410a:fac-kc01"
 HFO = ("HFO-1234yf", "HFO-1234ze(E)")
+# Two of R-448A's HFCs. Every HFC has a value in the reference data, so the tests of a blend awaiting a component GWP
+# take these two out (``no_value``).
+MISSING = ("HFC-32", "HFC-134a")
+
+
+@pytest.fixture
+def no_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in MISSING:
+        monkeypatch.delitem(REF._gwp, name.lower())
 
 
 def rec(gas: str, day: str, service_type: str | None = "service", plant: str = "Kansas City Plant",
@@ -169,72 +179,76 @@ def r448a_store(*plants: str) -> FakeStore:
     return store
 
 
-def test_r448a_waits_for_its_hfo_component_gwps_and_counts_nothing_until_then() -> None:
+def test_r448a_counts_its_hfcs_only_and_needs_no_hfo_gwp() -> None:
     response = run(r448a_store())
     line = line_of(response, R448A_KC)
     trace = line["trace"]
-    assert trace["state"] == "blocked"
-    assert trace["blocking"][0]["message"].startswith("component GWPs.")
-    assert "HFO-1234yf and HFO-1234ze(E)" in trace["blocking"][0]["message"]
-    for name in HFO:  # the components EPA Table 11 lacks: decidable, awaiting
-        item = trace["inputs"][f"component_gwp.{name}"]
-        assert item["decidable"] is True and item["recomputed"]["status"] == "awaiting_review"
-    for name in ("HFC-32", "HFC-125", "HFC-134a"):  # Table 11 components: the reference value, not decidable
-        assert trace["inputs"][f"gwp.{name}"]["decidable"] is False
-    assert trace["inputs"]["P_S"]["decidable"] is True  # the working is there: its terms can be decided
+    blend = 0.26 * 677 + 0.26 * 3170 + 0.21 * 1300  # 1,273.22: the HFOs are outside Scope 1 (Claire, Q7)
+    assert trace["state"] == "complete" and line["results"]["total_co2e_t"] == pytest.approx(10 * T_PER_LB * blend)
+    assert category(response)["total_co2e"] == pytest.approx(10 * T_PER_LB * blend)
+    for name in HFO:  # no AR5 value: shown empty, never 0, and not asked for
+        assert trace["inputs"][f"component_gwp.{name}"]["recomputed"]["status"] == "awaiting_review"
+    assert block(trace, "components.sum")["recomputed"]["result"]["value"] == pytest.approx(10 * T_PER_LB * blend)
     assert trace["inputs"]["share.HFO-1234yf"]["recomputed"]["value"] == 0.2
     assert "ASHRAE" in trace["inputs"]["share.HFO-1234yf"]["recomputed"]["source"]["citation"]
-    assert trace["result"]["recomputed"] is None
-    assert line["results"]["mass_t"] == {} and line["results"]["total_co2e_t"] == 0.0
-    assert "refrigerant_gwp_needed" in line["flags"]
-    assert response["categories"]["fugitive_refrigerants"] is None
-    assert any(n["kind"] == "refrigerant_gwp" and n["key"] == "R-448A" for n in response["needs_input"])
+    assert not any(n["kind"] == "refrigerant_gwp" for n in response["needs_input"])
+    excluded = response["rollup"]["categories"]["fugitive_refrigerants"]["gas_split"]["R-448A"]["excluded"]
+    assert excluded["mass_t"] == pytest.approx(10 * T_PER_LB * 0.27) and excluded["co2e_t"] == 0.0
     jsonschema.validate(trace, SCHEMA)
 
 
-def test_r448a_counts_once_its_component_gwps_are_entered() -> None:
-    decided = [gwp_event(R448A_KC, "HFO-1234yf", 4), gwp_event(R448A_KC, "HFO-1234ze(E)", 6)]
+def test_an_hfo_gwp_entered_on_r448a_is_the_excluded_part_and_never_counted() -> None:
+    plain = category(run(r448a_store()))["total_co2e"]
+    response = run(r448a_store(), line_decisions=[gwp_event(R448A_KC, "HFO-1234yf", 4)])
+    assert category(response)["total_co2e"] == pytest.approx(plain, rel=1e-12)
+    assert response["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(plain, rel=1e-12)
+    excluded = response["rollup"]["categories"]["fugitive_refrigerants"]["gas_split"]["R-448A"]["excluded"]
+    assert excluded["co2e_t"] == pytest.approx(10 * T_PER_LB * 0.20 * 4)
+
+
+def test_r448a_counts_once_its_component_gwps_are_entered(no_value: None) -> None:
+    decided = [gwp_event(R448A_KC, "HFC-32", 700), gwp_event(R448A_KC, "HFC-134a", 1400)]
     response = run(r448a_store(), line_decisions=decided)
     line = line_of(response, R448A_KC)
     trace = line["trace"]
-    blend = 0.26 * 677 + 0.26 * 3170 + 0.20 * 4 + 0.21 * 1300 + 0.07 * 6  # 1,274.44
+    blend = 0.26 * 700 + 0.26 * 3170 + 0.21 * 1400  # 1,300.2
     expected = 10 * T_PER_LB * blend
     assert trace["state"] == "complete" and trace["inputs"]["gwp.R-448A"]["recomputed"]["value"] == pytest.approx(
         blend, rel=1e-12)
     assert trace["inputs"]["gwp.R-448A"]["recomputed"]["status"] == "derived"
-    assert trace["inputs"]["component_gwp.HFO-1234yf"]["recomputed"]["status"] == "edited"
+    assert trace["inputs"]["component_gwp.HFC-32"]["recomputed"]["status"] == "edited"
     assert line["results"]["total_co2e_t"] == pytest.approx(expected, rel=1e-12)
-    assert line["results"]["total_co2e_t"] == pytest.approx(5.780762600228, rel=1e-12)
+    assert line["results"]["total_co2e_t"] == pytest.approx(10 * T_PER_LB * 1300.2, rel=1e-12)
     assert trace["result"]["recomputed"] == line["results"]["total_co2e_t"]
     fugitive_category = category(response)
     assert fugitive_category["total_co2e"] == pytest.approx(expected, rel=1e-12)
     assert fugitive_category["gwp"]["R-448A"]["value"] == pytest.approx(blend, rel=1e-12)
-    assert any(s["label"].startswith("Decided input: HFO-1234yf GWP") for s in fugitive_category["lines"][0]["steps"])
+    assert any(s["label"].startswith("Decided input: HFC-32 GWP") for s in fugitive_category["lines"][0]["steps"])
     assert not any(n["kind"] == "refrigerant_gwp" for n in response["needs_input"])
     assert "refrigerant_gwp_needed" not in line["flags"] and "reviewer_decisions_applied" in line["flags"]
     assert response["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(expected, rel=1e-12)
     jsonschema.validate(trace, SCHEMA)
 
 
-def test_one_component_gwp_entered_is_held_and_counts_nothing() -> None:
-    response = run(r448a_store(), line_decisions=[gwp_event(R448A_KC, "HFO-1234yf", 4)])
+def test_one_component_gwp_entered_is_held_and_counts_nothing(no_value: None) -> None:
+    response = run(r448a_store(), line_decisions=[gwp_event(R448A_KC, "HFC-32", 700)])
     line = line_of(response, R448A_KC)
-    assert line["trace"]["state"] == "blocked" and "HFO-1234ze(E)" in line["trace"]["blocking"][0]["message"]
-    assert line["trace"]["inputs"]["component_gwp.HFO-1234yf"]["recomputed"]["value"] == 4
+    assert line["trace"]["state"] == "blocked" and "HFC-134a" in line["trace"]["blocking"][0]["message"]
+    assert line["trace"]["inputs"]["component_gwp.HFC-32"]["recomputed"]["value"] == 700
     applied = line["decisions"]["applied"]
-    assert applied[0]["id"] == "component_gwp.HFO-1234yf" and applied[0]["uses"].startswith("held")
+    assert applied[0]["id"] == "component_gwp.HFC-32" and applied[0]["uses"].startswith("held")
     assert line["results"]["total_co2e_t"] == 0.0 and response["categories"]["fugitive_refrigerants"] is None
 
 
-def test_two_lines_of_one_blend_must_agree_on_its_component_gwps() -> None:
+def test_two_lines_of_one_blend_must_agree_on_its_component_gwps(no_value: None) -> None:
     store = r448a_store("Kansas City Plant", "St Louis Plant")
-    agreed = [gwp_event(k, n, v) for k in (R448A_KC, R448A_STL) for n, v in zip(HFO, (4, 6), strict=True)]
+    agreed = [gwp_event(k, n, v) for k in (R448A_KC, R448A_STL) for n, v in zip(MISSING, (700, 1400), strict=True)]
     response = run(store, line_decisions=agreed)
     assert category(response)["total_co2e"] == pytest.approx(
-        20 * T_PER_LB * (0.26 * 677 + 0.26 * 3170 + 0.20 * 4 + 0.21 * 1300 + 0.07 * 6), rel=1e-12)
+        20 * T_PER_LB * (0.26 * 700 + 0.26 * 3170 + 0.21 * 1400), rel=1e-12)
     assert not any(n["kind"] == "refrigerant_gwp" for n in response["needs_input"])
 
-    differing = [*agreed[:2], gwp_event(R448A_STL, HFO[0], 1), gwp_event(R448A_STL, HFO[1], 6)]
+    differing = [*agreed[:2], gwp_event(R448A_STL, MISSING[0], 600), gwp_event(R448A_STL, MISSING[1], 1400)]
     response = run(store, line_decisions=differing)
     kc, stl = line_of(response, R448A_KC), line_of(response, R448A_STL)
     refused = stl["decisions"]["not_applied"]
@@ -256,7 +270,7 @@ def test_an_engagement_gwp_for_r448a_counts_and_the_components_are_shown() -> No
     assert trace["state"] == "complete"
     assert block(trace, "co2e")["recomputed"]["result"]["value"] == pytest.approx(10 * T_PER_LB * 1387, rel=1e-12)
     note = next(s for s in trace["steps"] if s["id"] == "gwp")["note"]
-    assert "not shown" in note and "HFO-1234yf" in note
+    assert "shown for reference" in note
     assert category(response)["total_co2e"] == trace["result"]["recomputed"]
 
 
@@ -515,7 +529,7 @@ def test_a_refrigerant_line_with_company_figures_and_no_record_resolves() -> Non
             "calculation_line_inputs"]["unknown_line_keys"]), bad
 
 
-def test_the_working_sheet_marks_a_refrigerant_awaiting_component_gwps_as_not_counted() -> None:
+def test_the_working_sheet_marks_a_refrigerant_awaiting_component_gwps_as_not_counted(no_value: None) -> None:
     from backend.app.services.workpaper_export_service import _source_rows
 
     rows = _source_rows(run(r448a_store()), {})
@@ -523,16 +537,16 @@ def test_the_working_sheet_marks_a_refrigerant_awaiting_component_gwps_as_not_co
     assert len(mine) == 1
     assert mine[0][4] == 10 and mine[0][6] == "not counted: component GWPs awaiting review"
     counted = _source_rows(run(r448a_store(), line_decisions=[gwp_event(R448A_KC, n, v)
-                                                               for n, v in zip(HFO, (4, 6), strict=True)]), {})
+                                                               for n, v in zip(MISSING, (700, 1400), strict=True)]), {})
     assert [r[6] for r in counted if r[1] and "R-448A" in str(r[1])] == [10]
 
 
-def test_the_line_decided_first_keeps_the_blend_gwp_whatever_its_key() -> None:
+def test_the_line_decided_first_keeps_the_blend_gwp_whatever_its_key(no_value: None) -> None:
     store = r448a_store("Kansas City Plant", "St Louis Plant")
-    early = [gwp_event(R448A_STL, n, v) for n, v in zip(HFO, (1, 6), strict=True)]
+    early = [gwp_event(R448A_STL, n, v) for n, v in zip(MISSING, (600, 1400), strict=True)]
     for e in early:
         e["record"]["decision"]["at"] = "2026-11-20T09:00:00Z"
-    later = [gwp_event(R448A_KC, n, v) for n, v in zip(HFO, (4, 6), strict=True)]
+    later = [gwp_event(R448A_KC, n, v) for n, v in zip(MISSING, (700, 1400), strict=True)]
     response = run(store, line_decisions=[*later, *early])
     assert line_of(response, R448A_STL)["results"]["total_co2e_t"] > 0
     refused = line_of(response, R448A_KC)["decisions"]["not_applied"]
@@ -555,10 +569,10 @@ def test_a_key_that_only_mentions_a_refrigerant_is_never_a_second_line_of_it(pha
     assert [o["line_key"] for o in response["calculation_line_decisions"]["orphaned"]] == [phantom]
 
 
-def test_first_decided_is_compared_in_utc() -> None:
+def test_first_decided_is_compared_in_utc(no_value: None) -> None:
     store = r448a_store("Kansas City Plant", "St Louis Plant")
-    kc = [gwp_event(R448A_KC, n, v) for n, v in zip(HFO, (4, 6), strict=True)]
-    stl = [gwp_event(R448A_STL, n, v) for n, v in zip(HFO, (1, 6), strict=True)]
+    kc = [gwp_event(R448A_KC, n, v) for n, v in zip(MISSING, (700, 1400), strict=True)]
+    stl = [gwp_event(R448A_STL, n, v) for n, v in zip(MISSING, (600, 1400), strict=True)]
     for e in kc:  # 05:00 UTC: the earlier, though it sorts later as text
         e["record"]["decision"]["at"] = "2026-11-20T10:00:00+05:00"
     for e in stl:
@@ -568,3 +582,71 @@ def test_first_decided_is_compared_in_utc() -> None:
     refused = line_of(response, R448A_STL)["decisions"]["not_applied"]
     assert {r["reason"] for r in refused} == {"gwp_differs_between_lines"}
     assert "Kansas City Plant was decided first" in refused[0]["message"]
+
+
+# --- PRO-126: a blend counts its HFCs and PFCs, each from the accepted set ----------------------------------------
+R402A_KC = "s1:fugitive:r-402a:fac-kc01"
+R402A_STL = "s1:fugitive:r-402a:fac-stl2"
+
+
+def ar6_run(*plants: str, line_decisions: list[dict] | None = None, entered: float | None = None) -> dict:
+    store = FakeStore()
+    store.add_document("R402", "CT-S1-REFRSVC", [rec("R-402A", "2025-04-01", added=1000, plant=p)
+                                                 for p in plants or ("Kansas City Plant",)])
+    gwps = {"R-402A": {"value": entered, "gwp_set": "AR6"}} if entered is not None else {}
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "settings": {"facilities": [KC, STL], "recalculation": {"refrigerant_gwps": gwps}},
+                  "methodology_gwp": gwp_accepted("AR6"), "methodology_ef_sources": ef_accepted()}
+    return EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, None, with_traces=True, line_decisions=line_decisions)
+
+
+def both_totals(response: dict) -> tuple[float, float]:
+    return (response["scope_totals"]["scope1"]["total_co2e"],
+            response["rollup"]["nodes"]["scope1_total"]["co2e_t"])
+
+
+def excluded_co2e(response: dict) -> float:
+    gas = response["rollup"]["categories"]["fugitive_refrigerants"]["gas_split"]["R-402A"]
+    return float(gas["excluded"]["co2e_t"])
+
+
+T = 1000 * T_PER_LB
+
+
+def test_one_gwp_entered_for_a_blend_with_an_hcfc_is_reported_and_the_components_count() -> None:
+    response = ar6_run(entered=2989)
+    assert both_totals(response) == (pytest.approx(T * 2244), pytest.approx(T * 2244))
+    assert excluded_co2e(response) == pytest.approx(T * 0.38 * 1960)
+    [ask] = [n for n in response["needs_input"] if n["kind"] == "refrigerant_gwp_not_used"]
+    assert "2,989" in ask["message"] and "2,244" in ask["message"] and "HCFC-22" in ask["message"]
+
+
+def test_a_component_gwp_decided_on_the_line_is_used_for_that_component() -> None:
+    response = ar6_run(line_decisions=[gwp_event(R402A_KC, "HFC-125", 4000),
+                                       gwp_event(R402A_KC, "HCFC-22", 2000)])
+    line = line_of(response, R402A_KC)
+    assert line["results"]["total_co2e_t"] == pytest.approx(T * 0.60 * 4000)
+    assert category(response)["total_co2e"] == pytest.approx(T * 0.60 * 4000)
+    assert both_totals(response) == (pytest.approx(T * 2400), pytest.approx(T * 2400))
+    assert excluded_co2e(response) == pytest.approx(T * 0.38 * 2000)
+    assert line["trace"]["inputs"]["gwp.R-402A"]["recomputed"]["value"] == pytest.approx(2400)
+    jsonschema.validate(line["trace"], SCHEMA)
+
+
+def test_two_lines_of_a_counted_blend_must_give_one_component_gwp() -> None:
+    plants = ("Kansas City Plant", "St Louis Plant")
+    one = ar6_run(*plants, line_decisions=[gwp_event(R402A_KC, "HFC-125", 4000)])
+    assert category(one)["total_co2e"] == pytest.approx(2 * T * 2244)  # not applied, and said so
+    refused = line_of(one, R402A_KC)["decisions"]["not_applied"]
+    assert [r["reason"] for r in refused] == ["gwp_differs_between_lines"]
+    both = ar6_run(*plants, line_decisions=[gwp_event(k, "HFC-125", 4000) for k in (R402A_KC, R402A_STL)])
+    assert both_totals(both) == (pytest.approx(2 * T * 2400), pytest.approx(2 * T * 2400))
+
+
+def test_a_component_gwp_typed_while_the_set_had_none_is_still_used() -> None:
+    typed = gwp_event(R402A_KC, "HFC-125", 3500)
+    typed["record"]["decision"]["basis"] = json.dumps(
+        {"value": None, "unit": "t CO2e/t", "source": None, "grid_region": None})
+    response = ar6_run(line_decisions=[typed])
+    assert category(response)["total_co2e"] == pytest.approx(T * 0.60 * 3500)

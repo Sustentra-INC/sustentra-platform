@@ -1,0 +1,20 @@
+{
+  "description": "AR4 and AR6 100-year GWPs of every component of the refrigerant blends in the reference data (Hub Table 12 and refrigerant_blends_not_in_hub.json), from the GWP Values document. AR5 uses the Hub's Table 11. A set the document leaves blank is left out. Propane, butane, isobutane, isopentane and propylene are not listed in the document.",
+  "source": "GWP (Global-Warming-Potential) Values (August 2024)",
+  "unit": "kg CO2e per kg",
+  "values": [
+    {"name": "HFC-23", "formula": "CHF3", "page": 2, "AR4": 14800, "AR6": 14600},
+    {"name": "HFC-32", "formula": "CH2F2", "page": 2, "AR4": 675, "AR6": 771},
+    {"name": "HFC-125", "formula": "CHF2CF3", "page": 2, "AR4": 3500, "AR6": 3740},
+    {"name": "HFC-134a", "formula": "CH2FCF3", "page": 2, "AR4": 1430, "AR6": 1530},
+    {"name": "HFC-143a", "formula": "CH3CF3", "page": 2, "AR4": 4470, "AR6": 5810},
+    {"name": "HFC-152a", "formula": "CH3CHF2", "page": 2, "AR4": 124, "AR6": 164},
+    {"name": "HFO-1234ze(E)", "formula": "(E)-CF3CH=CHF", "page": 3, "AR6": 1.37},
+    {"name": "HFO-1234yf", "formula": "CF3CF=CH2", "page": 3, "AR6": 0.501},
+    {"name": "PFC-116", "formula": "C2F6", "page": 3, "AR4": 12200, "AR6": 12400},
+    {"name": "PFC-218", "formula": "C3F8", "page": 3, "AR4": 8830, "AR6": 9290},
+    {"name": "HCFC-22", "formula": "CHClF2", "page": 5, "AR4": 1810, "AR6": 1960},
+    {"name": "HCFC-124", "formula": "CHClFCF3", "page": 5, "AR4": 609, "AR6": 597},
+    {"name": "HCFC-142b", "formula": "CH3CClF2", "page": 5, "AR4": 2310, "AR6": 2300}
+  ]
+}

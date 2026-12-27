@@ -22,7 +22,7 @@ Only the activity (the total, or a document's row), the emission factors and a v
 for a line. The GWP, the consolidated share, the unit conversion and the grid region are set for the whole engagement
 (Methodology, Recalculation inputs, the conversion table): a decision on one of them is reported, not applied.
 A fugitive line (``calc_trace/fugitive``) takes its own decisions: a simplified material balance term or one record of
-it, and the GWP of a blend component the reference data lacks (``component_gwp.<name>``); it is worked by ``_fugitive``.
+it, and the GWP of a blend component (``component_gwp.<name>``); it is worked by ``_fugitive``.
 A steam line (``calc_trace/steam``) takes its bills, net enthalpy, steam conditions, the factors of its emission factor
 options and the option itself (``ef_option``); it is worked by ``_thermal``.
 
@@ -508,7 +508,9 @@ def _fugitive(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any]
         mass_t={gas: worked["emitted_t"]}, gas_co2e_t={gas: worked["co2e"]}, sum_co2e_t=worked["co2e"],
         total_co2e_t=worked["total"], biogenic_co2_t=0.0, activity=worked["emitted_t"],
         activity_total=worked["emitted"],
-        rows={gas: {"gwp": worked["gwp"], "emitted": worked["emitted"], "route": worked["route"]}})
+        rows={gas: {"gwp": worked["gwp"], "emitted": worked["emitted"], "route": worked["route"],
+                    **({"components": worked["components"], "excluded_per_t": worked["excluded_per_t"]}
+                       if any(i.startswith(fugitive.COMPONENT_GWP) for i in values) else {})}})
 
 
 def _thermal(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any], Mapping[str, Any]]],
@@ -678,6 +680,9 @@ def _stale(trace: LineTrace, found: Any, decision: Mapping[str, Any]) -> tuple[d
     if then is None:
         return None
     side = found.recomputed
+    # A component GWP typed while the set held none for it: the set's value arriving later does not discard it.
+    if str(getattr(found, "id", "")).startswith(fugitive.COMPONENT_GWP) and then.get("value") is None:
+        return None
     grid = trace.inputs.get("grid_region")
     now = {"value": side.value if side else None, "unit": side.unit if side else None,
            "source": (side.source.citation[:200] if side and side.source and side.source.citation else None),

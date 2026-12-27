@@ -1,5 +1,16 @@
 # Changelog
 
+## A blend counts its HFCs and PFCs in the accepted GWP set (PRO-126, 27 Dec 2026)
+
+No migration, no new route. **This changes numbers on purpose** (AR4 and AR6 refrigerant blends, and blends holding an HCFC or hydrocarbon that had an entered GWP).
+
+- AR4 and AR6 values of every blend component are loaded (`reference-data/emission-factors/gwp_blend_components.json`, with the document page). A blend's GWP is Σ mass share × GWP of its HFCs and PFCs; HCFCs, hydrocarbons and HFOs never count. AR5 keeps the 2025 Hub's Table 12 value. R-448A (not in the Hub) now counts without HFO GWPs.
+- Single HFCs and PFCs that are blend components now have AR4 and AR6 GWPs too.
+- A GWP entered for a whole blend holding an HCFC or hydrocarbon is not counted: `needs_input` kind `refrigerant_gwp_not_used` (`key`: the refrigerant) says so. For other refrigerants an entered GWP counts as before.
+- `component_gwp.<name>` inputs exist for every component under AR4 and AR6 (and under AR5 for blends holding an HCFC or hydrocarbon), with the set's value; a decided one is used. A refrigerant with several lines takes one only when every line gives the same GWP (`gwp_differs_between_lines`).
+- `categories.fugitive_refrigerants.gwp.<gas>` may carry `excluded_per_t` and `components` (additive). `excluded.co2e_t` is the HCFC (and HFO) part and is in no total.
+- Flag `kyoto_share_uses_ar5_blend_gwp` is removed. `gas_split_no_component_gwp` stays, but no blend in today's reference data can raise it.
+
 ## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)
 
 No migration, no new route. No total, category, line or mass figure changes under AR4, AR5 or AR6.

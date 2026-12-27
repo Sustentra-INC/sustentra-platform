@@ -665,12 +665,19 @@ def refrigerants(uses: list[RefrigerantUse], ref: EmissionFactorReference | None
             "P_S (added when servicing)": _inp(0.0, use.unit, use.source)}
         mass = (use.new_charged - use.new_capacity) + use.serviced + (use.retired_capacity - use.recovered)
         mass_t = _to_metric_tons(mass, use.unit)
-        if use.gwp_override is not None:
-            gwp_value, gwp_source = use.gwp_override, use.gwp_override_source or "entered by the reviewer"
+        override = use.gwp_override
+        if override is not None and ref.hcfc_or_hydrocarbon_parts(use.gas):
+            override = None  # one value for the whole blend would count them: the components' values count
+        if override is not None:
+            gwp_value, gwp_source = override, use.gwp_override_source or "entered by the reviewer"
         else:
             factor = ref.gwp(use.gas, gwp_set, source="fugitive_refrigerants")
             gwp_value, gwp_source = factor.value, factor.source
         gwp_used[use.gas] = {"value": gwp_value, "source": gwp_source}
+        # A blend's components outside Scope 1: their GWP per tonne of blend, shown as the excluded part, never counted.
+        if override is None and gwp_set is not None and ref.blend_parts(use.gas):
+            if excluded := ref.blend_gwp(use.gas, gwp_set).excluded:
+                gwp_used[use.gas]["excluded_per_t"] = excluded
         co2e = mass_t * gwp_value
         line_flags = ["negative_refrigerant_emissions"] if mass < 0 else []
         flags.extend(f for f in line_flags if f not in flags)

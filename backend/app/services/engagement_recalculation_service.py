@@ -2538,7 +2538,11 @@ class EngagementRecalculationService:
         for gas, entry in totals.items():
             entered = next((e for k, e in inputs.refrigerant_gwps.items() if k.strip().lower() == gas.lower()), None)
             override: float | None = None
-            if entered is not None:
+            # One value for a whole blend cannot be split: where the blend holds an HCFC or a hydrocarbon it would count
+            # them, so the components' own values count and the reviewer is told theirs is not used.
+            outside = self.reference.hcfc_or_hydrocarbon_parts(gas)
+            unused = entered[0] if entered is not None and outside else None
+            if entered is not None and not outside:
                 # An entered GWP belongs to the set it was entered under and applies only under it. A plain number
                 # (saved before sets were recorded) says no set, and none is assumed.
                 if entered[1] is None:  # saved without a set: which one it is cannot be assumed
@@ -2558,14 +2562,23 @@ class EngagementRecalculationService:
                     continue
             if override is None:
                 try:
-                    self.reference.gwp(gas, fridge_set, source="fugitive_refrigerants")
-                except EmissionFactorNotFoundError:
+                    counted = self.reference.gwp(gas, fridge_set, source="fugitive_refrigerants").value
+                except EmissionFactorNotFoundError as exc:
                     needs_input.append({
                         "kind": "refrigerant_gwp", "key": gas,
-                        "message": f"No {fridge_set} GWP for {gas} in Sustentra's reference data. Enter the "
-                                   f"{fridge_set} 100-year GWP from the refrigerant's safety data sheet.",
+                        "message": (str(exc) + f" Enter it on the {gas} calculation line." if outside else
+                                    f"No {fridge_set} GWP for {gas} in Sustentra's reference data. Enter the "
+                                    f"{fridge_set} 100-year GWP from the refrigerant's safety data sheet."),
                     })
                     continue
+                if unused is not None:
+                    needs_input.append({
+                        "kind": "refrigerant_gwp_not_used", "key": gas,
+                        "message": f"The {gas} GWP you entered ({unused:,g}) is not counted: it is one value for the whole "
+                                   f"blend, and its {' and '.join(outside)} {'is' if len(outside) == 1 else 'are'} "
+                                   f"outside Scope 1. {gas} counts {counted:,.6g}, from its HFCs and PFCs. To change it, "
+                                   f"enter a component's GWP on the {gas} calculation line, or clear your value.",
+                    })
             terms = entry["terms"]
             uses.append(calc.RefrigerantUse(
                 gas, entry["unit"], new_charged=terms["P_N"], new_capacity=terms["C_N"], serviced=terms["P_S"],
