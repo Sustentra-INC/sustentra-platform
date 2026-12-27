@@ -86,11 +86,14 @@ SETTINGS_KEYS = frozenset(
         # PRO-121: the reviewer's edits of the suggested facility list, and which list was accepted
         "facilityDraft",
         "facilityList",
+        # PRO-97: the calculation lines the company's documents show (services/line_plan.py). Written only by the
+        # line-suggestion actions, under their own size cap.
+        "calculationLines",
     }
 )
 # Settings the Evidence actions own: a save through Setup never writes, drops or brings back any of them.
 ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories",
-                         "facilityShares", "facilityList")
+                         "facilityShares", "facilityList", "calculationLines")
 MAX_SETTINGS_BYTES = 64 * 1024
 # PRO-121: the facility list and the reviewer's edits of the suggested one each have their own cap, apart from the 64 KB.
 FACILITY_SETTINGS = ("facilities", facility_list.DRAFT_KEY)

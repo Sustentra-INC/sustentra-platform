@@ -239,7 +239,7 @@ def _place_label(loaded: Loaded, key: str) -> str:
     line = next((ln for ln in loaded.lines if ln.key == key), None)
     if line is None:
         return key
-    if line.anchor_kind == "company":  # contractual instruments: no Level 3 on the page
+    if line.anchor_kind == "company" and line.category == "contractual":  # no Level 3 on the page
         return line.level2_label
     # the same rule as the page's lineTitle: the fuel in front unless the label already names it
     return line.label if line.level2_label.lower() in line.label.lower() else f"{line.level2_label} · {line.label}"

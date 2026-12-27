@@ -42,7 +42,7 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services import calculation_lines as cl
 from backend.app.services import consolidation_basis as basis
 from backend.app.services import category_lock
-from backend.app.services import ef_source, scope2_source
+from backend.app.services import ef_source, line_plan, scope2_source
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
@@ -744,7 +744,7 @@ class _Builder:
         """One facility's steam: its bills, as the category counted them, and the company's side."""
 
         line = bucket.line
-        setup = bucket.facility or self.setup_facilities.get(line.anchor_id if line else "") or {}
+        setup = bucket.facility or self.setup_facilities.get((line.facility_id if line else None) or "") or {}
         facility = next((c.sub[0] for c in bucket.contribs), None) or str(setup.get("name") or bucket.anchor or "")
         parts = steam.line_parts(bucket.contribs, facility=facility,
                                  heat_content=self.inputs.steam_heat_content.get(facility), ref=self.ref,
@@ -812,7 +812,7 @@ class _Builder:
             return {"ref": self.ref, "company_terms": fugitive.company_terms_of(records), "line": out}
         if family == "electricity":
             name = primary.sub[0] if primary is not None else (bucket.anchor or bucket.level2)
-            setup = bucket.facility or self.setup_facilities.get(bucket.line.anchor_id if bucket.line else "") or {}
+            setup = bucket.facility or self.setup_facilities.get((bucket.line.facility_id if bucket.line else None) or "") or {}
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
             addresses = [setup.get("address"), *(c.record.best("service_address") for c in bucket.contribs)]
             context = electricity.context(
@@ -1073,13 +1073,37 @@ class _Builder:
 
 
 # --- lines the company has figures for but that have no evidence ---------------------------------------
-def _resolve_key(key: str, known: dict[str, cl.CalculationLine], facilities: list[dict[str, Any]],
-                 anchors: list[tuple[str, dict[str, Any]]], ref: EmissionFactorReference
-                 ) -> tuple[cl.CalculationLine, str, dict[str, Any] | None] | None:
-    """A line key as a (line, family, facility) when it is a known line or names a Setup facility or
-    vehicle group with a fuel the calculator knows; None when it matches nothing."""
+def _planned_key(key: str, plan: line_plan.LinePlan, facilities: list[dict[str, Any]],
+                 ref: EmissionFactorReference) -> cl.CalculationLine | None:
+    """A line of the plan with this key, for a Level 2 with no record yet; None when the plan has none or the
+    calculator does not know its fuel or gas."""
 
-    line = known.get(key)
+    parts = key.split(":")
+    if len(parts) != 4 or not cl.split_by_documents(parts[1], parts[2]):
+        return None
+    _, category, level2, _ = parts
+    if category == "purchased_energy":
+        label: str | None = ELECTRICITY_LEVEL2
+    elif category == "fugitive":
+        gas = find_refrigerant(level2.replace("-", " "))
+        label = gas.name if gas is not None and not gas.montreal and cl.slug(gas.name) == level2 else None
+    else:
+        fuels = ref.stationary_fuel_types() if category == "stationary" else \
+            [r["fuel_type"] for r in ref.data["mobile_co2"]] if category == "mobile" else []
+        label = next((n for n in fuels if cl.slug(n) == level2), None)
+    if label is None:
+        return None
+    lines = (cl.planned_line(category, level2, label, p, facilities) for p in plan.lines_for(category, level2))
+    return next((line for line in lines if line.key == key), None)
+
+
+def _resolve_key(key: str, known: dict[str, cl.CalculationLine], facilities: list[dict[str, Any]],
+                 anchors: list[tuple[str, dict[str, Any]]], ref: EmissionFactorReference, plan: line_plan.LinePlan
+                 ) -> tuple[cl.CalculationLine, str, dict[str, Any] | None] | None:
+    """A line key as a (line, family, facility) when it is a known line, a line of the plan, or names a Setup facility
+    or vehicle group with a fuel the calculator knows; None when it matches nothing."""
+
+    line = known.get(key) or _planned_key(key, plan, facilities, ref)
     parts = key.split(":")
     if line is None:
         if len(parts) != 4 or cl.CATEGORY_SCOPE.get(parts[1]) != parts[0]:
@@ -1114,19 +1138,10 @@ def _resolve_key(key: str, known: dict[str, cl.CalculationLine], facilities: lis
             return None
         if line.key != key:
             return None
-    if line.category == "purchased_energy":
-        if line.level2 not in ("electricity", "steam"):
-            return None
-        family = str(line.level2)
-    elif line.category == "mobile" or line.anchor_kind == "vehicle_group":
-        family = "mobile"
-    elif line.category in ("stationary", "biogenic") and line.anchor_kind == "facility":
-        family = "stationary"
-    elif line.category == "fugitive":
-        family = "fugitive"
-    else:
+    family = line.family
+    if family is None:
         return None
-    facility = next((f for f in facilities if cl.facility_anchor_id(f) == line.anchor_id), None)
+    facility = next((f for f in facilities if cl.facility_anchor_id(f) == line.facility_id), None)
     return line, family, facility
 
 
@@ -1179,7 +1194,7 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
                                company=company)
         for r in records}
-    system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups)
+    system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, line_plan.read_plan(settings))
     known = {line.key: line for line in cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))}
     by_document: dict[str, list[ReviewedRecord]] = {}
     for record in records:
@@ -1229,7 +1244,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     def anchor_label(line: cl.CalculationLine) -> str | None:
         if line.anchor_kind == "facility":
-            return facility_names.get(line.anchor_id, line.label)
+            return facility_names.get(line.facility_id or line.anchor_id, line.label)
         if line.anchor_kind == "vehicle_group":
             return next((cl.vehicle_group_label(g) for a, g in anchors if a == line.anchor_id), line.label)
         return line.label
@@ -1280,11 +1295,12 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     # The company's figures for a line with no evidence: a line of zero, so the gap shows.
     wanted = sorted(set(inputs.reported_lines) | set(inputs.reported_activity))
+    plan = line_plan.read_plan(settings)
     unknown: list[dict[str, str]] = []
     for key in wanted:
         if key in buckets:
             continue
-        found = _resolve_key(key, known, facilities, anchors, ref)
+        found = _resolve_key(key, known, facilities, anchors, ref, plan)
         if found is None:
             unknown.extend({"setting": name, "key": key} for name, mapping in
                            (("reported_lines", inputs.reported_lines), ("reported_activity", inputs.reported_activity))
@@ -1302,16 +1318,17 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     for bucket in buckets.values():
         pending_unmapped: tuple[tuple[str, str], dict[str, Any]] | None = None
         if bucket.line is not None and bucket.line.anchor_kind == "facility":
+            own_id = bucket.line.facility_id or bucket.line.anchor_id  # a planned line may have lost its facility
             # BE-11b / PRO-20: the accepted approach decides it (control 100, equity the facility's entered share)
-            resolved = share_of_facility(bucket.line.anchor_id)
+            resolved = share_of_facility(own_id)
             bucket.share, bucket.share_source, bucket.excluded = resolved.pct, resolved.source, resolved.excluded
             bucket.unmapped = resolved.unmapped
-            if resolved.unmapped and (bucket.line.anchor_id, bucket.family) not in unmapped_seen:
-                name = facility_names.get(bucket.line.anchor_id) or bucket.line.label
-                pending_unmapped = ((bucket.line.anchor_id, bucket.family), {
+            if resolved.unmapped and (own_id, bucket.family) not in unmapped_seen:
+                name = facility_names.get(own_id) or bucket.line.label
+                pending_unmapped = ((own_id, bucket.family), {
                     "kind": "consolidated_share_unmapped", "category": ROLLUP_SOURCE[bucket.family],
-                    "key": f"consolidated_share_unmapped:{bucket.line.anchor_id}:{bucket.family}",
-                    "facility_id": bucket.line.anchor_id, "facility": name,
+                    "key": f"consolidated_share_unmapped:{own_id}:{bucket.family}",
+                    "facility_id": own_id, "facility": name,
                     "candidates": resolved.source["candidates"], "reason": resolved.source["unresolved"],
                     "message": _unmapped_message(name, resolved.source)})
         try:
@@ -1351,7 +1368,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         own = place.anchor_id if place is not None and place.anchor_kind == "facility" else None
         if own is None or id(c.record) in noted:
             continue
-        goes_to = bucket.line.anchor_id if bucket.line is not None and bucket.line.anchor_kind == "facility" else None
+        goes_to = bucket.line.facility_id if bucket.line is not None else None
         if goes_to == own:
             continue
         own_share = share_of_facility(own)

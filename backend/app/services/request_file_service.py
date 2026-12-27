@@ -82,7 +82,8 @@ def folders_of(loaded: Loaded, settings: Mapping[str, Any] | None) -> list[Folde
         for line in loaded.lines:
             if line.category == category:
                 # a company-wide (contractual instrument) line has no Level 3 on the page: its path ends at the type
-                third = () if line.anchor_kind == "company" else (anchor_label(line, facility_names),)
+                flat = line.anchor_kind == "company" and line.category == "contractual"
+                third = () if flat else (anchor_label(line, facility_names),)
                 out.append(Folder(line.key, (*head, line.level2_label, *third), line.key))
         general = cl.general_target(category)
         out.append(Folder(general, (*head, cl.GENERAL_LABEL), general))
@@ -282,7 +283,11 @@ def read_facts(read: Mapping[str, Any] | None, *, loaded: Loaded, reference: Any
     starts, ends = [p[0] for p in periods if p[0]], [p[1] for p in periods if p[1]]
     line_key = placed.line_key if placed is not None else None
     if line_key is None and anchor and placed is not None and placed.category and placed.level2 and placed.anchor_kind:
-        line_key = cl.line_key(cl.CATEGORY_SCOPE[placed.category], placed.category, placed.level2, placed.anchor_kind, anchor)
+        # the facility's line of that fuel as it is listed (a planned one may carry the facility's earlier name)
+        line_key = next((ln.key for ln in loaded.lines if ln.anchor_kind == placed.anchor_kind == "facility"
+                         and ln.facility_id == anchor and (ln.category, ln.level2) == (placed.category, placed.level2)),
+                        None) or cl.line_key(cl.CATEGORY_SCOPE[placed.category], placed.category, placed.level2,
+                                             placed.anchor_kind, anchor)
     ai_used = bool(read.get("ai_used")) and ai_allowed
     return ReadFacts(type_id, cl.type_name(type_id), anchor, name, min(starts) if starts else None,
                      max(ends) if ends else None, line_key, ai_used)

@@ -679,7 +679,7 @@ scope {scope: "s1"|"s2"|"biogenic", label, counts, categories: [
 
 `general` is the category's Unassigned folder (documents of this category that are on no line). It is always sent, empty or not, because it is a place to move to; the page shows it only while it holds documents. The page shows no Level 3 under `contractual`: a company-wide line's documents sit under its Level 2 (instrument type). The line and its key are unchanged.
 
-`line`: `{key, scope, category, level2, level2_label, anchor_kind, anchor_id, label, facility_id, created_by_user, created_by, created_at, family, read_as_id, read_as, created_by_name?}`. Line keys look like `s1:stationary:natural-gas:fac-kc01` (scope : category : fuel slug : anchor slug). `family` is `stationary`, `mobile`, `electricity`, `fugitive`, `steam` or null.
+`line`: `{key, scope, category, level2, level2_label, anchor_kind, anchor_id, label, facility_id, created_by_user, created_by, created_at, family, read_as_id, read_as, created_by_name?}`. Line keys look like `s1:stationary:natural-gas:fac-kc01` (scope : category : fuel slug : anchor slug). `family` is `stationary`, `mobile`, `electricity`, `fugitive`, `steam` or null. `anchor_kind` is `facility`, `company`, `vehicle_group`, `country`, `entity`, `grid_region` or `custom`; `facility_id` is null on every kind but `facility`, and on a facility line whose facility has left the list. In one facility's view a line of several facilities is listed when it holds that facility's documents. `settings.calculationLines` (PRO-97: the lines the company's documents show) is written only by the server; a settings save keeps it.
 
 `row` (a document placed somewhere):
 
@@ -723,7 +723,7 @@ Add a calculation line. Body (unknown fields rejected):
 { "category": "stationary", "level2_label": "Natural gas", "level2": null, "anchor_kind": "facility", "anchor_id": "fac-kc01", "label": "Kent Cannery", "scope": null }
 ```
 
-`category` max 40; `level2_label` and `label` max 120; `level2` (optional fuel id, send it when the fuel already exists on the page); `anchor_kind`: `facility`, `vehicle_group` or `company`; `anchor_id`: the Setup `facilityId`, a `vehicle_groups[].anchor_id`, or omit for company. The server builds the key and records the author.
+`category` max 40; `level2_label` and `label` max 120; `level2` (optional fuel id, send it when the fuel already exists on the page); `anchor_kind`: `facility`, `vehicle_group`, `company` (not for biogenic, steam, heat or cooling) or `custom` (a name the user types); `anchor_id`: the Setup `facilityId`, a `vehicle_groups[].anchor_id`, or omit for `company` and `custom`. `country`, `entity` and `grid_region` lines come only from the company's documents. The server builds the key and records the author.
 Response `201`: `{ "line": { … }, "evidenceLines": [ … ] }`.
 Errors: `422` sentences (invalid category/anchor/label; `An engagement can have at most 200 added lines.`; a line the system already makes; anchor not in Setup), `409 That line already exists. Use the existing line.`, `409 {"detail": {"code": "name_reserved", "message": "'Unassigned' is reserved for each category's Unassigned folder. Use another name for the fuel."}}` (object detail). "General" and "Unassigned" (any case) are reserved for both `level2_label` and `label`, on create and on every rename.
 Audit: `evidence_line_created`. Not idempotent (a repeat gets `409 That line already exists`, which is safe).

@@ -1,5 +1,13 @@
 # Changelog
 
+## Calculation line plan and new anchor kinds (PRO-97, 27 Dec 2026)
+
+No migration, no new route. No figure and no existing line changes.
+
+- New server-owned setting `calculationLines` (its own 256 KB cap). Nothing writes it yet.
+- A line's `anchor_kind` may also be `country`, `entity`, `grid_region` or `custom`.
+- `POST .../evidence-lines` accepts `custom` lines, and `company` lines for stationary, mobile, fugitive, process and electricity.
+
 ## A missing factor stays empty, and nothing is taken from another source (PRO-117, 27 Dec 2026)
 
 No migration, no new route, no new field on a request. With every factor available on the accepted sources, no figure changes.

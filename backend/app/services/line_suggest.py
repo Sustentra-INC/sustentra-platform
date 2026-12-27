@@ -22,7 +22,6 @@ tools, and whatever an obeyed instruction produced still has to pass the checks 
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
@@ -64,7 +63,7 @@ MAX_OUTPUT_TOKENS = 16_000  # about 60 sites of one fuel is 4,000 tokens
 RESERVED_TOKENS = 4_000 + MAX_OUTPUT_TOKENS  # the rules and the reply, out of a part's token budget
 ROW_CHARS = 2_000  # a longer sheet row is shown as several lines, cut between cells
 MAX_LINES_PER_LEVEL = cl.MAX_EVIDENCE_LINES
-COMPANY_LABEL = "Company-wide"
+COMPANY_LABEL = cl.COMPANY_LABEL
 _SHEET_PREFIX = "Sheet tab: "
 _HEADER_BLOCK = "sheet::"
 
@@ -725,7 +724,6 @@ def _names_level2(text: str, category: str, level2: str, ref: EmissionFactorRefe
 
 # --- group names ---------------------------------------------------------------------------------
 
-_PREFIX = {"country": "country", "entity": "entity", "grid_region": "grid", "vehicle_group": "vgrp", "other": "custom"}
 _ANCHOR_KIND = {"other": "custom"}
 _TOTAL_WORDS = frozenset(("total", "totals", "subtotal", "subtotals"))
 _NOT_GROUPS = frozenset(("all", "sum", "overall", "combined", "all sites", "all facilities", "company wide", "gas", "fuel",
@@ -787,15 +785,6 @@ def _group_name(split: str, name: str, document: DocumentView, line: DocumentLin
     return None
 
 
-def _anchor_id(prefix: str, name: str) -> str:
-    """``grid-camx``; a short hash is added when the slug does not hold the whole name."""
-
-    short = cl.slug(name)
-    if len(name) > 60 or short.replace("-", "") != "".join(c for c in name.lower() if c.isalnum()):
-        return f"{prefix}-{hashlib.sha256(norm(name).encode()).hexdigest()[:8]}-{short}"
-    return f"{prefix}-{short}"
-
-
 def _identity(name: str) -> str:
     return re.sub(r"[\W_]+", " ", norm(name)).strip() or norm(name)
 
@@ -834,7 +823,8 @@ def _line(split: str, line: Line, views: Mapping[str, DocumentView], facilities:
     name = _group_name(split, line.name, found[0], found[1], ref)
     if not name:
         return None
-    return PlanLine(_ANCHOR_KIND.get(split, split), _anchor_id(_PREFIX[split], name), name,
+    kind = _ANCHOR_KIND.get(split, split)
+    return PlanLine(kind, cl.named_anchor_id(kind, name), name,
                     _members(line.members, views, name, names))
 
 

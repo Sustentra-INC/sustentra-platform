@@ -964,11 +964,14 @@ def test_a_vehicle_group_line_follows_the_groups_in_the_same_settings() -> None:
     _check([{**mobile, "anchor_id": "vg-delivery-vans-2"}], groups=twins)
 
 
-def test_company_anchor_is_for_contractual_lines_only_and_contractual_may_sit_on_a_facility() -> None:
+def test_company_anchor_is_for_contractual_and_company_wide_fuels_and_contractual_may_sit_on_a_facility() -> None:
     _check([_line(category="contractual", level2_label="PPAs", anchor_kind="company", anchor_id=None)])
     _check([_line(category="contractual", level2_label="PPAs", anchor_id="fac-kc01")])
     _refused([_line(category="contractual", level2_label="PPAs", anchor_id="fac-gone")], "facility isn't in the facility list")
-    _refused([_line(anchor_kind="company", anchor_id=None)], "Only contractual instruments")
+    _check([_line(anchor_kind="company", anchor_id=None)])  # PRO-97: a fuel may be calculated for the whole company
+    for category, label in (("biogenic", "Wood"), ("purchased_energy", "Steam")):
+        _refused([_line(category=category, level2_label=label, anchor_kind="company", anchor_id=None)],
+                 "sits on a facility")
 
 
 @pytest.mark.parametrize("label", ["燃料", "日本語の燃料", "—", "Ω", "!!!", "💥"])
