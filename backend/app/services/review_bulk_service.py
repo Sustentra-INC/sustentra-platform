@@ -159,6 +159,7 @@ def plan_accept_all(
     locked: bool = False,
     partly_read: bool = False,
     fuel_differs: Callable[[dict[str, Any]], bool] | None = None,
+    reference: frozenset[Any] = frozenset(),
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
 
@@ -172,7 +173,8 @@ def plan_accept_all(
     resolved that): every value with no decision yet is left, ``partly_read``, even with ``include_flagged``, after
     ``category_locked``. ``fuel_differs`` (B-11): true for a fuel type value that names another fuel than its record's
     single-fuel line: left, ``flagged`` with ``fuel_type_differs_from_line``, even with ``include_flagged``. ``field_keys`` name values by
-    candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
+    candidate id (the review screen's ``candidate:<id>`` key is accepted too). ``reference``: the record indexes that sit
+    in Block 1: their values are no part of the plan (neither counted, accepted nor held)."""
 
     plan = Plan()
     if not results:
@@ -192,7 +194,7 @@ def plan_accept_all(
     seen: set[str] = set()
     for item, resolved in zip(items, resolve_decisions(items, applying)):
         key = str(item.get("candidate_id") or "")
-        if key in seen:  # a read that repeats a candidate id: one value per id, as the decision is per id
+        if item.get("record_index") in reference or key in seen:  # a repeated candidate id: one value, as its decision is
             continue
         seen.add(key)
         flags = flag_codes(item.get("validation_flags"))

@@ -375,7 +375,7 @@ Full path: `POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{
 
 - Who: writers. Body: `{ "document_id": "document::…" }` (the document to replace; from `replace` or `documents` in the suggestions).
 - Response `201` / `200` (repeat): as save, plus `"replaced_document_id": "…"` and `"old_accepted_values_set_aside": 7`. The new document goes in the old one's folder. The old document is set aside (its decision gets a `supersedes` relationship on the new one) and its accepted values stop counting until the new document's values are accepted.
-- Errors (codes): save's, plus `404 document_not_found` (unknown, another engagement's or org's), `409 already_superseded`, `409 document_set_aside` (withdrawn or duplicate), `409 kind_mismatch` (a Block 1 reference document is replaced only by a reference file, a supporting one by a supporting file), `409 already_placed`.
+- Errors (codes): save's, plus `404 document_not_found` (unknown, another engagement's or org's), `409 already_superseded`, `409 document_set_aside` (withdrawn or duplicate), `409 kind_mismatch` (a document wholly in Block 1 is replaced only by a reference file, any other by a supporting file), `409 already_placed`.
 - Side effects: as save, plus a system line "Replaced <old> by <name>"; audit `request_file_replaced` (adds `replaced_document_id`). Idempotency as save.
 
 ### GET /api/v1/engagements/{engagement_id}/evidence/arrivals  `[live on staging]`
