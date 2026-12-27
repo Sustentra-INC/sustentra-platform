@@ -8,6 +8,7 @@ import { IconClose } from "../components/icons";
 import type { ReviewValue } from "../types/review";
 import type { SourceFile } from "./DocumentSource";
 import { isMixed, recordNumbers, recordsByLine, recordsLabel, type DocumentLine } from "./lines";
+import type { NoteSources } from "./notes";
 import { recordMessage } from "./recordClient";
 import { RecordReview } from "./RecordReview";
 import { useDocumentRecord } from "./useDocumentRecord";
@@ -89,6 +90,7 @@ export function DocumentReview({
   lines,
   openedFrom,
   fieldReview,
+  notes,
   onAddToRequest,
   onGuard,
   onChanged,
@@ -107,6 +109,8 @@ export function DocumentReview({
   openedFrom?: string;
   /** Today's review of the values one by one; `line`: only this calculation line's records. */
   fieldReview: (line: { label?: string; records: number[] } | null) => ReactNode;
+  /** What the notes on the record need besides the readings. */
+  notes?: NoteSources;
   onAddToRequest?: () => void;
   onGuard: (guard: LeaveGuard | null) => void;
   onChanged?: (what: "saved" | "accepted") => void;
@@ -160,7 +164,7 @@ export function DocumentReview({
   const record = (
     <RecordBody
       key={file.documentId}
-      {...{ engagementId, file, revision, valueId, readOnly, onAddToRequest, onChanged, onLost, onError }}
+      {...{ engagementId, file, revision, valueId, readOnly, notes, onAddToRequest, onChanged, onLost, onError }}
       readings={firstOnly ? readings.filter((v) => v.recordIndex == null || v.recordIndex === first) : readings}
       onGuard={setGuard}
       onRecordless={onRecordless}
@@ -240,6 +244,7 @@ function RecordBody({
   revision,
   valueId,
   readOnly,
+  notes,
   onAddToRequest,
   onGuard,
   onChanged,
@@ -253,6 +258,7 @@ function RecordBody({
   revision: string;
   valueId?: string;
   readOnly?: boolean;
+  notes?: NoteSources;
   onAddToRequest?: () => void;
   onGuard: (guard: LeaveGuard | null) => void;
   onChanged?: (what: "saved" | "accepted") => void;
@@ -284,7 +290,7 @@ function RecordBody({
   if (none) return null;
   return (
     <>
-      <RecordReview file={file} state={state} readings={readings} valueId={valueId} readOnly={readOnly} onAddToRequest={onAddToRequest} />
+      <RecordReview file={file} state={state} readings={readings} valueId={valueId} readOnly={readOnly} notes={notes} onAddToRequest={onAddToRequest} />
       {leaving ? (
         <Dialog title="Your changes aren't saved" onClose={() => settle(false)}>
           <p className="s1-modal__note">{state.saveProblem ?? state.invalid.values().next().value ?? "The record changed before your changes were saved."}</p>

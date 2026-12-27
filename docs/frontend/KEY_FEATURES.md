@@ -27,6 +27,10 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - A failed save keeps the text and can be tried again — `frontend/features/s1/tests/documentPanel.test.tsx` › "a failed save says so, keeps the text, and Retry saves it"
 - Two people changed the same field: the reviewer chooses — `frontend/features/s1/tests/documentPanel.test.tsx` › "both changed the same field: the reviewer chooses, and theirs is one Undo away"
 - A field circles where it was read; a highlight goes to its field — `frontend/features/s1/tests/documentPanel.test.tsx` › "a field circles where it was read, number and unit both; a highlight goes to its field"
+- What Sustentra's AI read differently, under the field, until the field holds it — `frontend/features/s1/tests/documentPanel.test.tsx` › "says what the other reader read, until the box holds it"
+- A suggested value, an estimated reading and a warning, under the field — `frontend/features/s1/tests/documentPanel.test.tsx` › "marks what the AI suggested, an estimated reading and a warning, while the box holds what was read"
+- A warning with no field, and the suggested type, at the top of the Record box — `frontend/features/s1/tests/documentPanel.test.tsx` › "puts a warning with no field at the top of the Record box, named, and nothing for a value taken out of the record"
+- A bill with two quantities: choose the one that counts — `frontend/features/s1/tests/documentPanel.test.tsx` › "asks which of two printed quantities counts, and saves the choice"
 - Select words or draw a box in the document to fill a field — `frontend/features/s1/tests/documentPanel.test.tsx` › "a box drawn on a scan offers Record and Reference information, and links the place"
 - A document with several records: the others are reviewed one by one — `frontend/features/s1/tests/documentPanel.test.tsx` › "the record is the first one's; the others are reviewed one by one, and named"
 

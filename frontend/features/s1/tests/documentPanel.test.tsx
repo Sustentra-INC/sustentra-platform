@@ -9,6 +9,7 @@ vi.mock("../document-panel/pdfText", () => ({ pageWords: async () => [] }));
 
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
 import type { DocumentRecord, RecordAnswer } from "../document-panel/recordClient";
+import { ApiError } from "../../../lib/api";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import type { ReviewValue } from "../types/review";
 
@@ -514,5 +515,121 @@ describe("a document with records of several fuels", () => {
   it("opens on the record a link names", async () => {
     await openPanel({ readings: several, valueId: "candidate:f3" });
     expect(await screen.findByText("Values one by one: 2,3")).toBeInTheDocument();
+  });
+});
+
+describe("what the read says about a value, under its field", () => {
+  const field = (name: string) => document.querySelector<HTMLElement>(`[data-field="${name}"]`)!;
+  const recordBox = () => screen.getByRole("region", { name: "Record" });
+  const quantity = (over: Partial<ReviewValue>) => reading({ id: "candidate:q", whatItIs: "Fuel quantity", methodologyFieldId: "activity_quantity", value: "1284", unit: "therm", ...over });
+  const TWO = { ...RECORD, quantity_second: { number: 128.4, unit: "MMBtu", number_location: null, unit_location: null } };
+
+  it("says what the other reader read, until the box holds it", async () => {
+    await openPanel({ readings: [quantity({ ai: { disagrees: { value: "1248", unit: "therm", quote: "Usage 1,248", page: 2 } } })] });
+    await ready();
+    expect(within(field("quantity")).getByText("Sustentra's AI read a different value here")).toBeInTheDocument();
+    expect(field("quantity")).toHaveTextContent("1248 therm · “Usage 1,248” · page 2");
+    type("Fuel quantity", "1,248");
+    expect(screen.queryByText("Sustentra's AI read a different value here")).toBeNull();
+  });
+
+  it("marks what the AI suggested, an estimated reading and a warning, while the box holds what was read", async () => {
+    await openPanel({
+      readings: [quantity({ ai: { suggested: true }, snippet: "Usage 1,284 therms", sourceKind: "pdf", estimatedRead: true, warnings: ["estimated_read", "unit_ambiguous", "type_unconfirmed"] })],
+    });
+    await ready();
+    const under = within(field("quantity"));
+    expect(under.getByText("Suggested by Sustentra's AI")).toBeInTheDocument();
+    expect(under.getByText("Estimated read")).toBeInTheDocument();
+    expect(under.getByText("unit unclear")).toBeInTheDocument();
+    expect(field("quantity")).not.toHaveTextContent("used in the calculation");
+    type("Fuel quantity", "1,300");
+    for (const words of ["Suggested by Sustentra's AI", "Estimated read", "unit unclear"]) expect(screen.queryByText(words)).toBeNull();
+  });
+
+  it("shows both of two readings, and says a repeated warning once", async () => {
+    await openPanel({
+      readings: [
+        quantity({ ai: { conflict: true }, warnings: ["unit_ambiguous"] }),
+        quantity({ id: "candidate:q2", value: "1300", ai: { suggested: true, conflict: true }, snippet: "Total 1,300" }),
+        reading({ id: "candidate:u", methodologyFieldId: "activity_unit", value: "therm", warnings: ["unit_ambiguous"] }),
+      ],
+    });
+    await ready();
+    expect(field("quantity")).toHaveTextContent("1300 therm · “Total 1,300” · page 1");
+    expect(within(field("quantity")).getAllByText("Sustentra's AI read two different values here").length).toBeGreaterThan(0);
+    expect(within(field("quantity")).queryAllByText("Suggested by Sustentra's AI")).toHaveLength(0);
+  });
+
+  it("says a value was not found only while its box is empty, and what a re-read changed", async () => {
+    server.record = { ...RECORD, period_end: null };
+    await openPanel({
+      readings: [
+        reading({ id: "candidate:e", whatItIs: "Service period end", methodologyFieldId: "service_period_end", missing: true }),
+        reading({ id: "candidate:s", methodologyFieldId: "service_period_start", value: "2024-01-03", rereadChanged: true }),
+      ],
+    });
+    await ready();
+    expect(within(field("period")).getByText("Not found on the document")).toBeInTheDocument();
+    expect(within(field("period")).getByText("Service period end")).toBeInTheDocument();
+    expect(within(field("period")).getByText("The document was re-read and this value changed. Review it again.")).toBeInTheDocument();
+    type("End date", "02/01/24");
+    expect(screen.queryByText("Not found on the document")).toBeNull();
+  });
+
+  it("puts a warning with no field at the top of the Record box, named, and nothing for a value taken out of the record", async () => {
+    await openPanel({
+      readings: [
+        reading({ id: "candidate:d", whatItIs: "Statement date", methodologyFieldId: "statement_date", value: "2024-02-03", outsideRecord: "no_place", warnings: ["format_mismatch"] }),
+        reading({ id: "candidate:m", whatItIs: "Meter number", methodologyFieldId: "meter_number", value: "M-9", warnings: ["format_mismatch"] }),
+      ],
+      notes: { typeItem: { detectedType: "Natural gas bill", typeConfirmed: false, aiType: { quote: "Fuel oil", page: 1, typeName: "Fuel oil invoice", used: false, disagrees: true } } },
+    });
+    await ready();
+    const top = recordBox();
+    expect(within(top).getByText("Statement date: 2024-02-03")).toBeInTheDocument();
+    expect(within(top).getAllByText("unexpected format")).toHaveLength(1);
+    expect(within(top).queryByText(/Meter number/)).toBeNull();
+    expect(within(top).getByText(/The rules chose Natural gas bill, but Sustentra's AI read the document as Fuel oil invoice/)).toBeInTheDocument();
+    press("Accept");
+    await waitFor(() => expect(screen.queryByText("unexpected format")).toBeNull());
+  });
+
+  it("asks which of two printed quantities counts, and saves the choice", async () => {
+    server.record = TWO;
+    const onChooseQuantity = vi.fn(async () => undefined);
+    const basis = reading({ id: "candidate:b", methodologyFieldId: "quantity_basis", value: "primary", warnings: ["two_quantities"] });
+    await openPanel({ readings: [...READINGS, basis], notes: { onChooseQuantity } });
+    await ready();
+    const under = within(field("quantity_second"));
+    expect(under.getByText("This bill prints two quantities: choose the one to count")).toBeInTheDocument();
+    expect(under.getByRole("button", { name: "1,284 therm" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(under.getByRole("button", { name: "128.4 MMBtu" }));
+    await waitFor(() => expect(onChooseQuantity).toHaveBeenCalledWith(basis, "alternate"));
+  });
+
+  it("says what the server holds back where no field says it, and why an archived engagement takes no Accept", async () => {
+    const check = vi.fn(async () => ({
+      would_accept: 0, fields: [], document_id: "d1",
+      skipped: [{ field: "candidate:q", reason: "partly_read" as const }, { field: "candidate:a", reason: "partly_read" as const }, { field: "candidate:u", reason: "already_decided" as const }],
+    }));
+    const first = await openPanel({ notes: { check } });
+    expect(await screen.findByText("Left for you: 2 from a read that stopped partway.")).toBeInTheDocument();
+    expect(check).toHaveBeenCalledTimes(1);
+    first.unmount();
+    await openPanel({ readOnly: true, notes: { check: async () => Promise.reject(new ApiError(409, "Conflict", { detail: "engagement_archived" }, null)) } });
+    expect(await screen.findByText("This engagement is archived, so values can't be accepted.")).toBeInTheDocument();
+  });
+
+  it("folds a long list and says nothing where there is nothing to say", async () => {
+    const many = Array.from({ length: 12 }, (_, n) => quantity({ id: `candidate:q${n}`, recordIndex: n + 1, value: String(100 + n), ai: { suggested: true }, snippet: `Row ${n}` }));
+    const first = await openPanel({ readings: many });
+    await ready();
+    fireEvent.click(within(field("quantity")).getByRole("button", { name: "Show all 12" }));
+    expect(within(field("quantity")).getAllByText("Suggested by Sustentra's AI")).toHaveLength(12);
+    first.unmount();
+    await openPanel();
+    await ready();
+    expect(document.querySelector(".s1-dp-notes")).toBeNull();
   });
 });

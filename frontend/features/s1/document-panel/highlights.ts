@@ -81,12 +81,21 @@ export function fieldOfValue(valueId: string | undefined, form: RecordForm, fiel
     const other = form.others.find((o) => partLabel(`other:${o.id}`, form, fields) === name);
     return other ? `other:${other.id}` : null;
   }
-  const field = readings.find((v) => v.id === valueId)?.methodologyFieldId ?? "";
+  const value = readings.find((v) => v.id === valueId);
+  return value ? fieldOfReading(value, form, fields) : null;
+}
+
+/** The part of the record that holds a value the read made, or null when the record has no box for it. */
+export function fieldOfReading(value: ReviewValue, form: RecordForm, fields: RecordFields): string | null {
+  const field = value.methodologyFieldId ?? "";
   if (field === "fuel_type") return fields.level2 ? "fuel" : null;
   if (["service_period_start", "service_period_end", "transaction_date"].includes(field)) return "period";
   if (field === "activity_quantity" || field === "activity_unit") return "quantity";
-  if (field === "alternate_quantity") return "quantity_second";
+  if (field === "alternate_quantity") return form.second ? "quantity_second" : null;
   const other = form.others.find((o) => FIELD_OF_OTHER[o.type] === field);
   if (other) return `other:${other.id}`;
-  return form.references.some((r) => r.id === `ref-${field}`) ? `ref:ref-${field}` : null;
+  // "ref-meter_number", and "ref-meter_number-r2" for a further one the read found: the one that holds this value.
+  const own = form.references.filter((r) => r.id === `ref-${field}` || r.id.startsWith(`ref-${field}-r`));
+  const ref = own.find((r) => norm(r.value) === norm(value.value)) ?? own[0];
+  return ref ? `ref:${ref.id}` : null;
 }

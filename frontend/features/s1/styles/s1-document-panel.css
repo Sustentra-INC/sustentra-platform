@@ -105,6 +105,14 @@
 .s1-dp-add--plain { min-height: var(--button-h-sm); padding: 0; border: 0; align-self: flex-start; }
 .s1-dp-add--plain:hover { background: transparent; text-decoration: underline; }
 
+/* What the read says about a value, quietly under its box. */
+.s1-dp-notes { font-size: var(--text-sm); line-height: var(--leading-body); overflow-wrap: anywhere; }
+.s1-dp-notes ul { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
+.s1-dp-notes .s1-ws-factabs { margin-top: var(--sp-1); }
+/* Quiet: the state's dot and words, lined up with the text around them, with no pill behind. */
+.s1-dp-notes .s1-state { padding: 0; background: none; }
+.s1-dp-note__words::first-letter { text-transform: uppercase; }
+
 /* The field whose highlight is circled on the document. */
 .s1-dp-field.is-sel .s1-dp-input { border-color: var(--accent-solid); }
 

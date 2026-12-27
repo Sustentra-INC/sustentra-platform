@@ -6,6 +6,7 @@ import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import type { ReviewValue } from "../types/review";
 import { DocumentSource, type SourceFile } from "./DocumentSource";
 import { fieldOfValue, recordMarks } from "./highlights";
+import { RecordNotes, type NoteSources } from "./notes";
 import { RecordCard } from "./RecordCard";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { applySelection, type DocumentSelection, type SelectionTarget } from "./selection";
@@ -18,6 +19,7 @@ export function RecordReview({
   readings,
   valueId,
   readOnly,
+  notes,
   onAddToRequest,
 }: {
   file: SourceFile;
@@ -27,6 +29,7 @@ export function RecordReview({
   /** Opened at this value (a link from a table): its field is circled. */
   valueId?: string;
   readOnly?: boolean;
+  notes?: NoteSources;
   onAddToRequest?: () => void;
 }) {
   const { form, answer, change } = state;
@@ -88,7 +91,24 @@ export function RecordReview({
       <div className="s1-dp-source">
         <DocumentSource file={file} marks={marks} selected={selected} goTo={asked} onPick={pick} selecting={Boolean(selection)} onSelect={readOnly ? undefined : setSelection} />
       </div>
-      <RecordCard state={state} selected={selected} onSelect={select} onAddToRequest={onAddToRequest} readOnly={readOnly} focus={focus} />
+      <RecordNotes
+        form={form}
+        fields={answer.fields}
+        readings={readings}
+        accepted={Boolean(state.accepted)}
+        typeItem={notes?.typeItem}
+        check={notes?.check}
+        onChooseQuantity={
+          notes?.onChooseQuantity && !readOnly
+            ? async (value, basis) => {
+                await notes.onChooseQuantity!(value, basis);
+                state.reload();
+              }
+            : undefined
+        }
+      >
+        <RecordCard state={state} selected={selected} onSelect={select} onAddToRequest={onAddToRequest} readOnly={readOnly} focus={focus} />
+      </RecordNotes>
       {selection && !readOnly ? <SelectionToolbar selection={selection} form={form} fields={answer.fields} onPick={fill} onClose={clear} /> : null}
     </div>
   );

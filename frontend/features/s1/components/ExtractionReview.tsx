@@ -218,7 +218,7 @@ export function ExtractionReview({
   // source link) the Methodology facts. The default follows the values as they load; a tab the reviewer picked stays.
   const [picked, setTab] = useState<"values" | "facts" | null>(null);
   const defaultTab =
-    facts && (factsDeepLinked || !items.some((v) => v.documentId === initialDocumentId && v.reviewState === "to_review" && !v.withdrawn && !v.missing))
+    facts && (factsDeepLinked || !items.some((v) => v.documentId === initialDocumentId && v.reviewState === "to_review" && !v.outsideRecord && !v.withdrawn && !v.missing))
       ? "facts"
       : "values";
   const tab = facts ? (picked ?? defaultTab) : "values";
@@ -244,16 +244,17 @@ export function ExtractionReview({
 
   const askById = useMemo(() => new Map(asks.map((a) => [a.id, a])), [asks]);
   const filtered = items.filter(
-    (v) => (!filter || v.reviewState === filter) && (pageFilter === null || v.page === pageFilter)
+    (v) => (!filter || (v.reviewState === filter && !v.outsideRecord)) && (pageFilter === null || v.page === pageFilter)
   );
   const selected = items.find((v) => v.id === selectedId) ?? null;
   const canHighlight = Boolean(selected && (drawnWhole?.(selected.documentId) || highlightable?.(selected.documentId)) && !selected.withdrawn);
   const highlighting = canHighlight && highlightDoc === selected?.documentId;
 
-  // Counted by value, as the Evidence tree and Accept all count them: cards only group how the values are listed.
+  // Counted by value, as the Evidence tree and Accept all count them: cards only group how the values are listed, and a
+  // value the document's record leaves out is listed and not counted.
   const counts = useMemo(() => {
     const c = { to_review: 0, accepted: 0, corrected: 0, requested: 0, rejected: 0 };
-    items.forEach((v) => (c[v.reviewState] += 1));
+    items.forEach((v) => (v.outsideRecord ? 0 : (c[v.reviewState] += 1)));
     return c;
   }, [items]);
 
@@ -291,7 +292,7 @@ export function ExtractionReview({
 
   function focusValue(match: ReviewValue) {
     setTab("values");
-    if (filter && match.reviewState !== filter) setFilter(null);
+    if (filter && (match.reviewState !== filter || match.outsideRecord)) setFilter(null);
     if (pageFilter !== null && match.page !== pageFilter) setPageFilter(null);
     setSelectedId(match.id);
     setScrollTo((cur) => ({ id: match.id, tick: (cur?.tick ?? 0) + 1 }));
@@ -602,7 +603,7 @@ export function ExtractionReview({
 
   /** The next value to review, once these are decided. */
   function advanceFrom(done: Set<string>) {
-    const next = items.find((x) => !done.has(x.id) && x.reviewState === "to_review");
+    const next = items.find((x) => !done.has(x.id) && x.reviewState === "to_review" && !x.outsideRecord);
     if (next) setSelectedId(next.id);
   }
 
@@ -1633,7 +1634,7 @@ type PreviewState =
   | { kind: "failed" };
 
 /** Refusals that mean Accept all isn't offered on the document, with the line that says why. */
-const BLOCKED: Record<string, string> = {
+export const BLOCKED: Record<string, string> = {
   document_processing: ACCEPT_ALL.processing,
   document_set_aside: ACCEPT_ALL.document_set_aside,
   reference_document: ACCEPT_ALL.reference_document,
@@ -1647,7 +1648,7 @@ const valuesWord = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
 
 /** "Left for you: 2 with a warning (unit unclear), 1 suggested by Sustentra's AI.": the preview's reasons, with the
  *  reading's own warning words beside "with a warning". */
-function leftFor(reasons: string[], values: ReviewValue[], aiReads: (string | null)[] = []): string {
+export function leftFor(reasons: string[], values: ReviewValue[], aiReads: (string | null)[] = []): string {
   const counts = new Map<string, number>();
   const aiParts: string[] = [];
   reasons.forEach((reason, i) => {

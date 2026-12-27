@@ -8,6 +8,7 @@ import { formatStampTime, stampInitials } from "./stamp";
 import { emptyPair, HAS_OWN_LABEL, HAS_UNIT, LIMITS, newId, readDate, showDate, type FormOther, type FormPair, type RecordForm } from "./recordForm";
 import type { AddValueOption, RecordFields } from "./recordClient";
 import { addable } from "./selection";
+import { FieldNotes, TopNotes } from "./notes";
 import type { DocumentRecordState, RecordNotice } from "./useDocumentRecord";
 
 /**
@@ -111,10 +112,12 @@ export function RecordCard({
 
       <section className="s1-dp-box s1-dp-box--record" aria-label="Record">
         <h3>Record</h3>
+        <TopNotes />
         {fields.level2 ? (
           <div data-field="fuel" className={`s1-dp-field${selected === "fuel" ? " is-sel" : ""}`}>
             <Box id="fuel" label="Level 2" value={form.level2} state={state} readOnly={readOnly} maxLength={LIMITS.text}
               onFocus={() => onSelect("fuel")} onChange={(level2) => change((f) => ({ ...f, level2 }), "fuel")} />
+            <FieldNotes field="fuel" />
           </div>
         ) : null}
         <PeriodField state={state} form={form} selected={selected === "period"} readOnly={readOnly} onSelect={() => onSelect("period")} />
@@ -188,6 +191,7 @@ export function RecordCard({
               </div>
               <Box id={`${key}.value`} label={r.label || "Reference value"} placeholder="Value" value={r.value} state={state} readOnly={readOnly} maxLength={LIMITS.text}
                 onFocus={() => onSelect(`ref:${r.id}`)} onChange={(value) => set({ value }, `${key}.value`)} />
+              <FieldNotes field={`ref:${r.id}`} />
               {readOnly ? null : (
                 <Delete label={`Delete ${r.label || "this reference"}`} onClick={() => {
                   focusNext('[data-add="reference"]');
@@ -356,6 +360,7 @@ function Field({ name, label, labelBox, selected, children, onDelete, deleteLabe
         {tools}
       </div>
       {children(labelId)}
+      <FieldNotes field={name} />
       {onDelete ? <Delete label={deleteLabel ?? `Delete ${label}`} onClick={onDelete} /> : null}
     </div>
   );

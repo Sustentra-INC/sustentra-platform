@@ -2210,6 +2210,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
 
+    const correctValue = async (value: ReviewValue, next: { value: string; unit: string }, reason?: string) => {
+      try {
+        await submitFieldReview({
+          field: { reviewToken: value.reviewToken },
+          decision: "edited",
+          reviewedValue: next.value,
+          reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
+          reviewerNote: reason,
+        });
+      } catch (error) {
+        if (handleSessionEnded(error)) return;
+        throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
+      }
+    };
+
     /** Today's review of a document's values one by one, for a type that has no record; `line`: only that calculation line's records. */
     const fieldReview = (line: { label?: string; records: number[] } | null, facts?: MethodologyFacts) => {
       const records = line?.records ?? null;
@@ -2323,22 +2338,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 : undefined
             }
             onPersistCorrect={
-              dataMode === "backend"
-                ? async (value, next, reason) => {
-                    try {
-                      await submitFieldReview({
-                        field: { reviewToken: value.reviewToken },
-                        decision: "edited",
-                        reviewedValue: next.value,
-                        reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
-                        reviewerNote: reason,
-                      });
-                    } catch (error) {
-                      if (handleSessionEnded(error)) return;
-                      throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
-                    }
-                  }
-                : undefined
+              dataMode === "backend" ? correctValue : undefined
             }
             drawnWhole={(id) =>
               dataMode === "fixture" && reviewValuesView.some((v) => v.documentId === id)
@@ -2471,6 +2471,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
           lines={documentLines.get(documentId) ?? []}
           openedFrom={activeView.lineKey}
           fieldReview={fieldReview}
+          notes={{
+            typeItem: item,
+            check: () => previewAcceptAll(engagement.engagementId, documentId),
+            onChooseQuantity: async (value, basis) => {
+              await correctValue(value, { value: basis, unit: value.unit }, "");
+              setTreeNudge((n) => n + 1);
+              await refreshBackendWorkspace();
+            },
+          }}
           onAddToRequest={item ? () => setRequestFor(item) : undefined}
           onGuard={setLeaveGuard}
           onChanged={(what) => {
@@ -2638,7 +2647,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagement={engagementForUser}
             asks={requests.asks}
             coverage={dataMode === "backend" ? backendCoverage : { rules: coverageRules }}
-            valuesToReview={reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review").length}
+            valuesToReview={reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review" && !v.outsideRecord).length}
             onReview={() => openFirstReview()}
             onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
             treeApi={requestTreeApi}

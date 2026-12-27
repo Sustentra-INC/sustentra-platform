@@ -365,3 +365,19 @@ describe("other places that switch on the review state", () => {
     expect(figures.valuesReviewed).toBe(0);
   });
 });
+
+describe("a value the document's record leaves out (PRO-101)", () => {
+  const values = valuesOf([
+    { ...candidate("statement_date", "2024-02-06"), outside_record: "no_place" },
+    { ...candidate("meter_number", "M-9"), outside_record: "taken_out" },
+    candidate("account_number", "A-1"),
+  ]);
+
+  it("is in no count and is not the next to review, and its card stays", () => {
+    expect(firstValueToReview(values)?.valueId).toBe(values[2].id);
+    expect(firstValueToReview(values.slice(0, 2)) ?? null).toBeNull();
+    render(<Harness initial={values} />);
+    expect(screen.getByRole("button", { name: /^1\s*To review/ })).toBeInTheDocument();
+    expect(screen.getAllByText(/2024/).length).toBeGreaterThan(0);
+  });
+});
