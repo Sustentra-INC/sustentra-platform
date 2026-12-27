@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import added_values as added
 from backend.app.api import documents as documents_api
+from backend.app.api import evidence_tree as tree_api
 from backend.app.api import reviews as reviews_api
 from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible, require_open_engagement
@@ -46,6 +47,7 @@ from backend.app.api.s1_access import org_of, require_visible, s1_reader, s1_wri
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.repositories.s1_postgres import is_lock_timeout
+from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import engagement_service, request_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
@@ -125,13 +127,44 @@ def _refuse(status: int, code: str) -> HTTPException:
 
 class Loaded:
     def __init__(self, document: dict[str, Any], latest: dict[str, Any], items: list[dict[str, Any]],
-                 record_items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> None:
+                 record_items: list[dict[str, Any]], decisions: list[dict[str, Any]],
+                 reference: frozenset[Any] = frozenset()) -> None:
         self.document, self.latest, self.items, self.record_items, self.decisions = document, latest, items, record_items, decisions
         self.canonical = str(latest.get("canonical_type_id") or "")
-        self.index = rec.record_index_of(items)
+        self.reference = reference  # the records (``record_index``) that sit in Block 1 of a document split between places
+        self.index = _first_outside(items, reference)
+
+    @property
+    def shown_items(self) -> list[dict[str, Any]]:
+        """The items the record is built from."""
+
+        return self.record_items
 
 
-def _load(engagement_id: str, document_id: str, user: CurrentUser) -> Loaded:
+def _first_outside(items: list[dict[str, Any]], reference: frozenset[Any]) -> int | None:
+    """The record the document's record is about: the first that does not sit in Block 1."""
+
+    return rec.record_index_of([i for i in items if i.get("record_index") not in reference])
+
+
+async def _reference_records(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, document_id: str,
+                             payload: dict[str, Any]) -> frozenset[Any]:
+    """The records of a document split between Block 1 (reference only) and other places that sit in Block 1: they are
+    never shown, accepted or taken back here. Empty for a document that is not split; one that is in Block 1 whole is
+    refused by the writes (``added_values._guard_writable``)."""
+
+    moves = payload.get("placements")
+    if not any(isinstance(m, dict) and m.get("to") == cl.BLOCK_SUMMARY for m in (moves if isinstance(moves, list) else [])):
+        return frozenset()  # only a reviewer's move puts part of a document there
+    service = tree_api._service()
+    loaded, _decisions = await tree_api.loaded_for(db, engagement, user, service, await service.cache_stamp(db, engagement))
+    state = next((d for d in loaded.docs if d.document_id == document_id), None)
+    if state is None or all(s.target == cl.BLOCK_SUMMARY for s in state.slots):
+        return frozenset()
+    return frozenset(state.records[n].record_index for s in state.slots if s.target == cl.BLOCK_SUMMARY for n in s.records)
+
+
+def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: frozenset[Any] = frozenset()) -> Loaded:
     document = require_visible(documents_api.current_upload_service().get_document(document_id), user, "Document not found.")
     if str(document.get("engagement_id")) != str(engagement_id):
         raise HTTPException(status_code=404, detail="Document not found.")
@@ -143,15 +176,22 @@ def _load(engagement_id: str, document_id: str, user: CurrentUser) -> Loaded:
         raise _refuse(409, "no_record_for_type")
     items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
     decisions = visible(reviews_api.current_service().list_by_document(document_id), user)
-    index = rec.record_index_of(items)
+    index = _first_outside(items, reference)
     record_items = [i for i in items_with_added(items, decisions)
                     if i.get("record_index") == index or (index is None and i.get("record_index") is None)]
-    return Loaded(document, latest, items, record_items, decisions)
+    return Loaded(document, latest, items, record_items, decisions, reference)
 
 
-def _state(payload: dict[str, Any] | None, canonical: str) -> dict[str, Any]:
+RECORD_INDEX = "record_index"
+
+
+def _state(payload: dict[str, Any] | None, loaded: Loaded) -> dict[str, Any]:
+    """What is saved for the record shown. A draft made on another record (the one before it was moved to Block 1, or
+    after) is not this record's: it is left out, so no figure of one record is ever accepted on another."""
+
+    canonical = loaded.canonical
     stored = (payload or {}).get(rec.KEY)
-    if not isinstance(stored, dict):
+    if not isinstance(stored, dict) or stored.get(RECORD_INDEX, rec.record_index_of(loaded.items)) != loaded.index:
         return {}
     if isinstance(stored.get("draft"), dict):  # a draft saved before PRO-103 holds mobile vehicle type / model year as pairs
         return {**stored, "draft": rec.upgraded(canonical, stored["draft"])}
@@ -232,12 +272,34 @@ def _current(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
     return rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)[0] if changed else draft
 
 
+def _other_records(loaded: Loaded) -> list[int]:
+    """The document's records this record does not hold, by number. Where there are any, the record is the first one's own
+    values (records of several places or fuels are never added up) and these are reviewed one by one."""
+
+    held = {i.get("record_index") for i in loaded.shown_items}
+    every = {i.get("record_index") for i in items_with_added(loaded.items, loaded.decisions)}
+    return sorted(i for i in every - held - loaded.reference if isinstance(i, int))
+
+
+def _quantity_gap(loaded: Loaded) -> str | None:
+    """Why the record's quantity is empty, when the records it is made of say so (``rec.quantity_gap``)."""
+
+    groups: dict[Any, list[dict[str, Any]]] = {}
+    for item in loaded.shown_items:
+        groups.setdefault(item.get("record_index"), []).append(item)
+    return rec.quantity_gap([rec._standing(g, loaded.decisions) for g in groups.values()
+                             if any(i.get("field_name") == "activity_quantity" for i in g)])
+
+
 def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
     signed = _accepted(state, loaded)
     return {
         "document_id": str(loaded.document["document_id"]),
         "record": _current(state, loaded),
         "accepted": {"by": signed["by"], "at": signed["at"]} if signed else None,
+        "other_records": _other_records(loaded),
+        "reference_records": sorted(i for i in loaded.reference if isinstance(i, int)),
+        "quantity_gap": _quantity_gap(loaded),
         "fields": rec.fields_of(loaded.canonical),
     }
 
@@ -248,7 +310,9 @@ async def _stored(db: AsyncSession, engagement: dict[str, Any], document_id: str
 
 
 async def _save(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, document_id: str,
-                payload: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+                payload: dict[str, Any], state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
+    if loaded.index != rec.record_index_of(loaded.items):  # not the document's first record: which one it is about
+        state = {**state, RECORD_INDEX: loaded.index}
     payload = {**payload, "documentId": document_id, rec.KEY: state}
     if workpaper_item_service.payload_size(payload) > workpaper_item_service.MAX_PAYLOAD_BYTES:
         raise _refuse(409, "too_many_saved_changes")
@@ -403,7 +467,17 @@ def _take_back(loaded: Loaded, ids: list[str], removed: list[str], request: Requ
 
 
 def _reload(loaded: Loaded, user: CurrentUser) -> Loaded:
-    return _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user)
+    return _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user, loaded.reference)
+
+
+async def _load_with(db: AsyncSession, engagement: dict[str, Any], document_id: str, user: CurrentUser, *,
+                     lock: bool) -> tuple[Loaded, dict[str, Any], dict[str, Any]]:
+    """The document, its saved decisions (``payload``) and what is saved for its record."""
+
+    payload = await _stored(db, engagement, document_id, lock=lock)
+    reference = await _reference_records(db, engagement, user, document_id, payload)
+    loaded = await run_in_threadpool(_load, str(engagement["id"]), document_id, user, reference)
+    return loaded, payload, _state(payload, loaded)
 
 
 async def _locked(db: AsyncSession, engagement_id: str, document_id: str) -> dict[str, Any]:
@@ -423,8 +497,8 @@ async def get_record(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     engagement = await _visible(db, engagement_id, user)
-    loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
-    return _shown(_state(await _stored(db, engagement, document_id, lock=False), loaded.canonical), loaded)
+    loaded, _payload, state = await _load_with(db, engagement, document_id, user, lock=False)
+    return _shown(state, loaded)
 
 
 @router.put("/engagements/{engagement_id}/documents/{document_id}/record")
@@ -438,10 +512,8 @@ async def save_record(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     engagement = await _locked(db, engagement_id, document_id)
-    loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
+    loaded, payload, state = await _load_with(db, engagement, document_id, user, lock=True)
     try:
-        payload = await _stored(db, engagement, document_id, lock=True)
-        state = _state(payload, loaded.canonical)
         held = state.get("draft")
         kept = {str(o.get("type")) for o in (held.get("other_values") or [] if isinstance(held, dict) else [])
                 if isinstance(o, dict)}
@@ -450,7 +522,7 @@ async def save_record(
         raise _refuse(422, str(exc)) from None
     if record == _current(state, loaded):  # nothing changed: nothing is un-accepted, taken back or written
         return _shown(state, loaded)
-    await run_in_threadpool(added._guard_writable, db, loaded.document, user)  # a locked document: its code, before any file is read
+    await run_in_threadpool(added._guard_writable, db, loaded.document, user, True)  # a locked document: its code, before any file is read
     record = await run_in_threadpool(_with_checked_places, record, _current(state, loaded), loaded.document, document_id, user)
     if record == _current(state, loaded):
         return _shown(state, loaded)
@@ -459,7 +531,7 @@ async def save_record(
         await run_in_threadpool(_take_back, loaded, ids, _removed_of(state), request, user)
         loaded = await run_in_threadpool(_reload, loaded, user)
     state = {"draft": record, "basis": _standing(loaded)}
-    await _save(db, engagement, user, document_id, payload, state)
+    await _save(db, engagement, user, document_id, payload, state, loaded)
     if ids:
         await _audit(db, request, user, UNDONE_EVENT, engagement, document_id)
     return _shown(state, loaded)
@@ -475,9 +547,7 @@ async def accept_record(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> Any:
     engagement = await _locked(db, engagement_id, document_id)
-    loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
-    payload = await _stored(db, engagement, document_id, lock=True)
-    state = _state(payload, loaded.canonical)
+    loaded, payload, state = await _load_with(db, engagement, document_id, user, lock=True)
     if _accepted(state, loaded) is not None:  # a second click changes nothing and is not logged twice
         return _shown(state, loaded)
     old_ids = set(_ids_of(state))
@@ -487,7 +557,7 @@ async def accept_record(
         if changed:  # decided one by one since the draft: refuse, and keep the draft with those values taken from the decisions
             record, names = rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)
             await _save(db, engagement, user, document_id, payload,
-                        {"draft": record, "basis": _standing(loaded, old_ids)})
+                        {"draft": record, "basis": _standing(loaded, old_ids)}, loaded)
             if names:
                 return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": names})
         else:
@@ -497,7 +567,7 @@ async def accept_record(
     missing = rec.missing_fields(record)
     if missing:
         return JSONResponse(status_code=422, content={"detail": "record_incomplete", "missing": missing})
-    await run_in_threadpool(added._guard_writable, db, loaded.document, user)
+    await run_in_threadpool(added._guard_writable, db, loaded.document, user, True)
     evidence_id = str(next((i.get("evidence_id") for i in loaded.items if i.get("evidence_id")), None)
                       or loaded.document.get("evidence_id") or "")
     saved = await run_in_threadpool(
@@ -511,7 +581,7 @@ async def accept_record(
         state = {"draft": record, "basis": _standing(after, set(written)), "accepted": {
             "by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
             "decision_ids": written, "removed_ids": removed}}
-        await _save(db, engagement, user, document_id, payload, state)
+        await _save(db, engagement, user, document_id, payload, state, loaded)
         await _audit(db, request, user, ACCEPTED_EVENT, engagement, document_id)
     except BaseException:
         # the decisions are written and the record could not be signed off: take them back, so no value counts that the
@@ -531,13 +601,11 @@ async def undo_accept(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     engagement = await _locked(db, engagement_id, document_id)
-    loaded = await run_in_threadpool(_load, engagement_id, document_id, user)
-    payload = await _stored(db, engagement, document_id, lock=True)
-    state = _state(payload, loaded.canonical)
+    loaded, payload, state = await _load_with(db, engagement, document_id, user, lock=True)
     ids = _ids_of(state)
     if not isinstance(state.get("accepted"), dict):
         raise _refuse(409, "not_accepted")
-    await run_in_threadpool(added._guard_writable, db, loaded.document, user)
+    await run_in_threadpool(added._guard_writable, db, loaded.document, user, True)
     changed = _changed_since(state, loaded, set(ids))  # decided one by one since: the record takes those values
     await run_in_threadpool(_take_back, loaded, ids, _removed_of(state), request, user)
     loaded = await run_in_threadpool(_reload, loaded, user)
@@ -545,6 +613,6 @@ async def undo_accept(
     if isinstance(draft, dict) and changed:
         draft = rec.overlay(loaded.canonical, draft, loaded.record_items, loaded.decisions, changed)[0]
     state = {"draft": draft, "basis": _standing(loaded)} if isinstance(draft, dict) else {}
-    await _save(db, engagement, user, document_id, payload, state)
+    await _save(db, engagement, user, document_id, payload, state, loaded)
     await _audit(db, request, user, UNDONE_EVENT, engagement, document_id)
     return _shown(state, loaded)

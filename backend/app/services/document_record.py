@@ -27,6 +27,7 @@ from datetime import date
 from typing import Any
 from uuid import uuid4
 
+from backend.app.domain import fuel_units
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
@@ -196,6 +197,35 @@ def _standing(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> d
         if name not in out or (_blank(out[name][0]) and not _blank(value)):
             out[name] = (value, unit)
     return out
+
+
+# Why a quantity made of several records is empty: nothing is converted or assumed, so it is not added up.
+UNITS_DIFFER, UNIT_MISSING, NUMBER_MISSING = "units_differ", "unit_missing", "number_missing"
+
+
+def quantity_gap(stands: list[dict[str, tuple[Any, Any]]]) -> str | None:
+    """Why the total of these records' quantities is empty, or None when it is not, or when there is one record (its own
+    boxes show what it lacks). ``stands``: each record's values as they stand (``_standing``)."""
+
+    if len(stands) < 2:
+        return None
+    units: set[str] = set()
+    no_number = False
+    for stand in stands:
+        number, unit = stand.get("activity_quantity", (None, None))
+        if _blank(unit):
+            unit = stand.get("activity_unit", (None, None))[0]
+        if _blank(unit) and _blank(number):  # nothing was read for it: neither is missing beside the other
+            no_number = True
+        elif _blank(unit):
+            return UNIT_MISSING
+        else:
+            text = str(unit).strip()
+            units.add(str(fuel_units.canonical_unit(text) or fuel_units.find_unit(text) or text.casefold()))
+            no_number = no_number or _number(number) is None
+    if len(units) > 1:
+        return UNITS_DIFFER
+    return NUMBER_MISSING if no_number else None
 
 
 def _places(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, dict[str, Any] | None]:

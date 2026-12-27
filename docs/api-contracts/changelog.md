@@ -1,5 +1,15 @@
 # Changelog
 
+## The document's record says which records it holds, and leaves Block 1 alone (27 Dec 2026, PRO-101)
+
+No migration, no new route. Three fields added to every answer of `GET`, `PUT`, `POST record/accept` and `POST record/undo-accept` under `/engagements/{id}/documents/{document_id}/record`:
+
+- `other_records` (`[record_index]`): the document's records the record does not hold. The page no longer works this out from the values.
+- `quantity_gap` (`"units_differ" | "unit_missing" | "number_missing" | null`): why the total of several records is empty.
+- `reference_records` (`[record_index]`): of a document split between Block 1 and other places, the records in Block 1.
+
+`409 reference_document` is now answered by the record's writes only when every place of the document is Block 1. For a split document the record is the first one outside Block 1, and Accept and Undo accept touch only that one. A draft saved for a record that was then moved to Block 1 is not used for another record.
+
 ## A value the document's record leaves out is not counted (27 Dec 2026, PRO-101)
 
 No migration, no new route. **This changes counts on purpose**: after Accept, a bill whose statement date was read said "10 of 11 accepted" for good.

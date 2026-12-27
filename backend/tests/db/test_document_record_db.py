@@ -931,3 +931,91 @@ def test_a_value_type_already_in_the_saved_version_is_kept_and_new_ones_follow_t
     assert gone.status_code == 200
     again = put(engagement_id, {**held})
     assert again.status_code == 422
+
+
+def test_the_record_names_the_documents_records_it_does_not_hold(store: FakeStore) -> None:
+    """PRO-101: a document of several sites shows its first record; the answer says which others there are."""
+
+    engagement_id = make_engagement()
+    items = add_document(store, engagement_id)
+    assert record_of(engagement_id)["other_records"] == [] and record_of(engagement_id)["quantity_gap"] is None
+    several = [{**item, "record_index": n, "candidate_id": f"{item['candidate_id']}-{n}"} for n in (1, 2, 4) for item in items]
+    store.results[DOC] = [extraction_result(several, str(ORG_A), canonical_type_id="CT-S1-FUELQTY", document_id=DOC)]
+    shown = record_of(engagement_id)
+    assert shown["other_records"] == [2, 4]
+    assert shown["record"]["quantity"]["number"] == 100
+    saved = put(engagement_id, shown["record"])
+    assert saved.status_code == 200 and saved.json()["other_records"] == [2, 4]
+
+
+# --- a document split between Block 1 (reference only) and a calculation line --------------------------------------------
+def split_document(store: FakeStore) -> str:
+    """Record 1 (Kent Cannery, 100) and record 2 (Erie Depot, 250), each on its own site's line."""
+
+    engagement_id = make_engagement()
+    set_facilities(engagement_id, [KENT, {"facilityId": "F2", "name": "Erie Depot"}])
+    add_document(store, engagement_id)
+    items = [*gas_bill_items(100, record_index=1, document_id=DOC),
+             *gas_bill_items(250, record_index=2, document_id=DOC, plant="Erie Depot")]
+    store.results[DOC] = [extraction_result(items, str(ORG_A), canonical_type_id="CT-S1-FUELQTY", document_id=DOC)]
+    return engagement_id
+
+
+def set_facilities(engagement_id: str, facilities: list[dict]) -> None:
+    asyncio.run(_admin("UPDATE engagements SET settings = jsonb_set(settings, '{facilities}', $2::jsonb) WHERE id = $1",
+                       engagement_id, json.dumps(facilities)))
+
+
+def lines_of(engagement_id: str) -> dict[str, str]:
+    """Facility -> the key of the line its record sits on."""
+
+    tree = call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()
+    return {n["line"]["facility_id"]: n["line"]["key"] for s in tree["blocks"]["supporting"]["scopes"] for c in s["categories"]
+            for level2 in c["level2s"] for n in level2["lines"] if n["documents"]}
+
+
+def move(engagement_id: str, source: str, target: str) -> None:
+    moved = call("POST", f"{BASE}/{engagement_id}/documents/{DOC}/placements", "a_member", {"from": source, "to": target})
+    assert moved.status_code == 200, moved.text
+
+
+@pytest.mark.parametrize(("inside", "outside", "quantity"), [("F1", 2, 250), ("F2", 1, 100)])
+def test_a_split_documents_record_is_the_one_outside_block_1_and_only_that_is_accepted(
+        store: FakeStore, inside: str, outside: int, quantity: int) -> None:
+    engagement_id = split_document(store)
+    assert record_of(engagement_id)["other_records"] == [2] and record_of(engagement_id)["reference_records"] == []
+    move(engagement_id, lines_of(engagement_id)[inside], "block:summary")
+    shown = record_of(engagement_id)
+    assert (shown["other_records"], shown["reference_records"]) == ([], [3 - outside])
+    assert shown["record"]["quantity"]["number"] == quantity
+    edited = put(engagement_id, {**shown["record"], "description": "One site"})
+    assert edited.status_code == 200, edited.text
+    accepted = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert accepted.status_code == 200 and accepted.json()["accepted"], accepted.text
+    assert record_of(engagement_id)["accepted"] is not None
+    assert {d["candidate_snapshot"]["record_index"] for d in decisions()} == {outside}
+    undone = call("POST", url(engagement_id, "/undo-accept"), "a_member")
+    assert undone.status_code == 200 and undone.json()["accepted"] is None
+    assert undone.json()["record"]["description"] == "One site"
+    assert {d["candidate_snapshot"]["record_index"] for d in decisions()} == {outside}
+
+
+def test_a_document_that_is_whole_in_block_1_is_still_refused(store: FakeStore) -> None:
+    engagement_id = split_document(store)
+    shown = record_of(engagement_id)["record"]
+    for line in lines_of(engagement_id).values():
+        move(engagement_id, line, "block:summary")
+    for refused in (put(engagement_id, {**shown, "description": "x"}), call("POST", url(engagement_id, "/accept"), "a_member")):
+        assert (refused.status_code, refused.json()["detail"]) == (409, "reference_document")
+    assert decisions() == []
+
+
+def test_a_draft_of_the_record_moved_to_block_1_is_never_accepted_on_the_other(store: FakeStore) -> None:
+    engagement_id = split_document(store)
+    record = record_of(engagement_id)["record"]
+    assert put(engagement_id, {**record, "quantity": {"number": 999, "unit": "MMBtu"}}).status_code == 200
+    kent = lines_of(engagement_id)["F1"]
+    move(engagement_id, kent, "block:summary")
+    assert record_of(engagement_id)["record"]["quantity"]["number"] == 250
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert {(d["candidate_snapshot"]["record_index"], d["decision"]) for d in decisions()} == {(2, "accepted")}

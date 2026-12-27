@@ -233,8 +233,9 @@ def _checked_value(value: str | int | float, value_type: str | None) -> str | in
     return value
 
 
-async def _checked_state(db: AsyncSession, document: dict[str, Any], user: CurrentUser) -> None:
-    """The document where it stands on the Evidence page, refused when a value may not be added or taken back now."""
+async def _checked_state(db: AsyncSession, document: dict[str, Any], user: CurrentUser, split: bool = False) -> None:
+    """The document where it stands on the Evidence page, refused when a value may not be added or taken back now.
+    ``split``: the caller leaves alone the records that sit in Block 1, so a document with others outside it is allowed."""
 
     if str(document.get("processing_status") or "").lower() in READING_STATES:
         raise _refuse(409, "document_processing")
@@ -260,15 +261,15 @@ async def _checked_state(db: AsyncSession, document: dict[str, Any], user: Curre
     state = next((d for d in loaded.docs if d.document_id == document_id), None)
     if state is None:
         raise HTTPException(status_code=404, detail="Document not found.")
-    if cl.in_summary_block(state.slots):
+    if cl.in_summary_block(state.slots) and not (split and any(s.target != cl.BLOCK_SUMMARY for s in state.slots)):
         raise _refuse(409, "reference_document")
 
 
-def _guard_writable(db: AsyncSession, document: dict[str, Any], user: CurrentUser) -> None:
+def _guard_writable(db: AsyncSession, document: dict[str, Any], user: CurrentUser, split: bool = False) -> None:
     """Archived, being read, set aside, a reference document, a locked category: refused, in that order."""
 
     documents_api.refuse_archived_document(db, document)
-    anyio.from_thread.run(_checked_state, db, document, user)
+    anyio.from_thread.run(_checked_state, db, document, user, split)
     reviews_api._refuse_if_locked(db, document, "edited", user)
 
 

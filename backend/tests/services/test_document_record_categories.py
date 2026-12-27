@@ -88,3 +88,21 @@ def test_accept_needs_each_named_values_own_parts() -> None:
         {"type": "vehicle_type"}, {"type": "distance", "number": 3}]}, MOBILE)
     ids = [o["id"] for o in record["other_values"]]
     assert rec.missing_fields(record) == [f"other_values.{ids[0]}.value", f"other_values.{ids[1]}.unit"]
+
+
+def _stand(number: object, unit: str | None, unit_field: str | None = None) -> dict:
+    return {"activity_quantity": (number, unit), "activity_unit": (unit_field, None)}
+
+
+@pytest.mark.parametrize("stands,why", [
+    ([], None),
+    ([_stand(None, None)], None),  # one record: its own boxes show what it lacks
+    ([_stand(5, "ccf"), _stand(6, "CCF")], None),
+    ([_stand(5, "ccf"), _stand(6, None, "ccf")], None),
+    ([_stand(5, "ccf"), _stand(6, "therms")], rec.UNITS_DIFFER),
+    ([_stand(5, "ccf"), _stand(6, None)], rec.UNIT_MISSING),
+    ([_stand(5, "ccf"), _stand(None, None)], rec.NUMBER_MISSING),
+    ([_stand(5, "ccf"), _stand(None, "ccf")], rec.NUMBER_MISSING),
+])
+def test_why_a_quantity_of_several_records_is_empty(stands: list[dict], why: str | None) -> None:
+    assert rec.quantity_gap(stands) == why
