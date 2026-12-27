@@ -2,12 +2,13 @@
 
 ## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
 
-No migration, no new route or field. No calculated figure moves. For a document split between Summary documents and elsewhere, the records elsewhere are now treated as any supporting record:
+No migration, no new route. No calculated figure moves. For a document split between Summary documents and elsewhere, the records elsewhere are now treated as any supporting record:
 
 - `value_totals` counts them.
 - Accept all and its preview accept them; `409 reference_document` only for a document wholly in Summary documents.
-- `POST` / `DELETE .../added-values` allow them; `409 reference_document` for a record that sits in Summary documents.
-- Replace from a request: the document is a supporting one (`kind_mismatch`), its replacement goes to a place outside Summary documents, and `accepted_values` / `values_to_accept` count these records.
+- `POST` / `DELETE .../added-values` allow them; `409 reference_document` for a record that sits in Summary documents, or a value that would be filed there.
+- Its row in `blocks.summary` adds `summary_record_indexes`.
+- Requests are unchanged: such a document still cannot be replaced by a supporting file.
 
 ## One server count of values, and the accepted boundary approach (27 Dec 2026, PRO-125)
 

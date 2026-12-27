@@ -129,6 +129,56 @@ def test_a_value_can_be_added_to_the_record_on_a_line_and_not_to_the_one_in_the_
     assert add(1).status_code == 201, add(1).text
 
 
+def test_the_summary_row_of_a_split_document_names_its_records_and_a_named_value_there_is_answered(
+        env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    _split(env, monkeypatch)
+    [row] = env["client"].get("/v1/engagements/ENG-1/evidence-tree").json()["blocks"]["summary"]
+    assert row["summary_record_indexes"] == [2]
+    named = [f"candidate::EV-1::MIXED::fuel_type::r{i}" for i in (1, 2)]
+    preview = env["client"].get("/v1/engagements/ENG-1/documents/MIXED/accept-all/preview",
+                                params={"field_keys": named}).json()
+    assert preview["fields"] == named[:1]
+    assert {"field": named[1], "reason": "reference_document"} in preview["skipped"]
+    assert preview["values"] == preview["would_accept"] + len(preview["skipped"])
+
+
+def _engagement_of_the_split(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def engagement(*_: Any) -> dict[str, Any]:
+        return {"id": ENG, "org_id": ORG_A, "status": "active", "settings": {"facilities": [FACILITY]}}
+
+    monkeypatch.setattr(engagement_service, "get_engagement", engagement)
+
+
+def _new_record(env: dict[str, Any], *more: tuple[str, str]) -> Any:
+    return env["client"].post("/v1/documents/MIXED/added-values", json={
+        "field_name": "activity_quantity", "record_index": "new", "value": "12", "unit": "MMBtu",
+        "more": [{"field_name": k, "value": v} for k, v in more]})
+
+
+def test_a_new_record_that_would_be_filed_in_the_summary_documents_is_refused(
+        env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    _split(env, monkeypatch)  # the unassigned folder of the category was moved to the Summary documents
+    _engagement_of_the_split(monkeypatch)
+    response = _new_record(env)  # names no facility: it would go to that folder
+    assert (response.status_code, response.json()) == (409, {"detail": "reference_document"}), response.text
+    assert env["repository"].list_all() == []
+    on_a_line = _new_record(env, ("fuel_type", "natural_gas"), ("facility_name", FACILITY["name"]))
+    assert on_a_line.status_code == 201, on_a_line.text
+
+
+def test_a_value_added_to_a_record_now_in_the_summary_documents_cannot_be_taken_back(
+        env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    _split(env, monkeypatch)
+    _engagement_of_the_split(monkeypatch)
+    moved = env["decisions"].pop("MIXED")
+    added = env["client"].post("/v1/documents/MIXED/added-values", json={
+        "field_name": "activity_quantity", "record_index": 2, "value": "12", "unit": "MMBtu", "note": "page 1"})
+    assert added.status_code == 201, added.text
+    env["decisions"]["MIXED"] = moved
+    response = env["client"].delete(f"/v1/documents/MIXED/added-values/{added.json()['review_decision_id']}")
+    assert (response.status_code, response.json()) == (409, {"detail": "reference_document"}), response.text
+
+
 def test_a_document_wholly_in_the_summary_documents_counts_nothing_and_is_refused(env: dict[str, Any]) -> None:
     env["add"]("BOOK", _bill("BOOK", 2))
     env["decisions"]["BOOK"] = {"documentId": "BOOK", "placements": [{"from": "*", "to": BLOCK_SUMMARY}]}

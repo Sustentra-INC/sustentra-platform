@@ -251,9 +251,10 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
                 folder, created_folder = await _create_folder(db, engagement, user, folder, fields["new_folder_label"])
         else:
             old, old_decision = await _old_document(engagement, user, loaded, decisions, fields.get("document_id"))
-            place = cl.own_slots(old.slots)[0].target if old.slots else cl.BLOCK_UNASSIGNED
             folder = rfs.old_folder(old, folders, old_decision) or rfs.Folder(
-                place, (rfs.UNASSIGNED_LABELS.get(place, ""),), place)
+                old.slots[0].target if old.slots else cl.BLOCK_UNASSIGNED,
+                (rfs.UNASSIGNED_LABELS.get(old.slots[0].target if old.slots else cl.BLOCK_UNASSIGNED, ""),),
+                old.slots[0].target if old.slots else cl.BLOCK_UNASSIGNED)
             await _require_same_kind(db, file, old, loaded, engagement, ask_id)
         content, checked = await _checked_bytes(request, engagement, file)
         stored = await run_in_threadpool(
@@ -288,7 +289,7 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         replaced_name = str(old.document.get("file_name") or "") if old is not None else None
         path_labels = list(folder.path)
         if old is not None and created_folder is None:
-            path_labels = rfs.path_of(cl.own_slots(old.slots), folders, old_decision) or path_labels
+            path_labels = rfs.path_of(old.slots, folders, old_decision) or path_labels
         await replies.add_system_line(db, engagement, ask_id,
                                       rfs.system_line(action, path_labels, by, replaced_name), by)
         await _audit(db, request, user, FILE_SAVED if action == ro.SAVED else FILE_REPLACED, engagement, {
@@ -338,7 +339,7 @@ async def _require_same_kind(db: AsyncSession, file: dict[str, Any], old: Any, l
     type_id = str(stored.get("type_id") or "") if stored else ""
     kind = rfs.REFERENCE if type_id in cl.SUMMARY_TYPES else (rfs.SUPPORTING if type_id else None)
     kind = kind or rfs.request_kind(rfs.request_node(ask, loaded, engagement.get("settings")))
-    if kind is not None and kind != (rfs.REFERENCE if cl.wholly_in_summary_block(old.slots) else rfs.SUPPORTING):
+    if kind is not None and kind != (rfs.REFERENCE if cl.in_summary_block(old.slots) else rfs.SUPPORTING):
         raise rfs.PlacementError(409, "kind_mismatch")
 
 

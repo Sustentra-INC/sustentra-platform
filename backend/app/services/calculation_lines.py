@@ -962,24 +962,11 @@ def wholly_in_summary_block(slots: Iterable[Slot]) -> bool:
     return targets == {BLOCK_SUMMARY}
 
 
-def own_slots(slots: list[Slot]) -> list[Slot]:
-    """The places that say what a document is: those outside Block 1, else (wholly Block 1) all of them."""
-
-    return [s for s in slots if s.target != BLOCK_SUMMARY] or list(slots)
-
-
 def reference_records(slots: Iterable[Slot], records: list[ReviewedRecord]) -> list[ReviewedRecord]:
     """The records that sit in Block 1: reference only, their values are never accepted, counted or reviewed."""
 
     positions = {p for s in slots if s.target == BLOCK_SUMMARY for p in s.records}
     return [record for position, record in enumerate(records) if position in positions]
-
-
-def records_outside_summary_block(slots: Iterable[Slot], records: list[ReviewedRecord]) -> list[ReviewedRecord]:
-    """The records whose values are reviewed: every one that does not sit in Block 1."""
-
-    positions = {p for s in slots if s.target == BLOCK_SUMMARY for p in s.records}
-    return [record for position, record in enumerate(records) if position not in positions]
 
 
 # --- numbers of a set of records ------------------------------------------------------------

@@ -604,26 +604,23 @@ def test_replace_refuses_a_second_replace_another_engagement_a_kind_mismatch_and
     assert len(created(engagement)) == 1  # only the first replace stored one
 
 
-def test_a_split_document_is_replaced_as_a_supporting_one_and_only_its_records_outside_block_1_count(
-        world: FakeStore) -> None:
+def test_a_split_document_is_not_replaced_by_a_supporting_file_nor_suggested(world: FakeStore, monkeypatch) -> None:
+    ai(monkeypatch, False)
     engagement = engagement_with_gas(world)
     raise_request(engagement)
     reply, file_id = reply_file(engagement)
     world.add_document("D1", "CT-S1-FUELQTY", [_gas(plant="Kent Cannery"), _gas(plant="Nowhere")],
                        engagement_id=engagement, org_id=str(ORG_A))
     register(world, "D1", engagement, "d1.pdf")
-    general = "stationary:general"  # where the record that names no known facility is filed
     moved = call("POST", f"{BASE}/{engagement}/documents/D1/placements", "a_member",
-                 {"from": general, "to": "block:summary"})
+                 {"from": "stationary:general", "to": "block:summary"})  # the record that names no known facility
     assert moved.status_code == 200, moved.text
     assert [r["document_id"] for r in tree(engagement)["blocks"]["summary"]] == ["D1"]
-    offered = suggestions(engagement, reply, file_id).json()
-    assert "D1" in [d["document_id"] for d in offered["documents"]]
-    done = replace(engagement, reply, file_id, "D1")
-    assert done.status_code == 201, done.text
-    body = done.json()
-    assert body["folder_path"] == KENT_PATH and body["folder_key"] == GAS_KENT
-    assert body["old_accepted_values_set_aside"] == len(_gas(plant="Kent Cannery"))  # not the Block 1 record's
+    assert "D1" in [d["document_id"] for d in kent_line(tree(engagement))["documents"]]
+    assert "D1" not in [d["document_id"] for d in suggestions(engagement, reply, file_id).json()["documents"]]
+    refused = replace(engagement, reply, file_id, "D1")
+    assert refused.status_code == 409 and refused.json()["detail"] == "kind_mismatch", refused.text
+    assert created(engagement) == []
 
 
 # --- arrivals and the red dots -----------------------------------------------------------------------
