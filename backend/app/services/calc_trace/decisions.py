@@ -80,6 +80,10 @@ class Figures:
     # per gas: activity, ef, mass_t, co2e_t (a gas worked on Eq. 2 or Eq. 3 also: activity_unit, ef_unit, ef_source,
     # unit_conversion, as its legacy Step 3 row shows them)
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # PRO-97, a line of several facilities' bills: its share once records on it are changed, and on a line with one run
+    # per grid region each run's mass, MWh and share
+    row_share_pct: float | None = None
+    runs: list[dict[str, Any]] = field(default_factory=list)
     # PRO-114 (stationary): Step 2's factor, when a reviewer decided it for the line
     step2_factor: float | None = None
 
@@ -264,7 +268,15 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         if status not in DECIDED:
             continue
-        if multi_run:
+        info = (context or {}).get("row_info") or {}
+        if panel in ("fugitive", "steam") and "/" in target_id and len({pct for _, pct in info.values()}) > 1:
+            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_shares",
+                                              message="Not applied: this line holds facilities with different shares. "
+                                                      "Change the line's total instead."))
+            continue
+        # PRO-97: electricity at several facilities is one run each; a record changes its own facility's run
+        by_record = panel == "electricity" and is_record_input(target_id) and bool(info)
+        if multi_run and not by_record:
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_runs",
                                               message="Not applied: this line mixes fuels or units. Move the other "
                                                       "records to their own line first."))
@@ -996,6 +1008,11 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
 
     blocks = {b.id: b for s in trace.steps for b in s.blocks}
     activity_input = trace.inputs["activity.total"]
+    row_info: Mapping[str, tuple[int, float]] = (context or {}).get("row_info") or {}
+    several_grids = panel == "electricity" and len({run for run, _ in row_info.values()}) > 1
+    run_total: dict[int, float] = {}  # PRO-97: each run's Step 1 total, its share-weighted total and what changed
+    run_weighted: dict[int, float] = {}
+    run_change: dict[int, float] = {}
 
     # Step 1: the activity total, decided outright or as the sum of its rows (each decided or as found)
     activity_block = blocks["activity"]
@@ -1032,6 +1049,12 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
                     signed = -abs(signed) if chosen_sign[0] == MINUS else abs(signed)
                     row.operator = chosen_sign[0]
                 parts_signed.append(signed)
+                if row.id in row_info:
+                    run, pct = row_info[row.id]
+                    before = -_f(term.operand.value) if term.op == "−" else _f(term.operand.value)
+                    run_total[run] = run_total.get(run, 0.0) + signed
+                    run_weighted[run] = run_weighted.get(run, 0.0) + signed * pct
+                    run_change[run] = run_change.get(run, 0.0) + signed - before
             op = signed_sum(parts_signed, activity_block.recomputed.result.unit or "")
             _set(activity_block, op)
             total = _f(op.result.value)
@@ -1067,12 +1090,17 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
     emission_ids = [b.id for b in blocks.values() if b.id.startswith("emissions.")]
     for block_id in emission_ids:
         gas = block_id.split(".", 1)[1]
+        run = 0
+        if several_grids:  # "emissions.CO2#2": the second facility's CO2
+            run = int(gas.partition("#")[2] or 1) - 1
         block = blocks[block_id]
         assert block.recomputed is not None
         first, ef_term, conv_term = (t.operand for t in block.recomputed.terms)
         activity_value: float | str | None = first.value
         route = (routes or {}).get(f"equation:{gas}")
-        if first.input_id == "distance":  # on-road CH4 and N2O: Eq. 4
+        if several_grids:
+            activity_value = _f(first.value) + run_change.get(run, 0.0) * _f(conversion_block.recomputed.terms[1].operand.value)
+        elif first.input_id == "distance":  # on-road CH4 and N2O: Eq. 4
             activity_value = distance[0] if distance is not None else first.value
         elif first.step_ref == "conversion":
             follows = (panel != "mobile" or gas == "CO2") and math.isclose(
@@ -1120,11 +1148,34 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
         co2e[t.operand.step_ref.split(".", 1)[1]] if t.operand.step_ref and t.operand.step_ref.startswith("gwp.")
         else t.operand.value for t in sum_block.recomputed.terms])
     _set(sum_block, summed)
-    scaled = _redo(total_block.recomputed, [summed.result.value, total_block.recomputed.terms[1].operand.value])
+    share_value = total_block.recomputed.terms[1].operand.value
+    run_pct = {run: run_weighted[run] / total_of if total_of else 100.0 for run, total_of in run_total.items()}
+    row_share: float | None = None
+    if run_change and len({pct for _, pct in row_info.values()}) > 1:  # the changed records move the line's share
+        by_run = {run: sum(v for k, v in co2e.items() if (int(k.partition("#")[2] or 1) - 1 if several_grids else 0)
+                           == run) for run in run_pct}
+        whole = sum(by_run.values())
+        row_share = sum(by_run[r] * run_pct[r] for r in run_pct) / whole if len(run_pct) > 1 and whole else \
+            next(iter(run_pct.values()))
+        share_value = row_share / 100.0
+        share_input = trace.inputs.get("share")
+        if share_input is not None and share_input.recomputed is not None:
+            share_input.recomputed = replace(share_input.recomputed, value=row_share)
+    runs_out: list[dict[str, Any]] = []
+    if several_grids:
+        for run in sorted(run_pct):
+            mine = {k.partition("#")[0]: v for k, v in mass.items() if int(k.partition("#")[2] or 1) - 1 == run}
+            first_row = next(v for k, v in rows_out.items() if int(k.partition("#")[2] or 1) - 1 == run)
+            runs_out.append({"mass_t": mine, "mwh": first_row["activity"], "share": run_pct[run]})
+        mass = {g: sum(v for k, v in mass.items() if k.partition("#")[0] == g) for g in {k.partition("#")[0]
+                                                                                       for k in mass}}
+        co2e = {g: sum(v for k, v in co2e.items() if k.partition("#")[0] == g) for g in {k.partition("#")[0]
+                                                                                       for k in co2e}}
+    scaled = _redo(total_block.recomputed, [summed.result.value, share_value])
     _set(total_block, scaled)
     line_total = _f(scaled.result.value)
     company = trace.result.company
     trace.result = TraceResult(trace.result.unit, company, line_total,
                                ops.difference(line_total, company, "t CO2e", "t CO2e"))
     return Figures(mass_t=mass, gas_co2e_t=co2e, sum_co2e_t=_f(summed.result.value), total_co2e_t=line_total, biogenic_co2_t=biogenic, activity=converted, activity_total=total,
-                   rows=rows_out, step2_factor=factor[0] if factor is not None else None)
+                   row_share_pct=row_share, runs=runs_out, rows=rows_out, step2_factor=factor[0] if factor is not None else None)

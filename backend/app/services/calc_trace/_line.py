@@ -236,6 +236,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     gwp_blocks: list[TraceBlock] = []
     co2e_terms: list[Term] = []
     co2e_company_terms: list[Term] = []
+    several_grids = family == "electricity" and len(runs) > 1  # PRO-97: each run has its own facility's MWh
     for i, run in enumerate(runs):
         c_run = company_runs[i] if company_runs and i < len(company_runs) else None
         for row in run:
@@ -245,7 +246,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
             ef_id, gwp_id = f"ef.{gas}{pos}", f"gwp.{gas}{pos}"
             by_distance = bool(distance) and normalise_unit(row["activity"]["unit"]) == "mi"
             driver: dict[str, str | None] = (
-                {"input_id": "distance"} if by_distance else {"step_ref": "conversion"} if i == 0 else {})
+                {"input_id": "distance"} if by_distance else {"step_ref": "conversion"} if i == 0 and not several_grids else {})
             inputs[ef_id] = TraceInput(
                 ef_id, f"{GAS_LABEL[gas]} emission factor", "reference", symbol=f"EF {gas}",
                 recomputed=Side(float(row["ef"]["value"]), normalise_unit(str(row["ef"]["unit"])), "reference",

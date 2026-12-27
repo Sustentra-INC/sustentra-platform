@@ -1,5 +1,16 @@
 # Changelog
 
+## Company-wide and named lines: each bill keeps its own share and grid region (PRO-97, 27 Dec 2026)
+
+A calculation line that holds several facilities' bills (Company-wide, a group the documents named, or a line a user typed; never a facility line or a Setup vehicle group):
+
+- `consolidated_share_pct` is the effective percentage (`results.total_co2e_t / results.sum_co2e_t`). `consolidated_share_source` is `{"kind": "per_bill", "field": "consolidation_approach", "approach": ...}` once an approach is accepted.
+- A bill with no known facility counts in full, except under Equity Share: it is not counted and a `consolidated_share_unmapped` item with `facility_id: null` and `key: consolidated_share_unmapped:<line key>` says so.
+- No `moved_across_share` item for records on these lines.
+- Electricity has one calculator run per facility: `step3.gases` holds one row per gas and run, and `step1.total` covers all of them. A record changed on the panel changes its own facility's run. The line's activity total cannot be changed (`line_mixes_runs`).
+- When one of its facilities has no grid region, the line has `results: null` (`status: calculation_failed`) and the purchased electricity categories and Scope 2 totals are null, never the other facilities' part.
+- A record changed on a fuel line moves the line's share with it. On a refrigerant or steam line holding different shares, one record cannot be changed (`line_mixes_shares`).
+
 ## Calculation line plan and new anchor kinds (PRO-97, 27 Dec 2026)
 
 No migration, no new route. No figure and no existing line changes.

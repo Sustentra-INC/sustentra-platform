@@ -155,13 +155,15 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
                 _refuse(item, "category_does_not_add_up", "Not applied: this category's lines do not add up to its "
                         "total, so a change on one line cannot be counted. Check the lines marked as not calculated.")
             continue
-        placed = [(item, _position(category, family, item.sub, item.source))
+        placed = [(item, [(part, _position(category, family, part.sub, part.source)) for part in _per_run(item)])
                   for item in mine]
-        for item, position in placed:
-            if position is None:
+        for item, parts in placed:
+            if any(position is None for _, position in parts):
                 _refuse(item, "no_category_line", "Not applied: the category has no single entry for this line's "
                         "fuel or facility.")
-        usable = [(item, position) for item, position in placed if position is not None]
+        whole = [item for item, parts in placed if all(position is not None for _, position in parts)]
+        usable = [(part, position) for item, parts in placed if item in whole
+                  for part, position in parts if position is not None]
         if not usable:
             continue
         new_lines = [copy.deepcopy(line) for line in category.lines]
@@ -171,7 +173,7 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
             ok, market = _market(categories.get(MARKET), new_lines, category, usable, electricity or [],
                                  certificates or [], ref)
             if not ok:
-                for item, _ in usable:
+                for item in whole:
                     _refuse(item, "market_based_not_recalculated", "Not applied: the market-based electricity could "
                             "not be calculated again with this value.")
                 continue
@@ -180,10 +182,22 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
         result = calc.retotal(category, new_lines, ref, [FLAG])
         result.flags = sorted(set(result.flags))
         categories[name] = result
-        for item, _ in usable:
+        for item in whole:
             item.write(tolerance)
             applied.append(item)
     return applied
+
+
+def _per_run(item: DecidedLine) -> list[DecidedLine]:
+    """A decided line as its category holds it: itself, or (PRO-97, electricity at several facilities) one part for
+    each facility's run."""
+
+    if not item.figures.runs:
+        return [item]
+    return [replace(item, sub=sub, activity=mwh, line={"key": item.line["key"],
+                                                       "results": {"mass_t": mass, "biogenic_co2_t": 0.0}},
+                    figures=replace(item.figures, mass_t=run["mass_t"], activity=run["mwh"], biogenic_co2_t=0.0))
+            for (sub, mass, mwh), run in zip(item.runs, item.figures.runs, strict=True)]
 
 
 def _shift(line: calc.LineResult, item: DecidedLine) -> None:

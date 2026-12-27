@@ -112,6 +112,8 @@ def _source_text(line: Mapping[str, Any]) -> str:
     if source.get("kind") == "methodology":
         return (f"Methodology review, {source.get('approach')}: "
                 + ("every facility counts in full" if source.get("basis") == "control" else "the facility's entered share"))
+    if source.get("kind") == "per_bill":
+        return f"Methodology review, {source.get('approach')}: each record at its own facility's share"
     if source.get("kind") == "none":
         return "no facility on this line, counted in full"
     if source.get("kind") == "unmapped":
@@ -125,17 +127,21 @@ def apply(categories: dict[str, calc.CategoryResult | None], built: Built, *, re
     be applied (empty when every share is 100, or all were applied)."""
 
     lines = [*built.lines, *built.unplaced]
-    if not any(share_of(line) != 100.0 for line in lines if line.get("counts_toward")):
+
+    def below(line: Mapping[str, Any]) -> bool:  # PRO-97: a shared line's runs each have their own share
+        return share_of(line) != 100.0 or any(pct != 100.0 for *_, pct in built.run_shares.get(id(line), ()))
+
+    if not any(below(line) for line in lines if line.get("counts_toward")):
         return []
     applied = {id(d.line): d for d in built.decided if "reviewer_decisions_applied" in d.line.get("flags", [])}
     by_family: dict[str, list[dict[str, Any]]] = {}
     for line in lines:
         family = FAMILY_OF.get(str(line.get("counts_toward")))
-        if family is not None and "results" in line:
+        if family is not None and "results" in line and id(line) not in built.unfigured:
             by_family.setdefault(family, []).append(line)
     open_items: list[dict[str, Any]] = []
     for family, members in by_family.items():
-        if not any(share_of(line) != 100.0 for line in members):
+        if not any(below(line) for line in members):
             continue
         if all(line.get("status") == "no_factor_in_source" for line in members):
             continue  # R-4: the Scope 2 source has no factor for the family: nothing to adjust, its own open item says so
@@ -160,11 +166,22 @@ def _gather(family: str, members: list[dict[str, Any]], built: Built, applied: d
 
     grouped: dict[tuple[str, ...], list[tuple[dict[str, Any], dict[str, float], float]]] = {}
     for line in members:
+        source = built.sources.get(id(line), DEFAULT_SOURCE_ID)
+        runs = built.run_shares.get(id(line))
+        if runs and id(line) not in applied:  # PRO-97: each run at its own share
+            for sub, mass, biogenic, pct in runs:
+                view = {**line, "consolidated_share_pct": pct, "line_share_pct": share_of(line)}
+                grouped.setdefault(_key_of(family, sub, source), []).append((view, mass, biogenic))
+            continue
+        if id(line) in applied and applied[id(line)].figures.runs:  # decided, run by run
+            for (sub, *_), run in zip(applied[id(line)].runs, applied[id(line)].figures.runs, strict=True):
+                view = {**line, "consolidated_share_pct": run["share"], "line_share_pct": share_of(line)}
+                grouped.setdefault(_key_of(family, sub, source), []).append((view, run["mass_t"], 0.0))
+            continue
         parts = _parts(line, family, built, applied)
         if parts is None:
             return None
         for sub, mass, biogenic in parts:
-            source = built.sources.get(id(line), DEFAULT_SOURCE_ID)
             grouped.setdefault(_key_of(family, sub, source), []).append((line, mass, biogenic))
     return grouped
 
@@ -265,7 +282,8 @@ def _lines_note(touched: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if key in seen:
             continue
         seen.add(key)
-        out.append({"line_key": line.get("key"), "label": line.get("label"), "share_pct": share_of(line),
+        out.append({"line_key": line.get("key"), "label": line.get("label"),
+                    "share_pct": line.get("line_share_pct", share_of(line)),
                     "source": line.get("consolidated_share_source"),
                     "excluded_from_boundary": bool(line.get("excluded_from_boundary"))})
     return out

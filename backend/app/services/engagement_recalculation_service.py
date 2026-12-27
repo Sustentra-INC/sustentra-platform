@@ -1221,7 +1221,8 @@ class EngagementRecalculationService:
         # Steam and heat have a category only once something was worked. One whose records were all held for want of
         # a source or a factor still has to wait, so that no scope total is served without it.
         for source_key in {c for c, _ in [*ef_problems, *no_factor]}:
-            if source_key in ("purchased_steam", "purchased_heating"):
+            if source_key in ("purchased_steam", "purchased_heating") or (
+                    source_key == "purchased_electricity" and self._ledger.held_lines):
                 for side in ("location_based", "market_based"):
                     categories.setdefault(f"{source_key}_{side}", None)
         # a category holding a figure with no source (or no GWP) was not calculated: empty, never a part of a total
@@ -2353,6 +2354,7 @@ class EngagementRecalculationService:
                                f"{' or '.join(candidates)}. Choose by the facility's electric utility.")
                 else:
                     message = f"Choose the eGRID subregion for {key}{where}."
+                self._hold_shared_lines(entry.get("ledger", []), key, message)
                 needs_input.append({
                     "kind": "grid_region", "key": key, "message": message,
                     "options": candidates if len(candidates) > 1 else [
@@ -2376,6 +2378,21 @@ class EngagementRecalculationService:
                                                                   _reviewed_count(len(entry["documents"]), "bill")),
                                                 region, factors, residual))
         return out
+
+    def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
+        """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)
+        has no figure, and neither has the category: never the other facilities' part of it."""
+
+        filing = self._filing
+        if filing is None:
+            return
+        for c in contribs:
+            line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+            if line is not None and cl.spans_facilities(line):
+                c.in_total = False  # its Step 1 row stays on the line, in no total
+                self._ledger.contributions.append(c)
+                self._ledger.held_lines.add(line.key)
+                self._no_factor[("purchased_electricity", facility)] = why
 
     @staticmethod
     def _residual_factors(inputs: RecalculationInputs) -> dict[str, Factor] | None:
