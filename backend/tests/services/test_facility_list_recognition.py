@@ -111,10 +111,10 @@ def test_no_site_of_a_real_workbook_is_lost(tmp_path: Path) -> None:
         "More sites": [["Plant", "Address"], ["Troy", "6 A St"]]})
     grid = facility_tables.grid_of(ParserService().parse_document(path, "D", "R"))
     found = facility_list.suggest([], facility_tables.from_grid(grid, "D", path.name, is_list=True), [])
-    assert [f["name"] for f in found["facilities"]] == ["Kent JV", "* Kent plant", "Warehouse", "Warehouse"]
-    assert found["unread_rows"] == [{"file_name": "Sites.xlsx", "count": 8, "rows": ["Site, Address, Type, Site, Address", "As of Right Mall", "Source: Boise"]}]
+    assert [f["name"] for f in found["facilities"]] == ["Kent JV", "* Kent plant", "As of Right Mall", "Source: Boise", "Warehouse", "Warehouse"]
+    assert found["unread_rows"] == [{"file_name": "Sites.xlsx", "count": 6, "rows": ["Site, Address, Type, Site, Address", "Month, kWh", "January, 100"]}]
     assert [e["text"] for e in facility_tables.from_grid(grid, "D", path.name, is_list=True) if e.get("unread")][3:] == [
-        "Month, kWh", "January, 100", "Reno Depot, 5 A St", "Plant, Address", "Troy, 6 A St"]
+        "Reno Depot, 5 A St", "Plant, Address", "Troy, 6 A St"]
 
 
 def test_no_workbook_or_csv_of_the_test_sets_is_taken_for_one() -> None:

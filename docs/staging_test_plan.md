@@ -67,7 +67,7 @@ sips -s format heic backend/tests/services/data/textract_regression/electric_bil
    Organizational boundary box shows that list; a facility the workbook marks out of scope is under the exclusions item
    instead, with the reason the workbook gives. Each row shows the facility's name, grid
    region and share; its address, account and meter numbers are kept but not shown.
-   Add a row with only a name, or a note under the table, and upload it again: the box says "1 row in Sites.xlsx could
+   Add a note under the table and upload it again: the box says "1 row in Sites.xlsx could
    not be read: ..." with its text, and no facility is excluded until the file is fixed.
 4. Accept the consolidation approach, set each facility's grid region, and accept the list.
    Reload: the list is still there. Change a grid region that was set, rename a facility and use "Add a facility":

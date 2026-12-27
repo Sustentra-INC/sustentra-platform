@@ -231,8 +231,8 @@ def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTr
             candidates = ctx.get("zip_regions") or []
             where = (f" ZIP {ctx['zip']} is served by {' or '.join(candidates)}: choose by the facility's electric "
                      "utility." if len(candidates) > 1 else "")
-            trace.blocking = [Blocking(REGION_INPUT, "No eGRID subregion is known for this facility. Choose it under "
-                                                     f"Recalculation inputs.{where}")]
+            trace.blocking = [Blocking(REGION_INPUT, "No eGRID subregion is known for this facility. Choose it on "
+                                                     f"Methodology review.{where}")]
         return trace
     step = next((s for s in trace.steps if s.id == "activity"), None)
     if step is not None:

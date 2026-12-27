@@ -244,7 +244,8 @@ CELLS = {"Address": ["", "1 A St", "Boise", "2 B Rd"], "Status": ["", "Active", 
 
 @pytest.mark.parametrize("seed", range(12))
 def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int) -> None:
-    """Random sheets: headers in the middle, two lists side by side, notes, blanks, totals, several sheets, repeated names."""
+    """Random sheets: headers in the middle, two lists side by side, notes, blanks, totals, several sheets, repeated names. The
+    one-cell lines at the top of a sheet with a header are its titles, so a name alone up there is not a planted site."""
 
     pick = random.Random(seed)
     for _ in range(150):
@@ -257,7 +258,8 @@ def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int) -> None:
                 for _row in range(pick.randint(0, 4)):
                     row = [pick.choice(PLANTED) if h in ("Site", "Site name", "Facility", "Plant", "Building") else pick.choice(CELLS.get(h, [""]))
                            for h in header]
-                    planted += [v for h, v in zip(header, row) if v and h in ("Site", "Site name", "Facility", "Plant", "Building")]
+                    if any(sum(map(bool, r)) > 1 or r in HEADERS for r in [*rows, row]):
+                        planted += [v for h, v in zip(header, row) if v and h in ("Site", "Site name", "Facility", "Plant", "Building")]
                     rows += [row, *(pick.sample(LINES, 1) if pick.random() < 0.2 else [])]
             sheets[sheet] = rows
         read_as = groups(sheets)
@@ -266,7 +268,8 @@ def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int) -> None:
         for (sheet, n), group in read_as.items():
             if isinstance(group, str):
                 cells = [c for c in sheets[sheet][n - 1] if c]
-                assert group in (ft.HEADER, ft.TOTAL) and cells in [[c for c in line if c] for line in [*HEADERS, *LINES]], sheets
+                top = all(sum(map(bool, r)) < 2 and r not in HEADERS for r in sheets[sheet][:n])
+                assert group in (ft.HEADER, ft.TOTAL) and (top and group == ft.HEADER) or cells in [[c for c in line if c] for line in [*HEADERS, *LINES]], sheets
         found = facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", "Sites.xlsx", OURS, True), [])
         kinds = [g if isinstance(g, str) else "unread" if g[0].get("unread") else len(g) for g in read_as.values()]
         rows_of_facilities = sum(k for k in kinds if isinstance(k, int))
@@ -292,7 +295,7 @@ def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int) -> None:
     ([H, K, ["Site", "Included"], R], [KENT], ["Site, Included", ", ".join(R)]), ([H, K, H, R], [KENT, RENO], []),
     ([["Site name", KENT], ["Address", "1 A St"]], [], [f"Site name, {KENT}", "Address, 1 A St"]),  # a form, not a table
     ([H, K, ["Total", RENO], ["Subtotal", "", "3"]], [KENT], [f"Total, {RENO}"]), ([H, K, ["Total", "3"], ["Subtotal"]], [KENT], []),
-    ([["Office building"], H, K], [KENT], ["Office building"]), ([["Operating facilities"], H, K], [KENT], []),
+    ([["Office building"], H, K], [KENT], []), ([["Operating facilities"], H, K], [KENT], []),
 ])
 def test_the_rows_that_were_lost_are_seen(rows: Rows, listed: list[str], unread: list[str]) -> None:
     assert seen({"Sites": rows}) == (listed, unread)
@@ -334,6 +337,25 @@ def test_a_wide_cover_line_that_limits_the_file_turns_the_statuses_off() -> None
     table = [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]
     for line in (["Sites chosen for the 2025 visits"], ["Sites chosen", "for the 2025", "visits"], ["a", "b", "c", "Sites chosen for the 2025 visits"]):
         assert names(read({"Cover": [line], "Sites": table})) == ([KENT, RENO], [])
+
+
+def test_a_line_above_the_first_header_is_a_title_and_an_unknown_one_leaves_nobody_out() -> None:
+    table = [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]
+    more = {"Excluded sites": [H, ["Troy", "1 A St"]]}
+    for line in ("Prepared by J. Smith", "As of December 2025", "Facility list 2025", "Quillfern Packaging, Inc."):
+        assert names(read({"Sites": [[line], [], *table], **more})) == ([KENT], [RENO, "Troy"]), line
+    for line in ("US facilities in the 2025 reporting boundary", "Sites chosen for the 2025 visits", "Scope 3 only", "* gas only"):
+        found = read({"Sites": [["Facility list 2025"], [line], [], *table], **more})
+        assert names(found) == ([KENT, RENO, "Troy"], []) and found["unread"] == 0, line
+    assert seen({"Sites": [["Our plants"], ["Kent", "1 A St"], ["Reno"], H, R]}) == ([RENO], ["Kent, 1 A St", "Reno"])  # below a wider row
+    assert seen({"Sites": [["Our plants"], ["Kent"]]}) == ([], ["Our plants", "Kent"])  # no header: nothing is a title
+
+
+def test_only_a_header_that_says_address_or_street_makes_a_tab_of_a_workbook_count() -> None:
+    for header, counted in (("Address", True), ("Service address", True), ("Street", True), ("Location", False), ("Place", False)):
+        rows = [["Plant", header], ["Troy", "12 Main Street"]]
+        assert bool(seen({"Sites": [H, K], "Tanks": rows}, is_list=False)[1]) is counted, header
+        assert len(seen({"Tanks": rows})[1]) == 2  # the facility list itself: every sheet
 
 
 def test_the_first_rows_that_could_not_be_read_are_named_by_file() -> None:

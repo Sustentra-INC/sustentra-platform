@@ -136,6 +136,7 @@ _WIDE: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("meter", re.compile(r"\bmeter(?: (?:number|no|id))?(?: ?s)?$")),
     ("share", re.compile(r"\bjoint venture\b|\bjv\b|\bownership\b|\bequity\b")),
 )
+_ADDRESS_HEADER = re.compile(r"\baddress\b|^street(?: name)?$")
 _PERCENT = re.compile(r"^(\d{1,3}(?:\.\d+)?)\s*(%?)$")
 # What a facility's name does not have in a table the strict check understands: a mark, a colon, a word of an explanation.
 _EXPLAINS = re.compile(r"^\W|[:=]|^(?:status|legend)\b|\bexclud|\binclud|\bout[ -]of[ -]scope\b")
@@ -425,17 +426,24 @@ def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: In
               is_list: bool = False) -> dict[tuple[str, int], str | list[dict[str, Any]]]:
     """What every filled row is, by sheet and row: ``HEADER`` (a title too), ``TOTAL``, or what it holds (its facilities, or
     one ``unread_row``). Of the company's facility list (``is_list``) every sheet; of another workbook only the sheets with
-    a facility table or an address column."""
+    a facility table or a header that says address or street."""
 
     left_out, headings = _left_out(grid, file_name or "", inventory)
     source = {"document_id": document_id, "file_name": file_name}
     out: dict[tuple[str, int], str | list[dict[str, Any]]] = {}
+    unclear = False
     for sheet in grid.sheets:
         rows = {number: grid.row(sheet, number) for number in grid.rows(sheet)}
         read = _read_sheet(rows, sheet, source, left_out, headings, inventory, is_list)
-        if is_list or read or any(len(row) > 1 and "address" in map(_wide_kind, row) for row in rows.values()):
+        if is_list or read or any(len(row) > 1 and any(_ADDRESS_HEADER.search(_label(c.text)) for c in row) for row in rows.values()):
             for number, row in rows.items():
                 out[(sheet, number)] = read.get(number) or [unread_row(", ".join(c.text for c in row), source)]
+        # A title that says something we do not know can limit what the statuses are about: then they leave nobody out.
+        unclear = unclear or any(group == HEADER and len(rows[n]) == 1 and not _strict_columns(rows[n])
+                                 and not _plain_line(rows[n][0].text, inventory) for n, group in read.items())
+    for group in out.values() if unclear else ():
+        for entry in group if not isinstance(group, str) else ():
+            entry.update({} if entry.get("unread") else {"excluded": False, "reason": ""})
     return out
 
 
@@ -543,11 +551,14 @@ def _read_sheet(rows: dict[int, list[Cell]], sheet: str, source: Mapping[str, An
         elif below and _is_title(row, inventory):
             titles.add(number)
         below = number in heads or number in titles
+    # Every line at the top is a title, down to the first row with more in it.
+    titles |= {n for n in takewhile(lambda n: len(rows[n]) == 1 and n not in heads, rows) if heads}
 
     out: dict[int, str | list[dict[str, Any]]] = {}
     header: dict[int, str] | None = None  # of the table the row is in: column -> its name; None outside of one
     lists: list[dict[int, str]] = []
-    names_only = False  # no row of the table has more than a name: one cell is then a name, else it can be any line
+    alone: list[int] = []  # rows of the table with only a name since its last full row: facilities when another one follows
+    names_only = False  # no row of the table has more than a name: each is then a facility
     last = 0
     for number, row in rows.items():
         labels = {c.column: _label(c.text) for c in row}
@@ -555,11 +566,13 @@ def _read_sheet(rows: dict[int, list[Cell]], sheet: str, source: Mapping[str, An
         last = number
         if (sheet, number) in headings or number in titles:
             out[number] = HEADER
+            alone = []
         elif header is not None and (labels == header or (
                 len(row) == 1 and lists[0].get(row[0].column) == "name" and _strict_columns(row))):
             out[number] = HEADER  # the same header again
+            alone = []
         elif number in heads and (header is None or (_strict_columns(row) and not any(_is_status(c.text) for c in row))):
-            header, lists = labels, _lists(row)
+            header, lists, alone = labels, _lists(row), []
             under = [rows[n] for n in takewhile(lambda n: n not in heads, (n for n in rows if n > number))]
             names_only = all(len(r) == 1 for r in under)
             # "Building | 1 A St" may be a facility, and "Site name | Kent" over "Address | 1 A St" a form: such a header is
@@ -575,12 +588,23 @@ def _read_sheet(rows: dict[int, list[Cell]], sheet: str, source: Mapping[str, An
             header = None  # another table: its rows are unread, until a header we can read
         elif _TOTAL.match(key_of(row[0].text)) and all(_PLAIN_NUMBER.match(c.text) for c in row[1:]):
             out[number] = TOTAL
-        elif (len(row) > 1 or names_only) and labels.keys() <= header.keys():
-            found = [_facility(columns, [c for c in row if c.column in columns], sheet, source, left_out)
-                     for columns in lists if labels.keys() & columns.keys()]
-            if all(found):
-                out[number] = [f for f in found if f]
+        elif len(row) == 1 and not names_only:
+            alone.append(number)
+        elif facilities := _facilities(lists, row, sheet, source, left_out):
+            for n in alone:
+                out.update({n: named} if (named := _facilities(lists, rows[n], sheet, source, left_out)) else {})
+            out[number], alone = facilities, []
     return out
+
+
+def _facilities(lists: Sequence[Mapping[int, str]], row: Sequence[Cell], sheet: str, source: Mapping[str, Any],
+                left_out: Mapping[tuple[str, int], str]) -> list[dict[str, Any]]:
+    """The facility each list has in a row; none when one of them has no name, or a cell is in no list."""
+
+    parts = [(columns, [c for c in row if c.column in columns]) for columns in lists]
+    found = [_facility(columns, cells, sheet, source, left_out) for columns, cells in parts if cells]
+    read = [f for f in found if f]
+    return read if len(read) == len(found) and sum(len(cells) for _, cells in parts) == len(row) else []
 
 
 def _facility(columns: Mapping[int, str], cells: Sequence[Cell], sheet: str, source: Mapping[str, Any],
