@@ -92,7 +92,7 @@ describe("The company's facility list (PRO-121)", () => {
     signature: "s1",
     facilities: [
       { facilityId: "facility-kent-cannery", name: "Kent Cannery", jointVenturePct: 50, source },
-      { facilityId: "facility-kent-plant", name: "Kent Plant", source: { ...source, quote: "Kent Plant" } },
+      { facilityId: "facility-kent-plant", name: "Kent Plant", listKey: "kent plant", source: { ...source, quote: "Kent Plant" } },
     ],
     excluded: [],
   };
@@ -119,14 +119,23 @@ describe("The company's facility list (PRO-121)", () => {
     const saved = vi.fn();
     render(<Pending onAccept={onAccept} onSaved={saved} />);
     expect(screen.getAllByRole("button", { name: "Facility list.xlsx" })).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: /Add facility|Add as facility/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Remove Kent Plant" }));
     fireEvent.change(screen.getByDisplayValue("Kent Cannery"), { target: { value: "Kent Cannery 2" } });
     const next: EngagementConfig = saved.mock.lastCall![0];
     expect(next.facilities).toEqual([CANNERY]); // nothing is taken over before Accept
-    expect(next.facilityDraft).toEqual({ signature: "s1", facilities: [{ facilityId: "facility-kent-cannery", name: "Kent Cannery 2", jointVenturePct: 50 }] });
+    expect(next.facilityDraft).toEqual({ signature: "s1", facilities: [{ facilityId: "facility-kent-cannery", name: "Kent Cannery 2", jointVenturePct: 50 }], removed: ["kent plant"] });
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
-    expect(onAccept).toHaveBeenCalledWith(next.facilityDraft);
+    expect(onAccept).toHaveBeenCalledWith({ signature: "s1", facilities: next.facilityDraft!.facilities });
+  });
+
+  it("a facility can be added before the Accept, with no name yet and the cursor in it", () => {
+    const saved = vi.fn();
+    render(<Pending onAccept={() => {}} onSaved={saved} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add a facility" }));
+    const names = screen.getAllByLabelText("Facility name") as HTMLInputElement[];
+    expect(names.map((n) => n.value)).toEqual(["Kent Cannery", "Kent Plant", ""]);
+    expect(document.activeElement).toBe(names[2]);
+    expect(saved.mock.lastCall![0].facilityDraft).toMatchObject({ signature: "s1", removed: [], facilities: [{}, {}, { name: "", added: true }] });
   });
 
   it("offers 0, 100 or the joint venture's % under Financial Control", () => {
@@ -153,20 +162,48 @@ describe("An accepted company list (PRO-121)", () => {
       />,
     );
 
-  it.each(["accepted", "none"] as const)("keeps the names and offers no Remove (documents: %s); shares and numbers stay editable", (state) => {
+  it.each(["accepted", "none"] as const)("names and shares stay editable, and a facility can be added or removed (documents: %s)", (state) => {
     show({ state });
-    expect((screen.getByLabelText("Facility name") as HTMLInputElement).readOnly).toBe(true);
-    expect(screen.queryByRole("button", { name: "Remove Kent Cannery" })).toBeNull();
+    expect((screen.getByLabelText("Facility name") as HTMLInputElement).readOnly).toBe(false);
     expect((screen.getByLabelText("Share (Equity Share), Kent Cannery") as HTMLInputElement).readOnly).toBe(false);
-    expect(screen.getByLabelText("Add account number")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Kent Cannery" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add a facility" })).toBeTruthy();
   });
 
-  it("says which rows and documents could not be read, and when the documents exclude the whole list", () => {
-    show({ unread: 1, unread_documents: ["Old.xlsx"], blocked_by: ["Sites.xlsx"], all_excluded: true });
+  it("does not show the address, account or meter numbers", () => {
+    show({}, { facilities: [{ ...CANNERY, address: "12 Dock Rd, Kent, WA 98032", gridRegion: "NWPP", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] }] });
+    for (const label of ["Street address", "Add account number", "Add meter number"]) expect(screen.queryByLabelText(label)).toBeNull();
+    expect(screen.queryByText(/4417-2290|M-8823|98032/)).toBeNull();
+  });
+
+  it("shows every facility's grid region, set or not, and an edit keeps what is hidden", () => {
+    const hidden = { address: "12 Dock Rd", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] };
+    function Editing() {
+      const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities: [{ ...CANNERY, ...hidden }, { ...PLANT, gridRegion: "RFCE" }], facilityList: accepted });
+      return (
+        <>
+          <FacilitiesEditor engagement={engagement} onChange={setEngagement} gridRegions={[{ code: "NWPP", name: "Northwest" }, { code: "RFCE", name: "East" }]} />
+          <output>{JSON.stringify(engagement.facilities)}</output>
+        </>
+      );
+    }
+    render(<Editing />);
+    const regions = () => screen.getAllByRole("button", { name: /Grid region/ });
+    expect(regions().map((b) => b.textContent)).toEqual(["Not set", "RFCE · East"]);
+    fireEvent.click(regions()[0]);
+    fireEvent.click(screen.getByRole("option", { name: "NWPP · Northwest" }));
+    fireEvent.click(regions()[1]); // a wrong region is corrected here
+    fireEvent.click(screen.getByRole("option", { name: "NWPP · Northwest" }));
+    expect(regions().map((b) => b.textContent)).toEqual(["NWPP · Northwest", "NWPP · Northwest"]);
+    fireEvent.change(screen.getAllByLabelText("Facility name")[0], { target: { value: "Kent Main" } });
+    expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([{ ...CANNERY, ...hidden, name: "Kent Main", gridRegion: "NWPP" }, { ...PLANT, gridRegion: "NWPP" }]);
+  });
+
+  it("says which rows and documents could not be read", () => {
+    show({ unread: 1, unread_documents: ["Old.xlsx"], blocked_by: ["Sites.xlsx"] });
     expect(screen.getByText("1 row in the company's documents could not be read.")).toBeTruthy();
     expect(screen.getByText("Old.xlsx could not be read.")).toBeTruthy();
     expect(screen.getByText("Sites.xlsx could not be read. An updated facility list can't be accepted until it is replaced or set aside.")).toBeTruthy();
-    expect(screen.getByText("The company's documents now list all of these facilities as out of scope.")).toBeTruthy();
   });
 
   it("does not offer Accept for a list over the limit, and says so", () => {

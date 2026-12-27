@@ -182,7 +182,7 @@ class ClassificationService:
             scored_candidates = self._score_candidates(
                 vocabulary_library, search_text, file_name, narrative_type, rows,
                 inventory_workbook=self._reads_as_inventory_workbook(parsed_output),
-                facility_list=self._reads_as_facility_list(parsed_output))
+                facility_list=self._reads_as_facility_list(parsed_output, file_name))
 
             if not scored_candidates:
                 base_result["status"] = "unclassified"
@@ -437,12 +437,12 @@ class ClassificationService:
             and GHG_YEAR_RE.search(first) and not GHG_BILL_LABEL_RE.search(first))
 
     @staticmethod
-    def _reads_as_facility_list(parser_output: dict[str, Any] | None) -> bool:
-        """The company's facility list, by what is in it, whatever the file is called (PRO-121)."""
+    def _reads_as_facility_list(parser_output: dict[str, Any] | None, file_name: str = "") -> bool:
+        """The company's facility list and nothing else, by what is in it (PRO-121)."""
 
-        from .facility_list import reads_as_list
+        from .facility_tables import reads_as_list
 
-        return reads_as_list(parser_output)
+        return reads_as_list(parser_output, file_name)
 
     def _credit_only(
         self, vocabulary_library: VocabularyLibrary, candidates: list[dict[str, Any]], type_id: str, label: str,

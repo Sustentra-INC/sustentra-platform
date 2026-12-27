@@ -11,6 +11,7 @@ const ROW = {
   id: "ENG-1", org_id: "ORG-1", name: "FY2025 inventory", client_name: "Acme", reporting_period_start: "2025-01-01", reporting_period_end: "2025-12-31",
   status: "active", settings: {}, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
 };
+const OTHER = { ...ROW, id: "ENG-2", name: "Other engagement" };
 let saved = { ...ROW };
 let patches: Record<string, unknown>[] = [];
 /** A PATCH held open until released, to look at the page while a save is on its way. */
@@ -20,7 +21,7 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = String(input).replace(/^\/api\/v1/, "");
   if (path === "/auth/me") return json(200, { email: "m@example.com", role: "org_member" });
-  if (path === "/engagements") return json(200, { items: [saved] });
+  if (path === "/engagements") return json(200, { items: [saved, OTHER] });
   if (path === "/engagements/ENG-1" && init?.method === "PATCH") {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     patches.push(body);
@@ -121,5 +122,24 @@ describe("Setup save on staging data", () => {
     await settle();
     // The server's updated_at for this save (2:41 PM), not the browser's clock.
     expect(saveState()).toHaveTextContent("Saved · 2:41 PM");
+  }, 20000);
+
+  it("an edit made while a save is on its way is saved after it, also when another engagement is opened meanwhile", async () => {
+    await openSetup();
+    let release!: () => void;
+    hold = { promise: new Promise<void>((resolve) => (release = resolve)), release: () => release() };
+    fireEvent.change(nameField(), { target: { value: "First" } });
+    await settle(900);
+    fireEvent.change(nameField(), { target: { value: "Second" } });
+    fireEvent.click(screen.getByRole("button", { name: "Switch engagement" }));
+    await settle();
+    fireEvent.click(screen.getByRole("radio", { name: "Other engagement" }));
+    await settle();
+    expect(patches.map((p) => p.name)).toEqual(["First"]); // one save at a time
+    hold.release();
+    hold = null;
+    await settle();
+    expect(patches.map((p) => p.name)).toEqual(["First", "Second"]);
+    expect(saved.name).toBe("Second");
   }, 20000);
 });

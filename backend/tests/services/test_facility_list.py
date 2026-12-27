@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from backend.app.services import consolidation_basis as cb
-from backend.app.services import facility_list
+from backend.app.services import facility_list, facility_tables
 from backend.app.services.company_column.grid import Grid
 
 
@@ -20,7 +20,7 @@ def grid(sheet: str, rows: list[list[str]]) -> Grid:
 
 
 def tables(sheet: str, rows: list[list[str]]) -> list[dict[str, Any]]:
-    return facility_list.from_grid(grid(sheet, rows), "doc-1", "Inventory.xlsx")
+    return facility_tables.from_grid(grid(sheet, rows), "doc-1", "Inventory.xlsx")
 
 
 def suggest(rows: list[dict[str, Any]], existing: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -69,12 +69,17 @@ def test_facility_list_records_are_read_and_a_rejected_name_is_not() -> None:
                                    SimpleNamespace(fields={"facility_name": value("Wrong", "rejected")}),
                                    SimpleNamespace(fields={"facility_name": value("Reno Depot"),
                                                            "operating_status": value("Excluded")})])
-    doc.records.append(SimpleNamespace(fields={"facility_name": value("Boston"), "operating_status": value("Excluded"),
-                                               "source_name": value("Boiler")}))  # the status is the source's
     found = facility_list.suggest(facility_list.from_records([doc]), [], [], [])
-    assert [(f["name"], f.get("address", "")) for f in found["facilities"]] == [
-        ("Kent Cannery", "Kent, WA"), ("Boston", "")]
-    assert [e["name"] for e in found["excluded"]] == ["Reno Depot"]
+    assert [(f["name"], f.get("address", "")) for f in found["facilities"]] == [("Kent Cannery", "Kent, WA"), ("Reno Depot", "")]
+    assert found["excluded"] == []  # a record is a row without its table: it leaves nobody out
+    # The same document's understood table does, unless its record was corrected to in scope, or another document names it.
+    table = [{**row, "source": {**row["source"], "document_id": "d1"}} for row in tables(
+        "Sites", [STATUS, ["Kent Cannery", "a", "In scope"], ["Reno Depot", "b", "Out of scope"]])]
+    def out(records: list[Any], document_id: str = "d1") -> list[str]:
+        read = facility_list.from_records([SimpleNamespace(**{**vars(doc), "document_id": document_id, "records": records})])
+        return [e["name"] for e in facility_list.suggest(read, table, [])["excluded"]]
+    assert out(doc.records) == ["Reno Depot"] and out(doc.records, "d2") == []
+    assert out([SimpleNamespace(fields={"facility_name": value("Reno Depot"), "operating_status": value("In scope")})]) == []
 
 
 def test_an_existing_facility_keeps_its_id_and_the_signature_ignores_reviewer_values() -> None:
@@ -122,7 +127,7 @@ def test_a_facility_is_out_only_when_every_row_naming_it_says_so() -> None:
         for c, text in enumerate(row, start=1):
             if text:
                 wb.add("Excluded sites", r, c, text)
-    both = suggest(facility_list.from_grid(wb, "doc-1", "x.xlsx"))
+    both = suggest(facility_tables.from_grid(wb, "doc-1", "x.xlsx"))
     for found in (one_out, both):
         assert names(found) == ["Kent Cannery"] and found["excluded"] == []
 

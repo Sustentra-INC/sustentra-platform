@@ -605,7 +605,6 @@ export function FieldRow({
   layout = "list",
   maxYear = new Date().getFullYear(),
   skipReason,
-  outOfScope,
 }: {
   /** How the row is drawn: a list item (the document page's side panel), or a table body, or an entity, factor or GWP table. */
   layout?: "list" | "table" | "entity" | "factor" | "gwp";
@@ -614,7 +613,6 @@ export function FieldRow({
   /** The server's sentence for why the last whole-box Accept left this row alone. */
   skipReason?: string;
   /** PRO-121: facilities the company lists as out of scope that the boundary exclusions item does not name yet. */
-  outOfScope?: string[];
   /** On a document's own page: this row is the one whose quote is highlighted, and a click on the row selects it. */
   selected?: boolean;
   onSelect?: () => void;
@@ -1124,7 +1122,6 @@ export function FieldRow({
           </th>
           <td className="s1-mb-valuecell">
             {selectNode ? valueCell : editable(<ClampText>{valueCell}</ClampText>)}
-            {outOfScope?.length ? <span className="s1-mr-muted">Listed as out of scope: {outOfScope.join(", ")}</span> : null}
             {skipNote}
           </td>
           <td className="s1-mb-actionscell">
@@ -1292,6 +1289,7 @@ export function BackendMethodologyReview({
   }, [facilitiesSavedAt]);
 
   useEffect(() => {
+    if (!engagementId) return; // nothing to ask for until the engagement is known
     let live = true;
     getMethodologyReview(engagementId)
       .then((next) => {
@@ -1386,6 +1384,15 @@ export function BackendMethodologyReview({
   // Optional rows with nothing on them stay off the page until "Add an item" brings one on.
   const hiddenOptional = (data?.catalog ?? []).filter((d) => records.get(d.fieldId)?.shown === false);
 
+  if (!engagementId) {
+    return (
+      <section className="s1-content">
+        <div className="s1-ws-empty">
+          <p>Pick or create an engagement in Engagement setup to see its methodology review.</p>
+        </div>
+      </section>
+    );
+  }
   if (!data) {
     return (
       <section className="s1-content">
@@ -1417,7 +1424,6 @@ export function BackendMethodologyReview({
       followUp={followUp}
       maxYear={periodEnd}
       skipReason={skipped.get(def.fieldId)}
-      outOfScope={def.fieldId === BOUNDARY_TAIL_START ? unnamedIn(records.get(def.fieldId), data.facilityList?.excluded.map((f) => f.name)) : undefined}
       onAct={act}
       onOpenDocument={onOpenDocument}
     />
@@ -1496,16 +1502,16 @@ export function BackendMethodologyReview({
                   list={data?.facilityList}
                   busy={busy}
                   onOpenDocument={onOpenDocument}
-                  onAccept={(suggested) =>
+                  onAccept={(shown) =>
                     void act(async () => {
                       const settled = (await facilities.settle?.()) ?? true;
                       // What is accepted is what this page shows and the server has.
                       if (!settled) throw new Error("The facility list changed or isn't saved yet. Check it, then accept again.");
-                      const done = await acceptFacilityShares(engagementId, suggested).catch((error: unknown) => {
+                      const done = await acceptFacilityShares(engagementId, shown).catch((error: unknown) => {
                         facilities.onRefused?.();
                         throw error;
                       });
-                      if (suggested) facilities.onAccepted?.(done);
+                      facilities.onAccepted?.(done);
                     })
                   }
                 />
@@ -1743,13 +1749,6 @@ export function BackendMethodologyReview({
       ) : null}
     </section>
   );
-}
-
-/** The out-of-scope facilities the exclusions item does not already name: its suggestion usually lists them all. */
-function unnamedIn(record: MethodologyRecord | undefined, names: string[] = []): string[] {
-  const shown = record?.decision?.status === "accepted" || record?.decision?.status === "edited" ? record.decision.value : record?.suggestion?.value;
-  const text = typeof shown === "string" ? shown.toLowerCase() : "";
-  return names.filter((name) => !text.includes(name.toLowerCase()));
 }
 
 /** The Add to requests window's target for a whole box: `box:<id>` as the field key, and the box's label (the two Scope 2 boxes share one Requests node, so the label tells them apart). */

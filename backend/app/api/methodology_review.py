@@ -65,9 +65,9 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
-from backend.app.services import calculation_lines, facility_list
-from backend.app.services.engagement_recalculation_service import setup_facilities, validate_facilities
+from backend.app.services import calculation_lines, facility_list, facility_tables
 from backend.app.services import calc_line_review as line_store
+from backend.app.services.engagement_recalculation_service import validate_facilities
 from backend.app.services import methodology_issues as issues
 from backend.app.services.company_column import column as company_column
 from backend.app.services import document_parts as dp
@@ -457,11 +457,11 @@ async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[
 
 
 # (document id, content hash, whose inventory) -> the facility rows of a workbook, so a page load parses each file once.
-_WORKBOOK_ROWS: dict[tuple[str, str, facility_list.Inventory], list[dict[str, Any]]] = {}
+_WORKBOOK_ROWS: dict[tuple[str, str, facility_tables.Inventory], list[dict[str, Any]]] = {}
 _WORKBOOK_ROWS_MAX = 128
 
 
-def _workbook_rows(document: dict[str, Any], inventory: facility_list.Inventory) -> list[dict[str, Any]] | None:
+def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventory) -> list[dict[str, Any]] | None:
     """The facility rows of one stored workbook or CSV (none for any other file); None for one that cannot be read."""
 
     try:
@@ -476,13 +476,13 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_list.Inventory)
         document_id = str(document["document_id"])
         key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri), inventory)
         if key not in _WORKBOOK_ROWS:
-            grid = facility_list.grid_of(ParserService().parse_document(
+            grid = facility_tables.grid_of(ParserService().parse_document(
                 path, document_id, "facility-list", mime_type=document.get("mime_type")))
             if not grid.sheets:  # the parser answers a damaged file with no cells
                 raise ValueError("no cells")
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
-            _WORKBOOK_ROWS[key] = facility_list.from_grid(grid, document_id, document.get("file_name"), inventory)
+            _WORKBOOK_ROWS[key] = facility_tables.from_grid(grid, document_id, document.get("file_name"), inventory)
         return _WORKBOOK_ROWS[key]
     except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
         logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",
@@ -510,11 +510,11 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
     a facility list."""
 
     if loaded is None:  # not "the documents list nothing": nothing is suggested from what is left
-        return facility_list.suggest([], [], [], [])
+        return facility_list.suggest([], [], [])
     docs = list(loaded.docs)
     tables: list[dict[str, Any]] = []
     unread: list[dict[str, Any]] = []
-    inventory = facility_list.inventory_of(
+    inventory = facility_tables.inventory_of(
         engagement.get("client_name"), engagement.get("reporting_period_start"), engagement.get("reporting_period_end"))
     for doc in docs:
         is_list = doc.canonical_type_id in facility_list.LIST_TYPES
@@ -524,13 +524,9 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
                 unread.append({"document_id": str(doc.document_id), "file_name": doc.document.get("file_name") or "",
                                "is_list": is_list})
             tables += rows or []
-    settings = engagement.get("settings") or {}
-    # The reviewer's edits before Accept count as existing facilities, so they survive a change in the documents.
-    draft = (settings.get(facility_list.DRAFT_KEY) or {}).get("facilities") or []
-    edited = {f.get("facilityId") for f in draft}
-    existing = [*draft, *(f for f in setup_facilities(settings) if not f.get("facilityId") or f["facilityId"] not in edited)]
-    return facility_list.suggest(facility_list.from_records(docs), tables, facility_list.from_entities(stored),
-                                 existing, unread)
+    return facility_list.suggest(
+        facility_list.from_records(docs), tables, facility_list.from_entities(stored), unread_documents=unread,
+        exclusions=known.exclusions_of(stored.get(known.EXCLUSION_ID)), **facility_list.reviewer_of(engagement.get("settings")))
 
 
 async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, loaded: Any,
@@ -695,35 +691,25 @@ def _list_changed() -> HTTPException:
         "message": "The company's facility list changed. Reload the page and accept it again."})
 
 
-def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], body: FacilityAcceptBody | None,
+def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: str | None,
                user: CurrentUser) -> dict[str, Any]:
-    """The settings with the company's list in place of the facility list. ``body.facilities`` is the suggested list as
-    the reviewer left it: any field edited, any facility removed, none added."""
+    """The settings with the company's list, as the reviewer left it, in place of the facility list."""
 
-    if body is None or body.facilities is None or body.signature != suggestion["signature"]:
+    facilities, removed = facility_list.waiting(suggestion, settings)
+    if signature != suggestion["signature"]:
         raise _list_changed()
-    if facility_list.differs_from_draft(body.facilities, settings, suggestion["signature"]):
-        raise _list_changed()  # someone else edited the list since this page loaded it
-    if facility_list.size_of(body.facilities) > facility_list.MAX_LIST_BYTES:
+    if facility_list.size_of(facilities) > facility_list.MAX_LIST_BYTES:
         raise HTTPException(status_code=422, detail={"code": "facility_list_too_large", "message": (
             "The facility list is over the size limit, so it can't be accepted.")})
-    suggested = {f["facilityId"]: f for f in suggestion["facilities"]}
-    chosen = body.facilities
-    given = [str(f.get("facilityId")) for f in chosen]
-    if not chosen or len(set(given)) != len(given) or any(i not in suggested for i in given):
-        raise HTTPException(status_code=422, detail="Accept the facilities of the company's list only.")
-    facilities = [{**{k: v for k, v in f.items() if k != "source" and v not in (None, "")},
-                   "listKey": suggested[str(f["facilityId"])]["listKey"]} for f in chosen]
     try:
-        validate_facilities(facilities)
+        validate_facilities(facilities)  # a list a later save would refuse must not get in
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if any(not str(f.get("name") or "").strip() for f in facilities):
-        raise HTTPException(status_code=422, detail="Every facility needs a name.")
     out = {k: v for k, v in settings.items() if k != facility_list.DRAFT_KEY}
     out["facilities"] = facilities
     out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
-                                       "names_only": suggestion["names_only"], "documents": suggestion["documents"]}
+                                       "names_only": suggestion["names_only"], "documents": suggestion["documents"],
+                                       "removed": removed}
     return out
 
 
@@ -735,22 +721,28 @@ async def accept_facility_shares(
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
-    """The one Accept of the facility list in the Organizational boundary box. While the company's list (read from its
-    documents) waits, the facilities sent take over ``settings.facilities`` (PRO-121); then the shares are recorded as
-    they stand under the accepted approach (``settings.facilityShares``, PRO-20). Audited."""
+    """The one Accept of the facility list in the Organizational boundary box. ``body.facilities`` is the list the page
+    shows; it is refused when the stored one is not the same. While the company's list (read from its documents) waits, it
+    takes over ``settings.facilities`` as the reviewer left it (PRO-121); then the list and its shares are recorded as they
+    stand under the accepted approach (``settings.facilityShares``, PRO-20). Audited."""
 
     with _busy():
         locked = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
     settings = dict(locked.get("settings") or {})
     stored = await _all_records(db, engagement)
     suggestion = await _suggested_facilities(db, locked, await _loaded(db, locked, user), stored)
-    if facility_list.state_of(suggestion, settings) == "pending":
-        settings = _take_over(settings, suggestion, body, user)
-    elif body is not None and body.facilities is not None:  # already accepted, or no longer read from the documents
-        raise _list_changed()
+    pending = facility_list.state_of(suggestion, settings) == "pending"
+    current = facility_list.waiting(suggestion, settings)[0] if pending else settings.get("facilities") or []
+    shown = body.facilities if body is not None else None
+    if (pending and shown is None) or (shown is not None and not facility_list.same_list(shown, current)):
+        raise _list_changed()  # what is accepted is what the page showed
+    if any(not str(f.get("name") or "").strip() for f in current):
+        raise HTTPException(status_code=422, detail="Every facility needs a name.")
+    if pending:
+        settings = _take_over(settings, suggestion, body.signature if body else None, user)
     basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
     approach = (basis or {}).get("approach")
-    for facility in settings.get("facilities") or [] if body is not None and body.facilities else []:
+    for facility in settings.get("facilities") or [] if pending else []:
         entered = consolidation_basis.share_pct(facility.get("sharePct"))
         if entered is not None and not consolidation_basis.allowed(
                 approach, entered, consolidation_basis.share_pct(facility.get("jointVenturePct"))):
@@ -762,7 +754,7 @@ async def accept_facility_shares(
     except consolidation_basis.AcceptRefused as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
     settings[consolidation_basis.ACCEPTED_KEY] = record
-    await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
+    row = await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
     await write_audit_event(
         db, "facility_shares_accepted", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
         target_type="engagement", target_id=str(engagement["id"]),
@@ -771,8 +763,9 @@ async def accept_facility_shares(
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
     return {**consolidation_basis.list_view(approach, settings, basis),
             "facilities": settings.get("facilities") or [],
-            # which list was accepted: a later save sends it back with the facilities (``facility_list.merge_save``)
-            "accepted_list": settings.get(facility_list.ACCEPTED_KEY)}
+            "accepted_list": settings.get(facility_list.ACCEPTED_KEY),
+            # the engagement this leaves: the page's next save of the box is made from it (``facility_list.merge_save``)
+            "facilities_rev": facility_list.rev_of(row.get("settings")), "updated_at": row["updated_at"].isoformat()}
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/{field_id}/edit", response_model=dict[str, Any])

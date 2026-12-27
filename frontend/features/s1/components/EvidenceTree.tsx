@@ -1605,7 +1605,7 @@ function NewLineDialog({
     ? [{ id: tree.anchors_for_contractual ?? "company", label: "Company-wide" }]
     : mobile
       ? (tree.vehicle_groups ?? []).map((g) => ({ id: g.anchor_id, label: g.label }))
-      : engagement.facilities.map((f) => ({ id: f.facilityId, label: f.name }));
+      : engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ id: f.facilityId, label: f.name }));
   const anchorKind = company ? "company" : mobile ? "vehicle_group" : "facility";
   const chosen = company ? anchors[0] : anchors.find((a) => a.id === anchor);
   const level2Label = isFuel ? fuel.trim() : dialog.level2.label;
