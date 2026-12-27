@@ -2528,6 +2528,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : activeView.name === "schedule" ? (
           <SupportingSchedule
             engagementId={engagement.engagementId}
+            engagement={engagementForUser}
+            onSaveAsk={requests.saveAsk}
+            serverRecordsActor={dataMode === "backend"}
             lineKey={activeView.lineKey}
             onBack={() => goBack({ name: "evidence" })}
             backLabel={backLabel}

@@ -561,7 +561,7 @@ def test_an_implausible_heat_content_blocks_the_subpart_c_line_instead_of_drivin
     store = physical_store("Distillate Fuel Oil No. 2", 1000, "gal")
     response = run(store, CFR, events=[event(DIESEL, "input|hhv|recomputed", "edited", 138.0, "MMBtu/gal")])
     line = line_of(response, DIESEL)
-    assert line["results"]["total_co2e_t"] == 0 and response["categories"]["stationary_combustion"] is None
+    assert line["results"]["total_co2e_t"] is None and response["categories"]["stationary_combustion"] is None
     asked = [n for n in response["needs_input"] if n["kind"] == "ef_source_choice"]
     assert len(asked) == 1 and asked[0]["reason"] == "hhv_implausible" and asked[0]["missing"] == "hhv"
     assert "outside" in asked[0]["message"] and asked[0]["line_keys"] == [DIESEL]

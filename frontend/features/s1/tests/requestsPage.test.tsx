@@ -253,6 +253,13 @@ describe("Requests page", () => {
       expect(requestSubject({ ...a, source: { ...a.source, facilityName: "FRESNO PLANT", itemLabel: "Fresno Plant" } }, "Fresno Plant")).toEqual(["Fresno Plant", "Jan 2025"]);
       expect(requestSubject({ ...a, source: { ...a.source, origin: "requests_tab", facilityName: null, period: null } }, null)).toEqual(["Added from Requests"]);
     });
+
+    it("names the line of a request raised from the data point review, its facility once", () => {
+      const source = { ...joined().source, origin: "calculation_line" as const, documentId: null, lineKey: "l1", itemLabel: "Fresno Plant · Natural gas", facilityName: "Fresno Plant", period: "FY 2025" };
+      expect(requestSubject({ ...joined(), source }, null)).toEqual(["Fresno Plant · Natural gas", "FY 2025"]);
+      expect(requestSubject({ ...joined(), source: { ...source, itemLabel: "Boiler gas" } }, null)).toEqual(["Boiler gas", "Fresno Plant", "FY 2025"]);
+      expect(requestWords("Fresno Plant · Natural gas · FY 2025: the June bill", [null, source.itemLabel])).toBe("the June bill");
+    });
   });
 
   it("counts the request itself in Replies, says Withdrawn, and shows the server's last activity", async () => {

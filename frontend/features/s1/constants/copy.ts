@@ -78,7 +78,7 @@ export const ACCEPT_ALL = {
   rulesDisagree: (read: string | null) => `The existing reader read ${read ?? "a different value"} here: check it`,
   left: (parts: string[]) => `Left for you: ${parts.join(", ")}.`,
   processing: "Still being read. Accept all is available when the read finishes.",
-  document_set_aside: "This document was set aside, so its values can't be accepted.",
+  document_set_aside: "This document is in Excluded documents, so its values can't be accepted.",
   reference_document: "A summary document is kept for reference: its values aren't accepted.",
   engagement_archived: "This engagement is archived, so values can't be accepted.",
   busy: "Someone else was saving on this document at the same moment.",

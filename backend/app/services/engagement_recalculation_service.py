@@ -1218,6 +1218,12 @@ class EngagementRecalculationService:
         # Claire's Q2 (16 Dec): a recomputed figure that depends on an unaccepted Methodology choice (the GWP set, the
         # scope's emission factor source) is not shown. The lines were worked as before; what is served is empty.
         gate = methodology_gate.gate_of(gwp_choice, ef_choice)
+        # Steam and heat have a category only once something was worked. One whose records were all held for want of
+        # a source or a factor still has to wait, so that no scope total is served without it.
+        for source_key in {c for c, _ in [*ef_problems, *no_factor]}:
+            if source_key in ("purchased_steam", "purchased_heating"):
+                for side in ("location_based", "market_based"):
+                    categories.setdefault(f"{source_key}_{side}", None)
         # a category holding a figure with no source (or no GWP) was not calculated: empty, never a part of a total
         unknown = {k for k, v in categories.items() if v is not None and methodology_gate.has_unknown(v.to_dict())}
         # Market-based with no residual mix factor is not a missing source: the category stays, with the
@@ -1226,6 +1232,9 @@ class EngagementRecalculationService:
                     and k.replace("_market_based", "_location_based") not in unknown}
         gated = {k: gate.for_category(k) for k in categories if gate.for_category(k)}
         why_waits: dict[str, str] = {}
+        # waiting for nothing on Methodology review: the source is accepted and has no factor
+        lacking: set[str] = set()
+        short = {c for c, _ in no_factor} - {c for c, _ in ef_problems}
         for name in categories:
             source_key = name.removesuffix("_location_based").removesuffix("_market_based")  # the problems' key
             whys = list(dict.fromkeys(w for problems in (ef_problems, no_factor)
@@ -1234,6 +1243,8 @@ class EngagementRecalculationService:
                 continue
             code = methodology_gate.category_needs(name)[-1]
             if code != methodology_gate.GWP and code not in gate.missing:
+                if name not in gated and source_key in short:
+                    lacking.add(name)
                 gated[name] = [c for c in (*gated.get(name, []), code)]
                 if whys:
                     why_waits[name] = " ".join(whys)
@@ -1313,11 +1324,13 @@ class EngagementRecalculationService:
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
         share_totals.null_unmapped(built)  # BE-11b: a facility with no entity yet shows no share-adjusted figure
         response["methodology_gate"] = {**gate.to_dict(), "categories": {
-            k: {"reason": methodology_gate.REASON, "awaiting": v, "message": why_waits.get(k) or methodology_gate.message(v)}
+            k: {"reason": rollup.NO_FACTOR if k in lacking else methodology_gate.REASON,
+                "awaiting": [] if k in lacking else v, "message": why_waits.get(k) or methodology_gate.message(v)}
             for k, v in gated.items()}}
         if gated:
-            self._gate_response(response, gated, why_waits)
-            self._mark_awaiting_methodology(response, gated, worked, [*built.lines, *built.unplaced], why_waits)
+            self._gate_response(response, gated, why_waits, lacking)
+            self._mark_awaiting_methodology(response, gated, worked, [*built.lines, *built.unplaced], why_waits,
+                                            lacking)
         for plain in [*built.lines, *built.unplaced]:  # Q2 and finding 2: no recomputed figure that waits, no 0 for none
             methodology_gate.mask_line(plain, gate)
             company_side.mark_line(plain, company_sides.get(str(plain.get("key"))) if plain.get("key") else None)
@@ -2469,6 +2482,9 @@ class EngagementRecalculationService:
         # R-4: a source with no steam and heat factor: nothing is calculated, never on another source
         needs_input.extend(self._scope2_item(category, scope2_source.THERMAL, found)
                            for category, found in sorted(lacking.items()))
+        for category, found in lacking.items():
+            if not any(source == category for source, _ in totals):
+                self._no_factor[(category, "")] = scope2_source.missing_message(found, scope2_source.THERMAL)
         for (source, facility), entry in totals.items():
             factor_source = self._one_source(entry["sources"], source, facility)
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
@@ -2621,7 +2637,7 @@ class EngagementRecalculationService:
                     continue
             if override is None:
                 try:
-                    self.reference.gwp(gas, fridge_set)
+                    self.reference.gwp(gas, fridge_set, source="fugitive_refrigerants")
                 except EmissionFactorNotFoundError:
                     needs_input.append({
                         "kind": "refrigerant_gwp", "key": gas,
@@ -2779,18 +2795,29 @@ class EngagementRecalculationService:
     # =================================================================================
     @staticmethod
     def _gate_response(response: dict[str, Any], gated: Mapping[str, list[str]],
-                       reasons: Mapping[str, str]) -> None:
+                       reasons: Mapping[str, str], lacking: set[str]) -> None:
         """Claire's Q2: the comparisons and the rollup figures that read a category waiting for Methodology review are
         not recalculated, with the reason, never a 0. The rollup is emptied per scope: every node of a scope with a
         waiting category, and the inventory totals that add that scope; a scope with nothing waiting keeps its figures."""
 
         text = " ".join(dict.fromkeys(reasons.get(k) or methodology_gate.message(v) for k, v in gated.items()))
+
+        def code_of(names: tuple[str, ...]) -> str:
+            held = [n for n in names if n in gated]
+            return rollup.NO_FACTOR if held and all(n in lacking for n in held) else methodology_gate.REASON
+
+        reads_of = {**SCOPE_CATEGORIES,
+                    "inventory_location": SCOPE_CATEGORIES["scope1"] + SCOPE_CATEGORIES["scope2_location"],
+                    "inventory_market": SCOPE_CATEGORIES["scope1"] + SCOPE_CATEGORIES["scope2_market"]}
         for item in response["comparisons"]:
             key = str(item.get("key"))
             reads = COMPARISON_CATEGORIES.get(key, ())
             if item["status"] in ("not_in_scope", "not_recalculated") or not any(n in gated for n in reads):
                 continue
-            item["status"], item["reason"], item["message"] = "not_recalculated", methodology_gate.REASON, text
+            code = code_of(reads)
+            item["status"], item["reason"] = "not_recalculated", code
+            item["message"] = (text if code == methodology_gate.REASON
+                               else " ".join(dict.fromkeys(reasons[n] for n in reads if n in gated)))
             item["recalculated"] = item["difference"] = item["difference_pct"] = None
         scopes = {name for name, names in SCOPE_CATEGORIES.items() if any(n in gated for n in names)}
         if scopes & {"scope1", "scope2_location"}:
@@ -2805,7 +2832,7 @@ class EngagementRecalculationService:
             node["co2e_t"], node["status"], node["lower_bound"] = None, "incomplete", False
             # no total, so nothing in it is "counted as 0": it waits for Methodology review (R-6 notes read this)
             node["counted_as_zero"], node["includes_counted_as_zero"] = [], False
-            node["reason"] = methodology_gate.REASON
+            node["reason"] = code_of(reads_of[node["scope"]])
             if "mass_t" in node:
                 node["mass_t"] = None
             if isinstance(node.get("gases"), dict):
@@ -2813,7 +2840,8 @@ class EngagementRecalculationService:
                                  for g, v in node["gases"].items()}
         for output in response["rollup"]["final_outputs"]:
             if output["status"] != "not_in_scope" and output.get("node") in emptied:
-                output["status"], output["reason"] = "incomplete", methodology_gate.REASON
+                output["status"] = "incomplete"
+                output["reason"] = response["rollup"]["nodes"][output["node"]]["reason"]
                 output["recalculated"] = output["difference"] = output["difference_pct"] = None
                 output["within_threshold"] = None
                 if "candidates" in output:
@@ -2822,7 +2850,7 @@ class EngagementRecalculationService:
         for check in response["rollup"].get("checks") or []:
             if _check_total_node(str(check.get("key"))) in emptied:
                 check["total"] = check["sum"] = check["ok"] = None
-                check["reason"] = methodology_gate.REASON
+                check["reason"] = response["rollup"]["nodes"][_check_total_node(str(check.get("key")))]["reason"]
         # rollup.categories[] carries no figure of its own (status and open items only): a waiting category was already
         # passed in as None, so it reads not built / incomplete there; nothing to empty.
 
@@ -2835,7 +2863,8 @@ class EngagementRecalculationService:
 
     @classmethod
     def _mark_awaiting_methodology(cls, response: dict[str, Any], gated: Mapping[str, list[str]], worked: set[str],
-                                   lines: list[dict[str, Any]], reasons: Mapping[str, str] = {}) -> None:
+                                   lines: list[dict[str, Any]], reasons: Mapping[str, str] = {},
+                                   lacking: frozenset[str] | set[str] = frozenset()) -> None:
         """A rollup category whose figure waits for Methodology review reads ``awaiting_methodology`` (with the gate's
         message), not ``no_evidence``: it has evidence (a category worked before the gate emptied it, or a calculation
         line holding records even if no figure came out of it, or a period-blocked run), only the CO2e is held back.
@@ -2869,7 +2898,7 @@ class EngagementRecalculationService:
                 continue
             waiting = sorted({c for name in names for c in gated[name]})
             source["status"] = methodology_gate.AWAITING_STATUS
-            source["reason"] = methodology_gate.REASON
+            source["reason"] = rollup.NO_FACTOR if all(n in lacking for n in names) else methodology_gate.REASON
             source["message"] = " ".join(dict.fromkeys(reasons[n] for n in names if n in reasons)) \
                 or methodology_gate.message(waiting)
 

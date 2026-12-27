@@ -266,6 +266,9 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
     uncalculated = family in ("stationary", "mobile") and any(
         run.get("no_factor") for run in line.get("failed_runs") or [])
     worked_rows = bool((line.get("step3") or {}).get("gases"))
+    # every run of the line failed (a unit the factor does not take, a heat content out of range): no sum, never a 0
+    uncalculated = uncalculated or (bool(line.get("failed_runs")) and not worked_rows
+                                    and not (line.get("results") or {}).get("total_co2e_t"))
     if missing:
         _empty_line_results(line, mass_too=uncalculated or any(c in (EF_S1, EF_S2) for c in missing))
         _empty_company_computed(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))

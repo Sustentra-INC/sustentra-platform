@@ -8,14 +8,25 @@ No migration, no new route. No figure and no existing line changes.
 - A line's `anchor_kind` may also be `country`, `entity`, `grid_region` or `custom`.
 - `POST .../evidence-lines` accepts `custom` lines, and `company` lines for stationary, mobile, fugitive, process and electricity.
 
+## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)
+
+No migration, no new route. No total, category, line or mass figure changes under AR4, AR5 or AR6.
+
+- Methane takes the fossil or non-fossil value by its emission source (`METHANE_ORIGIN`, `emission_factor_loader`). Fossil values are loaded: AR5 30, AR6 29.8 (AR4 has no fossil value and is refused). Every category calculated today is non-fossil, so no number moves. A source not listed raises an error.
+- AR4 and AR6: a blend whose split needs component GWPs no longer borrows the AR5 ones. `rollup.categories.fugitive_refrigerants.gas_split.<gas>.groups.<group>.co2e_t`, the gas nodes' `co2e_t`, their `terms[].co2e_t`, the category `gases.<group>.co2e_t` and `candidates.co2e_t` can be `null`. New `gas_split.<gas>.unsplit_co2e_t` (additive) holds the CO2e that counts.
+- Flags: `gas_split_no_component_gwp` (new). `gas_split_uses_ar5_ratios` is now raised under AR5 only. `kyoto_share_uses_ar5_blend_gwp` (new): under AR4 or AR6, a blend with an HCFC or hydrocarbon share is still counted up to mass x the Hub's AR5 blend GWP, as before.
+- `final_outputs[]` compared in t CO2e with no split: `status: "incomplete"`, `reason: "gas_split_no_component_gwp"`, `recalculated: null`. With no reported value the status stays `not_reported` and carries the same `reason`.
+
 ## A missing factor stays empty, and nothing is taken from another source (PRO-117, 27 Dec 2026)
 
 No migration, no new route, no new field on a request. With every factor available on the accepted sources, no figure changes.
 
 - Market-based electricity with a residual mix source accepted for Scope 2 (Green-e): the part not covered by certificates reads that source only, never the Hub or eGRID. A gas it does not give is `null`, not 0. Its values are not loaded yet, so the part is `null`. Flag `no_residual_mix_factor`. Certificates covering everything still give 0. With no residual source accepted, market-based is worked on the accepted Scope 2 source, as before. Steam and heat are unchanged.
 - That market-based category stays in `categories`: a gas with no factor is `null` in `lines[].mass_t`, `total_mass_t`, `total_co2e_t`, and `total_co2e` is `null`; the same in `scope_totals.scope2_market`. `ef_sources_used` lists no source for it. `comparisons[]` for `scope2_market_total`: `status: "not_recalculated"`, `reason: "factor_not_available"`, `message`. Roll-up nodes and final outputs that include a missing figure are `status: "incomplete"` with that reason, and their checks have `ok: null`.
-- A fuel or facility the accepted source has no factor (or table) for: its category, its scope total and the roll-up of that scope are `null` with the reason in `methodology_gate`, never a total that leaves it out. Records that are unreviewed, held or excluded behave as before, and so does a heat content outside its range.
+- A fuel or facility the accepted source has no factor (or table) for: its category, its scope total and the roll-up of that scope are `null` with the reason in `methodology_gate`, never a total that leaves it out. Steam and heating categories nothing was calculated for are then present in `categories` as `null`, so no Scope 2 total leaves them out. Where the only thing missing is the factor, the reason is `factor_not_available` (not `methodology_not_accepted`) on `methodology_gate.categories.<c>` (`awaiting: []`), `rollup.categories.<s>`, comparisons, roll-up nodes, final outputs and checks. Records that are unreviewed, held or excluded behave as before, and so does the category total beside a heat content outside its range.
 - A stationary or mobile line with a run the accepted source has no factor for serves no line total (`null`, never 0 or the other runs' sum). The runs that were worked keep their `step3.gases` rows.
+- A line none of whose runs could be calculated (a unit the factor does not take, a heat content outside its range) serves `null` figures, never 0. Totals are unchanged.
+- `categories.purchased_electricity_market_based.details.residual_mix: true` (additive) when a residual mix source is accepted.
 
 ## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
 
@@ -42,6 +53,14 @@ No migration, no AI call. **This changes numbers on purpose**: a document with s
 - A decision on a value counted in an accepted total: `409 {"detail": {"code": "counted_in_total", "message"}}` from the review `PUT` and added values `POST` and `DELETE`; accept-all lists it as `counted_in_total` when `field_keys` names it.
 - Every decision carries `accept_id` and `document_total` (`contracts/review_decision.schema.json`, which also has `accept`, never served). New activity event `review_values_counted_in_total`.
 - Records accepted before this release stay accepted while the document has one read record; with several, the accepted first record keeps counting on its own until the total is accepted.
+
+## Assigning a document or a line no longer answers 500 (27 Dec 2026, PRO-60)
+
+No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `document` or `line` target now reads the engagement's stores in the caller's organization. Before, no S1 scope was bound on the task routes, so with the Postgres stores the request failed with 500.
+
+## Supporting documents: row buttons and small fixes (27 Dec 2026, PRO-57, 60, 61, 65, 66, 67, 81, 89, 106, 110)
+
+Frontend only: no route, field or number changes. The data point review's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey` (see `requests.md`); **Assign to…** is gone from that header only; document menus keep it. The tree's "Set aside" fold is called "Excluded documents".
 
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 

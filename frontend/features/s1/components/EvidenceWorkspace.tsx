@@ -421,6 +421,8 @@ export function EvidenceWorkspace({
     });
   }
 
+  const openRequests = () => (onOpenRequests ? onOpenRequests() : flash("Requests is built next."));
+
   const showEmpty = activeCount === 0;
   const showFilteredEmpty = !showEmpty && filtered.length === 0;
 
@@ -452,9 +454,8 @@ export function EvidenceWorkspace({
         total={activeCount}
         counts={headerCounts}
         activeFilter={headerFilter}
-        onFilter={(f) => setHeaderFilter((cur) => (cur === f ? null : f))}
+        onFilter={showTree ? undefined : (f) => setHeaderFilter((cur) => (cur === f ? null : f))}
         onUpload={onOpenUpload}
-        showFilters={!showTree}
       />
 
       <ArrivalBanner
@@ -542,6 +543,13 @@ export function EvidenceWorkspace({
               engagement={engagement}
               reloadKey={treeReloadKey}
               onOpenExtraction={onOpenExtraction}
+              onAddToRequest={(documentId) => {
+                const item = items.find((i) => i.documentId === documentId);
+                if (item) setModalDoc(item);
+                else flash("That document isn't in the list yet. Reload the page and try again.");
+              }}
+              hasRequest={(documentId) => latestAsk(asks, documentId) !== null}
+              onOpenRequests={openRequests}
               onOpenSetup={onOpenSetup}
               onOpenMethodology={onOpenMethodology}
               writesEnabled={writesEnabled}
@@ -642,7 +650,7 @@ export function EvidenceWorkspace({
                                   editing={editing?.id === item.documentId ? editing.field : null}
                                   menuOpen={openMenuId === item.documentId}
                                   onOpenExtraction={onOpenExtraction}
-                                  onOpenRequests={() => (onOpenRequests ? onOpenRequests() : flash("Requests is built next."))}
+                                  onOpenRequests={openRequests}
                                   onStartEdit={(field) => setEditing({ id: item.documentId, field })}
                                   onSetType={setType}
                                   onSetFacility={setFacility}
@@ -769,13 +777,12 @@ function WorkspaceHeader({
   activeFilter,
   onFilter,
   onUpload,
-  showFilters = true,
 }: {
-  showFilters?: boolean;
   total: number;
   counts: { needs: number; arrived: number; blocked: number };
   activeFilter: HeaderFilter;
-  onFilter: (f: HeaderFilter) => void;
+  /** Absent in the calculation-line tree: the counts then show as figures, with nothing to click. */
+  onFilter?: (f: HeaderFilter) => void;
   onUpload?: () => void;
 }) {
   return (
@@ -787,13 +794,11 @@ function WorkspaceHeader({
         </span>
       </div>
       <div className="s1-ws-top__right">
-        {showFilters ? (
-          <div className="s1-ws-header__counts" role="group" aria-label="Show only">
-            <CountFilter label="To review" tone="open" n={counts.needs} on={activeFilter === "needs"} onClick={() => onFilter("needs")} />
-            <CountFilter label="New since last visit" tone="neutral" n={counts.arrived} on={activeFilter === "arrived"} onClick={() => onFilter("arrived")} />
-            <CountFilter label="Blocked" tone="blocking" n={counts.blocked} on={activeFilter === "blocked"} onClick={() => onFilter("blocked")} />
-          </div>
-        ) : null}
+        <div className="s1-ws-header__counts" role="group" aria-label={onFilter ? "Show only" : "Document counts"}>
+          <CountFilter label="To review" tone="open" n={counts.needs} on={activeFilter === "needs"} onClick={onFilter && (() => onFilter("needs"))} />
+          <CountFilter label="New since last visit" tone="neutral" n={counts.arrived} on={activeFilter === "arrived"} onClick={onFilter && (() => onFilter("arrived"))} />
+          <CountFilter label="Blocked" tone="blocking" n={counts.blocked} on={activeFilter === "blocked"} onClick={onFilter && (() => onFilter("blocked"))} />
+        </div>
         {onUpload ? (
           <button className="s1-button s1-button--pri s1-ws-top__upload" type="button" onClick={onUpload}>
             <Upload aria-hidden /> Upload
@@ -815,8 +820,16 @@ function CountFilter({
   n: number;
   on: boolean;
   tone?: "open" | "blocking" | "neutral";
-  onClick: () => void;
+  onClick?: () => void;
 }) {
+  const figure = (
+    <>
+      <span className="s1-ws-count__dot" aria-hidden="true" />
+      <span className="s1-ws-count__n">{n}</span>
+      <span className="s1-ws-count__label">{label}</span>
+    </>
+  );
+  if (!onClick) return <span className={`s1-ws-count s1-ws-count--${tone} s1-ws-count--plain`}>{figure}</span>;
   return (
     <button
       className={`s1-ws-count s1-ws-count--${tone}${on ? " is-on" : ""}`}
@@ -824,9 +837,7 @@ function CountFilter({
       aria-pressed={on}
       onClick={onClick}
     >
-      <span className="s1-ws-count__dot" aria-hidden="true" />
-      <span className="s1-ws-count__n">{n}</span>
-      <span className="s1-ws-count__label">{label}</span>
+      {figure}
     </button>
   );
 }
@@ -1013,13 +1024,24 @@ function WorkspaceRow(props: {
       </td>
 
       <td>
+        <div className="s1-ws-actions">
+        {withdrawn ? null : (
+          <button
+            className="s1-button s1-button--icon"
+            type="button"
+            aria-label={`Add to request for ${item.filename}`}
+            title="Add to request"
+            disabled={!props.writesEnabled}
+            onClick={props.onAddToRequests}
+          >
+            <IconSend size={18} aria-hidden />
+          </button>
+        )}
         <RowMenu
           item={item}
           hasAsk={Boolean(ask)}
           isOpen={props.menuOpen}
           onOpenChange={props.onMenu}
-          onOpen={() => props.onOpenExtraction(item.documentId)}
-          onAddToRequests={props.onAddToRequests}
           onAssign={
             assign
               ? () =>
@@ -1042,6 +1064,7 @@ function WorkspaceRow(props: {
           onReinstate={props.onReinstate}
           onHistory={props.onToggleExpand}
         />
+        </div>
       </td>
     </tr>
   );
@@ -1158,8 +1181,6 @@ function RowMenu({
   hasAsk,
   isOpen,
   onOpenChange,
-  onOpen,
-  onAddToRequests,
   onAssign,
   onOpenRequests,
   onSetType,
@@ -1176,8 +1197,6 @@ function RowMenu({
   hasAsk: boolean;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
-  onOpen: () => void;
-  onAddToRequests: () => void;
   /** Absent where assigning is not available (the demo site). */
   onAssign?: () => void;
   onOpenRequests: () => void;
@@ -1194,17 +1213,13 @@ function RowMenu({
   const withdrawn = item.disposition === "withdrawn";
   const entries: ActionMenuEntry[] = withdrawn
     ? [
-        { label: "Open", action: onOpen, icon: <IconDocument size={16} /> },
-        { label: "History", action: onHistory, icon: <IconActivity size={16} />, separator: true },
+        { label: "History", action: onHistory, icon: <IconActivity size={16} /> },
         { label: "Reinstate document", action: onReinstate },
       ]
     : [
-        { label: "Open extraction", action: onOpen, icon: <IconDocument size={16} /> },
-        hasAsk
-          ? { label: "View in requests", action: onOpenRequests, icon: <IconSend size={16} /> }
-          : { label: "Add to requests", action: onAddToRequests, icon: <IconSend size={16} /> },
+        ...(hasAsk ? [{ label: "View in requests", action: onOpenRequests, icon: <IconSend size={16} /> }] : []),
         ...(onAssign ? [{ label: "Assign to…", action: onAssign, icon: <UserPlus size={16} /> }] : []),
-        { label: "Set type", action: onSetType, icon: <IconTag size={16} />, separator: true },
+        { label: "Set type", action: onSetType, icon: <IconTag size={16} />, separator: hasAsk || Boolean(onAssign) },
         { label: "Set facility", action: onSetFacility, icon: <IconBuilding size={16} /> },
         { label: "Add note", action: onAddNote, icon: <IconNote size={16} /> },
         { label: "Mark duplicate of…", action: onMarkDuplicate, icon: <IconCopy size={16} />, separator: true },

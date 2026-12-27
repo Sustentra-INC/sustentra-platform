@@ -28,6 +28,7 @@ export interface AddToRequestsTarget {
   period: string | null;
   arrival?: string | null;
   sourcePage?: number | null;
+  lineKey?: string | null;
   /** The stamped header line under the title (differs per screen). */
   headerLine: string;
   defaultType: RequestType;
@@ -86,6 +87,7 @@ export function AddToRequestsModal({
       period: target.period,
       arrival: target.arrival ?? null,
       sourcePage: target.sourcePage ?? null,
+      lineKey: target.lineKey ?? null,
       type,
       whatIsNeeded,
       raisedByName: chosen.name,

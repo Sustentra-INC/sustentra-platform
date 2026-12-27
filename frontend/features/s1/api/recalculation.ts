@@ -75,6 +75,8 @@ export interface RecalcCategory {
       grid_region_source?: string | null;
     }[];
     covered_mwh?: number;
+    /** Market-based: a residual mix source is accepted, so the uncovered MWh read its factors. */
+    residual_mix?: boolean;
     total_mwh?: number;
     coverage?: number;
     [key: string]: unknown;
@@ -736,8 +738,19 @@ export interface RollupCategory {
   locked?: boolean;
   /** `awaiting_methodology`: what the reviewer accepts on Methodology review to calculate it. */
   message?: string;
+  /** `factor_not_available` on a held category: the source is accepted and has no factor. */
+  reason?: string;
   /** Fugitive refrigerants: each line split into the 7 gases, and what falls outside them. */
-  gas_split?: Record<string, { groups: Partial<Record<GasGroup, GasAmount>>; flags: string[]; excluded: GasAmount }>;
+  gas_split?: Record<
+    string,
+    {
+      /** `co2e_t` is null when the accepted GWP set cannot split the blend; `unsplit_co2e_t` then counts it. */
+      groups: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+      flags: string[];
+      excluded: GasAmount;
+      unsplit_co2e_t?: number;
+    }
+  >;
   /** Fugitive refrigerants: gases outside the 7 (HFOs, ammonia, a blend's HCFC share), in no total. */
   excluded?: GasAmount;
 }
@@ -776,7 +789,8 @@ export interface RollupNode {
   lower_bound: boolean;
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
-  gases?: Partial<Record<GasGroup, GasAmount>>;
+  /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
+  gases?: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];
@@ -1007,6 +1021,10 @@ const THERMAL_FORMULA =
   "Per facility: gas mass = MMBtu delivered × EF (2025 GHG Emission Factors Hub, Table 7: 66.33 kg CO₂, 1.25 g CH₄, 0.125 g N₂O per MMBtu; " +
   "steam by weight × its heat content). CO₂e = Σ gas mass × GWP.";
 
+const RESIDUAL_FORMULA =
+  "Certificate coverage = certificate MWh ÷ consumption (max 100%). Per facility: uncovered MWh × residual mix factor " +
+  "(lb/MWh) ÷ 2,204.62. CO₂e = Σ gas mass × GWP.";
+
 const FORMULA: Record<CategoryKey, string> = {
   stationary_combustion:
     "Per fuel: CO₂ = fuel × EF (Eq 1, heat content or carbon content where given); CH₄, N₂O = fuel × EF. " +
@@ -1052,9 +1070,6 @@ export const FLAG_NOTE: Record<string, string> = {
   model_year_older_than_table:
     "A vehicle older than the EPA table's first model year uses that first year's factor.",
   no_certificates_market_equals_location: "No certificates entered, so market-based equals location-based.",
-  no_residual_mix_factor:
-    "No residual mix factor for every gas of the electricity not covered by certificates, so those market-based figures " +
-    "are not available.",
   grid_region_from_zip: "A facility's eGRID subregion came from its ZIP code (eGRID2023).",
   certificates_exceed_consumption: "Certificates exceed consumption; coverage was capped at 100%.",
   unit_converted: "Quantities were converted to the EPA factor's unit.",
@@ -1107,7 +1122,7 @@ function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: Chec
     return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Engagement setup)." };
   }
   if (c.reason === FACTOR_NOT_AVAILABLE) {
-    return { outcome: "could_not_check", reason: NO_MARKET_FACTOR };
+    return { outcome: "could_not_check", reason: c.message ?? NO_MARKET_FACTOR };
   }
   if (c.status === "not_recalculated") {
     return {
@@ -1233,7 +1248,9 @@ function workingFor(c: RecalcComparison, result: Recalculation): WorkingSpec | u
   }
 
   return {
-    formula: categories.map(([key]) => FORMULA[key]).join(" "),
+    formula: categories
+      .map(([key, category]) => (category.details.residual_mix ? RESIDUAL_FORMULA : FORMULA[key]))
+      .join(" "),
     inputs,
     factors: Array.from(factors.values()),
     result: resultText,
@@ -1561,7 +1578,8 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
   const market = result.categories.purchased_electricity_market_based;
   if (market) {
     const noCerts = market.flags.includes("no_certificates_market_equals_location");
-    const noFactor = market.flags.includes("no_residual_mix_factor");
+    // at a 0% share the total is a true 0 and nothing is missing from it
+    const noFactor = market.total_co2e === null && market.flags.includes("no_residual_mix_factor");
     rules.push({
       ruleId: "COV-S2-MARKET",
       assertion: "Market-based Scope 2 applies renewable energy certificates pro rata to each facility",
@@ -1570,7 +1588,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       reason: noCerts
         ? "No certificates entered, so market-based equals location-based."
         : `${formatQuantity(market.details.covered_mwh ?? 0)} of ${formatQuantity(market.details.total_mwh ?? 0)} MWh covered by certificates.` +
-          (noFactor ? ` ${FLAG_NOTE.no_residual_mix_factor}` : ""),
+          (noFactor ? ` ${NO_MARKET_FACTOR}` : ""),
     });
   }
 

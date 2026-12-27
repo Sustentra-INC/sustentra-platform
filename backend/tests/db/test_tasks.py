@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import documents as documents_api
@@ -22,8 +23,9 @@ from backend.app.core import db
 from urllib.parse import quote
 
 from backend.app.core.config import Settings, get_settings
+from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.core.rate_limit import limiter
-from backend.app.repositories.document_repository import InMemoryDocumentRepository
+from backend.app.repositories.document_repository import InMemoryDocumentRepository, PostgresDocumentRepository
 from backend.app.services import calculation_lines as cl
 from backend.app.services import task_service
 from backend.app.services.document_upload_service import DocumentUploadService
@@ -200,6 +202,30 @@ def assign(as_: str, to: uuid.UUID, title: str = "Review the boiler fuel invoice
     assert response.status_code == 201, response.text
     body: dict[str, Any] = response.json()
     return body
+
+
+def test_a_document_task_reads_the_document_store_in_the_callers_org(tmp_path: Any) -> None:
+    """PRO-60: the task routes are outside the S1 routers, and the Postgres document store (as deployed) refuses a
+    read with no organization bound: assigning a document answered 500."""
+
+    admin("DELETE FROM s1_documents WHERE document_id IN ('pg-doc-a', 'pg-doc-b')")
+    engine = create_engine(db.to_sync_url(APP_URL or ""), pool_size=2, max_overflow=0)
+    store = PostgresDocumentRepository(engine)
+    for doc_id, org, eng in (("pg-doc-a", ORG_A, ENG_A), ("pg-doc-b", ORG_B, ENG_B)):
+        with scoped(S1Scope.tenant(org)):
+            store.save({"document_id": doc_id, "engagement_id": str(eng), "org_id": str(org), "file_name": "memo.docx"})
+    documents_api.configure_services(upload_service=DocumentUploadService(
+        storage_service=LocalStorageService(tmp_path / "uploads"), document_repository=store))
+    try:
+        task = assign("ann", DEBO, engagement_id=str(ENG_A), target={"kind": "document", "item_id": "pg-doc-a"})
+        assert task["link"] == f"/?view=review&e={ENG_A}&doc=pg-doc-a"
+        other = call("POST", tasks_url(), "ann", {"title": "t", "assignee_user_id": str(DEBO), "engagement_id": str(ENG_A),
+                                                  "target": {"kind": "document", "item_id": "pg-doc-b"}})
+        assert other.status_code == 422, other.text  # another organization's document stays unseen
+        line = assign("ann", DEBO, engagement_id=str(ENG_A), target={"kind": "line", "item_id": LINE_KEY})
+        assert "view=schedule" in line["link"]
+    finally:
+        engine.dispose()
 
 
 def recipients(template: str) -> list[str]:

@@ -16,7 +16,8 @@ from backend.app.services.workpaper_export_service import build_workbook
 from backend.tests.methodology_gate_support import ef_accepted
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
-from backend.tests.services.test_calculation_lines import ELEC_STL, GAS_KC, KC, STL
+from backend.tests.services.share_basis import with_equity_shares
+from backend.tests.services.test_calculation_lines import ELEC_KC, ELEC_STL, GAS_KC, KC, STL
 from backend.tests.services.test_calculation_lines import _gas as _gas_record
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
 from backend.tests.services.test_thermal import _thermal
@@ -202,4 +203,98 @@ def test_a_heat_content_out_of_range_is_not_a_missing_factor() -> None:
     assert any(n.get("reason") == "hhv_implausible" for n in response["needs_input"])
     assert response["categories"]["stationary_combustion"] is not None  # as before: the natural gas still counts
     line = next(ln for ln in response["calculation_lines"] if ln["key"] == key)
-    assert line["results"]["total_co2e_t"] == 0 and "hhv_implausible" in line["flags"]
+    assert line["results"]["total_co2e_t"] is None and "hhv_implausible" in line["flags"]
+
+
+# --- steam or heat with no factor is never left out of a Scope 2 total ------------------------------------------------
+def _steam(energy: str = "steam", amount: float = 1250, unit: str = "MMBtu") -> tuple[str, str, list]:
+    return ("ST", "CT-S2-THERMAL", [_thermal(energy, amount, unit, KC["name"])])
+
+
+@pytest.mark.parametrize("energy,source", [("steam", "purchased_steam"), ("hot_water", "purchased_heating")])
+@pytest.mark.parametrize("with_electricity", [True, False], ids=["electricity", "thermal_only"])
+def test_thermal_on_a_source_with_no_table_leaves_no_scope_2_total(energy: str, source: str,
+                                                                   with_electricity: bool) -> None:
+    """Each facility's bills are all on the source with no table, so nothing of the category is calculated."""
+
+    store = mixed_store() if with_electricity else FakeStore()
+    store.add_document(*_steam(energy))
+    s2, decisions = (CFR,), []
+    if with_electricity:  # both sources accepted: electricity picked on the Hub, the thermal line on Subpart C
+        line = f"s2:purchased_energy:{'steam' if energy == 'steam' else 'heating'}:fac-kc01"
+        s2, decisions = (HUB, CFR), [event(key, "choice|ef_source|", "edited", chosen)
+                                     for key, chosen in ((ELEC_STL, HUB), (ELEC_KC, HUB), (line, CFR))]
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "methodology_ef_sources": ef_accepted(s2=s2), "settings": {"facilities": [KC, STL], "recalculation": {
+                      "grid_regions": REGIONS, "reported": {"scope2_location_total": 350.0}}}}
+    response = EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, None, line_decisions=[{**d, "reason": "x", "comment": "x"} for d in decisions])
+    for basis in ("location", "market"):
+        assert response["categories"][f"{source}_{basis}_based"] is None
+        assert response["scope_totals"][f"scope2_{basis}"] is None
+        node = response["rollup"]["nodes"][f"scope2_{basis}_total"]
+        assert (node["co2e_t"], node["status"]) == (None, "incomplete")
+    row = comparison(response, "scope2_location_total")
+    assert (row["status"], row["reason"], row["recalculated"]) == ("not_recalculated", "factor_not_available", None)
+    held = response["methodology_gate"]["categories"][f"{source}_location_based"]
+    assert (held["reason"], held["awaiting"]) == ("factor_not_available", [])
+    assert "no steam and heat factors" in held["message"]
+
+
+def test_steam_waiting_for_its_heat_content_on_a_source_with_no_table_also_holds_scope_2() -> None:
+    store = mixed_store()
+    store.add_document(*_steam("steam", 5000, "lb"))
+    response = run(store, s2=(CFR,))
+    assert response["scope_totals"]["scope2_location"] is None
+    assert response["rollup"]["nodes"]["scope2_location_total"]["co2e_t"] is None
+
+
+def test_the_workpaper_says_why_in_words() -> None:
+    store = mixed_store()
+    store.add_document(*_steam())
+    for response, words in ((run(store, s2=(CFR,)), "Not available"),
+                            (run(mixed_store(), s2=(HUB, GREEN_E)), "Not available"),
+                            (run(mixed_store(), s2=()), "Awaiting Accept on Methodology review")):
+        book = load_workbook(BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=response,
+                                                    register={}, items=[], exported_by="x")))
+        cells = [str(cell) for sheet in book for row in sheet.iter_rows(values_only=True) for cell in row if cell]
+        assert not [c for c in cells if "factor_not_available" in c or "methodology_not_accepted" in c]
+        outcomes = {row[1]: row[7] for row in book["Data points"].iter_rows(min_row=2, values_only=True)}
+        assert outcomes["Scope 2 (Total), market-based"].startswith(words)
+
+
+# --- figures that are not there are empty, and a true 0 is 0 --------------------------------------------------------
+def test_an_unknown_final_output_is_incomplete_and_never_compared(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fixture_residual(monkeypatch, {"CO2": Factor(1000.0, "lb per MWh", "fixture")})
+    response = run(mixed_store(), s2=(HUB, GREEN_E), reported={"scope2_market_total": 100.0})
+    out = next(o for o in response["rollup"]["final_outputs"] if o["key"] == "scope2_market_total")
+    assert (out["status"], out["reason"]) == ("incomplete", "factor_not_available")
+    assert (out["recalculated"], out["difference"], out["difference_pct"], out["within_threshold"]) == (None,) * 4
+
+
+def test_a_share_of_zero_is_zero_where_the_factor_is_unknown() -> None:
+    engagement = with_equity_shares({
+        "id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+        "methodology_ef_sources": ef_accepted(s2=(HUB, GREEN_E)),
+        "settings": {"facilities": [KC, STL], "recalculation": {"grid_regions": REGIONS}}},
+        {"fac-kc01": 0.0, "fac-stl2": 0.0})
+    store = mixed_store()
+    response = EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
+    market = response["categories"][MARKET]
+    assert market["total_co2e"] == 0 and set(market["total_mass_t"].values()) == {0}
+    assert response["scope_totals"]["scope2_market"]["total_co2e"] == 0
+
+
+def test_a_line_no_run_of_which_could_be_calculated_shows_no_figure_and_moves_no_total() -> None:
+    store = mixed_store()
+    before = run(store)
+    propane = _gas_record(500, "2025-01-01", "2025-01-31", fuel="Propane")
+    store.add_document("LPG", "CT-S1-FUELQTY", [
+        {**propane, "activity_quantity": (500, "kg"), "activity_unit": ("kg", None)}])
+    response = run(store)
+    line = next(ln for ln in response["calculation_lines"] if "propane" in ln["key"])
+    assert "calculation_failed" in line["flags"]
+    assert (line["results"]["total_co2e_t"], line["results"]["sum_co2e_t"]) == (None, None)
+    assert set(line["results"]["mass_t"].values()) == {None}
+    assert response["scope_totals"]["scope1"]["total_co2e"] == before["scope_totals"]["scope1"]["total_co2e"]
+    assert response["rollup"]["nodes"]["scope1_total"]["status"] == "partial"
