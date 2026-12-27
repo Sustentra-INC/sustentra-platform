@@ -1,27 +1,21 @@
-"""The emission factor source of a calculation (BE-11e): per scope from the Methodology review, per line as an override.
+"""The emission factor source of a calculation (BE-11e): per scope from the Methodology review, per line as a pick.
 
 The sources are listed in ``reference-data/emission-factors/sources.json`` (``emission_factor_loader``). Only those with
-``available: true`` are loaded and can give a number: ``epa_ghg_hub_2025`` (the default) and the retired ``epa_ghg_hub_2024``
-and ``epa_40cfr98_subpart_c`` (they still load for engagements that accepted them, but are no longer offered). eGRID2023,
-Green-e residual mix and the DESNZ conversion factors are listed with the tables they will supply and are named by
-``normalise``, but until their values are loaded they are never used for a number: a scope that accepted only such a
-source keeps the default and says so (``source_not_loaded``).
+``available: true`` are loaded and can give a number. There is no default source: the source is the user's decision,
+accepted on Methodology review, and the system never picks or switches one (product owner, 24 Dec 2026).
 
 * **Per scope and table.** Each Scope 1 / Scope 2 factor row of the Methodology review (``factor:scope1:*``,
-  ``factor:scope2:*``) holds the company's free text (``database``; an older row may still hold an ``edition``, which
-  the free text mapping reads but nothing new writes), kept as it is, and may hold a structured ``source_id``.
-  A confirmed (accepted) row names a source: its ``source_id`` when set, else the id the free text maps to
-  (``normalise``). For each table of the scope (``SCOPE_TABLES``) the source is the first accepted one that supplies
-  the table AND is available. With no confirmed row, or text that maps to no available source, the scope keeps
-  ``epa_ghg_hub_2025`` and says why (``flag``), so an engagement with no structured choice calculates exactly as
-  before. When a scope's rows name more than one usable source, the first names the scope and the others are listed
-  (``other_source_ids``) for a line to pick.
-* **Per line.** A line's ``ef_source`` choice (a decision on the line, the way steam's ``ef_option`` is one) switches
-  the line to another source: every gas of the line, and with it the line, its category and its scope totals.
+  ``factor:scope2:*``) holds the company's free text (``database``; an older row may still hold an ``edition``) and may
+  hold a structured ``source_id``. A confirmed (accepted) row names a source: its ``source_id`` when set, else the id
+  the free text maps to (``normalise``). Each table of a scope (``SCOPE_TABLES``) is calculated on the only accepted
+  source that supplies it. Nothing accepted, a source that is not loaded yet, or several to choose between leave the
+  figures that need a factor empty, with why.
+* **Per line.** A line's ``ef_source`` choice (a decision on the line) picks one of the accepted sources: every gas of
+  the line, and with it the line, its category and its scope totals. A pick of a source that is not accepted leaves the
+  line empty.
 * **Matching.** A factor row is found by emission category, then fuel, then gas, then unit (``availability``). A source
   with no row for the fuel, no value for a gas, or no factor in the unit the line is measured in gives no factor:
-  the line is never calculated from another source in its place. It is reported (``NO_FACTOR``) for the reviewer to
-  pick a source.
+  the line is never calculated from another source in its place (``NO_FACTOR``).
 
 The GWP set is engagement-wide (Methodology) and is not touched here.
 """
@@ -38,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import (  # noqa: F401 - DEFAULT_SOURCE_ID is re-read by decisions
-    DEFAULT_SOURCE_ID, KNOWN_SOURCE_IDS, OFFERED_SOURCE_IDS, SOURCE_EDITIONS, SOURCE_PATHS, EmissionFactorNotFoundError,
+    DEFAULT_SOURCE_ID, KNOWN_SOURCE_IDS, NO_SOURCE, NO_SOURCE_NAME, OFFERED_SOURCE_IDS, SOURCE_EDITIONS, SOURCE_PATHS, EmissionFactorNotFoundError,
     emission_factor_source, fuel_key, is_available, source_catalog, source_supplies,
 )
 from backend.app.services import workpaper_item_service
@@ -65,14 +59,19 @@ GAS_KEYS = {"CO2": ("co2_kg_per_mmbtu", "co2_kg_per_unit"), "CH4": ("ch4_g_per_m
             "N2O": ("n2o_g_per_mmbtu", "n2o_g_per_unit")}
 GASES = tuple(GAS_KEYS)
 
-# Why a scope runs on the default: no decision, the text maps to no source, or a decision that did not drive it.
+# Why a scope (or one of its tables) has no source: nothing accepted, text that maps to no source (or to several), more
+# than one accepted source to choose between, or an accepted source whose values are not loaded yet. The system never
+# picks, switches or defaults a source (product owner, 24 Dec 2026): the figures that need one stay empty.
 NO_DECISION, UNMAPPED, SEVERAL, AMBIGUOUS = "no_decision", "unmapped", "several_sources", "ambiguous"
-# the accepted source is a listed one whose values are not loaded yet (eGRID, Green-e, DESNZ): never used for a number
 NOT_LOADED = "source_not_loaded"
-# what a line and its trace say when the scope's source is not a confirmed Methodology decision
+# the code a line and its trace carry for it
 UNCONFIRMED_FLAG, AMBIGUOUS_FLAG = "ef_source_unconfirmed", "ef_source_ambiguous"
-NOT_LOADED_FLAG = "ef_source_not_loaded"
+NOT_LOADED_FLAG, SEVERAL_FLAG = "ef_source_not_loaded", "ef_source_not_picked"
+NOT_ACCEPTED_FLAG = "ef_source_not_accepted"  # a line pinned to a source that is not one of the accepted ones
 FOLLOW_SCOPE = "follow_scope"  # a line's stored choice to follow its scope's source (no pick of its own)
+# the scope table each family of calculation line reads (cooling reads none: it is not calculated)
+FAMILY_TABLE = {"stationary": "stationary", "mobile": "mobile", "electricity": "electricity_location",
+                "steam": "steam_heat", "heat": "steam_heat"}
 
 _CFR = re.compile(r"\b(40\s*cfr|cfr\s*(part\s*)?98|part\s*98|subpart\s*c|c-1|c-2)\b", re.I)
 _HUB = re.compile(r"\b(hub|ghg\s+emission\s+factors|emission\s+factors\s+hub)\b", re.I)
@@ -162,7 +161,7 @@ def source_of_row(value: Any) -> str | None:
 
 
 def label_of(source_id: str) -> str:
-    return SHORT_LABEL.get(source_id, source_id)
+    return SHORT_LABEL.get(source_id, source_id) if source_id != NO_SOURCE else NO_SOURCE_NAME
 
 
 # Labels this system showed before the database names were adopted (Claire, 16 Dec 2026), by the name each is shown as now.
@@ -210,50 +209,63 @@ def _confirmed(record: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return None
 
 
-def line_flag(flag: str | None, origin: str) -> str | None:
-    """The code a line and its trace carry when the scope's source is no confirmed Methodology decision."""
+def line_flag(flag: str | None) -> str | None:
+    """The code a line and its trace carry for why it has no source."""
 
-    if origin == "methodology":
-        return NOT_LOADED_FLAG if flag == NOT_LOADED else None
-    return {AMBIGUOUS: AMBIGUOUS_FLAG, NOT_LOADED: NOT_LOADED_FLAG}.get(str(flag), UNCONFIRMED_FLAG)
+    return {NO_DECISION: UNCONFIRMED_FLAG, UNMAPPED: UNCONFIRMED_FLAG, AMBIGUOUS: AMBIGUOUS_FLAG,
+            NOT_LOADED: NOT_LOADED_FLAG, SEVERAL: SEVERAL_FLAG}.get(str(flag))
 
 
-def default_scope(scope: str, flag: str = NO_DECISION) -> dict[str, Any]:
-    return {"scope": scope, "source_id": DEFAULT_SOURCE_ID, "origin": "default", "flag": flag, "row": None,
-            "label": label_of(DEFAULT_SOURCE_ID), "text": None, "other_source_ids": [], "unmapped_text": [],
-            "not_loaded": [],
-            "tables": {t: {"source_id": DEFAULT_SOURCE_ID, "origin": "default", "flag": flag}
+def not_available(source_id: str) -> str:
+    return f"{label_of(source_id)} isn't available in Sustentra yet."
+
+
+def not_accepted_why(source_id: str) -> str:
+    return f"{label_of(source_id)} isn't an accepted source on Methodology review."
+
+
+def several_message(scope: str) -> str:
+    return f"More than one emission factor source is accepted for {SCOPE_LABEL[scope]}. Choose one on the line."
+
+
+def no_scope(scope: str, flag: str = NO_DECISION) -> dict[str, Any]:
+    """A scope with no source: every figure that needs one is empty."""
+
+    return {"scope": scope, "source_id": None, "origin": "none", "flag": flag, "row": None, "label": None,
+            "text": None, "accepted_source_ids": [], "other_source_ids": [], "unmapped_text": [], "not_loaded": [],
+            "tables": {t: {"source_id": None, "origin": "none", "flag": flag, "message": None}
                        for t in SCOPE_TABLES[scope]}}
 
 
-def default_choice() -> dict[str, dict[str, Any]]:
-    """Every scope on the default: what an engagement with no structured choice calculates with."""
-
-    return {scope: default_scope(scope) for scope in SCOPES}
+def no_choice() -> dict[str, dict[str, Any]]:
+    return {scope: no_scope(scope) for scope in SCOPES}
 
 
-def _source_for_table(usable: list[tuple[str, str, str]], table: str) -> str:
-    """The first accepted, available source that supplies ``table``. When none does, the first accepted available one: it
-    names the scope as it always did, and the calculation reports its missing table for the reviewer (a source never
-    stands in for another), so no number moves."""
+def _table_source(accepted: list[str], table: str, scope: str) -> dict[str, Any]:
+    """The source one table of a scope is calculated on: the only accepted source that supplies it. An accepted source
+    that has no such table competes for nothing; when none supplies it, a single accepted source still names the table
+    (the calculation reports the missing table). Several: the reviewer picks on the line. Not loaded: nothing."""
 
-    for _row, source_id, _words in usable:
-        if source_supplies(source_id, table):
-            return source_id
-    return usable[0][1]
+    supplying = [s for s in accepted if source_supplies(s, table)] or accepted
+    if len(supplying) != 1:
+        return {"source_id": None, "origin": "methodology", "flag": SEVERAL, "message": several_message(scope)}
+    if not is_available(supplying[0]):
+        return {"source_id": None, "origin": "methodology", "flag": NOT_LOADED,
+                "message": not_available(supplying[0])}
+    return {"source_id": supplying[0], "origin": "methodology", "flag": None, "message": None}
 
 
 def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[str, Any]:
     """One scope's source from the stored Methodology records (rows in stored order, oldest first).
 
-    Per table of the scope, the first accepted source that supplies the table AND is available. A source whose values are
-    not loaded yet is never used (``not_loaded`` lists it); with nothing usable the scope keeps the default and flags
-    ``source_not_loaded`` (or ``unmapped`` / ``ambiguous`` when the words name no listed source)."""
+    ``accepted_source_ids``: every source an accepted row names. ``tables``: the source each table of the scope is
+    calculated on, None with a ``flag`` and ``message`` when the system would have to choose or cannot read it.
+    ``source_id`` is the lead table's."""
 
     prefix = ROW_PREFIX[scope]
     rows = [(k, v) for k, r in records.items() if k.startswith(f"{prefix}:") and (v := _confirmed(r)) is not None]
     if not rows:
-        return default_scope(scope)
+        return no_scope(scope)
     mapped: list[tuple[str, str, str]] = []  # (row id, source id, the row's own words)
     unmapped: list[str] = []
     ambiguous = False
@@ -268,40 +280,44 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
         else:
             mapped.append((row_id, found, words))
     if not mapped:
-        out = default_scope(scope, AMBIGUOUS if ambiguous else UNMAPPED)
+        out = no_scope(scope, AMBIGUOUS if ambiguous else UNMAPPED)
         out.update(row=rows[0][0], text=" ".join(unmapped[0].split()) or None, unmapped_text=unmapped)
         return out
-    not_loaded = list(dict.fromkeys(m[1] for m in mapped if not is_available(m[1])))
-    usable = [m for m in mapped if is_available(m[1])]
-    if not usable:  # every accepted source is listed but not loaded: the default, and why
-        out = default_scope(scope, NOT_LOADED)
-        out.update(row=mapped[0][0], text=mapped[0][2] or None, unmapped_text=unmapped, not_loaded=not_loaded)
-        return out
-    tables = {t: _source_for_table(usable, t) for t in SCOPE_TABLES[scope]}
-    # The calculation reads the scope's first accepted usable source, exactly as before the list existed: ``tables``
-    # says which accepted source supplies each table (the calculation moves per table when a second source loads).
-    first_id, lead, words = usable[0]
-    others = [s for s in dict.fromkeys(m[1] for m in usable) if s != lead]
-    flag = NOT_LOADED if not_loaded and mapped[0][1] in not_loaded else (SEVERAL if others else None)
-    return {"scope": scope, "source_id": lead, "origin": "methodology", "flag": flag,
-            "row": first_id, "label": label_of(lead), "text": words or None, "other_source_ids": others,
-            "unmapped_text": unmapped, "not_loaded": not_loaded,
-            "tables": {t: {"source_id": src, "origin": "methodology", "flag": None} for t, src in tables.items()}}
+    accepted = list(dict.fromkeys(m[1] for m in mapped))
+    tables = {t: _table_source(accepted, t, scope) for t in SCOPE_TABLES[scope]}
+    lead = tables[LEAD_TABLE[scope]]
+    source_id = lead["source_id"]
+    row, _, words = next((m for m in mapped if m[1] == source_id), mapped[0])
+    return {"scope": scope, "source_id": source_id, "origin": "methodology", "flag": lead["flag"], "row": row,
+            "label": label_of(source_id) if source_id else None, "text": words or None,
+            "accepted_source_ids": accepted, "other_source_ids": [s for s in accepted if s != source_id],
+            "unmapped_text": unmapped, "not_loaded": [s for s in accepted if not is_available(s)], "tables": tables}
+
+
+def table_source(choice: Mapping[str, Any], table: str, pin: str | None = None) -> tuple[str, str | None, str | None]:
+    """(source id, flag, message) a line reading ``table`` of this scope is calculated on: ``NO_SOURCE`` with why when
+    it has none. A reviewer's pin on the line counts only when it is one of the accepted sources."""
+
+    accepted = choice.get("accepted_source_ids") or []
+    if choice.get("origin") != "methodology" or not accepted:
+        return NO_SOURCE, str(choice.get("flag") or NO_DECISION), None
+    if pin is not None:
+        if pin not in accepted:
+            return NO_SOURCE, NOT_ACCEPTED_FLAG, (f"{label_of(pin)} isn't an accepted source for "
+                                                  f"{SCOPE_LABEL[str(choice['scope'])]}. Choose an accepted one.")
+        return (pin, None, None) if is_available(pin) else (NO_SOURCE, NOT_LOADED, not_available(pin))
+    found = choice["tables"][table]
+    if found["source_id"] is None:
+        return NO_SOURCE, found["flag"], found["message"]
+    return str(found["source_id"]), None, None
 
 
 def not_loaded_items(choice: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The open items for sources a scope accepted that are listed but not loaded yet: one per scope and source, in plain
-    words. The calculation never reads such a source; it says which source it uses for the scope instead."""
+    """The open items for sources a scope accepted that are listed but not loaded yet: one per scope and source."""
 
-    out = []
-    for scope, found in choice.items():
-        for source_id in found.get("not_loaded") or []:
-            name = source_catalog()[source_id]["name"] if source_id in source_catalog() else str(source_id)
-            used = label_of(str(found.get("source_id")))
-            out.append({"kind": "ef_source_not_loaded", "key": f"ef_source_not_loaded:{scope}:{source_id}",
-                        "scope": scope, "ef_source": source_id, "used": found.get("source_id"),
-                        "message": f"{name} is not loaded yet, so {used} is used for {SCOPE_LABEL.get(scope, scope)}."})
-    return out
+    return [{"kind": "ef_source_not_loaded", "key": f"ef_source_not_loaded:{scope}:{source_id}", "scope": scope,
+             "ef_source": source_id, "message": not_available(source_id)}
+            for scope, found in choice.items() for source_id in found.get("not_loaded") or []]
 
 
 def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -315,13 +331,19 @@ async def load_choice(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, d
 
 
 def of_engagement(engagement: Mapping[str, Any] | None, scope: str = "s1") -> dict[str, Any]:
-    """The scope's choice as a caller attached it (``methodology_ef_sources``), the default when none was."""
+    """The scope's choice as a caller attached it (``methodology_ef_sources``), no source when none was."""
 
     attached = (engagement or {}).get("methodology_ef_sources")
     found = attached.get(scope) if isinstance(attached, Mapping) else None
-    if not isinstance(found, Mapping) or found.get("source_id") not in SOURCE_IDS:  # loaded ones only
-        return default_scope(scope)
-    return dict(found)
+    return dict(found) if isinstance(found, Mapping) and "tables" in found else no_scope(scope)
+
+
+def line_source(choices: Mapping[str, Mapping[str, Any]], family: str,
+                pin: str | None) -> tuple[str, str | None, str | None]:
+    """``table_source`` for a line of ``family`` ("stationary", "mobile", "electricity", "steam" or "heat")."""
+
+    scope = "s1" if family in ("stationary", "mobile") else "s2"
+    return table_source(choices.get(scope) or no_scope(scope), FAMILY_TABLE[family], pin)
 
 
 # --- a line's override, from its decisions ----------------------------------------------------------------

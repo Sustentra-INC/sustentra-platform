@@ -18,17 +18,8 @@ from backend.app.services.engagement_recalculation_service import EngagementReca
 from backend.tests.services.calc_trace.recalc_scenarios import REGIONS, mixed_store
 from backend.tests.services.test_calculation_lines import KC, STL
 from backend.tests.services.test_engagement_recalculation_service import _own
-from collections.abc import Iterator
-from backend.tests.methodology_gate_support import gate_open
 
 
-@pytest.fixture(autouse=True)
-def _gate_open_for_the_factor_arithmetic() -> Iterator[None]:
-    """These tests compare the factor arithmetic of a default and a chosen source; Claire's Q2 gate (a figure waits for
-    Accept on Methodology review) is tested in test_methodology_gate."""
-
-    with gate_open():
-        yield
 
 
 HUB25, HUB24, CFR = "epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"
@@ -168,18 +159,19 @@ def test_a_stored_edition_still_decides_which_source_an_accepted_row_named() -> 
 
 # --- an unavailable source never gives a number -----------------------------------------------------------------------
 @pytest.mark.parametrize("database", ["eGRID2023", "Green-e Residual Mix", "2026 Government GHG Conversion Factors"])
-def test_a_scope_that_accepted_only_an_unavailable_source_keeps_the_default_and_says_so(database: str) -> None:
+def test_a_scope_that_accepted_only_an_unavailable_source_has_no_source_and_says_so(database: str) -> None:
     for scope in ef_source.SCOPES:
         chosen = ef_source.scope_choice({f"{ef_source.ROW_PREFIX[scope]}:a": row({"database": database})}, scope)
-        assert chosen["source_id"] == HUB25 and chosen["origin"] == "default"
+        assert chosen["source_id"] is None and chosen["origin"] == "methodology"
         assert chosen["flag"] == ef_source.NOT_LOADED and len(chosen["not_loaded"]) == 1
-        assert ef_source.line_flag(chosen["flag"], chosen["origin"]) == ef_source.NOT_LOADED_FLAG
-        assert {t["source_id"] for t in chosen["tables"].values()} == {HUB25}
+        assert ef_source.line_flag(chosen["flag"]) == ef_source.NOT_LOADED_FLAG
+        assert {t["source_id"] for t in chosen["tables"].values()} == {None}
+        assert all("isn't available in Sustentra yet" in t["message"] for t in chosen["tables"].values())
 
 
-def test_an_explicit_unavailable_source_id_is_never_chosen_either() -> None:
+def test_an_explicit_unavailable_source_id_is_never_replaced() -> None:
     chosen = ef_source.scope_choice({"factor:scope2:a": row({"database": "anything", "source_id": EGRID})}, "s2")
-    assert chosen["source_id"] == HUB25 and chosen["flag"] == ef_source.NOT_LOADED and chosen["not_loaded"] == [EGRID]
+    assert chosen["source_id"] is None and chosen["flag"] == ef_source.NOT_LOADED and chosen["not_loaded"] == [EGRID]
 
 
 def test_an_unavailable_source_cannot_be_loaded_or_picked_for_a_line() -> None:
@@ -191,20 +183,18 @@ def test_an_unavailable_source_cannot_be_loaded_or_picked_for_a_line() -> None:
     assert ef_source.line_override(record) is None  # the line follows its scope
 
 
-def test_per_table_the_first_accepted_source_that_supplies_it_and_is_available_wins() -> None:
-    records = {"factor:scope2:a": row({"database": "eGRID2023"}),  # listed, not loaded: skipped
+def test_per_table_only_one_accepted_source_is_used_and_several_wait_for_a_pick() -> None:
+    records = {"factor:scope2:a": row({"database": "eGRID2023"}),
                "factor:scope2:b": row({"database": "EPA Hub 2024"}),
                "factor:scope2:c": row({"database": "EPA Hub 2025"})}
     chosen = ef_source.scope_choice(records, "s2")
-    assert chosen["source_id"] == HUB24 and chosen["row"] == "factor:scope2:b"
-    assert chosen["tables"] == {"electricity_location": {"source_id": HUB24, "origin": "methodology", "flag": None},
-                                "steam_heat": {"source_id": HUB24, "origin": "methodology", "flag": None}}
-    assert chosen["not_loaded"] == [EGRID] and chosen["flag"] == ef_source.NOT_LOADED
-    assert chosen["other_source_ids"] == [HUB25]
+    assert chosen["source_id"] is None and chosen["flag"] == ef_source.SEVERAL
+    assert chosen["accepted_source_ids"] == [EGRID, HUB24, HUB25] and chosen["not_loaded"] == [EGRID]
+    assert {t["source_id"] for t in chosen["tables"].values()} == {None}
     # a source that does not supply a table is passed over for it when a later accepted one does
     mixed = ef_source.scope_choice({"factor:scope1:a": row({"database": "40 CFR Part 98 Subpart C"}),
                                     "factor:scope1:b": row({"database": "EPA Hub 2025"})}, "s1")
-    assert mixed["tables"]["stationary"]["source_id"] == CFR and mixed["tables"]["mobile"]["source_id"] == HUB25
+    assert mixed["tables"]["stationary"]["source_id"] is None and mixed["tables"]["mobile"]["source_id"] == HUB25
 
 
 # --- existing engagements' numbers do not change ------------------------------------------------------------------------
@@ -226,16 +216,16 @@ def _figures(response: dict[str, Any]) -> Any:
                       sort_keys=True, default=str)
 
 
-def test_accepting_only_listed_but_unloaded_sources_changes_no_number() -> None:
-    baseline = _figures(_recalculate(None))
+def test_accepting_only_listed_but_unloaded_sources_leaves_the_figures_empty() -> None:
     for database in ("eGRID2023", "Green-e Residual Mix", "UK Government GHG Conversion Factors"):
         records = {f"{prefix}:a": row({"database": database}) for prefix in ef_source.ROW_PREFIX.values()}
         response = _recalculate(ef_source.choice_from_records(records))
-        assert _figures(response) == baseline
-        assert response["ef_sources_used"]["scopes"]["scope2_location"][0]["id"] == HUB25
+        assert all(v is None for v in response["scope_totals"].values()), database
+        assert response["ef_sources_used"]["scopes"]["scope2_location"] == []
+        assert response["ef_sources"]["scopes"]["s2"]["tables"]["electricity_location"]["source_id"] is None
 
 
-def test_an_engagement_with_hub_2025_accepted_calculates_as_one_with_nothing_accepted() -> None:
+def test_an_engagement_with_hub_2025_accepted_calculates_on_it() -> None:
     records = {f"{prefix}:a": row({"database": "EPA GHG Emission Factors Hub", "edition": "2025"})
                for prefix in ef_source.ROW_PREFIX.values()}
     assert _figures(_recalculate(ef_source.choice_from_records(records))) == _figures(_recalculate(None))
@@ -253,7 +243,7 @@ def test_an_engagement_on_retired_hub_2024_keeps_its_hub_2024_numbers() -> None:
 
 
 def test_the_response_lists_sources_with_a_deprecated_year_that_prints_cleanly() -> None:
-    response = _recalculate(None)
+    response = _recalculate(None)  # the fixture's accepted Hub 2025
     options = response["ef_sources"]["options"]
     assert options == [{"id": HUB25, "label": NAMES[HUB25], "edition": "2025"}]  # never "": the client prints (edition)
     assert all(o["edition"] for o in options)
@@ -276,18 +266,16 @@ def test_only_a_loaded_source_can_make_text_ambiguous(database: str, edition: st
         "Hub 2025 and 40 CFR 98", "Green-e and DESNZ"))
 
 
-def test_the_scope_is_named_by_its_first_accepted_loaded_row_as_before() -> None:
-    # staging: Subpart C first, so Scope 2 has no electricity table and is not calculated (open item), never moved to Hub 2024
+def test_a_table_only_one_accepted_source_supplies_needs_no_pick() -> None:
     records = {"factor:scope2:a": row({"database": "40 CFR Part 98 Subpart C"}),
                "factor:scope2:b": row({"database": "EPA Hub 2024"})}
     chosen = ef_source.scope_choice(records, "s2")
-    assert chosen["source_id"] == CFR and chosen["row"] == "factor:scope2:a" and chosen["other_source_ids"] == [HUB24]
-    first_hub = ef_source.scope_choice({"factor:scope1:a": row({"database": "EPA Hub 2024"}),
-                                        "factor:scope1:b": row({"database": "40 CFR Part 98 Subpart C"})}, "s1")
-    assert first_hub["source_id"] == HUB24
+    assert chosen["source_id"] == HUB24 and chosen["row"] == "factor:scope2:b" and chosen["other_source_ids"] == [CFR]
+    both = ef_source.scope_choice({"factor:scope1:a": row({"database": "EPA Hub 2024"}),
+                                   "factor:scope1:b": row({"database": "40 CFR Part 98 Subpart C"})}, "s1")
+    assert both["source_id"] is None and both["flag"] == ef_source.SEVERAL
     response = _recalculate(ef_source.choice_from_records(records))
-    assert response["categories"].get("purchased_electricity_location_based") is None
-    assert any(n["kind"] == "scope2_ef_source" for n in response["needs_input"])
+    assert response["categories"]["purchased_electricity_location_based"] is not None
 
 
 def test_saving_a_row_without_an_edition_keeps_the_year_the_row_was_decided_with() -> None:
@@ -338,17 +326,16 @@ def test_a_stored_row_and_a_read_that_joins_the_year_are_the_same_row() -> None:
 def test_an_accepted_source_that_is_not_loaded_is_an_open_item_and_flags_the_line() -> None:
     only = ef_source.choice_from_records({"factor:scope2:a": row({"database": "eGRID2023"})})
     items = ef_source.not_loaded_items(only)
-    assert [i["message"] for i in items] == [
-        "eGRID2023 is not loaded yet, so 2025 GHG Emission Factors Hub is used for Scope 2."]
-    assert ef_source.line_flag(only["s2"]["flag"], only["s2"]["origin"]) == ef_source.NOT_LOADED_FLAG
-    # an available source after an unloaded one is used, and the line still says the first was not loaded
+    assert [i["message"] for i in items] == ["eGRID2023 isn't available in Sustentra yet."]
+    assert ef_source.line_flag(only["s2"]["flag"]) == ef_source.NOT_LOADED_FLAG
+    # an unloaded source beside a loaded one is still one of two accepted: the system does not pick the loaded one
     after = ef_source.choice_from_records({"factor:scope1:a": row({"database": "eGRID2023"}),
                                            "factor:scope1:b": row({"database": "EPA Hub 2024"})})
-    assert after["s1"]["source_id"] == HUB24 and after["s1"]["origin"] == "methodology"
-    assert ef_source.line_flag(after["s1"]["flag"], after["s1"]["origin"]) == ef_source.NOT_LOADED_FLAG
+    assert after["s1"]["tables"]["stationary"]["source_id"] == HUB24  # eGRID has no stationary table
+    assert after["s1"]["origin"] == "methodology"
     response = _recalculate(only)
     assert response["ef_sources"]["open_items"][0]["kind"] == "ef_source_not_loaded"
-    assert ef_source.not_loaded_items(ef_source.default_choice()) == []
+    assert ef_source.not_loaded_items(ef_source.no_choice()) == []
 
 
 # --- the database names (Claire, 16 Dec 2026) ----------------------------------------------------------------------
@@ -370,12 +357,12 @@ def test_a_gwp_citation_names_a_place_the_file_has() -> None:
     gases = [r["formula"] for r in ref.data["gwp"] if r.get("formula")]
     assert {"CO2", "CH4", "N2O", "SF6"} <= set(gases)
     for gas in gases:
-        source = ref.gwp(gas).source
+        source = ref.gwp(gas, source="stationary_combustion").source
         assert source.startswith(loader.GWP_DATABASE + ", ") and source.endswith(", AR5")
         assert "Table" not in source and "row" not in source
     for gas in ("CO2", "CH4", "N2O"):
         for gwp_set in ("AR4", "AR6"):
-            source = ref.gwp(gas, gwp_set).source
+            source = ref.gwp(gas, gwp_set, "stationary_combustion").source
             assert source.startswith(loader.GWP_DATABASE + ", ") and source.endswith(f", {gwp_set}")
             assert "Table" not in source and "row" not in source
     for row in ref.data["gwp_refrigerant_blends"]:
@@ -406,7 +393,7 @@ def test_a_stored_old_label_reads_as_the_new_name() -> None:
 def test_gas_names_are_worded_as_the_gwp_file_words_them() -> None:
     ref = loader.load_emission_factor_reference()
     for gwp_set in ("AR4", "AR5", "AR6"):
-        assert ref.gwp("CH4", gwp_set).source.endswith(f", Methane – non-fossil (CH4), {gwp_set}")
+        assert ref.gwp("CH4", gwp_set, "stationary_combustion").source.endswith(f", Methane – non-fossil (CH4), {gwp_set}")
     for gas, name in (("PFC-318", "PFC-C-318 (PFC-318)"), ("PFC-31-10", "PFC-31-10 (n-C4F10)"),
                       ("PFC-41-12", "PFC-41-12 (n-C5F12)"), ("PFC-51-14", "PFC-51-14 (n-C6F14)")):
-        assert ref.gwp(gas).source == f"{loader.GWP_DATABASE}, {name}, AR5"
+        assert ref.gwp(gas, source="stationary_combustion").source == f"{loader.GWP_DATABASE}, {name}, AR5"

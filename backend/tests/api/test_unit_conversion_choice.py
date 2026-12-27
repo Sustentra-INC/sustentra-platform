@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.main import app
 from backend.app.services import ef_source
 from backend.tests.api.conftest import ORG_A
@@ -63,7 +64,7 @@ def test_choose_the_conversion_audit_it_and_nothing_moves(act_as, rows: Rows, wi
 def test_a_source_with_no_factor_for_the_result_unit_is_a_coded_409_and_writes_nothing(  # noqa: ANN001
         act_as, rows: Rows, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
-        return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
+        return ef_accepted(s1=(CFR,))
 
     monkeypatch.setattr(ef_source, "load_choice", methodology)  # the scope's source is 40 CFR 98: no per-scf factor
     add(wired, "natural_gas", 1000, "ccf")

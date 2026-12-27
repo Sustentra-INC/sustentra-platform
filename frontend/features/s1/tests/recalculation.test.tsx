@@ -28,7 +28,6 @@ const RESULT = workbookExample as unknown as Recalculation;
 const REFERENCE: RecalculationReference = {
   dataset: "2025 GHG Emission Factors Hub",
   gwp_sets: ["AR5", "AR6"],
-  default_gwp_set: "AR5",
   egrid_subregions: [
     { egrid_subregion: "NYUP", name: "NPCC Upstate NY" },
     { egrid_subregion: "RFCE", name: "RFC East" },
@@ -278,8 +277,8 @@ describe("recalculation inputs panel", () => {
     });
 
     it("says Methodology review once in the GWP note", () => {
-      render(<RecalculationInputs result={{ ...withWaiting(many), gwp_label: "AR5 (default — not set in Methodology review)" } as Recalculation} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
-      expect(screen.getByTestId("results-gwp-set").textContent).toBe("AR5 (default). Change it in Methodology review.");
+      render(<RecalculationInputs result={{ ...withWaiting(many), gwp_label: "GWP set not accepted in Methodology review" } as Recalculation} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
+      expect(screen.getByTestId("results-gwp-set").textContent).toBe("GWP set not accepted in Methodology review. Change it in Methodology review.");
     });
 
     it("never says Complete beside values awaiting review: the badge only reports the entered inputs", () => {

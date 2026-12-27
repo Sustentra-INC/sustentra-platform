@@ -8,7 +8,11 @@ import type { ReviewValue } from "../types/review";
 import { avatarTone, initials } from "../utils/personAvatar";
 import { ApiError } from "../../../lib/api";
 import { userFacingApiError } from "../api/s1Backend";
-import { useAssignTask } from "../../tasks/AssignTaskContext";
+import type { EngagementConfig } from "../types";
+import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromise";
+import type { AskDraft } from "../requests/requestsStore";
+import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
+import { useToast } from "./Toast";
 import { AcceptedValuesTable, acceptedRows } from "./AcceptedValuesTable";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { IconArrowRight, IconChevronDown, IconAiSparkle } from "./icons";
@@ -20,6 +24,10 @@ import { IconArrowRight, IconChevronDown, IconAiSparkle } from "./icons";
 
 export interface SupportingScheduleProps {
   engagementId: string;
+  /** With onSaveAsk, the header offers Add to request for the line. */
+  engagement?: EngagementConfig;
+  onSaveAsk?: (draft: AskDraft) => MaybePromise<unknown>;
+  serverRecordsActor?: boolean;
   lineKey: string;
   onBack: () => void;
   /** Where the back link goes ("evidence", "dashboard", ...); defaults to evidence. */
@@ -51,8 +59,10 @@ const CATEGORY_LABELS: Record<string, string> = {
   biogenic: "Biogenic CO₂",
 };
 
-export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, readings, revision, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
-  const assign = useAssignTask();
+export function SupportingSchedule({ engagementId, engagement, onSaveAsk, serverRecordsActor = false, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, readings, revision, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
+  const [asking, setAsking] = useState<AddToRequestsTarget | null>(null);
+  const askingOpen = useStillOpen(asking);
+  const { show: flash, toast } = useToast();
   const [schedule, setSchedule] = useState<LineSchedule | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -143,8 +153,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
               </Fragment>
             ))}
           </nav>
-          {/* "<Line> · <Level 2>", unless the server's label already names the fuel. */}
-          <h1>{line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.label} · ${line.level2_label}`}</h1>
+          <h1>{scheduleName(line)}</h1>
           <p className="s1-sch-meta">
             <span className="s1-sch-meta__kind">Data point review</span>
             {year ? <span>Reporting year {year}</span> : null}
@@ -162,20 +171,17 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
             Open calculation line
             <IconArrowRight size={15} aria-hidden />
           </button>
-          {assign ? (
+          {engagement && onSaveAsk ? (
             <button
               className="s1-button"
               type="button"
-              onClick={() => {
-                const name = line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.label} · ${line.level2_label}`;
-                assign({ kind: "Data point line", label: name, target: { kind: "line", item_id: line.key }, title: `Review ${name}` });
-              }}
+              onClick={() => setAsking(lineTarget(line, year, engagement))}
             >
-              Assign to…
+              Add to request
             </button>
           ) : null}
           {/* Internal notes on this calculation line: the same thread as its row on Verification. */}
-          <NoteButton target={{ type: "calc_line", key: line.key }} name={line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.label} · ${line.level2_label}`} />
+          <NoteButton target={{ type: "calc_line", key: line.key }} name={scheduleName(line)} />
           {schedule.calculated === false ? (
             <p id="s1-sch-notcalc" className="s1-muted s1-sch-notcalc">
               {schedule.calculation_blocked
@@ -210,11 +216,51 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
       </section>
 
       <LineHistory history={schedule.history} total={schedule.history_total} />
+
+      {asking && engagement && onSaveAsk ? (
+        <AddToRequestsModal
+          target={asking}
+          engagement={engagement}
+          serverRecordsActor={serverRecordsActor}
+          onCancel={() => setAsking(null)}
+          onAdd={(draft) => {
+            const mine = asking;
+            return andThen(onSaveAsk(draft), () => {
+              if (!askingOpen(mine)) return;
+              setAsking(null);
+              flash("Added to requests · not yet sent");
+            });
+          }}
+        />
+      ) : null}
+      {toast}
     </section>
   );
 }
 
 /* =============================== helpers =============================== */
+
+/** "<Line> · <Level 2>", unless the server's label already names the fuel. */
+const scheduleName = (line: LineSchedule["line"]) =>
+  line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.label} · ${line.level2_label}`;
+
+/** The line, as the Add to requests window's target. */
+function lineTarget(line: LineSchedule["line"], year: string | null, engagement: EngagementConfig): AddToRequestsTarget {
+  const name = scheduleName(line);
+  const facility = engagement.facilities.find((f) => f.facilityId === line.facility_id)?.name ?? null;
+  const period = year ? `FY ${year}` : null;
+  return {
+    origin: "calculation_line",
+    lineKey: line.key,
+    itemLabel: name,
+    facilityName: facility,
+    period,
+    headerLine: name,
+    defaultType: "clarify",
+    // The line's name often carries the facility already: it is not said twice.
+    prefill: `${[name, facility && name.includes(facility) ? null : facility, period].filter(Boolean).join(" · ")}: `,
+  };
+}
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const ACTION_WORDS: Record<Exclude<ScheduleHistoryEntry["action"], "extracted">, string> = {

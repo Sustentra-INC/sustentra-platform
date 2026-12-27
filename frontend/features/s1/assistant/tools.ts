@@ -267,13 +267,13 @@ const REFERENCE: Record<string, string> = {
     "gives a negative-form conclusion: nothing has come to the verifier's attention that the statement is materially " +
     "misstated. Evidence is still traced to source for the lines the verification plan selects.",
   emission_factors:
-    "Factors used: 2025 GHG Emission Factors Hub for fuels, for example natural gas 53.06 kg CO2, 1 g CH4 and 0.1 g N2O " +
-    "per MMBtu; diesel 10.21 kg CO2 per gallon. Electricity, location-based: eGRID2023 subregion factors (for example NWPP " +
-    "for Oregon and Washington, CAMX for California). GWPs: IPCC AR5 (CH4 28, N2O 265).",
+    "Factors come from the emission factor source accepted on Methodology review for each scope, and GWPs from the GWP " +
+    "set accepted there. There is no default source or set: until one is accepted, the figures that need it stay empty. " +
+    "Show working names the table and row of every factor used.",
   refrigerants:
     "Refrigerant emissions use the GHG Protocol material balance: (P_N − C_N) + P_S + (C_D − R_D), the refrigerant in new " +
     "equipment minus its capacity, plus refrigerant added in service, plus the capacity of retired equipment minus what was " +
-    "recovered from it, times the refrigerant's GWP (R-404A: 3,943 under AR5). CFCs and HCFCs are reported separately.",
+    "recovered from it, times the refrigerant's GWP. CFCs and HCFCs are reported separately.",
   coverage:
     "Coverage shows what can and cannot be checked with the evidence held. Present: the evidence and reviewed values " +
     "a check needs are in. Missing: something is missing, and a request to the client can be raised. Not applicable " +

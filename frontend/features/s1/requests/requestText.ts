@@ -19,10 +19,13 @@ export function requestWords(text: string, documents: (string | null | undefined
 
 /** The second line of a request row: document, facility, period, each once. */
 export function requestSubject(ask: Ask, file: string | null): string[] {
-  const document = file ?? (ask.source.origin === "data_point" ? ask.source.itemLabel : "Added from Requests");
+  const { origin, itemLabel, facilityName } = ask.source;
+  const document = file ?? (origin === "data_point" || origin === "calculation_line" ? itemLabel : "Added from Requests");
+  // A calculation line's name often carries its facility already.
+  const facility = origin === "calculation_line" && facilityName && itemLabel.includes(facilityName) ? null : facilityName;
   const period = ask.source.period && ask.source.period !== "period not yet known" ? readablePeriod(ask.source.period) : null;
   const seen = new Set<string>();
-  return [document, ask.source.facilityName, period].filter((part): part is string => {
+  return [document, facility, period].filter((part): part is string => {
     if (!part) return false;
     const key = part.trim().toLowerCase();
     if (!key || seen.has(key)) return false;

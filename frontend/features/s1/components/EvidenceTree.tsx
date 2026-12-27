@@ -2,7 +2,7 @@
 
 import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { ChevronRight, PanelsTopLeft, Plus } from "lucide-react";
-import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconLock, IconPlus, IconTag, IconTrash } from "./icons";
+import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconLock, IconPlus, IconSend, IconTag, IconTrash } from "./icons";
 
 import { Dropdown } from "./Dropdown";
 import { useWindowedRows } from "../hooks/useWindowedRows";
@@ -77,6 +77,11 @@ export interface EvidenceTreeProps {
   openIds: string[] | null;
   onOpenIdsChange: (ids: string[]) => void;
   onOpenExtraction: (documentId: string, lineKey?: string) => void;
+  /** Opens the Add to requests window for a document. */
+  onAddToRequest: (documentId: string) => void;
+  /** Whether a document is already in a request; its menu then offers "View in requests". */
+  hasRequest?: (documentId: string) => boolean;
+  onOpenRequests?: () => void;
   onOpenSchedule: (lineKey: string) => void;
   onOpenSetup?: () => void;
   /** Opens Methodology review, where the facts read from a summary document are and where it can be read. */
@@ -391,7 +396,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         isOpen={menuId === id}
         onOpenChange={(o) => setMenuId(o ? id : null)}
         entries={[
-          { label: "Open document", action: open, icon: <IconDocument size={16} /> },
+          // Nobody raises a second request by accident: a document already in one says so here.
+          ...(props.hasRequest?.(doc.document_id)
+            ? [{ label: "View in requests", action: () => props.onOpenRequests?.(), icon: <IconSend size={16} /> }]
+            : []),
           ...(assign
             ? [{
                 label: "Assign to…",
@@ -490,7 +498,19 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         ) : (
           <span className="s1-et-doc__vals">{docValues(doc, section)}</span>
         )}
-        {menu}
+        <span className="s1-et-actions">
+          <button
+            className="s1-button s1-button--icon"
+            type="button"
+            aria-label={`Add to request for ${doc.file_name}`}
+            title="Add to request"
+            disabled={!props.writesEnabled}
+            onClick={() => props.onAddToRequest(doc.document_id)}
+          >
+            <IconSend size={18} aria-hidden />
+          </button>
+          {menu}
+        </span>
       </div>
     );
   }
@@ -675,7 +695,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     );
   }
 
-  /** Block 1: its folders (one level) first, then the documents at its top. */
+  /** Block 1: the documents at its top (in no folder) first, so none reads as part of a folder, then the folders (one level). */
   function summaryBody() {
     const loose = summary.filter((d) => !d.folder_id);
     const shownFolders = [...folderList]
@@ -684,6 +704,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     if (!summary.length && !shownFolders.length) return <p className="s1-et-none">No summary documents yet.</p>;
     return (
       <>
+        {loose.length ? docList(loose, BLOCK_SUMMARY, tree?.blocks.summary_superseded) : null}
         {shownFolders.map((folder) => {
           const id = `folder:${folder.folder_id}`;
           const inside = summary.filter((d) => d.folder_id === folder.folder_id);
@@ -715,7 +736,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             </Fold>
           );
         })}
-        {loose.length ? docList(loose, BLOCK_SUMMARY, tree?.blocks.summary_superseded) : null}
       </>
     );
   }
@@ -846,7 +866,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           onToggle={toggle}
           title="Summary documents and workbook"
           dot={dotOf(tree.blocks.summary_pendingFromRequests)}
-          tag="Company-prepared, not source evidence"
+          tag="Company-level methodology and calculation documents"
           counts={tree.blocks.summary_counts}
           countOnly
           className="s1-et-node--sumrow"
@@ -935,8 +955,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         </Fold>
       ) : null}
 
-      {/* Set aside is of either kind of document, so it shows on both tabs, last. */}
-      <Fold id="b:set-aside" depth={0} open={isOpen("b:set-aside")} onToggle={toggle} title="Set aside" subtitle="Withdrawn, duplicate or replaced: not used in any line">
+      {/* Excluded documents are of either kind, so it shows on both tabs, last. */}
+      <Fold id="b:set-aside" depth={0} open={isOpen("b:set-aside")} onToggle={toggle} title="Excluded documents" subtitle="Withdrawn, duplicate or replaced: not used in any line">
         {tree.set_aside.length ? (
           <div className="s1-et-docs">
             {tree.set_aside.map((d) => (
@@ -1291,7 +1311,7 @@ function Fold({
 }) {
   return (
     <section className={`s1-et-node s1-et-node--d${depth}${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}>
-      <div className="s1-et-head">
+      <div className={`s1-et-head${countOnly && counts && !locked ? " s1-et-head--count" : ""}`}>
         <button className="s1-et-toggle" type="button" aria-expanded={open} onClick={() => onToggle(id)}>
           <ChevronRight className="s1-et-caret" aria-hidden />
           {icon ? <span className="s1-et-icon" aria-hidden>{icon}</span> : null}
@@ -1312,7 +1332,6 @@ function Fold({
             <span className="s1-et-n">
               {counts.documents} {counts.documents === 1 ? "document" : "documents"}
             </span>
-            {countOnly ? <span className="s1-et-fill s1-et-fill--count" /> : null}
             {countOnly ? null : <span className="s1-ws-gr__bar s1-et-bar-track" aria-hidden>
               {/* A zero count draws nothing: a segment keeps a minimum width, so it would show as a stub. */}
               {counts.accepted > 0 ? <span className="s1-ws-gr__seg s1-ws-gr__seg--resolved" style={{ flexGrow: counts.accepted }} /> : null}

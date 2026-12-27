@@ -160,6 +160,7 @@ function Harness({ tab: firstTab = "supporting", ...over }: Partial<EvidenceTree
       openIds={open}
       onOpenIdsChange={setOpen}
       onOpenExtraction={vi.fn()}
+      onAddToRequest={vi.fn()}
       onOpenSchedule={vi.fn()}
       onMovePlacement={vi.fn().mockResolvedValue(undefined)}
       onCreateLine={vi.fn().mockResolvedValue(undefined)}
@@ -188,7 +189,7 @@ describe("the Evidence tree", () => {
     // two tabs; Supporting evidence is selected, with Block 2 above its scopes
     expect(await screen.findByRole("tab", { name: "Summary documents and workbook" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Supporting evidence" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByText("Company-prepared, not source evidence")).toBeNull();
+    expect(screen.queryByText("Company-level methodology and calculation documents")).toBeNull();
     expect(screen.getByText("Unassigned documents")).toBeInTheDocument();
     expect(screen.getByText("System could not identify these")).toBeInTheDocument();
     expect(screen.getByText("Scope 1")).toBeInTheDocument();
@@ -201,7 +202,7 @@ describe("the Evidence tree", () => {
     expect(screen.getAllByText("1 document").length).toBeGreaterThan(0);
     expect(screen.getByText("Added by J. Park \u00b7 Nov 4")).toBeInTheDocument();
     expect(screen.getByText("Also in Scope 2 › Purchased energy › Electricity › Kent")).toBeInTheDocument();
-    expect(screen.getByText("Set aside")).toBeInTheDocument();
+    expect(screen.getByText("Excluded documents")).toBeInTheDocument();
   });
 
   it("says why an exact copy is set aside, with the original's name opening that document", async () => {
@@ -223,7 +224,7 @@ describe("the Evidence tree", () => {
     };
     const onOpenExtraction = vi.fn();
     render(<Harness onOpenExtraction={onOpenExtraction} />);
-    const title = await screen.findByText("Set aside");
+    const title = await screen.findByText("Excluded documents");
     await expandAll();
     const section = title.closest("section") as HTMLElement;
     expect(within(section).getByText("Exact copy of", { exact: false })).toBeInTheDocument();
@@ -232,10 +233,10 @@ describe("the Evidence tree", () => {
     expect(onOpenExtraction).toHaveBeenCalledWith("orig");
   });
 
-  it("shows Set aside with None yet when nothing is set aside", async () => {
+  it("shows Excluded documents with None yet when nothing is excluded", async () => {
     mocks.byPath = { [TREE_PATH]: { ...TREE, set_aside: [] } };
     render(<Harness />);
-    const title = await screen.findByText("Set aside");
+    const title = await screen.findByText("Excluded documents");
     await expandAll();
     expect(within(title.closest("section") as HTMLElement).getByText("None yet")).toBeInTheDocument();
   });
@@ -522,7 +523,7 @@ describe("the Evidence tree", () => {
     expect(mocks.calls.some((c) => c.path === `${TREE_PATH}?facility_id=FAC-PL02`)).toBe(true);
     expect(screen.queryByRole("button", { name: "feb.pdf" })).toBeNull();
     expect(screen.queryByText("Scope 2")).toBeNull();
-    expect(screen.queryByText("Company-prepared, not source evidence")).toBeNull();
+    expect(screen.queryByText("Company-level methodology and calculation documents")).toBeNull();
     // The counts are the server's, and a row can still be closed while the filter is on.
     expect(screen.getAllByText("25% accepted").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Scope 1" }));
@@ -660,7 +661,7 @@ describe("the two tabs", () => {
     expect(tab("Summary documents and workbook")).toHaveAttribute("tabindex", "-1");
     fireEvent.keyDown(tab("Supporting evidence"), { key: "ArrowLeft" });
     expect(tab("Summary documents and workbook")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Company-prepared, not source evidence")).toBeInTheDocument();
+    expect(screen.getByText("Company-level methodology and calculation documents")).toBeInTheDocument();
     expect(screen.queryByText("Scope 1")).toBeNull();
     fireEvent.keyDown(tab("Summary documents and workbook"), { key: "ArrowRight" });
     expect(tab("Supporting evidence")).toHaveAttribute("aria-selected", "true");
@@ -677,7 +678,7 @@ describe("the two tabs", () => {
     expect(screen.getByText("Unassigned documents")).toBeInTheDocument();
     fireEvent.click(tab("Summary documents and workbook"));
     expect(screen.getByText("Unassigned documents")).toBeInTheDocument();
-    expect(screen.getByText("Company-prepared, not source evidence")).toBeInTheDocument();
+    expect(screen.getByText("Company-level methodology and calculation documents")).toBeInTheDocument();
   });
 
   it("shows the facility filter on Supporting evidence only, and never filters Block 1", async () => {
@@ -691,7 +692,7 @@ describe("the two tabs", () => {
     expect(mocks.calls.some((c) => c.path === `${TREE_PATH}?facility_id=FAC-PL02`)).toBe(true);
     mocks.calls = [];
     fireEvent.click(tab("Summary documents and workbook"));
-    await screen.findByText("Company-prepared, not source evidence");
+    await screen.findByText("Company-level methodology and calculation documents");
     expect(screen.queryByLabelText("Facility")).toBeNull();
     // the filter stays set for the other tab, but the Block 1 tree is asked for whole
     await waitFor(() => expect(mocks.calls.some((c) => c.path === TREE_PATH)).toBe(true));
@@ -725,6 +726,7 @@ describe("the two tabs", () => {
           openIds={null}
           onOpenIdsChange={vi.fn()}
           onOpenExtraction={() => setVisiting(true)}
+          onAddToRequest={vi.fn()}
           onOpenSchedule={vi.fn()}
           onMovePlacement={vi.fn().mockResolvedValue(undefined)}
           onCreateLine={vi.fn().mockResolvedValue(undefined)}
@@ -758,7 +760,7 @@ describe("the blocks match the design", () => {
       expect(h.querySelector(".s1-et-bar-track")).toBeNull();
       expect(h.textContent).not.toMatch(/%/);
     }
-    expect(screen.getByText("Company-prepared, not source evidence")).toBeInTheDocument();
+    expect(screen.getByText("Company-level methodology and calculation documents")).toBeInTheDocument();
     // Source evidence still shows its bar.
     fireEvent.click(screen.getByRole("tab", { name: "Supporting evidence" }));
     expect(head("Stationary combustion").querySelector(".s1-et-bar-track")).not.toBeNull();
@@ -1681,43 +1683,85 @@ describe("the data point review", () => {
 });
 
 
-/* =============================== Assign to… =============================== */
+/* =============================== row actions =============================== */
 
-describe("Assign to… on Evidence and the data point review", () => {
-  const withAssign = (children: React.ReactNode) => (
+describe("row actions on documents and the data point review", () => {
+  beforeEach(() => {
+    mocks.byPath = { [TREE_PATH]: TREE, [SCHEDULE_PATH]: SCHEDULE };
+  });
+
+  const inAssign = (children: React.ReactNode) => (
     <AssignTaskProvider orgId="org-1" engagementId={ENG}>
       {children}
     </AssignTaskProvider>
   );
-  const dialog = () => screen.findByRole("dialog", { name: "Assign to…" });
 
-  beforeEach(() => {
-    mocks.byPath = { [TREE_PATH]: TREE, [SCHEDULE_PATH]: SCHEDULE, "/orgs/org-1/tasks/assignees": { items: [] } };
-  });
-
-  it("is on a document's menu in the Evidence tree and links to that document", async () => {
-    render(withAssign(<Harness />));
+  it("has an Add to request button on a document, and a menu with Assign to and no Open", async () => {
+    render(inAssign(<Harness />));
     await expandAll();
     const row = screen.getByRole("button", { name: "feb.pdf" }).closest(".s1-et-doc") as HTMLElement;
+    expect(within(row).getByRole("button", { name: "Add to request for feb.pdf" })).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Assign to…" }));
-    const window = await dialog();
+    const window = await screen.findByRole("dialog", { name: "Assign to…" });
     expect(window).toHaveTextContent("feb.pdf");
     expect(screen.getByLabelText("Task")).toHaveValue("Review feb.pdf");
   });
 
-  it("is not on the menu when assigning is not available", async () => {
+  it("offers no Assign to where assigning is not available, and no View in requests for a document in none", async () => {
     render(<Harness />);
     await expandAll();
-    const row = screen.getByRole("button", { name: "feb.pdf" }).closest(".s1-et-doc") as HTMLElement;
-    fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions for feb.pdf" }));
     await screen.findByRole("menuitem", { name: "Move to…" });
-    expect(screen.queryByRole("menuitem", { name: "Assign to…" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /Open|Assign|View in requests/ })).toBeNull();
   });
 
-  it("is on a document row's menu in the Evidence workspace", async () => {
+  it("says in the tree menu that a document is already in a request", async () => {
+    const onOpenRequests = vi.fn();
+    render(<Harness hasRequest={(id) => id === "feb"} onOpenRequests={onOpenRequests} />);
+    await expandAll();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for feb.pdf" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "View in requests" }));
+    expect(onOpenRequests).toHaveBeenCalled();
+  });
+
+  it("disables Add to request where nothing can be written", async () => {
+    render(<Harness writesEnabled={false} />);
+    await expandAll();
+    expect(screen.getByRole("button", { name: "Add to request for feb.pdf" })).toBeDisabled();
+  });
+
+  it("opens the Add to requests window from a tree document row", async () => {
+    render(
+      <EvidenceWorkspace
+        engagement={{ ...engagementConfig, engagementId: ENG }}
+        evidence={[{ ...manufacturerEvidence[0], documentId: "feb", filename: "feb.pdf", disposition: "active" }]}
+        asks={[]}
+        onSaveAsk={vi.fn()}
+        onEvidenceChange={vi.fn()}
+        onOpenExtraction={vi.fn()}
+        tree={{
+          view: "lines",
+          onViewChange: vi.fn(),
+          openIds: ["b:supporting", "scope:s1", "cat:s1:stationary", "l2:stationary:natural-gas", `line:${KENT.key}`],
+          onOpenIdsChange: vi.fn(),
+          facilityId: null,
+          onFacilityChange: vi.fn(),
+          onOpenSchedule: vi.fn(),
+          onMovePlacement: vi.fn(),
+          onCreateLine: vi.fn(),
+          onRenameLine: vi.fn(),
+          onDeleteLine: vi.fn(),
+        }}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Add to request for feb.pdf" }));
+    expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent("feb.pdf");
+  });
+
+  it("has the button on a document row of the document-type view, and Assign to in its menu but no Open", async () => {
     const view = render(
-      withAssign(
+      inAssign(
         <EvidenceWorkspace
           engagement={{ ...engagementConfig, engagementId: ENG }}
           evidence={manufacturerEvidence}
@@ -1731,24 +1775,69 @@ describe("Assign to… on Evidence and the data point review", () => {
     for (const head of view.container.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(head);
     const first = manufacturerEvidence.find((item) => item.disposition !== "withdrawn")!;
     fireEvent.click(screen.getAllByRole("button", { name: `Actions for ${first.filename}` })[0]);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Assign to…" }));
-    expect(await dialog()).toHaveTextContent(first.filename);
+    await screen.findByRole("menuitem", { name: "Assign to…" });
+    expect(screen.queryByRole("menuitem", { name: /^Open|Add to request/ })).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: `Add to request for ${first.filename}` })[0]);
+    expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent(first.filename);
   });
 
-  it("is on the data point review, naming the line", async () => {
-    render(withAssign(<SupportingSchedule engagementId={ENG} lineKey={KENT.key} onBack={vi.fn()} onOpenDocument={vi.fn()} onOpenCalculationLine={vi.fn()} />));
-    await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    fireEvent.click(screen.getByRole("button", { name: "Assign to…" }));
-    const window = await dialog();
-    expect(window).toHaveTextContent("Data point line");
-    expect(window).toHaveTextContent("Kent · Natural gas");
-    expect(screen.getByLabelText("Task")).toHaveValue("Review Kent · Natural gas");
+  it("PRO-81: shows the same counts on the calculation-line view, as figures with nothing to click", async () => {
+    render(
+      <EvidenceWorkspace
+        engagement={{ ...engagementConfig, engagementId: ENG }}
+        evidence={manufacturerEvidence}
+        asks={[]}
+        onSaveAsk={vi.fn()}
+        onEvidenceChange={vi.fn()}
+        onOpenExtraction={vi.fn()}
+        tree={{
+          view: "lines",
+          onViewChange: vi.fn(),
+          tab: "summary",
+          onTabChange: vi.fn(),
+          openIds: null,
+          onOpenIdsChange: vi.fn(),
+          facilityId: null,
+          onFacilityChange: vi.fn(),
+          onOpenSchedule: vi.fn(),
+          onMovePlacement: vi.fn(),
+          onCreateLine: vi.fn(),
+          onRenameLine: vi.fn(),
+          onDeleteLine: vi.fn(),
+        }}
+      />,
+    );
+    const counts = screen.getByRole("group", { name: "Document counts" });
+    expect(counts).toHaveTextContent("To review");
+    expect(counts).toHaveTextContent("New since last visit");
+    expect(counts).toHaveTextContent("Blocked");
+    expect(within(counts).queryByRole("button")).toBeNull();
   });
 
-  it("is left off the data point review where assigning is not available", async () => {
-    renderSchedule();
+  it("asks from the data point review for its line, in place of Assign to", async () => {
+    const onSaveAsk = vi.fn();
+    render(
+      inAssign(
+        <SupportingSchedule
+          engagementId={ENG}
+          lineKey={KENT.key}
+          engagement={{ ...engagementConfig, engagementId: ENG }}
+          onSaveAsk={onSaveAsk}
+          serverRecordsActor
+          onBack={vi.fn()}
+          onOpenDocument={vi.fn()}
+          onOpenCalculationLine={vi.fn()}
+        />,
+      ),
+    );
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
+    expect(screen.getByRole("button", { name: "Open calculation line" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Assign to…" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add to request" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add to requests" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add to requests" }));
+    expect(onSaveAsk).toHaveBeenCalledWith(expect.objectContaining({ origin: "calculation_line", lineKey: KENT.key, itemLabel: "Kent · Natural gas", whatIsNeeded: expect.stringMatching(/^Kent · Natural gas · FY \d{4}: $/) }));
+    expect(await screen.findByText("Added to requests · not yet sent")).toBeInTheDocument();
   });
 });
 
@@ -1782,7 +1871,8 @@ describe("Block 1 folders", () => {
     const folder = screen.getByText("Données 排放").closest("section") as HTMLElement;
     expect(within(folder).getByText("GHG workbook.xlsx")).toBeInTheDocument();
     expect(within(folder).queryByText("Facility list.xlsx")).toBeNull();
-    expect(screen.getByText("Facility list.xlsx")).toBeInTheDocument();
+    // in no folder, so it comes before the first folder and cannot read as part of one (PRO-67)
+    expect(screen.getByText("Facility list.xlsx").compareDocumentPosition(folder) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(screen.getByText("Empty one").closest("section") as HTMLElement).getByText("This folder is empty.")).toBeInTheDocument();
   });
 

@@ -12,12 +12,11 @@ import { verificationLines } from "../fixtures/verification/resultsDataset";
 import { COMPARISON_POINTS, LAYOUT_CATEGORIES, LAYOUT_NODES, LAYOUT_OUTPUTS, LAYOUT_STEPS } from "./recalcDataLayout";
 import { CALCULABLE, buildCategories, calculate, gwpOf, typeId, type Calculated } from "./recalcDataCalc";
 import { demoDecisions } from "./state";
-import { demoGwpChoice } from "./methodology";
+import { demoEfSources, demoGwpChoice } from "./methodology";
 import { monthCoverage, recordsOn } from "./linesModel";
 import { demoDecided } from "./calcTrace/decisions";
 import { withChosenMethod } from "./calcTrace/fugitive";
 
-const DEMO_EF_SOURCE = { id: "epa_ghg_hub_2025", label: "2025 GHG Emission Factors Hub", edition: "2025" };
 
 const GROUPS: GasGroup[] = ["CO2", "CH4", "N2O", "HFCs", "PFCs", "SF6", "NF3"];
 const zero = (): Record<GasGroup, GasAmount> => Object.fromEntries(GROUPS.map((g) => [g, { mass_t: 0, co2e_t: 0 }])) as Record<GasGroup, GasAmount>;
@@ -358,9 +357,41 @@ function uncountedValues(c: Calculated): NonNullable<Recalculation["uncounted_va
   return { accepted_records: documents.reduce((n, d) => n + d.accepted_records, 0), documents };
 }
 
+/** No GWP set, or no factor source for a scope, accepted: nothing that needs it is served (services/methodology_gate.py).
+ *  Refrigerants need no factor source. Electricity with two sources accepted waits for a pick (`electricity`); steam,
+ *  which only one of them supplies, does not, but the Scope 2 totals that hold electricity do. */
+function emptyCo2e(out: Recalculation, waits: { gwp: boolean; scope1: boolean; scope2: boolean; electricity: boolean }): Recalculation {
+  const needs = (scope: string) => waits.gwp || (scope.startsWith("scope1") ? waits.scope1 : scope.startsWith("scope2") ? waits.scope2 : waits.scope1 || waits.scope2);
+  for (const key of Object.keys(out.categories) as (keyof Recalculation["categories"])[]) {
+    if (key === "fugitive_refrigerants" ? waits.gwp : needs(key.startsWith("purchased") ? "scope2" : "scope1")) out.categories[key] = null;
+    if (waits.electricity && key.startsWith("purchased_electricity")) out.categories[key] = null;
+  }
+  const holdsElectricity = (key: string) => waits.electricity && (key.startsWith("scope2") || key.startsWith("inventory") || key.startsWith("purchased_electricity"));
+  for (const key of Object.keys(out.scope_totals) as (keyof Recalculation["scope_totals"])[]) if (needs(key) || holdsElectricity(key)) out.scope_totals[key] = null;
+  const scopeOf = new Map(LAYOUT_NODES.map((n) => [n.key, n.scope ?? "scope1"]));
+  for (const [key, node] of Object.entries(out.rollup?.nodes ?? {})) if (needs(scopeOf.get(key) ?? "inventory") || holdsElectricity(key)) node.co2e_t = null;
+  const waiting = (out.rollup?.final_outputs ?? []).filter((o) => {
+    const node = LAYOUT_OUTPUTS.find((l) => l.key === o.key)?.node ?? "";
+    return needs(scopeOf.get(node) ?? "inventory") || holdsElectricity(node);
+  });
+  const keys = new Set(waiting.map((o) => o.key));
+  for (const item of [...out.comparisons.filter((c) => keys.has(c.key)), ...waiting]) {
+    Object.assign(item, { status: "not_recalculated", recalculated: null, difference: null, difference_pct: null });
+  }
+  for (const line of out.calculation_lines ?? []) {
+    const toward = line.counts_toward;
+    const wait = toward === "fugitive" ? waits.gwp : needs(toward === "stationary" || toward === "mobile" ? "scope1" : "scope2")
+      || (waits.electricity && toward === "purchased_energy" && line.level2_key === "electricity");
+    if (wait && line.results) Object.assign(line.results, { sum_co2e_t: null, total_co2e_t: null });
+  }
+  return out;
+}
+
 export function buildRecalculation(engagementId: string): Recalculation {
   const c = calculate();
   const gwpChoice = demoGwpChoice(engagementId);
+  const scope1 = demoEfSources(engagementId, "factor:scope1");
+  const scope2 = demoEfSources(engagementId, "factor:scope2");
   const categories = buildCategories(c);
   const reported = defaultReported(c);
   const rollup = buildRollup(c, reported);
@@ -375,11 +406,11 @@ export function buildRecalculation(engagementId: string): Recalculation {
   };
   const fill = (key: string) => categories[key as keyof typeof categories] ?? null;
   void typeId;
-  return {
+  const out: Recalculation = {
     engagement_id: engagementId,
-    gwp_set: gwpChoice.blocked ? null : c.inputs.gwp_set, gwp_label: gwpChoice.label, gwp_blocked: gwpChoice.blocked, gwp_row: gwpChoice.row,
-    // The demo calculates every scope on the one source it has (verification.md, ef_sources_used).
-    ef_sources_used: { scopes: { scope1: [DEMO_EF_SOURCE], scope2_location: [DEMO_EF_SOURCE], scope2_market: [DEMO_EF_SOURCE] }, categories: {} },
+    gwp_set: gwpChoice.set, gwp_label: gwpChoice.label, gwp_blocked: gwpChoice.blocked, gwp_row: gwpChoice.row,
+    // The sources accepted on Methodology review (verification.md, ef_sources_used); none accepted: [].
+    ef_sources_used: { scopes: { scope1, scope2_location: scope2, scope2_market: scope2 }, categories: {} },
     gwp_refrigerant_set: gwpChoice.refrigerantSet, gwp_refrigerant_row: gwpChoice.refrigerantRow, gwp_info: gwpChoice.info,
     reporting_period: { start: c.model.period.start, end: c.model.period.end }, tolerance_pct: c.inputs.tolerance_pct,
     categories: {
@@ -398,4 +429,5 @@ export function buildRecalculation(engagementId: string): Recalculation {
     calculation_lines: c.lines.map((l) => ({ ...withChosenMethod(l.line, demoDecided(engagementId, l.line.key)), locked: false })), calculation_unplaced: [],
     calculation_line_inputs: { consolidated_shares: c.inputs.shares, unknown_line_keys: [], unknown_facility_ids: [] },
   };
+  return emptyCo2e(out, { gwp: !gwpChoice.set, scope1: !scope1.length, scope2: !scope2.length, electricity: scope2.length > 1 });
 }

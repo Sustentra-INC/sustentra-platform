@@ -65,6 +65,7 @@ function Tree({ onPlace }: { onPlace?: (documentId: string, facilityId: string) 
       openIds={["b:supporting-unassigned", "b:supporting"]}
       onOpenIdsChange={vi.fn()}
       onOpenExtraction={vi.fn()}
+      onAddToRequest={vi.fn()}
       onOpenSchedule={vi.fn()}
       onMovePlacement={vi.fn().mockResolvedValue(undefined)}
       onPlaceOnFacility={onPlace}

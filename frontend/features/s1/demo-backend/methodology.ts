@@ -251,6 +251,20 @@ function stateFor(engagementId: string): State {
   return state;
 }
 
+/** The factor sources the demo holds values for, by the name a Methodology review row gives. */
+const DEMO_EF_SOURCES = [
+  { id: "epa_ghg_hub_2025", label: "2025 GHG Emission Factors Hub", edition: "2025", named: /2025.*emission factors? hub/i, scopes: ["factor:scope1", "factor:scope2"] },
+  { id: "egrid_2023", label: "eGRID2023", edition: "2023", named: /egrid\s*2023/i, scopes: ["factor:scope2"] },
+];
+
+/** The accepted sources of one scope's factor rows (none accepted, or none the demo holds: empty, never a default). */
+export function demoEfSources(engagementId: string, group: "factor:scope1" | "factor:scope2"): { id: string; label: string; edition: string }[] {
+  const named = stateFor(engagementId).records
+    .filter((r) => r.fieldId.startsWith(group) && r.decision?.status === "accepted")
+    .map((r) => String((r.decision?.value as Record<string, unknown> | null)?.database ?? ""));
+  return DEMO_EF_SOURCES.filter((s) => s.scopes.includes(group) && named.some((n) => s.named.test(n))).map(({ id, label, edition }) => ({ id, label, edition }));
+}
+
 /** The GWP choice of the demo's Methodology review, by the server's rule (services/methodology_gwp.py): the
  *  general set drives; a set limited to refrigerants drives only those; one embedded in third-party factors is
  *  information; two different general sets block; "Not stated" is taken as 100-year and labelled assumed. */
@@ -272,8 +286,8 @@ const useOf = (note: unknown): "general" | "refrigerants" | "embedded" =>
       : "general";
 
 export function demoGwpChoice(engagementId: string): DemoGwpChoice {
-  const DEFAULT = "AR5 (default)";
-  const base: DemoGwpChoice = { set: "AR5", refrigerantSet: "AR5", label: DEFAULT, blocked: null, row: null, refrigerantRow: null, info: [] };
+  const NOT_SET = "GWP set not accepted in Methodology review";
+  const base: DemoGwpChoice = { set: null, refrigerantSet: null, label: NOT_SET, blocked: null, row: null, refrigerantRow: null, info: [] };
   const block = (message: string, label = message): DemoGwpChoice => ({ ...base, set: null, refrigerantSet: null, label, blocked: message });
   const state = stateFor(engagementId);
   const order = state.records.filter((r) => r.fieldId === "gwp" || r.fieldId.startsWith("gwp:"));
@@ -303,7 +317,7 @@ export function demoGwpChoice(engagementId: string): DemoGwpChoice {
   if (main) Object.assign(out, { set: main.v.set, refrigerantSet: main.v.set, row: main.id, refrigerantRow: main.id, label: label(main) });
   if (sub) {
     Object.assign(out, { refrigerantSet: sub.v.set, refrigerantRow: sub.id });
-    if (!main) out.label = `${DEFAULT} for fuels and electricity; ${label(sub)} for refrigerants`;
+    if (!main) out.label = `${NOT_SET} for fuels and electricity; ${label(sub)} for refrigerants`;
     else if (sub.v.set !== main.v.set) out.label = `${out.label} for fuels and electricity; ${label(sub)} for refrigerants`;
   }
   return out;

@@ -29,7 +29,6 @@ from backend.app.core.config import get_settings
 from backend.app.core.db import get_db_session
 from backend.app.reference import egrid_zip
 from backend.app.reference.emission_factor_loader import (
-    DEFAULT_GWP_SET,
     GWP_SETS,
     default_emission_factor_reference,
     emission_factor_sources,
@@ -413,7 +412,6 @@ def recalculation_reference(user: CurrentUser = Depends(s1_reader)) -> dict:
         "dataset": ref.dataset,
         "ef_sources": emission_factor_sources(),  # additive: every source a calculation can read, by id
         "gwp_sets": list(GWP_SETS),
-        "default_gwp_set": DEFAULT_GWP_SET,
         "egrid_subregions": ref.egrid_subregions(),
         "stationary_fuels": ref.stationary_fuel_types(),
         "mobile_fuels": [row["fuel_type"] for row in ref.data["mobile_co2"]],

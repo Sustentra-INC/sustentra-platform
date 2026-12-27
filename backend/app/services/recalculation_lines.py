@@ -32,11 +32,12 @@ import math
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
+from collections.abc import Mapping
 
 from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant
 from backend.app.reference.emission_factor_loader import (
-    DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference, emission_factor_source,
+    DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference, emission_factor_source, source_supplies,
 )
 from backend.app.services import calculation_lines as cl
 from backend.app.services import consolidation_basis as basis
@@ -46,6 +47,7 @@ from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
 )
+from backend.app.services.calc_trace.model import Choice, ChoiceOption
 from backend.app.services.calc_trace._line import normalise_unit
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace.decisions import Figures
@@ -94,6 +96,7 @@ class DecidedLine:
     decided: Decided
     figures: Figures
     before: dict[str, Any] = field(default_factory=dict)
+    source: str | None = None  # the emission factor source its run is on (stationary and mobile)
 
     def write(self, tolerance: float) -> None:
         """The decided figures on the line: its results, the difference to the company and to the reported total,
@@ -218,6 +221,7 @@ class Built:
     # BE-11b: open items about the shares (a facility with no entity yet, a record moved off an excluded facility),
     # for the recalculation to count among its needs_input before it totals.
     share_items: list[dict[str, Any]] = field(default_factory=list)
+    sources: dict[int, str] = field(default_factory=dict)  # ``id(line)`` -> the source a stationary line is on
 
 
 _DIMENSION_RANK = {"MMBtu": 0, "gal": 1, "scf": 1, "short_ton": 2}  # energy first, then volume, then mass
@@ -324,9 +328,9 @@ class _Builder:
         self.line_decisions = line_decisions or {}
         self.decided: list[DecidedLine] = []
         self._forced_records: dict[str, dict[str, Any]] = {}  # a decision POST's heat content, as if stored
-        self._forced_source: dict[str, str] = {}  # a decision POST's pick, worked in the run that checks it
+        self._forced_source: dict[str, str | None] = {}  # a decision POST's pick, worked in the run that checks it
         self.setup_facilities: dict[str, dict[str, Any]] = {}  # Setup facility by anchor id (electricity's ZIP code)
-        self.ref = ref
+        self.ref = self._base_ref = ref  # ``ref`` is the line's source view while a line other than stationary is made
         self.ledger = ledger
         self.inputs = inputs
         self.tolerance = tolerance
@@ -334,6 +338,7 @@ class _Builder:
         self.gwp = {gas: self._gwp(gas) for gas in calc.GASES}
         self.needs_input: list[dict[str, Any]] = []
         self.parts: dict[int, list[tuple[tuple[str, ...], dict[str, float], float]]] = {}
+        self.sources: dict[int, str] = {}
         # (fuel, base) -> everything the category counted of it, to tell a line that holds all of a fuel
         self.fuel_totals: dict[tuple[str, ...], float] = {}
         for c in ledger.contributions:
@@ -342,7 +347,7 @@ class _Builder:
                     c.counted, c.unit, c.sub[1])
 
     def _gwp(self, gas: str) -> dict[str, Any]:
-        factor = self.ref.gwp(gas, self.inputs.gwp_set)
+        factor = self.ref.gwp(gas, self.inputs.gwp_set, source="combustion")
         return {"value": factor.value, "source": factor.source}
 
     # --- one calculator run ---------------------------------------------------------------------
@@ -362,16 +367,54 @@ class _Builder:
         return stationary.matching_hhv(self.heat_records(bucket), source, sub[0], sub[1],
                                        [c for c in bucket.contribs if c.sub == sub], theirs)
 
-    def line_source(self, bucket: _Bucket) -> str:
-        """The emission factor source a stationary line is calculated on (BE-11e): the one a reviewer moved it to
-        (``ef_source`` decision on the line, or the pick a decision POST is checking), else the scope's."""
+    def line_pin(self, bucket: _Bucket) -> str | None:
+        """The source a reviewer picked on the line (``ef_source`` decision, or the pick a decision POST is checking)."""
 
         key = bucket.line.key if bucket.line is not None else None
         if key is None:
-            return self.inputs.ef_source
+            return None
         if key in self._forced_source:
             return self._forced_source[key]
-        return ef_source.line_override(self.line_decisions.get(key)) or self.inputs.ef_source
+        return ef_source.line_override(self.line_decisions.get(key))
+
+    def line_source(self, bucket: _Bucket) -> tuple[str, str | None, str | None]:
+        """(source, flag, why) the line is calculated on: ``NO_SOURCE`` with why when it has none."""
+
+        return ef_source.line_source(self.inputs.ef_choice, bucket.family, self.line_pin(bucket))
+
+    def _source_shown(self, bucket: _Bucket) -> dict[str, Any]:
+        """The line's ``ef_source``: what it is calculated on, what it would follow with no pick, and why it has none."""
+
+        source, flag, why = self.line_source(bucket)
+        pin = self.line_pin(bucket)
+        default = ef_source.line_source(self.inputs.ef_choice, bucket.family, None)[0]
+        code = flag if flag == ef_source.NOT_ACCEPTED_FLAG else ef_source.line_flag(flag)
+        return {"id": source or None, "scope_default": default or None,
+                "chosen_by": "reviewer" if pin is not None and pin != default else "default",
+                **({"flag": code} if code else {}), **({"message": why} if why else {})}
+
+    def _source_pick(self, bucket: _Bucket, shown: Mapping[str, Any]) -> Choice | None:
+        """The source choice of a line other than stationary (which has its own): only where there is something to
+        pick (several accepted sources supply the table) or a pick to show."""
+
+        table = ef_source.FAMILY_TABLE[bucket.family]
+        scope = "s1" if bucket.family == "mobile" else "s2"
+        choice = self.inputs.ef_choice[scope]
+        accepted = choice["accepted_source_ids"]
+        supplying = [s for s in accepted if source_supplies(s, table)]
+        if len(supplying) < 2 and self.line_pin(bucket) is None:
+            return None
+        options = []
+        for source_id in ef_source.SOURCE_IDS:
+            why = (ef_source.not_accepted_why(source_id) if source_id not in accepted
+                   else None if source_supplies(source_id, table)
+                   else f"{ef_source.label_of(source_id)} has no factors for this line.")
+            code = None if why is None else (ef_source.NOT_ACCEPTED_FLAG if source_id not in accepted
+                                              else ef_source.NO_FACTOR)
+            options.append(ChoiceOption(source_id, ef_source.label_of(source_id), available=why is None,
+                                        why_unavailable=why, code=code))
+        return Choice(ef_source.CHOICE_ID, "Emission factor source", options,
+                      chosen=shown["scope_default"] or "")
 
     def run_sub(self, bucket: _Bucket, sub: tuple[str, ...], contribs: list[Contribution],
                 group: calc.VehicleGroup | None, source: str = DEFAULT_SOURCE_ID) -> _Sub:
@@ -429,8 +472,8 @@ class _Builder:
         """R-4: True when the source chosen for Scope 2 has no factor table for this family (nothing is worked)."""
 
         table = {"electricity": scope2_source.ELECTRICITY, "steam": scope2_source.THERMAL}.get(family)
-        return table is not None and isinstance(self.ref, scope2_source.Scope2Reference) and scope2_source.lacks(
-            self.ref.source_id, table)
+        return table is not None and isinstance(self.ref, scope2_source.SourceView) \
+            and bool(self.ref.source_id) and scope2_source.lacks(self.ref.source_id, table)
 
     def _no_figure_line(self, bucket: _Bucket, share_pct: float, reason: str = "") -> dict[str, Any]:
         """A line whose accepted records net to 0 or below (BE-11k): its Step 1 rows stay, so the credit can be found,
@@ -463,6 +506,19 @@ class _Builder:
             "flags": [why], "inputs_incomplete": True}
 
     def assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+        """One line. A line other than stationary reads its factors from its own source (a stationary line's source
+        goes on the calculator's items: ``run_sub``)."""
+
+        if bucket.family not in ef_source.FAMILY_TABLE or bucket.family == "stationary":
+            return self._assemble(bucket, share_pct)
+        base = self.ref
+        self.ref = scope2_source.view(self._base_ref, self.line_source(bucket)[0])
+        try:
+            return self._assemble(bucket, share_pct)
+        finally:
+            self.ref = base
+
+    def _assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         family = bucket.family
         if (bucket.line is not None and bucket.line.key in self.ledger.no_figure) or (
                 family == "steam" and bucket.contribs and bucket.contribs[0].sub[0] in self.ledger.steam_no_figure):
@@ -474,6 +530,8 @@ class _Builder:
             return self._finish(made, family, bucket, None, (str(made["smb"]["gas"]),))
         if family == "steam":  # one facility's purchased steam (``calc_trace/steam``)
             made = self._steam_line(bucket, share_pct)
+            if self.line_source(bucket)[2] or self.line_pin(bucket) is not None:
+                made["ef_source"] = self._source_shown(bucket)
             return self._finish(made, family, bucket, None, (str(made["steam"]["facility"]),))
         subs_order: list[tuple[str, ...]] = []
         for sub in [c.sub for c in bucket.contribs] + list(bucket.groups):
@@ -487,14 +545,14 @@ class _Builder:
             flags.add("no_evidence")
             subs_order = subs_order or [self._empty_sub(bucket)]
         subs: list[_Sub] = []
-        source = self.line_source(bucket) if family == "stationary" else DEFAULT_SOURCE_ID
+        source = self.line_source(bucket)[0] if family == "stationary" else DEFAULT_SOURCE_ID
         issue: dict[str, Any] | None = None
         failed: list[dict[str, Any]] = []  # G2: the runs that could not be calculated, for the trace's blocking list
         for sub in subs_order:
             mine = [c for c in bucket.contribs if c.sub == sub]
             try:
                 subs.append(self.run_sub(bucket, sub, mine, bucket.groups.get(sub), source))
-            except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError):
+            except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError) as exc:
                 flags.add("calculation_failed")  # the line stays, with what could be calculated
                 printed = ", ".join(sorted({c.unit for c in mine}))
                 where = f"{sub[0]} in {printed or sub[-1]}" if len(sub) > 1 else "This line"
@@ -508,7 +566,8 @@ class _Builder:
                             why = ef_source.mixed_line_why(why, source, sub[0], printed)
                         issue = ef_source.issue(source, sub[0], sub[1], why, str(found.missing), hhv)
                         flags.add(ef_source.reason_of(found.missing))
-                failed.append({"sub": list(sub), "why": why,
+                no_factor = issue is not None or isinstance(exc, EmissionFactorNotFoundError)
+                failed.append({"sub": list(sub), "why": why, **({"no_factor": True} if no_factor else {}),
                                "message": why if why.startswith(where) else f"{where}: {why}"})
         line = bucket.line
         for s in subs:
@@ -548,12 +607,10 @@ class _Builder:
             self._company_and_reported(out, bucket, subs, share_pct)
         out["flags"] = sorted(flags | set(out["flags"]))
         if family == "stationary":  # BE-11e: the source the line is calculated on, and why it could not be
-            pinned = source != self.inputs.ef_source
-            unconfirmed = None if pinned else self.inputs.ef_source_flag  # a pin is a reviewer's own decision
-            out["ef_source"] = {"id": source, "scope_default": self.inputs.ef_source,
-                                "chosen_by": "reviewer" if pinned else "default",
-                                **({"flag": unconfirmed} if unconfirmed else {}),
-                                **({"issue": issue} if issue is not None else {})}
+            out["ef_source"] = {**self._source_shown(bucket), **({"issue": issue} if issue is not None else {})}
+        elif family in ef_source.FAMILY_TABLE and (
+                self.line_source(bucket)[2] or self.line_pin(bucket) is not None):
+            out["ef_source"] = self._source_shown(bucket)
         if family == "stationary":  # BE-11a: the figures after the consolidated share, beside the pre-share ones
             out["results"]["share_adjusted"] = share_adjusted(
                 out["results"]["mass_t"], out["results"]["gas_co2e_t"], share_pct,
@@ -561,6 +618,8 @@ class _Builder:
         if failed:
             out["failed_runs"] = failed  # G2: additive; the trace lists them as blocking
         self.parts[id(out)] = [(s.sub, dict(s.result.mass_t), float(s.result.biogenic_co2_t)) for s in subs]
+        if family == "stationary":
+            self.sources[id(out)] = source
         return self._finish(out, family, bucket, primary, primary.sub if primary is not None else None)
 
     def _finish(self, out: dict[str, Any], family: str, bucket: _Bucket, primary: _Sub | None,
@@ -580,13 +639,13 @@ class _Builder:
                     # a heat content moves a source's Eq. 2: the line is calculated again with it
                     self._forced_records[line.key] = {self.proposal.stream: made}
                     return self.assemble(bucket, float(out["consolidated_share_pct"]))
-                if family == "stationary" and self.proposal.stream == ef_source.STREAM \
+                if family in ef_source.FAMILY_TABLE and self.proposal.stream == ef_source.STREAM \
                         and line.key not in self._forced_source:
                     # a source pick moves the line's factors, so the line is calculated again on it (its category
                     # follows from the lines as it does for a stored pick)
-                    self._forced_source[line.key] = ef_source.line_override({self.proposal.stream: made}) \
-                        or self.inputs.ef_source
-                    if self._forced_source[line.key] != out["ef_source"]["id"]:
+                    before = self.line_source(bucket)[0]
+                    self._forced_source[line.key] = ef_source.line_override({self.proposal.stream: made})
+                    if self.line_source(bucket)[0] != before:
                         return self.assemble(bucket, float(out["consolidated_share_pct"]))
         # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
         company_default = family == "stationary" and line is not None and any(
@@ -603,8 +662,9 @@ class _Builder:
             if self.with_traces:
                 out["trace"] = decided.trace
             if decided.figures is not None and sub is not None:
-                self.decided.append(DecidedLine(out, family, sub, float(out["step2"]["result"]["quantity"]),
-                                                decided, decided.figures))
+                self.decided.append(DecidedLine(
+                    out, family, sub, float(out["step2"]["result"]["quantity"]), decided, decided.figures,
+                    source=self.line_source(bucket)[0] if family in ("stationary", "mobile") else None))
         elif self.with_traces:  # opt-in: the default response carries no trace key at all
             out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
         return out
@@ -626,7 +686,7 @@ class _Builder:
             gwp = self.ledger.refrigerant_gwp.get(gas)
             if gwp is None and not by_gas:  # the company's figures, no evidence: the reference GWP, when it has one
                 try:
-                    found = self.ref.gwp(gas, gwp_set)
+                    found = self.ref.gwp(gas, gwp_set, source="fugitive_refrigerants")
                     gwp = {"value": found.value, "source": found.source}
                 except EmissionFactorNotFoundError:
                     gwp = None
@@ -735,9 +795,17 @@ class _Builder:
     def _context(self, family: str, bucket: _Bucket, primary: _Sub | None,
                  out: dict[str, Any] | None = None) -> dict[str, Any]:
         context: dict[str, Any] = {}
+        picked: dict[str, Any] = {}
+        if family in ef_source.FAMILY_TABLE and family != "stationary":
+            shown = self._source_shown(bucket)
+            pick = self._source_pick(bucket, shown)
+            if pick is not None:
+                effective, _, why = self.line_source(bucket)
+                picked = {"source_pick": pick,
+                          "ef_source": {"effective": effective, **({"message": why} if why else {})}}
         if family == "steam":  # the reference (the factors), the company's own values, and the line to rework
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
-            return {"ref": self.ref, "company": steam.company_values(records), "line": out}
+            return {"ref": self.ref, "company": steam.company_values(records), "line": out, **picked}
         if family == "fugitive":  # the reference (a blend's components), the company's terms, and the line to rework
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
             return {"ref": self.ref, "company_terms": fugitive.company_terms_of(records), "line": out}
@@ -749,7 +817,7 @@ class _Builder:
             context = electricity.context(
                 self.ref, region=self.ledger.regions.get(name) or self._region_of(bucket, name),
                 chosen=self.inputs.grid_regions.get(name), setup_region=setup.get("gridRegion"),
-                addresses=addresses, records=records) | {"ref": self.ref}
+                addresses=addresses, records=records) | {"ref": self.ref} | picked
         run = primary.sub if primary is not None else (bucket.contribs[0].sub if bucket.contribs else None)
         if family == "stationary" and run is not None:  # the equations a line can be worked on (C1)
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
@@ -758,9 +826,13 @@ class _Builder:
                 bucket.line.key if bucket.line is not None else None)  # BE-11i: the line's default equation follows it
             # BE-11e: the line's emission factor source: the scope's, the one it is calculated on, and why it cannot be
             shown = (out or {}).get("ef_source") or {}
-            context["ef_source"] = {"default": self.inputs.ef_source, "effective": shown.get("id", self.inputs.ef_source),
+            effective, _, why = self.line_source(bucket)
+            default = ef_source.line_source(self.inputs.ef_choice, family, None)[0]
+            context["ef_source"] = {"default": default, "effective": effective,
+                                    "accepted": self.inputs.ef_choice["s1"]["accepted_source_ids"],
                                     "unit": run[1], "flag": shown.get("flag"),
-                                    "hhv": self.line_hhv(bucket, run, str(shown.get("id", self.inputs.ef_source))),
+                                    "hhv": self.line_hhv(bucket, run, effective),
+                                    **({"message": why} if why else {}),
                                     **({"issue": shown["issue"]} if shown.get("issue") else {})}
             if primary is None and shown.get("issue", {}).get("missing") in ("unit", "hhv") and bucket.contribs:
                 # C6: a line blocked for want of a heat content: the bills' accepted ones are offered as the way out
@@ -773,6 +845,8 @@ class _Builder:
                     unit = run[1]  # C6: a source with no per-unit factor, on the bills' heat content: Eq. 2 per the run's unit
                 context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == primary.sub],
                                                             unit, context)
+        if family == "mobile":
+            context.update(picked)
         group = bucket.groups.get(primary.sub) if family == "mobile" and primary is not None else None
         if group is not None and group.on_road:  # what a decided fuel economy is decided for (its stale basis)
             context["vehicle_group"] = (f"Vehicle group: {group.vehicle_type}, {group.factor_fuel_type}, "
@@ -1301,4 +1375,5 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     built.needs_input = builder.needs_input
     built.decided = builder.decided
     built.parts = builder.parts
+    built.sources = builder.sources
     return built

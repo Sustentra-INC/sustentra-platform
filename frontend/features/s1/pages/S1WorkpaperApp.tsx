@@ -2776,6 +2776,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : shownView.name === "schedule" ? (
           <SupportingSchedule
             engagementId={engagement.engagementId}
+            engagement={engagementForUser}
+            onSaveAsk={requests.saveAsk}
+            serverRecordsActor={dataMode === "backend"}
             lineKey={shownView.lineKey}
             onBack={() => (activeView.name === "extraction" ? leaving(() => history.replaceView(behind ?? { name: "evidence" })) : goBack({ name: "evidence" }))}
             backLabel={backLabel}

@@ -9,7 +9,7 @@ import pytest
 
 from backend.app.services import ef_source, methodology_gate, methodology_gwp
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
-from backend.app.services.methodology_gwp import choice_from_records, default_choice
+from backend.app.services.methodology_gwp import choice_from_records, no_choice
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own, _refrigerant
 from backend.tests.services.test_engagement_recalculation_service import _engagement as _plain_engagement
 from backend.tests.services.test_engagement_recalculation_service import _service as _plain_service
@@ -34,7 +34,7 @@ def _ef_rows(*scopes: str) -> dict[str, dict[str, Any]]:
 
 def _run(store: FakeStore, *, gwp: bool, ef: tuple[str, ...], traces: bool = True, **recalculation: Any) -> dict:
     engagement = _engagement(recalculation=recalculation)
-    engagement["methodology_gwp"] = choice_from_records({"gwp": _gwp_row()}) if gwp else default_choice()
+    engagement["methodology_gwp"] = choice_from_records({"gwp": _gwp_row()}) if gwp else no_choice()
     engagement["methodology_ef_sources"] = ef_source.choice_from_records(_ef_rows(*ef))
     return _service(store).recalculate(engagement, _own, with_traces=traces)
 
@@ -118,7 +118,7 @@ def test_refrigerants_wait_only_for_the_gwp_set() -> None:
         store = FakeStore()
         store.add_document("R410A", "CT-S1-REFRSVC", [_refrigerant("R-410A", "2025-03-01", added=10)])
         engagement = _plain_engagement()
-        engagement["methodology_gwp"] = choice_from_records({"gwp": _gwp_row()}) if gwp else default_choice()
+        engagement["methodology_gwp"] = choice_from_records({"gwp": _gwp_row()}) if gwp else no_choice()
         engagement["methodology_ef_sources"] = ef_source.choice_from_records(_ef_rows(*ef))
         return _plain_service(store).recalculate(engagement, _own)
 
@@ -297,7 +297,7 @@ def test_a_closed_gate_with_no_reporting_period_still_says_awaiting_where_eviden
 
     engagement = _engagement(recalculation={})
     engagement["reporting_period_start"] = engagement["reporting_period_end"] = None
-    engagement["methodology_gwp"] = default_choice()
+    engagement["methodology_gwp"] = no_choice()
     engagement["methodology_ef_sources"] = ef_source.choice_from_records({})
     result = _service(_gas_store()).recalculate(engagement, _own)
     assert result["period_blocked"]

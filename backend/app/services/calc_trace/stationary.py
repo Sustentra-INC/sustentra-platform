@@ -25,7 +25,7 @@ from typing import Any
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import (
-    DEFAULT_SOURCE_ID, EPA_UNIT_TO_CANONICAL, EmissionFactorNotFoundError, default_emission_factor_reference,
+    DEFAULT_SOURCE_ID, NO_SOURCE, EPA_UNIT_TO_CANONICAL, EmissionFactorNotFoundError, default_emission_factor_reference,
     emission_factor_source, fuel_key,
 )
 from backend.app.services import ef_source as sources
@@ -85,14 +85,14 @@ def _row_of(fuel: str, context: dict[str, Any]) -> dict[str, Any]:
     """The line's fuel row in the emission factor source the line is calculated on (BE-11e): the default's by the EPA
     name as always, another source's by the fuel key."""
 
-    source = str((context.get("ef_source") or {}).get("effective") or DEFAULT_SOURCE_ID)
+    source = str((context.get("ef_source") or {}).get("effective", DEFAULT_SOURCE_ID))
     if source == DEFAULT_SOURCE_ID:
         return default_emission_factor_reference().stationary_fuel(fuel)
     return emission_factor_source(source).stationary_fuel_by_key(fuel_key(fuel))
 
 
 def _reference_cite(row: dict[str, Any], context: dict[str, Any]) -> str:
-    source = str((context.get("ef_source") or {}).get("effective") or DEFAULT_SOURCE_ID)
+    source = str((context.get("ef_source") or {}).get("effective", DEFAULT_SOURCE_ID))
     ref = default_emission_factor_reference() if source == DEFAULT_SOURCE_ID else emission_factor_source(source)
     return ref.cite(row)
 
@@ -165,13 +165,17 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
     options = []
     for source_id in sources.SOURCE_IDS:
         found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
+        why, code = found.why, None if found.available else sources.reason_of(found.missing)
+        if source_id not in info.get("accepted", sources.SOURCE_IDS):  # only an accepted source can be picked
+            found = sources.Availability(False)
+            why, code = sources.not_accepted_why(source_id), sources.NOT_ACCEPTED_FLAG
         options.append(ChoiceOption(
             source_id, sources.label_of(source_id), available=found.available,
-            why_unavailable=None if found.available else found.why, code=None if found.available else sources.reason_of(found.missing),
+            why_unavailable=None if found.available else why, code=code,
             citation=SourceRef("reference", dataset=sources.label_of(source_id),
                                edition=sources.SHORT_EDITION.get(source_id), citation=sources.edition_of(source_id))))
     # ``Choice.company`` (the database the company's workbook names) is left empty: the company column is BE-11c.
-    return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))
+    return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))  # "" : nothing to follow, the reviewer picks
 
 
 def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None, blocked: bool = False) -> Choice:
@@ -474,12 +478,13 @@ def _calculator_mass(context: dict[str, Any] | None, gas: str, option: str, conv
         item = calc.StationaryFuel(fuel, measure, heat_content=calc.Measure(site["hhv"], f"MMBtu per {unit}"))
     else:
         item = calc.StationaryFuel(fuel, measure, carbon_content=calc.Measure(site["cc"], calc.PERCENT_BY_MASS))
-    effective = str(((context or {}).get("ef_source") or {}).get("effective") or DEFAULT_SOURCE_ID)
+    effective = str(((context or {}).get("ef_source") or {}).get("effective", DEFAULT_SOURCE_ID))
     if effective != DEFAULT_SOURCE_ID:  # the cross-check reads the same source the line was worked on
         item.source, item.source_id = emission_factor_source(effective), effective
     result = calc.stationary_combustion([item]).lines[0]
     value = result.biogenic_co2_t if gas == "CO2" and result.biogenic_co2_t else result.mass_t[gas]
-    if not math.isfinite(value):
+    # NaN with no source on the line is the expected "unknown", served as null; anything else not finite is a fault
+    if math.isinf(value) or (value != value and effective != NO_SOURCE):
         raise Refused("the calculator returned no number")
     return float(value)
 

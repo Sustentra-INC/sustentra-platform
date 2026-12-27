@@ -132,7 +132,7 @@ def test_three_sources_are_loadable_by_id() -> None:
     assert DEFAULT_SOURCE_ID == "epa_ghg_hub_2025"
     # PRO-7 A1: Hub 2024 and Subpart C are retired: they load by id but the list does not offer them.
     listed = {s["id"]: s for s in emission_factor_sources()}
-    assert [s["id"] for s in emission_factor_sources() if s["default"]] == ["epa_ghg_hub_2025"]
+    assert not any("default" in s for s in emission_factor_sources())  # no source is a default
     assert "epa_ghg_hub_2024" not in listed and "epa_40cfr98_subpart_c" not in listed
     assert listed["epa_ghg_hub_2025"]["dataset"] == "2025 GHG Emission Factors Hub"
     assert listed["epa_ghg_hub_2025"]["stationary_fuel_count"] == 63
@@ -233,7 +233,7 @@ def test_hub_2024_has_the_other_tables_with_their_own_vintage(hub_2024, hub_2025
     assert hub_2024.data["units"]["electricity"].endswith("(eGRID2022 subregion output rates)")
     assert hub_2025.data["units"]["electricity"].endswith("(eGRID2023 subregion output rates)")
     assert len(hub_2024.egrid_subregions()) == 28
-    assert hub_2024.gwp("CH4").value == 28 and hub_2024.gwp("N2O").value == 265
+    assert hub_2024.gwp("CH4", source="stationary_combustion").value == 28 and hub_2024.gwp("N2O").value == 265
     assert hub_2024.gwp_set == "IPCC AR5 100-year"
 
 

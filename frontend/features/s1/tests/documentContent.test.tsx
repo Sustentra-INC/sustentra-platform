@@ -270,7 +270,8 @@ describe("review findings: the right spot, every time", () => {
       />
     );
     const card = await screen.findByRole("button", { name: "Select card, to review" });
-    expect(card.textContent).toBe("1"); // on the line number
+    expect(card.textContent).toBe("•"); // beside the line, which carries no number
+    expect(card.closest("li")!.textContent).toBe("•07/03/2025  Card ****  Diesel  12.4 gal");
     expect(card.className).toContain("s1-cv__mark--selected");
     fireEvent.click(screen.getByRole("button", { name: "Select qty, to review" }));
     expect(onPickAmong).toHaveBeenCalledWith(["qty"]);

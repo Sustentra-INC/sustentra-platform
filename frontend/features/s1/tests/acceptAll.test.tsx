@@ -132,6 +132,22 @@ describe("Accept all on its own endpoints", () => {
     expect(log.filter((e) => e.kind === "review").map((e) => `${e.who} ${e.what}`)).toEqual(["M. Osei accepted 3 values in bill.pdf (Accept all)"]);
   });
 
+  it("PRO-89: names the service period start before its end, whatever order the server sends", async () => {
+    const api: Api = {
+      preview: vi.fn().mockResolvedValue(previewOf(["service_period_end", "account_number", "service_period_start"])),
+      accept: vi.fn(),
+    };
+    const initial = valuesOf([
+      candidate("service_period_start", "2025-07-01"),
+      candidate("service_period_end", "2025-07-31"),
+      candidate("account_number", "KGE-1"),
+    ]);
+    render(<Screen initial={initial} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (3)" }));
+    const rows = within(screen.getByRole("dialog")).getAllByRole("listitem").map((li) => li.firstElementChild?.textContent);
+    expect(rows).toEqual(["service_period_start", "service_period_end", "account_number"]);
+  });
+
   it("counts values as the server does: one reading feeding two data points is two values on one card", async () => {
     // Two candidates with the same figure from the same spot: one card in the list, two values in every count.
     const twins = valuesOf([

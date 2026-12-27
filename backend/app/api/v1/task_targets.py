@@ -20,6 +20,7 @@ from backend.app.api import evidence_tree as evidence_tree_api
 from backend.app.api.engagements import _visible
 from backend.app.api.s1_access import can_see
 from backend.app.core.auth import CurrentUser
+from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import calculation_lines as cl
 from backend.app.services import methodology_review
 
@@ -35,6 +36,14 @@ def _address(view: str, engagement_id: str, **extra: str) -> str:
 async def resolve_link(db: AsyncSession, user: CurrentUser, engagement_id: str, kind: TargetKind,
                        item_id: str | None) -> str:
     """The in-app path for a checked target, or 422 when the item is not in this engagement."""
+    # The task routes are outside the S1 routers, so no S1 scope is bound: the document and line stores refuse to be
+    # read without one (PRO-60). It is the signed-in user's own organization.
+    with scoped(S1Scope.platform() if user.org_id is None else S1Scope.tenant(user.org_id)):
+        return await _checked_link(db, user, engagement_id, kind, item_id)
+
+
+async def _checked_link(db: AsyncSession, user: CurrentUser, engagement_id: str, kind: TargetKind,
+                        item_id: str | None) -> str:
     try:
         engagement: dict[str, Any] = await _visible(db, engagement_id, user)
     except HTTPException:

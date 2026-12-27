@@ -1687,7 +1687,12 @@ function AcceptAllDialog({
   onConfirm: () => void;
 }) {
   const values = valuesWord(count);
-  const listed = cards.slice(0, 3);
+  // The service period reads start first, whatever order the server's preview names the two in.
+  const ordered = [...cards];
+  const endAt = ordered.findIndex((card) => card[0].methodologyFieldId === "service_period_end");
+  const startAt = ordered.findIndex((card) => card[0].methodologyFieldId === "service_period_start");
+  if (endAt >= 0 && startAt > endAt) ordered.splice(endAt, 0, ...ordered.splice(startAt, 1));
+  const listed = ordered.slice(0, 3);
   const more = count - listed.reduce((n, card) => n + card.length, 0);
   return (
     <Dialog title={`Accept ${values}?`} onClose={onCancel} returnFocusTo={returnFocusTo}>
