@@ -1,5 +1,12 @@
 # Changelog
 
+## One server count of values, and the accepted boundary approach (27 Dec 2026, PRO-125)
+
+No migration. Additive only.
+
+- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value once; a document with a row in Summary documents adds nothing. Dashboard, Requests and Findings read it.
+- New `GET /engagements/{id}/methodology-review/boundary-approach`: the accepted consolidation approach, or `null`.
+
 ## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)
 
 No migration, no new route. No total, category, line or mass figure changes under AR4, AR5 or AR6.

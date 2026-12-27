@@ -543,6 +543,8 @@ export type CountedAsZeroKey = "scope1" | "scope2_location" | "scope2_market" | 
 
 export interface Recalculation {
   engagement_id: string;
+  /** The organizational boundary approach accepted on Methodology review; null while none is. */
+  consolidation_approach?: string | null;
   /** R-6: per total, whether it includes categories counted as 0, and which. Absent on an older server. */
   totals_counted_as_zero?: Partial<Record<CountedAsZeroKey, CountedAsZeroTotal>>;
   /** R-3: the factor sources the counted lines were calculated on, default first; `[]` where nothing is counted. */

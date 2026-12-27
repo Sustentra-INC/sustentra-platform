@@ -401,13 +401,15 @@ class EvidenceTreeService:
 
         by_id = {d.document_id: d for d in loaded.docs}
 
-        def counts_of(targets: list[str]) -> dict[str, Any]:
+        def counts_of(targets: list[str], skip: frozenset[str] = frozenset()) -> dict[str, Any]:
             """Documents distinct; values once per (document, record), however many places show them."""
 
             seen: set[tuple[str, int]] = set()
             ids: set[str] = set()
             for target in targets:
                 for _, doc, slot in rows.get(target, []):
+                    if doc.document_id in skip:
+                        continue
                     ids.add(doc.document_id)
                     if target != cl.BLOCK_SUMMARY:  # Block 1 is reference only: its documents carry no values
                         seen |= {(doc.document_id, i) for i in slot.records}
@@ -504,7 +506,15 @@ class EvidenceTreeService:
             row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
         supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED,
                               cl.CLIENT_UPLOADS]
+        # PRO-125: THE engagement's value counts (Dashboard, Requests, Findings): every place a value is reviewed, each
+        # (document, record) once. A locked category's lines and General add nothing. A document with any row in Block 1
+        # adds nothing at all: its values cannot be accepted (the rule Accept all uses).
+        reference = frozenset(d.document_id for d in loaded.docs if cl.in_summary_block(d.slots))
+        reviewable = counts_of([cl.BLOCK_UNASSIGNED, cl.SUPPORTING_UNASSIGNED, cl.CLIENT_UPLOADS,
+                                *(ln.key for ln in shown_lines if ln.category not in locked),
+                                *(cl.general_target(c) for c, _, _ in cl.CATEGORIES if c not in locked)], reference)
         return {
+            "value_totals": {"accepted": reviewable["accepted"], "to_review": reviewable["to_review"]},
             "blocks": {
                 "summary": summary, "summary_counts": counts_of([cl.BLOCK_SUMMARY]),
                 "summary_pendingFromRequests": 0,  # reference only: no values to accept
