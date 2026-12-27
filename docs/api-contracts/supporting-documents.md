@@ -642,6 +642,7 @@ Documents filed into calculation lines. Cached on the server until something cha
 
 | Field | Type | Notes |
 |---|---|---|
+| `value_totals` | `{accepted, to_review}` | PRO-125: the engagement's value counts, read by Dashboard, Requests and Findings. Every place a value is reviewed (Block 2, unassigned supporting evidence, client uploads, lines and Unassigned folders of categories not locked), each (document, record) once. Block 1 excluded; `issues` in neither number |
 | `blocks.summary` | array of row | Block 1: client-prepared summary documents (reference only: no values to accept). Each row also has `folder_id` (string or null) |
 | `blocks.summary_counts` | counts | |
 | `blocks.summary_folders` | array `{folder_id, name, documents}` | Block 1 folders |

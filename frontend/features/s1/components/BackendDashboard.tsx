@@ -49,9 +49,16 @@ export function BackendDashboard({
   ];
   const queueProblems: QueueProblem[] = QUEUE.filter(([read]) => failed.has(read)).map(([read, text]) => ({ key: read, text, onRetry: () => retry(read) }));
 
+  const boundaryApproach = reads.recalculation
+    ? reads.recalculation.consolidation_approach || "Not set"
+    : failed.has("recalculation")
+      ? "Couldn't load"
+      : "—";
+
   return (
     <DashboardScreen
       engagement={engagement}
+      boundaryApproach={boundaryApproach}
       figures={figures}
       onNavigate={onNavigate}
       onOpenReview={onOpenReview}

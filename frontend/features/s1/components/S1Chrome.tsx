@@ -6,6 +6,8 @@ import { IconSearch, IconSparkle, IconTrash } from "./icons";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { ApiError } from "../../../lib/api";
+import { getBoundaryApproach } from "../api/engagements";
 import type { EngagementConfig } from "../types";
 import { formatReportingPeriod } from "../utils/formatPeriod";
 import { useAssignTask } from "../../tasks/AssignTaskContext";
@@ -223,6 +225,7 @@ export function S1Chrome({
           onToggle={() => setCtxExpanded((v) => !v)}
           user={user}
           onSignOut={onSignOut}
+          page={current}
         />
         {children}
       </section>
@@ -650,6 +653,7 @@ function ContextBar({
   onToggle,
   user,
   onSignOut,
+  page,
 }: {
   engagement: EngagementConfig;
   loading: boolean;
@@ -657,10 +661,12 @@ function ContextBar({
   onToggle: () => void;
   user?: WorkpaperUser;
   onSignOut?: () => void;
+  page?: NavKey;
 }) {
   const assign = useAssignTask();
   const contextTitle = loading ? { title: "Loading…", sub: "" } : contextBarTitle(engagement);
   const detail = (value: string) => (loading ? "—" : value);
+  const boundaryApproach = useBoundaryApproach(engagement.engagementId, expanded, page);
   return (
     <div className={`s1-ctx${expanded ? " s1-ctx--open" : ""}`}>
       <div className="s1-ctx__bar">
@@ -748,11 +754,33 @@ function ContextBar({
           />
           <CtxItem label="Regulation" value={detail(engagement.regulation)} />
           <CtxItem label="Assurance level" value={detail(engagement.assuranceLevel)} />
-          <CtxItem label="Boundary approach" value={detail(engagement.boundaryApproach)} />
+          <CtxItem label="Boundary approach" value={detail(boundaryApproach)} />
         </div>
       ) : null}
     </div>
   );
+}
+
+/** The approach accepted on Methodology review, read only while the Details are open, and again on each change of page
+ *  (it is accepted on one of them). */
+function useBoundaryApproach(engagementId: string, open: boolean, page?: NavKey): string {
+  const [answer, setAnswer] = useState<{ id: string; value: string } | null>(null);
+  useEffect(() => {
+    if (!open || !engagementId) return;
+    let live = true;
+    const show = (value: string) => {
+      if (live) setAnswer({ id: engagementId, value });
+    };
+    getBoundaryApproach(engagementId)
+      .then((approach) => show(approach || "Not set"))
+      // A server without the route (the demo) has no accepted approach to show.
+      .catch((error: unknown) => show(error instanceof ApiError && error.status === 404 ? "Not set" : "Couldn't load"));
+    return () => {
+      live = false;
+    };
+  }, [engagementId, open, page]);
+  if (!engagementId) return "Not set";
+  return answer?.id === engagementId ? answer.value : "—";
 }
 
 /** What the context bar leads with. The company when it is set; otherwise the

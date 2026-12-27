@@ -242,3 +242,43 @@ describe("Engagement setup: materiality", () => {
     expect(materialityFromInput("1e-8")).toBeNull();
   });
 });
+
+describe("Engagement team columns (PRO-125: Name, Initial, Title)", () => {
+  const start: EngagementConfig = { ...engagementConfig, engagementTeam: [{ name: "Ada Lee", login: "ada@acme.test", userId: "u-1" }] };
+  const directory = (error: string | null) => ({ orgName: "Acme", members: [], error, canInvite: false, invite: vi.fn() });
+  const open = (error: string | null) => {
+    const saved: EngagementConfig[] = [];
+    function Harness() {
+      const [engagement, setEngagement] = useState(start);
+      return (
+        <SetupScreen
+          engagement={engagement}
+          teamDirectory={directory(error)}
+          inScopeFields={FIELDS}
+          onInScopeChange={vi.fn()}
+          backend
+          onChange={(next) => {
+            saved.push(next);
+            setEngagement(next);
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+    return saved;
+  };
+
+  it("has no Login while members are picked, and keeps the saved login on an edit", () => {
+    const saved = open(null);
+    const team = within(card(/^Engagement team/));
+    expect(team.queryByRole("textbox", { name: "Login" })).toBeNull();
+    expect(team.queryByText("Login")).toBeNull();
+    fireEvent.change(team.getByRole("textbox", { name: "Title" }), { target: { value: "Manager" } });
+    expect(saved.at(-1)!.engagementTeam).toEqual([{ name: "Ada Lee", login: "ada@acme.test", userId: "u-1", title: "Manager" }]);
+  });
+
+  it("has Login when the people list can't load and members are typed in", () => {
+    open("Couldn't load your company's people. Add members by name for now.");
+    expect(within(card(/^Engagement team/)).getByRole("textbox", { name: "Login" })).toHaveValue("ada@acme.test");
+  });
+});

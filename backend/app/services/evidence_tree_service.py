@@ -504,7 +504,13 @@ class EvidenceTreeService:
             row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
         supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED,
                               cl.CLIENT_UPLOADS]
+        # PRO-125: THE engagement's value counts (Dashboard, Requests, Findings): every place a value is reviewed, each
+        # (document, record) once. Block 1 is reference only; a locked category adds nothing.
+        reviewable = counts_of([cl.BLOCK_UNASSIGNED, cl.SUPPORTING_UNASSIGNED, cl.CLIENT_UPLOADS,
+                                *(ln.key for ln in shown_lines if ln.category not in locked),
+                                *(cl.general_target(c) for c, _, _ in cl.CATEGORIES if c not in locked)])
         return {
+            "value_totals": {"accepted": reviewable["accepted"], "to_review": reviewable["to_review"]},
             "blocks": {
                 "summary": summary, "summary_counts": counts_of([cl.BLOCK_SUMMARY]),
                 "summary_pendingFromRequests": 0,  # reference only: no values to accept

@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { apiPath } from "../../../lib/api";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
+import { serverValueTotals, type ValueTotals } from "../api/dashboard";
+import { getEvidenceTree } from "../api/evidenceTree";
 import {
   describeLeftOut,
   coverageFromRecalculation,
@@ -64,6 +66,8 @@ export function BackendOutputScreen({
     };
   }, [engagement.engagementId]);
 
+  const valueTotals = useValueTotals(engagement.engagementId, values);
+
   const current = result && result.engagement_id === engagement.engagementId ? result : null;
   const output = useMemo(
     () => (current ? liveOutputFrom(current, values, findings) : null),
@@ -100,9 +104,30 @@ export function BackendOutputScreen({
     <OutputScreen
       engagement={engagement}
       figures={dashboardFigures({ evidence, values, asks, findings, coverage: coverageFromRecalculation(current) })}
-      live={{ ...output.live, onError }}
+      live={{ ...output.live, onError, valueTotals }}
     />
   );
+}
+
+/** The engagement's value counts from the Evidence tree. null while unread or unreadable; undefined when the tree
+ *  carries none (the demo), and the page counts its own values. */
+function useValueTotals(engagementId: string, values: ReviewValue[]): ValueTotals | null | undefined {
+  const [answer, setAnswer] = useState<{ id: string; totals: ValueTotals | undefined } | null>(null);
+  useEffect(() => {
+    if (!engagementId) return;
+    let live = true;
+    getEvidenceTree(engagementId)
+      .then((tree) => {
+        if (live) setAnswer({ id: engagementId, totals: serverValueTotals(tree) ?? undefined });
+      })
+      .catch(() => {
+        // The line is left out; the statement itself reports a failed load.
+      });
+    return () => {
+      live = false;
+    };
+  }, [engagementId, values]);
+  return answer?.id === engagementId ? answer.totals : null;
 }
 
 /** The live statement and the lines it is built from (the same as Verification results). */
@@ -127,6 +152,7 @@ export function liveOutputFrom(
           : apiPath(`/engagements/${encodeURIComponent(result.engagement_id)}/export`),
       // The demo's fixed file is not a kept download: no list there.
       savedCopiesFor: process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? undefined : result.engagement_id,
+      boundaryApproach: result.consolidation_approach ?? null,
       gwpBasis: gwpLabel(result),
       efSources: efSourceLabels(result),
       efSourceRows: efSourceRows(result),

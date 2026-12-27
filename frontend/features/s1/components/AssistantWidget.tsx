@@ -56,7 +56,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     points: [
       "Grouped by document type per facility; the group headers are collapsible.",
       "Each row shows facility, type, processing state (Extracted / Blocked / Extracting) and any issue.",
-      "You can add a document to requests or open it in Extraction review.",
+      "You can add a document to requests or open it to review its values.",
     ],
   },
   requests: {
@@ -67,7 +67,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   coverage: {
-    title: "Check coverage shows what can and cannot be checked.",
+    title: "Coverage checks show what can and cannot be checked.",
     points: [
       "34 inputs present, 12 missing, 8 not applicable, 5 out of scope.",
       "This is input readiness, not a pass/fail — rule evaluation is not wired yet.",
@@ -78,7 +78,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     points: [
       "Total emissions 13,540 tCO₂e; materiality threshold 677 tCO₂e (5%).",
       "Identified misstatement 179 tCO₂e; uncorrected exceptions 165 tCO₂e (below threshold).",
-      "Open any row's ‘Show working’ to see the formula, emission factor with reference, extracted data and sources.",
+      "Open any row to see its calculation: the formula, emission factor with reference, extracted data and sources.",
       "Outcomes: Held (within tolerance), Exception (exceeds), Could not check (no recompute path).",
     ],
   },
@@ -105,7 +105,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     title: "Engagement setup defines what the engagement covers.",
     points: [
       "Records count with their full stated quantity, including a bill that crosses the reporting period or falls outside it.",
-      "Each facility can carry its address and eGRID subregion; bills are matched to facilities by name or address.",
+      "Facilities, each with its address and eGRID subregion, are on Methodology review; bills are matched to them by name or address.",
       "The materiality threshold is the tolerance used on Verification.",
     ],
   },
@@ -123,7 +123,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     points: [
       "Grouped by facility and document type, with what was read from each document.",
       "Set a document's facility or type, withdraw it, mark it as a duplicate or superseded: these decisions change what is counted.",
-      "Open a document in Extraction review to accept, correct or enter its values.",
+      "Open a document from Supporting documents to accept, correct or enter its values.",
     ],
   },
   requests: {
@@ -134,7 +134,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   coverage: {
-    title: "Check coverage shows what the recalculation could and could not check.",
+    title: "Coverage checks show what the recalculation could and could not check.",
     points: [
       "Each row says whether its inputs are present, missing (and which), not applicable, or out of scope.",
       "It restates the recalculation's own result; nothing on it is assumed.",
@@ -145,8 +145,9 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     points: [
       "Recalculation uses reviewed values only, following the equations in the GHG Required Data workbook.",
       "Held is within the materiality tolerance, Exception exceeds it, Could not check means a reported value, a review or an input is missing.",
-      "Show working lists the formula, each input with its source document, and each factor with its EPA table and row.",
-      "Recalculation inputs (at the top) takes grid regions, fuel choices, certificates, refrigerant GWPs and the reported values.",
+      "Open a row to see its calculation: the formula, each input with its source document, and each factor with its EPA table and row.",
+      "Grid regions are set on each facility and the GWP set on Methodology review; vehicle groups are in Engagement setup.",
+      "A fuel choice, refrigerant GWP, steam heat content, renewable energy certificates or a missing reported total is entered beside the Verification row that needs it.",
     ],
   },
   output: {
@@ -167,17 +168,17 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["emission factor", "factor", "egrid", "epa", "gwp"],
     answer:
-      "Factors come from the emission factor source accepted on Methodology review for each scope, and GWPs from the GWP set accepted there. Show working names the table and row of every factor used.",
+      "Factors come from the emission factor source accepted on Methodology review for each scope, and GWPs from the GWP set accepted there. A row's calculation on Verification names the table and row of every factor used.",
   },
   {
     keys: ["scope 2", "location", "market", "location-based", "market-based", "electricity", "certificate"],
     answer:
-      "Scope 2 is purchased electricity, reported two ways. Location-based multiplies each facility's MWh by its eGRID subregion factor. Market-based first applies the renewable energy certificates entered under Recalculation inputs, then the same factors to the electricity they do not cover.",
+      "Scope 2 is purchased electricity, reported two ways. Location-based multiplies each facility's MWh by its eGRID subregion factor. Market-based first applies the renewable energy certificates entered beside the market-based electricity row on Verification, then the same factors to the electricity they do not cover.",
   },
   {
     keys: ["scope 1", "combustion", "gas", "diesel", "fuel", "vehicle"],
     answer:
-      "Scope 1 is direct emissions. Fuel burned on site and vehicle fuel are recalculated from reviewed bills and fuel records; refrigerants and fire-suppression gases from reviewed service records. Vehicle CH₄ and N₂O are added once you enter vehicle groups under Recalculation inputs: on-road vehicles by distance and model year, non-road equipment by the fuel it used. Process emissions are not recalculated yet.",
+      "Scope 1 is direct emissions. Fuel burned on site and vehicle fuel are recalculated from reviewed bills and fuel records; refrigerants and fire-suppression gases from reviewed service records. Vehicle CH₄ and N₂O are added once you enter vehicle groups in Engagement setup: on-road vehicles by distance and model year, non-road equipment by the fuel it used. Process emissions are not recalculated yet.",
   },
   {
     keys: ["refrigerant", "fugitive", "hfc", "r-22", "r-410a", "fire suppression"],
@@ -188,7 +189,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
     keys: COVERAGE_KEYS,
     answer: !SHOW_COVERAGE
       ? COVERAGE_HIDDEN_ANSWER
-      : "Check coverage shows, for each part of the recalculation, whether its inputs are present, missing (and which ones), not applicable, or out of scope. It restates the recalculation's own result.",
+      : "Coverage checks show, for each part of the recalculation, whether its inputs are present, missing (and which ones), not applicable, or out of scope. It restates the recalculation's own result.",
   },
   {
     keys: ["held", "exception", "could not check", "outcome", "out of scope"],
@@ -198,7 +199,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["highlight", "extraction", "document", "cross-check", "cross check", "source", "review", "accept"],
     answer:
-      "In Extraction review each value shows where it was read on the page. Accept it, correct it, or enter it when the extractor did not find it. Only accepted or corrected values reach the numbers.",
+      "On a document opened from Supporting documents, each value shows where it was read on the page. Accept it, correct it, or enter it when the extractor did not find it. Only accepted or corrected values reach the numbers.",
   },
   {
     keys: ["period", "prorate", "prorated", "outside"],
@@ -208,7 +209,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["withdraw", "duplicate", "supersede", "left out"],
     answer:
-      "In Supporting documents you can withdraw a document, mark it as a duplicate, or say a newer one supersedes it. Those documents are left out of the numbers and listed with the reason under Recalculation inputs.",
+      "In Supporting documents you can withdraw a document, mark it as a duplicate, or say a newer one supersedes it. Those documents are left out of the numbers and listed with the reason under Set aside in Supporting documents.",
   },
   {
     keys: ["requests", "request", "email", "client ask"],
@@ -236,7 +237,7 @@ const KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["emission factor", "factor", "egrid", "epa", "kgco2e"],
     answer:
-      "Location-based electricity uses 0.223 kgCO₂e/kWh (eGRID2023, NWPP subregion). Natural gas uses 5.30 kgCO₂e/therm (2025 GHG Emission Factors Hub). Each factor and its source is shown under a row's ‘Show working’ on Verification, next to the formula and the extracted data.",
+      "Location-based electricity uses 0.223 kgCO₂e/kWh (eGRID2023, NWPP subregion). Natural gas uses 5.30 kgCO₂e/therm (2025 GHG Emission Factors Hub). Each factor and its source is shown when you open a row on Verification, next to the formula and the extracted data.",
   },
   {
     keys: ["scope 2", "location", "market", "location-based", "market-based"],
@@ -262,7 +263,7 @@ const KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["highlight", "extraction", "document", "cross-check", "cross check", "source"],
     answer:
-      "In Extraction review the document sits in the middle with the extracted figures highlighted. Clicking a highlight selects its value card on the right; each value can be Accepted, Corrected, or Added to requests. The highlighted 182,400 kWh, for example, ties straight to the electricity line on the invoice.",
+      "When you open a document from Supporting documents, it sits in the middle with the extracted figures highlighted. Clicking a highlight selects its value card on the right; each value can be Accepted, Corrected, or Added to requests. The highlighted 182,400 kWh, for example, ties straight to the electricity line on the invoice.",
   },
   {
     keys: ["cascade", "client", "who", "facilities", "facility"],

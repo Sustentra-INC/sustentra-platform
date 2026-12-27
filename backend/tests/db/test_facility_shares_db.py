@@ -84,3 +84,17 @@ def test_a_share_outside_0_to_100_is_refused_and_readers_cannot_accept() -> None
     assert save_shares(eid, 140, None).status_code == 422
     approach(eid, "Operational Control")
     assert accept(eid, "b_member").status_code == 404
+
+
+def test_the_header_reads_only_the_accepted_boundary_approach() -> None:
+    eid = create()["id"]
+
+    def read(token: str = "a_member") -> Any:
+        return call("GET", f"{BASE}/{eid}/methodology-review/boundary-approach", token)
+
+    assert read().json() == {"approach": None}
+    suggest(eid, "consolidation_approach", {**SUGGESTION, "value": "Operational Control"})
+    assert read().json() == {"approach": None}  # suggested, not accepted
+    assert act(eid, "consolidation_approach", "accept").status_code == 200
+    assert read().json() == {"approach": "Operational Control"}
+    assert read("b_member").status_code == 404
