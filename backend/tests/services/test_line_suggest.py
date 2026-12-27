@@ -468,18 +468,34 @@ def test_a_reply_no_citation_bears_out_is_a_failure() -> None:
     assert result.status == "failed"
 
 
-@pytest.mark.parametrize("merged", ["nothing", "one_of_two"])
-def test_a_merge_that_drops_a_level_is_a_failure(merged: str) -> None:
+def _two_parts() -> tuple[list[PrefillDocument], int]:
     filler = [[f"Note {i} " + "x" * 80] for i in range(400)]
-    docs = [workbook({"By site": [["Facility", "Natural gas", "Diesel"], *filler]}),
+    docs = [workbook({"By site": [["Facility", "Natural gas", "Diesel"], ["Plant 1", "1", "2"], *filler]}),
             prose("Natural gas is one total.", "Diesel is one total.", *[f"Text {i} " + "y" * 90 for i in range(400)])]
-    gas = level(docs, "company", [])
-    diesel = level(docs, "company", [], category="mobile", level2="Diesel Fuel", level2_in="Diesel is")
     parts = len(ls.build_contents([ls.view(d) for d in docs], FACILITIES,
                                   dp.part_chars(PART_TOKENS, ls.RESERVED_TOKENS)))
+    return docs, parts
+
+
+@pytest.mark.parametrize("merged", ["nothing", "one_of_two"])
+def test_a_merge_that_drops_a_split_is_a_failure(merged: str) -> None:
+    docs, parts = _two_parts()
+    gas = level(docs, "company", [])
+    diesel = level(docs, "facility", [line(docs, "Plant 1")], category="mobile", level2="Diesel Fuel",
+                   level2_in="Diesel is", shows="Facility | Natural gas | Diesel")
     final = [] if merged == "nothing" else [gas]
     result, client, _ = run(docs, [gas], *([[]] * (parts - 2)), [diesel], final, ai_part_tokens=PART_TOKENS)
     assert len(client.calls) == parts + 1 and result.status == "failed" and result.levels == {}
+
+
+def test_a_merge_may_drop_a_company_wide_level() -> None:
+    docs, parts = _two_parts()
+    gas = level(docs, "company", [])
+    mobile = level(docs, "company", [], category="mobile", level2="Diesel Fuel", level2_in="Diesel is")
+    stationary = level(docs, "company", [], level2="Distillate Fuel Oil No. 2", level2_in="Diesel is")
+    result, _, _ = run(docs, [mobile], *([[]] * (parts - 2)), [gas, stationary], [gas, stationary],
+                       ai_part_tokens=PART_TOKENS)
+    assert result.status == "ok" and set(result.levels) == {GAS, "stationary:distillate-fuel-oil-no-2"}
 
 
 # --- the per-group evidence ----------------------------------------------------------------------------
@@ -553,7 +569,8 @@ def test_a_member_must_sit_with_its_group() -> None:
                                 ["V-202", "Sales", "20"]],
                       "Delivery": [["Card", "C-9"]]})]
     cites = [{"kind": "vehicle", "value": v, "cite": cite(docs, v)} for v in ("V-101", "V-202", "C-9")]
-    result, _, _ = run(docs, [level(docs, "vehicle_group", [line(docs, "Delivery", members=cites)],
+    result, _, _ = run(docs, [level(docs, "vehicle_group", [line(docs, "Delivery", members=cites),
+                                                            line(docs, "Sales")],
                                     category="mobile", level2="Diesel Fuel", level2_in="Diesel",
                                     shows="Department")])
     assert [m.value for m in result.levels["mobile:diesel-fuel"].lines[0].members] == ["V-101", "C-9"]
@@ -676,3 +693,61 @@ def test_block_1_files_that_could_not_be_read_are_named() -> None:
     result = ls.suggest(docs, [], block1_ids=["DOC-D2", "DOC-LOST"], client=FakeClient([]), ledger=FakeLedger(),
                         settings=settings(), org_id=ORG, engagement_id=ENG, ref=REF)
     assert result.status == "ok" and result.unread == ("DOC-LOST",)
+
+
+# --- evidence without totals ---------------------------------------------------------------------------------------
+
+def _two_plants(docs: list[PrefillDocument], quote: str, **kwargs: Any) -> ls.SuggestResult:
+    lines = [line(docs, "Plant 1"), line(docs, "Plant 2")]
+    return run(docs, [level(docs, "facility", lines, shows=quote, **kwargs)])[0]
+
+
+def test_a_bare_total_line_is_not_per_group_evidence() -> None:
+    docs = [workbook({"Calc": [["Natural gas total", "900"]]}), prose("Plant 1 and Plant 2 are our sites.")]
+    result = _two_plants(docs, "Natural gas total")
+    assert labels(result) == ["Company-wide"]
+
+
+@pytest.mark.parametrize("header", [["Facility", "Address"], ["Facility", "Meter number"]])
+def test_a_facility_lists_heading_does_not_show_how_the_company_calculates(header: list[str]) -> None:
+    docs = [workbook({"Sites": [header, ["Plant 1", "4455"], ["Plant 2", "4466"]] if header[1] != "Address" else
+                      [header, ["Plant 1", "1 Main St"], ["Plant 2", "2 Oak Rd"]]}),
+            prose("Natural gas is used.")]
+    for quote in (" | ".join(header), "Plant 1"):
+        result = _two_plants(docs, quote, level2_in="Natural gas")
+        assert labels(result) == ["Company-wide"], quote
+
+
+def test_another_fuels_row_is_not_evidence() -> None:
+    docs = [workbook({"S": [["Natural gas"], ["Diesel fuel"], ["Plant 1"], ["Plant 2"]]})]
+    assert labels(_two_plants(docs, "Diesel fuel")) == ["Company-wide"]
+
+
+@pytest.mark.parametrize(("extra", "expected"), [
+    ([["Plant 3", "300"]], ["Company-wide"]),
+    ([["Emission factor", "53.06"]], ["Plant 1", "Plant 2"]),
+    ([], ["Plant 1", "Plant 2"])])
+def test_a_missing_group_is_noticed_without_totals(extra: list[list[str]], expected: list[str]) -> None:
+    docs = [workbook({"Fuel": [["Facility", "Natural gas therms"], ["Plant 1", "100"], ["Plant 2", "200"], *extra]})]
+    assert labels(_two_plants(docs, "Facility | Natural gas therms")) == expected
+
+
+def test_a_site_with_no_amount_for_this_fuel_is_not_missing() -> None:
+    docs = [workbook({"Fuel": [["Facility", "Natural gas", "Diesel"], ["Plant 1", "100", "1"],
+                               ["Plant 2", "200", "2"], ["Plant 3", "", "3"]]})]
+    assert labels(_two_plants(docs, "Facility | Natural gas")) == ["Plant 1", "Plant 2"]
+
+
+@pytest.mark.parametrize("words", ["Nat. gas", "Gas (therms)", "Gas, CCF", "Gas MCF"])
+def test_more_words_for_natural_gas(words: str) -> None:
+    docs = [prose(f"{words} is one total.")]
+    result, _, _ = run(docs, [level(docs, "company", [], level2_in=words)])
+    assert list(result.levels) == [GAS]
+    docs = [prose("Gas is one total.")]
+    result, _, _ = run(docs, [level(docs, "company", [], level2_in="Gas")])
+    assert result.status == "failed"
+
+
+def test_each_sheet_is_indexed_once() -> None:
+    document = ls.view(workbook({"S": [["Natural gas"], ["Plant 1", "1"]]}))
+    assert document.rows is document.rows and document.merged is document.merged

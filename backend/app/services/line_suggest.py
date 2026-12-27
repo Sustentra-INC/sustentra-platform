@@ -29,6 +29,7 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from functools import cached_property, lru_cache
 from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict
@@ -191,6 +192,36 @@ class DocumentView:
     file_name: str
     lines: tuple[DocumentLine, ...]
 
+    # Built once each: the checks ask for them for every level, part and merge.
+    @cached_property
+    def masked(self) -> bool:
+        return _masked(self.lines)
+
+    @cached_property
+    def rows(self) -> dict[str, dict[int, dict[int, str]]]:
+        """Each sheet's cells as {row: {column: text}}."""
+
+        sheets: dict[str, dict[int, dict[int, str]]] = {}
+        for line in self.lines:
+            for cell in line.cells if isinstance(line, RowLine) else ():
+                address = _address(cell)
+                if address:
+                    sheets.setdefault(address[0], {}).setdefault(address[2], {})[_column(address[1])] = cell.text
+        return sheets
+
+    @cached_property
+    def merged(self) -> dict[str, list[tuple[int, int, int, str]]]:
+        """Each sheet's merged ranges as (row, first column, last column, text)."""
+
+        sheets: dict[str, list[tuple[int, int, int, str]]] = {}
+        for line in self.lines:
+            span = re.fullmatch(r"([A-Z]+)(\d+):([A-Z]+)(\d+)",
+                                str(line.source_reference.get("cell_or_range") or "").replace("$", "").upper())
+            if span:
+                sheets.setdefault(_sheet(line), []).append(
+                    (int(span.group(2)), _column(span.group(1)), _column(span.group(3)), line.text))
+        return sheets
+
 
 _CELL = re.compile(r"\$?([A-Za-z]{1,3})\$?(\d+)")
 
@@ -286,7 +317,7 @@ def _render_part(document: DocumentView, part: dp.Part) -> str:
         of_sheet = [ln for ln in document.lines if ln.source_reference.get("sheet_name") == sheet]
         aliases = {ln.alias for ln in lines}
         lines = [ln for ln in of_sheet[:2] if ln.alias not in aliases] + lines
-    header = f'=== Document {document.alias} (file {json.dumps(_clean(document.file_name, _masked(document.lines)))}) ==='
+    header = f'=== Document {document.alias} (file {json.dumps(_clean(document.file_name, document.masked))}) ==='
     return "\n".join([header, *(_shown(line) for line in lines)])
 
 
@@ -460,31 +491,39 @@ _GENERIC_WORDS = frozenset(
     "branch station yard store unit fleet group division department company inc llc ltd corp".split())
 
 
-def _names(text: str, label: str, others: Sequence[str] = ()) -> bool:
-    """The text names the group: its whole name, or a word only this group's name has ("Boise" for "Boise Depot")."""
+class _Named:
+    """Which text names one of the groups: a group's whole name, or a word only that group's name has ("Boise" for
+    "Boise Depot"). ``others``: the names a word must not be shared with. Prepared once, then asked of every cell."""
 
-    words, wanted = _tokens(text), _tokens(label)
-    if wanted and any(words[i:i + len(wanted)] == wanted for i in range(len(words))):
-        return True
-    shared = {w for other in others if norm(other) != norm(label) for w in _tokens(other)}
-    return any(len(w) >= 3 and w.isalpha() and w not in _GENERIC_WORDS and w not in shared and w in words
-               for w in wanted)
+    def __init__(self, labels: Sequence[str], others: Sequence[str] = ()) -> None:
+        everyone = {norm(name): set(_tokens(name)) for name in (others or labels)}
+        holders: dict[str, int] = {}
+        for tokens in everyone.values():
+            for word in tokens:
+                holders[word] = holders.get(word, 0) + 1
+        self._whole: dict[str, list[list[str]]] = {}  # first word -> whole names
+        self._words: set[str] = set()
+        for label in labels:
+            wanted = _tokens(label)
+            if wanted:
+                self._whole.setdefault(wanted[0], []).append(wanted)
+            own = everyone.get(norm(label), set())
+            self._words.update(w for w in wanted if len(w) >= 3 and w.isalpha() and w not in _GENERIC_WORDS
+                               and holders.get(w, 0) <= (w in own))
+
+    def __call__(self, text: str) -> bool:
+        words = _tokens(text)
+        if not self._words.isdisjoint(words):
+            return True
+        return any(words[i:i + len(name)] == name for i, word in enumerate(words) for name in self._whole.get(word, ()))
+
+
+def _names(text: str, label: str, others: Sequence[str] = ()) -> bool:
+    return _Named([label], others)(text)
 
 
 def _sheet(line: DocumentLine) -> str:
     return str(line.source_reference.get("sheet_name") or "")
-
-
-def _rows(document: DocumentView, sheet: str) -> dict[int, dict[int, str]]:
-    """A sheet's cells as {row: {column: text}}."""
-
-    rows: dict[int, dict[int, str]] = {}
-    for line in document.lines:
-        for cell in line.cells if isinstance(line, RowLine) else ():
-            address = _address(cell)
-            if address and address[0] == sheet:
-                rows.setdefault(address[2], {})[_column(address[1])] = cell.text
-    return rows
 
 
 def _headings(document: DocumentView, sheet: str, column: int, row: int) -> list[str]:
@@ -492,24 +531,20 @@ def _headings(document: DocumentView, sheet: str, column: int, row: int) -> list
     are one cell only (a section's banner)."""
 
     found: list[tuple[int, str]] = []
-    for number, cells in _rows(document, sheet).items():
+    for number, cells in document.rows.get(sheet, {}).items():
         if number < row and column in cells:
             found.append((number, cells[column]))
         elif number < row and len(cells) == 1 and not _NUMBER.search(norm(next(iter(cells.values())))):
             found.append((number, next(iter(cells.values()))))
-    for line in document.lines:
-        span = re.fullmatch(r"([A-Z]+)(\d+):([A-Z]+)(\d+)",
-                            str(line.source_reference.get("cell_or_range") or "").replace("$", "").upper())
-        if (span and _sheet(line) == sheet and int(span.group(2)) < row
-                and _column(span.group(1)) <= column <= _column(span.group(3))):
-            found.append((int(span.group(2)), line.text))
+    found += [(number, text) for number, first, last, text in document.merged.get(sheet, [])
+              if number < row and first <= column <= last]
     return [text for _, text in sorted(found, key=lambda item: -item[0])]
 
 
 def _location(document: DocumentView, line: DocumentLine) -> Location:
     reference = line.source_reference
     sheet = reference.get("sheet_name")
-    return Location(document.document_id, _clean(sheet, _masked(document.lines)) if sheet else None,
+    return Location(document.document_id, _clean(sheet, document.masked) if sheet else None,
                     reference.get("cell_or_range"), line.page_number, line.text)
 
 
@@ -569,7 +604,7 @@ _PROPANES = ("Propane", "Propane Gas", "Liquefied Petroleum Gases (LPG)")
 # Words a company writes for a fuel, beside the EPA name itself: (calculation, words) -> the EPA fuels they can mean.
 _ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
     "stationary": {
-        **dict.fromkeys(("ng", "nat gas", "natgas"), ("Natural Gas",)),
+        **dict.fromkeys(("ng", "nat gas", "nat. gas", "natgas"), ("Natural Gas",)),
         **dict.fromkeys(("diesel", "ulsd", "dfo", "gas oil", "distillate", "heating oil"), _DIESEL_OILS),
         **dict.fromkeys(("fuel oil", "oil no", "no. 2 oil", "#2 oil"), _FUEL_OILS),
         **dict.fromkeys(("no. 2 fuel oil", "#2 fuel oil"), ("Distillate Fuel Oil No. 2",)),
@@ -589,19 +624,26 @@ _ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
-def _fuels_named(text: str, kind: str, ref: EmissionFactorReference) -> set[str]:
-    """The EPA fuels a text names. A longer name wins over a shorter one inside it ("natural gasoline")."""
-
+@lru_cache(maxsize=8)
+def _fuel_words(kind: str, ref: EmissionFactorReference) -> tuple[re.Pattern[str], dict[str, tuple[str, ...]]]:
     names = ref.stationary_fuel_types() if kind == "stationary" else [r["fuel_type"] for r in ref.data["mobile_co2"]]
     words: dict[str, tuple[str, ...]] = {**_ALIASES[kind]}
     for name in names:
         words[norm(name)] = tuple(dict.fromkeys((name, *words.get(norm(name), ()))))
-    rest = norm(text.replace("_", " "))
-    found: set[str] = set()
-    for word in sorted(words, key=len, reverse=True):
-        rest, hits = re.subn(r"(?<!\w)" + re.escape(word) + r"(?!\w)", " ", rest)
-        if hits:
-            found.update(words[word])
+    longest_first = "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
+    return re.compile(rf"(?<!\w)(?:{longest_first})(?!\w)"), words
+
+
+def _fuels_named(text: str, kind: str, ref: EmissionFactorReference) -> set[str]:
+    """The EPA fuels a text names. A longer name wins over a shorter one inside it ("natural gasoline")."""
+
+    pattern, words = _fuel_words(kind, ref)
+    plain = norm(text.replace("_", " "))
+    found = {fuel for match in pattern.finditer(plain) for fuel in words[match.group(0)]}
+    # "Gas (therms)": the word alone means natural gas only beside a unit of natural gas.
+    if (kind == "stationary" and re.search(r"(?<!\w)gas(?!\w)", pattern.sub(" ", plain))
+            and re.search(r"(?<!\w)(?:therms?|ccf|mcf)(?!\w)", plain)):
+        found.add("Natural Gas")
     return found
 
 
@@ -674,9 +716,11 @@ def _names_level2(text: str, category: str, level2: str, ref: EmissionFactorRefe
         return any(cl.slug(gas) == level2 for gas in _gases_named(text))
     if category == "process":
         return level2 in cl.slug(text)
+    named = _fuels_named(text, category, ref)
+    if named:
+        return any(cl.slug(f) == level2 for f in named)
     # "each office enters its fuel use quarterly" speaks of every fuel
-    return (re.search(r"(?<!\w)fuels?(?!\w)", norm(text)) is not None
-            or any(cl.slug(f) == level2 for f in _fuels_named(text, category, ref)))
+    return re.search(r"(?<!\w)fuels?(?!\w)", norm(text)) is not None
 
 
 # --- group names ---------------------------------------------------------------------------------
@@ -818,10 +862,55 @@ def _split_lines(level: Level, category: str, views: Mapping[str, DocumentView],
 
 # --- the adds-up check ----------------------------------------------------------------------------
 
+_GROUPING = re.compile(
+    r"(?<!\w)(?:per|by|each|separately|sites?|regions?|subregions?|facility|facilities|locations?|plants?|offices?|"
+    r"depots?|buildings?|entity|entities|countr(?:y|ies)|departments?|vehicles?|groups?)(?!\w)")
+# Headings of columns whose numbers name something and measure nothing.
+_ID_HEADING = re.compile(r"(?<![a-z])(?:account|acct|meter|zip|postal|postcode|phone|address|number|no\.|id|code)(?![a-z])")
+# Rows of a table that are no group.
+_NOT_A_ROW = re.compile(
+    r"(?<![a-z0-9])(?:factors?|emissions?|co2e?|tco2e?|ch4|n2o|units?|average|price|cost|hhv|heat content|density|"
+    r"conversion|notes?|date|year|prepared|reviewed|checked)(?![a-z0-9])")
+
+
+def _is_amount(text: str) -> bool:
+    return _NUMBER.fullmatch(norm(text)) is not None
+
+
+def _amount_columns(document: DocumentView, sheet: str, rows: set[int]) -> set[int]:
+    """The columns that hold amounts in the given rows."""
+
+    table = document.rows.get(sheet, {})
+    found = {column for row in rows for column, text in table.get(row, {}).items() if _is_amount(text)}
+    return {column for column in found
+            if not any(_ID_HEADING.search(norm(h)) for h in _headings(document, sheet, column, min(rows)))}
+
+
+def _group_rows(document: DocumentView, sheet: str, labels: Sequence[str]) -> set[int]:
+    named = _Named(labels)
+    return {row for row, cells in document.rows.get(sheet, {}).items() if any(map(named, cells.values()))}
+
+
+def _table_counts(document: DocumentView, line: DocumentLine, labels: Sequence[str], category: str, level2: str,
+                  ref: EmissionFactorReference) -> bool:
+    """The line's table speaks of the Level 2, or gives amounts for the groups: a list of sites does neither."""
+
+    sheet = _sheet(line)
+    table = [ln for ln in document.lines if _sheet(ln) == sheet]
+    if any(_names_level2(_text(ln), category, level2, ref) for ln in table):
+        return True
+    if not sheet:
+        return False
+    if _Named(labels)(sheet):
+        return bool(_amount_columns(document, sheet, set(document.rows.get(sheet, {})) or {0}))
+    rows = _group_rows(document, sheet, labels)
+    return bool(rows) and bool(_amount_columns(document, sheet, rows))
+
+
 def _shows(cite: Cite | None, views: Mapping[str, DocumentView], labels: Sequence[str], category: str, level2: str,
            ref: EmissionFactorReference) -> Location | None:
     """The cited per-group evidence, when it is whole words of a group's row or tab, of its table's heading, or of
-    a line naming the Level 2."""
+    a line naming the Level 2 and the grouping."""
 
     found = None if cite is None else _find(cite, views)
     if cite is None or found is None:
@@ -832,49 +921,90 @@ def _shows(cite: Cite | None, views: Mapping[str, DocumentView], labels: Sequenc
             or not re.search(r"(?<!\w)" + re.escape(wanted) + r"(?!\w)", norm(line.text))):
         return None
 
-    def named(text: str) -> bool:
-        return any(_names(text, label, labels) for label in labels)
-
-    tied = named(line.text) or named(_sheet(line)) or _names_level2(line.text, category, level2, ref)
-    if not tied and (_sheet(line) or ROW_SEPARATOR in line.text):
+    named = _Named(labels)
+    about_level2 = _names_level2(line.text, category, level2, ref)
+    if not about_level2 and category in ("stationary", "mobile") and _fuels_named(line.text, category, ref):
+        return None  # a line about another fuel
+    table = bool(_sheet(line)) or ROW_SEPARATOR in line.text
+    tied = named(line.text) or named(_sheet(line)) or (about_level2 and _GROUPING.search(norm(line.text)) is not None)
+    if not tied and table and not _is_total(line.text) and not any(
+            _is_amount(piece) and not re.fullmatch(r"(19|20)\d\d", piece.strip()) for piece in _pieces(line)):
+        # a heading of the table that lists the groups
         after = document.lines[document.lines.index(line) + 1:]
         tied = any(named(other.text) for other in after if _sheet(other) == _sheet(line))
-    return _location(document, line) if tied else None
+    if not tied or (table and not _table_counts(document, line, labels, category, level2, ref)):
+        return None
+    return _location(document, line)
 
 
-def _left_out(totals: Sequence[tuple[str, Total]], views: Sequence[DocumentView], labels: Sequence[str]) -> bool:
-    """A table that lists the groups holds another named row, with an amount, that is not among them."""
+def _left_out(document: DocumentView, sheet: str, group_rows: set[int], amounts: set[int],
+              labels: Sequence[str]) -> bool:
+    """The table that lists the groups holds another named row, with an amount, that is not among them."""
 
-    tables: dict[tuple[str, str], list[tuple[str, int, int]]] = {}
-    for label, total in totals:
+    rows = document.rows.get(sheet, {})
+    named = _Named(labels)
+    name_columns = {column for row in group_rows for column, text in rows.get(row, {}).items() if named(text)}
+    block = set(group_rows)
+    for row in group_rows:
+        for step in (-1, 1):
+            at = row + step
+            while at in rows and at not in block:
+                block.add(at)
+                at += step
+    for row in block - group_rows:
+        for column in name_columns:
+            text = rows[row].get(column, "")
+            values = [norm(rows[row][a]) for a in amounts if a in rows[row]]
+            if (any(c.isalpha() for c in text) and not _is_total(text) and not _NOT_A_ROW.search(norm(text))
+                    and not named(text)
+                    and any(_NUMBER.fullmatch(v) and not (row < min(group_rows) and re.fullmatch(r"(19|20)\d\d", v))
+                            for v in values)):
+                return True
+    return False
+
+
+def _left_out_by_totals(totals: Sequence[tuple[str, Total]], views: Sequence[DocumentView],
+                        labels: Sequence[str]) -> bool:
+    """``_left_out`` in the tables the groups' totals are cited from."""
+
+    tables: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    for _, total in totals:
         cell = _CELL.fullmatch(str(total.location.cell_or_range or ""))
         if cell and total.location.sheet_name:
             tables.setdefault((total.location.document_id, total.location.sheet_name), []).append(
-                (label, _column(cell.group(1).upper()), int(cell.group(2))))
-    for (document_id, sheet), entries in tables.items():
+                (_column(cell.group(1).upper()), int(cell.group(2))))
+    for (document_id, sheet), cells in tables.items():
         document = next(v for v in views if v.document_id == document_id)
-        raw = next((_sheet(ln) for ln in document.lines if _clean(_sheet(ln), _masked(document.lines)) == sheet), sheet)
-        rows = _rows(document, raw)
-        group_rows = {row for _, _, row in entries}
-        name_columns = {column for label, _, row in entries for column, text in rows.get(row, {}).items()
-                        if _names(text, label, labels)}
-        amounts = {column for _, column, _ in entries}
-        block = set(group_rows)
-        for row in group_rows:
-            for step in (-1, 1):
-                at = row + step
-                while at in rows:
-                    block.add(at)
-                    at += step
-        for row in block - group_rows:
-            for column in name_columns:
-                text = rows.get(row, {}).get(column, "")
-                values = [norm(rows[row][a]) for a in amounts if a in rows.get(row, {})]
-                if (any(c.isalpha() for c in text) and not _is_total(text)
-                        and not any(_names(text, label, labels) for label in labels)
-                        and any(_NUMBER.fullmatch(v) and not (row < min(group_rows) and re.fullmatch(r"(19|20)\d\d", v))
-                                for v in values)):
-                    return True
+        raw = next((name for name in document.rows if _clean(name, document.masked) == sheet), sheet)
+        if _left_out(document, raw, {row for _, row in cells}, {column for column, _ in cells}, labels):
+            return True
+    return False
+
+
+def _left_out_by_names(level: Level, views: Mapping[str, DocumentView], labels: Sequence[str], category: str,
+                       level2: str, ref: EmissionFactorReference) -> bool:
+    """``_left_out`` in the tables the groups' names are cited from, for a split that gives no totals. Only a table
+    that speaks of the Level 2 counts, and only its Level 2 columns when it heads any."""
+
+    tables: dict[tuple[str, str], set[int]] = {}
+    documents: dict[str, DocumentView] = {}
+    for line in level.lines:
+        found = _find(line.name_cite, views)
+        if found and isinstance(found[1], RowLine):
+            address = _address(found[1].cells[0])
+            if address:
+                documents[found[0].document_id] = found[0]
+                tables.setdefault((found[0].document_id, address[0]), set()).add(address[2])
+    for (document_id, sheet), rows in tables.items():
+        document = documents[document_id]
+        if not any(_names_level2(_text(ln), category, level2, ref) for ln in document.lines if _sheet(ln) == sheet):
+            continue
+        amounts = _amount_columns(document, sheet, rows)
+        headed = {column for column in amounts
+                  if any(_names_level2(h, category, level2, ref)
+                         for h in _headings(document, sheet, column, min(rows)))}
+        if _left_out(document, sheet, rows, headed or amounts, labels):
+            return True
     return False
 
 
@@ -895,8 +1025,9 @@ def _check(level: Level, lines: Sequence[PlanLine], views: Mapping[str, Document
         if all(t.location != level_total.location for _, t in given):
             off = abs(sum(t.value for _, t in given) - level_total.value)
             result = "match" if off <= ADDS_UP_TOLERANCE * abs(level_total.value) else "mismatch"
-    kept = result == "match" or (shows is not None and not (
-        result == "mismatch" and _left_out(given, list(views.values()), labels)))
+    incomplete = (_left_out_by_totals(given, list(views.values()), labels) if result == "mismatch"
+                  else result == "no_total" and _left_out_by_names(level, views, labels, category, level2, ref))
+    kept = result == "match" or (shows is not None and not incomplete)
     return Check(split=level.split, result=result, kept=kept, level_total=level_total,
                  line_totals=tuple(zip(labels, totals)), shows_per_group=shows)
 
@@ -1022,10 +1153,11 @@ def suggest(documents: Sequence[PrefillDocument], facilities: Sequence[Mapping[s
             in_parts: set[str] = set()
             for part in found:
                 part_levels, _, part_unbacked = validate(part, views, facilities, ref)
-                in_parts |= set(part_levels)
+                # Losing a Company-wide level changes nothing; losing a split would.
+                in_parts |= {key for key, lv in part_levels.items() if lv.lines != _COMPANY}
                 unbacked += part_unbacked
             if in_parts - set(levels):
-                logger.warning("line suggest: the merge dropped a Level 2 a part found")
+                logger.warning("line suggest: the merge dropped a split a part found")
                 return SuggestResult("failed", unread=unread)
         if unbacked and not levels:
             logger.warning("line suggest: no level of the reply is borne out by its citations")
