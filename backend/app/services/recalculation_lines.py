@@ -42,7 +42,7 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services import calculation_lines as cl
 from backend.app.services import consolidation_basis as basis
 from backend.app.services import category_lock
-from backend.app.services import ef_source, line_plan, line_shares, scope2_source
+from backend.app.services import ef_source, line_plan, line_shares, scope2_source, vehicle_data
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
@@ -233,6 +233,7 @@ class Built:
     # biogenic CO2, share)] for one with more than one calculator run; ``unfigured``: those that show no figure.
     run_shares: dict[int, list[tuple[tuple[str, ...], dict[str, float], float, float]]] = field(default_factory=dict)
     unfigured: set[int] = field(default_factory=set)
+    per_record: set[int] = field(default_factory=set)  # lines whose CH4 and N2O come from each record
 
 
 _DIMENSION_RANK = {"MMBtu": 0, "gal": 1, "scf": 1, "short_ton": 2}  # energy first, then volume, then mass
@@ -355,6 +356,7 @@ class _Builder:
         self.run_shares: dict[int, list[tuple[tuple[str, ...], dict[str, float], float, float]]] = {}
         # ``id(line)`` -> Step 1 row id -> (its calculator run, its bill's share)
         self.row_info: dict[int, dict[str, tuple[int, float]]] = {}
+        self.per_record: set[int] = set()
         self.unsplit: set[str] = set()  # line keys whose bills' shares could not be worked into one figure
         # (fuel, base) -> everything the category counted of it, to tell a line that holds all of a fuel
         self.fuel_totals: dict[tuple[str, ...], float] = {}
@@ -466,8 +468,9 @@ class _Builder:
                     item.heat_content = calc.Measure(float(hhv or 0), f"MMBtu per {base}")
             result = calc.stationary_combustion([item], self.ref, gwp_set=gwp_set).lines[0]
         else:
+            groups = vehicle_data.combined(c.vehicle for c in contribs if c.per_record) or ([group] if group else [])
             result = calc.mobile_combustion(
-                [calc.MobileFuel(fuel, calc.Measure(quantity, base), vehicle_groups=[group] if group else [])],
+                [calc.MobileFuel(fuel, calc.Measure(quantity, base), vehicle_groups=groups)],
                 self.ref, gwp_set=gwp_set).lines[0]
         rows = _fuel_rows(result, self.gwp, family == "mobile")
         first = next((r for r in rows if r["gas"] == "CO2"), None)
@@ -651,7 +654,20 @@ class _Builder:
             flags.add("mixed_units_or_fuels")
         primary = subs[0] if subs else None
         run_pcts: list[float] = []
-        if shared and subs:
+        by_share: list[tuple[tuple[str, ...], dict[str, float], float, float]] = []
+        if shared and subs and family == "mobile":
+            # each record at its own share: CO2 follows its fuel and CH4 and N2O its distance, so the records of each
+            # share are worked apart and added
+            for s in subs:
+                mine = [c for c in bucket.contribs if c.sub == s.sub]
+                for pct in sorted({self.bill_shares.get(id(c.record), 100.0) for c in mine}):
+                    part = self.run_sub(bucket, s.sub, [c for c in mine
+                                                        if self.bill_shares.get(id(c.record), 100.0) == pct], None)
+                    by_share.append((s.sub, dict(part.result.mass_t), float(part.result.biogenic_co2_t), pct))
+            run_pcts = [self.run_share(bucket, s.sub, [c for c in bucket.contribs if c.sub == s.sub]) for s in subs]
+            share_pct = bucket.share = self.line_share([p for *_, p in by_share],
+                                                       [self._co2e(m) for _, m, _, _ in by_share])
+        elif shared and subs:
             run_pcts = [self.run_share(bucket, s.sub, [c for c in bucket.contribs if c.sub == s.sub]) for s in subs]
             share_pct = bucket.share = self.line_share(run_pcts, [self._co2e(s.result.mass_t) for s in subs])
         whole = replace(primary, activity=sum(s.activity for s in subs)) \
@@ -701,7 +717,15 @@ class _Builder:
             out["failed_runs"] = failed  # G2: additive; the trace lists them as blocking
         if shared:
             self._note_rows(out, bucket, [s.sub for s in subs])
-            if len(subs) > 1:
+            if len(by_share) > 1:
+                self.run_shares[id(out)] = by_share
+                after = [share_adjusted(mass, {g: mass.get(g, 0.0) * self.gwp[g]["value"] for g in calc.GASES}, pct,
+                                        biogenic) for _, mass, biogenic, pct in by_share]
+                out["results"]["share_adjusted"] = {
+                    "mass_t": {g: sum(a["mass_t"][g] for a in after) for g in after[0]["mass_t"]},
+                    "co2e_t": {g: sum(a["co2e_t"][g] for a in after) for g in after[0]["co2e_t"]},
+                    "biogenic_co2_t": sum(a["biogenic_co2_t"] for a in after)}
+            if len(subs) > 1 and family != "mobile":
                 self.run_shares[id(out)] = [(s.sub, dict(s.result.mass_t), float(s.result.biogenic_co2_t), pct)
                                             for s, pct in zip(subs, run_pcts, strict=True)]
                 if family == "stationary":  # each calculation after its own share, then added
@@ -713,6 +737,14 @@ class _Builder:
                         "mass_t": {g: sum(a["mass_t"][g] for a in after) for g in after[0]["mass_t"]},
                         "co2e_t": {g: sum(a["co2e_t"][g] for a in after) for g in after[0]["co2e_t"]},
                         "biogenic_co2_t": sum(a["biogenic_co2_t"] for a in after)}
+        if family == "mobile" and any(c.per_record for c in bucket.contribs):
+            self.per_record.add(id(out))
+            out["flags"] = sorted({*out["flags"], "per_record_vehicle_data"})
+            worked = [c.vehicle for c in bucket.contribs if c.per_record and c.in_total]
+            if None in worked:
+                out["flags"] = sorted({*out["flags"], vehicle_data.SOME_MISSING,
+                                       *([] if any(worked) else [vehicle_data.NONE_CALCULATED])})
+                out["inputs_incomplete"] = True
         self.parts[id(out)] = [(s.sub, dict(s.result.mass_t), float(s.result.biogenic_co2_t)) for s in subs]
         if family == "stationary":
             self.sources[id(out)] = source
@@ -1138,6 +1170,11 @@ class _Builder:
         text = "Fuel × CO₂ factor (Eq. 1)"
         group = bucket.groups.get(primary.sub) if primary else None
         if group is None:
+            made = primary.result.equations.get("CH4") if primary else None  # PRO-97: from the records
+            if made == "Eq 4":
+                return text + "; distance × CH₄ and N₂O factors (Eq. 4, on-road)"
+            if made == "Eq 5":
+                return text + "; fuel × CH₄ and N₂O factors (Eq. 5, non-road)"
             return text
         if group.on_road:
             return text + "; distance × CH₄ and N₂O factors (Eq. 4, on-road)"
@@ -1597,4 +1634,5 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     built.parts = builder.parts
     built.sources = builder.sources
     built.run_shares = builder.run_shares
+    built.per_record = builder.per_record
     return built

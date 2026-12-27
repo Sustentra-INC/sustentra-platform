@@ -100,7 +100,7 @@ def _key_of(family: str, sub: tuple[str, ...], source: str) -> tuple[str, ...]:
     """The category line a run sits in: its fuel, base unit and source (stationary), else its facility or
     refrigerant."""
 
-    return (*sub, source) if family == "stationary" else (sub[0],)
+    return (*sub, source) if family in ("stationary", "mobile") else (sub[0],)
 
 
 def _line_label(line: Mapping[str, Any]) -> str:
@@ -146,7 +146,8 @@ def apply(categories: dict[str, calc.CategoryResult | None], built: Built, *, re
         if all(line.get("status") == "no_factor_in_source" for line in members):
             continue  # R-4: the Scope 2 source has no factor for the family: nothing to adjust, its own open item says so
         done = False
-        if family in ("stationary", "electricity", "steam"):
+        if family in ("stationary", "electricity", "steam") or (
+                family == "mobile" and any(id(line) in built.per_record for line in members)):  # PRO-97
             done = _apply_gases(categories, family, members, built, applied, ref)
         elif family == "fugitive":
             done = _apply_fugitive(categories, members, built, applied)
@@ -187,7 +188,7 @@ def _gather(family: str, members: list[dict[str, Any]], built: Built, applied: d
 
 
 def _category_line(category: calc.CategoryResult, family: str, key: tuple[str, ...]) -> int | None:
-    if family == "stationary":
+    if family in ("stationary", "mobile"):
         inputs = category.details.get("inputs") or []
         if len(inputs) != len(category.lines):
             return None
@@ -200,7 +201,7 @@ def _category_line(category: calc.CategoryResult, family: str, key: tuple[str, .
 
 def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str, members: list[dict[str, Any]],
                  built: Built, applied: dict[int, DecidedLine], ref: EmissionFactorReference) -> bool:
-    name = STATIONARY if family == "stationary" else LOCATION[family]
+    name = {"stationary": STATIONARY, "mobile": "mobile_combustion"}.get(family) or LOCATION[family]
     category = categories.get(name)
     grouped = _gather(family, members, built, applied)
     if grouped is None:

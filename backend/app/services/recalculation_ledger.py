@@ -49,6 +49,9 @@ class Contribution:
     crosses_period: bool = False
     outside_period: bool = False
     period_boundary: dict[str, Any] | None = None
+    # PRO-97: the fuel's CH4 and N2O come from each record (``vehicle_data``); ``vehicle`` None: it lacks the data
+    per_record: bool = False
+    vehicle: calc.VehicleGroup | None = None
 
 
 @dataclass

@@ -50,6 +50,7 @@ from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
 from backend.app.services import (
     category_lock, consolidation_basis, evidence_cache, line_totals, partly_read, recalculation_lines, share_totals,
+    vehicle_data,
 )
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
@@ -1324,6 +1325,7 @@ class EngagementRecalculationService:
             # stable: the builder's order of the other lines is kept; stubs fall into their category's place
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
         share_totals.null_unmapped(built)  # BE-11b: a facility with no entity yet shows no share-adjusted figure
+        vehicle_data.blank_unknown([*built.lines, *built.unplaced])  # PRO-97: no vehicle data, no CH4 or N2O
         response["methodology_gate"] = {**gate.to_dict(), "categories": {
             k: {"reason": rollup.NO_FACTOR if k in lacking else methodology_gate.REASON,
                 "awaiting": [] if k in lacking else v, "message": why_waits.get(k) or methodology_gate.message(v)}
@@ -2119,6 +2121,7 @@ class EngagementRecalculationService:
                 })
         if not totals:
             return None
+        per_record = self._per_record_vehicles(totals, inputs, needs_input)
         fuels = []
         indexed_groups: dict[tuple[str, str], list[tuple[int, calc.VehicleGroup]]] = {}
         usable: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -2145,7 +2148,8 @@ class EngagementRecalculationService:
                     unusable = True
             if not on_source and unusable:
                 continue
-            indexed, group_flags = self._indexed_vehicle_groups(fuel, whole, inputs, needs_input)
+            indexed, group_flags = ([], []) if fuel.lower() in per_record else \
+                self._indexed_vehicle_groups(fuel, whole, inputs, needs_input)
             # each group's CH4 and N2O are on its own line's source (records of the fuel on another source or not)
             grouped: dict[str, list[tuple[int, calc.VehicleGroup]]] = {}
             for settings_index, vg in indexed:
@@ -2156,7 +2160,8 @@ class EngagementRecalculationService:
             for source, entry in on_source.items():
                 mine = grouped.get(source, [])
                 entry["flags"].update(group_flags)
-                item = self._mobile_fuel(fuel, base, source, entry, [vg for _, vg in mine])
+                own = vehicle_data.combined(c.vehicle for c in entry.get("ledger", []) if c.per_record)
+                item = self._mobile_fuel(fuel, base, source, entry, own or [vg for _, vg in mine])
                 try:
                     calc.mobile_combustion([item], self.reference, gwp_set=inputs.gwp_set)
                 except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
@@ -2182,12 +2187,54 @@ class EngagementRecalculationService:
             line.flags.extend(sorted(entry["flags"]))
             if indexed_groups.get((fuel, base)):  # the fuel's groups may all sit on its other source's run
                 line.flags = [f for f in line.flags if f != "ch4_n2o_need_vehicle_groups"]
+            if fuel.lower() in per_record:
+                line.flags = [f for f in line.flags if f != "ch4_n2o_need_vehicle_groups"]
+                if any(c.vehicle is None for c in entry.get("ledger", [])):
+                    line.flags.append(vehicle_data.SOME_MISSING)
         result.details["inputs"] = [{"fuel": fuel, "unit": base,
                                      **({"ef_source": source} if source != DEFAULT_SOURCE_ID else {}),
                                      **{k: v for k, v in e.items() if k not in ("flags", "ledger")}}
                                     for (fuel, base, source), e in totals.items()]
         result.flags = sorted({*result.flags, *(f for line in result.lines for f in line.flags)})
         return result
+
+    def _per_record_vehicles(self, totals: dict[tuple[str, str, str], dict[str, Any]], inputs: RecalculationInputs,
+                             needs_input: list[dict[str, Any]]) -> set[str]:
+        """PRO-97: the fuels (lower case) whose CH4 and N2O come from each record: those with a record on a line of the
+        company's documents. Their records' vehicle data is read onto their contributions, what is missing is asked for,
+        and a Setup vehicle group of such a fuel is named as not used."""
+
+        filing: recalculation_lines.Filing | None = getattr(self, "_filing", None)
+        if filing is None:
+            return set()
+
+        def line_of(c: Contribution) -> cl.CalculationLine | None:
+            slot = filing.slot_of.get(id(c.record))
+            return filing.known.get(slot.target) if slot is not None else None
+
+        contributions = [c for entry in totals.values() for c in entry.get("ledger", [])]
+        fuels = {c.sub[0].lower() for c in contributions if vehicle_data.per_record_line(line_of(c))}
+        missing: dict[str, list[tuple[str, str]]] = {}
+        for c in contributions:
+            if c.sub[0].lower() not in fuels:
+                continue
+            c.per_record = True
+            c.vehicle, lacks, flags = vehicle_data.of_record(c.record, c.sub[0], c.counted, c.unit, self.reference)
+            c.flags = sorted({*c.flags, *flags})
+            if lacks is not None:
+                missing.setdefault(c.sub[0], []).append((c.record.label, lacks))
+        for (_fuel, _base, _source), entry in totals.items():
+            entry["flags"].update(f for c in entry.get("ledger", []) if c.per_record
+                                  for f in c.flags if f.startswith("model_year_"))
+        needs_input.extend(vehicle_data.missing_item(fuel, listed) for fuel, listed in missing.items())
+        for group in inputs.vehicle_groups:
+            fuel_name = str(group.get("fuel", "")).strip()
+            if fuel_name.lower() in fuels:
+                needs_input.append({
+                    "kind": "vehicle_group", "key": f"{fuel_name}|not_used|{group.get('group_id') or group.get('label')}",
+                    "message": f"{fuel_name}, {group.get('label') or group.get('vehicle_type')}: not used. This fuel's "
+                               "CH₄ and N₂O are worked from each record's own vehicle data."})
+        return fuels
 
     @staticmethod
     def _mobile_fuel(fuel: str, base: str, source: str, entry: dict[str, Any],

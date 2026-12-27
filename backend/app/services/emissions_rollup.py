@@ -452,6 +452,9 @@ def _source_states(categories: Mapping[str, calc.CategoryResult | None], open_it
             if source.key == "mobile_combustion" and any(
                     "ch4_n2o_need_vehicle_groups" in line.flags for line in primary.lines):
                 state.gaps.append({"gap": "vehicle_groups_missing", "gases": ["CH4", "N2O"], "affects_total": True})
+            if source.key == "mobile_combustion" and any(
+                    "ch4_n2o_need_vehicle_data" in line.flags for line in primary.lines):  # PRO-97
+                state.gaps.append({"gap": "vehicle_data_missing", "gases": ["CH4", "N2O"], "affects_total": True})
             state.biogenic = float(primary.biogenic_co2_t)
             state.status = "partial" if items or any(g["affects_total"] for g in state.gaps) else "calculated"
             if state.absent_reason is not None:

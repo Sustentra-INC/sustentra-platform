@@ -1,0 +1,189 @@
+"""PRO-97: CH4 and N2O from each record's own vehicle data. One Company-wide mobile line gives what the same records
+give on separate lines at their own facilities' shares, for every category, gas and approach."""
+
+from __future__ import annotations
+
+import functools
+from typing import Any
+
+import pytest
+
+from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+from backend.app.services import calculation_lines as cl
+from backend.app.services import line_plan
+from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
+from backend.tests import pro97_golden_support as golden
+from backend.tests.services import test_golden_pro97 as world
+from backend.tests.services.calc_trace.test_calc_trace_decisions import event
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
+from backend.tests.services.test_line_plan import _entry, _plan
+
+REF = default_emission_factor_reference()
+FUELS = {"d": ("diesel", "mobile", "diesel-fuel", "s1:mobile"), "g": ("gasoline", "mobile", "motor-gasoline", "s1:mobile"),
+         "b": ("Biodiesel (100%)", "biogenic", "biodiesel-100", "biogenic:biogenic")}
+PLANTS = {"kc": "Kansas City Plant", "stl": "St Louis Plant", "chi": "Chicago Plant"}
+FACILITY_ID = {"kc": "fac-kc01", "stl": "fac-stl2", "chi": "fac-chi3"}
+# (document, fuel, plant, gallons, vehicle type, model year, distance, distance unit)
+FLEET = [
+    ("T1", "d", "kc", 900, "Medium- and Heavy-Duty Vehicles", 2018, 12000, "mi"),
+    ("T2", "d", "stl", 700, "Medium- and Heavy-Duty Vehicles", 2018, 9000, "km"),
+    ("T3", "d", "stl", 100, "Passenger Cars", 2015, 800, "miles"),
+    ("T4", "d", "chi", 250, "Industrial/Commercial Equipment", None, None, None),
+    ("T5", "d", "kc", 300, "Industrial/Commercial Equipment", None, None, None),
+    ("C1", "g", "kc", 400, "Passenger Cars", 2020, 11000, "mi"),
+    ("C2", "g", "stl", 600, "passenger cars", 2030, 15000, "mi"),
+    ("C3", "g", "chi", 50, "Light-Duty Trucks", 2012, 700, "mi"),
+]
+
+
+def _record(fuel: str, plant: str, gallons: float, vehicle: str | None, year: int | None, distance: float | None,
+            unit: str | None) -> dict:
+    record: dict = {"fuel_type": (FUELS[fuel][0], None), "activity_quantity": (gallons, "gal"),
+                    "activity_unit": ("gal", None), "transaction_date": ("2025-06-01", None),
+                    "facility_name": (PLANTS[plant], None)}
+    if vehicle is not None:
+        record["vehicle_type"] = (vehicle, None)
+    if year is not None:
+        record["model_year"] = (year, None)
+    if distance is not None:
+        record["distance"] = (distance, unit)
+    return record
+
+
+def _run(fleet: list[tuple], approach: str | None, *, split: bool, traces: bool = False,
+         line_decisions: list[dict] | None = None, **recalculation: Any) -> dict[str, Any]:
+    store, moves, plan = FakeStore(), {}, {}
+    for document, fuel, plant, *rest in fleet:
+        store.add_document(document, "CT-S1-MOBFUEL", [_record(fuel, plant, *rest)])
+        _, category, level2, head = FUELS[fuel]
+        entry = _entry("facility", FACILITY_ID[plant], PLANTS[plant]) if split else _entry()
+        lines = plan.setdefault(f"{category}__{level2.replace('-', '_')}", [])
+        if entry not in lines:
+            lines.append(entry)
+        to = f"{head}:{level2}:{FACILITY_ID[plant] if split else 'company'}"
+        moves[document] = {"placements": [{"from": "supporting:unassigned", "to": to}]}
+    settings = {line_plan.SETTINGS_KEY: _plan(**plan), "recalculation": recalculation}
+    return EngagementRecalculationService(store, store, store).recalculate(
+        world._engagement(settings, approach), _own, moves, with_traces=traces, line_decisions=line_decisions)
+
+
+def _category_figures(response: dict[str, Any]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for name, category in response["categories"].items():
+        if category is None:
+            continue
+        out[f"{name}.co2e"] = category["total_co2e"]
+        out[f"{name}.biogenic"] = category["biogenic_co2_t"]
+        out.update({f"{name}.{gas}": mass for gas, mass in category["total_mass_t"].items()})
+    out.update({f"{scope}.co2e": part["total_co2e"] for scope, part in response["scope_totals"].items() if part})
+    return out
+
+
+def _line_figures(response: dict[str, Any]) -> dict[str, float]:
+    """Share-adjusted gases, summed over the calculation lines by category and fuel."""
+
+    out: dict[str, float] = {}
+    for line in response["calculation_lines"]:
+        results = line["results"]
+        adjusted = results.get("share_adjusted")
+        share = line.get("consolidated_share_pct", 100) / 100
+        for gas in ("CO2", "CH4", "N2O"):
+            value = adjusted["mass_t"][gas] if adjusted else results["mass_t"].get(gas, 0.0) * share
+            key = f"{line['category']}.{line['level2_key']}.{gas}"
+            out[key] = out.get(key, 0.0) + value
+    return out
+
+
+@pytest.mark.parametrize(("short", "approach"), golden.APPROACHES)
+def test_a_company_wide_line_gives_what_the_facility_lines_give(short: str, approach: str | None) -> None:
+    together, apart = _run(FLEET, approach, split=False), _run(FLEET, approach, split=True)
+    assert [ln["key"].rsplit(":", 1)[1] for ln in together["calculation_lines"]] == ["company"] * 2
+    assert len(apart["calculation_lines"]) == 6 and not together["calculation_unplaced"]
+    assert _category_figures(together) == pytest.approx(_category_figures(apart), rel=1e-12)
+    assert _line_figures(together) == pytest.approx(_line_figures(apart), rel=1e-12)
+    assert not [n for n in together["needs_input"] if n["kind"] in ("vehicle_data", "consolidated_share")]
+
+
+def test_each_record_is_worked_from_its_own_vehicle_data() -> None:
+    result = _run(FLEET[:1] + FLEET[3:4], None, split=False)
+    road = REF.on_road("Medium- and Heavy-Duty Vehicles", "Diesel", 2018)
+    off = REF.non_road("Industrial/Commercial Equipment", "Diesel")
+    [line] = result["categories"]["mobile_combustion"]["lines"]
+    assert line["mass_t"]["CH4"] == pytest.approx(
+        (12000 * road["ch4_g_per_mile"] + 250 * off["ch4_g_per_gallon"]) / 1e6, rel=1e-12)
+    assert line["mass_t"]["N2O"] == pytest.approx(
+        (12000 * road["n2o_g_per_mile"] + 250 * off["n2o_g_per_gallon"]) / 1e6, rel=1e-12)
+
+
+def test_a_record_without_its_data_is_asked_for_and_the_total_says_it_is_partial() -> None:
+    fleet = [FLEET[0], ("X1", "d", "kc", 100, "Passenger Cars", 2015, None, None),
+             ("X2", "d", "kc", 100, "Passenger Cars", None, 500, "mi"),
+             ("X3", "d", "kc", 100, None, 2015, 500, "mi"), ("X4", "d", "kc", 100, "Truck", 2015, 500, "mi")]
+    result = _run(fleet, None, split=False)
+    [item] = [n for n in result["needs_input"] if n["kind"] == "vehicle_data"]
+    for words in ("4 records have", "its distance in miles or km", "its model year", "its vehicle type",
+                  "a vehicle type with one factor"):
+        assert words in item["message"]
+    [line] = result["calculation_lines"]
+    alone = _run(FLEET[:1], None, split=False)["calculation_lines"][0]
+    assert line["results"]["mass_t"]["CH4"] == pytest.approx(alone["results"]["mass_t"]["CH4"], rel=1e-12)
+    assert "ch4_n2o_need_vehicle_data" in line["flags"] and line["inputs_incomplete"]
+    assert result["rollup"]["categories"]["mobile_combustion"]["status"] == "partial"
+
+
+@pytest.mark.parametrize("approach", [None, "Equity Share"])
+def test_no_vehicle_data_is_empty_never_zero(approach: str | None) -> None:
+    fleet = [("X1", "d", "stl", 100, None, None, None, None)]
+    [line] = _run(fleet, approach, split=False)["calculation_lines"]
+    for held in (line["results"]["mass_t"], line["results"]["gas_co2e_t"]):
+        assert held["CH4"] is None and held["N2O"] is None and held["CO2"] > 0
+    if "share_adjusted" in line["results"]:
+        assert line["results"]["share_adjusted"]["mass_t"]["CH4"] is None
+
+
+def test_setup_vehicle_groups_of_a_fuel_worked_from_records_are_not_added_again() -> None:
+    with_group = _run(FLEET[:1], None, split=False, vehicle_groups=[world.GROUP_ROAD])
+    assert _category_figures(with_group) == _category_figures(_run(FLEET[:1], None, split=False))
+    assert any("not used" in n["message"] for n in with_group["needs_input"] if n["kind"] == "vehicle_group")
+
+
+def test_a_company_wide_biofuel_line_works_its_records_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The company-wide default (task 6 turns it on) puts vehicle biofuel on one line."""
+
+    monkeypatch.setattr(cl, "default_lines", functools.partial(cl.default_lines, company_wide_by_default=True))
+    store = FakeStore()
+    for document, gallons, distance in (("B1", 120, 1500), ("B2", 80, 1100)):
+        store.add_document(document, "CT-S1-MOBFUEL", [_record("b", "kc", gallons, "Buses", None, distance, "mi")])
+    move = {"placements": [{"from": "supporting:unassigned", "to": "biogenic:biogenic:biodiesel-100:company"}]}
+    result = EngagementRecalculationService(store, store, store).recalculate(
+        world._engagement({}, None), _own, {"B1": move, "B2": move})
+    [line] = result["calculation_lines"]
+    factor = REF.on_road("Buses", "Biodiesel", None)
+    assert line["key"] == "biogenic:biogenic:biodiesel-100:company"
+    assert line["results"]["mass_t"]["CH4"] == pytest.approx(2600 * factor["ch4_g_per_mile"] / 1e6, rel=1e-12)
+
+
+@pytest.mark.parametrize("missing", [0, 1, 2])
+def test_the_working_of_a_company_wide_line_holds_with_and_without_data(missing: int) -> None:
+    fleet = [(d, f, p, g, v if i >= missing else None, y, m, u) for i, (d, f, p, g, v, y, m, u) in enumerate(FLEET[:2])]
+    for approach in (None, "Equity Share"):
+        [line] = _run(fleet, approach, split=False, traces=True)["calculation_lines"]
+        assert line["trace"] is not None, (missing, approach)
+
+
+@pytest.mark.parametrize("approach", [None, "Equity Share"])
+@pytest.mark.parametrize("box", ["activity.total", "activity.total/{row}", "distance", "ef.CH4"])
+def test_a_reviewers_change_on_a_company_wide_line_never_leaves_the_totals_apart(approach: str | None, box: str) -> None:
+    [line] = _run(FLEET[:2], approach, split=False, traces=True)["calculation_lines"]
+    inputs = line["trace"]["inputs"]
+    inputs = inputs if isinstance(inputs, dict) else {i["id"]: i for i in inputs}
+    if "{row}" in box:
+        box = box.format(row=inputs["activity.total"]["rows"][0]["id"])
+    value, unit = (5.0, "gal") if box.startswith("activity") else (5.0, "mi" if box == "distance" else "g/mi")
+    edit = event(line["key"], f"input|{box}|recomputed", "edited", value, unit)
+    store_run = _run(FLEET[:2], approach, split=False, line_decisions=[edit])
+    [after] = store_run["calculation_lines"]
+    category = store_run["categories"]["mobile_combustion"]["total_mass_t"]
+    adjusted = after["results"].get("share_adjusted")
+    held = adjusted["mass_t"] if adjusted else after["results"]["mass_t"]
+    assert {g: held[g] for g in held} == pytest.approx({g: category[g] for g in held}, rel=1e-9)

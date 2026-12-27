@@ -1,5 +1,15 @@
 # Changelog
 
+## Mobile CH4 and N2O from each record's vehicle data (PRO-97, 27 Dec 2026)
+
+Changes figures only where a mobile record sits on a company-wide line, a named line or a facility line of the plan.
+
+- Such a record is worked from its own reviewed `vehicle_type`, `model_year` and `distance` (mi or km): on-road distance x factor (Eq. 4), non-road the record's own fuel x factor (Eq. 5). The vehicle type must match exactly one factor row for the fuel (the leading fuel word of the table's gasoline types may be left out).
+- When a fuel has such a record, all of the fuel's CH4 and N2O come from records, and Setup vehicle groups of that fuel are not used (`needs_input` `vehicle_group`, "not used").
+- Records lacking the data: one `needs_input` item `kind: "vehicle_data"` per fuel; line flag `ch4_n2o_need_vehicle_data`, `inputs_incomplete`, rollup gap `vehicle_data_missing` (`affects_total`). A line with no record that has the data shows `null` CH4 and N2O (mass and CO2e), never 0.
+- New line flags: `per_record_vehicle_data`, `ch4_n2o_need_vehicle_data`, `ch4_n2o_not_calculated`.
+- On a mobile line holding records at different shares, a reviewer's input change is not applied (`line_mixes_shares`).
+
 ## Calculation line keys and gates, after review (PRO-97, 27 Dec 2026)
 
 No figure changes.

@@ -1,0 +1,139 @@
+"""PRO-97: CH4 and N2O from each record's own vehicle data, on the lines made from the company's documents.
+
+A record on a company-wide line, a named line or a facility line of the plan brings its own vehicle type, model year and
+distance (accepted or edited values only). On-road: distance × factor (Eq. 4). Non-road: the record's own fuel × factor
+(Eq. 5). A record that lacks what its method needs has no CH4 or N2O: it is asked about, never counted as 0 quietly.
+When a fuel has such a record, the fuel's CH4 and N2O all come from records, and Setup's vehicle groups for it are not
+used (they would count the same fleet twice). Setup vehicle group lines and facility lines a reviewer added are as
+before.
+
+Pure: no I/O.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from backend.app.domain import fuel_units
+from backend.app.reference.emission_factor_loader import EmissionFactorReference
+from backend.app.services import calculation_lines as cl
+from backend.app.services import emissions_calculator as calc
+from backend.app.services.reviewed_evidence import ReviewedRecord, to_number
+
+SOME_MISSING = "ch4_n2o_need_vehicle_data"
+NONE_CALCULATED = "ch4_n2o_not_calculated"  # no record on the line has the data: its CH4 and N2O are empty, not 0
+GASES = ("CH4", "N2O")
+# The fuel's name in the CO2 table -> in the CH4/N2O tables.
+FACTOR_FUEL = {
+    "motor gasoline": "Gasoline", "diesel fuel": "Diesel", "biodiesel (100%)": "Biodiesel",
+    "ethanol (100%)": "Ethanol", "compressed natural gas (cng)": "CNG", "liquefied petroleum gases (lpg)": "LPG",
+    "liquefied natural gas (lng)": "LNG", "kerosene-type jet fuel": "Jet Fuel", "aviation gasoline": "Aviation Gasoline",
+    "residual fuel oil": "Residual Fuel Oil",
+}
+_MILES = {"mi": "mi", "mile": "mi", "miles": "mi", "km": "km", "kms": "km", "kilometer": "km", "kilometers": "km",
+          "kilometre": "km", "kilometres": "km"}
+
+
+def per_record_line(line: cl.CalculationLine | None) -> bool:
+    """Whether a line's records bring their own CH4 and N2O."""
+
+    if line is None or line.family != "mobile":
+        return False
+    return cl.spans_facilities(line) or (line.anchor_kind == "facility" and not line.created_by_user)
+
+
+def _words(value: Any) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def of_record(record: ReviewedRecord, fuel: str, quantity: float, unit: str, ref: EmissionFactorReference
+              ) -> tuple[calc.VehicleGroup | None, str | None, list[str]]:
+    """(the record as a vehicle group, what it lacks, flags). ``quantity`` and ``unit``: the record's fuel."""
+
+    printed = record.reviewed("vehicle_type")
+    if not _words(printed):
+        return None, "its vehicle type", []
+    factor_fuel = FACTOR_FUEL.get(_words(fuel), fuel)
+    # the table writes some types with the fuel first ("Gasoline Passenger Cars"): the same type either way
+    lead = f"{_words(factor_fuel)} "
+    found = [t for t in ref.vehicle_types()
+             if _words(t["vehicle_type"]).removeprefix(lead) == _words(printed).removeprefix(lead)
+             and (_words(t["fuel_type"]) == _words(factor_fuel)
+                  or _words(t["fuel_type"]).startswith(f"{_words(factor_fuel)} "))]
+    if len(found) != 1:
+        several = "more than one" if found else "no"
+        return None, f"a vehicle type with one factor ({printed!s} has {several} row for {factor_fuel})", []
+    known = found[0]
+    if not known["on_road"]:
+        try:
+            gallons = fuel_units.convert_exact(quantity, unit, "gal")
+        except fuel_units.UnitError:
+            return None, "its fuel in gallons or litres", []
+        return calc.VehicleGroup(known["vehicle_type"], known["fuel_type"], False,
+                                 fuel_quantity=calc.Measure(gallons, "gal", None)), None, []
+    distance = to_number(record.reviewed("distance"))
+    item = record.fields.get("distance")
+    measured = _MILES.get(_words(item.unit if item else None).rstrip("."))
+    if distance is None or distance < 0 or measured is None:
+        return None, "its distance in miles or km", []
+    year, flags = None, []
+    if known["by_model_year"]:
+        number = to_number(record.reviewed("model_year"))
+        if number is None or number != int(number):
+            return None, "its model year", []
+        year = int(number)
+        first, last = known["first_model_year"], known["last_model_year"]
+        if last is not None and year > last:
+            year, flags = last, ["model_year_newer_than_table"]
+        elif first is not None and year < first:
+            year, flags = first, ["model_year_older_than_table"]
+    miles = calc._miles(calc.Measure(float(distance), measured, None))
+    return calc.VehicleGroup(known["vehicle_type"], known["fuel_type"], True, year,
+                             distance=calc.Measure(miles, "mi", None)), None, flags
+
+
+def combined(groups: Iterable[calc.VehicleGroup | None]) -> list[calc.VehicleGroup]:
+    """The records' groups with the same factor row added up (the factor is linear, so the mass is the records' sum)."""
+
+    totals: dict[tuple[Any, ...], tuple[float, int]] = {}
+    for group in groups:
+        if group is None:
+            continue
+        key = (group.vehicle_type, group.factor_fuel_type, group.on_road, group.model_year)
+        measure = group.distance if group.on_road else group.fuel_quantity
+        assert measure is not None
+        value, count = totals.get(key, (0.0, 0))
+        totals[key] = (value + measure.value, count + 1)
+    out: list[calc.VehicleGroup] = []
+    for (vehicle, fuel, on_road, year), (value, count) in sorted(totals.items(), key=lambda kv: str(kv[0])):
+        source = f"{count} reviewed record{'' if count == 1 else 's'}"
+        out.append(calc.VehicleGroup(
+            vehicle, fuel, on_road, year,
+            distance=calc.Measure(value, "mi", source) if on_road else None,
+            fuel_quantity=None if on_road else calc.Measure(value, "gal", source)))
+    return out
+
+
+def missing_item(fuel: str, missing: list[tuple[str, str]]) -> dict[str, Any]:
+    """The one open item of a fuel whose records lack vehicle data: ``missing`` is (record, what it lacks)."""
+
+    shown = "; ".join(f"{label}: {why}" for label, why in missing[:5])
+    more = f"; and {len(missing) - 5} more" if len(missing) > 5 else ""
+    count = "1 record has" if len(missing) == 1 else f"{len(missing)} records have"
+    return {"kind": "vehicle_data", "key": f"vehicle_data:{fuel}",
+            "message": f"{fuel}: {count} no CH₄ or N₂O in the total. Add to each what it lacks. {shown}{more}."}
+
+
+def blank_unknown(lines: Iterable[dict[str, Any]]) -> None:
+    """A line none of whose records could be worked shows CH4 and N2O empty. Run after every total is added up."""
+
+    for line in lines:
+        if NONE_CALCULATED not in (line.get("flags") or []):
+            continue
+        results, company = line.get("results") or {}, (line.get("company") or {}).get("results") or {}
+        adjusted = results.get("share_adjusted") or {}
+        for held in (results.get("mass_t"), results.get("gas_co2e_t"), results.get("company_gas_co2e_t"),
+                     adjusted.get("mass_t"), adjusted.get("co2e_t"), company.get("mass_t"), company.get("gas_co2e_t")):
+            if isinstance(held, dict):
+                held.update({gas: None for gas in GASES})

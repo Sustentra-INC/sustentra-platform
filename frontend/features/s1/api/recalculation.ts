@@ -709,6 +709,7 @@ export type MissingReason =
   | "awaiting_inputs"
   | "inputs_open"
   | "vehicle_groups_missing"
+  | "vehicle_data_missing"
   | "gas_split_unknown"
   | "factor_not_available";
 

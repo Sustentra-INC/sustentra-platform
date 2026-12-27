@@ -269,7 +269,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         if status not in DECIDED:
             continue
         info = (context or {}).get("row_info") or {}
-        if panel in ("fugitive", "steam") and "/" in target_id and len({pct for _, pct in info.values()}) > 1:
+        mixed_shares = len({pct for _, pct in info.values()}) > 1
+        if mixed_shares and (panel == "mobile" or (panel in ("fugitive", "steam") and "/" in target_id)):
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_shares",
                                               message="Not applied: this line holds facilities with different shares. "
                                                       "Change the line's total instead."))
