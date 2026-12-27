@@ -11,6 +11,8 @@ export interface FacilityOption {
   jointVenturePct?: number;
   /** PRO-121: the name the company's list gives it, kept so a later list matches it again. */
   listKey?: string;
+  /** PRO-121: added by a reviewer, not by the company's documents. */
+  added?: boolean;
   facilityId: string;
   name: string;
   /** Street address, used to match bills to this facility. */
@@ -56,11 +58,12 @@ export interface TeamMember {
   userId?: string;
 }
 
-/** The reviewer's saved edits of the suggested facility list. `rev` is the server's: a save sends it back as `was`. */
+/** The reviewer's saved edits of the suggested facility list. */
 export interface FacilityDraft {
   signature: string;
   facilities: FacilityOption[];
-  rev?: string;
+  /** The names (`listKey`) of the company's facilities the reviewer removed. */
+  removed?: string[];
 }
 
 /** The record of the facility list's Accept, written by the server. */
@@ -83,8 +86,7 @@ export interface EngagementConfig {
   facilities: FacilityOption[];
   /** PRO-121: the reviewer's edits of the suggested facility list before its Accept. */
   facilityDraft?: FacilityDraft;
-  /** PRO-121: which of the company's lists `facilities` was accepted from (the server's record). Sent back with
-   *  `facilities`, so the server can tell a save prepared before an Accept and keep the accepted list. */
+  /** PRO-121: which of the company's lists `facilities` was accepted from (the server's record). */
   facilityList?: AcceptedFacilityList;
   regulation: string;
   conclusionType: string;

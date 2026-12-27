@@ -12,7 +12,8 @@ with the AI marker:
     evidence  category:scope1:{stationary,mobile,fugitive}, category:{location,market}:{electricity,heating,steam,cooling}
               "Yes" (included) when at least one supporting document is placed in the category; the documents are
               listed on the suggestion (``documents``, at most ``MAX_DOCUMENTS``, and ``documents_total``).
-              exclusion:boundary: the names of the facilities the company's documents list as out of scope.
+              exclusion:boundary: the facilities the company's documents list as out of scope, each with the
+              company's reason when it gave one.
 
 Rules of ``refresh``: a field with an AI or rules suggestion keeps it; a field a reviewer decided (accepted, edited or
 rejected) is never changed; a suggestion of this module is rewritten when what it came from changed and removed when
@@ -34,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import category_lock, workpaper_item_service
 from backend.app.services import methodology_review as rules
+from backend.app.services.facility_list import excluded_text
 from backend.app.services.request_service import stamp
 
 ORIGIN_SETUP = "setup"
@@ -140,9 +142,25 @@ def from_excluded(excluded: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, 
     documents = list({str(e["source"].get("document_id") or ""):
                       {"document_id": str(e["source"].get("document_id") or ""),
                        "file_name": str(e["source"].get("file_name") or "")} for e in excluded}.values())
-    value = "; ".join(str(e["name"]) for e in excluded)[:rules.MAX_TEXT]
-    return {EXCLUSION_ID: _suggestion(value, ORIGIN_EVIDENCE, **{"from": EVIDENCE_LABEL},
+    return {EXCLUSION_ID: _suggestion(excluded_text(excluded), ORIGIN_EVIDENCE, **{"from": EVIDENCE_LABEL},
                                       documents=documents[:MAX_DOCUMENTS], documents_total=len(documents))}
+
+
+def exclusions_of(record: Mapping[str, Any] | None) -> str | None:
+    """The text of the boundary exclusions when ``refresh`` leaves it alone (a reviewer decided it, or the AI suggested
+    it), so a facility it does not name is not left out unseen; None when ``refresh`` writes the excluded facilities."""
+
+    if not record:
+        return None
+    status = rules.status_of(record)
+    if record.get("removed") or status == "rejected":
+        return ""
+    if status != rules.PENDING:
+        return str((record.get("decision") or {}).get("value") or "")
+    current = record.get("suggestion") or {}
+    if not current or current.get("origin") in ORIGINS or current.get("value") == "Not detected":
+        return None
+    return str(current.get("value") or "")
 
 
 def known(engagement: Mapping[str, Any], placed: Mapping[str, list[dict[str, str]]],

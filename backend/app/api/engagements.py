@@ -12,7 +12,6 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import json
-from collections import Counter
 import re
 import unicodedata
 import uuid
@@ -112,8 +111,7 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
     # The reviewers' lines change only through the Evidence actions (api/evidence_actions.py), which
     # lock the engagement, check the line and write an audit event. Whatever a save sends for them is
     # dropped here, so a stale Setup autosave can never delete, rename or bring back a line.
-    # Only which facility list the save was made from is kept, to tell a save prepared before an Accept (PRO-121).
-    value = {k: v for k, v in value.items() if k not in ACTION_OWNED_SETTINGS or k == facility_list.ACCEPTED_KEY}
+    value = {k: v for k, v in value.items() if k not in ACTION_OWNED_SETTINGS}
     unknown = sorted(set(value) - SETTINGS_KEYS)
     if unknown:
         raise ValueError(f"unknown settings: {', '.join(unknown)}")
@@ -128,6 +126,9 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(draft, dict) or not isinstance(draft.get("signature"), str):
             raise ValueError("facilityDraft must hold the suggested list's signature and facilities")
         validate_facilities(draft.get("facilities"))
+        removed = draft.get("removed", [])
+        if not isinstance(removed, list) or not all(isinstance(key, str) for key in removed):
+            raise ValueError("facilityDraft.removed must be a list of names")
     if "outOfScopeDataPoints" in value:
         validate_out_of_scope(value["outOfScopeDataPoints"])
     return value
@@ -169,6 +170,8 @@ class EngagementUpdate(BaseModel):
     reporting_period_end: date | None = None
     status: Literal["active", "archived"] | None = None
     settings: dict[str, Any] | None = None
+    # PRO-121: the ``facilities_rev`` of the engagement the save's facility changes were made from
+    facilities_rev: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -198,7 +201,8 @@ def _out(row: dict[str, Any]) -> "EngagementResponse":
     settings = present_settings(row.get("settings"), row["id"])
     missing = row.get("reporting_period_start") is None or row.get("reporting_period_end") is None
     open_items = [{"code": "reporting_period_missing", "message": PERIOD_REQUIRED_MESSAGE}] if missing else []
-    return EngagementResponse(**{**row, "settings": settings, "setup_open_items": open_items, "enabledCategories": category_lock.enabled_categories(settings),
+    return EngagementResponse(**{**row, "settings": settings, "setup_open_items": open_items,
+                                 "facilities_rev": facility_list.rev_of(row.get("settings")), "enabledCategories": category_lock.enabled_categories(settings),
                                  "categories": category_lock.categories_view(settings)})
 
 
@@ -224,7 +228,10 @@ class EngagementResponse(BaseModel):
     categories: list[dict[str, Any]] = Field(default_factory=list)
     # BE-15a: what Setup still needs ("reporting_period_missing" while either date is empty)
     setup_open_items: list[dict[str, str]] = Field(default_factory=list)
-    # PRO-121: why facility changes in this save were not taken (null: they were, or there were none)
+    # PRO-121: the version of the facility box (its list, the edits of a waiting one, its Accept); a save that changes it
+    # sends back the one it was made from
+    facilities_rev: str = ""
+    # why facility changes in this save were not taken (null: they were, or there were none)
     facilities_not_saved: str | None = None
     created_by: uuid.UUID | None
     created_at: datetime
@@ -302,18 +309,6 @@ def settings_too_large(settings: dict[str, Any]) -> bool:
 
     uncounted = (*ACTION_OWNED_SETTINGS, *FACILITY_SETTINGS)
     return len(json.dumps({k: v for k, v in settings.items() if k not in uncounted})) > MAX_SETTINGS_BYTES
-
-
-def _check_no_new_facility(settings: dict[str, Any], stored: dict[str, Any] | None) -> None:
-    """PRO-121: facilities only come from the company's list, so while none is accepted a save may edit or remove a
-    stored facility, never add one. (After an Accept: ``facility_list.merge_save``.)"""
-
-    def ids(of: dict[str, Any] | None) -> Counter[str]:  # one without an id (legacy) may still be renamed
-        return Counter(str(f.get("facilityId") or "") for f in (of or {}).get("facilities") or [] if isinstance(f, dict))
-
-    if ids(settings) - ids(stored):
-        raise HTTPException(status_code=422, detail={"code": "facility_not_listed", "message": (
-            "Facilities come from the company's facility list. Reload the page to see the current list.")})
 
 
 def _changed_keys(before: dict[str, Any] | None, after: dict[str, Any] | None) -> list[str]:
@@ -488,9 +483,9 @@ async def update_engagement(
 ) -> EngagementResponse:
     current = await _visible(db, engagement_id, user)
     changes = payload.model_dump(exclude_unset=True)
+    made_from = changes.pop("facilities_rev", None)
     if "settings" in changes:  # the evidence actions change lines too: take turns, and keep the lines they saved
         current = await engagement_service.lock_engagement(db, engagement_id) or current
-        made_from = changes["settings"].get(facility_list.ACCEPTED_KEY)
         changes["settings"] = {k: v for k, v in changes["settings"].items() if k not in ACTION_OWNED_SETTINGS}
         for kept_key in ACTION_OWNED_SETTINGS:
             kept = (current.get("settings") or {}).get(kept_key)
@@ -511,10 +506,7 @@ async def update_engagement(
         return await _out_with_portal(db, current)
     not_saved = False
     if "settings" in changes:
-        if facility_list.accepted_of(current.get("settings")) is None:
-            _check_no_new_facility(changes["settings"], current.get("settings"))
-        changes["settings"], not_saved = facility_list.merge_save(
-            {**changes["settings"], facility_list.ACCEPTED_KEY: made_from}, current.get("settings"), str(user.id))
+        changes["settings"], not_saved = facility_list.merge_save(changes["settings"], current.get("settings"), made_from)
         changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
                                                       current.get("settings"), current["id"])
     _give_group_ids(changes.get("settings"), current.get("settings"))

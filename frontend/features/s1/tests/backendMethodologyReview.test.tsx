@@ -839,17 +839,6 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
     ],
   });
 
-  it("names an out-of-scope facility beside the boundary exclusions only when the item does not name it", async () => {
-    const source = { document_id: "d1", file_name: "List.xlsx", quote: "Reno" };
-    const facility_list = { state: "pending", signature: "s", facilities: [], excluded: [{ name: "Reno", source }, { name: "Lodi", source }] };
-    const withValue = (value: string) => ({ ...full(), facility_list, fields: full().fields.map((f) => (f.field_id === "exclusion:boundary" ? { ...f, suggestion: sug(value) } : f)) });
-    await open(vi.fn(), withValue("Reno; Lodi"));
-    expect(screen.queryByText(/Listed as out of scope/)).toBeNull();
-    cleanup();
-    await open(vi.fn(), withValue("The RENO depot"));
-    expect(screen.getByText("Listed as out of scope: Lodi")).toBeTruthy();
-  });
-
   it("puts the boundary exclusion with the boundary, after the entities and before the other exclusions", async () => {
     await open(vi.fn(), full());
     const boundary = screen.getByRole("heading", { name: "Organizational boundary" }).closest("section") as HTMLElement;

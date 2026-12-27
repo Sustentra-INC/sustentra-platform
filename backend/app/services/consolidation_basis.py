@@ -32,6 +32,8 @@ an entered share counts as soon as it is saved. Nothing is rounded.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import uuid
 from collections.abc import Mapping
@@ -266,13 +268,23 @@ def list_view(approach: str | None, settings: Mapping[str, Any] | None,
     current = {r["facility_id"]: r["share_pct"] for r in rows}
     if approach is None:
         state = "no_approach"
-    elif same and stored is not None and {k: share_pct(v) for k, v in stored["shares"].items()} == current:
+    elif same and stored is not None and {k: share_pct(v) for k, v in stored["shares"].items()} == current and (
+            stored.get("listed") in (None, _listed(settings))):  # none on an Accept from before it was recorded
         state = "accepted"
     else:
         state = "pending"
     return {"approach": approach, "state": state, "rows": rows,
             "accepted_by": stored.get("by") if state == "accepted" and stored else None,
             "accepted_at": stored.get("at") if state == "accepted" and stored else None}
+
+
+def _listed(settings: Mapping[str, Any] | None) -> dict[str, str]:
+    """What the list's Accept covers of each facility besides its share, as a fingerprint: any edit of it clears the
+    Accept. Facilities added and removed show in the shares."""
+
+    fields = ("name", "address", "gridRegion", "accountNumbers", "meterNumbers")
+    return {facility_anchor_id(f): hashlib.sha256(json.dumps([f.get(k) or None for k in fields]).encode()).hexdigest()[:12]
+            for f in (settings or {}).get("facilities") or [] if isinstance(f, dict) and f.get("name")}
 
 
 class AcceptRefused(ValueError):
@@ -301,4 +313,5 @@ def accept_record(approach: str | None, settings: Mapping[str, Any] | None, by: 
     stored = _stored((settings or {}).get(ACCEPTED_KEY))
     kept = stored["original"] if stored is not None and stored["approach"] == approach else {}
     original = {k: share_pct(kept.get(k)) if share_pct(kept.get(k)) is not None else v for k, v in shares.items()}
-    return {"approach": approach, "shares": shares, "original": original, "by": by, "at": at}
+    return {"approach": approach, "shares": shares, "original": original, "listed": _listed(settings), "by": by,
+            "at": at}

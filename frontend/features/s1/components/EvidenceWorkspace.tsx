@@ -847,7 +847,7 @@ function FacilityFilterStrip({
   return (
     <div className="s1-ws-factabs" role="group" aria-label="Filter by facility">
       <FacilityTab label="All facilities" n={total} on={active === null} onClick={() => onSelect(null)} />
-      {engagement.facilities.map((f) => (
+      {engagement.facilities.filter((f) => f.name.trim()).map((f) => (
         <FacilityTab
           key={f.facilityId}
           label={f.name}
@@ -956,7 +956,7 @@ function WorkspaceRow(props: {
             value={item.facilityId ?? ""}
             placeholder="Choose facility"
             onChange={(next) => props.onSetFacility(item.documentId, next)}
-            options={engagement.facilities.map((f) => ({ value: f.facilityId, label: f.name }))}
+            options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
           />
         ) : (
           <FacilityCell item={item} />

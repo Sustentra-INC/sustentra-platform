@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { engagementFromBackend, engagementToBackend, rebaseFacilities, withLaterList, type BackendEngagement } from "../api/engagements";
+import { engagementFromBackend, engagementToBackend, rebaseFacilities, type BackendEngagement } from "../api/engagements";
 import { S1WorkpaperApp, setupGapWarning } from "../pages/S1WorkpaperApp";
 import type { EngagementConfig } from "../types";
 import { BACKEND_TYPE_IDS } from "../utils/documentView";
@@ -22,8 +22,15 @@ let row: BackendEngagement;
 let calls: { what: string; body: Record<string, unknown> }[] = [];
 let hold: Promise<void> | null = null;
 let refuse = false;
-/** Answers a PATCH gets instead of the usual one, in order. */
-let answers: ((row: BackendEngagement) => BackendEngagement)[] = [];
+
+const revOf = (settings: Settings) => JSON.stringify([settings.facilities, settings.facilityDraft, settings.facilityList]);
+let clock = 0;
+/** The engagement with these settings, as the server then answers it. */
+const stored = (settings: Settings): BackendEngagement => {
+  clock += 1;
+  return { ...row, settings, facilities_rev: revOf(settings), updated_at: `2026-10-01T00:00:${String(clock).padStart(2, "0")}Z` };
+};
+const LATER = "The facility list changed after you opened it, so your facility changes were not saved.";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -51,20 +58,19 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
     calls.push({ what: "save", body });
     if (hold) await hold;
     if (refuse) return json(500, { detail: "Down." });
-    if (answers.length) return json(200, (row = answers.shift()!(row)));
-    // As the server does (facility_list.merge_save): facilities and draft stay when not sent; accepted ones merge by id.
-    const { facilities, facilityDraft, facilityList, ...rest } = body.settings as Settings;
-    const kept = { facilities: row.settings.facilities, facilityList: row.settings.facilityList, facilityDraft: facilityDraft ?? row.settings.facilityDraft };
-    const current = (kept.facilities ?? []) as Facility[];
-    const merged = kept.facilityList ? current.map((f) => ({ ...f, ...(facilityList ? facilities?.find((x) => x.facilityId === f.facilityId) : {}) })) : (facilities ?? current);
-    row = { ...row, facilities_not_saved: null, settings: { ...rest, ...kept, facilities: merged } };
+    // As the server does (facility_list.merge_save): the box stays when not sent, and is changed only from its own version.
+    const sent = body.settings as Settings;
+    const box = { facilities: row.settings.facilities, facilityList: row.settings.facilityList, facilityDraft: row.settings.facilityDraft };
+    const refused = ("facilities" in sent || "facilityDraft" in sent) && body.facilities_rev !== row.facilities_rev;
+    row = stored({ ...sent, ...box, ...(refused ? {} : { facilities: sent.facilities ?? box.facilities, facilityDraft: sent.facilityDraft ?? box.facilityDraft }) } as Settings);
+    if (refused) return json(200, { ...row, facilities_not_saved: LATER });
     return json(200, row);
   }
   if (path.endsWith("/facility-shares/accept")) {
     calls.push({ what: "accept", body });
-    const facilities = (body.facilities as Facility[] | undefined) ?? row.settings.facilities;
-    row = { ...row, settings: { ...row.settings, facilities, facilityList: ACCEPTED, facilityDraft: undefined } };
-    return json(200, { approach: "Equity Share", state: "accepted", rows: [], facilities, accepted_list: ACCEPTED });
+    const facilities = body.facilities as Facility[];
+    row = stored({ ...row.settings, facilities, facilityList: ACCEPTED, facilityDraft: undefined });
+    return json(200, { approach: "Equity Share", state: "accepted", rows: [], facilities, accepted_list: ACCEPTED, facilities_rev: row.facilities_rev, updated_at: row.updated_at });
   }
   if (path === "/engagements/ENG-1") return json(200, row);
   if (path === "/engagements/ENG-1/methodology-review") return json(200, methodology());
@@ -87,6 +93,7 @@ async function open(settings: Settings) {
   row = {
     id: "ENG-1", org_id: "ORG-1", name: "FY2025", client_name: "Acme", reporting_period_start: "2025-01-01", reporting_period_end: "2025-12-31",
     status: "active", settings, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
+    facilities_rev: revOf(settings),
   };
   window.history.replaceState(null, "", "/?view=methodology&e=ENG-1");
   render(<S1WorkpaperApp user={{ email: "m@example.com", firstName: "Mary", role: "org_member", orgSlug: "acme", orgId: "ORG-1" }} />);
@@ -97,7 +104,6 @@ beforeEach(() => {
   calls = [];
   hold = null;
   refuse = false;
-  answers = [];
   vi.stubGlobal("fetch", fetchMock);
   window.localStorage.clear();
 });
@@ -125,10 +131,10 @@ describe("Accepting the facility list", () => {
     fireEvent.change(share("Reno"), { target: { value: "25" } });
     await settle(900);
     const sent = settingsOf(calls[2]);
-    expect(sent.facilities).toEqual([{ facilityId: "facility-reno", sharePct: 25 }]); // only what this page changed
-    expect(sent.facilityList).toEqual(ACCEPTED);
+    expect((sent.facilities as Facility[]).map((f) => [f.name, f.sharePct])).toEqual([["Kent", 60], ["Reno", 25]]);
     expect(sent.facilityDraft).toBeUndefined();
-    expect(screen.queryByRole("button", { name: "Remove Kent" })).toBeNull();
+    expect((row.settings.facilities as Facility[]).map((f) => f.sharePct)).toEqual([60, 25]); // taken: made from the Accept
+    expect(screen.queryByText(/Not saved/)).toBeNull();
   }, 20000);
 
   it("does not accept shares that could not be saved", async () => {
@@ -147,12 +153,10 @@ describe("Facility changes someone else made", () => {
 
   it("says so when this page's changes were not taken, and shows the server's list", async () => {
     await open({ facilities: LIST, facilityList: ACCEPTED });
-    const newer = { ...ACCEPTED, signature: "s2", at: "2026-12-28T10:00:00Z" };
-    const sentence = "The facility list changed after you opened it, so your facility changes were not saved.";
-    answers = [(r) => ({ ...r, facilities_not_saved: sentence, settings: { ...r.settings, facilities: [{ ...LIST[0], sharePct: 75 }], facilityList: newer } })];
+    row = stored({ ...row.settings, facilities: [{ ...LIST[0], sharePct: 75 }] }); // a colleague, or this person's second tab
     fireEvent.change(share("Kent"), { target: { value: "60" } });
     await settle(900);
-    expect(screen.getByRole("alert")).toHaveTextContent(`Not saved: ${sentence}`);
+    expect(screen.getByRole("alert")).toHaveTextContent(`Not saved: ${LATER}`);
     expect(share("Kent").value).toBe("75");
     expect(screen.queryByLabelText("Share (Equity Share), Reno")).toBeNull();
     await settle(900);
@@ -161,16 +165,41 @@ describe("Facility changes someone else made", () => {
     fireEvent.change(share("Kent"), { target: { value: "70" } });
     await settle(900);
     expect(calls).toHaveLength(2);
+    expect((row.settings.facilities as Facility[]).map((f) => f.sharePct)).toEqual([70]);
     expect(screen.queryByRole("alert")).toBeNull();
   }, 20000);
 
-  it("keeps a colleague's newer share when this page saves another one", async () => {
+  it("edits made while a save is on its way are kept and saved after it, not taken for someone else's", async () => {
     await open({ facilities: LIST, facilityList: ACCEPTED });
-    row = { ...row, settings: { ...row.settings, facilities: [{ ...LIST[0], sharePct: 0 }, LIST[1]] } };
-    fireEvent.change(share("Reno"), { target: { value: "25" } });
+    let release!: () => void;
+    hold = new Promise<void>((resolve) => (release = resolve));
+    fireEvent.change(share("Kent"), { target: { value: "60" } });
     await settle(900);
-    expect((row.settings.facilities as Facility[]).map((f) => f.sharePct)).toEqual([0, 25]);
-    expect(share("Kent").value).toBe("0");
+    fireEvent.change(share("Reno"), { target: { value: "25" } });
+    fireEvent.change(screen.getAllByLabelText("Facility name")[1], { target: { value: "Reno Depot" } });
+    await settle(900);
+    expect(calls).toHaveLength(1); // one save at a time
+    release();
+    hold = null;
+    await settle(100);
+    expect(calls).toHaveLength(2);
+    expect((row.settings.facilities as Facility[]).map((f) => [f.name, f.sharePct])).toEqual([["Kent", 60], ["Reno Depot", 25]]);
+    expect(share("Reno Depot").value).toBe("25");
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+  }, 20000);
+
+  it("adds and renames on an accepted list, keeping what is not shown", async () => {
+    const full = { ...LIST[0], listKey: "kent", address: "12 Dock Rd", gridRegion: "NWPP", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] };
+    await open({ facilities: [full], facilityList: ACCEPTED });
+    fireEvent.change(screen.getByLabelText("Facility name"), { target: { value: "Kent Main" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add a facility" }));
+    fireEvent.change(screen.getAllByLabelText("Facility name")[1], { target: { value: "Troy" } });
+    await settle(900);
+    expect(row.settings.facilities).toEqual([{ ...full, name: "Kent Main" }, { facilityId: expect.stringMatching(/^facility-/), name: "Troy", added: true }]);
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await settle(100);
+    expect(calls.map((c) => c.what)).toEqual(["save", "accept"]);
+    expect(calls[1].body.facilities).toEqual(row.settings.facilities); // the Accept says what the page shows
   }, 20000);
 
   it("nothing can be changed or accepted while an Accept runs", async () => {
@@ -190,48 +219,35 @@ describe("Facility changes someone else made", () => {
 });
 
 describe("What a save carries of the facility list", () => {
-  const settings = { regulation: "SB 253", facilities: [{ facilityId: "F1", name: "Kent", sharePct: 50, gridRegion: "NWPP" }], facilityList: ACCEPTED, facilityDraft: { signature: "s2", facilities: LISTED, rev: "r1", by: "u2" } };
-  const server = (over: Record<string, unknown> = {}) => ({ id: "ENG-1", name: "FY2025", updated_at: "2", settings: { ...settings, ...over } }) as unknown as BackendEngagement;
-  const sent = (page: EngagementConfig, base: Record<string, unknown> = settings) => engagementToBackend(page, base).settings;
+  const settings = { regulation: "SB 253", facilities: [{ facilityId: "F1", name: "Kent", sharePct: 50, gridRegion: "NWPP" }], facilityList: ACCEPTED, facilityDraft: { signature: "s2", facilities: LISTED, removed: [] } };
+  const server = () => ({ id: "ENG-1", name: "FY2025", updated_at: "2", settings }) as unknown as BackendEngagement;
+  const page = engagementFromBackend(server());
+  const sent = (config: EngagementConfig) => engagementToBackend(config, settings, "r1");
 
   it("nothing when this page did not change it", () => {
-    const body = sent({ ...engagementFromBackend(server()), regulation: "CSRD" });
-    for (const key of ["facilities", "facilityDraft", "facilityList"]) expect(body).not.toHaveProperty(key);
-    expect(body.regulation).toBe("CSRD");
+    const body = sent({ ...page, regulation: "CSRD" });
+    for (const key of ["facilities", "facilityDraft", "facilityList"]) expect(body.settings).not.toHaveProperty(key);
+    expect(body.settings.regulation).toBe("CSRD");
+    expect(body).not.toHaveProperty("facilities_rev");
+    expect(sent({ ...page, facilities: [{ ...page.facilities[0], listKey: "kent" }] })).not.toHaveProperty("facilities_rev"); // the server's own
   });
 
-  it("an empty list when every facility was removed before any Accept", () => {
-    const base = { facilities: LISTED };
-    const page = engagementFromBackend({ ...server(), settings: base } as unknown as BackendEngagement);
-    expect(sent({ ...page, facilities: [] }, base).facilities).toEqual([]);
+  it("the whole changed list, or the changed draft, and the version it was changed from", () => {
+    const facilities = [{ facilityId: "F1", name: "Kent", sharePct: 0 }];
+    expect(sent({ ...page, facilities })).toMatchObject({ facilities_rev: "r1", settings: { facilities } });
+    expect(sent({ ...page, facilities: [] }).settings.facilities).toEqual([]);
+    const draft = { signature: "s2", facilities: LISTED.slice(1), removed: ["kent"] };
+    const body = sent({ ...page, facilityDraft: draft });
+    expect(body).toMatchObject({ facilities_rev: "r1", settings: { facilityDraft: draft } });
+    expect(body.settings).not.toHaveProperty("facilities");
   });
 
-  it("only the changed fields, null for one that was cleared, with the record of the list", () => {
-    const page = engagementFromBackend(server());
-    const body = sent({ ...page, facilities: [{ facilityId: "F1", name: "Kent", sharePct: 0 }] });
-    expect(body.facilities).toEqual([{ facilityId: "F1", sharePct: 0, gridRegion: null }]);
-    expect(body.facilityList).toEqual(ACCEPTED);
-    expect(body).not.toHaveProperty("facilityDraft");
-  });
-
-  it("a changed draft with the one it was made from", () => {
-    const page = engagementFromBackend(server());
-    const body = sent({ ...page, facilityDraft: { signature: "s2", facilities: LISTED.slice(1) } });
-    expect(body.facilityDraft).toEqual({ signature: "s2", facilities: LISTED.slice(1), was: "r1" });
-    expect(body).not.toHaveProperty("facilities");
-  });
-
-  it("a page opened before the Accept takes the accepted list, and says its own changes are lost", () => {
+  it("a page opened before an Accept takes the accepted list, and says its own changes are lost", () => {
     const before = { facilities: [{ facilityId: "OLD", name: "Typed in" }] };
-    const page = engagementFromBackend({ ...server(), settings: before } as BackendEngagement);
-    expect(rebaseFacilities(page, before, settings)).toMatchObject({ lost: false, config: { facilities: settings.facilities, facilityList: ACCEPTED } });
-    expect(rebaseFacilities({ ...page, facilities: [] }, before, settings).lost).toBe(true);
-  });
-
-  it("an older answer never brings back the list an Accept replaced", () => {
-    const old = { ...server(), settings: { facilities: [] } } as BackendEngagement;
-    expect(withLaterList(old, server()).settings.facilities).toEqual(settings.facilities);
-    expect(withLaterList(server(), old).settings.facilities).toEqual(settings.facilities);
+    const old = engagementFromBackend({ ...server(), settings: before } as unknown as BackendEngagement);
+    expect(rebaseFacilities(old, before, settings, false)).toMatchObject({ lost: false, config: { facilities: settings.facilities, facilityList: ACCEPTED } });
+    expect(rebaseFacilities({ ...old, facilities: [] }, before, settings, false)).toMatchObject({ lost: true, config: { facilities: settings.facilities } });
+    expect(rebaseFacilities({ ...old, facilities: [] }, before, settings, true)).toMatchObject({ lost: false, config: { facilities: [] } });
   });
 });
 

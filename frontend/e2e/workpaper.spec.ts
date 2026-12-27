@@ -8,7 +8,7 @@ import { ADMIN_STATE_FILE } from "./global-setup";
 /**
  * TEST-008 smoke: the core path of the product, end to end through the real UI, API and
  * database: create an engagement -> upload the company's workbook -> accept the facility list read from it
- * (PRO-121: facilities only come from the company's documents) -> upload a fixture bill -> the bill is read
+ * (PRO-121) -> upload a fixture bill -> the bill is read
  * -> accept a value -> the accepted value survives a reload -> the recalculation shows a figure for it.
  *
  * It continues smoke.spec.ts (which runs first and saves the org admin's signed-in session), so
@@ -102,9 +102,10 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     // As the workbook gives it, with the document it came from. Nobody types a facility.
     await expect(boundary.getByLabel("Facility name")).toHaveCount(1);
     await expect(boundary.getByLabel("Facility name")).toHaveValue(FACILITY);
-    await expect(boundary.getByLabel("Street address")).toHaveValue(ADDRESS);
     await expect(boundary.getByRole("button", { name: WORKBOOK_NAME, exact: true })).toBeVisible();
-    await expect(boundary.getByRole("button", { name: /add facility/i })).toHaveCount(0);
+    await expect(boundary.getByRole("button", { name: "Add a facility", exact: true })).toBeVisible();
+    // Facility and Share only: the address is kept, not shown.
+    await expect(boundary.getByLabel("Street address")).toHaveCount(0);
 
     // The list has no Accept until the approach is accepted: choose it, then the box's own Accept.
     const acceptList = boundary.getByRole("button", { name: "Accept", exact: true });
@@ -125,12 +126,11 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     const accepted = await listAccepted;
     expect(accepted.ok(), "the Accept of the facility list succeeded").toBe(true);
     methodologyUrl = accepted.url().replace(/\/facility-shares\/accept.*$/, "");
-    // The accepted list stands: the same facility, its name fixed, and nothing to remove or accept.
+    const list = (await accepted.json()) as { facilities: { name: string; address?: string }[] };
+    expect(list.facilities.map((f) => [f.name, f.address]), "the address is kept").toEqual([[FACILITY, ADDRESS]]);
+    // The accepted list stands: the same facility, and nothing to accept.
     await expect(acceptList).toHaveCount(0);
     await expect(boundary.getByLabel("Facility name")).toHaveValue(FACILITY);
-    await expect(boundary.getByLabel("Facility name")).not.toBeEditable();
-    await expect(boundary.getByLabel("Street address")).toHaveValue(ADDRESS);
-    await expect(boundary.getByRole("button", { name: `Remove ${FACILITY}` })).toHaveCount(0);
   });
 
   await test.step("upload the bill and wait until it is read", async () => {

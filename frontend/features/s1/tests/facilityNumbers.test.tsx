@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FacilitiesEditor } from "../components/FacilitiesEditor";
 import { engagementConfig } from "../fixtures/engagementConfig";
@@ -16,6 +16,9 @@ import {
   sharedNumbers,
   splitPasted,
 } from "../utils/facilityNumbers";
+
+/** The numbers are hidden (SHOW_FACILITY_DETAILS): their fields still work when they are shown. */
+vi.mock("../constants/features", async (original) => ({ ...(await original<typeof import("../constants/features")>()), SHOW_FACILITY_DETAILS: true }));
 
 /** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
 function renderSetup(ui: Parameters<typeof render>[0]) {

@@ -103,9 +103,9 @@ import {
   listEngagements,
   pickEngagement,
   rememberEngagement,
+  boxOf,
   rebaseFacilities,
   saveEngagement,
-  withLaterList,
   type BackendEngagement,
 } from "../api/engagements";
 import { useBackendRequestsStore } from "../requests/backendRequestsStore";
@@ -856,7 +856,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const row = engagements?.find((item) => item.id === id);
     if (!row) return;
     stillOpen.markOpen(row.id); // answers for the engagement just left are stale from this moment
-    flushEngagementSave();
+    leaveEngagement();
     setEngagement(engagementFromBackend(row));
     setEvidenceEvents([]);
     setEvidenceFacility(null);
@@ -880,7 +880,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       const row = await createEngagement(name);
       setEngagements((current) => [row, ...(current ?? [])]);
       stillOpen.markOpen(row.id);
-      flushEngagementSave();
+      leaveEngagement();
       setEngagement(engagementFromBackend(row));
       setEvidenceEvents([]);
       rememberEngagement(row.id);
@@ -904,8 +904,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = null;
     const config = pendingSave.current;
+    if (!config || runningSaves.current.has(config.engagementId)) return; // sent when the save on its way is done
     pendingSave.current = null;
-    if (config) void persistEngagement(config);
+    void persistEngagement(config);
+  }
+
+  /** Sends what is waiting before another engagement opens; what must wait for a save on its way goes after it. */
+  function leaveEngagement() {
+    flushEngagementSave();
+    if (pendingSave.current) leftSaves.current.set(pendingSave.current.engagementId, pendingSave.current);
+    pendingSave.current = null;
   }
 
   // Setup saves on their way to the server.
@@ -922,23 +930,38 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   function saveSetupNow() {
     const waiting = pendingSave.current ?? failedSave.current;
     if (waiting) {
-      pendingSave.current = null;
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-      void persistEngagement(waiting);
+      pendingSave.current = waiting;
+      flushEngagementSave();
       return;
     }
     if (savesInFlight.current > 0) return;
     setSetupSave((current) => (current.savedAt ? { ...current, state: "saved", message: null } : current));
   }
 
-  /** Every Setup save still on its way, for `settleSaves`. */
-  const runningSaves = useRef(new Set<Promise<void>>());
+  /** The save on its way for each engagement. One at a time: the next is made from this one's answer, so the server never
+   *  takes this page's own save for someone else's change (PRO-121). */
+  const runningSaves = useRef(new Map<string, Promise<unknown>>());
+  /** What was still waiting for such a save when its engagement was left. */
+  const leftSaves = useRef(new Map<string, EngagementConfig>());
+
+  function runSave<T>(engagementId: string, send: () => Promise<T>): Promise<T> {
+    const save = send().finally(() => {
+      runningSaves.current.delete(engagementId);
+      const left = leftSaves.current.get(engagementId);
+      leftSaves.current.delete(engagementId);
+      if (left) void persistEngagement(left);
+      else if (pendingSave.current?.engagementId === engagementId && saveTimer.current === null) flushEngagementSave();
+    });
+    runningSaves.current.set(engagementId, save);
+    return save;
+  }
 
   function persistEngagement(config: EngagementConfig): Promise<void> {
-    const save = sendEngagement(config).finally(() => runningSaves.current.delete(save));
-    runningSaves.current.add(save);
-    return save;
+    return runSave(config.engagementId, () => sendEngagement(config));
+  }
+
+  async function savesDone() {
+    while (runningSaves.current.size) await Promise.allSettled([...runningSaves.current.values()]);
   }
 
   async function sendEngagement(config: EngagementConfig) {
@@ -959,10 +982,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setSetupSave((current) => ({ ...current, state: "saving", problems: keepNotice(current), message: null, error: null }));
     savesInFlight.current += 1;
     try {
-      const answer = await saveEngagement(payload, last?.settings);
+      const answer = await saveEngagement(payload, last);
       failedSave.current = null;
       // The facility list changed meanwhile: the page takes it, and says this page's changes were not saved.
-      const facilities = takeAnswer(answer, config);
+      const facilities = takeAnswer(answer, config, carriesFacilities);
       const row = lastAnswer.current.get(answer.id) ?? answer;
       adoptSavedGroups(row);
       // The page becomes the server's answer. While newer edits wait (or a section was held back), only what the
@@ -972,6 +995,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         setEngagement((current) => (settled && (current === config || current === facilities.page) ? withAnswer(current, row) : adoptSavedEntries(current, row)));
         if (pendingSave.current) pendingSave.current = adoptSavedEntries(pendingSave.current, row);
       }
+      const left = leftSaves.current.get(row.id);
+      if (left) leftSaves.current.set(row.id, adoptSavedEntries(left, row));
       // Saved at the server's time for this save. While another save is still on its way, the page keeps saying Saving.
       if (savesInFlight.current === 1) setSetupSave((current) => ({ state: "saved", savedAt: serverSavedAt(row.id) ?? new Date(), problems: keepNotice(current), message: null }));
       if (facilities.notSaved) sayFacilitiesNotSaved(facilities.notSaved);
@@ -1022,7 +1047,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   async function settleSaves(): Promise<boolean> {
     const page = pendingSave.current ?? engagement;
     if (pendingSave.current ?? failedSave.current) saveSetupNow();
-    while (runningSaves.current.size) await Promise.allSettled([...runningSaves.current]);
+    await savesDone();
     const row = lastAnswer.current.get(page.engagementId);
     return !row || !facilitiesEdited(page, row.settings);
   }
@@ -1038,7 +1063,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (pendingSave.current) pendingSave.current = take(pendingSave.current);
     if (failedSave.current) failedSave.current = take(failedSave.current);
     const row = lastAnswer.current.get(engagementId);
-    if (row) lastAnswer.current.set(engagementId, { ...row, settings: { ...row.settings, facilities: done.facilities, facilityList: done.facilityList, facilityDraft: undefined } });
+    if (row) {
+      lastAnswer.current.set(engagementId, {
+        ...row,
+        settings: { ...row.settings, facilities: done.facilities, facilityList: done.facilityList, facilityDraft: undefined },
+        facilities_rev: done.rev,
+        updated_at: done.updatedAt ?? row.updated_at,
+      });
+    }
   }
 
   /** The engagement as the server last had it, or null if it is not known yet. */
@@ -1048,31 +1080,29 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
   /** Keeps the server's answer (the base of the next save) and, live, the engagement list's copy. The facility list on
-   *  the page, and in a save still waiting, follows it: only what this page changed stays. `page` is the copy a save sent,
+   *  the page, and in a save still waiting, follows it: only what this page changed stays, and only when nobody else
+   *  changed the list. `sent` is the copy a save sent and `carried` whether it had facility changes; `page` is that copy
    *  as it now stands; `notSaved` says that facility changes of this page were not taken. */
-  function takeAnswer(answer: BackendEngagement, sent?: EngagementConfig): { page?: EngagementConfig; notSaved: string | null } {
+  function takeAnswer(answer: BackendEngagement, sent?: EngagementConfig, carried = false): { page?: EngagementConfig; notSaved: string | null } {
     const last = lastAnswer.current.get(answer.id);
-    // An answer that arrives after a later save's is not the newest: the later one stays.
-    const row = last && answer.updated_at < last.updated_at ? last : withLaterList(answer, last);
+    // An answer that arrives after a later one is not the newest: the later one stays.
+    const row = last && answer.updated_at < last.updated_at ? last : answer;
     lastAnswer.current.set(row.id, row);
-    const refused = Boolean(answer.facilities_not_saved);
-    const rebased = new Map<EngagementConfig, EngagementConfig>();
+    const taken = carried && !answer.facilities_not_saved;
+    const keep = !answer.facilities_not_saved && (taken || row.facilities_rev === last?.facilities_rev);
+    const before = taken && sent ? sent : boxOf(last?.settings ?? {});
     let lost = false;
-    const rebase = (config: EngagementConfig) => {
-      if (!last || config.engagementId !== row.id) return config;
-      const known = rebased.get(config);
-      if (known) return known;
-      const next = rebaseFacilities(config, last.settings, row.settings, refused);
-      rebased.set(config, next.config);
-      return next.config;
-    };
+    const rebase = (config: EngagementConfig) => (last && config.engagementId === row.id ? rebaseFacilities(config, before, row.settings, keep) : { config, lost: false });
     for (const waiting of [pendingSave, failedSave]) {
       if (!waiting.current) continue;
-      lost ||= Boolean(last) && rebaseFacilities(waiting.current, last!.settings, row.settings, refused).lost;
-      waiting.current = rebase(waiting.current);
+      const next = rebase(waiting.current);
+      lost ||= next.lost;
+      waiting.current = next.config;
     }
-    const page = sent ? rebase(sent) : undefined;
-    setEngagement(rebase);
+    const left = leftSaves.current.get(row.id);
+    if (left) leftSaves.current.set(row.id, rebase(left).config);
+    const page = sent ? rebase(sent).config : undefined;
+    setEngagement((current) => (current === sent && page ? page : rebase(current).config));
     if (dataMode === "backend") setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
     return { page, notSaved: answer.facilities_not_saved ?? (lost ? FACILITIES_NOT_SAVED : null) };
   }
@@ -1130,11 +1160,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     let active = true;
     getEngagement(id)
       .then((row) => {
-        if (!active || !stillOpen(id)) return;
+        // The answer of a save on its way is newer than this one.
+        if (!active || !stillOpen(id) || runningSaves.current.has(id)) return;
         const { notSaved } = takeAnswer(row);
         if (notSaved) sayFacilitiesNotSaved(notSaved);
         const kept = lastAnswer.current.get(id) ?? row;
-        if (!pendingSave.current && !savesInFlight.current) setEngagement((current) => (current.engagementId === id ? withAnswer(current, kept) : current));
+        if (!pendingSave.current) setEngagement((current) => (current.engagementId === id ? withAnswer(current, kept) : current));
       })
       .catch((error: unknown) => {
         if (!active || handleSessionEnded(error)) return;
@@ -1151,23 +1182,32 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   async function saveRecalculationInputs(recalculation: RecalculationSettings) {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = null;
-    const base = pendingSave.current ?? engagement;
-    pendingSave.current = null;
-    const requested = { ...base, recalculation };
     if (dataMode === "fixture") {
-      const next = withDemoGroupIds(requested, demoEngagement());
+      const next = withDemoGroupIds({ ...(pendingSave.current ?? engagement), recalculation }, demoEngagement());
+      pendingSave.current = null;
       setDemoEngagement(next);
       setEngagement(next);
       // The inputs are the engagement's settings: a sign-off that depends on them may now be stale.
       setSignoffsNudge((n) => n + 1);
       return;
     }
-    const next = requested;
-    const baseSettings = lastAnswer.current.get(next.engagementId)?.settings ?? {};
-    const row = await saveEngagement(next, baseSettings);
-    const { notSaved } = takeAnswer(row);
+    let page: EngagementConfig = engagement;
+    if (runningSaves.current.size) {
+      await savesDone();
+      const saved = lastAnswer.current.get(page.engagementId);
+      page = failedSave.current ?? (saved ? withAnswer(page, saved) : page);
+    }
+    const next = { ...(pendingSave.current ?? page), recalculation };
+    pendingSave.current = null;
+    const last = lastAnswer.current.get(next.engagementId);
+    const row = await runSave(next.engagementId, () => saveEngagement(next, last));
+    const { notSaved } = takeAnswer(row, next, facilitiesEdited(next, last?.settings ?? {}));
     if (notSaved) sayFacilitiesNotSaved(notSaved);
-    setEngagement(rebaseFacilities(next, baseSettings, lastAnswer.current.get(row.id)?.settings ?? row.settings, Boolean(row.facilities_not_saved)).config);
+    if (stillOpen(row.id)) {
+      const withInputs = (config: EngagementConfig): EngagementConfig => ({ ...config, recalculation });
+      setEngagement(withInputs);
+      if (pendingSave.current) pendingSave.current = withInputs(pendingSave.current);
+    }
     adoptSavedGroups(row);
     setSignoffsNudge((n) => n + 1);
   }
@@ -1353,6 +1393,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   async function signOut() {
     flushEngagementSave();
+    await savesDone(); // an edit made during a save goes after it
     try {
       await logout();
     } catch {

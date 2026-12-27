@@ -27,6 +27,14 @@ export const SHOW_SETUP_DATA_POINTS: boolean = false;
 export const SHOW_RECALCULATION_INPUTS_BOX: boolean = false;
 
 /**
+ * SHOW_FACILITY_DETAILS: the address, grid region, account and meter numbers of a facility on Methodology review. Off:
+ * Claire's sheet (row 6) gives the list two columns, Facility and Share. The data stays, is saved with every edit and is
+ * still used to place documents and pick the grid region. A facility with no grid region still shows that field: there is
+ * no other place to choose it. true brings all four back as they were.
+ */
+export const SHOW_FACILITY_DETAILS: boolean = false;
+
+/**
  * SHOW_METHODOLOGY_BIOGENIC: the Biogenic emissions box on Methodology review. Off: Claire's sheet marks it "delay" (grey,
  * 14 Dec). The data, its API calls and the Verification biogenic box stay; true brings the box back as it was.
  */

@@ -289,14 +289,14 @@ export interface FacilityList {
   facilities: SuggestedFacility[];
   /** Facilities the company lists as out of scope: not in the list. */
   excluded: { name: string }[];
+  /** The names (`listKey`) of the company's facilities a reviewer removed: they stay out of the list. */
+  removed?: string[];
   /** Rows of the documents' lists that could not be read as a facility. */
   unread?: number;
   /** Workbooks that could not be read at all, by file name. */
   unread_documents?: string[];
   /** Of an accepted list: the unreadable workbooks that hold back an updated one. */
   blocked_by?: string[];
-  /** The documents now list every accepted facility as out of scope. */
-  all_excluded?: boolean;
   /** The list is over the size limit, so it cannot be accepted. */
   too_large?: boolean;
 }
@@ -384,20 +384,29 @@ function readFacilityList(wire: WireFacilityList): FacilityList {
   };
 }
 
-/** The facility list after an Accept, and the server's record of which list it is. */
+/** The facility list after an Accept, the server's record of which list it is, and the engagement it leaves. */
 export interface AcceptedFacilities {
   facilities?: FacilityOption[];
   facilityList?: AcceptedFacilityList;
+  rev?: string;
+  updatedAt?: string;
 }
 
-/** The one Accept for the whole facility list: with the suggested list, it takes over the facility list (the answer's
- *  `facilities`). A 409 (no approach accepted, a share missing, the list changed) throws an ApiError with the server's sentence. */
+/** The one Accept for the whole facility list, as the page shows it. A suggested one takes over the facility list (the
+ *  answer's `facilities`). A 409 (no approach accepted, a share missing, the server's list is another) throws an ApiError
+ *  with the server's sentence. */
 export async function acceptFacilityShares(
   engagementId: string,
-  suggested?: { signature: string; facilities: FacilityOption[] }
+  shown: { signature: string; facilities: FacilityOption[] }
 ): Promise<FacilityShares & AcceptedFacilities> {
-  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: suggested ?? {} });
-  return { ...readFacilityShares(wire), ...(wire.facilities ? { facilities: wire.facilities } : {}), ...(wire.accepted_list ? { facilityList: wire.accepted_list } : {}) };
+  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; facilities_rev?: string; updated_at?: string }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown });
+  return {
+    ...readFacilityShares(wire),
+    ...(wire.facilities ? { facilities: wire.facilities } : {}),
+    ...(wire.accepted_list ? { facilityList: wire.accepted_list } : {}),
+    rev: wire.facilities_rev,
+    updatedAt: wire.updated_at,
+  };
 }
 
 /** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */

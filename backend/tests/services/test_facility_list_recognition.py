@@ -1,5 +1,5 @@
-"""PRO-121: a company's facility list is recognised by what is in it (Claire's sheet, Block 1), with no AI, and a list of
-bills, vehicles, sources or usage by site is not taken for one."""
+"""PRO-121: a company's facility list is recognised in real files by what is in it (Claire's sheet, Block 1), with no AI. What
+is and is not understood is in ``test_facility_tables.py``."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 import openpyxl
 import pytest
 
-from backend.app.services import facility_list
+from backend.app.services import facility_list, facility_tables
 from backend.app.services.classification_service import ClassificationService
 from backend.app.services.parser_service import ParserService
 
@@ -47,18 +47,18 @@ def table(headers: list[str], *values: str) -> Rows:
     return [["Site name", *headers], *[[name, *(values or (address,))] for name, address in SITES]]
 
 
-@pytest.mark.parametrize("name", ["Facility list.xlsx", "Book1.xlsx", "Gas bills and fleet.xlsx", "export.csv"])
+@pytest.mark.parametrize("name", ["Facility list.xlsx", "Book1.xlsx", "export.csv"])
 @pytest.mark.parametrize("rows", [
-    table(["Address"]), table(["Account number"], "4417-1"), table(["Gas account number", "Electric meter #"], "4417-1", "M-1"),
-    table(["Grid region"], "RFCE"), table(["eGRID subregion"], "RFCE"), table(["Ownership %"], "50%"), table(["Status"], "In scope"),
+    table(["Address"]), table(["Status"], "In scope"),
+    table(["Address", "Account number", "Meter #", "eGRID subregion", "Ownership %"], "1 Mill Rd", "4417-1", "M-1", "RFCE", "50%"),
     table(["Address", "City", "State", "ZIP", "Sq ft", "Owned or leased", "Business unit"], *"abcdefg"),
-    [["Quillfern Packaging, Inc. Facility List 2025"], [], *table(["Address", "Status"], "1 Mill Rd", "In scope"), [], ["Note: leased sites included"]],
+    [["Quillfern Packaging, Inc. Facility List 2025"], [], *table(["Address", "Status"], "1 Mill Rd", "In scope"), [], ["Prepared by the EHS team"]],
 ])
 def test_a_facility_list_is_recognised_by_its_columns(tmp_path: Path, name: str, rows: Rows) -> None:
     path = write(tmp_path, name, {"Sheet1": rows})
     assert typed(path) == ("classified", LIST)
-    grid = facility_list.grid_of(ParserService().parse_document(path, "D", "R"))
-    found = facility_list.suggest([], facility_list.from_grid(grid, "D", name), [], [])
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "D", "R"))
+    found = facility_list.suggest([], facility_tables.from_grid(grid, "D", name), [], [])
     assert [f["name"] for f in found["facilities"]] == ["Dover Plant", "Salem Plant"]
 
 
@@ -87,17 +87,30 @@ def test_included_and_excluded_sheets_and_notes_are_still_one_list(tmp_path: Pat
 ])
 def test_other_lists_by_site_are_not_a_facility_list(tmp_path: Path, sheets: dict[str, Rows]) -> None:
     for name in ("book.xlsx", "book.csv") if len(sheets) == 1 else ("book.xlsx",):
-        assert facility_list.reads_as_list(ParserService().parse_document(write(tmp_path, name, sheets), "D", "R")) is False
+        assert facility_tables.reads_as_list(ParserService().parse_document(write(tmp_path, name, sheets), "D", "R")) is False
+
+
+@pytest.mark.parametrize("name", ["Gas usage.xlsx", "Deliveries.csv"])
+@pytest.mark.parametrize("rows", [
+    table(["Account number", "GJ"], "4417-1", "120"), table(["Meter number", "m3"], "M-1", "900"),
+    table(["Address", "Delivered", "Product"], "1 Mill Rd", "2025-02-01", "Propane"),
+])
+def test_evidence_by_site_is_typed_exactly_as_without_the_facility_list_check(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, rows: Rows) -> None:
+    path = write(tmp_path, name, {"Sheet1": rows})
+    now = typed(path)
+    monkeypatch.setattr(ClassificationService, "_reads_as_facility_list", staticmethod(lambda *_: False))
+    assert typed(path) == now and now[1] != LIST
 
 
 def test_no_workbook_or_csv_of_the_test_sets_is_taken_for_one() -> None:
     files = [p for p in sorted(FIXTURES.rglob("*")) if p.suffix in (".xlsx", ".csv")]
     assert len(files) > 30
-    assert [p.name for p in files if facility_list.reads_as_list(ParserService().parse_document(p, "D", "R"))] == []
+    assert [p.name for p in files if facility_tables.reads_as_list(ParserService().parse_document(p, "D", "R"))] == []
 
 
 def test_the_cell_a_csv_facility_came_from(tmp_path: Path) -> None:
     path = tmp_path / "sites.csv"
     path.write_text("Facility list\n\nSite,Address\nDover Plant,1 Mill Rd\n")
-    grid = facility_list.grid_of(ParserService().parse_document(path, "D", "R"))
-    assert facility_list.from_grid(grid, "D", "sites.csv")[0]["source"]["source_reference"] == {"sheet_name": None, "cell_or_range": "A4"}
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "D", "R"))
+    assert facility_tables.from_grid(grid, "D", "sites.csv")[0]["source"]["source_reference"] == {"sheet_name": None, "cell_or_range": "A4"}

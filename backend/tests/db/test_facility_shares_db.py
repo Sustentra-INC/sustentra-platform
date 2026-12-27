@@ -33,10 +33,11 @@ def approach(eid: str, value: str) -> None:
 
 
 def save_shares(eid: str, *shares: float | None) -> Any:
-    settings = call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]
+    current = call("GET", f"{BASE}/{eid}", "a_member").json()
+    settings = current["settings"]
     settings["facilities"] = [{**f, **({"sharePct": s} if s is not None else {})} for f, s in zip(FACILITIES, shares)]
     settings.pop("facilityShares", None)  # what the page sends never carries the Accept; it is kept anyway
-    return call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": settings})
+    return call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": settings, "facilities_rev": current["facilities_rev"]})
 
 
 def shares_of(eid: str) -> dict[str, Any]:
