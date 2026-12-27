@@ -231,8 +231,8 @@ def _empty_company_computed(line: dict[str, Any], *, mass_too: bool) -> None:
                         ("co2e_t", *(("mass_t",) if mass_too else ())))
 
 
-def _empty_line_results(line: dict[str, Any], *, mass_too: bool) -> None:
-    step3 = line.get("step3")
+def _empty_line_results(line: dict[str, Any], *, mass_too: bool, rows_too: bool = True) -> None:
+    step3 = line.get("step3") if rows_too else None
     _empty_gas_rows(step3.get("gases") if isinstance(step3, dict) else None,
                     _GAS_ROW_KEYS + (("mass_t",) if mass_too else ()))
     results = line.get("results")
@@ -261,9 +261,11 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
         code = EF_S1 if family in FAMILY_EF and FAMILY_EF[family] == EF_S1 else EF_S2
         missing = [c for c in (GWP, EF_S1, EF_S2) if c in missing or c == code]
     no_evidence = "no_evidence" in (line.get("flags") or [])
-    # a stationary or mobile line the accepted source has no factor for has no figure, not a 0
-    uncalculated = (family in ("stationary", "mobile") and any(run.get("no_factor") for run in line.get("failed_runs") or [])
-                    and not (line.get("step3") or {}).get("gases"))
+    # a stationary or mobile line with a run the accepted source has no factor for has no total: not a 0, and not
+    # the other runs' sum. The runs that were worked keep their own gas rows.
+    uncalculated = family in ("stationary", "mobile") and any(
+        run.get("no_factor") for run in line.get("failed_runs") or [])
+    worked_rows = bool((line.get("step3") or {}).get("gases"))
     if missing:
         _empty_line_results(line, mass_too=uncalculated or any(c in (EF_S1, EF_S2) for c in missing))
         _empty_company_computed(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
@@ -273,7 +275,7 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
             line["status"] = "awaiting_review"
         line["trace"] = mask_trace(line.get("trace"), missing) if "trace" in line else line.get("trace")
     elif no_evidence or uncalculated:
-        _empty_line_results(line, mass_too=True)
+        _empty_line_results(line, mass_too=True, rows_too=no_evidence or not worked_rows)
         if line.get("status") in ("within", "above"):  # nothing recomputed to judge against the company's figure
             line["status"] = "awaiting_review"
         if "trace" in line:

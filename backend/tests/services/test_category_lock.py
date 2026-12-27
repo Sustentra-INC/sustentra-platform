@@ -6,7 +6,6 @@ from typing import Any
 
 import pytest
 
-from backend.tests.residual_fixture import use_residual
 from backend.app.services import calculation_lines as cl
 from backend.app.services import category_lock
 from backend.app.services.engagement_setup import SetupSettingsError, normalize_setup_settings, present_settings
@@ -250,8 +249,7 @@ def test_nothing_locked_leaves_the_nodes_alone() -> None:
 CERT = {"recalculation": {**GRID["recalculation"], "certificates": [{"label": "REC", "mwh": 500.0}]}}
 
 
-def test_certificates_do_not_apply_while_contractual_is_locked(monkeypatch: pytest.MonkeyPatch) -> None:
-    use_residual(monkeypatch)
+def test_certificates_do_not_apply_while_contractual_is_locked() -> None:
     every = [k for k in ALL if k != "contractual"]
     plain = _service(_store()).recalculate(_engagement(**CERT), _own)
     nocert = _service(_store()).recalculate(_engagement(**GRID), _own)

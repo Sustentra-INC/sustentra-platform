@@ -1007,8 +1007,6 @@ const THERMAL_FORMULA =
   "Per facility: gas mass = MMBtu delivered × EF (2025 GHG Emission Factors Hub, Table 7: 66.33 kg CO₂, 1.25 g CH₄, 0.125 g N₂O per MMBtu; " +
   "steam by weight × its heat content). CO₂e = Σ gas mass × GWP.";
 
-const SUPPLIER_FORMULA = "Per facility: gas mass = MMBtu delivered × the supplier's factor. CO₂e = Σ gas mass × GWP.";
-
 const FORMULA: Record<CategoryKey, string> = {
   stationary_combustion:
     "Per fuel: CO₂ = fuel × EF (Eq 1, heat content or carbon content where given); CH₄, N₂O = fuel × EF. " +
@@ -1024,21 +1022,22 @@ const FORMULA: Record<CategoryKey, string> = {
   purchased_electricity_location_based:
     "Per facility: gas mass (t) = MWh × eGRID subregion factor (lb/MWh) ÷ 2,204.62. CO₂e = Σ gas mass × GWP.",
   purchased_electricity_market_based:
-    "Certificate coverage = certificate MWh ÷ consumption (max 100%). Per facility: uncovered MWh × residual mix factor " +
+    "Certificate coverage = certificate MWh ÷ consumption (max 100%). Per facility: uncovered MWh × eGRID factor " +
     "(lb/MWh) ÷ 2,204.62. CO₂e = Σ gas mass × GWP.",
   purchased_steam_location_based: THERMAL_FORMULA,
-  purchased_steam_market_based: SUPPLIER_FORMULA,
+  purchased_steam_market_based: `${THERMAL_FORMULA} No supplier factor is read yet, so market-based equals location-based.`,
   purchased_heating_location_based: THERMAL_FORMULA,
-  purchased_heating_market_based: SUPPLIER_FORMULA,
+  purchased_heating_market_based: `${THERMAL_FORMULA} No supplier factor is read yet, so market-based equals location-based.`,
 };
 
-/** The reason a market-based figure with no residual mix or supplier factor carries. */
+/** The reason a market-based figure with no residual mix factor carries. */
 export const FACTOR_NOT_AVAILABLE = "factor_not_available";
 export const NO_MARKET_FACTOR =
-  "No residual mix or supplier factor is available for part of the market-based figure, so there is no market-based total.";
+  "No residual mix factor is available for part of the market-based figure, so there is no market-based total.";
 
 export const FLAG_NOTE: Record<string, string> = {
-  no_supplier_factor: "No supplier-specific steam or heat factor, so there is no market-based figure.",
+  no_supplier_factor_market_equals_location:
+    "No supplier-specific steam or heat factor is read yet, so market-based uses the EPA factor (same as location-based).",
   fuel_auto_matched: "Fuel matched to the EPA fuel automatically.",
   fuel_chosen_by_reviewer: "EPA fuel chosen by the reviewer.",
   diesel_matched_to_distillate_fuel_oil_no_2: "Stationary diesel treated as Distillate Fuel Oil No. 2.",
@@ -1052,6 +1051,7 @@ export const FLAG_NOTE: Record<string, string> = {
     "A vehicle newer than the EPA table's latest model year uses that latest year's factor.",
   model_year_older_than_table:
     "A vehicle older than the EPA table's first model year uses that first year's factor.",
+  no_certificates_market_equals_location: "No certificates entered, so market-based equals location-based.",
   no_residual_mix_factor:
     "No residual mix factor for every gas of the electricity not covered by certificates, so those market-based figures " +
     "are not available.",
@@ -1560,15 +1560,17 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
 
   const market = result.categories.purchased_electricity_market_based;
   if (market) {
+    const noCerts = market.flags.includes("no_certificates_market_equals_location");
     const noFactor = market.flags.includes("no_residual_mix_factor");
     rules.push({
       ruleId: "COV-S2-MARKET",
       assertion: "Market-based Scope 2 applies renewable energy certificates pro rata to each facility",
       appliesTo: ["Scope 2 (Total), market-based"],
       status: noFactor ? "inputs_missing" : "inputs_present",
-      reason:
-        `${formatQuantity(market.details.covered_mwh ?? 0)} of ${formatQuantity(market.details.total_mwh ?? 0)} MWh covered by certificates.` +
-        (noFactor ? ` ${FLAG_NOTE.no_residual_mix_factor}` : ""),
+      reason: noCerts
+        ? "No certificates entered, so market-based equals location-based."
+        : `${formatQuantity(market.details.covered_mwh ?? 0)} of ${formatQuantity(market.details.total_mwh ?? 0)} MWh covered by certificates.` +
+          (noFactor ? ` ${FLAG_NOTE.no_residual_mix_factor}` : ""),
     });
   }
 

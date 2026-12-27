@@ -19,7 +19,7 @@ A locked category, line, node or output means "Not in scope for this engagement"
 
 Wherever `excludes_locked` (category keys) appears it is followed by `excludes_locked_names`: the display labels of the same categories, same order and length (`["Mobile combustion", "Fugitive emissions"]`). Show those; do not keep a label table. Absent when `excludes_locked` is.
 
-`locked_categories` (sorted list) is on the recalculation response only when something is locked. Certificates do not apply while `contractual` is locked, so market-based has no covered part (and, with no residual mix factor, no figure) and `excludes_locked` says `["contractual"]`.
+`locked_categories` (sorted list) is on the recalculation response only when something is locked. Certificates do not apply while `contractual` is locked, so market-based equals location-based and `excludes_locked` says `["contractual"]`.
 
 ## Errors
 

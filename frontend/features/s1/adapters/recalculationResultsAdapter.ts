@@ -137,7 +137,7 @@ function sumOrNull(values: (number | null)[]): number | null {
   return values.reduce<number | null>((sum, v) => (sum === null || v === null ? null : sum + v), 0);
 }
 
-/** A market-based figure with no residual mix or supplier factor. */
+/** A market-based figure with no residual mix factor. */
 const NO_FACTOR_STATE: ResultState = { tone: "open", label: "Not available", detail: NO_MARKET_FACTOR };
 
 function noFactor(node: NodeValue): boolean {

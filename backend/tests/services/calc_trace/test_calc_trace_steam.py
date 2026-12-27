@@ -288,7 +288,7 @@ def test_steam_by_weight_with_no_heat_content_is_blocked_and_counted_once_its_en
     line = line_of(decided, KEY)
     assert line["trace"]["state"] == "complete" and steam.ENTHALPY_FLAG not in line["flags"]
     assert category(decided)["total_co2e"] == pytest.approx(1099.446713, abs=5e-7)
-    assert category(decided, "market")["total_co2e"] is None  # Table 7 is no supplier factor
+    assert category(decided, "market")["total_co2e"] == pytest.approx(1099.446713, abs=5e-7)
     assert not any(n["kind"] == "steam_heat_content" for n in decided["needs_input"])
     assert line["steam"]["mmbtu"] == pytest.approx(16558.4) and "awaiting" not in line["steam"]
 
@@ -437,8 +437,7 @@ def co2e_per_mmbtu(factors: dict[str, float]) -> float:
 
 def test_a_physical_supplier_factor_counts_in_location_and_market_based_and_clears_the_no_supplier_flag() -> None:
     plain = run(kent_store(), **HEAT)
-    assert "no_supplier_factor" in category(plain, "market")["flags"]
-    assert category(plain, "market") is not None and category(plain, "market")["total_co2e"] is None
+    assert "no_supplier_factor_market_equals_location" in category(plain, "market")["flags"]
     response = run(kent_store(), [enthalpy_1048(), *supplier_events()], **HEAT)
     trace = line_of(response, KEY)["trace"]
     option = next(o for c in trace["choices"] if c["id"] == ef.CHOICE_ID for o in c["options"] if o["id"] == ef.SUPPLIER)
@@ -447,7 +446,7 @@ def test_a_physical_supplier_factor_counts_in_location_and_market_based_and_clea
     assert category(response)["total_co2e"] == pytest.approx(expected, rel=1e-12)
     assert category(response, "market")["total_co2e"] == pytest.approx(expected, rel=1e-12)
     market_flags = category(response, "market")["flags"]
-    assert "no_supplier_factor" not in market_flags
+    assert "no_supplier_factor_market_equals_location" not in market_flags
     assert "supplier_factor_decided_on_lines" in market_flags
     jsonschema.validate(trace, SCHEMA)
 
@@ -457,8 +456,7 @@ def test_the_no_supplier_flag_stays_until_every_facility_counts_a_supplier_facto
     store.add_document("STL-STEAM", "CT-S2-THERMAL", [bill(500, "MMBtu", 3, plant="St Louis Plant")])
     response = run(store, [enthalpy_1048(), *supplier_events()], **HEAT)
     market = category(response, "market")
-    assert "no_supplier_factor" in market["flags"]  # St Louis has none
-    assert market["total_co2e"] is None  # no partial total
+    assert "no_supplier_factor_market_equals_location" in market["flags"]  # St Louis still uses Table 7
     assert "supplier_factor_decided_on_lines" not in market["flags"]
     notes = {line["key"]: line["flags"] for line in market["lines"]}
     assert "supplier_factor_decided_for_facility" in notes[PLANT]
@@ -468,8 +466,7 @@ def test_the_no_supplier_flag_stays_until_every_facility_counts_a_supplier_facto
                        *[event(stl, f"input|supplier_ef.{gas}|recomputed", "edited", value, ef.UNIT[gas])
                          for gas, value in SUPPLIER.items()]], **HEAT)
     flags = category(both, "market")["flags"]
-    assert category(both, "market")["total_co2e"] == pytest.approx((16558.4 + 500) * co2e_per_mmbtu(SUPPLIER), rel=1e-12)
-    assert "no_supplier_factor" not in flags and "supplier_factor_decided_on_lines" in flags
+    assert "no_supplier_factor_market_equals_location" not in flags and "supplier_factor_decided_on_lines" in flags
 
 
 def test_a_contractual_supplier_factor_moves_market_based_only() -> None:

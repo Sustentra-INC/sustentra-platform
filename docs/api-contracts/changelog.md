@@ -1,15 +1,13 @@
 # Changelog
 
-## A missing factor stays empty: market-based, and categories a source cannot value (PRO-117, 27 Dec 2026)
+## A missing factor stays empty, and nothing is taken from another source (PRO-117, 27 Dec 2026)
 
-No migration, no new route, no new field on a request. **This changes numbers on purpose.** Location-based figures and Scope 1 figures with every factor available are unchanged.
+No migration, no new route, no new field on a request. With every factor available on the accepted sources, no figure changes.
 
-- Market-based electricity: the part not covered by certificates is worked on residual mix factors only, never the location (eGRID / Hub Table 6) factors. No residual source is loaded, so that part is `null`. Certificates covering everything still give 0. The flag `no_certificates_market_equals_location` is replaced by `no_residual_mix_factor`.
-- Market-based steam and heat: a supplier's (or CHP) factor decided on a line, nothing else; without one the facility is `null`. The flag `no_supplier_factor_market_equals_location` is replaced by `no_supplier_factor`.
-- A market-based category stays in `categories`: a gas with no factor is `null` in `lines[].mass_t`, `total_mass_t`, `total_co2e_t`, and `total_co2e` is `null`; the same in `scope_totals.scope2_market`. `ef_sources_used` lists no source for it.
-- `comparisons[]` for `scope2_market_total`: `status: "not_recalculated"`, `reason: "factor_not_available"`, `message`. Roll-up nodes and final outputs that include a missing figure are `status: "incomplete"` with that reason, and their checks have `ok: null`.
-- A fuel or facility the accepted source has no factor (or table) for: its category, its scope total and the roll-up of that scope are `null` with the reason in `methodology_gate`, never a total that leaves it out. Records that are unreviewed, held or excluded behave as before.
-- A stationary line the accepted source has no factor for serves `null` figures, not 0 (as mobile lines already did).
+- Market-based electricity with a residual mix source accepted for Scope 2 (Green-e): the part not covered by certificates reads that source only, never the Hub or eGRID. A gas it does not give is `null`, not 0. Its values are not loaded yet, so the part is `null`. Flag `no_residual_mix_factor`. Certificates covering everything still give 0. With no residual source accepted, market-based is worked on the accepted Scope 2 source, as before. Steam and heat are unchanged.
+- That market-based category stays in `categories`: a gas with no factor is `null` in `lines[].mass_t`, `total_mass_t`, `total_co2e_t`, and `total_co2e` is `null`; the same in `scope_totals.scope2_market`. `ef_sources_used` lists no source for it. `comparisons[]` for `scope2_market_total`: `status: "not_recalculated"`, `reason: "factor_not_available"`, `message`. Roll-up nodes and final outputs that include a missing figure are `status: "incomplete"` with that reason, and their checks have `ok: null`.
+- A fuel or facility the accepted source has no factor (or table) for: its category, its scope total and the roll-up of that scope are `null` with the reason in `methodology_gate`, never a total that leaves it out. Records that are unreviewed, held or excluded behave as before, and so does a heat content outside its range.
+- A stationary or mobile line with a run the accepted source has no factor for serves no line total (`null`, never 0 or the other runs' sum). The runs that were worked keep their `step3.gases` rows.
 
 ## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
 

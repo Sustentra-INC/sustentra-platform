@@ -23,7 +23,6 @@ from typing import Any
 
 import pytest
 
-from backend.tests.residual_fixture import use_residual
 from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.services import ef_source, scope2_source
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
@@ -120,15 +119,14 @@ def test_scope_2_electricity_on_hub_2024_uses_the_hub_2024_rates() -> None:
     assert cited(default) == ["2025 GHG Emission Factors Hub, Table 6, row 353"] * 3
 
 
-def test_market_based_does_not_follow_the_location_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    use_residual(monkeypatch)
+def test_market_based_with_certificates_uses_the_same_source() -> None:
     # workbook example: Facility A 1,200 MWh NYUP, Facility B 800 MWh RFCE, 600 certificates cover 30%: 70% remains
     before = run(_workbook_example_store(), HUB25, facilities=ABC, **WORKBOOK)
     after = run(_workbook_example_store(), HUB24, facilities=ABC, **WORKBOOK)
     assert total(before, "purchased_electricity_market_based") == pytest.approx(
         0.7 * (1200 * NYUP25 + 800 * RFCE25) / LB, rel=1e-12)  # 243.7035...
     assert total(after, "purchased_electricity_market_based") == pytest.approx(
-        0.7 * (1200 * NYUP25 + 800 * RFCE25) / LB, rel=1e-12)  # the residual part is not on the location source
+        0.7 * (1200 * NYUP24 + 800 * RFCE24) / LB, rel=1e-12)  # 272.6817...
     assert total(after, "purchased_electricity_location_based") == pytest.approx(
         (1200 * NYUP24 + 800 * RFCE24) / LB, rel=1e-12)  # 389.5454...
 
@@ -259,7 +257,7 @@ def test_subpart_c_for_steam_and_heat_reports_the_gap_and_keeps_the_page_up() ->
 def test_scope_2_sources_used_follow_the_choice() -> None:
     used = run(mixed_store(), HUB24, **MIXED)["ef_sources_used"]
     assert [s["id"] for s in used["scopes"]["scope2_location"]] == [HUB24]
-    assert used["scopes"]["scope2_market"] == []  # market-based reads no location source
+    assert [s["id"] for s in used["scopes"]["scope2_market"]] == [HUB24]
     assert [s["id"] for s in used["scopes"]["scope1"]] == [HUB25]
     assert [s["id"] for s in used["categories"]["purchased_electricity_location_based"]] == [HUB24]
 

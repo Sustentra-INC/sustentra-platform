@@ -39,8 +39,10 @@ from backend.app.reference.emission_factor_loader import (
     GWP_SETS,
     EmissionFactorNotFoundError,
     EmissionFactorReference,
+    Factor,
     default_emission_factor_reference,
     emission_factor_source,
+    source_supplies,
 )
 from backend.app.services import calculation_lines as cl
 from backend.app.services import line_fuel
@@ -435,8 +437,8 @@ def _validate_line_inputs(value: dict[str, Any]) -> None:
         raise ValueError("consolidated_shares maps each facility to a percentage from 0 to 100")
 
 
-NO_MARKET_FACTOR = ("No residual mix or supplier factor is available for part of the market-based figure, so there is "
-                    "no market-based total.")
+NO_MARKET_FACTOR = ("No residual mix factor is available for part of the market-based figure, so there is no "
+                    "market-based total.")
 SETUP_SHARES_NOTICE = ("Shares typed in Setup are no longer used; shares come from the consolidation approach "
                        "accepted on Methodology Review.")
 
@@ -1053,9 +1055,9 @@ class EngagementRecalculationService:
         for source, facilities in thermal.items():
             location = calc.purchased_thermal(f"{source}_location_based", facilities, self.reference,
                                               gwp_set=inputs.gwp_set)
-            # A supplier's factor reaches market-based only from a decision on a calculation line (``line_totals``).
+            # No supplier-specific factor or contract is read yet: market-based uses the same factor.
             market = calc.purchased_thermal(f"{source}_market_based", facilities, self.reference,
-                                            gwp_set=inputs.gwp_set, market_based=True)
+                                            gwp_set=inputs.gwp_set, flags=["no_supplier_factor_market_equals_location"])
             for result in (location, market):
                 result.details["inputs"] = [{"fuel": f.facility, "unit": "MMBtu", "quantity": f.energy.value,
                                            "documents": thermal_bills.get(f"{source}:{f.facility}", [])}
@@ -1198,7 +1200,7 @@ class EngagementRecalculationService:
         gate = methodology_gate.gate_of(gwp_choice, ef_choice)
         # a category holding a figure with no source (or no GWP) was not calculated: empty, never a part of a total
         unknown = {k for k, v in categories.items() if v is not None and methodology_gate.has_unknown(v.to_dict())}
-        # Market-based with no residual mix or supplier factor is not a missing source: the category stays, with the
+        # Market-based with no residual mix factor is not a missing source: the category stays, with the
         # gases it could not work empty. It waits as a whole only when its location-based side does too.
         unknown -= {k for k in unknown if k.endswith("_market_based")
                     and k.replace("_market_based", "_location_based") not in unknown}
@@ -1947,7 +1949,8 @@ class EngagementRecalculationService:
                                 for c in entry.get("ledger", []))
                     question = self._source_question(source, fuel, base, found, entry, hhv, mixed)
                     needs_input.append(question)
-                    self._no_factor[("stationary_combustion", fuel)] = question["message"]
+                    if found.missing != "hhv":  # a heat content out of range is not a missing factor
+                        self._no_factor[("stationary_combustion", fuel)] = question["message"]
                     # the line stays, with no number, for the reviewer to pick a source on (it counts in no total)
                     self._ledger.contributions.extend(_set_aside(entry))
                     continue
@@ -2329,10 +2332,22 @@ class EngagementRecalculationService:
             if factor_source != DEFAULT_SOURCE_ID:
                 factors = scope2_source.view(self.reference, factor_source).electricity(region)
             self._ef_used.setdefault("purchased_electricity_location_based", set()).add(factor_source)
+            residual = self._residual_factors(inputs)
+            if residual is None:
+                self._ef_used.setdefault("purchased_electricity_market_based", set()).add(factor_source)
             out.append(calc.FacilityElectricity(key, calc.Measure(entry["mwh"], "MWh",
                                                                   _reviewed_count(len(entry["documents"]), "bill")),
-                                                region, factors))
+                                                region, factors, residual))
         return out
+
+    @staticmethod
+    def _residual_factors(inputs: RecalculationInputs) -> dict[str, Factor] | None:
+        """None when no residual mix source is accepted for Scope 2 (market-based then reads the accepted source, as
+        location-based does). Accepted: its factors, and nothing else. No residual source's values are loaded, so
+        there are none yet."""
+
+        accepted = (inputs.ef_choice.get("s2") or {}).get("accepted_source_ids") or []
+        return {} if any(source_supplies(s, "electricity_residual") for s in accepted) else None
 
     def _scope2_item(self, category: str, table: str, found: str) -> dict[str, Any]:
         """R-4: the open item for Scope 2 on a source that has no factor table for it (no other source is used)."""
@@ -2446,7 +2461,8 @@ class EngagementRecalculationService:
             factors = None
             if factor_source != DEFAULT_SOURCE_ID:
                 factors = scope2_source.view(self.reference, factor_source).steam_heat()
-            self._ef_used.setdefault(f"{source}_location_based", set()).add(factor_source)
+            for side in ("location_based", "market_based"):
+                self._ef_used.setdefault(f"{source}_{side}", set()).add(factor_source)
             out.setdefault(source, []).append(calc.FacilityThermal(
                 facility, calc.Measure(entry["mmbtu"], "MMBtu", _reviewed_count(len(entry["documents"]), "bill")),
                 factors))

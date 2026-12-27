@@ -34,10 +34,10 @@ def used(response: dict[str, Any]) -> dict[str, Any]:
 def test_a_default_engagement_used_hub_2025_in_every_calculated_category() -> None:
     response = run_mixed(mixed_store(), grid_regions=REGIONS, vehicle_groups=[GROUP_ROAD])
     body = used(response)
-    assert body["scopes"] == {"scope1": [H25], "scope2_location": [H25], "scope2_market": []}
-    for name in ("stationary_combustion", "mobile_combustion", "purchased_electricity_location_based"):
+    assert body["scopes"] == {"scope1": [H25], "scope2_location": [H25], "scope2_market": [H25]}
+    for name in ("stationary_combustion", "mobile_combustion", "purchased_electricity_location_based",
+                 "purchased_electricity_market_based"):
         assert response["categories"][name] is not None and body["categories"][name] == [H25], name
-    assert body["categories"]["purchased_electricity_market_based"] == []  # no residual mix factor was read
     assert body["categories"]["fugitive_refrigerants"] == []  # nothing calculated
 
 
@@ -86,7 +86,7 @@ def test_scope_2_lists_the_source_chosen_for_it_and_scope_1_keeps_its_own() -> N
                   "settings": {"facilities": [KC, STL], "recalculation": {"grid_regions": REGIONS}}}
     response = EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
     body = used(response)
-    assert body["scopes"]["scope2_location"] == [H24] and body["scopes"]["scope2_market"] == []
+    assert body["scopes"]["scope2_location"] == [H24] and body["scopes"]["scope2_market"] == [H24]
     assert body["scopes"]["scope1"] == [H25]
     assert body["categories"]["purchased_electricity_location_based"] == [H24]
 

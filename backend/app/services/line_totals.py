@@ -10,15 +10,17 @@ as the calculators made them, before the shares, so it adds the lines up before 
 of its calculated ones: the category line of its calculator run (its fuel, or its facility) takes the difference, gas
 by gas, as a step of its own (so the Working sheet shows it), and the category is totalled again (``retotal``). The
 category total is therefore Σ lines (decided) + unplaced. Market-based electricity follows: run again on the decided
-MWh (certificate coverage moves with the total). A factor decided on a line is location-based: market-based reads the
-residual mix only.
+MWh (certificate coverage moves with the total), with a facility whose factor was decided worked as its decided
+location-based mass x (1 - coverage), exactly what the market-based calculator does with a facility's own factor. With a
+residual mix source accepted a decided factor is location-based only.
 
 Fugitive refrigerants (``_apply_fugitive``) are by refrigerant, not by gas: a decided line moves its refrigerant's mass,
 and a refrigerant the category could not count (no GWP) is counted from the lines whose component GWPs are decided.
 
 Purchased steam (``_apply_steam``) moves by facility, gas by gas, as electricity does; a facility the category could not
-count (steam by weight, no heat content) is counted from its decided lines. Market-based steam counts a supplier's (or
-CHP) factor decided on a facility's line, and nothing else: without one the facility's gases are unknown.
+count (steam by weight, no heat content) is counted from its decided lines. Market-based steam moves with it: it has
+always used the location-based factor (no supplier factor was read), and a supplier's factor decided on a line is now
+the one both use.
 
 With no decision that changes a number nothing here runs, so the categories are the calculators' own, bit for bit.
 When the lines do not add up to their category (a line that could not be calculated, say), its decisions are not
@@ -166,7 +168,8 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
         for item, position in usable:
             _shift(new_lines[position], item)
         if family == "electricity":
-            ok, market = _market(categories.get(MARKET), category, usable, electricity or [], certificates or [], ref)
+            ok, market = _market(categories.get(MARKET), new_lines, category, usable, electricity or [],
+                                 certificates or [], ref)
             if not ok:
                 for item, _ in usable:
                     _refuse(item, "market_based_not_recalculated", "Not applied: the market-based electricity could "
@@ -267,7 +270,8 @@ def _decided_inputs(item: DecidedLine) -> list[calc.Step]:
     return steps
 
 
-def _market(market: calc.CategoryResult | None, location: calc.CategoryResult, usable: list[tuple[DecidedLine, int]],
+def _market(market: calc.CategoryResult | None, location_lines: list[calc.LineResult],
+            location: calc.CategoryResult, usable: list[tuple[DecidedLine, int]],
             facilities: list[calc.FacilityElectricity], certificates: list[calc.Certificate],
             ref: EmissionFactorReference) -> tuple[bool, calc.CategoryResult | None]:
     """Market-based electricity on the decided MWh and factors: (True, the new result), (True, None) when there is
@@ -291,9 +295,28 @@ def _market(market: calc.CategoryResult | None, location: calc.CategoryResult, u
             certificates, ref, gwp_set=market.gwp_set)
     except (calc.CalculationError, EmissionFactorNotFoundError):
         return False, None
+    coverage = float(rerun.details["coverage"])
+    residual = {f.facility for f in facilities if f.residual is not None}
+    by_key = {line.key: line for line in location_lines}
     flags_of = {line.key: line.flags for line in market.lines}
     for line in rerun.lines:
-        line.flags = sorted({*line.flags, *flags_of.get(line.key, []), *((FLAG,) if line.key in changed else ())})
+        line.flags = sorted({*line.flags, *flags_of.get(line.key, [])})
+        if line.key not in changed:
+            continue
+        if line.key in residual:  # the decided factor is location-based: market-based keeps the residual mix
+            line.flags = sorted({*line.flags, FLAG})
+            continue
+        decided = by_key[line.key]
+        for gas in calc.GASES:  # a decided factor: the market-based remainder uses it as the location-based does
+            worked = decided.mass_t.get(gas, 0.0) * (1 - coverage)
+            if not math.isclose(worked, line.mass_t.get(gas, 0.0), rel_tol=1e-12, abs_tol=0.0):
+                line.steps.append(calc.Step(f"{gas} after {STEP.lower()}", "decided location-based mass x "
+                                            "(1 - coverage)", {"location-based": {"value": decided.mass_t.get(gas, 0.0),
+                                                                                  "unit": "t", "source": STEP},
+                                                               "coverage": {"value": coverage, "unit": "fraction",
+                                                                            "source": None}}, worked, "t"))
+                line.mass_t[gas] = worked
+        line.flags = sorted({*line.flags, FLAG})
     rerun.details = {**market.details, **{k: v for k, v in rerun.details.items() if k != "inputs"}}
     result = calc.retotal(rerun, rerun.lines, ref, [*market.flags, FLAG])
     result.flags = sorted(set(result.flags))
@@ -428,22 +451,21 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
 
 # --- purchased steam (C9) ---------------------------------------------------------------------------------------------
 STEAM_LOCATION, STEAM_MARKET = "purchased_steam_location_based", "purchased_steam_market_based"
-STEAM_MARKET_FLAG = calc.NO_SUPPLIER_FLAG
+STEAM_MARKET_FLAG = "no_supplier_factor_market_equals_location"
 STEAM_SUPPLIER_FLAG = "supplier_factor_decided_on_lines"
 STEAM_FACILITY_FLAG = "supplier_factor_decided_for_facility"
 SUPPLIER_OPTIONS = ("supplier_specific", "chp_allocated")
 
 
-def _facility_line(lines: list[calc.LineResult], facility: str, start: float = 0.0) -> calc.LineResult | None:
-    """The category line of ``facility`` (added at ``start`` when the category did not count it); None when it has
-    two."""
+def _facility_line(lines: list[calc.LineResult], facility: str) -> calc.LineResult | None:
+    """The category line of ``facility`` (added at 0 when the category did not count it); None when it has two."""
 
     found = [line for line in lines if line.key == facility]
     if len(found) > 1:
         return None
     if not found:  # steam by weight the category could not count: from the line's decided enthalpy
         found = [calc.LineResult(facility, {gas: "Emissions = MMBtu x EF" for gas in calc.GASES},
-                                 dict.fromkeys(calc.GASES, start), steps=[])]
+                                 dict.fromkeys(calc.GASES, 0.0), steps=[])]
         lines.append(found[0])
     return found[0]
 
@@ -451,10 +473,10 @@ def _facility_line(lines: list[calc.LineResult], facility: str, start: float = 0
 def _apply_steam(categories: dict[str, calc.CategoryResult | None], mine: list[DecidedLine],
                  every: list[dict[str, Any]], ref: EmissionFactorReference, tolerance: float) -> list[DecidedLine]:
     """Location- and market-based purchased steam moved by their lines' decisions, facility by facility and gas by gas;
-    a facility the category did not count is added from its lines. A physical supplier or CHP factor counts in both; a
-    supplier factor resting on a contractual instrument counts in market-based only (location-based takes the line's
-    location working). Market-based counts no other factor: a facility without one stays unknown. It stops saying it
-    has no supplier factor only once every facility counts one; until then each facility that does is noted."""
+    a facility the category did not count is added from its lines. A physical supplier or CHP factor moves both; a
+    supplier factor resting on a contractual instrument moves market-based only (location-based takes the line's
+    location working). Market-based stops saying it has no supplier factor only once every facility counts one; until
+    then each facility that does is noted."""
 
     location = categories.get(STEAM_LOCATION)
     if not adds_up(line_sums(every, "steam", after_share=False), location):
@@ -466,22 +488,24 @@ def _apply_steam(categories: dict[str, calc.CategoryResult | None], mine: list[D
     base = location if location is not None else calc.purchased_thermal(STEAM_LOCATION, [], ref, gwp_set=gwp_set)
     market = categories.get(STEAM_MARKET)
     market_base = market if market is not None else calc.purchased_thermal(
-        STEAM_MARKET, [], ref, gwp_set=gwp_set, market_based=True)
+        STEAM_MARKET, [], ref, gwp_set=gwp_set, flags=[STEAM_MARKET_FLAG])
     new_lines = [copy.deepcopy(line) for line in base.lines]
     market_lines = [copy.deepcopy(line) for line in market_base.lines]
     usable: list[DecidedLine] = []
     supplier: set[str] = set()  # the facilities whose decided line counts a supplier or CHP factor
     for item in mine:
-        here = _facility_line(new_lines, item.sub[0])
-        there = _facility_line(market_lines, item.sub[0], math.nan)
+        here, there = _facility_line(new_lines, item.sub[0]), _facility_line(market_lines, item.sub[0])
         if here is None or there is None:
             _refuse(item, "no_category_line", "Not applied: the category has no single entry for this line's facility.")
             continue
         summary = item.figures.rows.get("steam") or {}
         _shift(here, item)
+        contractual = summary.get("market")
+        if contractual:  # market-based only: the supplier's contractual factor
+            _shift(there, replace(item, figures=replace(item.figures, mass_t=dict(contractual["mass_t"]))))
+        else:
+            _shift(there, item)
         if summary.get("option") in SUPPLIER_OPTIONS:
-            contractual = summary.get("market")  # market-based only: the supplier's contractual factor
-            _count_supplier(there, item, contractual["mass_t"] if contractual else item.figures.mass_t)
             supplier.add(item.sub[0])
             there.flags = sorted({*there.flags, STEAM_FACILITY_FLAG})  # the per-line note
         usable.append(item)
@@ -497,21 +521,6 @@ def _apply_steam(categories: dict[str, calc.CategoryResult | None], mine: list[D
     for item in usable:
         item.write(tolerance)
     return usable
-
-
-def _count_supplier(line: calc.LineResult, item: DecidedLine, mass_t: Mapping[str, Any]) -> None:
-    """The facility's market-based line on the supplier's factor decided on its calculation line."""
-
-    for gas in calc.GASES:
-        mass = mass_t.get(gas)
-        line.mass_t[gas] = math.nan if mass is None else float(mass)
-        if mass is None:
-            continue
-        line.steps.append(calc.Step(f"{gas} after {STEP.lower()}", "supplier's factor decided on the line",
-                                    {str(item.line["key"]): {"value": line.mass_t[gas], "unit": "t", "source": STEP}},
-                                    line.mass_t[gas], "t"))
-    line.steps.extend(_decided_inputs(item))
-    line.flags = sorted({*line.flags, FLAG})
 
 
 def _retotal_steam(base: calc.CategoryResult, lines: list[calc.LineResult], ref: EmissionFactorReference,

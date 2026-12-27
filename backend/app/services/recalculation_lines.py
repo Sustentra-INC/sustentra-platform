@@ -566,7 +566,8 @@ class _Builder:
                             why = ef_source.mixed_line_why(why, source, sub[0], printed)
                         issue = ef_source.issue(source, sub[0], sub[1], why, str(found.missing), hhv)
                         flags.add(ef_source.reason_of(found.missing))
-                no_factor = issue is not None or isinstance(exc, EmissionFactorNotFoundError)
+                no_factor = (issue["missing"] != "hhv" if issue is not None
+                             else isinstance(exc, EmissionFactorNotFoundError))
                 failed.append({"sub": list(sub), "why": why, **({"no_factor": True} if no_factor else {}),
                                "message": why if why.startswith(where) else f"{where}: {why}"})
         line = bucket.line

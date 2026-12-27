@@ -223,7 +223,7 @@ def test_choosing_the_other_subregion_moves_the_line_the_category_and_the_market
     assert category["total_co2e"] == pytest.approx(expected, rel=1e-9)
     assert category["total_co2e"] != before["categories"]["purchased_electricity_location_based"]["total_co2e"]
     market = after["categories"]["purchased_electricity_market_based"]["total_co2e"]
-    assert market is None  # no residual mix source: the location factor is never used for market-based
+    assert market == pytest.approx(expected, rel=1e-9)  # no certificates: market-based = location-based
     grid = line["trace"]["inputs"]["grid_region"]
     assert grid["recomputed"]["value"] == "NYUP" and grid["recomputed"]["status"] == "edited"
     assert grid["recomputed"]["source"]["by"] == "Rev Iewer"
