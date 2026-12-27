@@ -429,7 +429,7 @@ export function buildCategories(c: Calculated): Partial<Record<CategoryKey, Reca
     });
     const build = (market: boolean, coverage: number): RecalcCategory => {
       const recLines: RecalcLine[] = perFacility.map(({ l, region }) => {
-        const mwh = l.line.step2.result.quantity * (l.line.consolidated_share_pct / 100);
+        const mwh = l.line.step2.result.quantity * (l.line.consolidated_share_pct! / 100);
         const used = market ? mwh * (1 - coverage) : mwh;
         const f = EGRID[region];
         const steps: RecalcStep[] = [];

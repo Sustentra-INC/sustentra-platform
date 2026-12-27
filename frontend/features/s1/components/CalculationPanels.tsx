@@ -32,6 +32,7 @@ import { isExamined } from "../types/verification";
 import { differs, examinationKey, formatGasTonnes, formatInputQuantity, formatPercent, formatSignedGasTonnes } from "../utils/verificationTable";
 import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
+import { shareText } from "./calc-trace/format";
 import { StationaryFallback } from "./calc-trace/StationaryFallback";
 import type { StationaryExtras } from "./calc-trace/StationaryTrace";
 import { TraceSection } from "./calc-trace/TraceSection";
@@ -624,7 +625,7 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
             <tr>
               <td>× Consolidated share</td>
               <td className="s1-vw-num s1-cp-rec" colSpan={2}>
-                {line.consolidated_share_pct}%
+                {shareText(line.consolidated_share_pct)}
               </td>
             </tr>
             {row("Total CO₂e (t)", (r) => r.total_co2e_t, <Paren value={line.results.difference_to_company_t} />, true)}
@@ -790,6 +791,7 @@ function LineDetail({
   siblings,
   settings,
   gwpSet,
+  gwpSetName,
   onSave,
   store,
   onOpenDocument,
@@ -812,6 +814,7 @@ function LineDetail({
   settings: RecalculationSettings;
   /** The backend's GWP wording (Methodology review's choice), shown as given. */
   gwpSet: string;
+  gwpSetName: string | null;
   onSave: (next: RecalculationSettings) => Promise<string | null>;
   store: VerificationStore;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
@@ -842,7 +845,8 @@ function LineDetail({
   // Stationary: Accept examines this line alone; the Results box's fuel row follows once every line of the fuel is accepted.
   const extras: StationaryExtras = {
     name: title,
-    gwpSet,
+    gwpSet: gwpSetName,
+    notCounted: line.status === "negative_activity_total",
     accept: {
       key,
       rollup: { key: examinationKey("s1-stationary", fuelSlug(line.level2)), siblings: siblings.filter((l) => l.level2 === line.level2 && l.category !== "biogenic").map((l) => examinationKey("calc", l.key)) },
@@ -961,6 +965,7 @@ export function CalculationPanels({
   lines,
   comparisons,
   gwpSet,
+  gwpSetName = null,
   settings,
   onSave,
   store,
@@ -1002,6 +1007,8 @@ export function CalculationPanels({
   /** The recalculation's comparisons: each panel's Reported, Recomputed, Difference and status. */
   comparisons: RecalcComparison[];
   gwpSet: string;
+  /** The set alone as Claire's sheet writes it ("IPCC AR6"), for the stationary panel; null while none is accepted. */
+  gwpSetName?: string | null;
   settings: RecalculationSettings;
   /** Saves settings.recalculation through the existing save path (which refetches); resolves to an error message or null. */
   onSave: (next: RecalculationSettings) => Promise<string | null>;
@@ -1137,7 +1144,7 @@ export function CalculationPanels({
                                   {line.step1.total.unit ? `${line.label} · ${line.step1.total.unit}` : line.label}
                                 </button>
                               </td>
-                              {claire ? null : <td className="s1-vw-num">{line.consolidated_share_pct}%</td>}
+                              {claire ? null : <td className="s1-vw-num">{shareText(line.consolidated_share_pct)}</td>}
                               <td className="s1-vw-num">
                                 {line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t)}
                               </td>
@@ -1173,6 +1180,7 @@ export function CalculationPanels({
                                     line={line}
                                     settings={settings}
                                     gwpSet={gwpSet}
+                                    gwpSetName={gwpSetName}
                                     onSave={onSave}
                                     store={store}
                                     onOpenDocument={onOpenDocument}
@@ -1240,7 +1248,7 @@ export function CalculationPanels({
                         <td />
                       </tr>
                       )}
-                      {!claire && panelLines.some((l) => l.consolidated_share_pct < 100) ? (
+                      {!claire && panelLines.some((l) => l.consolidated_share_pct !== null && l.consolidated_share_pct < 100) ? (
                         <tr>
                           <td colSpan={8} className="s1-muted">
                             Totals shown after consolidated share; the category total reconciles before share.

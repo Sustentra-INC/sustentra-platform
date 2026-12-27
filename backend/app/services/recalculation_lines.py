@@ -508,7 +508,10 @@ class _Builder:
             "level2_key": line.level2 if line else cl.slug(bucket.level2),
             "label": bucket.anchor or (line.label if line else bucket.level2),
             "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
-            "step1": step1, "results": None, "status": why, "reason": why,
+            "step1": step1, "results": None,
+            # the company's own figure is theirs whatever our records add up to; with no figure of ours, no difference
+            "reported_total_co2e_t": self.inputs.reported_lines.get(line.key) if line else None,
+            "difference_t": None, "difference_pct_of_base": None, "status": why, "reason": why,
             "flags": [why], "inputs_incomplete": True}
 
     def assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
@@ -530,11 +533,14 @@ class _Builder:
         credit on it and undo it. The line itself still has no ``results``, so no category or scope counts it."""
 
         out = self._no_figure_line(bucket, share_pct)
-        if not (self.with_traces or self.proposal is not None):
+        decided = bucket.line is not None and bool(self.line_decisions.get(bucket.line.key))
+        if not (self.with_traces or self.proposal is not None or decided):
             return out
         counted, asked = len(self.decided), len(self.needs_input)
         try:
             worked = self._worked(bucket, share_pct)
+            for item in self.decided[counted:]:  # Step 1's total as the reviewer's + and − leave it (0 or below)
+                out["step1"]["total"]["quantity"] = item.figures.activity_total
         except Exception as exc:  # noqa: BLE001 - the line stays as it was, without its working
             log.warning("the working of a line with no figure could not be built: %s", type(exc).__name__)
             return out
@@ -613,6 +619,12 @@ class _Builder:
         step1 = self._step1(bucket, primary, subs_order, {s.sub for s in subs})
         step2 = self._step2(step1["total"], primary)
         step2["distance"], step2["implied_fuel_economy"] = self._distance(bucket, primary, subs)
+        if family == "stationary" and len(subs) > 1:  # one conversion per calculation of a line that mixes units or fuels
+            totals: dict[tuple[str, ...], dict[str, Any]] = {
+                (r["fuel"], r["base_unit"]): r["total"] for r in step1["runs"]}
+            if all(s.sub in totals for s in subs):
+                step2["runs"] = [{"fuel": s.sub[0], "base_unit": s.sub[1], "activity": dict(totals[s.sub]),
+                                  **self._step2(totals[s.sub], s)} for s in subs]
         rows = [{k: v for k, v in r.items() if k != "driven"} for s in subs for r in s.rows]
         out: dict[str, Any] = {
             "key": line.key if line else None,

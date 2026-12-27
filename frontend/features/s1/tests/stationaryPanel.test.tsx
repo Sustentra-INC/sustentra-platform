@@ -10,6 +10,8 @@ const server = vi.hoisted(() => ({
   postError: null as unknown,
   /** The trace the server answers with after a POST succeeds. */
   after: null as unknown,
+  /** The line's decisions, on the trace response. */
+  decisions: undefined as unknown,
 }));
 vi.mock("../../../lib/api", async (importActual) => ({
   ...(await importActual<typeof import("../../../lib/api")>()),
@@ -22,7 +24,7 @@ vi.mock("../../../lib/api", async (importActual) => ({
     }
     if (path.endsWith("/trace")) {
       server.gets += 1;
-      return { line_key: "k", trace: server.trace };
+      return { line_key: "k", trace: server.trace, decisions: server.decisions };
     }
     return { items: [] };
   }),
@@ -74,7 +76,7 @@ async function switchFeb(user: ReturnType<typeof userEvent.setup>, from = "+", t
   await user.click(screen.getByRole("button", { name: `Use ${to}` }));
 }
 
-beforeEach(() => Object.assign(server, { trace: null, gets: 0, posts: [], postError: null, after: null }));
+beforeEach(() => Object.assign(server, { trace: null, gets: 0, posts: [], postError: null, after: null, decisions: undefined }));
 afterEach(cleanup);
 
 describe("gas order (PRO-108)", () => {
@@ -148,8 +150,8 @@ describe("Step 1 (PRO-112)", () => {
     expect(periodText("x", "y")).toBeNull();
     render(<StationaryFallback line={lineOf("credit")} extras={extras()} />);
     const rows = grid("Step 1 · Activity data");
-    expect(rows[1]).toEqual(["01/01/25 – 01/31/25", "not reported", "+", "40,000 MMBtu"]);
-    expect(rows[2]).toEqual(["02/01/25", "not reported", "−", "5,000 MMBtu"]);
+    expect(rows[1]).toEqual(["01/01/25 – 01/31/25", "not reported", "+", "40,000.00 MMBtu"]);
+    expect(rows[2]).toEqual(["02/01/25", "not reported", "−", "5,000.00 MMBtu"]);
   });
 });
 
@@ -242,8 +244,8 @@ describe("switching a record's operator (PRO-112)", () => {
     await user.type(screen.getByLabelText(`Reason: ${name}`), "It is a credit memo");
     await user.click(screen.getByRole("button", { name: "Use −" }));
     expect(await screen.findByRole("button", { name: `${name}: −` })).toBeTruthy();
-    expect(grid("Step 1 · Activity data").at(-1)).toEqual(["Total", "not reported", "=", "-5,000.00 MMBtu"]);
-    expect(grid(/^Total mtCO₂e of/)[2].at(-1)).toBe("-265.57 mtCO₂e");
+    expect(grid("Step 1 · Activity data").at(-1)).toEqual(["Total", "not reported", "=", "−5,000.00 MMBtu"]);
+    expect(grid(/^Total mtCO₂e of/)[2].at(-1)).toBe("−265.57 mtCO₂e");
     expect(document.querySelector("[title*='0 or less']")).toBeNull();
   });
 });
@@ -350,14 +352,14 @@ describe("Results (PRO-112)", () => {
     const [head, company, recomputed] = grid("Results · CO₂");
     expect(head.slice(1)).toEqual(RESULT_ROW);
     expect(company).toEqual(["Company", "2,440.76 mt", "2,440.76 mtCO₂e", "×", "60%", "=", "1,464.46 mt", "", "1,464.46 mtCO₂e"]);
-    expect(recomputed).toEqual(["Recomputed", "2,387.7 mt", "2,387.7 mtCO₂e", "×", "60%", "=", "1,432.62 mt (−31.84)", "", "1,432.62 mtCO₂e (−31.84)"]);
+    expect(recomputed).toEqual(["Recomputed", "2,387.70 mt", "2,387.70 mtCO₂e", "×", "60%", "=", "1,432.62 mt (−31.84)", "", "1,432.62 mtCO₂e (−31.84)"]);
   });
 
   it("adds the three share-adjusted figures to the Total, named from the line, with no Gases added box", async () => {
     await open(traceOf("added"));
     const [, company, recomputed] = grid("Total mtCO₂e of Kansas City Plant / Natural gas / Scope 1");
-    expect(company).toEqual(["Company", "1,464.456 mtCO₂e", "+", "0.7728 mtCO₂e", "+", "0.7314 mtCO₂e", "=", "1,465.96 mtCO₂e"]);
-    expect(recomputed).toEqual(["Recomputed", "1,432.62 mtCO₂e", "+", "0.756 mtCO₂e", "+", "0.7155 mtCO₂e", "=", "1,434.09 mtCO₂e (−31.87)"]);
+    expect(company).toEqual(["Company", "1,464.46 mtCO₂e", "+", "0.77 mtCO₂e", "+", "0.73 mtCO₂e", "=", "1,465.96 mtCO₂e"]);
+    expect(recomputed).toEqual(["Recomputed", "1,432.62 mtCO₂e", "+", "0.76 mtCO₂e", "+", "0.72 mtCO₂e", "=", "1,434.09 mtCO₂e (−31.87)"]);
     expect(screen.queryByText("Gases added")).toBeNull();
   });
 
@@ -404,7 +406,7 @@ describe("a line whose records add up to 0 or less", () => {
   it("does not take the page down: its records show, everything after them is empty", async () => {
     server.trace = null; // the server has no working for it
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<CalculationPanels engagementId="E1" lines={[lineOf("zero")]} comparisons={[]} gwpSet="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    render(<CalculationPanels engagementId="E1" lines={[lineOf("zero")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
     const row = screen.getByRole("button", { name: "Kansas City Plant · MMBtu" });
     expect(Array.from(row.closest("tr")!.children).slice(3).map((c) => c.textContent)).toEqual(["—", "—"]);
     fireEvent.click(row);
@@ -412,5 +414,200 @@ describe("a line whose records add up to 0 or less", () => {
     expect(grid("Step 1 · Activity data")[1].slice(0, 3)).toEqual(["01/01/25 – 01/31/25", "not reported", "+"]);
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "—", "—", "×", "100%", "=", "—", "", "—"]);
     expect(grid("Total")[2].at(-1)).toBe("—");
+  });
+});
+
+describe("what the review of 27 December found", () => {
+  const editRow = async (user: ReturnType<typeof userEvent.setup>, label: string, value: string) => {
+    await user.click(screen.getByRole("button", { name: `Actions for ${label}` }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const field = screen.getByLabelText(`Value: ${label}`) as HTMLInputElement;
+    const opened = field.value;
+    await user.clear(field);
+    await user.type(field, value);
+    await user.type(screen.getByLabelText(`Reason: ${label}`), "Read again");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    return opened;
+  };
+  const summary = (name: keyof typeof real.lines) => render(<StationaryFallback line={lineOf(name)} extras={extras()} />);
+
+  it("keeps every share-adjusted figure when a share is typed on a line with a company figure, the company at its own share", async () => {
+    await open(traceOf("shared"));
+    for (const [gas, company, recomputed] of [["CO₂", "2,440.76", "1,432.62"], ["CH₄", "1.29", "0.76"], ["N₂O", "1.22", "0.72"]]) {
+      const rows = grid(`Results · ${gas}`);
+      expect([rows[1][4], rows[1].at(-1)]).toEqual(["100%", `${company} mtCO₂e`]);
+      expect(rows[2][4]).toContain("60%");
+      expect(rows[2].at(-1)).toContain(`${recomputed} mtCO₂e (−`);
+    }
+    expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1))).toEqual(["2,443.27 mtCO₂e", "1,434.09 mtCO₂e (−1,009.18)"]);
+  });
+
+  it("says Edited on a typed share once, not once per gas", async () => {
+    await open(traceOf("shared"));
+    expect(within(screen.getByRole("region", { name: "Results" })).getAllByText("Edited")).toHaveLength(1);
+  });
+
+  it("says a line that adds up to 0 or less is not counted, on the working, its summary and in the list with the company's figure", async () => {
+    const sentence = "Not counted: the accepted records add up to 0 or less.";
+    server.trace = traceOf("net");
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<CalculationPanels engagementId="E1" lines={[lineOf("net")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    const row = screen.getByRole("button", { name: "Kansas City Plant · MMBtu" });
+    expect(Array.from(row.closest("tr")!.children).slice(2).map((c) => c.textContent)).toEqual(["2,500.0", "—", "—"]);
+    fireEvent.click(row);
+    expect(screen.getByText(sentence)).toBeTruthy(); // the summary, before the working arrives
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    expect(screen.getAllByText(sentence)).toHaveLength(1);
+    cleanup();
+    await open(traceOf("credit"));
+    expect(screen.queryByText(sentence)).toBeNull();
+  });
+
+  it("opens a subtracted record with its size and saves it subtracted; an added one stays added", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("credit"));
+    expect(await editRow(user, "Activity data · FEB.pdf", "4,800")).toBe("5000");
+    expect(server.posts[0].body).toMatchObject({ action: "edit", value: -4800 });
+    cleanup();
+    server.posts = [];
+    await open(traceOf("added"));
+    expect(await editRow(user, "Activity data · FEB.pdf", "4,800")).toBe("5000");
+    expect(server.posts[0].body).toMatchObject({ action: "edit", value: 4800 });
+  });
+
+  it("names the GWP set as the sheet does, as text, and shows a dash while none is accepted", async () => {
+    await open(traceOf("added"));
+    const step3 = () => screen.getByRole("region", { name: "Step 3 · Emissions by gas" });
+    expect(step3().textContent).toMatch(/GWP set IPCC AR5CO₂/);
+    expect(within(step3()).queryByRole("button", { name: /GWP set/ })).toBeNull();
+    cleanup();
+    server.trace = traceOf("waiting_gwp");
+    render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), gwpSet: null }} />);
+    await screen.findByRole("region", { name: "Results" });
+    expect(step3().textContent).toMatch(/GWP set ?—/);
+  });
+
+  it("shows — for a facility with no share, never null%", () => {
+    summary("unmapped");
+    expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "10.612 mt", "10.61 mtCO₂e", "×", "—", "=", "—", "", "—"]);
+    expect(document.body.textContent).not.toMatch(/null|undefined|NaN/);
+  });
+
+  it("shows one conversion per unit in Step 2 of a line that mixes units, on the working and on its summary", async () => {
+    const rows = () => screen.getAllByRole("table", { name: "Step 2 · Conversion" }).map((t) => Array.from(within(t).getAllByRole("row")[2].children).map((c) => c.textContent).slice(1));
+    const both = [
+      ["750 MMBtu", "×", "No conversion · × 1", "=", "750.00 MMBtu"],
+      ["1,000 ccf", "×", "CCF → scf · × 100", "=", "100,000.00 scf"],
+    ];
+    await open(traceOf("mixed"));
+    expect(rows()).toEqual(both);
+    expect(within(screen.getByRole("region", { name: "Step 2 · Conversion" })).queryByRole("button", { name: /^(Actions|Unit conversion)/ })).toBeNull();
+    cleanup();
+    summary("mixed");
+    expect(rows()).toEqual(both);
+  });
+
+  it("does not take a GWP before a set is accepted, and says where it is chosen", async () => {
+    await open(traceOf("waiting_gwp"));
+    expect(screen.queryByRole("button", { name: /^Actions for .*warming potential/ })).toBeNull();
+    const cell = within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByTitle(/the GWP is chosen for the whole engagement on the Methodology page/);
+    expect(cell.textContent).toBe("—");
+    // The share-adjusted mass needs no GWP.
+    expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "2,387.70 mt", "—", "×", "100%", "=", "2,387.70 mt (−53.06)", "", "—"]);
+  });
+
+  it("says which GWP set changed on a GWP that was typed before, with no unit, also where the number is the same", async () => {
+    server.decisions = lineOf("stale").decisions;
+    await open(traceOf("stale"));
+    const notes = screen.getAllByRole("status").map((n) => n.textContent).filter((t) => t?.includes("not applied"));
+    expect(notes).toHaveLength(2); // CO₂, where 1 stayed 1, and CH₄
+    for (const n of notes) expect(n).toBe("Your edit was not applied: the GWP set changed from IPCC AR5 to IPCC AR6 after this GWP was entered, so the set's own GWP is used. Enter it again to use it.");
+    expect(document.body.textContent).not.toMatch(/t CO₂e\/t/);
+  });
+
+  it("says a share that was not applied once, on the first gas", async () => {
+    server.decisions = { applied: [], not_applied: [{ target: "input", id: "share", side: "recomputed", status: "edited", reason: "stale", automatic_then: { value: 50, unit: "%" }, automatic_now: { value: 60, unit: "%" } }] };
+    await open(traceOf("added"));
+    expect(screen.getAllByText(/it wasn't applied/)).toHaveLength(1);
+    expect(within(screen.getByRole("table", { name: "Results · CO₂" })).getByText(/it wasn't applied/)).toBeTruthy();
+  });
+
+  it("does not contradict the working on the summary: the typed share is not the company's, and a switched record is subtracted", () => {
+    summary("shared");
+    const [, company, recomputed] = grid("Results · CO₂");
+    expect([company[4], recomputed[4]]).toEqual(["—", "60%"]);
+    cleanup();
+    summary("net");
+    expect(grid("Step 1 · Activity data").slice(1).map((r) => r.slice(2))).toEqual([["+", "5,000.00 MMBtu"], ["−", "9,000.00 MMBtu"], ["=", "−4,000.00 MMBtu"]]);
+  });
+
+  it("writes the summary's figures as the working writes them", async () => {
+    // Every cell the summary fills reads as the working's; what the summary does not have (a difference, a name,
+    // the company's share-adjusted mass a mass is aligned to) is left out.
+    const cells = () => screen.getAllByRole("table").flatMap((t) => within(t).getAllByRole("row").slice(1).flatMap((r) => Array.from(r.children).map((c, i) => [`${t.getAttribute("aria-label")!.replace(/^Total.*/, "Total")}|${r.children[0].textContent}|${i}`, (c.textContent ?? "").replace(/ \([+−][\d,.]+\)$/, "").replace(/ Typed in Setup$/, "").replace(/0+ mt$/, " mt")] as const)));
+    summary("credit");
+    const own = new Map(cells());
+    cleanup();
+    await open(traceOf("credit"));
+    const different = cells().filter(([key, text]) => own.get(key) !== undefined && own.get(key) !== "—" && own.get(key) !== text);
+    expect(different).toEqual([]);
+  });
+
+  it("writes a column's two figures with the same decimals, and one minus sign", async () => {
+    const decimals = (text: string | null) => (text ?? "").match(/^[−\d,]+(?:\.(\d+))?/)?.[1]?.length ?? 0;
+    for (const name of ["net", "eq2_company", "added"] as const) {
+      await open(traceOf(name));
+      for (const table of ["Step 3 · CO₂", "Step 3 · CH₄", "Step 3 · N₂O", "Results · CO₂", "Results · CH₄", "Results · N₂O", /^Total mtCO₂e of/]) {
+        const [head, company, recomputed] = grid(table);
+        head.forEach((h, i) => {
+          if (/Mass|mtCO₂e/.test(h ?? "") && company[i] !== "—") expect([name, h, decimals(recomputed[i])]).toEqual([name, h, decimals(company[i])]);
+        });
+      }
+      expect(document.body.textContent).not.toMatch(/(^|[\s(])-\d/);
+      cleanup();
+    }
+  });
+});
+
+describe("what no test caught before", () => {
+  it("says on the input why a decision was not applied", async () => {
+    server.decisions = { applied: [], not_applied: [{ target: "input", id: "ef.CO2", side: "recomputed", status: "edited", reason: "blocked", message: "Not applied: the emission factor source is not accepted." }] };
+    await open(traceOf("added"));
+    expect(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByText("Your edit was not applied: the emission factor source is not accepted.")).toBeTruthy();
+  });
+
+  it("lets only the mass conversion the factor needs be picked", async () => {
+    await open(traceOf("added"));
+    const pickable = (gas: string) => optionsOf(screen.getByRole("button", { name: `Unit conversion · ${gas}` })).filter((o) => !o.disabled).map((o) => o.label);
+    expect(pickable("CO₂")).toEqual(["kg → mt · × 0.001"]);
+    expect(pickable("CH₄")).toEqual(["g → mt · × 0.000001"]);
+  });
+
+  it("has no operator button on a line whose records cannot be decided", async () => {
+    await open(traceOf("mixed"));
+    expect(screen.queryByRole("button", { name: /^Operator of/ })).toBeNull();
+    expect(screen.getAllByRole("table", { name: "Step 1 · Activity data" })).toHaveLength(2);
+  });
+
+  it("builds the Total from the share-adjusted figure of each gas", async () => {
+    await open(traceOf("shared"));
+    const total = grid(/^Total mtCO₂e of/);
+    ["CO₂", "CH₄", "N₂O"].forEach((gas, i) => {
+      const result = grid(`Results · ${gas}`);
+      expect([total[1][1 + 2 * i], total[2][1 + 2 * i]]).toEqual([result[1].at(-1), result[2].at(-1)!.replace(/ \(.*/, "")]);
+    });
+  });
+
+  it("shows a typed Step 2 factor as typed, not the dropdown's own", async () => {
+    const t = traceOf("therms");
+    const input = t.inputs.unit_conversion;
+    input.recomputed = { ...input.recomputed!, value: 0.11, decision: { status: "edited", by: "Dana", at: "2026-12-27T10:00:00Z", reason: "Meter certificate" } } as typeof input.recomputed;
+    const op = t.steps.flatMap((s) => s.blocks).find((b) => b.id === "conversion")!.recomputed!;
+    op.terms.find((x) => x.operand.input_id === "unit_conversion")!.operand.value = 0.11;
+    await open(t);
+    expect(within(screen.getByRole("table", { name: "Step 2 · Conversion" })).queryByRole("button", { name: "Unit conversion" })).toBeNull();
+    expect(grid("Step 2 · Conversion")[2][3]).toContain("0.11");
+    expect(grid("Step 2 · Conversion")[2][3]).toContain("Edited");
   });
 });

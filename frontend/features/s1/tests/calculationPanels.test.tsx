@@ -112,6 +112,16 @@ async function pick(label: string, value: string, optionLabel: string, reason: s
 }
 
 describe("calculation panels in Verification results", () => {
+  it("widens the drawer for the two step-by-step panels only", async () => {
+    renderScreen();
+    for (const [row, wide] of [[/Natural Gas/, true], [/Diesel Fuel/, true], [/R-410A/, false]] as const) {
+      fireEvent.click((await screen.findAllByRole("button", { name: row }))[0]!);
+      await waitFor(() => expect(document.querySelector(".s1-vw-panel")?.textContent).toMatch(row));
+      expect(document.querySelector(".s1-vw-panel")!.classList.contains("s1-vw-panel--wide")).toBe(wide);
+      fireEvent.click(within(document.querySelector(".s1-vw-panel") as HTMLElement).getByRole("button", { name: /^Close/ }));
+    }
+  });
+
   it("lays the stationary panel out as Claire drew it: figures only, one line per facility", async () => {
     renderScreen();
     const head = await panel(/Scope 1 › Stationary combustion/);
@@ -580,7 +590,7 @@ describe("calculation panels in Verification results", () => {
     fireEvent.click(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const step3 = block("Step 3 · Emissions by gas");
-    expect(step3.textContent).toMatch(/GWP set\s*AR5/);
+    expect(step3.textContent).toMatch(/GWP set\s*IPCC AR5/);
     expect(within(step3).queryByRole("button", { name: /GWP set/ })).toBeNull();
   });
 

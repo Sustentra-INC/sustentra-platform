@@ -342,6 +342,8 @@ export interface DecisionEntry {
   id: string;
   side: "company" | "recomputed" | "operator" | null;
   status: string;
+  /** The value an applied input or operator decision uses. */
+  value?: number | string;
   reason?: string;
   message?: string;
   /** On an applied entry the working does not use as it stands: what counts instead ("held: …", or a fugitive line's

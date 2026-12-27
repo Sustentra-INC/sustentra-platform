@@ -42,12 +42,15 @@ export function InputActions({
   children,
   onOpenDocument,
   forSide = "recomputed",
+  repeated = false,
 }: {
   input: TraceInput;
   /** "company": the company's own value (only its grid region), entered by a reviewer. It is never an operand, so no Accept, Reject or decidable check. */
   forSide?: "company" | "recomputed";
   /** One record of a summed input: decided on its own, and decidable exactly when its input is. */
   row?: TraceInputRow;
+  /** The same input is drawn more than once (the share, once per gas): its mark and its note are said on the first only. */
+  repeated?: boolean;
   /** The cell's value, drawn by the panel. */
   children: ReactNode;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
@@ -69,7 +72,7 @@ export function InputActions({
   const unit = rawUnit && !input.id.startsWith("gwp.") ? prettyUnit(rawUnit) : "";
   const numeric = isNumeric(sides);
 
-  const mark = decision ? (
+  const mark = decision && !repeated ? (
     <span className="s1-cp-mark s1-cp-mark--word" tabIndex={0}>
       <ProvenanceLabel
         compact
@@ -90,7 +93,7 @@ export function InputActions({
       {mark}
     </span>
   );
-  const note = <NotAppliedNote entries={notApplied} />;
+  const note = repeated ? null : <NotAppliedNote entries={notApplied} />;
   if (!actions || !side || (!company && !decidable)) return <>{cell}{note}</>;
 
   const post = (body: InputDecisionBody, entered?: string) => actions.act(() => decideInput(actions.engagementId, actions.lineKey, targetId, forSide, body), { inline: true, entered });
@@ -103,15 +106,19 @@ export function InputActions({
     await actions.act(() => decideInput(actions.engagementId, actions.lineKey, targetId, forSide, body));
   };
   const suggestion = side.suggestion && !decision ? side.suggestion : null;
+  // A Step 1 record is shown as its operator and its size, so its size is what is typed: a "−" record stays subtracted.
+  const operator = company ? undefined : row?.operator;
+  const opened = operator && typeof side.value === "number" ? Math.abs(side.value) : side.value;
   const entries: ActionMenuEntry[] = [
     ...(suggestion ? [{ label: "Accept suggestion", disabled: actions.busy, action: () => setMode("accept") }] : []),
-    { label: "Edit", disabled: actions.busy, action: () => { setValue(side.value === null || side.value === undefined ? "" : String(side.value)); setMode("edit"); } },
+    { label: "Edit", disabled: actions.busy, action: () => { setValue(opened === null || opened === undefined ? "" : String(opened)); setMode("edit"); } },
     ...(!decision && !company ? [{ label: "Reject", disabled: actions.busy, action: () => setMode("reject") }] : []),
     ...(decision ? [{ label: "Revert", disabled: actions.busy, action: () => void direct({ action: "revert" }) }] : []),
   ];
 
   const entered = numeric ? parseEntered(value) : null;
   const parsed = entered && "value" in entered ? entered.value : NaN;
+  const signed = operator === "−" ? -Math.abs(parsed) : parsed;
   const valueOk = numeric ? Number.isFinite(parsed) : value.trim() !== "";
   const valueError = entered && "error" in entered ? entered.error : "";
 
@@ -130,7 +137,7 @@ export function InputActions({
           validate={() => valueOk}
           onCancel={close}
           onSubmit={async (reason) => {
-            const message = await post({ action: "edit", value: numeric ? parsed : value.trim(), ...(rawUnit ? { unit: rawUnit } : {}), reason }, value.trim());
+            const message = await post({ action: "edit", value: numeric ? signed : value.trim(), ...(rawUnit ? { unit: rawUnit } : {}), reason }, value.trim());
             if (!message) close();
             return message;
           }}

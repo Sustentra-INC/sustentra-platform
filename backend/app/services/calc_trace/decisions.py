@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -172,6 +173,7 @@ def _source(decision: Mapping[str, Any], record: Mapping[str, Any]) -> SourceRef
 # a GWP value on a line"); no other panel's working reads them
 STATIONARY_ALSO = ("unit_conversion", "share")
 STATIONARY_ALSO_GAS = ("ef2.", "gwp.")
+GWP_ELSEWHERE = "the GWP is chosen for the whole engagement on the Methodology page"
 BIOGENIC_GWP = "this fuel's CO₂ is biogenic: it is reported apart and has no GWP in the working"
 SHARE_FIXED = {
     "unmapped": "this facility has no consolidated share yet: enter it on Methodology review",
@@ -187,6 +189,10 @@ def _stationary_refusal(trace: LineTrace, input_id: str, context: dict[str, Any]
     if input_id.startswith("gwp.") and "#" not in input_id and trace.steps and all(
             b.id.split("#", 1)[0] != input_id for s in trace.steps for b in s.blocks):
         return BIOGENIC_GWP
+    if input_id.startswith("gwp."):  # no GWP set accepted yet: nothing on the line is worked with a GWP, typed or not
+        side = trace.inputs[input_id].recomputed if input_id in trace.inputs else None
+        if side is not None and (side.value is None or side.value != side.value):
+            return GWP_ELSEWHERE
     return None
 
 
@@ -200,7 +206,7 @@ def not_decidable(input_id: str, panel: str | None = None) -> str | None:
     if base in SET_ELSEWHERE:
         return SET_ELSEWHERE[base]
     if base.startswith("gwp."):
-        return "the GWP is chosen for the whole engagement on the Methodology page"
+        return GWP_ELSEWHERE
     if base.startswith("share."):
         return "a blend's composition comes from the reference data"
     if base in DECIDABLE or base.startswith(("ef.", fugitive.COMPONENT_GWP, *fugitive.DECIDABLE_PREFIXES)):
@@ -224,6 +230,8 @@ def mark_decidable(trace: LineTrace, context: dict[str, Any] | None = None) -> N
         why = not_decidable(input_id, trace.panel)
         if why is None and trace.panel == "stationary":
             why = _stationary_refusal(trace, input_id, context)
+        if mixed and trace.panel == "stationary" and "#" in input_id:  # another calculation's own total or conversion
+            why = MIXED_RUNS
         # A fugitive line blocked on a GWP still has its working: its terms and missing component GWPs can be decided.
         if why is None and trace.panel == "fugitive" and fugitive.MIXED_FLAG in trace.flags:
             why = MIXED_REFRIGERANTS
@@ -304,6 +312,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
                 message=("Not applied: the emission factor source changed after this factor was entered, so the "
                          "source's own factor is used. The entry is kept: enter it again to use it, or switch the "
                          "source back." if moved_source else
+                         _gwp_moved(stale[0], stale[1]) if panel == "stationary" and target_id.startswith("gwp.") else
                          "Not applied: the evidence or reference data changed after this decision, so the new "
                          "automatic value is used. Decide again.")))
             continue
@@ -312,6 +321,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             number = 0.0  # a balance term may be 0 (no new equipment, nothing recovered); never below
         if number is None and panel == "steam" and steam.zero_allowed(target_id) and _is_zero(decision.get("value")):
             number = 0.0  # steam at 0 psig (atmospheric pressure, 212 °F); never below
+        if number is None and panel == "stationary" and target_id == "share" and _is_zero(decision.get("value")):
+            number = 0.0  # a 0% share is a decision: the line counts 0, it is not empty
         if number is None:
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="invalid_value",
                                               message="Not applied: the value is not a number above 0."
@@ -697,6 +708,27 @@ def _same(a: Any, b: Any) -> bool:
             and not isinstance(b, bool):
         return math.isclose(float(a), float(b), rel_tol=1e-12, abs_tol=1e-12)
     return bool(a == b)
+
+
+def _gwp_set(figure: Mapping[str, Any]) -> str | None:
+    """The GWP set an automatic GWP was read from ("IPCC AR6"), as its citation names it."""
+
+    found = re.search(r"\bAR\d\b", str(figure.get("source") or ""))
+    return f"IPCC {found.group()}" if found else None
+
+
+def _gwp_moved(then: Mapping[str, Any], now: Mapping[str, Any]) -> str:
+    """Why a GWP typed on a line is not used any more: which set changed, never "the value changed" (CO₂ is 1 in
+    every set)."""
+
+    before, after = _gwp_set(then), _gwp_set(now)
+    if before and after and before != after:
+        what = f"the GWP set changed from {before} to {after} after this GWP was entered"
+    elif after and not before:
+        what = f"the GWP set {after} was accepted after this GWP was entered"
+    else:
+        what = "the GWP set changed after this GWP was entered"
+    return f"Not applied: {what}, so the set's own GWP is used. Enter it again to use it."
 
 
 def _stale(trace: LineTrace, found: Any, decision: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:

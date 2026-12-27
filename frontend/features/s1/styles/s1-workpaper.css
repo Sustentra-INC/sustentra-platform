@@ -2181,18 +2181,26 @@ html, body { margin: 0; padding: 0; }
 .s1-vw-rowbtn:focus-visible, .s1-vw-input:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 
 /* The calculation panel: slides in from the right over the boxes; Esc or × closes */
-.s1-vw-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; --vw-panel-max: calc(100vw - var(--rail-width)); width: min(var(--vw-panel-w, 96rem), var(--vw-panel-max)); max-width: var(--vw-panel-max); display: flex; flex-direction: column; container-type: inline-size; background: var(--sf-page); border-left: var(--border-strong); transition: transform 280ms var(--vw-ease-drawer), opacity 200ms var(--ease-out); }
+.s1-vw-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; --vw-panel-max: calc(100vw - var(--rail-width)); width: min(var(--vw-panel-w, 84rem), var(--vw-panel-max)); max-width: var(--vw-panel-max); display: flex; flex-direction: column; container-type: inline-size; background: var(--sf-page); border-left: var(--border-strong); transition: transform 280ms var(--vw-ease-drawer), opacity 200ms var(--ease-out); }
+.s1-vw-panel--wide { width: min(var(--vw-panel-w, 96rem), var(--vw-panel-max)); }
 .s1-vw-panel.is-maximized { width: var(--vw-panel-max); }
 /* The panel's content scrolls (down only) inside it, so the drag handle on its left edge stays put. */
 .s1-vw-panel__scroll { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4); }
 @starting-style { .s1-vw-panel { transform: translateX(100%); opacity: 0.6; } }
 .s1-vw-panel__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
-/* Source sits beside the calculation when the panel is wide enough for a step's whole working next to it (not the page: the
-   panel can be pulled narrower); below that it sits under the calculation. It folds when it is maximized. */
-@container (min-width: 94rem) {
-  .s1-vw-panel__grid { grid-template-columns: minmax(0, 1fr) 18rem; }
+/* Source sits beside the calculation when the panel is wide enough (not the page: the panel can be pulled narrower), and folds when it is maximized. */
+@container (min-width: 64rem) {
+  .s1-vw-panel__grid { grid-template-columns: minmax(0, 1.4fr) minmax(18rem, 0.6fr); }
   .s1-vw-pane--source { position: sticky; top: 0; max-height: calc(100vh - 2 * var(--sp-4)); overflow-y: auto; }
   .s1-vw-panel.is-maximized .s1-vw-panel__grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* Stationary and Mobile: a step's whole working needs the width, so Source sits under the calculation until both fit. */
+@container (max-width: 93.99rem) {
+  .s1-vw-panel--wide .s1-vw-panel__grid { grid-template-columns: minmax(0, 1fr); }
+  .s1-vw-panel--wide .s1-vw-pane--source { position: static; max-height: none; overflow-y: visible; }
+}
+@container (min-width: 94rem) {
+  .s1-vw-panel--wide:not(.is-maximized) .s1-vw-panel__grid { grid-template-columns: minmax(0, 1fr) 18rem; }
 }
 .s1-vw-panel.is-maximized .s1-vw-pane--source { display: none; }
 @media (max-width: 48rem) { .s1-vw-panel { --vw-panel-max: 100vw; width: 100vw; } .s1-vw-resizer, .s1-vw-maximize { display: none; } }
@@ -3740,6 +3748,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-cp-scroll { max-height: 32rem; overflow: auto; }
 .s1-cp-lines th { position: sticky; top: 0; z-index: 1; background: var(--sf-card); }
 .s1-cp-expanded > td { padding: 0; background: var(--sf-page); }
+/* The list's cells carry the box's side padding, which pushed the open line's cell, and the Difference column with it, past the edge. */
+.s1-vw-box .s1-vw-table .s1-cp-expanded > td { padding-inline: 0; }
 .s1-cp-detail { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
 .s1-cp-route { margin: 0; color: var(--ink-2); }
 .s1-cp-gwp { padding: var(--sp-2) var(--sp-3) 0; display: flex; align-items: center; gap: var(--sp-2); font-size: var(--text-sm); color: var(--ink-3); }
@@ -4219,6 +4229,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-cp-mark:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-cp-reason { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); font-size: var(--text-sm); text-align: left; white-space: normal; }
 .s1-cp-valuefield { display: inline-flex; align-items: center; gap: var(--sp-1); }
+/* A unit beside a typed value is one word: never broken ("MMB / tu"). */
+.s1-cp-valuefield .s1-muted { flex: none; white-space: nowrap; }
 .s1-cp-reason__error { flex: 1 1 100%; color: var(--state-blocking-fg); }
 .s1-cp-note { margin: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); overflow-wrap: anywhere; color: var(--state-open-fg); background: var(--state-open-bg); border-radius: var(--radius-input); }
 .s1-cp-error { margin: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); color: var(--state-blocking-fg); background: var(--state-blocking-bg); border-radius: var(--radius-input); }
@@ -5150,6 +5162,9 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-cp-reason input, .s1-cp-fields input, .s1-cp-valuefield input { min-width: 0; max-width: 100%; }
 .s1-sp-eq th, .s1-sp-eq td { padding-inline: var(--sp-1); }
 .s1-sp-eq .s1-sp-op { width: 1rem; padding-inline: 0; }
+/* A dropdown inside a working is written at the size of the figures beside it, so Eq2's seven columns fit without scrolling. */
+.s1-sp-eq .s1-dd__trigger { padding-inline: var(--sp-2); gap: var(--sp-1); }
+.s1-sp-eq .s1-dd__primary { font-size: var(--text-sm); }
 .s1-sp-eq .s1-sp-side, .s1-sp-eq th.s1-sp-sidecol { padding-inline-start: var(--sp-2); }
 .s1-sp-sec__body { padding-inline: var(--sp-3); }
 .s1-sp-sec__head { padding-inline: var(--sp-3); }

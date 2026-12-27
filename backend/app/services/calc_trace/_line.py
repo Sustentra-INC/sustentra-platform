@@ -223,6 +223,26 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     step2_block = TraceBlock("conversion", "Conversion", [
         Column("activity", "Activity", total_unit), Column("factor", "Factor", factor_unit),
         Column("converted", "Converted", to_unit, True, {"dp": 2})], recomputed=conversion, company=company_conversion)
+    run_conversions: list[TraceBlock] = []  # a mixed line's other calculations, each converted from its own Step 1 total
+    if tags is not None and step2.get("runs"):
+        step2_block.label = f"Conversion ({calculated[0]['total']['unit']})"
+        for k, own in enumerate(step2["runs"]):
+            if k == 0:
+                continue
+            unit, to = normalise_unit(own["from_unit"]), normalise_unit(own["to_unit"])
+            factor_id = f"unit_conversion{tags[k]}"
+            op = ops.make_operation([
+                Term(None, _operand("activity", float(calculated[k]["total"]["quantity"]), unit,
+                                    input_id=f"activity.total{tags[k]}", step_ref=f"activity{tags[k]}")),
+                Term("×", _operand("factor", float(own["factor"]), f"{to}/{unit}", input_id=factor_id)),
+            ], "converted", to)
+            ops.verify(op, float(own["result"]["quantity"]))
+            inputs[factor_id] = TraceInput(
+                factor_id, f"Unit conversion ({unit})", "constant",
+                recomputed=Side(float(own["factor"]), f"{to}/{unit}", "reference", reference_source(own.get("source"))))
+            run_conversions.append(TraceBlock(f"conversion{tags[k]}", f"Conversion ({unit})", [
+                Column("activity", "Activity", unit), Column("factor", "Factor", f"{to}/{unit}"),
+                Column("converted", "Converted", to, True, {"dp": 2})], recomputed=op))
     distance = step2.get("distance")
     if distance:
         inputs["distance"] = TraceInput(
@@ -309,7 +329,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     steps = [
         TraceStep("activity", 1, "Step 1 · Activity data", [step1_block, *run_blocks],
                   note="The reviewed evidence, summed" + (" for each calculation" if run_blocks else "")),
-        TraceStep("conversion", 2, "Step 2 · Conversion", [step2_block], note="To the unit the emission factor is in"),
+        TraceStep("conversion", 2, "Step 2 · Conversion", [step2_block, *run_conversions], note="To the unit the emission factor is in"),
         TraceStep("emissions", 3, "Step 3 · Emissions per gas", emission_blocks,
                   note="Activity × emission factor × unit conversion"),
         TraceStep("gwp", 4, "Step 4 · CO₂e", gwp_blocks, note="Mass × global warming potential"),

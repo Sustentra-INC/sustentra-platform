@@ -122,6 +122,12 @@ _GWP_INPUTS = ("gwp.",)
 _EF_STEPS = {"emissions", "factor", "gwp", "results"}  # every step from the factor on reads the factor
 _GWP_STEPS = {"gwp", "results"}
 _GWP_BLOCKS = ("gwp.", "co2e", "component.", "components.")
+# a gas's share-adjusted mass is mass × share: it reads no GWP, so it shows while only the GWP set waits
+_MASS_RESULTS = (".mass", ".biogenic")
+
+
+def _mass_result(block_id: str) -> bool:
+    return block_id.startswith("results.gas.") and block_id.endswith(_MASS_RESULTS)
 
 
 def _own_value(item: Mapping[str, Any]) -> bool:
@@ -154,7 +160,8 @@ def mask_trace(trace: dict[str, Any] | None, missing: list[str]) -> dict[str, An
         step_id = str(step.get("id"))
         for block in step.get("blocks") or []:
             block_id = str(block.get("id")).removeprefix("market.")
-            gated = ((ef_gated and step_id in _EF_STEPS) or (gwp_gated and step_id in _GWP_STEPS)
+            gated = ((ef_gated and step_id in _EF_STEPS)
+                     or (gwp_gated and step_id in _GWP_STEPS and not _mass_result(block_id))
                      or (ef_gated and block_id.startswith(("emissions.", "ef.")))
                      or (gwp_gated and block_id.startswith(_GWP_BLOCKS)))
             if gated:
@@ -243,8 +250,10 @@ def _empty_line_results(line: dict[str, Any], *, mass_too: bool) -> None:
         for key in ("gas_co2e_t", *(("mass_t",) if mass_too else ())):
             if isinstance(results.get(key), dict):
                 results[key] = {g: None for g in results[key]}
-        if isinstance(results.get("share_adjusted"), dict):
-            results["share_adjusted"] = None
+        adjusted = results.get("share_adjusted")
+        if isinstance(adjusted, dict):  # the share-adjusted mass needs no GWP: it stays while only the GWP set waits
+            results["share_adjusted"] = None if mass_too else {
+                **adjusted, "co2e_t": {g: None for g in adjusted.get("co2e_t") or {}}}
     if line.get("difference_t") is not None:
         line["difference_t"] = None
     line.pop("difference_pct_of_base", None)

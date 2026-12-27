@@ -1,5 +1,18 @@
 # Changelog
 
+## Stationary panel, after its review: company share, lines at 0 or less, share of 0, conversions per unit (27 Dec 2026, PRO-112)
+
+No migration, no new route. Category and scope totals do not change until a reviewer decides something.
+
+- With a share entered on a line that has a company figure, the share-adjusted blocks (`results.gas.*`, `results.gas_total`) are served again. The company side is multiplied by the company's own share. Before, all of them were missing.
+- A line at 0 or less (`negative_activity_total`) keeps the company's `reported_total_co2e_t` (was `null`), and `step1.total` has the decisions worked in.
+- `share` on a stationary line takes 0. The line then counts 0.
+- `gwp.<gas>` is `decidable: false` with a `why_not` until a GWP set is accepted. Its `stale` message names the two sets.
+- While only the GWP set waits, `results.share_adjusted.mass_t` and the trace's share-adjusted mass blocks are served.
+- A line that mixes fuels or units: one `conversion` block per calculation, and `step2.runs[]` (additive).
+- The masses in `results.gas.*` and `results.gas_total` state their `display`; the numbers are not rounded.
+- `CALCULATION_RULES_VERSION` is `2026-12-27-pro-112-calculation-panel`: a sign-off made before asks to be looked at again, because a line at 0 or less left the totals without a decision.
+
 ## Stationary panel: every field editable, credits on any record, notes per box (27 Dec 2026, PRO-112, PRO-114, PRO-109)
 
 No migration, no new route. **No number changes until a reviewer edits one.**

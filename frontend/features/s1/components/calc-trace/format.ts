@@ -26,10 +26,27 @@ export function formatNumber(value: number, display?: Display, digits?: number):
   const places = digits ?? decimalsFor(value, display);
   const fixed = display?.dp !== undefined;
   const rounded = Number(value.toFixed(places));
-  return (Object.is(rounded, -0) ? 0 : rounded).toLocaleString("en-US", {
+  const text = Math.abs(rounded).toLocaleString("en-US", {
     minimumFractionDigits: fixed ? places : 0,
     maximumFractionDigits: places,
   });
+  return rounded < 0 ? `−${text}` : text; // the minus sign the operators and the differences are written with
+}
+
+/**
+ * The display of a column whose two cells are read against each other: both with the decimals the longer one needs
+ * ("2,440.76" over "1,857.10"). A column with its own fixed decimals keeps them.
+ */
+export function alignedDisplay(display: Display, ...values: unknown[]): Display {
+  if (display?.dp !== undefined) return display;
+  const numbers = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (numbers.length < 2) return display;
+  return { dp: Math.max(...numbers.map((v) => (formatNumber(v, display).split(".")[1] ?? "").length)) };
+}
+
+/** A consolidated share as the panel writes it: "60%", or "—" for a facility with none entered yet. */
+export function shareText(pct: number | null | undefined): string {
+  return pct === null || pct === undefined ? "—" : `${formatNumber(pct, { sig: 6 })}%`;
 }
 
 /** "t CO2e" reads "t CO₂e"; the wire carries plain ASCII. */

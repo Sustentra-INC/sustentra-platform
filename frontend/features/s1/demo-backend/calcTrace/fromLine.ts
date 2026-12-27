@@ -292,7 +292,7 @@ export function traceFromLine(line: CalculationLine, electricity?: DemoElectrici
   }
 
   // Results: the gases added, then the consolidated share.
-  inputs.share = { id: "share", label: "Consolidated share", kind: "methodology", required_for: [], recomputed: side(line.consolidated_share_pct / 100, "", "reference", { kind: "methodology", field: "consolidated_share", label: "Consolidated share" }) };
+  inputs.share = { id: "share", label: "Consolidated share", kind: "methodology", required_for: [], recomputed: side(line.consolidated_share_pct! / 100, "", "reference", { kind: "methodology", field: "consolidated_share", label: "Consolidated share" }) };
   const gases = GASES.filter((gas) => line.step3.gases.some((g) => g.gas === gas));
   const sumOp = (byGas: Partial<Record<CalcGas, number>>) =>
     operation(gases.map((gas, i) => ({ op: i === 0 ? null : ("+" as TraceOpSymbol), operand: operand("co2e", byGas[gas] ?? 0, "t CO2e", { step_ref: `gwp.${gas}` }) })), "sum", "t CO2e");
@@ -300,7 +300,7 @@ export function traceFromLine(line: CalculationLine, electricity?: DemoElectrici
   const recomputedSum = sumOp(recomputedCo2e);
   const totalOp = (sum: TraceOperation, withShare: boolean): TraceOperation =>
     withShare
-      ? operation([{ op: null, operand: operand("sum", Number(sum.result.value), "t CO2e", { step_ref: "sum" }) }, { op: "×", operand: operand("share", line.consolidated_share_pct / 100, undefined, { input_id: "share" }) }], "total", "t CO2e")
+      ? operation([{ op: null, operand: operand("sum", Number(sum.result.value), "t CO2e", { step_ref: "sum" }) }, { op: "×", operand: operand("share", line.consolidated_share_pct! / 100, undefined, { input_id: "share" }) }], "total", "t CO2e")
       : // The demo's company figure is the sum as reported, before any consolidated share.
         operation([{ op: null, operand: operand("sum", Number(sum.result.value), "t CO2e", { step_ref: "sum" }) }], "total", "t CO2e");
   // The company's line total is the figure the row reports (Reported), so the panel and the row agree. When the

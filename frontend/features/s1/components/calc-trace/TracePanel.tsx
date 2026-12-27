@@ -59,10 +59,13 @@ export function OperandValue({
   onOpenDocument,
   text: worded,
   empty: blank,
+  repeated,
 }: {
   operand: TraceOperand;
   /** The value in the panel's own words ("therms → mmBtu · × 0.1"), instead of its number and unit. */
   text?: string;
+  /** The same input is drawn again (the share, once per gas): its "Edited" mark and its note are on the first only. */
+  repeated?: boolean;
   /** What a value the line does not have reads, instead of "not reported" / "Awaiting review". */
   empty?: ReactNode;
   /** A boxed result cell: the only operand (with the Step 1 total) that carries a numeric difference, as on the boards. */
@@ -104,7 +107,7 @@ export function OperandValue({
   return (
     <>
       {side === "recomputed" && input?.recomputed ? (
-        <InputActions input={input} onOpenDocument={onOpenDocument}>{value}</InputActions>
+        <InputActions input={input} onOpenDocument={onOpenDocument} repeated={repeated}>{value}</InputActions>
       ) : companyRegion ? (
         <InputActions input={companyRegion} forSide="company" onOpenDocument={onOpenDocument}>{value}</InputActions>
       ) : (

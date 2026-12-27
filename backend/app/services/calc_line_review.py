@@ -488,7 +488,9 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
 
     # a refrigerant balance term (P_N ... R_D, or one record of it) may be 0; every other operand is above 0
     # and steam at 0 psig (atmospheric pressure)
-    zero_ok = fugitive.zero_allowed(str(item.get("id") or "")) or steam.zero_allowed(str(item.get("id") or ""))
+    # and a stationary line's consolidated share (Claire: 0% is a valid share under Operational and Financial Control)
+    zero_ok = fugitive.zero_allowed(str(item.get("id") or "")) or steam.zero_allowed(str(item.get("id") or "")) \
+        or (panel == "stationary" and str(item.get("id") or "") == "share")
 
     # One record of Step 1 may be negative (a credit, a correction, a stock change: its operator is "−"), never 0
     step1_record = operand and row is not None and str(item.get("id") or "") == "activity.total"

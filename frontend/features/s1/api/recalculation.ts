@@ -256,6 +256,8 @@ export interface CalcQuantity {
 }
 
 export interface CalcLineStep2 {
+  /** A stationary line that mixes units or fuels: one conversion each, the first being this one. */
+  runs?: { activity: { quantity: number; unit: string }; from_unit: string; to_unit: string; factor: number; result: { quantity: number; unit: string } }[];
   from_unit: string;
   to_unit: string;
   /** 1 when the unit needs no conversion. */
@@ -271,7 +273,7 @@ export interface CalcLineStep2 {
 
 /** The backend's verdict on a line's difference against the tolerance. */
 /** `awaiting_review`: no recomputed total yet (nothing accepted on the line, or a Methodology choice awaits Accept). */
-export type CalcLineStatus = "within" | "above" | "not_reported" | "awaiting_review";
+export type CalcLineStatus = "within" | "above" | "not_reported" | "awaiting_review" | "negative_activity_total" | "no_factor_in_source";
 
 export interface CalcLineGas {
   gas: CalcGas;
@@ -350,7 +352,10 @@ export interface CalculationLine {
   /** The facility or vehicle group. */
   label: string;
   facility_id: string | null;
-  consolidated_share_pct: number;
+  /** Null for a facility with no share entered yet: its share-adjusted figures are null too. */
+  consolidated_share_pct: number | null;
+  /** Where the share comes from; "entered" when a reviewer typed it on this line (it is then not the company's share). */
+  consolidated_share_source?: { kind: string };
   /** A line whose records add up to 0 or less is served without `method`, `step2` and `step3`, with `results` null and a
    *  Step 1 total that can have no quantity: check them before reading a line that may be one. */
   method: { route: string; equations: Partial<Record<CalcGas, string>> };
@@ -858,6 +863,11 @@ export function efSourceRows(result: Pick<Recalculation, "ef_sources_used">): { 
     label: `Emission factors, ${names[key]}`,
     value: (scopes[key] ?? []).map((s) => s.label).join("; ") || "Not calculated",
   }));
+}
+
+/** The GWP set in Claire's words ("IPCC AR6"); null while none is accepted. */
+export function gwpSetName(result: Pick<Recalculation, "gwp_set">): string | null {
+  return result.gwp_set ? `IPCC ${result.gwp_set}` : null;
 }
 
 export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): string {
