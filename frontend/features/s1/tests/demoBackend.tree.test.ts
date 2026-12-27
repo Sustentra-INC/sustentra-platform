@@ -158,7 +158,6 @@ describe("demo backend: evidence tree, schedule and recalculation", () => {
 
   it("answers the reference routes", async () => {
     const ref = await demoApi<RecalculationReference>("/reference/recalculation");
-    expect(ref.default_gwp_set).toBe("AR5");
     expect(ref.rollup_layout!.final_outputs.length).toBe(34);
     expect(ref.egrid_subregions.some((r) => r.egrid_subregion === "NWPP")).toBe(true);
     expect(await demoApi<{ subregions: string[] }>("/reference/egrid-zip/98032")).toEqual({ zip: "98032", subregions: ["NWPP"] });

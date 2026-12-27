@@ -52,7 +52,8 @@ STEP = "Reviewer decisions on calculation lines"
 
 
 def _close(a: float, b: float) -> bool:
-    return math.isclose(a, b, rel_tol=REL_TOL, abs_tol=REL_TOL)
+    # two unknown figures (NaN: no factor or no GWP accepted) agree
+    return math.isclose(a, b, rel_tol=REL_TOL, abs_tol=REL_TOL) or (a != a and b != b)
 
 
 def line_sums(lines: Iterable[Mapping[str, Any]], counts_toward: str,
@@ -96,8 +97,11 @@ def _position(category: calc.CategoryResult, family: str, sub: tuple[str, ...],
         found = [i for i, line in enumerate(category.lines) if line.key == sub[0]]
     else:
         inputs = category.details.get("inputs") or []
+        wanted = DEFAULT_SOURCE_ID if source is None else source
         found = [i for i, item in enumerate(inputs) if (item.get("fuel"), item.get("unit")) == tuple(sub)
-                 and (family != "stationary" or item.get("ef_source", DEFAULT_SOURCE_ID) == (source or DEFAULT_SOURCE_ID))]
+                 and (family != "stationary" or item.get("ef_source", DEFAULT_SOURCE_ID) == wanted)]
+        if len(found) > 1:  # a mobile fuel on two sources is two category lines
+            found = [i for i in found if inputs[i].get("ef_source", DEFAULT_SOURCE_ID) == wanted]
         if len(inputs) != len(category.lines):
             return None
     return found[0] if len(found) == 1 else None
@@ -150,7 +154,7 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
                 _refuse(item, "category_does_not_add_up", "Not applied: this category's lines do not add up to its "
                         "total, so a change on one line cannot be counted. Check the lines marked as not calculated.")
             continue
-        placed = [(item, _position(category, family, item.sub, (item.line.get("ef_source") or {}).get("id")))
+        placed = [(item, _position(category, family, item.sub, item.source))
                   for item in mine]
         for item, position in placed:
             if position is None:

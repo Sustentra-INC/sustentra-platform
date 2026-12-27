@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.app.services import ef_source, ef_sources_used
+from backend.tests.methodology_gate_support import ef_accepted
+from backend.app.services import ef_sources_used
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
 from backend.tests.services.calc_trace.recalc_scenarios import run as run_mixed
@@ -16,18 +17,8 @@ from backend.tests.services.calc_trace.test_ef_source import (
 )
 from backend.tests.services.test_calculation_lines import KC, STL, _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
-from collections.abc import Iterator
-import pytest
-from backend.tests.methodology_gate_support import gate_open
 
 
-@pytest.fixture(autouse=True)
-def _gate_open_for_the_factor_arithmetic() -> Iterator[None]:
-    """These tests compare the factor arithmetic of a default and a chosen source; Claire's Q2 gate (a figure waits for
-    Accept on Methodology review) is tested in test_methodology_gate."""
-
-    with gate_open():
-        yield
 
 
 # The name is the source's file name without its extension; ``edition`` is deprecated (the Year column is dropped), the year, never empty.
@@ -70,12 +61,13 @@ def test_scope_1_on_subpart_c_names_subpart_c_with_its_edition() -> None:
     assert body["scopes"]["scope1"] == [C98]
 
 
-def test_lines_on_two_sources_list_both_default_first() -> None:
+def test_lines_on_two_sources_list_both() -> None:
     store = mmbtu_store(COKE)
     store.add_document("S", "CT-S1-FUELQTY", [_gas(1000, "2025-01-01", "2025-12-31", plant="St Louis Plant",
                                                   fuel=FUELS[COKE])])
     stl = "s1:stationary:petroleum-coke-solid:fac-stl2"
-    body = used(run(store, events=[event(stl, CHOICE, "edited", CFR)]))
+    body = used(run(store, (HUB25, CFR),
+                    events=[event(COKE, CHOICE, "edited", HUB25), event(stl, CHOICE, "edited", CFR)]))
     assert body["categories"]["stationary_combustion"] == [H25, C98]
     assert body["scopes"]["scope1"] == [H25, C98]
 
@@ -88,8 +80,7 @@ def test_a_source_that_could_not_value_the_line_is_not_listed_as_used() -> None:
 
 def test_scope_2_lists_the_source_chosen_for_it_and_scope_1_keeps_its_own() -> None:
     store = mixed_store()
-    choice = {"s1": {"source_id": HUB25, "origin": "default", "flag": ef_source.NO_DECISION},
-              "s2": {"source_id": HUB24, "origin": "methodology", "flag": None}}
+    choice = ef_accepted(s2=(HUB24,))
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
                   "methodology_ef_sources": choice,
                   "settings": {"facilities": [KC, STL], "recalculation": {"grid_regions": REGIONS}}}
@@ -104,7 +95,8 @@ def test_refrigerants_read_no_factor_table() -> None:
     class Result:  # a calculated category
         pass
 
-    body = ef_sources_used.build({"fugitive_refrigerants": Result(), "mobile_combustion": Result()}, [])
+    body = ef_sources_used.build({"fugitive_refrigerants": Result(), "mobile_combustion": Result()},
+                                 {"mobile_combustion": {HUB25}, "fugitive_refrigerants": {HUB25}})
     assert body["categories"] == {"fugitive_refrigerants": [], "mobile_combustion": [H25]}
     assert body["scopes"]["scope1"] == [H25]
 
@@ -119,7 +111,7 @@ def test_an_unassigned_fuel_bill_does_not_change_the_source_the_counted_lines_us
     store.add_document("U", "CT-S1-FUELQTY", [_gas(500, "2025-01-01", "2025-12-31", plant="Nowhere Plant",
                                                   fuel=FUELS[NG])])
     events = [event(COKE, CHOICE, "edited", CFR), event(stl, CHOICE, "edited", CFR)]
-    response = run(store, events=events)
+    response = run(store, (HUB25, CFR), events=events)
     assert all(i.get("ef_source") == CFR for i in response["categories"]["stationary_combustion"]["details"]["inputs"])
     assert used(response)["categories"]["stationary_combustion"] == [C98]
     assert used(response)["scopes"]["scope1"] == [C98]

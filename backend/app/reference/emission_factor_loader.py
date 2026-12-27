@@ -92,7 +92,12 @@ def gwp_file_cite(name: str, formula: str | None, gwp_set: str) -> str:
     else:
         gas = f"{name} ({formula})" if formula and formula.lower() not in name.lower() else name
     return f"{GWP_DATABASE}, {gas}, {gwp_set}"
-DEFAULT_GWP_SET = "AR5"
+DEFAULT_GWP_SET = "AR5"  # the base file's own set (and the calculator's signature default): never a choice for an engagement
+# No emission factor source (none accepted, or the accepted one cannot be read): ``emission_factor_source(NO_SOURCE)``
+# keeps the base file's structure (fuel names, units, categories) with every factor unknown (NaN), so a figure that
+# needs a factor cannot come out as a number. The recalculation serves an unknown figure as null, never 0.
+NO_SOURCE = ""
+NO_SOURCE_NAME = "no emission factor source"
 
 # IPCC Fourth Assessment Report, 100-year GWPs of the combustion gases (WG1, Table 2.14), with its citation.
 # Like AR6, AR4 has no HFC, PFC, SF6 or NF3 values here: a reviewer enters those (refrigerant_gwps).
@@ -163,7 +168,9 @@ class EmissionFactorReference:
             self._gwp[_norm(row["ashrae"])] = row
 
     # --- GWP --------------------------------------------------------------------------
-    def gwp(self, gas: str, gwp_set: str = DEFAULT_GWP_SET) -> Factor:
+    def gwp(self, gas: str, gwp_set: str | None = DEFAULT_GWP_SET) -> Factor:
+        if gwp_set is None:  # no GWP set accepted: unknown, so no CO2e can come out of it
+            return Factor(float("nan"), "kg CO2e per kg", "")
         if gwp_set == "AR6":
             return _ar6_gwp(gas)
         if gwp_set == "AR4":
@@ -409,12 +416,25 @@ def emission_factor_source_ids() -> list[str]:
     return list(SOURCE_PATHS)
 
 
+def _without_factors(node: Any, key: str = "") -> Any:
+    """``node`` with every factor (a number under a ``*_per_*`` key) unknown."""
+
+    if isinstance(node, dict):
+        return {k: _without_factors(v, str(k)) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_without_factors(v, key) for v in node]
+    return float("nan") if "_per_" in key and isinstance(node, (int, float)) else node
+
+
 @lru_cache(maxsize=None)
 def emission_factor_source(source_id: str) -> EmissionFactorReference:
-    """One loaded emission factor source by id (``epa_ghg_hub_2025`` is the default; retired ones still load).
+    """One loaded emission factor source by id (retired ones still load).
     An unknown id, or a source whose values are not loaded yet, raises ``EmissionFactorNotFoundError``: a source
     that is not available is never read for a number."""
 
+    if source_id == NO_SOURCE:
+        return EmissionFactorReference(_without_factors(default_emission_factor_reference().data)
+                                       | {"dataset": NO_SOURCE_NAME})
     path = SOURCE_PATHS.get(source_id)
     if path is None:
         entry = source_catalog().get(source_id)
@@ -443,7 +463,7 @@ def is_available(source_id: str) -> bool:
 def emission_factor_sources() -> list[dict[str, Any]]:
     """The sources the list offers (``GET /reference/recalculation``): ``id``, ``name``, ``available`` (false until
     the values are loaded: such a source is listed but never used for a number), ``supplies``, ``files`` with their
-    sha256 and ``default``. Retired sources are not offered. There is no edition (the Year column is dropped)."""
+    sha256. No source is a default. Retired sources are not offered. There is no edition (the Year column is dropped)."""
 
     out = []
     for entry in source_catalog().values():
@@ -455,7 +475,6 @@ def emission_factor_sources() -> list[dict[str, Any]]:
             "available": entry["available"],
             "supplies": list(entry["supplies"]),
             "files": [dict(f) for f in entry["files"]],
-            "default": entry["id"] == DEFAULT_SOURCE_ID,
             "edition": entry["short_citation"],  # deprecated: the Year column is dropped; removed once the frontend has
         }
         if entry["available"]:  # what the loaded values say about themselves (as before, minus the edition)

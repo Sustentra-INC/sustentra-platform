@@ -97,6 +97,7 @@ class MobileFuel:
     heat_content: Measure | None = None
     carbon_content: Measure | None = None
     energy_basis_fuel_type: str | None = None  # Table 1 name whose kg/mmBtu factor Eq 2 uses
+    source: EmissionFactorReference | None = None  # factors read from here instead of ``ref`` (the Scope 1 source)
 
 
 @dataclass
@@ -180,7 +181,7 @@ class CategoryResult:
     steps: list[Step] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
     details: dict[str, Any] = field(default_factory=dict)
-    gwp_set: str = DEFAULT_GWP_SET
+    gwp_set: str | None = DEFAULT_GWP_SET
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -206,7 +207,7 @@ def _to_metric_tons(value: float, unit: str) -> float:
 # =========================================================================================
 def _category(category: str, lines: list[LineResult], ref: EmissionFactorReference, gases: tuple[str, ...] = GASES,
               flags: list[str] | None = None, details: dict[str, Any] | None = None,
-              gwp_set: str = DEFAULT_GWP_SET) -> CategoryResult:
+              gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     steps: list[Step] = []
     total_mass = {gas: sum(line.mass_t.get(gas, 0.0) for line in lines) for gas in gases}
     gwp: dict[str, dict[str, Any]] = {}
@@ -295,7 +296,7 @@ def _co2_eq3(quantity: Measure, carbon: Measure, heat_content: Measure | None) -
 
 
 def stationary_combustion(fuels: list[StationaryFuel], ref: EmissionFactorReference | None = None,
-                          gwp_set: str = DEFAULT_GWP_SET) -> CategoryResult:
+                          gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     ref = ref or default_emission_factor_reference()
     lines: list[LineResult] = []
     for fuel in fuels:
@@ -403,11 +404,12 @@ def biogenic_fuel_names(ref: EmissionFactorReference | None = None) -> frozenset
 
 
 def mobile_combustion(fuels: list[MobileFuel], ref: EmissionFactorReference | None = None,
-                      gwp_set: str = DEFAULT_GWP_SET) -> CategoryResult:
+                      gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     ref = ref or default_emission_factor_reference()
     biogenic_names = biogenic_fuel_names(ref)
     lines: list[LineResult] = []
     for fuel in fuels:
+        factors = fuel.source or ref
         line = LineResult(fuel.fuel_type, {}, {"CH4": 0.0, "N2O": 0.0})
         # CO2 per fuel type: Eq 3 if CC, Eq 2 if HHV, else Eq 1 (Table 2)
         if fuel.carbon_content is not None:
@@ -417,7 +419,7 @@ def mobile_combustion(fuels: list[MobileFuel], ref: EmissionFactorReference | No
         elif fuel.heat_content is not None:
             if not fuel.energy_basis_fuel_type:
                 raise CalculationError(f"Eq 2 for {fuel.fuel_type} needs the Table 1 fuel whose kg/mmBtu factor applies.")
-            row = ref.stationary_fuel(fuel.energy_basis_fuel_type)
+            row = factors.stationary_fuel(fuel.energy_basis_fuel_type)
             mmbtu, energy_step = _energy_mmbtu(fuel.quantity, fuel.heat_content)
             if energy_step:
                 line.steps.append(energy_step)
@@ -425,10 +427,10 @@ def mobile_combustion(fuels: list[MobileFuel], ref: EmissionFactorReference | No
             co2_t = mmbtu * ef / KG_PER_METRIC_TON
             line.steps.append(Step("CO2 (Eq 2)", "Fuel x HHV x EF2",
                                    {"fuel energy": _inp(mmbtu, "mmBtu"),
-                                    "EF2": _inp(ef, "kg CO2 per mmBtu", ref.cite(row))}, co2_t, "t"))
+                                    "EF2": _inp(ef, "kg CO2 per mmBtu", factors.cite(row))}, co2_t, "t"))
             line.equations["CO2"] = "Eq 2"
         else:
-            row = ref.mobile_co2(fuel.fuel_type)
+            row = factors.mobile_co2(fuel.fuel_type)
             epa_unit = EPA_UNIT_TO_CANONICAL[row["unit"]]
             unit = _canonical(fuel.quantity.unit)
             if fuel_units.dimension_of(epa_unit) != fuel_units.dimension_of(unit):
@@ -438,7 +440,7 @@ def mobile_combustion(fuels: list[MobileFuel], ref: EmissionFactorReference | No
             co2_t = quantity * ef / KG_PER_METRIC_TON
             line.steps.append(Step("CO2 (Eq 1)", "Fuel x EF1",
                                    {"fuel": _inp(quantity, row["unit"], fuel.quantity.source),
-                                    "EF1": _inp(ef, f"kg CO2 per {row['unit']}", ref.cite(row))}, co2_t, "t"))
+                                    "EF1": _inp(ef, f"kg CO2 per {row['unit']}", factors.cite(row))}, co2_t, "t"))
             line.equations["CO2"] = "Eq 1"
         # CH4, N2O per vehicle group, summed to the fuel
         for group in fuel.vehicle_groups:
@@ -446,7 +448,7 @@ def mobile_combustion(fuels: list[MobileFuel], ref: EmissionFactorReference | No
             if group.on_road:
                 if group.distance is None:
                     raise CalculationError(f"On-road group {label} needs distance (Eq 4).")
-                row = ref.on_road(group.vehicle_type, group.factor_fuel_type, group.model_year)
+                row = factors.on_road(group.vehicle_type, group.factor_fuel_type, group.model_year)
                 miles = _miles(group.distance)
                 for gas, key in (("CH4", "ch4_g_per_mile"), ("N2O", "n2o_g_per_mile")):
                     ef = float(row[key])
@@ -454,13 +456,13 @@ def mobile_combustion(fuels: list[MobileFuel], ref: EmissionFactorReference | No
                     line.mass_t[gas] += mass_t
                     line.steps.append(Step(f"{gas} (Eq 4) {label}", "Distance x EF4",
                                            {"distance": _inp(miles, "miles", group.distance.source),
-                                            "EF4": _inp(ef, f"g {gas} per vehicle-mile", ref.cite(row))},
+                                            "EF4": _inp(ef, f"g {gas} per vehicle-mile", factors.cite(row))},
                                            mass_t, "t"))
                 line.equations.setdefault("CH4", "Eq 4")
             else:
                 if group.fuel_quantity is None:
                     raise CalculationError(f"Non-road group {label} needs fuel quantity (Eq 5).")
-                row = ref.non_road(group.vehicle_type, group.factor_fuel_type)
+                row = factors.non_road(group.vehicle_type, group.factor_fuel_type)
                 gallons = fuel_units.convert_exact(group.fuel_quantity.value, _canonical(group.fuel_quantity.unit), "gal")
                 for gas, key in (("CH4", "ch4_g_per_gallon"), ("N2O", "n2o_g_per_gallon")):
                     ef = float(row[key])
@@ -468,7 +470,7 @@ def mobile_combustion(fuels: list[MobileFuel], ref: EmissionFactorReference | No
                     line.mass_t[gas] += mass_t
                     line.steps.append(Step(f"{gas} (Eq 5) {label}", "Fuel x EF5",
                                            {"fuel": _inp(gallons, "gallon", group.fuel_quantity.source),
-                                            "EF5": _inp(ef, f"g {gas} per gallon", ref.cite(row))}, mass_t, "t"))
+                                            "EF5": _inp(ef, f"g {gas} per gallon", factors.cite(row))}, mass_t, "t"))
                 line.equations.setdefault("CH4", "Eq 5")
         line.equations["N2O"] = line.equations.get("CH4", "")
         if not fuel.vehicle_groups:
@@ -517,7 +519,7 @@ def _electricity_line(facility: FacilityElectricity, mwh: float, ref: EmissionFa
 
 def electricity_location_based(facilities: list[FacilityElectricity],
                                ref: EmissionFactorReference | None = None,
-                               gwp_set: str = DEFAULT_GWP_SET) -> CategoryResult:
+                               gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     ref = ref or default_emission_factor_reference()
     lines = []
     for facility in facilities:
@@ -528,7 +530,7 @@ def electricity_location_based(facilities: list[FacilityElectricity],
 
 def electricity_market_based(facilities: list[FacilityElectricity], certificates: list[Certificate],
                              ref: EmissionFactorReference | None = None,
-                             gwp_set: str = DEFAULT_GWP_SET) -> CategoryResult:
+                             gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     """Certificates (1 certificate = 1 MWh) are spread across facilities pro rata to consumption.
 
     No certificates: coverage 0%, market-based equals location-based. Certificates above
@@ -571,7 +573,7 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
 # Scope 2 purchased steam and heat (Hub Table 7)
 # =========================================================================================
 def purchased_thermal(category: str, facilities: list[FacilityThermal], ref: EmissionFactorReference | None = None,
-                      gwp_set: str = DEFAULT_GWP_SET, flags: list[str] | None = None) -> CategoryResult:
+                      gwp_set: str | None = DEFAULT_GWP_SET, flags: list[str] | None = None) -> CategoryResult:
     """Per facility: gas mass = MMBtu x EF (kg CO2, g CH4, g N2O per MMBtu); CO2e = mass x GWP.
 
     The EPA factor assumes a natural gas boiler at 80% efficiency; a supplier's own factor
@@ -604,7 +606,7 @@ def purchased_thermal(category: str, facilities: list[FacilityThermal], ref: Emi
 # Scope 1 purchased industrial gases
 # =========================================================================================
 def purchased_gases(gases: list[PurchasedGas], ref: EmissionFactorReference | None = None,
-                    gwp_set: str = DEFAULT_GWP_SET) -> CategoryResult:
+                    gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     """One number per gas: emissions = amount purchased; CO2e = mass x GWP."""
 
     ref = ref or default_emission_factor_reference()
@@ -643,7 +645,7 @@ REFRIGERANT_EQUATION = "(P_N - C_N) + P_S + (C_D - R_D)"
 
 
 def refrigerants(uses: list[RefrigerantUse], ref: EmissionFactorReference | None = None,
-                 gwp_set: str = DEFAULT_GWP_SET) -> CategoryResult:
+                 gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     """Once per refrigerant: emissions = (P_N - C_N) + P_S + (C_D - R_D); CO2e = mass x GWP
     (Hub Table 11 for pure gases, Table 12 for blends such as R-410A)."""
 

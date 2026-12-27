@@ -250,7 +250,6 @@ describe("sign-off on Verification", () => {
   const REFERENCE: RecalculationReference = {
     dataset: "2025 GHG Emission Factors Hub",
     gwp_sets: ["AR5"],
-    default_gwp_set: "AR5",
     egrid_subregions: [],
     stationary_fuels: ["Natural Gas"],
     mobile_fuels: ["Diesel Fuel"],

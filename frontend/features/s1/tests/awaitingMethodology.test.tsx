@@ -126,7 +126,7 @@ describe("opening a line with the gate closed", () => {
 
   it("opens the right-side panel from the category row, listing the line with its Step 1 unit", async () => {
     responses.byPath["/engagements/ENG-1/recalculation"] = gated();
-    responses.byPath["/reference/recalculation"] = { dataset: "x", gwp_sets: ["AR5"], default_gwp_set: "AR5", egrid_subregions: [], stationary_fuels: [], mobile_fuels: [], reported_data_points: [] } as RecalculationReference;
+    responses.byPath["/reference/recalculation"] = { dataset: "x", gwp_sets: ["AR5"], egrid_subregions: [], stationary_fuels: [], mobile_fuels: [], reported_data_points: [] } as RecalculationReference;
     render(<Page />);
     const stationary = await screen.findByRole("button", { name: /Natural gas/ });
     fireEvent.click(stationary);

@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.services import ef_source
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.core.config import get_settings
 from backend.app.core.rate_limit import limiter
 from backend.app.main import app
@@ -170,11 +172,19 @@ def test_a_record_edit_previews_and_accepts_to_the_same_numbers(act_as, rows: Ro
         same_numbers(body, client, key, "natural-gas")
 
 
-def test_a_source_switch_previews_and_accepts_to_the_same_numbers(act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: ANN001, F811
+def test_a_source_switch_previews_and_accepts_to_the_same_numbers(act_as, rows: Rows, wired: FakeStore,  # noqa: ANN001, F811
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
+        return ef_accepted(s1=("epa_ghg_hub_2025", CFR))
+
+    monkeypatch.setattr(ef_source, "load_choice", methodology)
     add_fuel(wired, "Petroleum Coke (Solid)", 1000, "MMBtu", "COKE")
     add_fuel(wired, "natural_gas", 1000, "MMBtu", "GAS")
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
+        for fuel in ("petroleum-coke", "natural-gas"):  # two sources accepted: each line's is picked
+            accept(client, line_of(client, fuel)["key"], choose("ef_source", "epa_ghg_hub_2025", "company database"))
+        picks = len(rows.events)
         original = totals(client)
         key = line_of(client, "petroleum-coke")["key"]
         change = choose("ef_source", CFR, "The company reports on 40 CFR 98")
@@ -185,7 +195,7 @@ def test_a_source_switch_previews_and_accepts_to_the_same_numbers(act_as, rows: 
         assert body["difference"]["line_total_co2e_t"] == pytest.approx(-drop, rel=1e-12)
         assert body["difference"]["scope_totals"]["scope1"] == pytest.approx(-drop, rel=1e-12)
         assert next(c for c in body["trace"]["choices"] if c["id"] == "ef_source")["decision"]["value"] == CFR
-        assert rows.events == [] and totals(client) == original
+        assert len(rows.events) == picks and totals(client) == original
         accept(client, key, change)
         same_numbers(body, client, key, "petroleum-coke")
 

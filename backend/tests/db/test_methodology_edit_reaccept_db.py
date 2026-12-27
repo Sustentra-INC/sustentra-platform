@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from backend.tests.db.test_engagements import BASE, call, create, pytestmark, seeded  # noqa: F401 - `seeded` is autouse
 from backend.tests.db.test_methodology_review import act, no_known_values, record, review  # noqa: F401 - autouse fixture
 
 AR6 = {"set": "AR6", "horizon": "100-year"}
-DEFAULT = "AR5 (default — not set in Methodology review)"
+NOT_SET = "GWP set not accepted in Methodology review"
 GASES = [f"gas:{g}" for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3")]
 SCOPE1 = ["category:scope1:stationary", "category:scope1:mobile", "category:scope1:process", "category:scope1:fugitive"]
 
@@ -31,12 +33,13 @@ def test_all_seven_gases_show_on_an_empty_page_as_must_appear_rows() -> None:
     assert all("shown_with_any" not in c for c in body["catalog"])  # the mechanism is gone from the catalog
 
 
-def test_an_edit_leaves_the_field_unaccepted_and_the_calculation_on_the_default_until_it_is_accepted_again() -> None:
+@pytest.mark.methodology_gate  # as production: nothing attached for an engagement with nothing accepted
+def test_an_edit_leaves_the_field_unaccepted_and_the_calculation_without_it_until_it_is_accepted_again() -> None:
     eid = create()["id"]
-    assert results(eid)["gwp_label"] == DEFAULT
+    assert results(eid)["gwp_label"] == NOT_SET
     first = act(eid, "gwp", "edit", {"value": AR6})
     assert first.status_code == 200 and first.json()["decision"]["status"] == "edited"
-    assert results(eid)["gwp_set"] == "AR5" and results(eid)["gwp_label"] == DEFAULT  # waiting: contributes nothing
+    assert results(eid)["gwp_set"] is None and results(eid)["gwp_label"] == NOT_SET  # waiting: contributes nothing
     accepted = act(eid, "gwp", "accept")
     assert accepted.status_code == 200
     decision = accepted.json()["decision"]
@@ -45,7 +48,7 @@ def test_an_edit_leaves_the_field_unaccepted_and_the_calculation_on_the_default_
     # a second edit of an accepted field removes the acceptance again, and the marker stays after the next accept
     again = act(eid, "gwp", "edit", {"value": {"set": "AR4", "horizon": "100-year"}})
     assert again.json()["decision"]["status"] == "edited"
-    assert results(eid)["gwp_label"] == DEFAULT
+    assert results(eid)["gwp_label"] == NOT_SET
     assert act(eid, "gwp", "accept").json()["decision"]["edited"] is True
     assert act(eid, "gwp", "accept").status_code == 409  # accepted already
 

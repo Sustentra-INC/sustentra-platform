@@ -18,7 +18,7 @@ from backend.app.services import ef_source
 from backend.app.services.company_column import column, company_side
 from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.values import Found, LineLocated
-from backend.app.services.methodology_gwp import choice_from_records, default_choice
+from backend.app.services.methodology_gwp import choice_from_records, no_choice
 from backend.app.services.request_service import Actor
 from backend.app.services import workpaper_export_service
 from backend.tests.services.test_calculation_lines import _gas as _gas_record
@@ -69,7 +69,7 @@ def _run(events: list[dict[str, Any]] | None, *, gated: bool = False, **recalcul
         engagement["methodology_gwp"] = choice_from_records({"gwp": _gwp_row()})
         engagement["methodology_ef_sources"] = ef_source.choice_from_records(_ef_rows("s1", "s2"))
     else:
-        engagement["methodology_gwp"] = default_choice()
+        engagement["methodology_gwp"] = no_choice()
     if events is not None:
         engagement[company_side.ATTACHED] = events
     return _service(_gas_store()).recalculate(engagement, _own)

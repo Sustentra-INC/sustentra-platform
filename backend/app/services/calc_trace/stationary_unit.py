@@ -85,7 +85,7 @@ def choice(line: dict[str, Any], context: dict[str, Any], theirs: company.Compan
         return None
     options = []
     for option_id, label, result in valid:
-        found = sources.availability(str(info.get("effective") or sources.DEFAULT_SOURCE_ID), fuel, result,
+        found = sources.availability(str(info.get("effective", sources.DEFAULT_SOURCE_ID)), fuel, result,
                                      hhv=info.get("hhv"))
         options.append(ChoiceOption(
             option_id, label, available=found.available, why_unavailable=None if found.available else found.why,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Recalculation } from "../api/recalculation";
 import { demoApi } from "../demo-backend";
+import { resetDemoMethodology } from "../demo-backend/methodology";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
 import { reportedTotal, scope2LocationWorkbookRows, verificationLines } from "../fixtures/verification/resultsDataset";
@@ -43,5 +44,26 @@ describe("the demo's reported Scope 2 is its workbook's own sum (C9)", () => {
     const onEvidence = new Set(manufacturerEvidence.map((d) => d.filename));
     expect(steam.every((f) => onEvidence.has(f))).toBe(true);
     expect([...onEvidence].filter((f) => /steam/.test(f) && !f.startsWith("kent_chp_steam_"))).toEqual([]);
+  });
+});
+
+describe("the demo with Hub and eGRID both accepted for Scope 2 (PRO-116)", () => {
+  it("leaves electricity empty, as the server does until a pick; steam, which only the Hub supplies, stays", async () => {
+    const base = "/engagements/ENG-CASCADE-2025/methodology-review";
+    const added = await demoApi<{ field_id: string }>(`${base}/rows`, { method: "POST", body: { group: "factor:scope2" } });
+    await demoApi(`${base}/${encodeURIComponent(added.field_id)}/edit`, { method: "POST", body: { value: { database: "2025 GHG Emission Factors Hub" } } });
+    await demoApi(`${base}/boxes/factors_scope2/accept`, { method: "POST", body: {} }).catch(() => undefined);
+    const recalc = await demoApi<Recalculation>("/engagements/ENG-CASCADE-2025/recalculation");
+    expect(recalc.ef_sources_used!.scopes.scope2_location).toHaveLength(2);
+    expect(recalc.categories.purchased_electricity_location_based).toBeNull();
+    expect(recalc.categories.purchased_electricity_market_based).toBeNull();
+    expect(recalc.scope_totals.scope2_location).toBeNull();
+    expect(recalc.scope_totals.scope1).not.toBeNull();
+    expect(recalc.rollup!.nodes.purchased_electricity_total.co2e_t).toBeNull();
+    expect(recalc.rollup!.nodes.purchased_steam_total.co2e_t).not.toBeNull();
+    const electricity = recalc.calculation_lines!.filter((l) => l.counts_toward === "purchased_energy" && l.level2_key === "electricity");
+    expect(electricity.length).toBeGreaterThan(0);
+    expect(electricity.every((l) => l.results.total_co2e_t === null)).toBe(true);
+    resetDemoMethodology();
   });
 });

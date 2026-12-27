@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.app.core.rate_limit import limiter
 from backend.app.main import app
 from backend.app.services import ef_source
@@ -32,7 +33,7 @@ def on_subpart_c(monkeypatch: pytest.MonkeyPatch) -> None:
     limiter.reset()
 
     async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
-        return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
+        return ef_accepted(s1=(CFR,))
 
     monkeypatch.setattr(ef_source, "load_choice", methodology)
 
