@@ -310,7 +310,7 @@ def _component_gwp(name: str, ref: EmissionFactorReference | None, gwp_set: str 
     if ref is None:
         return None
     try:
-        factor = ref.gwp(name, gwp_set)
+        factor = ref.gwp(name, gwp_set, source="fugitive_refrigerants")
     except LookupError:
         return None
     source = reference_source(factor.source)

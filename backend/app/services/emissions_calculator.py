@@ -222,7 +222,7 @@ def _category(category: str, lines: list[LineResult], ref: EmissionFactorReferen
         steps.append(Step(f"Total {gas} emissions, in mass", f"sum of all {gas} outputs",
                           {line.key: _inp(line.mass_t.get(gas, 0.0), "t") for line in lines},
                           total_mass[gas], "t"))
-        factor = ref.gwp(gas, gwp_set)
+        factor = ref.gwp(gas, gwp_set, source=category)
         gwp[gas] = {"value": factor.value, "source": factor.source}
         total_co2e[gas] = total_mass[gas] * factor.value
         steps.append(Step(f"Total {gas} emissions, in CO2e", f"total {gas} mass x GWP",
@@ -637,7 +637,7 @@ def purchased_gases(gases: list[PurchasedGas], ref: EmissionFactorReference | No
         if item.gwp_override is not None:
             gwp_value, gwp_source = item.gwp_override, "override"
         else:
-            factor = ref.gwp(item.gas, gwp_set)
+            factor = ref.gwp(item.gas, gwp_set, source="purchased_gases")
             gwp_value, gwp_source = factor.value, factor.source
         co2e = mass_t * gwp_value
         total_co2e += co2e
@@ -687,7 +687,7 @@ def refrigerants(uses: list[RefrigerantUse], ref: EmissionFactorReference | None
         if use.gwp_override is not None:
             gwp_value, gwp_source = use.gwp_override, use.gwp_override_source or "entered by the reviewer"
         else:
-            factor = ref.gwp(use.gas, gwp_set)
+            factor = ref.gwp(use.gas, gwp_set, source="fugitive_refrigerants")
             gwp_value, gwp_source = factor.value, factor.source
         gwp_used[use.gas] = {"value": gwp_value, "source": gwp_source}
         co2e = mass_t * gwp_value

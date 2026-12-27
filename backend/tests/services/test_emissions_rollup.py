@@ -6,10 +6,11 @@ import json
 from typing import Any
 
 import pytest
+from openpyxl import Workbook
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services import emissions_calculator as calc
-from backend.app.services import emissions_rollup
+from backend.app.services import emissions_rollup, workpaper_export_service
 from backend.app.services.emissions_rollup import (
     FINAL_OUTPUT_KEYS,
     FINAL_OUTPUTS,
@@ -269,10 +270,53 @@ def test_gases_outside_the_seven_are_excluded_from_every_total() -> None:
     assert (hfo["nodes"]["fugitive_total"]["co2e_t"], hfo["nodes"]["fugitive_total"]["status"]) == (0.0, "complete")
 
 
-def test_other_gwp_sets_flag_blend_splits_that_use_ar5_ratios() -> None:
-    fugitive = _refrigerants(calc.RefrigerantUse("R-508A", "kg", serviced=10, gwp_override=13000))
-    result = _rollup({"fugitive_refrigerants": fugitive}, absent=ABSENT_A, gwp_set="AR6")
-    assert "gas_split_uses_ar5_ratios" in result["categories"]["fugitive_refrigerants"]["flags"]
+@pytest.mark.parametrize("gwp_set", ["AR4", "AR6"])
+def test_a_blend_the_accepted_set_cannot_split_leaves_the_gases_empty_and_the_totals_whole(gwp_set: str) -> None:
+    fugitive = calc.refrigerants([calc.RefrigerantUse("R-508A", "kg", serviced=10, gwp_override=13000),
+                                  calc.RefrigerantUse("R-410A", "kg", serviced=10, gwp_override=2000)], REF,
+                                 gwp_set=gwp_set)
+    result = _rollup({"fugitive_refrigerants": fugitive}, absent=ABSENT_A, gwp_set=gwp_set,
+                     reported={"scope1_hfcs": 130.0, "scope1_pfcs": 0.0061}, units={"scope1_hfcs": "t CO2e"})
+    nodes, source = result["nodes"], result["categories"]["fugitive_refrigerants"]
+    split = source["gas_split"]["R-508A"]
+    assert split["flags"] == ["gas_split_no_component_gwp"] and split["unsplit_co2e_t"] == pytest.approx(130)
+    assert {g: v["co2e_t"] for g, v in split["groups"].items()} == {"HFCs": None, "PFCs": None}
+    assert split["groups"]["PFCs"]["mass_t"] == pytest.approx(0.0061)  # by weight %, no GWP in it
+    assert source["gas_split"]["R-410A"]["groups"]["HFCs"]["co2e_t"] == pytest.approx(20)
+    assert nodes["scope1_hfcs"]["co2e_t"] is None and nodes["scope1_pfcs"]["co2e_t"] is None
+    assert nodes["fugitive_total"]["gases"]["HFCs"]["co2e_t"] is None
+    assert nodes["scope1_sf6"]["co2e_t"] == 0.0
+    for key in ("fugitive_total", "scope1_total"):
+        assert nodes[key]["co2e_t"] == pytest.approx(150), key
+    assert all(check["ok"] for check in result["checks"])
+    assert {c["key"] for c in result["checks"]} >= {"scope1_total_equals_gas_sum", "fugitive_total_equals_gas_sum"}
+    in_co2e = _out(result, "scope1_hfcs")
+    assert (in_co2e["status"], in_co2e["reason"], in_co2e["recalculated"]) == (
+        "incomplete", "gas_split_no_component_gwp", None)
+    assert _out(result, "scope1_pfcs")["status"] == "within_tolerance"  # compared in tonnes of gas, as before
+    blank = _out(_rollup({"fugitive_refrigerants": fugitive}, absent=ABSENT_A, gwp_set=gwp_set,
+                         units={"scope1_hfcs": "t CO2e"}), "scope1_hfcs")
+    assert (blank["status"], blank["reason"], blank["recalculated"]) == (
+        "not_reported", "gas_split_no_component_gwp", None)
+
+
+def test_the_workpaper_says_why_a_gas_has_no_split() -> None:
+    fugitive = calc.refrigerants([calc.RefrigerantUse("R-508A", "kg", serviced=10, gwp_override=13000),
+                                  calc.RefrigerantUse("R-402A", "kg", serviced=10, gwp_override=2989)], REF,
+                                 gwp_set="AR6")
+    result = _rollup({"fugitive_refrigerants": fugitive}, absent=ABSENT_A, gwp_set="AR6",
+                     reported={"scope1_hfcs": 130.0}, units={"scope1_hfcs": "t CO2e", "scope1_pfcs": "t CO2e"})
+    book = Workbook()
+    workpaper_export_service._rollup_sheets(book, result, lambda _key: None)
+    rows = {name: [[cell.value for cell in row] for row in book[name].iter_rows()] for name in book.sheetnames}
+    words = ("Sustentra's reference data has no AR6 GWP for a component of this blend, so CO₂e is not split by gas. "
+             "It still counts in the totals.")
+    final = {row[1]: row for row in rows["Final outputs"]}
+    assert final["Scope 1 HFCs"][9:11] == ["Not concluded (no split by gas)", words]
+    assert final["Scope 1 PFCs"][10] == words  # no reported value: the blank figure still has its reason
+    notes = next(row[7] for row in rows["Roll-up"] if row[1] == "Scope 1 (Total)")
+    assert words in notes and "AR5 blend GWP" in notes
+    assert not any(code in str(rows) for code in ("gas_split_no_component_gwp", "kyoto_share_uses_ar5_blend_gwp"))
 
 
 def test_biogenic_co2_is_a_placeholder_outside_every_total(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -373,18 +417,18 @@ def test_an_open_refrigerant_question_keeps_sf6_and_nf3_open() -> None:
     assert _out(answered, "scope1_sf6")["status"] == "within_tolerance"  # no SF6 line: a true 0
 
 
-def test_an_entered_gwp_on_a_blend_with_hcfcs_counts_only_its_hfc_share_as_hfcs() -> None:
+def test_an_entered_gwp_on_a_blend_with_hcfcs_counts_only_its_hfc_share() -> None:
     # AR6 has no blend GWPs, so the reviewer enters R-402A's from the safety data sheet (HCFC-22 included).
     fugitive = calc.refrigerants([calc.RefrigerantUse("R-402A", "kg", serviced=1000, gwp_override=2989)], REF,
                                  gwp_set="AR6")
     result = _rollup({"fugitive_refrigerants": fugitive}, absent=ABSENT_A, gwp_set="AR6")
     hub = REF.gwp("R-402A", "AR5").value
     split = result["categories"]["fugitive_refrigerants"]["gas_split"]["R-402A"]
-    assert split["groups"]["HFCs"]["co2e_t"] == pytest.approx(hub)  # 1 t x the Table 12 (HFC-only) GWP
-    assert "other" not in split["groups"]
+    assert split["groups"]["HFCs"]["co2e_t"] is None
+    assert split["unsplit_co2e_t"] == pytest.approx(hub)  # counted as before: 1 t x the Table 12 (HFC-only) GWP
     # The HCFC share is not one of the 7 gases: excluded from the total (Claire, Q7).
     assert split["excluded"]["co2e_t"] == pytest.approx(2989 - hub)
-    assert split["flags"] == ["gas_split_uses_ar5_ratios", "excluded_gas"]
+    assert split["flags"] == ["kyoto_share_uses_ar5_blend_gwp", "gas_split_no_component_gwp", "excluded_gas"]
     assert result["nodes"]["fugitive_total"]["co2e_t"] == pytest.approx(hub)
 
 

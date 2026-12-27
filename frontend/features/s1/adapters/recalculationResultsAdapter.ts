@@ -320,7 +320,7 @@ function uniqueIds(names: string[]): string[] {
 /** A line's CO₂e as the totals count it: the roll-up's split into the 7 gases, else mass × GWP. */
 function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number | null {
   const split = rollup?.gas_split?.[line.key];
-  if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), 0);
+  if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), split.unsplit_co2e_t ?? 0);
   return sumOrNull(Object.entries(line.mass_t).map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0))));
 }
 
@@ -836,9 +836,16 @@ const GAS_GROUP: Record<string, string> = {
   scope2_market: "Scope 2, market-based",
 };
 
-function gasState(out: Output, tolerance: number): ResultState | undefined {
+function gasState(out: Output, tolerance: number, gwpSet: string | null): ResultState | undefined {
   if (out.locked) return LOCKED_STATE;
   if (out.reason === FACTOR_NOT_AVAILABLE) return NO_FACTOR_STATE;
+  // With or without a reported value: the reason the recomputed cell is blank.
+  if (out.reason === "gas_split_no_component_gwp")
+    return {
+      tone: "open",
+      label: "No gas split",
+      detail: `Sustentra's reference data has no ${gwpSet} GWP for a component of this blend, so CO₂e is not split by gas. It still counts in the totals.`,
+    };
   switch (out.status) {
     case "within_tolerance":
       return { tone: "resolved", label: `Within ±${tolerance}%` };
@@ -878,7 +885,7 @@ function gasRows(result: Recalculation): GasResultRow[] {
     const partial = rolled?.status === "partial" && !(rolled.excludes_locked?.length && !rolled.missing?.length);
     // A value with no reported figure to compare still says it is a lower bound while its sources are open.
     const state =
-      gasState(out, result.tolerance_pct) ??
+      gasState(out, result.tolerance_pct, result.gwp_set) ??
       (partial ? { tone: "open" as const, label: "Partial", detail: "A source is still open, so this recalculated value is a lower bound." } : undefined);
     return [{
       key,

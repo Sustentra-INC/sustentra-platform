@@ -2613,7 +2613,7 @@ class EngagementRecalculationService:
                     continue
             if override is None:
                 try:
-                    self.reference.gwp(gas, fridge_set)
+                    self.reference.gwp(gas, fridge_set, source="fugitive_refrigerants")
                 except EmissionFactorNotFoundError:
                     needs_input.append({
                         "kind": "refrigerant_gwp", "key": gas,
