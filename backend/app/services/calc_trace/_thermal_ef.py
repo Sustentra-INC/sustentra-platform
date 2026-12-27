@@ -111,7 +111,7 @@ def fuel_factors(ref: EmissionFactorReference) -> dict[str, tuple[float, SourceR
 
     # R-4: the boiler fuel's factors come from the source Scope 2 was calculated on, not always from the default Hub
     used = getattr(ref, "source_id", None)
-    table = emission_factor_source(used) if used else ref
+    table = emission_factor_source(used) if used is not None else ref
     row = table.stationary_fuel(DEFAULT_FUEL)
     per = row["per_energy"]
     cite = reference_source(table.cite(row))

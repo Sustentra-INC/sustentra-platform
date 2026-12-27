@@ -208,7 +208,7 @@ def test_a_reviewer_entered_ef_is_no_longer_a_methodology_value() -> None:
     trace = line_of(worked(coal_store(), COAL, [edited]), COAL)["trace"]
     assert trace["inputs"]["ef.CO2"]["recomputed"]["source"]["kind"] == "entered"
     assert "depends_on" not in trace["inputs"]["ef.CO2"]
-    assert trace["inputs"]["ef.CH4"]["depends_on"] == ["ef_source"] and "ef_source_unconfirmed" in trace["flags"]
+    assert trace["inputs"]["ef.CH4"]["depends_on"] == ["ef_source"]
 
 
 def test_the_share_operand_of_the_new_blocks_points_at_the_marked_input() -> None:

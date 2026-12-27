@@ -748,6 +748,10 @@ def _ef_source(choice: Choice, decision: Mapping[str, Any], outcome: Outcome, co
                                           if option is not None else
                                           "Not applied: that option is not available for this line."))
         return
+    if info.get("message") and info.get("effective") != picked:
+        outcome.not_applied.append(_entry("choice", choice.id, None, status=status, reason="option_not_available",
+                                          message=f"Not applied: {info['message']}"))
+        return
     if info.get("effective") != picked:  # the line was not calculated on it: never claim a number it did not use
         outcome.not_applied.append(_entry("choice", choice.id, None, status=status, reason="no_route_for_option",
                                           message="Not applied: this source could not be used for the line."))
@@ -775,7 +779,7 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
         return None
     if status not in DECIDED:
         return None
-    if choice_id == sources.CHOICE_ID and panel == "stationary":  # its own rules: the pick is not stale by default
+    if choice_id == sources.CHOICE_ID:  # its own rules: the pick is not stale by default
         _ef_source(choice, decision, outcome, context)
         return None
     then = _basis(decision)

@@ -446,14 +446,15 @@ def test_an_old_text_period_is_kept_shown_as_a_value_and_replaced_only_by_two_da
     assert act(eid, "reporting_period", "edit", {"value": {"start": "2024-01-01", "end": "2024-12-31"}}).status_code == 200
 
 
+@pytest.mark.methodology_gate  # as production: nothing attached for an engagement with nothing accepted
 def test_the_gwp_set_chosen_in_methodology_drives_the_recalculation_and_the_workpaper() -> None:
-    """Claire C-M6: editing the set recalculates on the next read; a pending field leaves the default."""
+    """Claire C-M6: editing the set recalculates on the next read; a pending field names no set."""
 
     eid = create()["id"]
     results = lambda: call("GET", f"{BASE}/{eid}/recalculation", "a_member").json()  # noqa: E731
     basis = lambda: _workpaper_basis(call("GET", f"{BASE}/{eid}/export", "a_member").content)  # noqa: E731
-    default = "AR5 (default — not set in Methodology review)"
-    assert (results()["gwp_set"], results()["gwp_label"], basis()) == ("AR5", default, default)
+    default = "GWP set not accepted in Methodology review"
+    assert (results()["gwp_set"], results()["gwp_label"], basis()) == (None, default, default)
 
     suggest(eid, "gwp", {**SUGGESTION, "value": {"set": "AR6", "horizon": "100-year"}})
     assert results()["gwp_label"] == default  # a suggestion is not a choice
@@ -659,17 +660,18 @@ def test_a_previous_value_too_large_to_keep_refuses_the_revert_and_the_audit_say
     assert [e["restored"] for e in revert_events()][-2:] == ["previous", "detected"]
 
 
+@pytest.mark.methodology_gate  # as production: nothing attached for an engagement with nothing accepted
 def test_reverting_a_reviewer_added_gwp_row_to_blank_leaves_results_on_the_default_label() -> None:
     eid = create()["id"]
     results = lambda: call("GET", f"{BASE}/{eid}/recalculation", "a_member").json()  # noqa: E731
-    default = "AR5 (default \u2014 not set in Methodology review)"
+    default = "GWP set not accepted in Methodology review"
     row = add_row(eid, "gwp").json()["field"]["field_id"]
     settle(eid, row, {"set": "AR6", "horizon": "100-year"})
     assert results()["gwp_label"] == "AR6 \u00b7 100-year (Methodology review)"
     assert act(eid, row, "revert").status_code == 200  # the edit before the accept: waiting, so the default
-    assert results()["gwp_label"] == default and results()["gwp_set"] == "AR5" and not results()["gwp_blocked"]
+    assert results()["gwp_label"] == default and results()["gwp_set"] is None and not results()["gwp_blocked"]
     assert act(eid, row, "revert").status_code == 200  # no previous value: the row goes back to blank, pending
-    assert results()["gwp_label"] == default and results()["gwp_set"] == "AR5" and not results()["gwp_blocked"]
+    assert results()["gwp_label"] == default and results()["gwp_set"] is None and not results()["gwp_blocked"]
     assert [e["restored"] for e in revert_events()] == ["previous", "empty"]
     # and the fixed field: edit and accept twice, then revert back through every step to pending and the default again
     settle(eid, "gwp", {"set": "AR6", "horizon": "100-year"})

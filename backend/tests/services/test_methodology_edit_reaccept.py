@@ -111,7 +111,7 @@ def test_the_gwp_choice_counts_only_an_accepted_decision(status: str, counts: bo
     record = {"field_id": "gwp", "decision": {"status": status, "value": {"set": "AR6", "horizon": "100-year"}}}
     choice = methodology_gwp.choice_from_record(record)
     assert (choice["source"] == "methodology") is counts
-    assert choice["set"] == ("AR6" if counts else methodology_gwp.DEFAULT_GWP_SET)
+    assert choice["set"] == ("AR6" if counts else None)
 
 
 @pytest.mark.parametrize(("status", "counts"), [("accepted", True), ("edited", False)])

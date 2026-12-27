@@ -7,8 +7,8 @@ Product rulings (Claire, C-M6 and after): the GWP set chosen on Methodology revi
   "primary", "unless otherwise stated"). A confirmed set whose note limits it to refrigerants or HFCs drives
   only the refrigerant GWPs. A set whose note says it is embedded in third-party factors drives nothing: it is
   shown as information. Two different general sets block ("keep one").
-- With no choice the calculation keeps its default, AR5, and every screen says so; ``accepted`` is False then, and
-  no recomputed number that depends on the GWP set is shown (Claire's Q2, 16 Dec: see ``methodology_gate``).
+- There is no default set (product owner, 24 Dec 2026). With nothing accepted the set is None, ``accepted`` is False
+  and no recomputed number that depends on a GWP is calculated (``methodology_gate``).
 - A horizon of "Not stated" is taken as 100-year (the GHG Protocol requires it) and labelled as assumed. The
   reference data holds 100-year values only (AR4, AR5 and AR6): a stated 20-year or 500-year horizon is
   blocked, never replaced by another set or horizon.
@@ -23,14 +23,14 @@ from typing import Any, NotRequired, TypedDict
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.reference.emission_factor_loader import DEFAULT_GWP_SET, GWP_SETS
+from backend.app.reference.emission_factor_loader import GWP_SETS
 from backend.app.services import ef_source, workpaper_item_service
 
 KIND = "methodology"
 FIELD_ID = "gwp"
 SUPPORTED_HORIZON = "100-year"
 NOT_STATED = "Not stated"
-DEFAULT_LABEL = f"{DEFAULT_GWP_SET} (default — not set in Methodology review)"
+NOT_SET_LABEL = "GWP set not accepted in Methodology review"
 UNSUPPORTED = "not supported for calculation"
 KEEP_ONE = "Two GWP sets confirmed in Methodology review — keep one"
 # Q5 (Claire, 16 Dec): one GWP set for the whole engagement. A row limited to refrigerants never adds a second set.
@@ -67,21 +67,21 @@ def use_of(note: Any) -> str:
 
 
 class GwpChoice(TypedDict):
-    set: str  # the set the numbers use (the default when blocked: nothing is calculated then)
+    set: str | None  # the set the numbers use; None: nothing accepted, or blocked
     horizon: str
-    source: str  # "methodology" | "default" | "settings"
+    source: str  # "methodology" | "none" (nothing accepted)
     supported: bool
     label: str  # what Results, Output and the workpaper print
     message: str | None  # why it is blocked
-    row: str | None  # the Methodology row that drove the choice (None: the default)
-    refrigerant_set: NotRequired[str]  # deprecated (Q5): always equal to ``set``
+    row: str | None  # the Methodology row that drove the choice (None: nothing accepted)
+    refrigerant_set: NotRequired[str | None]  # deprecated (Q5): always equal to ``set``
     refrigerant_row: NotRequired[str | None]
     info: NotRequired[list[str]]  # confirmed sets that drive nothing, as sentences
 
 
-def default_choice() -> GwpChoice:
-    return {"set": DEFAULT_GWP_SET, "horizon": SUPPORTED_HORIZON, "source": "default", "supported": True,
-            "label": DEFAULT_LABEL, "message": None, "row": None, "refrigerant_set": DEFAULT_GWP_SET,
+def no_choice() -> GwpChoice:
+    return {"set": None, "horizon": SUPPORTED_HORIZON, "source": "none", "supported": True,
+            "label": NOT_SET_LABEL, "message": None, "row": None, "refrigerant_set": None,
             "refrigerant_row": None, "info": []}
 
 
@@ -98,8 +98,8 @@ def _confirmed(record: Mapping[str, Any] | None) -> dict[str, Any] | None:
 
 
 def _blocked(horizon: Any, message: str, label: str, row: str | None = None) -> GwpChoice:
-    return {"set": DEFAULT_GWP_SET, "horizon": str(horizon), "source": "methodology", "supported": False,
-            "label": label, "message": message, "row": row, "refrigerant_set": DEFAULT_GWP_SET,
+    return {"set": None, "horizon": str(horizon), "source": "methodology", "supported": False,
+            "label": label, "message": message, "row": row, "refrigerant_set": None,
             "refrigerant_row": None, "info": []}
 
 
@@ -141,7 +141,7 @@ def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> GwpChoice:
     ordered = sorted(keys, key=lambda k: (k != FIELD_ID,))  # the fixed field first, rows in stored order
     confirmed = [(i + 1, k, v) for i, k in enumerate(ordered) if (v := _confirmed(records[k])) is not None]
     if not confirmed:
-        return default_choice()
+        return no_choice()
     general = [c for c in confirmed if use_of(c[2].get("applies_to")) == GENERAL]
     fridge = [c for c in confirmed if use_of(c[2].get("applies_to")) == REFRIGERANTS]
     info = [f"{v['set']} ({v.get('applies_to')}): information only, it drives no calculation."
@@ -158,7 +158,7 @@ def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> GwpChoice:
             return _blocked("", REFRIGERANT_ONLY, REFRIGERANT_ONLY_LABEL, fridge[0][1])
         if fridge_sets != {str(main[2]["set"])}:
             return _blocked("", KEEP_ONE_REFRIGERANT, KEEP_ONE, fridge[0][1])
-    choice = default_choice()
+    choice = no_choice()
     choice["info"] = info
     if main is None:  # only information rows
         return choice
@@ -170,8 +170,8 @@ def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> GwpChoice:
 
 def accepted(choice: GwpChoice) -> bool:
     """Whether the GWP set is one a reviewer accepted in Methodology review and the data can calculate with (Claire's
-    Q2, 16 Dec): only then may a recomputed number that depends on it be shown. The default (AR5, nothing accepted) and
-    a blocked choice are not."""
+    Q2, 16 Dec): only then may a recomputed number that depends on it be shown. Nothing accepted and a blocked choice
+    are not."""
 
     return bool(choice["supported"]) and choice["source"] == "methodology" and choice.get("row") is not None
 

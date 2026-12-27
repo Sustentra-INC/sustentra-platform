@@ -35,7 +35,6 @@ from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant, mass_unit
 from backend.app.reference import egrid_zip
 from backend.app.reference.emission_factor_loader import (
-    DEFAULT_GWP_SET,
     DEFAULT_SOURCE_ID,
     GWP_SETS,
     EmissionFactorNotFoundError,
@@ -60,7 +59,7 @@ from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source, ef_sources_used, scope2_source
 from backend.app.services import methodology_gate
 from backend.app.services.company_column import company_side
-from backend.app.services.methodology_gwp import GwpChoice, default_choice
+from backend.app.services.methodology_gwp import GwpChoice, no_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
@@ -286,12 +285,10 @@ COMPARISON_CATEGORIES: dict[str, tuple[str, ...]] = {
 
 @dataclass
 class RecalculationInputs:
-    gwp_set: str = DEFAULT_GWP_SET
-    # BE-11e: the Scope 1 emission factor source (the Methodology review's choice; the default when it made none).
-    # Scope 2 (electricity, steam, heat) reads its own scope's choice (R-4: ``scope2_source``).
-    ef_source: str = DEFAULT_SOURCE_ID
-    ef_source_flag: str | None = None  # why it is the default / unconfirmed (``ef_source.line_flag``)
-    refrigerant_gwp_set: str = DEFAULT_GWP_SET  # Q5 (Claire, 16 Dec): always the one set, ``gwp_set``
+    gwp_set: str | None = None  # None: no GWP set accepted, nothing that needs one is calculated
+    # BE-11e: each scope's emission factor source(s), from the Methodology review (``ef_source.scope_choice``)
+    ef_choice: dict[str, dict[str, Any]] = field(default_factory=ef_source.no_choice)
+    refrigerant_gwp_set: str | None = None  # Q5 (Claire, 16 Dec): always the one set, ``gwp_set``
     grid_regions: dict[str, str] = field(default_factory=dict)  # facility key -> eGRID subregion
     fuel_choices: dict[str, str] = field(default_factory=dict)  # "stationary:fuel_oil" -> EPA name
     certificates: list[dict[str, Any]] = field(default_factory=list)  # [{label, mwh}]
@@ -650,23 +647,19 @@ class EngagementRecalculationService:
         self._ledger = Ledger()
         # Claude's facility suggestions by document, read with the records (a suggestion is not a placement).
         self._suggested_facilities: dict[str, dict[str, Any]] = {}
-        # R-4: the reference with Scope 2's tables read from the scope's chosen source (None: the default's own)
-        self._scope2_view: EmissionFactorReference | None = None
-        self._scope2_source_id = DEFAULT_SOURCE_ID
 
     @property
     def reference(self) -> EmissionFactorReference:
-        if self._scope2_view is not None:
-            return self._scope2_view
+        """Fuel names, units and GWPs. Factors come from the source each item is calculated on (``_factors``)."""
+
         return self._base_reference()
 
     @staticmethod
     def _ef_source_options(ef_choice: Mapping[str, Mapping[str, Any]]) -> list[str]:
-        """The sources a line can be moved to: the offered ones (loaded, not retired), then a retired source a scope still
-        calculates on, so its name can be shown."""
+        """The sources a line can be moved to: those a scope accepted whose values are loaded."""
 
-        in_use = [str(c["source_id"]) for c in ef_choice.values()]
-        return [*ef_source.OFFERED_IDS, *(s for s in dict.fromkeys(in_use) if s not in ef_source.OFFERED_IDS)]
+        accepted = {str(s) for c in ef_choice.values() for s in c.get("accepted_source_ids") or []}
+        return [s for s in ef_source.SOURCE_IDS if s in accepted]
 
     def _base_reference(self) -> EmissionFactorReference:
         if self._reference is None:
@@ -853,12 +846,9 @@ class EngagementRecalculationService:
         inputs.refrigerant_gwp_set = gwp_choice["set"]  # Q5: one GWP set per engagement, refrigerants included
         inputs.consolidation_basis = engagement.get(consolidation_basis.ATTACHED)
         ef_choice = {scope: ef_source.of_engagement(engagement, scope) for scope in ef_source.SCOPES}
-        inputs.ef_source = str(ef_choice["s1"]["source_id"])
-        inputs.ef_source_flag = ef_source.line_flag(ef_choice["s1"].get("flag"), str(ef_choice["s1"].get("origin")))
-        # R-4: Scope 2 reads the factors of its own scope's source (Hub 2025 unless Methodology chose another)
-        self._scope2_source_id = str(ef_choice["s2"]["source_id"])
-        self._scope2_view = None if self._scope2_source_id == DEFAULT_SOURCE_ID else scope2_source.view(
-            self._base_reference(), self._scope2_source_id)
+        inputs.ef_choice = ef_choice
+        self._ef_problems: dict[tuple[str, str], str] = {}  # (rollup source, line or facility) -> why it has no source
+        self._ef_used: dict[str, set[str]] = {}  # category -> the sources its figures were calculated on
         period = (_date(engagement.get("reporting_period_start")), _date(engagement.get("reporting_period_end")))
         decisions = decisions or {}
         self._suggested_facilities = {}
@@ -941,7 +931,8 @@ class EngagementRecalculationService:
         workbook_keys = {k for k, s in company_sides.items() if s.source == company_side.WORKBOOK}
         inputs.reported_lines = {k: s.total_co2e_t for k, s in company_sides.items() if s.total_co2e_t is not None}
         inputs.reported_activity = {k: s.activity for k, s in company_sides.items() if s.activity is not None}
-        self._ef_source_of: Callable[[ReviewedRecord], str] = self._source_of_record(filing, inputs.ef_source, overrides)
+        self._pin_of: Callable[[ReviewedRecord], str | None] = self._pin_of_record(filing, overrides)
+        self._pins = overrides
 
         needs_input: list[dict[str, Any]] = []
         awaiting: list[dict[str, Any]] = []
@@ -994,6 +985,11 @@ class EngagementRecalculationService:
         mark = (len(needs_input), len(awaiting))
         thermal = self._thermal(records, inputs, period, needs_input, awaiting, not_counted, thermal_bills)
         tag("purchased_steam", *mark)  # only what the thermal builder did not already file under its own source
+        ef_problems = dict(self._ef_problems)  # the counted records' own (the off-line pass below asks again)
+        ef_used = {k: set(v) for k, v in self._ef_used.items()}
+        needs_input.extend({"kind": "ef_source_not_picked", "key": f"ef_source:{category}:{line}", "category": category,
+                            "message": why, "line_keys": [] if line == "None" else [line]}
+                           for (category, line), why in ef_problems.items())
 
         if no_figure and filing is not None:  # the lines are built from the ledger: theirs stay, but no category counted them
             self._ledger.contributions.extend(held_back)
@@ -1211,7 +1207,20 @@ class EngagementRecalculationService:
         # Claire's Q2 (16 Dec): a recomputed figure that depends on an unaccepted Methodology choice (the GWP set, the
         # scope's emission factor source) is not shown. The lines were worked as before; what is served is empty.
         gate = methodology_gate.gate_of(gwp_choice, ef_choice)
+        # a category holding a figure with no source (or no GWP) was not calculated: empty, never a part of a total
+        unknown = {k for k, v in categories.items() if v is not None and methodology_gate.has_unknown(v.to_dict())}
         gated = {k: gate.for_category(k) for k in categories if gate.for_category(k)}
+        why_waits: dict[str, str] = {}
+        for name in categories:
+            source_key = name.removesuffix("_location_based").removesuffix("_market_based")  # the problems' key
+            whys = list(dict.fromkeys(w for (c, _), w in ef_problems.items() if c == source_key))
+            if not whys and not (name in unknown and name not in gated):
+                continue
+            code = methodology_gate.category_needs(name)[-1]
+            if code != methodology_gate.GWP and code not in gate.missing:
+                gated[name] = [c for c in (*gated.get(name, []), code)]
+                if whys:
+                    why_waits[name] = " ".join(whys)
         worked = {k for k in gated if categories[k] is not None}  # had evidence worked before the gate emptied it
         for name in gated:
             categories[name] = None
@@ -1237,13 +1246,12 @@ class EngagementRecalculationService:
             # sources a line can be moved to
             "ef_sources": {"scopes": ef_choice, "options": [
                 {"id": s, "label": ef_source.label_of(s), "edition": ef_source.SHORT_EDITION.get(s, "")}  # edition: deprecated
-                for s in self._ef_source_options(ef_choice)], "default": DEFAULT_SOURCE_ID,
+                for s in self._ef_source_options(ef_choice)],
                 # an accepted source that is listed but not loaded yet, in plain words (never used for a number)
                 "open_items": ef_source.not_loaded_items(ef_choice)},
             # R-3: the sources the numbers were actually calculated on, per scope and per category
-            "ef_sources_used": ef_sources_used.build(categories, stationary_source_ids, {
-                name: self._scope2_source_id for names in ef_sources_used.SCOPE_CATEGORIES.values()
-                for name in names if name.startswith("purchased_")}),
+            "ef_sources_used": ef_sources_used.build(categories, {
+                **ef_used, "stationary_combustion": stationary_source_ids}),
             "period_blocked": period_blocked,
             "reporting_period": {"start": period[0].isoformat() if period[0] else None,
                                  "end": period[1].isoformat() if period[1] else None},
@@ -1289,11 +1297,11 @@ class EngagementRecalculationService:
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
         share_totals.null_unmapped(built)  # BE-11b: a facility with no entity yet shows no share-adjusted figure
         response["methodology_gate"] = {**gate.to_dict(), "categories": {
-            k: {"reason": methodology_gate.REASON, "awaiting": v, "message": methodology_gate.message(v)}
+            k: {"reason": methodology_gate.REASON, "awaiting": v, "message": why_waits.get(k) or methodology_gate.message(v)}
             for k, v in gated.items()}}
         if gated:
-            self._gate_response(response, gated)
-            self._mark_awaiting_methodology(response, gated, worked, [*built.lines, *built.unplaced])
+            self._gate_response(response, gated, why_waits)
+            self._mark_awaiting_methodology(response, gated, worked, [*built.lines, *built.unplaced], why_waits)
         for plain in [*built.lines, *built.unplaced]:  # Q2 and finding 2: no recomputed figure that waits, no 0 for none
             methodology_gate.mask_line(plain, gate)
             company_side.mark_line(plain, company_sides.get(str(plain.get("key"))) if plain.get("key") else None)
@@ -1345,7 +1353,7 @@ class EngagementRecalculationService:
         for item in response["comparisons"] + (response["rollup"].get("final_outputs") or []):
             if item.get("key") in reported_sources:
                 item["reported_source"] = reported_sources[item["key"]]
-        return response
+        return methodology_gate.emptied(response)  # a figure with no source or GWP is null wherever it sits
 
     def _count_line_decisions(self, categories: dict[str, calc.CategoryResult | None],
                               built: recalculation_lines.Built, tolerance: float,
@@ -1529,10 +1537,10 @@ class EngagementRecalculationService:
     def _gwp_choice(engagement: dict[str, Any]) -> GwpChoice:
         """The GWP set of the Methodology review (every caller attaches it as ``methodology_gwp``: see
         methodology_gwp.attach_choice). Never read from settings: the old input is gone. A caller that
-        attaches none gets the default, labelled as such."""
+        attaches none has no set."""
 
         attached = engagement.get("methodology_gwp")
-        return attached if attached is not None else default_choice()
+        return attached if attached is not None else no_choice()
 
     def _from_line_open(self) -> list[dict[str, Any]]:
         """B-11: a document with a record whose fuel type came from its line is not "fully reviewed": a person has not
@@ -1834,21 +1842,41 @@ class EngagementRecalculationService:
         return True
 
     @staticmethod
-    def _source_of_record(filing: recalculation_lines.Filing | None, default: str,
-                          overrides: Mapping[str, str]) -> Callable[[ReviewedRecord], str]:
-        """The emission factor source a record is calculated on: that of the line it is filed on when a reviewer
-        moved the line to another source, else the scope's."""
+    def _pin_of_record(filing: recalculation_lines.Filing | None,
+                       overrides: Mapping[str, str]) -> Callable[[ReviewedRecord], str | None]:
+        """The source a reviewer picked on the line a record is filed on, or None."""
 
-        def of(record: ReviewedRecord) -> str:
+        def of(record: ReviewedRecord) -> str | None:
             slot = filing.slot_of.get(id(record)) if filing is not None else None
-            return overrides.get(str(getattr(slot, "target", "")), default)
+            return overrides.get(str(getattr(slot, "target", "")))
 
         return of
+
+    def _one_source(self, sources: set[str], source_key: str, facility: str) -> str:
+        """The one source a facility's bills are calculated on. Lines of one facility picked differently: none, and why
+        (a source that is missing for another reason already said so)."""
+
+        if len(sources) == 1:
+            return next(iter(sources))
+        if ef_source.NO_SOURCE not in sources:
+            self._ef_problems[(source_key, facility)] = (
+                f"{facility}: its bills are on lines that use different emission factor sources. "
+                "Pick the same source on each.")
+        return ef_source.NO_SOURCE
+
+    def _source_for(self, record: ReviewedRecord, family: str, category: str,
+                    inputs: RecalculationInputs) -> str:
+        """The source a record is calculated on (``NO_SOURCE``: none, and why is noted for its line)."""
+
+        pin_of = getattr(self, "_pin_of", None)
+        source, _, why = ef_source.line_source(inputs.ef_choice, family, pin_of(record) if pin_of else None)
+        if why:
+            self._ef_problems[(category, str(self._line_of(record)))] = why
+        return source
 
     def _stationary(self, records: list[ReviewedRecord], inputs: RecalculationInputs,
                     period: tuple[date | None, date | None], needs_input: list[dict[str, Any]],
                     awaiting: list[dict[str, Any]]) -> calc.CategoryResult | None:
-        source_of = getattr(self, "_ef_source_of", None) or (lambda _record: inputs.ef_source)
         totals: dict[tuple[str, str, str, float | None], dict[str, Any]] = {}
         # each reviewed record's part first, then the heat content of each line (C6: a line's accepted bill heat contents
         # need all the line's records), then the groups, in the order the records came
@@ -1880,7 +1908,8 @@ class EngagementRecalculationService:
                 sorted(flags + ([flag] if flag else [])),
                 **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
                                record.date_missing))
-            pending.append((record, fuel, base, source_of(record), quantity, unit, flag, flags, contribution))
+            source = self._source_for(record, "stationary", "stationary_combustion", inputs)
+            pending.append((record, fuel, base, source, quantity, unit, flag, flags, contribution))
         on_line: dict[tuple[str, str, str, str], list[Contribution]] = {}
         for record, fuel, base, source, _q, _u, _p, _f, contribution in pending:
             on_line.setdefault((str(self._line_of(record)), fuel, base, source), []).append(contribution)
@@ -2001,7 +2030,7 @@ class EngagementRecalculationService:
     def _mobile(self, records: list[ReviewedRecord], inputs: RecalculationInputs,
                 period: tuple[date | None, date | None], needs_input: list[dict[str, Any]],
                 awaiting: list[dict[str, Any]]) -> calc.CategoryResult | None:
-        totals: dict[tuple[str, str], dict[str, Any]] = {}
+        totals: dict[tuple[str, str, str], dict[str, Any]] = {}
         for record in (r for r in records if r.canonical_type_id == MOBILE):
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
@@ -2026,7 +2055,8 @@ class EngagementRecalculationService:
                                     "message": f"{record.label}: {unit} needs a conversion ruling before it can be "
                                                f"used for {fuel}; this record is not in the total."})
                 continue
-            entry = totals.setdefault((fuel, base), {"quantity": 0.0, "documents": [], "flags": set()})
+            source = self._source_for(record, "mobile", "mobile_combustion", inputs)
+            entry = totals.setdefault((fuel, base, source), {"quantity": 0.0, "documents": [], "flags": set()})
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit})
@@ -2037,7 +2067,7 @@ class EngagementRecalculationService:
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
                 1.0, start, end, sorted(flags + ([flag] if flag else [])),
                 **period_facts(start, end, period, record.date_missing)))
-        lines = {fuel.lower() for fuel, _ in totals}
+        lines = {fuel.lower() for fuel, _, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()
             if fuel_name.lower() not in lines:
@@ -2050,24 +2080,53 @@ class EngagementRecalculationService:
             return None
         fuels = []
         indexed_groups: dict[tuple[str, str], list[tuple[int, calc.VehicleGroup]]] = {}
-        usable: dict[tuple[str, str], dict[str, Any]] = {}
-        for (fuel, base), entry in totals.items():
-            measure = calc.Measure(entry["quantity"], base, _reviewed_count(len(entry["documents"]), "record"))
-            try:  # G1: one unusable fuel and unit removes only its own records, with an open item. The fuel and unit
-                # are checked before the vehicle groups are looked at, so a unit that cannot count raises no group item.
-                calc.mobile_combustion([calc.MobileFuel(fuel, measure)], self.reference, gwp_set=inputs.gwp_set)
-                indexed, group_flags = self._indexed_vehicle_groups(fuel, measure, inputs, needs_input)
-                entry["flags"].update(group_flags)
-                item = calc.MobileFuel(fuel, measure, vehicle_groups=[group for _, group in indexed])
-                calc.mobile_combustion([item], self.reference, gwp_set=inputs.gwp_set)
-            except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
-                needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
-                                    "message": _unusable_message(fuel, entry, exc)})
-                self._ledger.contributions.extend(_set_aside(entry))  # shown on its line, counted in no total
+        usable: dict[tuple[str, str, str], dict[str, Any]] = {}
+        by_fuel: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+        for (fuel, base, source), entry in totals.items():
+            by_fuel.setdefault((fuel, base), {})[source] = entry
+        for (fuel, base), on_source in by_fuel.items():
+            documents = sum(len(e["documents"]) for e in on_source.values())
+            whole = calc.Measure(sum(e["quantity"] for e in on_source.values()), base,
+                                 _reviewed_count(documents, "record"))
+            unusable = False
+            for source, entry in list(on_source.items()):
+                # G1: one unusable fuel and unit removes only its own records, with an open item. The fuel and unit are
+                # checked before the vehicle groups are looked at, so a unit that cannot count raises no group item.
+                try:
+                    calc.mobile_combustion([self._mobile_fuel(fuel, base, source, entry)], self.reference,
+                                           gwp_set=inputs.gwp_set)
+                except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
+                    needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
+                                        "message": _unusable_message(fuel, entry, exc)})
+                    self._ledger.contributions.extend(_set_aside(entry))  # shown on its line, counted in no total
+                    del on_source[source]
+                    unusable = True
+            if not on_source and unusable:
                 continue
-            indexed_groups[(fuel, base)] = indexed
-            usable[(fuel, base)] = entry
-            fuels.append(item)
+            indexed, group_flags = self._indexed_vehicle_groups(fuel, whole, inputs, needs_input)
+            # each group's CH4 and N2O are on its own line's source (records of the fuel on another source or not)
+            grouped: dict[str, list[tuple[int, calc.VehicleGroup]]] = {}
+            for settings_index, vg in indexed:
+                grouped.setdefault(self._group_source(fuel, settings_index, inputs), []).append((settings_index, vg))
+            for source in grouped:
+                on_source.setdefault(source, {"quantity": 0.0, "documents": [], "flags": set()})
+            kept: list[tuple[int, calc.VehicleGroup]] = []
+            for source, entry in on_source.items():
+                mine = grouped.get(source, [])
+                entry["flags"].update(group_flags)
+                item = self._mobile_fuel(fuel, base, source, entry, [vg for _, vg in mine])
+                try:
+                    calc.mobile_combustion([item], self.reference, gwp_set=inputs.gwp_set)
+                except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
+                    if entry["documents"]:  # a source that only vehicle groups are on has no records to name
+                        needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
+                                            "message": _unusable_message(fuel, entry, exc)})
+                        self._ledger.contributions.extend(_set_aside(entry))
+                    continue
+                kept.extend(mine)
+                usable[(fuel, base, source)] = entry
+                fuels.append(item)
+            indexed_groups[(fuel, base)] = sorted(kept, key=lambda g: g[0])
         if not usable:
             return None
         totals = usable
@@ -2075,13 +2134,37 @@ class EngagementRecalculationService:
         self._ledger.mobile_groups = indexed_groups
         for entry in totals.values():
             self._ledger.contributions.extend(entry.get("ledger", []))
-        for line, entry in zip(result.lines, totals.values()):
+        self._ef_used["mobile_combustion"] = {source for _fuel, _base, source in totals}
+        for line, ((fuel, base, _source), entry) in zip(result.lines, totals.items()):
             line.flags.extend(sorted(entry["flags"]))
+            if indexed_groups.get((fuel, base)):  # the fuel's groups may all sit on its other source's run
+                line.flags = [f for f in line.flags if f != "ch4_n2o_need_vehicle_groups"]
         result.details["inputs"] = [{"fuel": fuel, "unit": base,
+                                     **({"ef_source": source} if source != DEFAULT_SOURCE_ID else {}),
                                      **{k: v for k, v in e.items() if k not in ("flags", "ledger")}}
-                                    for (fuel, base), e in totals.items()]
+                                    for (fuel, base, source), e in totals.items()]
         result.flags = sorted({*result.flags, *(f for line in result.lines for f in line.flags)})
         return result
+
+    @staticmethod
+    def _mobile_fuel(fuel: str, base: str, source: str, entry: dict[str, Any],
+                     groups: list[calc.VehicleGroup] | None = None) -> calc.MobileFuel:
+        """One fuel's quantity on one source for the calculator."""
+
+        return calc.MobileFuel(
+            fuel, calc.Measure(entry["quantity"], base, _reviewed_count(len(entry["documents"]), "record")),
+            vehicle_groups=groups or [], source=None if source == DEFAULT_SOURCE_ID else emission_factor_source(source))
+
+    def _group_source(self, fuel: str, settings_index: int, inputs: RecalculationInputs) -> str:
+        """The source of a vehicle group's own calculation line (its pick, else the scope's)."""
+
+        category = "biogenic" if fuel.lower() in calc.biogenic_fuel_names(self.reference) else "mobile"
+        anchor = cl.vehicle_group_anchors(inputs.vehicle_groups)[settings_index][0]
+        key = cl.vehicle_group_line(category, cl.slug(fuel), fuel, anchor, inputs.vehicle_groups[settings_index]).key
+        source, _, why = ef_source.line_source(inputs.ef_choice, "mobile", self._pins.get(key))
+        if why:
+            self._ef_problems[("mobile_combustion", key)] = why
+        return source
 
     def _vehicle_groups(self, fuel: str, fuel_total: calc.Measure, inputs: RecalculationInputs,
                         needs_input: list[dict[str, Any]]) -> tuple[list[calc.VehicleGroup], list[str]]:
@@ -2178,10 +2261,13 @@ class EngagementRecalculationService:
             setup = self._setup_facility(record)
             key = setup["name"] if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
+            picked = self._source_for(record, "electricity", "purchased_electricity", inputs)
             entry = facilities.setdefault(key, {"mwh": 0.0, "documents": [], "address": record.best("service_address"),
+                                                "sources": set(),
                                                 "setup_region": (setup or {}).get("gridRegion"),
                                                 "setup_address": (setup or {}).get("address")})
             entry["mwh"] += mwh
+            entry["sources"].add(picked)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit, "share_in_period": 1.0})
             entry.setdefault("ledger", []).append(Contribution(
@@ -2190,14 +2276,16 @@ class EngagementRecalculationService:
                 [flag] if flag else [],
                 **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
                                      record.date_missing)))
-        if facilities and scope2_source.lacks(self._scope2_source_id, scope2_source.ELECTRICITY):
-            # R-4: the Scope 2 source has no eGRID factors: nothing is calculated, never on another source
-            for entry in facilities.values():
-                self._ledger.contributions.extend(_set_aside(entry))
-            needs_input.append(self._scope2_item("purchased_electricity", scope2_source.ELECTRICITY))
-            return []
         out: list[calc.FacilityElectricity] = []
         for key, entry in facilities.items():
+            # one source per facility: its bills' lines follow one, else nothing is calculated for it
+            factor_source = self._one_source(entry["sources"], "purchased_electricity", key)
+            if factor_source and scope2_source.lacks(factor_source, scope2_source.ELECTRICITY):
+                # R-4: the source has no eGRID factors: nothing is calculated, never on another source
+                self._ledger.contributions.extend(_set_aside(entry))
+                if not any(n.get("key") == "scope2_ef_source:purchased_electricity" for n in needs_input):
+                    needs_input.append(self._scope2_item("purchased_electricity", scope2_source.ELECTRICITY, factor_source))
+                continue
             # A choice on the results screen wins, then the facility's region from Setup, then
             # its ZIP code when EPA maps that ZIP code to a single subregion.
             region = inputs.grid_regions.get(key)
@@ -2233,15 +2321,19 @@ class EngagementRecalculationService:
                 region_sources[key] = source
             if bills is not None:
                 bills[key] = entry["documents"]
+            factors = None
+            if factor_source != DEFAULT_SOURCE_ID:
+                factors = scope2_source.view(self.reference, factor_source).electricity(region)
+            self._ef_used.setdefault("purchased_electricity_location_based", set()).add(factor_source)
+            self._ef_used.setdefault("purchased_electricity_market_based", set()).add(factor_source)
             out.append(calc.FacilityElectricity(key, calc.Measure(entry["mwh"], "MWh",
                                                                   _reviewed_count(len(entry["documents"]), "bill")),
-                                                region))
+                                                region, factors))
         return out
 
-    def _scope2_item(self, category: str, table: str) -> dict[str, Any]:
+    def _scope2_item(self, category: str, table: str, found: str) -> dict[str, Any]:
         """R-4: the open item for Scope 2 on a source that has no factor table for it (no other source is used)."""
 
-        found = self._scope2_source_id
         return {"kind": "scope2_ef_source", "key": f"scope2_ef_source:{category}", "category": category,
                 "scope": "s2", "ef_source": found, "reason": ef_source.NO_FACTOR, "missing": "table",
                 "options": scope2_source.sources_with(table), "message": scope2_source.missing_message(found, table)}
@@ -2259,7 +2351,7 @@ class EngagementRecalculationService:
         Hub has no default factor for it, and nothing the reviewer enters can change that yet."""
 
         totals: dict[tuple[str, str], dict[str, Any]] = {}
-        seen: set[str] = set()  # the thermal categories with a bill (R-4: for a source with no steam and heat table)
+        lacking: dict[str, str] = {}  # thermal category -> its source that has no steam and heat table (R-4)
         for record in (r for r in records if r.canonical_type_id == THERMAL):
             source = rollup_category(THERMAL, record.best("energy_type")) or "purchased_steam"
             before = len(awaiting)
@@ -2284,7 +2376,9 @@ class EngagementRecalculationService:
                                     "period": str(start or "") if start == end else f"{start} to {end}",
                                     "reason": "purchased_cooling_not_calculated"})
                 continue
-            seen.add(source)
+            factor_source = self._source_for(record, "steam", source, inputs)
+            if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
+                lacking[source] = factor_source
             setup = self._setup_facility(record)
             facility = setup["name"] if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
@@ -2320,7 +2414,8 @@ class EngagementRecalculationService:
                                     "category": source,
                                     "message": f"{record.label}: {unit} is not a thermal energy unit."})
                 continue
-            entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "documents": []})
+            entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "documents": [], "sources": set()})
+            entry["sources"].add(factor_source)
             entry["mmbtu"] += mmbtu
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit, "share_in_period": 1.0})
@@ -2329,23 +2424,29 @@ class EngagementRecalculationService:
                 self._ledger.contributions.append(part)
                 entry.setdefault("parts", []).append(part)
         out: dict[str, list[calc.FacilityThermal]] = {}
-        if seen and scope2_source.lacks(self._scope2_source_id, scope2_source.THERMAL):
-            # R-4: the Scope 2 source has no steam and heat factor: nothing is calculated, never on another source
-            for source in sorted(seen):
-                needs_input.append(self._scope2_item(source, scope2_source.THERMAL))
-            for entry in totals.values():
+        # R-4: a source with no steam and heat factor: nothing is calculated, never on another source
+        needs_input.extend(self._scope2_item(category, scope2_source.THERMAL, found)
+                           for category, found in sorted(lacking.items()))
+        for (source, facility), entry in totals.items():
+            factor_source = self._one_source(entry["sources"], source, facility)
+            if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
                 for part in entry.get("parts", []):
                     part.in_total = False
-            return out
-        for (source, facility), entry in totals.items():
+                continue
             if self._no_net_activity(entry["mmbtu"], f"{facility} ({source.replace('_', ' ')}, MMBtu)",
                                      f"{source}:{facility}", source, needs_input):
                 if source == "purchased_steam":  # its line stays, with its Step 1 rows, and shows no figure
                     self._ledger.steam_no_figure.add(facility)
                 continue
             bills[f"{source}:{facility}"] = entry["documents"]
+            factors = None
+            if factor_source != DEFAULT_SOURCE_ID:
+                factors = scope2_source.view(self.reference, factor_source).steam_heat()
+            for side in ("location_based", "market_based"):
+                self._ef_used.setdefault(f"{source}_{side}", set()).add(factor_source)
             out.setdefault(source, []).append(calc.FacilityThermal(
-                facility, calc.Measure(entry["mmbtu"], "MMBtu", _reviewed_count(len(entry["documents"]), "bill"))))
+                facility, calc.Measure(entry["mmbtu"], "MMBtu", _reviewed_count(len(entry["documents"]), "bill")),
+                factors))
         return out
 
     # =================================================================================
@@ -2634,13 +2735,13 @@ class EngagementRecalculationService:
     # Totals and comparison
     # =================================================================================
     @staticmethod
-    def _gate_response(response: dict[str, Any], gated: Mapping[str, list[str]]) -> None:
+    def _gate_response(response: dict[str, Any], gated: Mapping[str, list[str]],
+                       reasons: Mapping[str, str]) -> None:
         """Claire's Q2: the comparisons and the rollup figures that read a category waiting for Methodology review are
         not recalculated, with the reason, never a 0. The rollup is emptied per scope: every node of a scope with a
         waiting category, and the inventory totals that add that scope; a scope with nothing waiting keeps its figures."""
 
-        waiting = sorted({c for v in gated.values() for c in v})
-        text = methodology_gate.message(waiting)
+        text = " ".join(dict.fromkeys(reasons.get(k) or methodology_gate.message(v) for k, v in gated.items()))
         for item in response["comparisons"]:
             key = str(item.get("key"))
             reads = COMPARISON_CATEGORIES.get(key, ())
@@ -2691,7 +2792,7 @@ class EngagementRecalculationService:
 
     @classmethod
     def _mark_awaiting_methodology(cls, response: dict[str, Any], gated: Mapping[str, list[str]], worked: set[str],
-                                   lines: list[dict[str, Any]]) -> None:
+                                   lines: list[dict[str, Any]], reasons: Mapping[str, str] = {}) -> None:
         """A rollup category whose figure waits for Methodology review reads ``awaiting_methodology`` (with the gate's
         message), not ``no_evidence``: it has evidence (a category worked before the gate emptied it, or a calculation
         line holding records even if no figure came out of it, or a period-blocked run), only the CO2e is held back.
@@ -2726,7 +2827,8 @@ class EngagementRecalculationService:
             waiting = sorted({c for name in names for c in gated[name]})
             source["status"] = methodology_gate.AWAITING_STATUS
             source["reason"] = methodology_gate.REASON
-            source["message"] = methodology_gate.message(waiting)
+            source["message"] = " ".join(dict.fromkeys(reasons[n] for n in names if n in reasons)) \
+                or methodology_gate.message(waiting)
 
     @staticmethod
     def _scope_totals(categories: dict[str, calc.CategoryResult | None]) -> dict[str, Any]:

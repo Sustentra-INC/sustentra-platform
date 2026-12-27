@@ -1,27 +1,29 @@
-"""Claire's Q2 (16 Dec) in tests: which Methodology choices a test treats as accepted although none is.
-
-The autouse fixture in ``backend/tests/conftest.py`` opens the gate for a choice an engagement does not attach. A test
-of the factor or GWP arithmetic that attaches a default choice on purpose (to compare it with another) opens the gate
-for it with ``gate_open()``. The gate itself is tested in ``services/test_methodology_gate.py``.
+"""Methodology review choices for tests. There is no default GWP set and no default emission factor source: an
+engagement with nothing accepted calculates nothing that needs one. A test of the factor or GWP arithmetic that attaches
+no choice gets the accepted ones below from the autouse fixture in ``backend/tests/conftest.py``; the gate itself is
+tested in ``services/test_methodology_gate.py`` and ``services/test_no_default_source.py``.
 """
 
 from __future__ import annotations
 
-import contextvars
-from collections.abc import Iterator
-from contextlib import contextmanager
+from typing import Any
 
-EVERY = frozenset({"gwp_set", "ef_source_s1", "ef_source_s2"})
-# the choices the engagement in the current recalculation does not attach (set by the conftest fixture)
-GATE_OPEN: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("methodology_gate_open", default=frozenset())
-# the choices a test opened on purpose with ``gate_open``
-FORCED: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("methodology_gate_forced", default=frozenset())
+from backend.app.services import ef_source, methodology_gwp
+
+HUB = "epa_ghg_hub_2025"
 
 
-@contextmanager
-def gate_open(choices: frozenset[str] = EVERY) -> Iterator[None]:
-    token = FORCED.set(FORCED.get() | choices)
-    try:
-        yield
-    finally:
-        FORCED.reset(token)
+def gwp_accepted(gwp_set: str = "AR5") -> methodology_gwp.GwpChoice:
+    return methodology_gwp.choice_from_records(
+        {"gwp": {"decision": {"status": "accepted", "value": {"set": gwp_set, "horizon": "100-year"}}}})
+
+
+def factor_rows(scope: str, *source_ids: str) -> dict[str, dict[str, Any]]:
+    """Accepted Methodology factor rows of one scope, one per source."""
+
+    return {f"{ef_source.ROW_PREFIX[scope]}:{source_id}": {"decision": {"status": "accepted", "value": {
+        "database": ef_source.label_of(source_id), "source_id": source_id}}} for source_id in source_ids}
+
+
+def ef_accepted(s1: tuple[str, ...] = (HUB,), s2: tuple[str, ...] = (HUB,)) -> dict[str, dict[str, Any]]:
+    return ef_source.choice_from_records({**factor_rows("s1", *s1), **factor_rows("s2", *s2)})
