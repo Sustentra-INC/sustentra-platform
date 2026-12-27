@@ -823,6 +823,9 @@ class ReviewedRecord:
     document_places: DocumentPlaces | None = None
     # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
     holds_total: bool = False
+    # Of an accepted total: the records it counts, with the values its Accept took (a suggestion of Sustentra's AI among
+    # them). The data quality checks and the months of a line look at these, so a total hides nothing they would show.
+    parts: list["ReviewedRecord"] = field(default_factory=list, repr=False, compare=False)
 
     @property
     def period_dated(self) -> bool:
@@ -848,6 +851,9 @@ class ReviewedRecord:
         if unit is not None:
             self.fields["activity_unit"], self.other_unit = shown, unit
         self.swapped = not self.swapped
+        for part in self.parts:  # a total counts in its other unit: so do the records it adds up
+            if part.has_alternate:
+                part.swap_alternate()
 
     def may_swap_to_alternate(self, explicit: bool) -> bool:
         """Whether the other quantity may count instead. Never one a person rejected (or asked for more evidence on):
@@ -1452,15 +1458,6 @@ def _moment(value: Any) -> datetime | None:
         return None
 
 
-def _without_old_folds(reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The decisions without those made up to the last ``folded_into_total`` mark (an earlier form of PRO-124: the total
-    was written on the first read record and the others were marked). Those decisions cannot tell the total from the
-    record's own figure, so none of them counts: the document's values wait for review again."""
-
-    last = max((i for i, d in enumerate(reviews) if d.get("folded_into_total")), default=-1)
-    return reviews if last < 0 else reviews[last + 1:]
-
-
 def reviews_for_latest_type(results: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The decisions that can apply to the document's latest read. A read as another document type
     (a re-read after a move onto a line of another type, or a type the reviewer set) is a new set of values:
@@ -1468,7 +1465,6 @@ def reviews_for_latest_type(results: list[dict[str, Any]], reviews: list[dict[st
     It stays in the record. ``results`` oldest first. A decision or read with no usable time is kept, and a read
     that had no type (nothing was identified) is not a type change."""
 
-    reviews = _without_old_folds(reviews)
     cutoff = None
     for earlier, later in zip(results, results[1:]):
         before, after = earlier.get("canonical_type_id"), later.get("canonical_type_id")

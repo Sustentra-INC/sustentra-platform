@@ -26,6 +26,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import DBAPIError
@@ -295,9 +296,10 @@ async def accept_all(
         return planned
 
     try:
-        records, skipped = reviews_api.current_service().accept_document(
-            document_id, reviewer_id=user.email, org_id=org_of(user), audit=context, plan=plan,
-            summary_for=summary_for, expected_count=body.expected_count)
+        # off the event loop: it waits for the document's lock, and the request that holds it may need the loop to finish
+        records, skipped = await run_in_threadpool(
+            reviews_api.current_service().accept_document, document_id, reviewer_id=user.email, org_id=org_of(user),
+            audit=context, plan=plan, summary_for=summary_for, expected_count=body.expected_count)
     except CountChanged as changed:
         return JSONResponse(status_code=409, content={"detail": "count_changed", "current_count": changed.current})
     except EvidenceOwnedElsewhere:

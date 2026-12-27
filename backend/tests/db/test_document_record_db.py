@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 
 from backend.app.api import added_values
@@ -32,7 +35,7 @@ from backend.app.services.review_bulk_service import candidate_of, plan_accept_a
 from backend.app.services.reviewed_evidence import without_retracted
 from backend.app.services.review_decision_service import ReviewDecisionService
 from backend.tests.added_values_support import EVIDENCE, extraction_result, gas_bill_items, make_pdf
-from backend.tests.db.test_engagements import BASE, ORG_A, _admin, _seed, call, pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import BASE, ORG_A, _admin, _call, _seed, call, pytestmark  # noqa: F401
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _engagement, _service
 
 DOC = "DOC-HL"
@@ -1264,9 +1267,9 @@ def test_a_value_in_the_total_is_logged_as_counted_in_it_and_accept_all_leaves_i
     assert preview.json()["would_accept"] == 0 and preview.json()["held"].get("counted_in_total") == 1
 
 
-def review(engagement_id: str, one: dict, value: Any, unit: str | None) -> Any:
+def review(engagement_id: str, one: dict, value: Any, unit: str | None, decision: str = "edited") -> Any:
     return call("PUT", f"/api/v1/evidence/{EVIDENCE}/fields/{one['field_name']}/review", "a_member", {
-        "candidate": candidate_of(one), "decision": "edited", "reviewed_value": value, "reviewed_unit": unit,
+        "candidate": candidate_of(one), "decision": decision, "reviewed_value": value, "reviewed_unit": unit,
         "reviewer_note": "checked"})
 
 
@@ -1581,21 +1584,82 @@ def test_the_tree_the_schedule_and_the_accepted_values_have_the_total_as_one_rec
     assert row["activity_quantity"][0]["number"] == 150.3 and row["accepted_by"]["name"]
 
 
-def test_decisions_of_the_earlier_fold_marks_never_count_and_leave_the_document_to_review(store: FakeStore) -> None:
-    engagement_id = two_meters(store)
-    accept_values(store, 0)
-    gm2 = next(i for i in items_of(store, 1) if i["field_name"] == "activity_quantity")
-    with scoped(S1Scope.tenant(ORG_A)):
-        reviews_api.current_service().submit_decision(candidate_of(gm2), "rejected", "member@acme.test", org_id=str(ORG_A))
-    asyncio.run(_admin("UPDATE s1_review_decisions SET record = record || '{\"folded_into_total\": true}'::jsonb "
-                       "WHERE record->>'decision' = 'rejected'"))
-    assert co2(store, engagement_id) == pytest.approx(0)
-    assert record_of(engagement_id)["record"]["quantity"]["number"] == 150.3
+def test_the_activity_log_counts_only_the_records_the_total_adds_up(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [meter(100.1, "GM-1"), meter(50.2, "GM-2"), meter(7, "GM-3")])
+    turned_down = next(i for i in items_of(store, 2) if i["field_name"] == "activity_quantity")
+    assert review(engagement_id, turned_down, None, None, "rejected").status_code == 200
     accept(engagement_id)
-    assert co2(store, engagement_id) == total_co2(150.3)
-    undo(engagement_id)
+    (event,) = asyncio.run(_admin("SELECT metadata FROM audit_logs WHERE event_type = 'review_values_counted_in_total'"))
+    assert json.loads(event["metadata"])["count"] == 2 and co2(store, engagement_id) == total_co2(150.3)
+
+
+def test_accept_all_waits_for_the_documents_lock_without_stopping_every_other_request(store: FakeStore) -> None:
+    """A request holds the document's lock for a second and a half: the event loop goes on answering the others."""
+
+    engagement_id = two_meters(store)
+    held, gaps = threading.Event(), []
+
+    def holds_the_lock() -> None:
+        with scoped(S1Scope.tenant(ORG_A)):
+            PostgresReviewDecisionRepository().run_locked(DOC, lambda stored: (held.set(), time.sleep(1.5), ([], [], None))[2])
+
+    async def both() -> Any:
+        other = asyncio.create_task(asyncio.to_thread(holds_the_lock))
+        await asyncio.to_thread(held.wait, 10)
+        waiting = asyncio.create_task(_call("POST", f"{BASE}/{engagement_id}/documents/{DOC}/accept-all", "a_member", {}))
+        while not waiting.done():
+            before = time.monotonic()
+            await asyncio.sleep(0.02)
+            gaps.append(time.monotonic() - before)
+        await other
+        return await waiting
+
+    assert asyncio.run(both()).status_code == 200
+    assert max(gaps) < 1, max(gaps)
+
+
+def test_nothing_waits_for_the_event_loop_while_it_holds_the_documents_lock(
+        store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement_id = two_meters(store)
+    accept(engagement_id)
+    locked: list[bool] = []
+    real_lock, real_run = PostgresReviewDecisionRepository.run_locked, anyio.from_thread.run
+
+    def run_locked(repository: Any, document_id: str, decide: Any) -> Any:
+        def under_lock(stored: list[dict]) -> Any:
+            locked.append(True)
+            try:
+                return decide(stored)
+            finally:
+                locked.pop()
+        return real_lock(repository, document_id, under_lock)
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        assert not locked, "waits for the event loop with the document's lock held"
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(PostgresReviewDecisionRepository, "run_locked", run_locked)
+    monkeypatch.setattr(anyio.from_thread, "run", run)
+    figure = next(i for i in items_of(store, 0) if i["field_name"] == "activity_quantity")
+    assert review(engagement_id, figure, 90, "MMBtu").status_code == 409
+    added = call("POST", f"/api/v1/documents/{DOC}/added-values", "a_member", {
+        "field_name": "activity_quantity", "record_index": "new", "value": 7, "unit": "MMBtu", "note": "a third meter",
+        "more": [{"field_name": n, "value": v} for n, v in meter(7, "GM-3").items() if n != "activity_quantity"]})
+    assert added.status_code == 201, added.text
+    one = next(d for d in decisions() if d.get("reviewer_entered") and d["field_name"] == "activity_quantity")
+    removed = call("DELETE", f"/api/v1/documents/{DOC}/added-values/{one['review_decision_id']}", "a_member")
+    assert removed.status_code == 200, removed.text
     accept_all(engagement_id)
-    assert co2(store, engagement_id) == total_co2(150.3)
+
+
+def test_a_total_that_is_a_credit_can_be_edited_after_accept(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [meter(100, "GM-1"), meter(-150, "GM-2")])
+    record = accept(engagement_id)["record"]
+    saved = put(engagement_id, {**record, "description": "a credit note"})
+    assert saved.status_code == 200 and saved.json()["record"]["quantity"]["number"] == -50
+    assert accept(engagement_id)["accepted"] is not None
 
 
 def test_a_fuel_log_total_that_crosses_the_reporting_period_says_so_on_its_line(store: FakeStore) -> None:

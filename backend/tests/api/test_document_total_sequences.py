@@ -31,7 +31,7 @@ from backend.app.services.evidence_tree_service import EvidenceTreeService
 from backend.app.services.review_bulk_service import candidate_of, plan_accept_all
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.tests.added_values_support import EVIDENCE, extraction_result
-from backend.tests.document_total_model import DOC, counted_lines, run_sequence
+from backend.tests.document_total_model import DOC, Warnings, accepted_numbers, counted_lines, run_sequence, schedules
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
 
 ORG = UUID("aaaaaaaa-0000-0000-0000-0000000000e1")
@@ -156,15 +156,45 @@ class MemoryDriver:
     def read_again(self, items: list[dict[str, Any]]) -> None:
         self.store.results.setdefault(DOC, []).append(extraction_result(items, str(ORG), document_id=DOC))
 
+    def add(self, values: list[dict[str, Any]]) -> tuple[int, Any]:
+        body = added_values.AddedValueRequest(record_index="new", more=values[1:], **values[0])
+
+        async def route() -> Any:
+            return await run_in_threadpool(added_values.add_value, DOC, body, self.request, self.user, None)
+
+        return self.run(route)
+
+    def decisions(self) -> list[dict[str, Any]]:
+        return self.service.list_by_document(DOC)
+
+    def remove(self, decision_id: str) -> tuple[int, Any]:
+        async def route() -> Any:
+            return await run_in_threadpool(added_values.remove_value, DOC, decision_id, self.request, self.user, None)
+
+        return self.run(route)
+
     def setup(self, facilities: list[dict[str, Any]]) -> None:
         self.engagement = {**self.engagement, "settings": {"facilities": facilities}}
 
     def break_write(self, where: str | None) -> None:
         self.fault = where
 
-    def lines(self) -> dict[tuple[str, str], float]:
+    def recalculated(self) -> dict[str, Any]:
         service = EngagementRecalculationService(self.store, self.store, self.store)
-        return counted_lines(service.recalculate(self.engagement, lambda record: True, {DOC: self.payload}))
+        return service.recalculate(self.engagement, lambda record: True, {DOC: self.payload})
+
+    def lines(self) -> dict[tuple[str, str], float]:
+        return counted_lines(self.recalculated())
+
+    def schedules(self, result: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        return schedules(tree_api._service(), self.engagement, {DOC: self.payload}, result)
+
+    def warnings(self) -> Warnings:
+        result = self.recalculated()
+        return Warnings.of(result, {str(line["key"]): s["coverage"] for line, s in self.schedules(result)})
+
+    def accepted_rows(self) -> dict[tuple[str, str], list[float]]:
+        return accepted_numbers(self.schedules(self.recalculated()))
 
     def tree(self) -> dict[str, int]:
         (doc,) = tree_api._service().load(self.engagement, lambda record: True, {DOC: self.payload}).docs

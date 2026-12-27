@@ -711,7 +711,8 @@ class EngagementRecalculationService:
             pairs = [*zip(read_items, resolve_decisions(read_items, reviews)), *found.total_items]
             for number, (item, resolved) in enumerate(pairs):
                 review = resolved.decision or {}
-                if number < len(read_items) and item.get("record_index") in found.in_total and found.accept is not None:
+                if number < len(read_items) and item.get("record_index") in found.in_total and found.accept is not None \
+                        and review.get("decision") not in NOT_FOR_PLACEMENT:  # a value turned down counts nowhere
                     review = {"decision": dt.COUNTED_IN_TOTAL_LABEL, "reviewer_id": found.accept.values[0]["reviewer_id"],
                               "reviewed_at": found.accept.values[0]["reviewed_at"]}
                 values.append({
@@ -1017,7 +1018,7 @@ class EngagementRecalculationService:
         # Possible duplicates and overlaps (formula library Q-003, Q-004), over every document that exists, placed or
         # not (a bill not on a line yet is not a missing month). Each one still open is an open item, so its category
         # is never shown as complete; nothing is set aside here, and totals still follow acceptance (BE-15c).
-        evidence_records = [e for r in placed if (e := self._evidence_record(r)) is not None]
+        evidence_records: list[EvidenceRecord] = []
         # "Counted in full" is said only of a record that contributed to a total: not of one nobody accepted, nor an
         # accepted one that sits on no line, is held, or is on a line with no figure.
         contributed = ({record_key_of(c.record) for c in self._ledger.contributions if c.in_total}
@@ -1034,24 +1035,27 @@ class EngagementRecalculationService:
             if r.canonical_type_id == REFRIGERANT and (gas := find_refrigerant(str(r.reviewed("refrigerant_type") or ""))) \
                     is not None and gas.montreal:
                 reasons[record_key_of(r)] = "montreal_gas"  # a CFC or HCFC: reported outside Scope 1, never counted
-        evidence_records = [
-            replace(e, count_state="in_full") if e.count_state == "not_accepted" and e.record_key in contributed
-            else e if e.count_state != "in_full" or e.record_key in contributed
-            else replace(e, count_state="not_counted", not_counted_reason=reasons.get(e.record_key, "other"))
-            for e in evidence_records]
+        for r in placed:
+            e = self._evidence_record(r)
+            if e is None:
+                continue
+            if e.count_state == "not_accepted" and e.record_key in contributed:
+                e = replace(e, count_state="in_full")
+            elif e.count_state == "in_full" and e.record_key not in contributed:
+                e = replace(e, count_state="not_counted", not_counted_reason=reasons.get(e.record_key, "other"))
+            evidence_records += self._counted_through(r, e) if r.parts else [e]
         findings = run_checks(evidence_records, period, {k: dict(v) for k, v in (quality_resolutions or {}).items()})
         needs_input.extend(quality.open_items(findings))
 
         # A statement of account kept beside invoices it does not add up with may count the same usage twice:
         # an open item, so the category is never shown as complete.
         flagged: set[str] = set()
-        for record in placed:
-            evidence = self._evidence_record(record)
-            if evidence is not None and evidence.total_check and record.document_id not in flagged:
-                flagged.add(record.document_id)
+        for evidence in evidence_records:
+            if evidence.total_check and evidence.document_id not in flagged:
+                flagged.add(evidence.document_id)
                 needs_input.append({
-                    "kind": "statement_total_differs", "key": f"statement_total_differs:{record.document_id}",
-                    "category": evidence.category, "document_id": record.document_id,
+                    "kind": "statement_total_differs", "key": f"statement_total_differs:{evidence.document_id}",
+                    "category": evidence.category, "document_id": evidence.document_id,
                     "message": f"{evidence.file_name}: {evidence.total_check}"})
 
         categories: dict[str, calc.CategoryResult | None] = {
@@ -2635,10 +2639,10 @@ class EngagementRecalculationService:
         flags = quality.flags_by_record(findings)
         if not flags:
             return
-        by_candidate: dict[tuple[str, Any], str] = {}
-        by_label: dict[tuple[str, str], str] = {}
+        by_candidate: dict[tuple[str, Any], list[dict[str, Any]]] = {}
+        by_label: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for record in placed:
-            key = record_key_of(record)
+            key = quality.flags_of(flags, [record_key_of(p) for p in record.parts or [record]])
             by_label[(record.document_id, record.label)] = key
             for name in ("activity_quantity", "refrigerant_added"):
                 field_ = record.fields.get(name)
@@ -2648,16 +2652,16 @@ class EngagementRecalculationService:
             for row in (line.get("step1") or {}).get("rows") or []:
                 found = by_label.get((row.get("document_id"), row.get("record"))) or by_candidate.get(
                     (row.get("document_id"), row.get("candidate_id")))
-                if found in flags:
-                    row["quality"] = flags[found]
+                if found:
+                    row["quality"] = found
             trace = line.get("trace")
             inputs = trace.get("inputs") if isinstance(trace, dict) else None
             for item in inputs.values() if isinstance(inputs, dict) else []:
                 for row in (item.get("rows") or []) if isinstance(item, dict) else []:
                     document_id, _, candidate = str(row.get("id", "")).partition("/")
                     found = by_candidate.get((document_id, candidate))
-                    if found in flags:
-                        row["quality"] = flags[found]
+                    if found:
+                        row["quality"] = found
 
     def _evidence_record(self, record: ReviewedRecord) -> EvidenceRecord | None:
         """A record as the data quality checks see it (extracted values count before review:
@@ -2688,7 +2692,7 @@ class EngagementRecalculationService:
                       DISPOSAL: ("equipment_capacity", "refrigerant_recovered")}.get(kind, ("refrigerant_added",))
             counted_field = next((n for n in wanted if n in record.fields), wanted[0])
         else:
-            if record.canonical_type_id == MOBILE:
+            if record.canonical_type_id == MOBILE and not record.period_dated:
                 start = end = _date(record.best("transaction_date"))
             else:
                 start, end = _date(record.best("service_period_start")), _date(record.best("service_period_end"))
@@ -2724,6 +2728,33 @@ class EngagementRecalculationService:
                                            and record.fields[counted_field].status in REVIEWED else "not_accepted"),
                               rejected=(counted_field in record.fields
                                         and record.fields[counted_field].status in NOT_FOR_PLACEMENT))
+
+    def _counted_through(self, total: ReviewedRecord, whole: EvidenceRecord) -> list[EvidenceRecord]:
+        """The records a document's accepted total counts, as the data quality checks see them: what each one says, counted
+        as the total is, so a warning about them (a statement printed twice, a missing month) is there before and after
+        Accept. What the reviewer corrected on the total (its fuel, place or dates) holds for its records. One whose
+        quantity was rejected, or needs more evidence, says so."""
+
+        def edited(*names: str) -> bool:
+            return any(n in total.fields and total.fields[n].status == "edited" for n in names)
+
+        corrected = cl.corrected_dates(total)
+        changed: dict[str, Any] = {}
+        if edited("facility_name", "service_address", "account_number", "meter_number"):
+            changed["facility"] = whole.facility
+        if edited("fuel_type"):
+            changed["item"] = whole.item
+        out = []
+        for part in total.parts:
+            one = self._evidence_record(part)
+            if one is None:
+                continue
+            if one.count_state not in ("rejected", "needs_evidence"):
+                one = replace(one, count_state=whole.count_state, not_counted_reason=whole.not_counted_reason)
+            if corrected is not None:
+                one = replace(one, corrected=cl.dates_within((one.start, one.end), corrected))
+            out.append(replace(one, **changed))
+        return out
 
     def _setup_facility(self, record: ReviewedRecord) -> dict[str, Any] | None:
         """The reviewer's facility for the bill's document, else a clear name/address match."""

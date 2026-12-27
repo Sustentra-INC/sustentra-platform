@@ -34,6 +34,7 @@ from backend.app.services import emissions_calculator as calc
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
     MOBILE,
+    NOT_FOR_PLACEMENT,
     REFRIGERANT,
     REVIEWED,
     STATIONARY,
@@ -43,6 +44,7 @@ from backend.app.services.reviewed_evidence import (
     place_on_facility,
     resolve_fuel_name,
     to_date,
+    to_number,
 )
 from backend.app.services.refrigerant_extractor import DISPOSAL, service_type_of
 from backend.app.services.thermal_extractor import thermal_kind
@@ -1078,6 +1080,46 @@ def main_unit(values: list[Covered], preferred: str | None = None) -> str | None
     if preferred and preferred in held:
         return preferred
     return max(held, key=lambda u: held[u]) if held else None
+
+
+def corrected_dates(total: ReviewedRecord) -> tuple[date | None, date | None] | None:
+    """The dates of a document's accepted total when the reviewer changed them from what its records give, else None."""
+
+    names = ("service_period_start", "service_period_end", "transaction_date")
+    if not any(name in total.fields and total.fields[name].status == "edited" for name in names):
+        return None
+    return record_period(total)
+
+
+def dates_within(own: tuple[date | None, date | None],
+                 corrected: tuple[date | None, date | None] | None) -> tuple[date | None, date | None]:
+    """The dates of a record counted in a total whose dates were ``corrected``: its own days inside them; all of them for
+    a record with no dates, or with dates the reviewer's leave out altogether. A month no record covers stays uncovered."""
+
+    if corrected is None or corrected[0] is None or corrected[1] is None:
+        return own
+    start, end = own[0] or own[1], own[1] or own[0]
+    if start is None or end is None or start > end or end < corrected[0] or start > corrected[1]:
+        return corrected
+    return max(start, corrected[0]), min(end, corrected[1])
+
+
+def covered_by(total: ReviewedRecord, quantity: float | None, unit: str | None, waiting: tuple[str, ...],
+               accepted: bool) -> list[Covered]:
+    """The days an accepted total covers: those of the records it adds up, so a month none of them covers is not shown as
+    covered. Each has its own quantity; where the reviewer changed the total, its share by days of the changed one."""
+
+    corrected = corrected_dates(total)
+    parts = [(p, dates_within(counting_period(p), corrected)) for p in total.parts
+             if (item := p.fields.get("activity_quantity")) is not None and item.status not in NOT_FOR_PLACEMENT]
+    own = [to_number(p.best("activity_quantity")) for p, _ in parts]
+    if total.fields["activity_quantity"].status == "edited" or None in own:
+        days = [(e - s).days + 1 if s is not None and e is not None and s <= e else 0 for _, (s, e) in parts]
+        if not sum(days):
+            start, end = counting_period(total)
+            return [Covered(start, end, quantity, unit, accepted, total.document_id, waiting)]
+        own = [None if quantity is None else quantity * d / sum(days) for d in days]
+    return [Covered(s, e, q, unit, accepted, total.document_id, waiting) for (_, (s, e)), q in zip(parts, own)]
 
 
 def coverage_totals(period: tuple[date | None, date | None], values: list[Covered], *,

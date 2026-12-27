@@ -24,7 +24,7 @@ from backend.app.services.review_bulk_service import candidate_of
 from backend.tests.added_values_support import EVIDENCE, extraction_result
 from backend.tests.db.test_document_record_db import BASE, DOC, make_engagement, seeded, store, url  # noqa: F401
 from backend.tests.db.test_engagements import ORG_A, _admin, call, pytestmark  # noqa: F401
-from backend.tests.document_total_model import counted_lines, run_sequence
+from backend.tests.document_total_model import Warnings, accepted_numbers, counted_lines, run_sequence, schedules
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
 
 SEQUENCES, STEPS = 6, 12
@@ -74,6 +74,19 @@ class HttpDriver:
     def read_again(self, items: list[dict[str, Any]]) -> None:
         self.store.results.setdefault(DOC, []).append(extraction_result(items, str(ORG_A), document_id=DOC))
 
+    def add(self, values: list[dict[str, Any]]) -> tuple[int, Any]:
+        status, body = self.post("POST", f"/api/v1/documents/{DOC}/added-values",
+                                 {**values[0], "record_index": "new", "more": values[1:]})
+        return 200 if status == 201 else status, body
+
+    def decisions(self) -> list[dict[str, Any]]:
+        with scoped(S1Scope.tenant(ORG_A)):
+            return reviews_api.current_service().list_by_document(DOC)
+
+    def remove(self, decision_id: str) -> tuple[int, Any]:
+        response = call("DELETE", f"/api/v1/documents/{DOC}/added-values/{decision_id}", "a_member")
+        return response.status_code, response.json() if response.content else None
+
     def setup(self, facilities: list[dict[str, Any]]) -> None:
         status, body = self.post("PATCH", f"{BASE}/{self.engagement_id}", {"settings": {"facilities": facilities}})
         assert status == 200, body
@@ -102,10 +115,25 @@ class HttpDriver:
     def service(self) -> EngagementRecalculationService:
         return EngagementRecalculationService(self.store, self.store, self.store)
 
-    def lines(self) -> dict[tuple[str, str], float]:
+    def recalculated(self) -> dict[str, Any]:
         row, decisions = self.engagement()
         with scoped(S1Scope.tenant(ORG_A)):
-            return counted_lines(self.service().recalculate(row, lambda record: True, decisions))
+            return self.service().recalculate(row, lambda record: True, decisions)
+
+    def lines(self) -> dict[tuple[str, str], float]:
+        return counted_lines(self.recalculated())
+
+    def schedules(self, result: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        row, decisions = self.engagement()
+        with scoped(S1Scope.tenant(ORG_A)):
+            return schedules(tree_api._service(), row, decisions, result)
+
+    def warnings(self) -> Warnings:
+        result = self.recalculated()
+        return Warnings.of(result, {str(line["key"]): s["coverage"] for line, s in self.schedules(result)})
+
+    def accepted_rows(self) -> dict[tuple[str, str], list[float]]:
+        return accepted_numbers(self.schedules(self.recalculated()))
 
     def tree(self) -> dict[str, int]:
         row, decisions = self.engagement()

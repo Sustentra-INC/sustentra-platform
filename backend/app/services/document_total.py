@@ -100,6 +100,7 @@ class Accept:
     built_from: str | None = None
     basis_decided: bool = False
     legacy: bool = False  # signed off before PRO-124: its decisions are named by the document's saved decision
+    record_index: Any = None  # of an Accept of a record's own values: the record it stands on, as numbered now
 
     @property
     def ids(self) -> set[str]:
@@ -114,6 +115,9 @@ class Counted:
     in_total: frozenset[Any] = frozenset()
     # the accepted total's own values, as items with the decision on each; empty without one
     total_items: list[tuple[dict[str, Any], Resolution]] = field(default_factory=list)
+    # every Accept that holds, each on its record (``Accept.record_index``): the total alone, or with records on several
+    # calculation lines the Accept of each that was the document's first record when it was made
+    accepts: list[Accept] = field(default_factory=list)
 
 
 def accepts_of(reviews: Iterable[dict[str, Any]], state: dict[str, Any] | None = None,
@@ -175,20 +179,19 @@ def without_accepts(reviews: Iterable[dict[str, Any]], accepts: Iterable[Accept]
 def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str, Any]], reviews: list[dict[str, Any]],
           placing: Placing) -> str:
     """``ONE``, ``TOTAL`` or ``SEPARATE``. The places are those of the values the reviewer sees, so a facility or fuel
-    that Sustentra's AI read and nobody has decided yet parts the records as an accepted one does. A site Setup does not
-    know is still not another site, and a fuel no table names is still not another fuel. ``items``: the read's."""
+    that Sustentra's AI read and nobody has decided yet parts the records as an accepted one does. A record that is on no
+    facility is never added to one that is (its figure would be counted there), nor one with no fuel to one that has a
+    fuel. ``items``: the read's."""
 
     if canonical_type_id not in rec.TYPES:
         return ONE
     groups, loose = rec.records_of(items_with_added(items, reviews))
     if len(groups) < 2:
         return ONE
-    seen = [{**i, "validation_flags": [f for f in i.get("validation_flags") or [] if f != AI_SUGGESTED]}
-            if AI_SUGGESTED in (i.get("validation_flags") or []) else i for i in items]
     sites: set[Any] = set()
     fuels: set[Any] = set()
-    numbered = unplaced = False
-    for record in group_reviewed_records(document, canonical_type_id, seen, reviews):
+    on_a_site = on_none = no_fuel = False
+    for record in group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews):
         if loose and record.record_index is None:  # fields of the whole document: no figure of their own
             continue
         placed = placing.place(record)
@@ -196,17 +199,24 @@ def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str
             fuels.add((placed.category, placed.level2))
         elif text := _words(record.for_placement(rec.TYPES[canonical_type_id]["fuel"])):
             fuels.add(text)
-        found = placed.facility_placement
+        else:
+            no_fuel = True
         if placed.facility is not None:
             sites.add(cl.facility_anchor_id(placed.facility))
-            numbered = numbered or (found is not None and found.by in ("account_number", "meter_number"))
-        elif any(named := tuple(_words(record.for_placement(n)) for n in ("facility_name", "service_address"))):
+            on_a_site = True
+            continue
+        on_none = True
+        if any(named := tuple(_words(record.for_placement(n)) for n in ("facility_name", "service_address"))):
             sites.add(named)
-        elif any(_words(record.for_placement(n)) for n in ("account_number", "meter_number")):
-            unplaced = True
-    if numbered and unplaced:  # Setup places one record by its number and does not list the other's: not known to be one site
-        return SEPARATE
-    return SEPARATE if len(sites) > 1 or len(fuels) > 1 else TOTAL
+    apart = len(sites) > 1 or len(fuels) > 1 or (on_a_site and on_none) or (bool(fuels) and no_fuel)
+    return SEPARATE if apart else TOTAL
+
+
+def _as_seen(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The read's items as the reviewer sees them: a value Sustentra's AI suggested is one of the document's."""
+
+    return [{**i, "validation_flags": [f for f in i.get("validation_flags") or [] if f != AI_SUGGESTED]}
+            if AI_SUGGESTED in (i.get("validation_flags") or []) else i for i in items]
 
 
 def _words(value: Any) -> str:
@@ -221,22 +231,26 @@ def record_name(group: list[dict[str, Any]]) -> str:
 
 def built_from(canonical_type_id: str, items: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> str:
     """A digest of the figures a total is built from: for each record, every value of it that the document's record can
-    hold, with its unit, as it stands (the reviewer's, else the read's). Accepting a value as it was read changes nothing
-    here; a re-read or a decision that changes, adds or removes one does. ``items``: the read's."""
+    hold, with its unit, as it stands (the reviewer's, else the read's), and which of its two quantities counts. Accepting
+    a value as it was read changes nothing here, unless another quantity then counts; a re-read or a decision that
+    changes, adds or removes a value does. ``items``: the read's."""
 
     merged = items_with_added(items, reviews)
     resolved_of = {id(i): r for i, r in zip(merged, resolve_decisions(merged, reviews))}
     names = rec.record_fields(canonical_type_id) | {BASIS_FIELD}
     rows = []
     groups, loose = rec.records_of(merged)
+    swapped, turned_down = rec.counting_quantities(canonical_type_id, merged, reviews)
     for group in [*groups, loose]:
         stand = rec.standing(group, [resolved_of[id(i)] for i in group])
-        rejected = any((d := resolved_of[id(i)].decision) is not None and d.get("decision") == "rejected"
-                       for i in group if i.get("field_name") == "activity_quantity")
-        if rejected or _plain(stand.get("activity_quantity", (None, None))[1]):  # the figure's own unit is the one that counts
-            stand.pop("activity_unit", None)
-        rows.append([record_name(group) if group else "", rejected, sorted([n, _plain(v), _plain(u)] for n, (v, u) in stand.items()
-                                           if n in names and _plain(v))])
+        index = {group[0].get("record_index")} if group and group is not loose else set()
+        rejected = bool(index & turned_down)
+        second = bool(index & swapped) and not rejected  # the same two quantities, and the other one counts
+        figure, unit = stand.get("activity_quantity", (None, None))
+        if rejected or not _plain(figure) or _plain(unit):
+            stand.pop("activity_unit", None)  # the unit of a figure turned down, or beside one that has its own: no matter
+        rows.append([record_name(group) if group else "", rejected, second,
+                     sorted([n, _plain(v), _plain(u)] for n, (v, u) in stand.items() if n in names and _plain(v))])
     text = json.dumps(sorted(rows, key=repr), ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -269,24 +283,50 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
         total = next((a for a in reversed(accepts) if a.total and a.whole), None)
         if total is None or total.built_from != built_from(canonical_type_id, items, reviews):
             return Counted(records)
-        return _with_total(document, canonical_type_id, records, total, with_history)
-    own = next((a for a in reversed(accepts) if not a.total and a.whole), None)
-    if own is None:
-        return Counted(records)
+        parts = group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews)
+        return _with_total(document, canonical_type_id, records, parts, total, with_history)
     merged = items_with_added(items, reviews)
-    index = rec.record_index_of(items)
-    standing = {str(r.decision["review_decision_id"]) for i, r in zip(merged, resolve_decisions(merged, reviews))
-                if r.decision is not None and i.get("record_index") == index}
-    holds = {str(d["review_decision_id"]) for d in own.values} <= standing
-    return Counted(records, own if holds else None)
+    standing: dict[Any, set[str]] = {}
+    for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
+        if resolved.decision is not None:
+            standing.setdefault(item.get("record_index"), set()).add(str(resolved.decision["review_decision_id"]))
+    holding: dict[Any, Accept] = {}  # the latest on each record: every value it took still stands there
+    for one in accepts:
+        if one.total or not one.whole:
+            continue
+        taken = {str(d["review_decision_id"]) for d in one.values}
+        for index, ids in standing.items():
+            if taken <= ids:
+                one.record_index = index
+                holding[index] = one
+    return Counted(records, holding.get(rec.record_index_of(items)), accepts=list(holding.values()))
 
 
-def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[ReviewedRecord], total: Accept,
-                with_history: bool) -> Counted:
+def accepts_on(accepts: Iterable[Accept], items: list[dict[str, Any]], reviews: list[dict[str, Any]],
+               index: Any) -> list[Accept]:
+    """Of the Accepts of a record's own values, those made on the record that is ``index`` now, or on one the read no
+    longer has (nothing it accepted counts any more). One made on another record of the document is that record's: its
+    values count on their own line and are not this record's to take back. ``items``: the read's."""
+
+    merged = items_with_added(items, reviews)
+    record_of: dict[str, set[Any]] = {}
+    for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
+        for decision in [*resolved.history, *([resolved.decision] if resolved.decision is not None else [])]:
+            record_of.setdefault(str(decision.get("review_decision_id")), set()).add(item.get("record_index"))
+    out = []
+    for one in accepts:
+        found = {i for d in one.values for i in record_of.get(str(d["review_decision_id"]), ())}
+        if not one.total and (not found or index in found):
+            out.append(one)
+    return out
+
+
+def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[ReviewedRecord],
+                parts: list[ReviewedRecord], total: Accept, with_history: bool) -> Counted:
     pairs = [(dict(d["candidate_snapshot"]), Resolution(d, history=[d])) for d in total.values]
     fields = {f.name: f for f in (reviewed_field(item, resolved, with_history) for item, resolved in pairs)}
     record = ReviewedRecord(str(document.get("document_id")), document.get("file_name"), canonical_type_id, None, fields,
-                            basis_decided=total.basis_decided, holds_total=True)
+                            basis_decided=total.basis_decided, holds_total=True, parts=parts)
     named = (record.for_placement("facility_name"), record.for_placement("service_address"))
     record.document_places = DocumentPlaces((named,) if any(named) else (), mobile=canonical_type_id == MOBILE)
-    return Counted([record], total, frozenset(r.record_index for r in records), pairs)
+    return Counted([record], total, frozenset(r.record_index for r in records), pairs, [total])

@@ -117,17 +117,17 @@ COUNTED_IN_TOTAL_CODE = dt.COUNTED_IN_TOTAL
 COUNTED_IN_TOTAL_MESSAGE = "This value is counted in the document's total. Undo accept to change it."
 
 
-def refuse_counted_in_total(db: AsyncSession, document: dict, results: list[dict], decisions: list[dict],
+def refuse_counted_in_total(placing: dt.Placing, document: dict, results: list[dict], decisions: list[dict],
                             candidates: list[dict]) -> None:
     """409 ``counted_in_total`` for a decision on a value of a record counted in its document's accepted total, or on the
     total's own value (PRO-124): the figure counts there, so it is changed in the record or by undoing the Accept.
-    ``decisions``: the document's, as read under its lock."""
+    ``decisions``: the document's, as read under its lock. ``placing``: ``placing_of``, read before the lock is taken:
+    nothing here may wait for the event loop, which would keep every other request of the document waiting."""
 
     if not results or not any(d.get(DOCUMENT_TOTAL) for d in decisions):
         return
-    from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
-
-    found = counted_now(db, document, results, decisions, lambda: tree_api._service().reference)
+    found = dt.counted(document, str(results[-1].get("canonical_type_id") or ""), results[-1].get("items") or [],
+                       reviews_for_latest_type(results, decisions), placing)
     if not found.in_total:
         return
     items = items_with_added(results[-1].get("items") or [], reviews_for_latest_type(results, decisions))
@@ -139,16 +139,16 @@ def refuse_counted_in_total(db: AsyncSession, document: dict, results: list[dict
                             detail={"code": COUNTED_IN_TOTAL_CODE, "message": COUNTED_IN_TOTAL_MESSAGE})
 
 
-def counted_now(db: AsyncSession, document: dict, results: list[dict], decisions: list[dict],
-                reference: Any) -> dt.Counted:
-    """``document_total.counted`` for one document, with its engagement's Setup as it stands (a worker's thread)."""
+def placing_of(db: AsyncSession, document: dict) -> dt.Placing:
+    """The Setup and the saved document decision that place this document's records, as they stand now. For a worker's
+    thread, before the document's lock is taken."""
 
-    engagement_id, document_id = document.get("engagement_id"), str(document.get("document_id"))
+    from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
+
+    engagement_id = document.get("engagement_id")
     engagement = anyio.from_thread.run(engagement_service.get_engagement, db, str(engagement_id)) if engagement_id else None
     saved = anyio.from_thread.run(_saved_decision, db, engagement, document) if engagement else None
-    return dt.counted(document, str(results[-1].get("canonical_type_id") or ""), results[-1].get("items") or [],
-                      reviews_for_latest_type(results, decisions),
-                      dt.Placing.of(engagement, {document_id: saved or {}}, reference))
+    return dt.Placing.of(engagement, {str(document.get("document_id")): saved or {}}, lambda: tree_api._service().reference)
 
 
 async def _locked_engagement(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> Any:
@@ -270,8 +270,10 @@ def review_field(
 
     results = visible(current_pipeline_service().list_extraction_results_by_document(document_id), user)
 
+    placing = placing_of(db, document)
+
     def plan(stored: list[dict]) -> list[dict]:
-        refuse_counted_in_total(db, document, results, visible(stored, user), [candidate])
+        refuse_counted_in_total(placing, document, results, visible(stored, user), [candidate])
         return [{"candidate": candidate, "decision": payload.decision, "reviewer_id": reviewer_id,
                  "reviewed_value": reviewed_value, "reviewed_unit": reviewed_unit, "reviewer_note": note or None,
                  "org_id": org_of(user)}]

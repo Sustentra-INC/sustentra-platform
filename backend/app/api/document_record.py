@@ -333,8 +333,7 @@ def _tokens(loaded: Loaded, *, values: bool = True) -> dict[str, str]:
     own_unit = any(i.get("field_name") == "activity_quantity" and not rec._blank(i.get("unit")) for i, _ in pairs)
     turned_down: set[Any] = set()  # the records whose quantity was rejected: they give a total no other figure or date
     if loaded.shape == dt.TOTAL:
-        turned_down = {i.get("record_index") for i, r in pairs if i.get("field_name") == "activity_quantity"
-                       and r.decision is not None and r.decision.get("decision") == "rejected"}
+        turned_down = rec.counting_quantities(loaded.canonical, merged, kept)[1]
     out: dict[str, list[str]] = {}
     for item, resolved in pairs:
         decision = resolved.decision
@@ -405,9 +404,12 @@ def _current(state: dict[str, Any], loaded: Loaded) -> tuple[dict[str, Any], lis
         return now, rec.differences(_following(loaded, stale.record, stale.level2), now)
     before_124 = "shape" not in state
     filled = state["level2"] if "level2" in state else rec.standing_fuel(loaded.canonical, loaded.shown_items, loaded.decisions)
+    typed_fuel = draft.get("fuel") != (None if filled is None else str(filled))
     draft = _following(loaded, draft, filled)
     if not _same_records(state, loaded):  # one record's own values, now the total of several, or of other records
         record = rec.refreshed(draft, now)
+        if not typed_fuel:  # nobody chose it: it was the other records' fuel, never one for a record that has none
+            record = {**record, "fuel": now["fuel"], "fuel_location": now["fuel_location"]}
         return record, rec.differences(draft, record)
     basis = state.get("basis")
     if not isinstance(basis, dict):
@@ -430,7 +432,7 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "accepted": {"by": signed.by, "at": signed.at} if signed else None,
         # Undo accept has something to take back: an Accept that holds, or one that no longer holds (``accepted`` is
         # null) whose decisions are still kept
-        "can_undo_accept": bool(loaded.accepts),
+        "can_undo_accept": bool(_undoable(loaded, loaded.accepts)),
         # the read's records counted in the accepted total: their values cannot be decided on their own
         "counted_in_total": sorted(i for i in loaded.counted.in_total if i is not None),
         "version": _version(loaded),
@@ -441,6 +443,13 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
 def _shown_record(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
     signed = loaded.counted.accept
     return _current(state, loaded)[0] if signed is None else _following(loaded, signed.record, signed.level2)
+
+
+def _credits(loaded: Loaded, shown: dict[str, Any]) -> set[str]:
+    """The values of the record that may be saved as a negative number: those that are one now, or as the document reads
+    (so the page's Undo can send the earlier state)."""
+
+    return rec.credits_of(shown, rec.derived(loaded.canonical, loaded.shown_items, loaded.decisions, loaded.level2))
 
 
 async def _stored(db: AsyncSession, engagement: dict[str, Any], document_id: str, *, lock: bool) -> dict[str, Any]:
@@ -600,10 +609,22 @@ def _take_back_entries(accepts: list[dt.Accept], user: CurrentUser) -> list[dict
 
 def _replaced(loaded: Loaded, accepts: list[dt.Accept]) -> list[dt.Accept]:
     """The Accepts a new Accept or an edit of the record takes back: every total, and the Accept of the first record's own
-    values while that is what the record is. Under a total such an Accept is left as it is, like any decision on a read
-    record: it counts nothing while the total stands and stands again without it."""
+    values while that is what the record is. With records on several calculation lines, one made while another record came
+    first stays: its values count on their own line. Under a total an Accept of a record's own values is left as it is,
+    like any decision on a read record: it counts nothing while the total stands and stands again without it."""
 
-    return [a for a in accepts if a.total or loaded.shape != dt.TOTAL]
+    own = [] if loaded.shape == dt.TOTAL else [a for a in accepts if not a.total]
+    if loaded.shape == dt.SEPARATE and own:
+        own = dt.accepts_on(own, loaded.items, loaded.decisions, loaded.index)
+    mine = {id(a) for a in own}
+    return [a for a in accepts if a.total or id(a) in mine]
+
+
+def _undoable(loaded: Loaded, accepts: list[dt.Accept]) -> list[dt.Accept]:
+    """What Undo accept takes back: what a new Accept would replace; under a total's records with no total, the Accept of
+    a record's own values."""
+
+    return _replaced(loaded, accepts) or (accepts if loaded.shape == dt.TOTAL else [])
 
 
 def _write(loaded: Loaded, request: Request, user: CurrentUser, event: str,
@@ -662,7 +683,8 @@ def _accept(loaded: Loaded, record: dict[str, Any], state: dict[str, Any], reque
 
     # in the activity log the read's figures are counted in the total, never rejected
     also = [{"event_type": COUNTED_EVENT, "metadata": {
-        "document_id": str(loaded.document["document_id"]), "count": len(rec.records_of(loaded.all_items)[0])}}] if total else []
+        "document_id": str(loaded.document["document_id"]),
+        "count": rec.added_up(loaded.canonical, loaded.all_items, loaded.decisions)}}] if total else []
     _write(loaded, request, user, ACCEPTED_EVENT, plan, state, *also)
 
 
@@ -718,10 +740,10 @@ async def save_record(
         held = state.get("draft")
         kept = {str(o.get("type")) for o in (held.get("other_values") or [] if isinstance(held, dict) else [])
                 if isinstance(o, dict)}
-        record = rec.checked(body.model_dump(), loaded.canonical, kept)
+        shown = _shown_record(state, loaded)
+        record = rec.checked(body.model_dump(), loaded.canonical, kept, _credits(loaded, shown))
     except rec.RecordInvalid as exc:
         raise _refuse(422, str(exc)) from None
-    shown = _shown_record(state, loaded)
     if record == shown:  # nothing changed: nothing is un-accepted, taken back or written
         return _shown(state, loaded)
     if body.version is not None and body.version != _version(loaded):
@@ -786,11 +808,10 @@ async def undo_accept(
     payload = await _stored(db, engagement, document_id, lock=True)
     loaded = await run_in_threadpool(_place_in_tree, engagement, loaded, payload)
     state = _state(payload, loaded.canonical)
-    if not loaded.accepts:
+    if not _undoable(loaded, loaded.accepts):
         raise _refuse(409, "not_accepted")
     await run_in_threadpool(added._guard_writable, db, loaded.document, user)
-    # the total, or with none the Accept of a record's own values
-    await run_in_threadpool(_take_back, loaded, lambda accepts: _replaced(loaded, accepts) or accepts, state, request, user)
+    await run_in_threadpool(_take_back, loaded, lambda accepts: _undoable(loaded, accepts), state, request, user)
     loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
     record, names = _current(state, loaded)
     if names and isinstance(state.get("draft"), dict):  # the document changed since: the record takes those values

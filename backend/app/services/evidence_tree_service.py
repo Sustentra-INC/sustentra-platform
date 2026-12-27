@@ -28,6 +28,7 @@ from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
     parse_inputs,
     setup_facilities,
+    record_key_of,
 )
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
@@ -104,8 +105,8 @@ class DocState:
     facility_suggestion: dict[str, Any] | None = None
     # the document's latest pipeline run says its read stopped with nothing to review (``halted``, ``halt_code``,
     # ``halt_reason``: services/halt_text.document_halt)
-    # the Accept of the document's record while it holds (``document_total.counted``)
-    accept: dt.Accept | None = None
+    # the Accepts that hold, each on its record (``document_total.counted``)
+    accepts: list[dt.Accept] = field(default_factory=list)
     halt: dict[str, Any] = field(
         default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False,
                                  "partly_read": False, "partly_read_reason": [], "partly_read_resolved": None})
@@ -238,7 +239,7 @@ class EvidenceTreeService:
             found = dt.counted(document, canonical or "", latest.get("items") or [], reviews, placing, with_history=True,
                                state=(decisions.get(document_id) or {}).get(rec.KEY))
             state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), found.records,
-                             accept=found.accept,
+                             accepts=found.accepts,
                              facility_suggestion=latest.get("facility_suggestion") or None,
                              halt=self._halt(runs.get(document_id), document, latest, reading.get(document_id),
                                              decisions.get(document_id)))
@@ -837,9 +838,12 @@ class EvidenceTreeService:
                 held = bool(waiting or rejected)  # the recalculation does not count this record yet
                 rows.append(self._row_of(doc, record, item, shown, unit, (start, end), name_of, waiting, rejected, line))
                 rows[-1].update(fuel_note)
-                counted_start, counted_end = cl.counting_period(record)
-                covered.append(cl.Covered(counted_start, counted_end, to_number(shown), unit, reviewed and not held,
-                                          doc.document_id, tuple(waiting)))
+                if record.parts and name == "activity_quantity":
+                    covered += cl.covered_by(record, to_number(shown), unit, tuple(waiting), reviewed and not held)
+                else:
+                    counted_start, counted_end = cl.counting_period(record)
+                    covered.append(cl.Covered(counted_start, counted_end, to_number(shown), unit, reviewed and not held,
+                                              doc.document_id, tuple(waiting)))
                 who = name_of(item.reviewer) if item.reviewer else None
                 page = (item.source_reference or {}).get("page_number")
                 decision = item.status if item.status != "unreviewed" else "not_reviewed"
@@ -852,7 +856,7 @@ class EvidenceTreeService:
                     "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
                     "waiting_on": waiting, "rejected_fields": rejected,
                     **self._ai_read(item),
-                    "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
+                    "_record_key": record_key_of(record),
                     "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
                     **fuel_note,
                 })
@@ -860,13 +864,15 @@ class EvidenceTreeService:
         # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the
         # other record and why; the flag stays until the pair is resolved. Present only on a flagged record.
         flags = data_quality_checks.flags_by_record(recalculation.get("quality_checks") or [])
+        parts_of = {record_key_of(r): [record_key_of(p) for p in r.parts] for _, records in on_line for r in records if r.parts}
         for entry in values:  # a value has no key of its own: only a flagged one is given its record's
             key = entry.pop("_record_key")
-            if key in flags:
-                entry["record_key"], entry["quality"] = key, flags[key]
+            if found := data_quality_checks.flags_of(flags, parts_of.get(key, [key])):
+                entry["record_key"], entry["quality"] = key, found
         for entry in rows:
-            if entry["record_key"] in flags:
-                entry["quality"] = flags[entry["record_key"]]
+            key = entry["record_key"]
+            if found := data_quality_checks.flags_of(flags, parts_of.get(key, [key])):
+                entry["quality"] = found
         export_unit: str | None = None
         if exact_months:  # the workpaper's months: in the line's own unit, not whichever bill loaded first
             own = next((ln for ln in recalculation["calculation_lines"] if str(ln.get("key")) == line.key), None)
@@ -938,7 +944,7 @@ class EvidenceTreeService:
                               **EvidenceTreeService._ai_read(extra, with_read=False)}
         index = record.record_index
         return {
-            "record_key": f"{doc.document_id}:{0 if index is None else index}", "record_index": index,
+            "record_key": record_key_of(record), "record_index": index,
             "accepted": accepted,
             # BE-15d: no accepted service period. A red dot, never a warning; it holds nothing back from counting
             # (TODO(BE-11k): the calculation-line records carry the same name).
