@@ -1229,9 +1229,7 @@ def test_a_bill_for_two_facilities_is_never_added_up(store: FakeStore) -> None:
     assert not [d for d in decisions() if d["document_total"]]
     assert co2(store, engagement_id) == total_co2(100)
     accept_values(store, 1)
-    changed = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {"facilities": [
-        KENT, {"facilityId": "F2", "name": "Boise Depot"}]}})
-    assert changed.status_code == 200, changed.text
+    save_facilities(engagement_id, [KENT, {"facilityId": "F2", "name": "Boise Depot"}])
     assert co2(store, engagement_id) == total_co2(150)  # each site's own figure
     assert record_of(engagement_id)["accepted"] is not None
 
@@ -1402,12 +1400,20 @@ def two_accounts(store: FakeStore) -> str:
     return engagement_id
 
 
+def save_facilities(engagement_id: str, facilities: list[dict[str, Any]]) -> None:
+    """Setup saved with these facilities, naming the version of the list it was made from when the engagement has one."""
+
+    rev = call("GET", f"{BASE}/{engagement_id}", "a_member").json().get("facilities_rev")
+    changed = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {
+        "settings": {"facilities": facilities}, **({} if rev is None else {"facilities_rev": rev})})
+    assert changed.status_code == 200, changed.text
+
+
 def set_facilities(engagement_id: str, *accounts: list[str]) -> None:
     facilities = [{**KENT, "accountNumbers": accounts[0]}]
     if len(accounts) > 1:
         facilities.append({"facilityId": "F2", "name": "Boise Depot", "accountNumbers": accounts[1]})
-    changed = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {"facilities": facilities}})
-    assert changed.status_code == 200, changed.text
+    save_facilities(engagement_id, facilities)
 
 
 def test_an_accepted_total_stops_counting_when_setup_parts_its_records(store: FakeStore) -> None:

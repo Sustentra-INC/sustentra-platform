@@ -22,7 +22,7 @@ from backend.app.services import document_total as dt
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.app.services.review_bulk_service import candidate_of
 from backend.tests.added_values_support import EVIDENCE, extraction_result
-from backend.tests.db.test_document_record_db import BASE, DOC, make_engagement, seeded, store, url  # noqa: F401
+from backend.tests.db.test_document_record_db import BASE, DOC, make_engagement, save_facilities, seeded, store, url  # noqa: F401
 from backend.tests.db.test_engagements import ORG_A, _admin, call, pytestmark  # noqa: F401
 from backend.tests.document_total_model import Warnings, accepted_numbers, counted_lines, run_sequence, schedules
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
@@ -88,8 +88,7 @@ class HttpDriver:
         return response.status_code, response.json() if response.content else None
 
     def setup(self, facilities: list[dict[str, Any]]) -> None:
-        status, body = self.post("PATCH", f"{BASE}/{self.engagement_id}", {"settings": {"facilities": facilities}})
-        assert status == 200, body
+        save_facilities(self.engagement_id, facilities)
 
     def break_write(self, where: str | None) -> None:
         real = self.writes
