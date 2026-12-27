@@ -1,5 +1,9 @@
 # Changelog
 
+## Supporting documents: row buttons and small fixes (27 Dec 2026, PRO-57, 60, 61, 65, 66, 67, 81, 89, 106, 110)
+
+Frontend only: no route, field or number changes. The data point review's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey` (see `requests.md`); **Assign to…** is gone from that header and from the document menus. The tree's "Set aside" fold is called "Excluded documents".
+
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 
 No migration, no AI call, no new route, no number changes. A Scope 1 factor row's `mismatch` is now raised when an emission factor the company column holds from the workbook differs by more than 0.5% from the factor of the source the row names; it no longer depends on the workbook naming a source, and the cited source text is no longer compared. Factor rows gain `database_name` (the listed source's full name, or `null`). Issues resolved against the old comparison open again if the new one finds a difference. The page's emission factor boxes have two columns, Database and Issue ("Mismatch"), with the row's actions in the Issue cell.

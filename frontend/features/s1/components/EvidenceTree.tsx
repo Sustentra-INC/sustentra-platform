@@ -2,7 +2,7 @@
 
 import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { ChevronRight, PanelsTopLeft, Plus } from "lucide-react";
-import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconLock, IconPlus, IconTag, IconTrash } from "./icons";
+import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconLock, IconPlus, IconSend, IconTag, IconTrash } from "./icons";
 
 import { Dropdown } from "./Dropdown";
 import { useWindowedRows } from "../hooks/useWindowedRows";
@@ -38,7 +38,6 @@ import { factsReadByDocument } from "../utils/methodologyFacts";
 import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig } from "../types";
 import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod";
-import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu } from "./ActionMenu";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { ContainerStateSurface } from "./ContainerStateSurface";
@@ -77,6 +76,8 @@ export interface EvidenceTreeProps {
   openIds: string[] | null;
   onOpenIdsChange: (ids: string[]) => void;
   onOpenExtraction: (documentId: string) => void;
+  /** Opens the Add to requests window for a document. */
+  onAddToRequest: (documentId: string) => void;
   onOpenSchedule: (lineKey: string) => void;
   onOpenSetup?: () => void;
   /** Opens Methodology review, where the facts read from a summary document are and where it can be read. */
@@ -185,7 +186,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   const setTab = props.onTabChange ?? setOwnTab;
   // The facility filter applies to Supporting evidence only: Block 1 is never filtered.
   const facilityId = tab === "supporting" ? props.facilityId : null;
-  const assign = useAssignTask();
   const [tree, setTree] = useState<EvidenceTreeData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -389,19 +389,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         isOpen={menuId === id}
         onOpenChange={(o) => setMenuId(o ? id : null)}
         entries={[
-          { label: "Open document", action: () => props.onOpenExtraction(doc.document_id), icon: <IconDocument size={16} /> },
-          ...(assign
-            ? [{
-                label: "Assign to…",
-                action: () =>
-                  assign({
-                    kind: "Document",
-                    label: doc.file_name,
-                    target: { kind: "document", item_id: doc.document_id },
-                    title: `Review ${doc.file_name}`,
-                  }),
-              }]
-            : []),
           { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
           ...(section === BLOCK_SUMMARY && folderList.length > 0 && props.onSetDocumentFolder
             ? [{ label: "Move to folder…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "folderOf", doc }) }]
@@ -488,7 +475,18 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         ) : (
           <span className="s1-et-doc__vals">{docValues(doc, section)}</span>
         )}
-        {menu}
+        <span className="s1-et-actions">
+          <button
+            className="s1-button s1-button--icon"
+            type="button"
+            aria-label={`Add to request for ${doc.file_name}`}
+            title="Add to request"
+            onClick={() => props.onAddToRequest(doc.document_id)}
+          >
+            <IconSend size={18} aria-hidden />
+          </button>
+          {menu}
+        </span>
       </div>
     );
   }
@@ -673,7 +671,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     );
   }
 
-  /** Block 1: its folders (one level) first, then the documents at its top. */
+  /** Block 1: the documents at its top (in no folder) first, so none reads as part of a folder, then the folders (one level). */
   function summaryBody() {
     const loose = summary.filter((d) => !d.folder_id);
     const shownFolders = [...folderList]
@@ -682,6 +680,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     if (!summary.length && !shownFolders.length) return <p className="s1-et-none">No summary documents yet.</p>;
     return (
       <>
+        {loose.length ? docList(loose, BLOCK_SUMMARY, tree?.blocks.summary_superseded) : null}
         {shownFolders.map((folder) => {
           const id = `folder:${folder.folder_id}`;
           const inside = summary.filter((d) => d.folder_id === folder.folder_id);
@@ -713,7 +712,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             </Fold>
           );
         })}
-        {loose.length ? docList(loose, BLOCK_SUMMARY, tree?.blocks.summary_superseded) : null}
       </>
     );
   }
@@ -844,7 +842,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           onToggle={toggle}
           title="Summary documents and workbook"
           dot={dotOf(tree.blocks.summary_pendingFromRequests)}
-          tag="Company-prepared, not source evidence"
+          tag="Company-level methodology and calculation documents"
           counts={tree.blocks.summary_counts}
           countOnly
           className="s1-et-node--sumrow"
@@ -933,8 +931,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         </Fold>
       ) : null}
 
-      {/* Set aside is of either kind of document, so it shows on both tabs, last. */}
-      <Fold id="b:set-aside" depth={0} open={isOpen("b:set-aside")} onToggle={toggle} title="Set aside" subtitle="Withdrawn, duplicate or replaced: not used in any line">
+      {/* Excluded documents are of either kind, so it shows on both tabs, last. */}
+      <Fold id="b:set-aside" depth={0} open={isOpen("b:set-aside")} onToggle={toggle} title="Excluded documents" subtitle="Withdrawn, duplicate or replaced: not used in any line">
         {tree.set_aside.length ? (
           <div className="s1-et-docs">
             {tree.set_aside.map((d) => (

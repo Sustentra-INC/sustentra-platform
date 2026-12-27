@@ -2902,6 +2902,7 @@ html, body { margin: 0; padding: 0; }
 .s1-ws-col-type   { width: 24%; }
 .s1-ws-col-status { width: 24%; }
 .s1-ws-col-menu   { width: var(--ws-doc-menu-col); }
+.s1-ws-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }
 /* Evidence workspace doc table */
 .s1-ws-gr__body .s1-ws-table thead th {
   background: var(--sf-sunken); border-top: var(--border-hairline);

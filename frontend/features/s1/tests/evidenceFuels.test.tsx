@@ -94,6 +94,7 @@ function Harness(over: Partial<EvidenceTreeProps> = {}) {
         openIds={open}
         onOpenIdsChange={setOpen}
         onOpenExtraction={vi.fn()}
+        onAddToRequest={vi.fn()}
         onOpenSchedule={vi.fn()}
         onMovePlacement={vi.fn().mockResolvedValue(undefined)}
         onCreateLine={vi.fn().mockResolvedValue(undefined)}
