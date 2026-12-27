@@ -1110,7 +1110,8 @@ select:focus-visible,
 .s1-setup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--setup-grid-col-min), 100%), 1fr)); gap: var(--sp-4-5) var(--sp-4); }
 .s1-setup-field { display: flex; flex-direction: column; gap: var(--sp-1-5); font-size: var(--text-sm); color: var(--ink-3); }
 .s1-setup-inline { display: flex; align-items: flex-end; gap: var(--sp-2); --setup-control-h: var(--input-h); }
-.s1-setup-inline > .s1-button { white-space: nowrap; height: var(--setup-control-h); padding-block: 0; }
+.s1-setup-inline > .s1-button { flex: none; white-space: nowrap; height: var(--setup-control-h); padding-block: 0; }
+.s1-setup-inline > .s1-setup-field { min-width: 0; } /* a long engagement name is cut short, never the button */
 .s1-setup-inline > .s1-linklike, .s1-setup-inline > .s1-muted { display: inline-flex; align-items: center; min-height: var(--setup-control-h); }
 .s1-setup-field--name { flex: 0 1 20rem; min-width: 0; }
 .s1-setup-hint { font-size: var(--text-sm); color: var(--ink-3); }
@@ -3004,6 +3005,7 @@ html, body { margin: 0; padding: 0; }
 .s1-people__head, .s1-people__row { display: grid; align-items: center; gap: var(--sp-2-5); }
 .s1-people__row--contact { grid-template-columns: var(--setup-avatar) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr) var(--button-h); }
 .s1-people__row--team { grid-template-columns: var(--setup-avatar) minmax(0, 1.4fr) var(--setup-initial-w) minmax(0, 1.6fr) minmax(0, 1.4fr) var(--button-h); }
+.s1-people__row--picked { grid-template-columns: var(--setup-avatar) minmax(0, 1.4fr) var(--setup-initial-w) minmax(0, 1.6fr) var(--button-h); }
 .s1-people__head { padding: 0 var(--sp-2-5); font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); }
 .s1-people__row { padding: var(--sp-2-5); border-radius: var(--r-card); background: var(--sf-sunken); }
 .s1-people__row .s1-input { min-width: 0; padding: 0 var(--setup-field-pad-x); border-radius: var(--r-ctl); text-overflow: ellipsis; }
@@ -3028,6 +3030,7 @@ html, body { margin: 0; padding: 0; }
   .s1-people__avatar { display: none; }
   .s1-people__row--contact { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr) var(--button-h); }
   .s1-people__row--team { grid-template-columns: minmax(0, 1.4fr) var(--setup-initial-w-narrow) minmax(0, 1.6fr) minmax(0, 1.4fr) var(--button-h); }
+  .s1-people__row--picked { grid-template-columns: minmax(0, 1.4fr) var(--setup-initial-w-narrow) minmax(0, 1.6fr) var(--button-h); }
   .s1-people__row--contact .s1-people__title, .s1-people__error--c2 { grid-column: 1; }
   .s1-people__row--contact .s1-people__phone, .s1-people__error--c3 { grid-column: 2; }
   .s1-people__error--c4 { grid-column: 3; }
@@ -3777,21 +3780,21 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* A file sits one level below its fold, its name under the fold's title; what is known about it
    follows the name, and "n of N accepted" and the row menu share the fold's right-hand columns. */
 .s1-et-doc {
-  display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr) 7.5rem 5.5rem; align-items: center; gap: var(--sp-3);
+  display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr) 10.5rem 5.5rem; align-items: center; gap: var(--sp-3);
   padding: 0 var(--sp-3) 0 calc(var(--sp-3) + (var(--et-depth, 0) + 1) * var(--et-step) + var(--et-step));
   border-top: var(--border-hairline); min-height: var(--et-row);
 }
 /* Block 1 rows: the status ("Not read yet · Read") stays on one line, so the column fits its text. */
 .s1-et-doc--summary { grid-template-columns: fit-content(50%) minmax(0, 1fr) max-content 5.5rem; }
 .s1-et-doc--summary .s1-et-doc__vals { white-space: nowrap; }
-.s1-et-doc .s1-doc-link { font-weight: var(--weight-regular); }
+.s1-et-doc .s1-doc-link { font-weight: var(--weight-regular); min-width: 0; overflow-wrap: anywhere; }
 .s1-et-doc > :last-child { justify-self: end; }
 .s1-et-body > .s1-et-docs > .s1-et-doc:first-child { border-top: 0; }
 /* a long group draws its rows in wrappers (windowed): the first row still has no top border */
 .s1-et-body > .s1-et-docs > [data-win-index="0"] > .s1-et-doc { border-top: 0; }
 .s1-et-doc__meta { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--text-sm); color: var(--ink-3); }
 .s1-ai-facility { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
-.s1-et-doc__vals { font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+.s1-et-doc__vals { font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .s1-et-none {
   margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2) calc(var(--sp-3) + (var(--et-depth, 0) + 2) * var(--et-step));
   font-size: var(--text-sm); color: var(--ink-3);
@@ -4796,7 +4799,7 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 }
 /* Documents on a line, in Unassigned supporting evidence and in Unassigned documents: the demo's file-type tag
    leads the row and the name is the strong text; every staging part of the row (meta, status, menu) keeps its column. */
-.s1-et-doc--tagged { grid-template-columns: auto fit-content(50%) minmax(0, 1fr) 7.5rem 5.5rem; }
+.s1-et-doc--tagged { grid-template-columns: auto fit-content(45%) minmax(0, 1fr) 10.5rem 5.5rem; }
 .s1-et-doc--tagged .s1-doc-link { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
 .s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }

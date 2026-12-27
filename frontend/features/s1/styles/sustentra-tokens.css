@@ -522,10 +522,10 @@
   /* --- Evidence tree columns and layout --------------------------------------- */
 
   --et-col-docs:      110px;
-  --et-col-bar:       170px;
+  --et-col-bar:       138px;
   --et-col-pct:       124px;   /* fits "97.1% accepted" on one line */
   --ws-stack-gap:      16px;   /* Evidence: between header, toolbar and cards (exact px) */
-  --et-col-act:        40px;
+  --et-col-act:        72px;   /* two icon buttons */
   --et-indent-step:    22px;
   --et-tag-w:          34px;
   --et-tag-h:          18px;

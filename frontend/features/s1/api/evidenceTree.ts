@@ -176,6 +176,8 @@ export interface TreeScope {
 }
 
 export interface EvidenceTree {
+  /** The engagement's value counts, the one definition for Dashboard, Requests and Findings (PRO-125). */
+  value_totals?: { accepted: number; to_review: number };
   blocks: {
     summary: TreeDocRow[];
     summary_counts?: TreeCounts;

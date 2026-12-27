@@ -642,6 +642,7 @@ Documents filed into calculation lines. Cached on the server until something cha
 
 | Field | Type | Notes |
 |---|---|---|
+| `value_totals` | `{accepted, to_review}` | PRO-125: the engagement's value counts, read by Dashboard, Requests and Findings. Every place a value is reviewed (Block 2, unassigned supporting evidence, client uploads, lines and Unassigned folders of categories not locked), each (document, record) once. A document with any row in Block 1 adds nothing (its values cannot be accepted); `issues` in neither number. Out-of-scope category: values on its lines or in its Unassigned folder are not counted; a value that has the category but no line is filed under unassigned supporting evidence (`category_locked`) and is counted, as is any document a reviewer has in Block 2, unassigned supporting evidence or client uploads |
 | `blocks.summary` | array of row | Block 1: client-prepared summary documents (reference only: no values to accept). Each row also has `folder_id` (string or null) |
 | `blocks.summary_counts` | counts | |
 | `blocks.summary_folders` | array `{folder_id, name, documents}` | Block 1 folders |

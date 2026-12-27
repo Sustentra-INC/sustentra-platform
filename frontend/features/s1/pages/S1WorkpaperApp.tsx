@@ -176,6 +176,7 @@ import {
   type RereadChoice,
   type TreeFolder,
 } from "../api/evidenceTree";
+import { serverValueTotals, type ValueTotals } from "../api/dashboard";
 import { type WorkpaperView, useViewHistory, viewLabel } from "../utils/viewHistory";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
@@ -283,6 +284,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [documentLines, setDocumentLines] = useState<Map<string, DocumentLine[]>>(() => new Map());
   const [split, setSplit] = useState<ReadonlySet<string>>(() => new Set());
   const [placementsError, setPlacementsError] = useState<string | null>(null);
+  // The server's value counts from the same tree read, for the engagement they belong to (PRO-125).
+  const [valueTotals, setValueTotals] = useState<{ id: string; totals: ValueTotals | null } | null>(null);
   const [placementsRetry, setPlacementsRetry] = useState(0);
   // Live: each document's value counts from the Supporting documents tree, for the W-08 rows and banner.
   // What the tree says about documents from requests (fromRequest, valuesToAccept, superseded rows: requests.md).
@@ -294,6 +297,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [arrivalsNudge, setArrivalsNudge] = useState(0);
   // Bumped after Accept all saves: the tree is read again.
   const [treeNudge, setTreeNudge] = useState(0);
+  // PRO-125: the screen changes before a decision is saved, so the counts are read again once every save has
+  // completed or failed, wherever the reviewer has gone by then.
+  const savesPending = useRef(0);
+  const countedSave = useCallback(async <T,>(save: Promise<T>): Promise<T> => {
+    savesPending.current += 1;
+    try {
+      return await save;
+    } finally {
+      savesPending.current -= 1;
+      if (savesPending.current === 0) setTreeNudge((n) => n + 1);
+    }
+  }, []);
   const [auditIntents, setAuditIntents] = useState<SessionAuditEntry[]>([]);
   const [demoState, setDemoState] = useState<ContainerState>(dataMode === "backend" ? "loading" : "populated");
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>(
@@ -1897,6 +1912,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       live = false;
     };
   }, [dataMode, shownView.name, engagement.engagementId, evidenceSignature]);
+  // Opening Requests or Findings reads the tree again, so their count is as fresh as the Dashboard's.
+  const countScreen = activeView.name === "requests" || activeView.name === "output" ? activeView.name : "";
   // Where each document sits, read from the Evidence tree (never filtered), again when the documents, a
   // placement or a read changes. Backend mode only. A failed read is shown, with a way to retry; the review
   // screen waits for it and never guesses from the document's type.
@@ -1909,11 +1926,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         setPlacements(placementOfDocuments(tree));
         setSplit(splitDocuments(tree));
         setDocumentLines(linesOfDocuments(tree));
+        setValueTotals({ id: engagement.engagementId, totals: serverValueTotals(tree) });
         setRequestRows(requestRowsOf(tree));
         setPlacementsError(null);
       })
       .catch((error: unknown) => {
         if (!live || handleSessionEnded(error)) return;
+        setValueTotals(null); // a count that can't be read is not shown
         setPlacementsError(userFacingApiError(error));
       });
     return () => {
@@ -1921,7 +1940,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
     // handleSessionEnded changes every render; the placements load when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry, treeNudge, arrivalsKey]);
+  }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry, treeNudge, arrivalsKey, countScreen]);
   const placementsReady = placements !== null && placementsError === null;
 
   /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. One
@@ -2245,13 +2264,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
     const correctValue = async (value: ReviewValue, next: { value: string; unit: string }, reason?: string) => {
       try {
-        await submitFieldReview({
+        await countedSave(submitFieldReview({
           field: { reviewToken: value.reviewToken },
           decision: "edited",
           reviewedValue: next.value,
           reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
           reviewerNote: reason,
-        });
+        }));
       } catch (error) {
         if (handleSessionEnded(error)) return;
         throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
@@ -2340,7 +2359,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               dataMode === "backend"
                 ? async (value) => {
                     try {
-                      await submitFieldReview({ field: { reviewToken: value.reviewToken }, decision: "accepted" });
+                      await countedSave(submitFieldReview({ field: { reviewToken: value.reviewToken }, decision: "accepted" }));
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
                       throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
@@ -2354,7 +2373,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 ? undefined
                 : {
                     preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
-                    accept: (documentId, expectedCount) => postAcceptAll(engagement.engagementId, documentId, expectedCount),
+                    accept: (documentId, expectedCount) => countedSave(postAcceptAll(engagement.engagementId, documentId, expectedCount)),
                   }
             }
             onAcceptedAll={() => {
@@ -2365,7 +2384,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               dataMode === "backend"
                 ? async (value, reason) => {
                     try {
-                      await submitFieldReview({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason });
+                      await countedSave(submitFieldReview({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason }));
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
                       throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
@@ -2555,6 +2574,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         onSignOut={dataMode === "backend" && user ? () => leaving(() => void signOut()) : undefined}
         current={navCurrent}
         documentOpen={activeView.name === "extraction"}
+        methodologyData={methodologyActivity}
         onNavigate={onNavigate}
         onReset={dataMode === "fixture" ? resetDemo : undefined}
         onOpenActivity={() => {
@@ -2688,7 +2708,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagement={engagementForUser}
             asks={requests.asks}
             coverage={dataMode === "backend" ? backendCoverage : { rules: coverageRules }}
-            valuesToReview={reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review" && !v.outsideRecord).length}
+            valuesToReview={
+              dataMode === "backend" && valueTotals?.id !== engagement.engagementId
+                ? 0
+                : valueTotals?.totals?.toReview ?? reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review" && !v.outsideRecord).length
+            }
             onReview={() => openFirstReview()}
             onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
             treeApi={requestTreeApi}
@@ -2758,6 +2782,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             evidence={evidenceView}
             values={reviewValuesView}
             asks={requests.asks}
+            valueTotals={
+              dataMode !== "backend" ? undefined : valueTotals?.id === engagement.engagementId ? valueTotals.totals ?? undefined : null
+            }
             findings={verification.findings}
             onError={handleSessionEnded}
           />
