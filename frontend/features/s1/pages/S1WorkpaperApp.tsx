@@ -2506,6 +2506,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         user={dataMode === "backend" ? user : undefined}
         onSignOut={dataMode === "backend" && user ? () => void signOut() : undefined}
         current={navCurrent}
+        documentOpen={activeView.name === "extraction"}
         onNavigate={onNavigate}
         onReset={dataMode === "fixture" ? resetDemo : undefined}
         onOpenActivity={() => {
