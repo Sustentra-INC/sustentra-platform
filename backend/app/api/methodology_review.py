@@ -66,7 +66,6 @@ from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
 from backend.app.services import calculation_lines, facility_list
-from backend.app.services.company_column import locate as company_locator
 from backend.app.services.engagement_recalculation_service import setup_facilities, validate_facilities
 from backend.app.services import calc_line_review as line_store
 from backend.app.services import methodology_issues as issues
@@ -457,13 +456,13 @@ async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[
             for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
 
 
-# (document id, content hash) -> the facility rows of a workbook, so a page load parses each file once.
-_WORKBOOK_ROWS: dict[tuple[str, str], list[dict[str, Any]]] = {}
+# (document id, content hash, whose inventory) -> the facility rows of a workbook, so a page load parses each file once.
+_WORKBOOK_ROWS: dict[tuple[str, str, facility_list.Inventory], list[dict[str, Any]]] = {}
 _WORKBOOK_ROWS_MAX = 128
 
 
-def _workbook_rows(document: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """The facility rows of one stored workbook (none for any other file); None for a workbook that cannot be read."""
+def _workbook_rows(document: dict[str, Any], inventory: facility_list.Inventory) -> list[dict[str, Any]] | None:
+    """The facility rows of one stored workbook or CSV (none for any other file); None for one that cannot be read."""
 
     try:
         storage = documents_api.current_upload_service().storage_service
@@ -472,17 +471,18 @@ def _workbook_rows(document: dict[str, Any]) -> list[dict[str, Any]] | None:
         if not uri or (owner is not None and not storage.is_owned_by(uri, str(owner))):
             return []
         path = storage.resolve_storage_uri(uri)
-        if ParserService.parser_kind(path, document.get("mime_type")) not in WORKBOOK_KINDS:
+        if ParserService.parser_kind(path, document.get("mime_type")) not in (*WORKBOOK_KINDS, "csv"):
             return []
         document_id = str(document["document_id"])
-        key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri))
+        key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri), inventory)
         if key not in _WORKBOOK_ROWS:
-            grid = company_locator.parse_workbook(path, document_id, document.get("mime_type"))
+            grid = facility_list.grid_of(ParserService().parse_document(
+                path, document_id, "facility-list", mime_type=document.get("mime_type")))
             if not grid.sheets:  # the parser answers a damaged file with no cells
                 raise ValueError("no cells")
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
-            _WORKBOOK_ROWS[key] = facility_list.from_grid(grid, document_id, document.get("file_name"))
+            _WORKBOOK_ROWS[key] = facility_list.from_grid(grid, document_id, document.get("file_name"), inventory)
         return _WORKBOOK_ROWS[key]
     except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
         logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",
@@ -514,10 +514,12 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
     docs = list(loaded.docs)
     tables: list[dict[str, Any]] = []
     unread: list[dict[str, Any]] = []
+    inventory = facility_list.inventory_of(
+        engagement.get("client_name"), engagement.get("reporting_period_start"), engagement.get("reporting_period_end"))
     for doc in docs:
         is_list = doc.canonical_type_id in facility_list.LIST_TYPES
         if is_list or doc.canonical_type_id in calculation_lines.SUMMARY_TYPES or calculation_lines.in_summary_block(doc.slots):
-            rows = await run_in_threadpool(_workbook_rows, doc.document)
+            rows = await run_in_threadpool(_workbook_rows, doc.document, inventory)
             if rows is None:
                 unread.append({"document_id": str(doc.document_id), "file_name": doc.document.get("file_name") or "",
                                "is_list": is_list})

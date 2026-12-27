@@ -2844,6 +2844,6 @@ export function setupGapWarning(config: EngagementConfig): string | null {
   const noPeriod = !config.reportingPeriod.start || !config.reportingPeriod.end;
   const noFacilities = config.facilities.length === 0;
   if (!noPeriod && !noFacilities) return null;
-  const missing = noPeriod && noFacilities ? "the reporting period and facilities" : noPeriod ? "the reporting period" : "facilities";
-  return `Add ${missing} first, so documents can be placed on facilities and checked against the year.`;
+  if (!noFacilities) return "Add the reporting period first, so documents can be checked against the year.";
+  return `${noPeriod ? "Add the reporting period, then upload" : "Upload"} the company's facility list${noPeriod ? " and" : ", then"} accept it on Methodology review.`;
 }

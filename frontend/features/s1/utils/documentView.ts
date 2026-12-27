@@ -12,6 +12,7 @@ export const BACKEND_TYPE_IDS: Record<string, string> = {
   "Refrigerant service record": "CT-S1-REFRSVC",
   "Purchased electricity record": "CT-S2-ELEC",
   "Purchased steam, heat or cooling record": "CT-S2-THERMAL",
+  "Facility list": "CT-GHG-FACSRCLIST",
 };
 
 /** What one record of a document says about where it belongs (only values placement may read). */

@@ -4,6 +4,7 @@ about it and the whole inventory; everything unclear stays in the list, and noth
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any
 
 import pytest
@@ -18,6 +19,9 @@ KENT, RENO, BOSTON = "Kent Cannery", "Reno Depot", "Boston Office"
 Rows = list[list[str]]
 
 
+OURS = facility_list.inventory_of("Quillfern Packaging, Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+
 def read(sheets: dict[str, Rows], existing: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     grid = Grid()
     for sheet, rows in sheets.items():
@@ -25,7 +29,7 @@ def read(sheets: dict[str, Rows], existing: list[dict[str, Any]] | None = None) 
             for c, text in enumerate(row, start=1):
                 if text:
                     grid.add(sheet, r, c, text)
-    return facility_list.suggest([], facility_list.from_grid(grid, "doc-1", "Inventory.xlsx"), [], existing or [])
+    return facility_list.suggest([], facility_list.from_grid(grid, "doc-1", "Inventory.xlsx", OURS), [], existing or [])
 
 
 def check(sheets: dict[str, Rows], listed: list[str], excluded: list[str], unread: int = 0) -> None:
@@ -41,6 +45,8 @@ def check(sheets: dict[str, Rows], listed: list[str], excluded: list[str], unrea
     ("Status", "Active", "Excluded (leased out)"), ("Status", "Active", "Out of scope - sold"),
     ("Status", "Active", "Excluded – divested"), ("Status", "Included", "Excluded: closed"),
     ("Status", "Active", "Excluded - de minimis"), ("Status", "Active", "Excluded, not owned"),
+    ("Status", "Active", "Out of scope - sold 2024"), ("Status", "Active", "Excluded – divested in June 2024"),
+    ("Status", "Active", "Excluded (closed 2024-06-30)"), ("Status", "Active", "Excluded, sold on 6/30/2024"),
     ("Status", "Active", "Excluded (no operational control)"), ("Status", "Active", "Excluded; no financial control"),
     ("Status", "In scope", "Excluded from the organizational boundary"), ("Status", "In scope", "Outside the boundary."),
     ("Status", "In scope", "Not in the GHG inventory"),
@@ -71,7 +77,7 @@ def test_a_clear_status_leaves_the_facility_out(header: str, kent: str, reno: st
     ("Status", "Excluded, estimated instead"), ("Status", "Excluded - counted under Kent"), ("Status", "Excluded (Q4)"),
     ("Status", "Excluded - reported by parent company line 4"), ("Status", "Excluded - Jan to Mar"),
     ("Status", "Excluded - prior to acquisition in June"), ("Status", "Excluded - sold mid-year"),
-    ("Status", "Out of scope - sold 2024"), ("Status", "Excluded due to sale"),
+    ("Status", "Excluded - sold 2024, except the yard"), ("Status", "Excluded due to sale"),
     ("Status", "Excluded; energy billed by landlord"), ("Status", "Excluded: natural gas immaterial"),
     ("Status", "Excluded from audit sample"), ("Status", "Excluded from site visit"), ("Status", "Out of scope (visit)"),
     ("Status", "Excluded - not selected for site visit"), ("Status", "Excluded from Scope 3"),
@@ -93,13 +99,34 @@ def test_a_status_about_something_else_or_unclear_keeps_the_facility(header: str
     (["Scope 1", "Status"], ["Included", "Excluded"]), (["Status", "Included in 2024 inventory?"], ["Out of scope", "Yes"]),
     (["Scope", "Status"], ["Scope 3", "Excluded"]),
     # the status is about what the column names
-    (["Emission source", "Status"], ["Diesel generator", "Excluded"]), (["Meter number", "Status"], ["M-1", "Excluded"]),
+    (["Emission source", "Status"], ["Diesel generator", "Excluded"]), (["Meter status"], ["Excluded"]),
     (["Fuel", "Status"], ["Diesel", "Excluded"]), (["Utility", "Status"], ["Water", "Excluded"]),
     (["Gas", "Status"], ["SF6", "Excluded"]), (["Category", "Status"], ["Refrigerants", "Excluded"]),
-    (["Account number", "Account status", "Status"], ["4417-1", "Closed", "Excluded"]),
+    (["Account number", "Account status"], ["4417-1", "Excluded"]), (["Meter type", "Fuel type", "Status"], ["AMR", "Gas", "Excluded"]),
 ])
 def test_another_cell_or_column_keeps_the_facility(headers: list[str], values: list[str]) -> None:
     check({"Sites": [[*H, *headers], [*R, *values]]}, [RENO], [])
+
+
+def test_an_ordinary_list_with_numbers_a_title_and_a_status() -> None:
+    head = ["Facility name", "Address", "Account number", "Meter number", "Status"]
+    rows = [[n, f"{i} Mill Rd", f"4417-{i}", f"M-{i}", s] for i, (n, s) in enumerate(
+        [("Dover Plant", "In scope"), ("Salem Plant", "In scope"), ("Utica Depot", "In scope"), ("Troy Office", "Out of scope")])]
+    for title in ("Quillfern Packaging, Inc. Facility List 2025", "Quillfern Packaging facility list FY2025", "Facility list 2025"):
+        check({"Sheet1": [[title], head, *rows]}, ["Dover Plant", "Salem Plant", "Utica Depot"], ["Troy Office"])
+        check({"Sites": [[title], [], head, *rows]}, ["Dover Plant", "Salem Plant", "Utica Depot"], ["Troy Office"])
+    for title in ("Quillfern Packaging, Inc. Facility List 2023", "Quillfern Packaging site visits 2025", "Troy Foods facility list"):
+        assert read({"Sheet1": [[title], head, *rows]})["excluded"] == [], title
+    found = read({"Sheet1": [["Facility list 2025"], head, *rows]})["facilities"][0]
+    assert found["accountNumbers"] == ["4417-0"] and found["meterNumbers"] == ["M-0"]
+
+
+@pytest.mark.parametrize(("client", "start", "end", "company", "years"), [
+    ("Acme Foods Co. Ltd.", date(2024, 7, 1), date(2025, 6, 30), "acme foods", ("2024", "2025")),
+    (None, None, None, "", ()), ("Inc.", None, date(2025, 12, 31), "", ("2025",)),
+])
+def test_whose_inventory_it_is(client: str | None, start: date | None, end: date | None, company: str, years: tuple[str, ...]) -> None:
+    assert facility_list.inventory_of(client, start, end) == facility_list.Inventory(company, years)
 
 
 def test_a_table_with_two_rows_for_a_facility_has_no_status_about_facilities() -> None:
@@ -339,3 +366,7 @@ def test_a_draft_does_not_replace_one_someone_else_saved_meanwhile() -> None:
     assert missed is False and out["facilityDraft"]["facilities"] == [LISTED[0]] and out["facilityDraft"]["by"] == "me"
     again, missed = facility_list.merge_save({"facilityDraft": {**mine, "facilities": []}}, out, "me")  # their own page
     assert missed is False and again["facilityDraft"]["facilities"] == [] and again["facilityDraft"]["rev"] != out["facilityDraft"]["rev"]
+
+
+def test_an_empty_list_clears_the_facilities_while_none_is_accepted() -> None:
+    assert facility_list.merge_save({"facilities": []}, {"facilities": LISTED}, "me") == ({"facilities": []}, False)

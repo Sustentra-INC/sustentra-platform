@@ -4,8 +4,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { engagementFromBackend, engagementToBackend, rebaseFacilities, withLaterList, type BackendEngagement } from "../api/engagements";
-import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
+import { S1WorkpaperApp, setupGapWarning } from "../pages/S1WorkpaperApp";
 import type { EngagementConfig } from "../types";
+import { BACKEND_TYPE_IDS } from "../utils/documentView";
 
 /** PRO-121: the page's saves around the facility list's Accept, against a small copy of the server. */
 
@@ -199,6 +200,12 @@ describe("What a save carries of the facility list", () => {
     expect(body.regulation).toBe("CSRD");
   });
 
+  it("an empty list when every facility was removed before any Accept", () => {
+    const base = { facilities: LISTED };
+    const page = engagementFromBackend({ ...server(), settings: base } as unknown as BackendEngagement);
+    expect(sent({ ...page, facilities: [] }, base).facilities).toEqual([]);
+  });
+
   it("only the changed fields, null for one that was cleared, with the record of the list", () => {
     const page = engagementFromBackend(server());
     const body = sent({ ...page, facilities: [{ facilityId: "F1", name: "Kent", sharePct: 0 }] });
@@ -225,5 +232,20 @@ describe("What a save carries of the facility list", () => {
     const old = { ...server(), settings: { facilities: [] } } as BackendEngagement;
     expect(withLaterList(old, server()).settings.facilities).toEqual(settings.facilities);
     expect(withLaterList(server(), old).settings.facilities).toEqual(settings.facilities);
+  });
+});
+
+describe("Getting the facility list in", () => {
+  it("a reviewer can say a document is the facility list", () => {
+    expect(BACKEND_TYPE_IDS["Facility list"]).toBe("CT-GHG-FACSRCLIST");
+  });
+
+  it("the upload window says what to do while there are no facilities", () => {
+    const page = engagementFromBackend({ id: "ENG-1", name: "FY2025", settings: {}, reporting_period_start: "2025-01-01", reporting_period_end: "2025-12-31" } as unknown as BackendEngagement);
+    const none = { start: "", end: "" };
+    expect(setupGapWarning(page)).toBe("Upload the company's facility list, then accept it on Methodology review.");
+    expect(setupGapWarning({ ...page, reportingPeriod: none })).toBe("Add the reporting period, then upload the company's facility list and accept it on Methodology review.");
+    expect(setupGapWarning({ ...page, reportingPeriod: none, facilities: [{ facilityId: "F1", name: "Kent" }] })).toBe("Add the reporting period first, so documents can be checked against the year.");
+    expect(setupGapWarning({ ...page, facilities: [{ facilityId: "F1", name: "Kent" }] })).toBeNull();
   });
 });

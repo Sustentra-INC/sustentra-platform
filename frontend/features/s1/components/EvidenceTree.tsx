@@ -880,10 +880,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           </div>
           {tree.facilities.length === 0 ? (
             <p className="s1-et-none s1-et-nofac">
-              No calculation lines yet. Add your facilities in Methodology review and each fuel gets one line per facility.{" "}
-              {props.onOpenSetup ? (
-                <button className="s1-linklike" type="button" onClick={props.onOpenSetup}>
-                  Open Engagement setup
+              Upload the company&apos;s facility list, then accept it on Methodology review.{" "}
+              {props.onOpenMethodology ? (
+                <button className="s1-linklike" type="button" onClick={props.onOpenMethodology}>
+                  Open Methodology review
                 </button>
               ) : null}
             </p>

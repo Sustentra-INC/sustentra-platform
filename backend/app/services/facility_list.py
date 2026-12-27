@@ -36,11 +36,12 @@ import math
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from datetime import date
+from typing import Any, NamedTuple
 
 from backend.app.services import facility_identifiers as ids
 from backend.app.services.calculation_lines import facility_anchor_id, slug
-from backend.app.services.company_column.grid import Cell, Grid
+from backend.app.services.company_column.grid import Cell, Grid, from_parser_output
 
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
 SOURCE_FIELDS = ("equipment_id", "equipment_type", "source_name", "fuel_type")  # a record about one source has one
@@ -56,6 +57,7 @@ _NAME_HEADER = re.compile(r"^(?:facility or site|facility/site|facility|site|bui
 _ADDRESS_HEADER = re.compile(r"\baddress\b|^location$")
 _ACCOUNT_HEADER = re.compile(r"\b(?:account|acct)\b\.?\s*(?:number|no\.?|#|id)?s?$")
 _METER_HEADER = re.compile(r"\bmeter\b\s*(?:number|no\.?|#|id)?s?$")
+_REGION_HEADER = re.compile(r"^(?:e ?grid|grid)(?: (?:sub ?)?region)?(?: code)?$|^subregion$")
 _SHARE_HEADER = re.compile(r"joint venture|\bjv\b|ownership|equity (?:share|interest|%)")
 _LIST_SHEET = re.compile(r"^(?:list of )?(?:facilit(?:y|ies)|sites?)(?: (?:and sites?|list|register))?(?: list)?$")
 _PERCENT = re.compile(r"^(\d{1,3}(?:\.\d+)?)\s*(%?)$")
@@ -72,20 +74,32 @@ _OUT_HEADER = re.compile(rf"^(?:is )?(?:excluded?(?: from {_WHOLE})?|exclusion(?
 _ABOUT_WHOLE = re.compile(r"\b(?:scope|boundary|inventory)\b")
 # A cell that says out: the status alone, or with one of these whole reasons ("Excluded (leased out)").
 _REASON = (r"(?:sold|divested|closed|not owned|leased out|no operational control|no financial control|de minimis)")
-_WITH_REASON = rf"(?:\s*(?:[-–—:;,]\s*{_REASON}|\(\s*{_REASON}\s*\)))?\s*\.?$"
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
+_WHEN = (rf"(?:,?\s*(?:in |on )?(?:(?:{_MONTH} (?:\d{{1,2}},? )?|\d{{1,2}} {_MONTH} )?(?:19|20)\d{{2}}|(?:19|20)\d{{2}}-\d{{2}}(?:-\d{{2}})?|"
+         r"\d{1,2}/\d{1,2}/(?:\d{2}){1,2}))?")  # "sold 2024", "closed in June 2024", "divested 2024-06-30"
+_WITH_REASON = rf"(?:\s*(?:[-–—:;,]\s*{_REASON}{_WHEN}|\(\s*{_REASON}{_WHEN}\s*\)))?\s*\.?$"
 _OUT = re.compile(rf"^(?:out[ -]of[ -]{_WHOLE}|excluded?(?: from {_WHOLE})?|not included(?: in {_WHOLE})?|"
                   rf"not in {_WHOLE}|outside (?:of )?{_WHOLE}){_WITH_REASON}")
 _SHORT_OUT = re.compile(rf"^out{_WITH_REASON}")  # under a header about scope or the boundary
 _YES_OUT, _NO_OUT = re.compile(rf"^(?:yes|y|true){_WITH_REASON}"), re.compile(rf"^(?:no|n|false){_WITH_REASON}")
 _IN = re.compile(rf"^(?:included?|in[ -]{_WHOLE}|within {_WHOLE}|inside {_WHOLE}|not excluded|part(?:ly|ial|ially))(?!\w)")
 _YES, _NO = re.compile(r"^(?:yes|y|true)(?!\w)"), re.compile(r"^(?:no|n|false)(?!\w)")
-# A table with one of these columns has a status about that (a source, a meter, a fuel), not about the facility.
-_OTHER_SUBJECT = re.compile(r"\b(?:sources?|meters?|account status|fuels?|utilit(?:y|ies)|gas(?:es)?|categor(?:y|ies)|"
+# A table with one of these columns has a status about that (a source, a fuel, a utility), not about the facility. A
+# column of account or meter numbers is an ordinary part of a facility list.
+_OTHER_SUBJECT = re.compile(r"\b(?:sources?|fuels?|utilit(?:y|ies)|gas(?:es)?|categor(?:y|ies)|"
                             r"equipment|assets?|activit(?:y|ies)|energy|electricity|water|waste|steam|refrigerants?)\b")
 # The only words a sheet name, or a title above the table, may have for the table's status to be about the inventory.
 _SUBJECT_WORDS = frozenset((
     "facility facilities site sites list lists register of and the all in out scope boundary inventory organizational "
-    "organisational ghg company reporting operating status included excluded").split())
+    "organisational ghg company reporting operating status included excluded year period fy").split())
+_LEGAL_FORM = frozenset("inc incorporated llc ltd limited corp corporation co plc llp lp".split())
+# A column that makes a table something other than a list of facilities: bills, usage by month, vehicles, sources, visits.
+_NOT_A_LIST = re.compile(
+    rf"\b{_MONTH}(?!\w)|\b(?:19|20)\d{{2}}\b|\bfy ?\d{{2}}|\b(?:month|year|quarter|period|due|visit|audit|inspection|usage|consumption|"
+    r"quantity|qty|volume|amount|costs?|charges?|price|total|kwh|mwh|therms?|mmbtu|dth|ccf|mcf|gallons?|gal|lit(?:er|re)s?|lbs?|kg|"
+    r"tons?|tonnes?|t?co2e?|emissions?|scope \d|factors?|sources?|equipment|assets?|boilers?|generators?|refrigerants?|fuels?|"
+    r"vehicles?|vin|plate|driver|odometer|miles|km|make|model|invoice|bill|ticket|activit(?:y|ies)|categor(?:y|ies)|order)\b|"
+    r"^units?(?: (?:id|no|number))?$|^date$|\b(?:start|end|read|statement|delivery|service) date\b")
 _SHEET_NUMBER = re.compile(r"^sheet ?\d*$")
 
 # Headings.
@@ -171,11 +185,34 @@ def _label(header: str) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", text).split())
 
 
-def _about_inventory(text: str) -> bool:
-    """Whether a title or sheet name says nothing but that this is the facility list ("Facility list", "Sheet1")."""
+class Inventory(NamedTuple):
+    """Whose inventory it is, for the titles of its list: the company's name (without "Inc.") and the reporting years."""
+
+    company: str = ""
+    years: tuple[str, ...] = ()
+
+
+def inventory_of(client_name: str | None, start: date | None, end: date | None) -> Inventory:
+    words = _label(client_name or "").split()
+    while words and words[-1] in _LEGAL_FORM:
+        words.pop()
+    first, last = start or end, end or start
+    years = tuple(str(y) for y in range(first.year, last.year + 1)) if first and last else ()
+    return Inventory(" ".join(words), years)
+
+
+def _about_inventory(text: str, inventory: Inventory) -> bool:
+    """Whether a title or sheet name says nothing but that this is the company's facility list for the reporting year
+    ("Facility list", "Sheet1", "Acme Foods, Inc. Facility List 2025")."""
 
     label = _label(text)
-    return bool(_SHEET_NUMBER.match(label)) or all(w in _SUBJECT_WORDS for w in label.split())
+    if _SHEET_NUMBER.match(label):
+        return True
+    known = _SUBJECT_WORDS | {*inventory.years, *(f"fy{y}" for y in inventory.years)}
+    if inventory.company and re.search(rf"\b{re.escape(inventory.company)}\b", label):
+        label = re.sub(rf"\b{re.escape(inventory.company)}\b", " ", label)
+        known |= _LEGAL_FORM
+    return all(w in known for w in label.split())
 
 
 # --- extracted records ---------------------------------------------------------------------------------------------
@@ -233,6 +270,9 @@ def _share(cell: Cell | None) -> float | None:
 
 
 def _header(row: Sequence[Cell], sheet: str) -> dict[str, list[int]] | None:
+    """The columns of a facility table's header: a facility name with an address, or on a sheet named as a facility list,
+    or in a table that is nothing but a list of facilities (``_is_list``)."""
+
     columns: dict[str, list[int]] = {}
     for cell in row:
         label = key_of(cell.text).rstrip(":*")
@@ -242,9 +282,59 @@ def _header(row: Sequence[Cell], sheet: str) -> dict[str, list[int]] | None:
                 columns.setdefault(kind, []).append(cell.column)
                 break
     if "name" not in columns or ("address" not in columns and not _LIST_SHEET.match(key_of(sheet))
-                                 and not _OUT_HEADING.match(key_of(sheet))):
+                                 and not _OUT_HEADING.match(key_of(sheet)) and not _is_list(row)):
         return None
     return columns
+
+
+def _is_list(row: Sequence[Cell]) -> bool:
+    """Whether a header row is a facility list's: a facility name, at least one of an address, an account, a meter, a grid
+    region, an ownership share or a status, and no column about bills, usage, vehicles or sources."""
+
+    named = said = False
+    for cell in row:
+        text, label = key_of(cell.text).rstrip(":*"), _label(cell.text)
+        if _NAME_HEADER.match(text):
+            named = True
+        elif any(p.search(text) for p in (_ADDRESS_HEADER, _ACCOUNT_HEADER, _METER_HEADER, _SHARE_HEADER)) or any(
+                p.match(label) for p in (_REGION_HEADER, _STATUS_HEADER, _IN_HEADER, _OUT_HEADER)):
+            said = True
+        elif _NOT_A_LIST.search(label):
+            return False
+    return named and said
+
+
+def grid_of(parser_output: Mapping[str, Any]) -> Grid:
+    """The cells of a workbook, or of a CSV as one sheet with no name."""
+
+    grid = from_parser_output(parser_output)
+    if grid.sheets or parser_output.get("parser_name") != "csv_parser":
+        return grid
+    rows = [r for t in parser_output.get("tables") or [] for r in t.get("rows") or []]
+    places = [str(r.get("cell_or_range") or "") for r in parser_output.get("source_references") or []]  # "row 3"
+    for i, row in enumerate(rows):
+        number = int(places[i][4:]) if i < len(places) and places[i][4:].isdigit() else i + 1
+        for column, value in enumerate(row, start=1):
+            if text := " ".join(str(value or "").split()):
+                grid.add("", number, column, text)
+    return grid
+
+
+def reads_as_list(parser_output: Mapping[str, Any] | None) -> bool:
+    """Whether a workbook or CSV is the company's facility list and nothing else: every sheet with a table has a facility
+    list's header (``_is_list``) and names a facility, and no other kind of table."""
+
+    if not isinstance(parser_output, Mapping):
+        return False
+    grid, found = grid_of(parser_output), False
+    for sheet in grid.sheets:
+        rows = [grid.row(sheet, n) for n in grid.rows(sheet)]
+        if all(len(row) == 1 for row in rows):
+            continue  # notes
+        if not any(_is_list(row) for row in rows) or any(not _is_list(row) and _other_table(row) for row in rows):
+            return False
+        found = found or any(not r.get("unread") for r in _SheetReader(grid, sheet, "", None).read())
+    return found
 
 
 def _other_heading(text: str) -> bool:
@@ -269,7 +359,9 @@ def _other_table(row: Sequence[Cell]) -> bool:
 class _SheetReader:
     """One sheet, read top to bottom: the table and the excluded section a row is in, and the facility it names."""
 
-    def __init__(self, grid: Grid, sheet: str, document_id: str, file_name: str | None) -> None:
+    def __init__(self, grid: Grid, sheet: str, document_id: str, file_name: str | None,
+                 inventory: Inventory = Inventory()) -> None:
+        self.inventory = inventory
         self.grid, self.sheet, self.document_id, self.file_name = grid, sheet, document_id, file_name
         self.numbers = grid.rows(sheet)
         self.columns: dict[str, list[int]] | None = None
@@ -320,8 +412,9 @@ class _SheetReader:
     def _open(self, columns: dict[str, list[int]], row: Sequence[Cell], blank: int, index: int) -> None:
         self._close()
         self.columns, self.labels = columns, {c.column: c.text for c in row}
-        self.status_table = (_about_inventory(self.sheet) and all(_about_inventory(t) for t in self.titles)
-                             and not any(_OTHER_SUBJECT.search(_label(c.text)) for c in row))
+        numbers = {c for kind in ("account", "meter") for c in columns.get(kind, [])}
+        self.status_table = (all(_about_inventory(t, self.inventory) for t in (self.sheet, *self.titles)) and not any(
+            _OTHER_SUBJECT.search(_label(c.text)) for c in row if c.column not in numbers))
         self.titles = []
 
     def _single(self, cell: Cell, blank: int, index: int) -> None:
@@ -369,7 +462,7 @@ class _SheetReader:
         said = {_header_says(self.labels.get(c.column, ""), c.text) for c in row if c.column not in own}
         found = _row(
             name, {"document_id": self.document_id, "file_name": self.file_name, "quote": name,
-                   "source_reference": {"sheet_name": self.sheet, "cell_or_range": name_cell.ref}},
+                   "source_reference": {"sheet_name": self.sheet or None, "cell_or_range": name_cell.ref}},
             address=address,
             accounts=[n for c in columns.get("account", []) if c in cells for n in _numbers(cells[c].text)],
             meters=[n for c in columns.get("meter", []) if c in cells for n in _numbers(cells[c].text)],
@@ -380,10 +473,11 @@ class _SheetReader:
         self.out.append(found)
 
 
-def from_grid(grid: Grid, document_id: str, file_name: str | None) -> list[dict[str, Any]]:
+def from_grid(grid: Grid, document_id: str, file_name: str | None,
+              inventory: Inventory = Inventory()) -> list[dict[str, Any]]:
     """The facility rows of a workbook's facility tables, and an ``UNREAD`` for each row that could not be read."""
 
-    return [row for sheet in grid.sheets for row in _SheetReader(grid, sheet, document_id, file_name).read()]
+    return [row for sheet in grid.sheets for row in _SheetReader(grid, sheet, document_id, file_name, inventory).read()]
 
 
 # --- the AI read's entity rows (names only) -------------------------------------------------------------------------

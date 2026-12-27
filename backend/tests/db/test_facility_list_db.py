@@ -33,7 +33,7 @@ def documents(monkeypatch: pytest.MonkeyPatch) -> None:
         return SimpleNamespace(docs=[doc])
 
     monkeypatch.setattr(api, "_loaded", loaded)
-    monkeypatch.setattr(api, "_workbook_rows", lambda document: [])
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory: [])
 
 
 def listing(eid: str) -> dict[str, Any]:
@@ -199,13 +199,13 @@ def test_a_joint_venture_share_changed_in_the_document_can_be_accepted(monkeypat
     def rows(jv: float) -> list[dict[str, Any]]:
         return [facility_list._row("Stockton", {"document_id": "d1", "file_name": "W.xlsx", "quote": "Stockton"}, jv=jv)]
 
-    monkeypatch.setattr(api, "_workbook_rows", lambda document: rows(50.0))
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory: rows(50.0))
     eid = create()["id"]
     approach(eid, "Financial Control")
     signature, chosen = chosen_of(eid)
     chosen[2]["sharePct"] = 50
     assert send(eid, signature, chosen).status_code == 200
-    monkeypatch.setattr(api, "_workbook_rows", lambda document: rows(40.0))
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory: rows(40.0))
     signature, chosen = chosen_of(eid)
     assert send(eid, signature, chosen).status_code == 200
     assert facilities_of(eid)[2]["sharePct"] == facilities_of(eid)[2]["jointVenturePct"] == 40
@@ -235,7 +235,7 @@ def test_the_accepted_list_stands_when_the_documents_are_gone_or_cannot_be_read(
 
 def test_a_workbook_that_cannot_be_read_is_counted_and_does_not_reopen_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
     eid, _, _ = accepted()
-    monkeypatch.setattr(api, "_workbook_rows", lambda document: None)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory: None)
     found = listing(eid)
     assert found["state"] == "accepted" and found["blocked_by"] == ["Facility list.pdf"] and not found["unread_documents"]
 
@@ -244,7 +244,7 @@ def test_a_workbook_a_reviewer_moved_to_the_summary_documents_is_read(monkeypatc
     from backend.app.services.calculation_lines import BLOCK_SUMMARY, BLOCK_UNASSIGNED, Slot
 
     row = facility_list._row("Stockton", {"document_id": "d2", "file_name": "Facility list.xlsx", "quote": "Stockton"})
-    monkeypatch.setattr(api, "_workbook_rows", lambda document: [row])
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory: [row])
     for target, names in ((BLOCK_SUMMARY, ["Stockton"]), (BLOCK_UNASSIGNED, [])):
         doc = SimpleNamespace(document_id="d2", document={"file_name": "Facility list.xlsx"}, canonical_type_id="",
                               records=[], slots=[Slot(target)])
@@ -262,7 +262,7 @@ def test_a_damaged_workbook_is_unread_and_not_an_empty_one(tmp_path: Any, monkey
     path.write_bytes(b"not a workbook")
     storage = SimpleNamespace(resolve_storage_uri=lambda uri: path, is_owned_by=lambda uri, org: True)
     monkeypatch.setattr(api.documents_api, "current_upload_service", lambda: SimpleNamespace(storage_service=storage))
-    assert api._workbook_rows({"document_id": "d", "storage_uri": "local://x", "mime_type": None}) is None
+    assert api._workbook_rows({"document_id": "d", "storage_uri": "local://x", "mime_type": None}, facility_list.Inventory()) is None
 
 
 def test_a_draft_edit_survives_a_change_in_the_documents(monkeypatch: pytest.MonkeyPatch) -> None:
