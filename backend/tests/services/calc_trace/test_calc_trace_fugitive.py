@@ -644,6 +644,22 @@ def test_two_lines_of_a_counted_blend_must_give_one_component_gwp() -> None:
     assert both_totals(both) == (pytest.approx(2 * T * 2400), pytest.approx(2 * T * 2400))
 
 
+def test_a_component_outside_the_total_typed_on_one_line_is_not_used_for_the_others_silently() -> None:
+    plants = ("Kansas City Plant", "St Louis Plant")
+    keys = (R402A_KC, R402A_STL)
+    plain = excluded_co2e(ar6_run(*plants))
+    for typed in ({R402A_KC: 2000.0}, {R402A_KC: 2000.0, R402A_STL: 1500.0}):
+        response = ar6_run(*plants, line_decisions=[gwp_event(k, "HCFC-22", v) for k, v in typed.items()])
+        assert excluded_co2e(response) == pytest.approx(plain)
+        for key in typed:
+            [refused] = line_of(response, key)["decisions"]["not_applied"]
+            assert refused["reason"] == "gwp_differs_between_lines"
+            assert "does not give the same component GWPs" in refused["message"]
+    agreed = ar6_run(*plants, line_decisions=[gwp_event(k, "HCFC-22", 2000) for k in keys])
+    assert excluded_co2e(agreed) == pytest.approx(2 * T * 0.38 * 2000)
+    assert all(not line_of(agreed, k)["decisions"]["not_applied"] for k in keys)
+
+
 def test_a_component_gwp_typed_while_the_set_had_none_is_still_used() -> None:
     typed = gwp_event(R402A_KC, "HFC-125", 3500)
     typed["record"]["decision"]["basis"] = json.dumps(

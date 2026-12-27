@@ -84,9 +84,41 @@ def test_the_excluded_lines_keep_their_own_figure() -> None:
     assert counted == pytest.approx(T * (1902 + 11607 + hfc_448a + 1300), rel=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="a refrigerant of unknown make-up with an entered GWP counts in the category "
-                                       "and the scope total but not in the roll-up: which is right is undecided")
-def test_a_refrigerant_of_unknown_make_up_gives_one_total() -> None:
-    response = recalculate("AR5", None, gases=("R-454B", "HFC-134a"), entered={"R-454B": 466})
-    assert response["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(
-        response["rollup"]["nodes"]["scope1_total"]["co2e_t"], rel=1e-12)
+@pytest.mark.parametrize("gwp_set", ["AR4", "AR5", "AR6"])
+@pytest.mark.parametrize("share", [None, 60.0])
+@pytest.mark.parametrize("others", [(), ("HFC-134a",)])
+def test_a_refrigerant_of_unknown_make_up_gives_one_total(gwp_set: str, share: float | None,
+                                                          others: tuple[str, ...]) -> None:
+    response = recalculate(gwp_set, share, gases=("R-454B", *others), entered={"R-454B": 466})
+    rolled = response["rollup"]
+    outputs = {o["key"]: o for o in rolled["final_outputs"]}
+    total = response["scope_totals"]["scope1"]["total_co2e"]
+    assert response["categories"]["fugitive_refrigerants"]["total_co2e"] == pytest.approx(total, rel=1e-12)
+    for key in ("scope1_total", "fugitive_total"):
+        assert rolled["nodes"][key]["co2e_t"] == pytest.approx(total, rel=1e-12)
+        assert outputs[key]["recalculated"] == pytest.approx(total, rel=1e-12)
+    unsplit = rolled["categories"]["fugitive_refrigerants"]["gas_split"]["R-454B"]["unsplit_co2e_t"]
+    assert unsplit == pytest.approx(T * 466 * (1 if share is None else share / 100), rel=1e-12)
+    for key in ("scope1_hfcs", "scope1_pfcs"):
+        assert (rolled["nodes"][key]["mass_t"], rolled["nodes"][key]["co2e_t"]) == (None, None)
+        assert next(o for o in rolled["final_outputs"] if o["node"] == key)["reason"] == "gas_split_unknown"
+    assert all(check["ok"] for check in rolled["checks"])
+
+    content = build_workbook(engagement={"name": "E", "settings": {}}, recalculation=response, register={}, items=[],
+                             exported_by="x")
+    sheets = load_workbook(BytesIO(content))
+    shown = [_cell(sheets["Summary"], "Scope 1 recalculated (t CO2e)", 1),
+             _cell(sheets["Final outputs"], "Scope 1 (Total)", 5), _cell(sheets["Roll-up"], "Scope 1 (Total)", 2)]
+    assert shown == [pytest.approx(total, rel=1e-12)] * 3
+    words = [str(v) for name in ("Final outputs", "Roll-up") for row in sheets[name].iter_rows(values_only=True)
+             for v in row if v]
+    assert any("A refrigerant's gases are not known" in w for w in words)
+    assert not any("gas_split_unknown" in w for w in words)
+
+
+def test_a_refrigerant_of_unknown_make_up_with_no_gwp_counts_nowhere() -> None:
+    response = recalculate("AR5", None, gases=("R-454B", "HFC-134a"), entered={})
+    nodes = response["rollup"]["nodes"]
+    assert nodes["scope1_total"]["co2e_t"] == pytest.approx(T * 1300, rel=1e-12)
+    assert response["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(T * 1300, rel=1e-12)
+    assert "R-454B" not in response["rollup"]["categories"]["fugitive_refrigerants"]["gas_split"]

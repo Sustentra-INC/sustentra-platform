@@ -2,7 +2,10 @@
 
 ## One Scope 1 total (PRO-127, 27 Dec 2026)
 
-No migration, no new route or field. **This changes numbers on purpose**: a gas outside the 7 with an entered GWP (ammonia, a hydrocarbon, a single HFO) is no longer in `categories.fugitive_refrigerants.total_co2e`, so it is out of `scope_totals`, `comparisons`, the workpaper's Summary and everything else built on the category, as the roll-up already had it. Its line keeps its own figure and `rollup.categories.fugitive_refrigerants` shows it under `excluded`. Not changed: a refrigerant whose make-up is unknown still counts in the category and not in the roll-up.
+No migration, no new route or field. **This changes numbers on purpose**: a gas outside the 7 with an entered GWP (ammonia, a hydrocarbon, a single HFO) is no longer in `categories.fugitive_refrigerants.total_co2e`, so it is out of `scope_totals`, `comparisons`, the workpaper's Summary and everything else built on the category, as the roll-up already had it. Its line keeps its own figure and `rollup.categories.fugitive_refrigerants` shows it under `excluded`.
+- A refrigerant whose make-up is unknown, with an entered GWP, now counts in the roll-up too (`gas_split.<gas>.unsplit_co2e_t`). Its HFCs and PFCs are `null` in both `mass_t` and `co2e_t` (gas split, gas nodes, category `gases`, final outputs), and the gas rows carry `reason: "gas_split_unknown"`. The `gas_split_unknown` gap is gone: the totals are no longer open because of it.
+- A blend's component GWPs decided on one line now apply only when every line of that refrigerant gives the same component GWPs, the ones outside the total included; otherwise each is returned in `decisions.not_applied` (`gwp_differs_between_lines`).
+- `CALCULATION_RULES_VERSION` is raised: every verification sign-off reads "changed since signing" once (PRO-117, PRO-126, PRO-127).
 
 ## A blend counts its HFCs and PFCs in the accepted GWP set (PRO-126, 27 Dec 2026)
 

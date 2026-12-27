@@ -254,17 +254,27 @@ def test_gases_outside_the_seven_are_excluded_from_every_total() -> None:
     nodes, source = result["nodes"], result["categories"]["fugitive_refrigerants"]
     assert source["gas_split"]["R-454B"]["flags"] == ["gas_split_unknown"]
     assert source["gas_split"]["R-1234yf"]["flags"] == ["excluded_gas"]
-    assert source["excluded"]["co2e_t"] == pytest.approx(10 * LB_T * (466 + 1))
-    r410a = next(line for line in fugitive.lines if line.key == "R-410A").steps[-1].result
-    assert nodes["fugitive_total"]["co2e_t"] == pytest.approx(r410a)  # the R-410A line only
-    assert nodes["scope1_hfcs"]["co2e_t"] == pytest.approx(r410a)
+    assert source["excluded"]["co2e_t"] == pytest.approx(10 * LB_T * 1)  # the R-1234yf line only
+    lines = {line.key: line.steps[-1].result for line in fugitive.lines}
+    r410a, r454b = lines["R-410A"], lines["R-454B"]
+    # R-454B's make-up is unknown, not outside the 7: its entered GWP counts, and nothing says how much is HFC or PFC.
+    assert source["gas_split"]["R-454B"]["unsplit_co2e_t"] == pytest.approx(r454b)
+    assert nodes["fugitive_total"]["co2e_t"] == pytest.approx(r410a + r454b)
+    assert nodes["scope1_total"]["co2e_t"] == pytest.approx(r410a + r454b)
+    for key in ("scope1_hfcs", "scope1_pfcs"):
+        assert (nodes[key]["mass_t"], nodes[key]["co2e_t"]) == (None, None)
+    for group in ("HFCs", "PFCs"):
+        assert nodes["fugitive_total"]["gases"][group] == {"mass_t": None, "co2e_t": None}
     assert "scope1_other_gases" not in nodes
-    # R-454B's make-up is unknown, so it is kept out until it is identified: the total is open.
-    assert source["status"] == "partial"
-    assert nodes["fugitive_total"]["status"] == "partial"
-    assert {"source": "fugitive_refrigerants", "reason": "gas_split_unknown"} in nodes["scope1_hfcs"]["missing"]
+    assert (source["status"], nodes["fugitive_total"]["status"]) == ("calculated", "complete")
     assert nodes["scope1_co2"]["status"] == "complete"
     assert all(check["ok"] for check in result["checks"])
+    hfcs = next(o for o in result["final_outputs"] if o["node"] == "scope1_hfcs")
+    assert hfcs["reason"] == "gas_split_unknown"
+    reported = _rollup({"fugitive_refrigerants": fugitive}, absent={**ABSENT_A, "stationary_combustion": "none"},
+                       reported={hfcs["key"]: 1.0})
+    hfcs = next(o for o in reported["final_outputs"] if o["node"] == "scope1_hfcs")
+    assert (hfcs["status"], hfcs["reason"]) == ("incomplete", "gas_split_unknown")
     # A known gas outside the 7 alone: excluded, and the category is a complete 0.
     hfo = _rollup({"fugitive_refrigerants": calc.refrigerants(
         [calc.RefrigerantUse("R-1234yf", "lb", serviced=10, gwp_override=1)], REF)}, absent=ABSENT_A)

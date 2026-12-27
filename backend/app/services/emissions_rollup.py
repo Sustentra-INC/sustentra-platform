@@ -328,6 +328,7 @@ class _SourceState:
     # CO2e counted in the category and totals but in no gas group, and the groups whose CO2e is therefore empty.
     unsplit_co2e: float = 0.0
     unsplit_gases: set[str] = field(default_factory=set)
+    unknown_gases: set[str] = field(default_factory=set)  # a refrigerant of unknown make-up: their mass is empty too
     # What falls outside the 7 gases (Claire, Q7): kept out of every total, shown here.
     excluded: dict[str, float] = field(default_factory=lambda: {"mass_t": 0.0, "co2e_t": 0.0})
 
@@ -376,11 +377,17 @@ def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, 
         split: dict[str, dict[str, Any]] = {}
         flags: list[str] = []
         unsplit = 0.0
-        if groups is None:
-            # Not one of the 7 gases, or a blend whose make-up the reference doesn't know.
+        if groups is None and _outside_the_seven(line.key):
             excluded = {"mass_t": mass, "co2e_t": co2e}
-            found = find_refrigerant(line.key)
-            flags.append("excluded_gas" if found is not None and found.family == "other" else "gas_split_unknown")
+            flags.append("excluded_gas")
+        elif groups is None:
+            # A blend whose make-up the reference doesn't know: it counts, and it may well be HFCs or PFCs, so those two
+            # are left empty (never 0). Nothing is assumed about how much of each.
+            excluded = {"mass_t": 0.0, "co2e_t": 0.0}
+            if mass or co2e:
+                unsplit = co2e
+                flags.append("gas_split_unknown")
+                split = {group: {"mass_t": None, "co2e_t": None} for group in ("HFCs", "PFCs")}
         else:
             hub = _hub_gwp_ar5(ref, line.key)
             used = record.get("value")
@@ -403,10 +410,17 @@ def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, 
             else:
                 excluded = {"mass_t": 0.0, "co2e_t": 0.0}
         for group, amounts in split.items():
-            vector[group]["mass_t"] += amounts["mass_t"]
+            vector[group]["mass_t"] += amounts["mass_t"] or 0.0
             vector[group]["co2e_t"] += amounts["co2e_t"] or 0.0
         lines.append(_Line(line.key, split, flags, excluded, unsplit))
     return vector, lines
+
+
+def _outside_the_seven(gas: str) -> bool:
+    """A gas identified as none of the 7 (ammonia, a hydrocarbon, a single HFO), not one still to be identified."""
+
+    found = find_refrigerant(gas)
+    return found is not None and found.family == "other"
 
 
 def leave_out_excluded(result: calc.CategoryResult, ref: EmissionFactorReference) -> None:
@@ -414,8 +428,7 @@ def leave_out_excluded(result: calc.CategoryResult, ref: EmissionFactorReference
     and the roll-up give one figure. Its line keeps its own CO2e, which the roll-up shows under ``excluded``."""
 
     counted = {line.key: line.steps[-1].result for line in result.lines
-               if ref.gas_groups(line.key, result.gwp_set or "AR5") is not None
-               or (found := find_refrigerant(line.key)) is None or found.family != "other"}
+               if ref.gas_groups(line.key, result.gwp_set or "AR5") is not None or not _outside_the_seven(line.key)}
     if len(counted) == len(result.lines):
         return
     result.total_co2e = sum(counted.values())
@@ -439,12 +452,12 @@ def _source_states(categories: Mapping[str, calc.CategoryResult | None], open_it
                 state.unsplit_gases = {g for line in lines for g, v in line.groups.items() if v["co2e_t"] is None}
                 state.vectors = {"location": vector, "market": vector}
                 state.excluded = {m: sum(line.excluded[m] for line in lines) for m in ("mass_t", "co2e_t")}
-                if any("gas_split_unknown" in line.flags for line in lines):
-                    # Kept out until the refrigerant is identified: it may well be an HFC.
-                    state.gaps.append({"gap": "gas_split_unknown", "gases": ["HFCs", "PFCs"], "affects_total": True})
+                state.unknown_gases = {g for line in lines for g, v in line.groups.items() if v["mass_t"] is None}
                 state.flags.extend(sorted({f for line in lines for f in line.flags}))
                 state.negative = {g for line in lines for g, v in line.groups.items()
-                                  if v["mass_t"] < 0 or (v["co2e_t"] or 0.0) < 0}
+                                  if (v["mass_t"] or 0.0) < 0 or (v["co2e_t"] or 0.0) < 0}
+                if any("gas_split_unknown" in line.flags and line.unsplit_co2e_t < 0 for line in lines):
+                    state.negative |= state.unknown_gases
             else:
                 location = _combustion_vector(primary)
                 market = results.get("market")
@@ -488,6 +501,7 @@ class _NodeValue:
     flags: list[str]
     gases: dict[str, dict[str, Any]] | None = None  # a gas's co2e_t is None when a blend cannot be split
     counted_as_zero: list[dict[str, str]] = field(default_factory=list)
+    split_reason: str | None = None  # why a gas row is empty
 
 
 def _missing_for(state: _SourceState, node: Node) -> list[dict[str, str]]:
@@ -522,7 +536,8 @@ def _flags_for(state: _SourceState, node: Node) -> list[str]:
         return state.flags
     gas = node.gas or ""
     lines = [line for line in state.lines
-             if gas in line.groups and (abs(line.groups[gas]["co2e_t"] or 0.0) > EPSILON
+             if gas in line.groups and (line.groups[gas]["mass_t"] is None  # unknown make-up: it may be this gas
+                                        or abs(line.groups[gas]["co2e_t"] or 0.0) > EPSILON
                                         or abs(line.groups[gas]["mass_t"]) > EPSILON)]
     return [*state.source_flags, *sorted({f for line in lines for f in line.flags})]
 
@@ -582,6 +597,8 @@ class _Evaluator:
                 co2e, mass = vector[node.gas]["co2e_t"], vector[node.gas]["mass_t"]
                 if node.gas in state.unsplit_gases:
                     co2e = None
+                if node.gas in state.unknown_gases:
+                    mass = None
             elif node.kind == "memo":
                 co2e = state.biogenic if state.biogenic is not None else 0.0
             else:
@@ -660,8 +677,11 @@ class _Evaluator:
             # One total per gas per scope, always: sources without a value add 0. Its CO2e is empty when a source
             # holds some of this gas in a blend the accepted set cannot split.
             split_missing = any(node.gas in state.unsplit_gases for state in states)
-            return _NodeValue(None if split_missing else sum(co2e_values), sum(mass_values), status, backed, terms, _dedupe(missing),
-                              lower_bound, flags, counted_as_zero=_dedupe(zeroed))
+            unknown = any(node.gas in state.unknown_gases for state in states)
+            return _NodeValue(None if split_missing else sum(co2e_values), None if unknown else sum(mass_values), status,
+                              backed, terms, _dedupe(missing), lower_bound, flags, counted_as_zero=_dedupe(zeroed),
+                              split_reason=("gas_split_unknown" if unknown else
+                                            "gas_split_no_component_gwp" if split_missing else None))
         if backed:
             co2e_t: float | None = sum(co2e_values)
         elif terms and all(t["status"] == "confirmed_absent" for t in terms):
@@ -676,7 +696,10 @@ class _Evaluator:
                 state = self.states[ref.split(":", 1)[1]]
                 vector = state.vectors.get(node.basis) if state.contributes else None
                 for g, amounts in (vector or {}).items():
-                    gases[g]["mass_t"] += amounts["mass_t"]
+                    if g in state.unknown_gases:
+                        gases[g]["mass_t"] = None
+                    elif gases[g]["mass_t"] is not None:
+                        gases[g]["mass_t"] += amounts["mass_t"]
                     if g in state.unsplit_gases:
                         gases[g]["co2e_t"] = None
                     elif gases[g]["co2e_t"] is not None:
@@ -727,8 +750,10 @@ def _output(output: FinalOutput, value: _NodeValue, reported: float | None, unit
             item["reason"] = "awaiting_inputs" if "awaiting_inputs" in reasons else "no_evidence"
     elif reported is None:
         item["status"] = "not_reported"
-        if measure == "co2e_t" and recalculated is None:  # a blend's split is empty: say why the figure is blank
-            item["reason"] = "gas_split_no_component_gwp"
+        if recalculated is None and value.split_reason:  # a blend's split is empty: say why the figure is blank
+            item["reason"] = value.split_reason
+    elif value.split_reason == "gas_split_unknown":  # no figure in either unit, so there is no unit to confirm
+        item["status"], item["reason"] = "incomplete", value.split_reason
     elif measure is None:
         item["status"], item["reason"] = "needs_unit", "unit_unconfirmed"
         hints = [unit for unit, key in (("t", "mass_t"), ("t CO2e", "co2e_t"))

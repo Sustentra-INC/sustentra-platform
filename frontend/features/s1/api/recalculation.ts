@@ -735,7 +735,8 @@ export interface RollupCategory {
     string,
     {
       /** `co2e_t` is null when the accepted GWP set cannot split the blend; `unsplit_co2e_t` then counts it. */
-      groups: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+      /** Both are null for a refrigerant whose make-up is unknown (HFCs and PFCs). */
+      groups: Partial<Record<GasGroup, { mass_t: number | null; co2e_t: number | null }>>;
       flags: string[];
       excluded: GasAmount;
       unsplit_co2e_t?: number;
@@ -780,7 +781,7 @@ export interface RollupNode {
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
   /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
-  gases?: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+  gases?: Partial<Record<GasGroup, { mass_t: number | null; co2e_t: number | null }>>;
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];

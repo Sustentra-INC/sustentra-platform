@@ -13,6 +13,7 @@ Code: `backend/app/services/emissions_rollup.py` (pure, table-driven). TypeScrip
 
 - **The 7 gases.** Every scope uses CO2, CH4, N2O, HFCs, PFCs, SF6 and NF3. Anything else (HFOs, ammonia, hydrocarbons, the HCFC share of a blend) is excluded from every total and shown under the category's `excluded`.
 - **Blend split.** A blend counts its HFCs and PFCs only, each at its GWP in the accepted set (AR5: the 2025 Hub's Table 12 blend value), and its CO2e is split by those. HCFCs, hydrocarbons and HFOs are the excluded part. If a set had no value for a component and the split needed it, each group's `co2e_t` would be `null`, the counted CO2e in `gas_split.<gas>.unsplit_co2e_t`, with line flag `gas_split_no_component_gwp`.
+- **Unknown make-up.** A refrigerant whose make-up the reference does not know counts its entered GWP in the category and every total; its HFCs and PFCs are empty (`null`, mass and CO2e) and not split.
 - **Methane GWP.** Fixed by the emission source (`METHANE_ORIGIN`): fossil (AR5 30, AR6 29.8; AR4 has none and is refused) for oil and gas or coal mining fugitives and fossil-carbon processes; non-fossil (AR4 25, AR5 28, AR6 27.0) for everything else, combustion included. Every category calculated today is non-fossil.
 - **Two numbers per gas.** Each category gives, for every gas, the mass (t of gas) and the CO2e (t).
   - Mass adds up gas by gas across categories: one total per gas, per scope.

@@ -140,7 +140,7 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
     every = [*lines, *unplaced]
     refrigerants = [d for d in decided if d.family == "fugitive"]
     if refrigerants:
-        applied.extend(_apply_fugitive(categories, refrigerants, every, tolerance))
+        applied.extend(_apply_fugitive(categories, refrigerants, every, tolerance, ref))
     steam = [d for d in decided if d.family == "steam"]
     if steam:
         applied.extend(_apply_steam(categories, steam, every, ref, tolerance))
@@ -353,23 +353,55 @@ def fugitive_sums(lines: Iterable[Mapping[str, Any]], *, after_share: bool = Tru
     return out
 
 
-def _every_line_gives(gas: str, value: float, decided: list[DecidedLine], every: list[dict[str, Any]]) -> bool:
-    """True when each line of ``gas`` with service records is decided, and each gives this GWP."""
+def _blend_figures(row: Mapping[str, Any]) -> tuple[float | None, float, dict[str, float]]:
+    """What a decided line says its refrigerant counts on: the GWP, what a tonne of it excludes, and the component
+    GWPs behind both."""
 
-    given = {id(d.line): (d.figures.rows.get(gas) or {}).get("gwp") for d in decided if d.sub[0] == gas}
+    gwp = row.get("gwp")
+    return (float(gwp) if isinstance(gwp, (int, float)) else None, float(row.get("excluded_per_t") or 0.0),
+            {c: float(v) for c, v in (row.get("components") or {}).items()})
+
+
+def _same_figures(a: tuple[float | None, float, dict[str, float]],
+                  b: tuple[float | None, float, dict[str, float]]) -> bool:
+    def close(x: float | None, y: float | None) -> bool:
+        return x is not None and y is not None and math.isclose(x, y, rel_tol=1e-12, abs_tol=0.0)
+
+    return close(a[0], b[0]) and close(a[1], b[1]) and a[2].keys() == b[2].keys() and all(
+        close(v, b[2][c]) for c, v in a[2].items())
+
+
+def _reference_figures(gas: str, gwp_set: str, record: Mapping[str, Any], row: Mapping[str, Any],
+                       ref: EmissionFactorReference) -> tuple[float | None, float, dict[str, float]]:
+    """The same three for a line nothing was decided on: the category's GWP and excluded part, the reference's
+    component GWPs."""
+
+    components: dict[str, float] = {}
+    for component in row.get("components") or {}:
+        try:
+            components[component] = float(ref.gwp(component, gwp_set, source="fugitive_refrigerants").value)
+        except LookupError:
+            continue  # none in the set: a line giving one differs
+    return (float(record["value"]), float(record.get("excluded_per_t") or 0.0), components)
+
+
+def _every_line_gives(gas: str, figures: tuple[float | None, float, dict[str, float]], decided: list[DecidedLine],
+                      every: list[dict[str, Any]]) -> bool:
+    """True when each line of ``gas`` with service records is decided, and each gives these figures."""
+
+    given = {id(d.line): d.figures.rows.get(gas) or {} for d in decided if d.sub[0] == gas}
     lines = [ln for ln in every if ln.get("counts_toward") == "fugitive" and (ln.get("smb") or {}).get("gas") == gas
              and (ln.get("step1") or {}).get("rows")]
-    return all(isinstance(v := given.get(id(ln)), (int, float)) and math.isclose(v, value, rel_tol=1e-12, abs_tol=0.0)
-               for ln in lines)
+    return all(id(ln) in given and _same_figures(_blend_figures(given[id(ln)]), figures) for ln in lines)
 
 
 def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: list[DecidedLine],
-                    every: list[dict[str, Any]], tolerance: float) -> list[DecidedLine]:
+                    every: list[dict[str, Any]], tolerance: float, ref: EmissionFactorReference) -> list[DecidedLine]:
     """The fugitive category moved by its lines' decisions. A refrigerant the category counted takes each decided
-    line's change of mass, and the GWP decided component GWPs give it once every line of it gives the same one. A
-    refrigerant it could not count (no
-    GWP) is counted from the lines whose component GWPs are decided, at the blend GWP they give; every such line of
-    one refrigerant must give the same GWP. Then the category is totalled again as ``calc.refrigerants`` totals it."""
+    line's change of mass, and what decided component GWPs make of it (its GWP, the excluded part, the split) once
+    every line of it gives the same component GWPs. A refrigerant it could not count (no GWP) is counted from the lines
+    whose component GWPs are decided, at the blend GWP they give; every such line of one refrigerant must give the same
+    component GWPs. Then the category is totalled again as ``calc.refrigerants`` totals it."""
 
     category = categories.get(FUGITIVE)
     counted = {line.key: float(line.mass_t.get(line.key, 0.0)) for line in category.lines} if category else {}
@@ -382,7 +414,7 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
                     "total, so a change on one line cannot be counted. Check the lines marked as not calculated.")
         return []
     gwp: dict[str, dict[str, Any]] = {k: dict(v) for k, v in (category.gwp if category else {}).items()}
-    added: dict[str, tuple[float, DecidedLine]] = {}
+    added: dict[str, tuple[tuple[float | None, float, dict[str, float]], DecidedLine]] = {}
     usable: list[DecidedLine] = []
     # A refrigerant counted for the first time takes the GWP of the line decided first (then by line key): every later
     # line of it with another GWP is refused, naming that line, whatever order the lines are built in.
@@ -392,24 +424,32 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
         if not isinstance(decided_gwp, (int, float)) or gas not in item.figures.mass_t:
             _refuse(item, "could_not_count", "Not applied: the decision could not be counted in the totals.")
         elif gas in counted:
-            if math.isclose(float(decided_gwp), float(gwp[gas]["value"]), rel_tol=1e-12, abs_tol=0.0):
-                usable.append(item)
-            elif "components" not in item.figures.rows[gas]:
-                _refuse(item, "could_not_count", "Not applied: the line's GWP is not the one its category uses.")
-            elif _every_line_gives(gas, float(decided_gwp), mine, every):
+            row = item.figures.rows[gas]
+            same_gwp = math.isclose(float(decided_gwp), float(gwp[gas]["value"]), rel_tol=1e-12, abs_tol=0.0)
+            if "components" not in row:
+                if same_gwp:
+                    usable.append(item)
+                else:
+                    _refuse(item, "could_not_count", "Not applied: the line's GWP is not the one its category uses.")
+                continue
+            figures = _blend_figures(row)
+            as_calculated = _reference_figures(
+                gas, str((category.gwp_set if category else None) or "AR5"), gwp[gas], row, ref)
+            if _same_figures(figures, as_calculated) or _every_line_gives(gas, figures, mine, every):
                 usable.append(item)
             else:
+                what = "the same component GWPs" if same_gwp else f"{float(decided_gwp):,.6g}"
                 _refuse(item, "gwp_differs_between_lines",
                         f"Not applied: one refrigerant counts on one GWP, and another {gas} line does not give "
-                        f"{float(decided_gwp):,.6g}. Decide the same component GWPs on every {gas} line.")
-        elif gas in added and not math.isclose(added[gas][0], float(decided_gwp), rel_tol=1e-12, abs_tol=0.0):
+                        f"{what}. Decide the same component GWPs on every {gas} line.")
+        elif gas in added and not _same_figures(added[gas][0], _blend_figures(item.figures.rows[gas])):
             first = added[gas][1].line
             _refuse(item, "gwp_differs_between_lines",
                     f"Not applied: the {gas} line at {first.get('label') or first.get('key')} was decided first, with "
-                    f"component GWPs that give {gas} a GWP of {added[gas][0]:,.6g}. Decide the same component GWPs "
+                    f"component GWPs that give {gas} a GWP of {added[gas][0][0]:,.6g}. Decide the same component GWPs "
                     f"here, or change that line's.")
         else:
-            added.setdefault(gas, (float(decided_gwp), item))
+            added.setdefault(gas, (_blend_figures(item.figures.rows[gas]), item))
             usable.append(item)
     if not usable:
         return []
@@ -434,7 +474,7 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
             line = new_lines[gas] = calc.LineResult(gas, {gas: calc.REFRIGERANT_EQUATION}, {gas: 0.0})
             own = (added[gas][1].line.get("smb") or {}).get("gwp")  # a GWP the line had (no record yet), else decided
             gwp.setdefault(gas, {}).update(
-                value=added[gas][0], source=own.get("source") if own else DECIDED_GWP_SOURCE)
+                value=added[gas][0][0], source=own.get("source") if own else DECIDED_GWP_SOURCE)
         if gas in added:  # the Working sheet lists the records it counted, as for every other refrigerant
             entry = next((e for e in details.setdefault("inputs", []) if e.get("fuel") == gas), None)
             if entry is None:

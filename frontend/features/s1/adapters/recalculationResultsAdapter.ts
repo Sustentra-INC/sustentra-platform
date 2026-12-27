@@ -821,6 +821,12 @@ function gasState(out: Output, tolerance: number, gwpSet: string | null): Result
       label: "No gas split",
       detail: `Sustentra's reference data has no ${gwpSet} GWP for a component of this blend, so CO₂e is not split by gas. It still counts in the totals.`,
     };
+  if (out.reason === "gas_split_unknown")
+    return {
+      tone: "open",
+      label: "No gas split",
+      detail: "A refrigerant's gases are not known, so its split into the seven gases is open. It still counts in the totals.",
+    };
   switch (out.status) {
     case "within_tolerance":
       return { tone: "resolved", label: `Within ±${tolerance}%` };

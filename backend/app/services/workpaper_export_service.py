@@ -46,6 +46,9 @@ _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _LINK_FONT = Font(color="0563C1", underline="single")
 _REASON_NO_SPLIT = ("Sustentra's reference data has no {set} GWP for a component of this blend, so CO₂e is not split "
                     "by gas. It still counts in the totals.")
+_REASON_UNKNOWN_SPLIT = ("A refrigerant's gases are not known, so its split into the seven gases is open. It still counts "
+                         "in the totals.")
+_NO_SPLIT_REASONS = ("gas_split_no_component_gwp", "gas_split_unknown")
 _STATUS = {
     "within_tolerance": "Held",
     "exceeds_tolerance": "Exception",
@@ -59,6 +62,7 @@ _STATUS = {
 # Roll-up flags a reader needs in words: why the gas rows don't add up to their total.
 _ROLLUP_FLAGS = {
     "gas_split_no_component_gwp": _REASON_NO_SPLIT,
+    "gas_split_unknown": _REASON_UNKNOWN_SPLIT,
 }
 _GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds (Claire's Q2 note)
     "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),
@@ -79,6 +83,7 @@ _REASON = {
     "reported_zero": "Reported as 0",
     "partial_total": "Missing categories could still change the result",
     "gas_split_no_component_gwp": _REASON_NO_SPLIT,
+    "gas_split_unknown": _REASON_UNKNOWN_SPLIT,
     "unit_unconfirmed": "Set whether the company reported tonnes of gas or t CO2e",
     "not_built": "Category not built yet",
     "no_evidence": "No reviewed evidence",
@@ -330,7 +335,7 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
     gwp_set = str(rollup.get("gwp_set"))
 
     def outcome(o: dict[str, Any]) -> Any:
-        if o.get("status") == "incomplete" and o.get("reason") == "gas_split_no_component_gwp":
+        if o.get("status") == "incomplete" and o.get("reason") in _NO_SPLIT_REASONS:
             return "Not concluded (no split by gas)"  # nothing is missing from the total
         return _STATUS.get(str(o.get("status")), o.get("status"))
 
