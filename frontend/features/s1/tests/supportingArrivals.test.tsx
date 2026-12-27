@@ -166,6 +166,7 @@ function renderTree(openIds: string[] | null, onOpenExtraction = vi.fn()) {
       openIds={openIds}
       onOpenIdsChange={vi.fn()}
       onOpenExtraction={onOpenExtraction}
+      onAddToRequest={vi.fn()}
       onOpenSchedule={vi.fn()}
       onMovePlacement={vi.fn().mockResolvedValue(undefined)}
       onCreateLine={vi.fn().mockResolvedValue(undefined)}
