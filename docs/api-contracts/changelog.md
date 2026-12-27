@@ -7,6 +7,15 @@ No migration. Additive only.
 - `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value counted once. Dashboard, Requests and Findings read it.
 - New `GET /engagements/{id}/methodology-review/boundary-approach`: the accepted consolidation approach, or `null`.
 
+## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)
+
+No migration, no new route. No total, category, line or mass figure changes under AR4, AR5 or AR6.
+
+- Methane takes the fossil or non-fossil value by its emission source (`METHANE_ORIGIN`, `emission_factor_loader`). Fossil values are loaded: AR5 30, AR6 29.8 (AR4 has no fossil value and is refused). Every category calculated today is non-fossil, so no number moves. A source not listed raises an error.
+- AR4 and AR6: a blend whose split needs component GWPs no longer borrows the AR5 ones. `rollup.categories.fugitive_refrigerants.gas_split.<gas>.groups.<group>.co2e_t`, the gas nodes' `co2e_t`, their `terms[].co2e_t`, the category `gases.<group>.co2e_t` and `candidates.co2e_t` can be `null`. New `gas_split.<gas>.unsplit_co2e_t` (additive) holds the CO2e that counts.
+- Flags: `gas_split_no_component_gwp` (new). `gas_split_uses_ar5_ratios` is now raised under AR5 only. `kyoto_share_uses_ar5_blend_gwp` (new): under AR4 or AR6, a blend with an HCFC or hydrocarbon share is still counted up to mass x the Hub's AR5 blend GWP, as before.
+- `final_outputs[]` compared in t CO2e with no split: `status: "incomplete"`, `reason: "gas_split_no_component_gwp"`, `recalculated: null`. With no reported value the status stays `not_reported` and carries the same `reason`.
+
 ## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
 
 No migration, no new route. **This changes numbers on purpose**: nothing is calculated on a source or set nobody accepted.

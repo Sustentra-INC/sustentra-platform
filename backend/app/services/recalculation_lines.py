@@ -347,7 +347,7 @@ class _Builder:
                     c.counted, c.unit, c.sub[1])
 
     def _gwp(self, gas: str) -> dict[str, Any]:
-        factor = self.ref.gwp(gas, self.inputs.gwp_set)
+        factor = self.ref.gwp(gas, self.inputs.gwp_set, source="combustion")
         return {"value": factor.value, "source": factor.source}
 
     # --- one calculator run ---------------------------------------------------------------------
@@ -686,7 +686,7 @@ class _Builder:
             gwp = self.ledger.refrigerant_gwp.get(gas)
             if gwp is None and not by_gas:  # the company's figures, no evidence: the reference GWP, when it has one
                 try:
-                    found = self.ref.gwp(gas, gwp_set)
+                    found = self.ref.gwp(gas, gwp_set, source="fugitive_refrigerants")
                     gwp = {"value": found.value, "source": found.source}
                 except EmissionFactorNotFoundError:
                     gwp = None

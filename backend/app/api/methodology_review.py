@@ -524,9 +524,7 @@ async def get_boundary_approach(
     """PRO-125: the accepted organizational boundary approach, else ``null``. Small: the header reads it."""
 
     engagement = await _visible(db, engagement_id, user)
-    found = await workpaper_item_service.get_items(db, engagement["id"], KIND, [consolidation_basis.APPROACH_FIELD])
-    basis = consolidation_basis.basis_from_records({str(r["item_key"]): r["payload"] for r in found})
-    return {"approach": (basis or {}).get("approach")}
+    return {"approach": await consolidation_basis.accepted_approach(db, engagement["id"])}
 
 
 @router.get("/engagements/{engagement_id}/methodology-review/auto-read", response_model=dict[str, Any])

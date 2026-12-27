@@ -130,7 +130,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     title: "Requests are the asks to the client.",
     points: [
       "Each request records what is asked, who raised it and when.",
-      "Nothing is sent from the product: copy the message or open it in your mail.",
+      "Tick the contacts and press Send, and Sustentra emails them your message; or copy the message or open it in your mail.",
     ],
   },
   coverage: {
@@ -214,7 +214,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["requests", "request", "email", "client ask"],
     answer:
-      "Requests are the asks to the client, each with who raised it and when. Nothing sends from the product: copy the message or open it in your mail.",
+      "Requests are the asks to the client, each with who raised it and when. Tick the contacts and press Send, and Sustentra emails them your message; or copy the message or open it in your mail.",
   },
   {
     keys: ["excel", "export", "download", "workpaper"],
