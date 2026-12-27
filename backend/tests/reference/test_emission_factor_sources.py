@@ -233,7 +233,7 @@ def test_hub_2024_has_the_other_tables_with_their_own_vintage(hub_2024, hub_2025
     assert hub_2024.data["units"]["electricity"].endswith("(eGRID2022 subregion output rates)")
     assert hub_2025.data["units"]["electricity"].endswith("(eGRID2023 subregion output rates)")
     assert len(hub_2024.egrid_subregions()) == 28
-    assert hub_2024.gwp("CH4").value == 28 and hub_2024.gwp("N2O").value == 265
+    assert hub_2024.gwp("CH4", source="stationary_combustion").value == 28 and hub_2024.gwp("N2O").value == 265
     assert hub_2024.gwp_set == "IPCC AR5 100-year"
 
 

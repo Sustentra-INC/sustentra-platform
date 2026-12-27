@@ -35,6 +35,8 @@ export interface CreateRequestBody {
     period: string | null;
     sourcePage: number | null;
     arrival: string | null;
+    /** `calculation_line` only; the server refuses it on any other origin. */
+    lineKey?: string;
   };
   linkedFromAskId: string | null;
   /** A tree node key; left out for the request's default node. */
@@ -122,6 +124,7 @@ export function requestBodyFromDraft(id: string, draft: AskDraft): CreateRequest
       period: shortText(draft.period),
       sourcePage: typeof page === "number" && Number.isFinite(page) && page >= 1 ? Math.floor(page) : null,
       arrival: shortText(draft.arrival),
+      ...(draft.lineKey ? { lineKey: draft.lineKey } : {}),
     },
     linkedFromAskId: draft.linkedFromAskId ?? null,
     ...(draft.category ? { category: draft.category } : {}),
