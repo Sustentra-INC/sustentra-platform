@@ -1,29 +1,32 @@
 "use client";
 
 import type { CalcGas, CalcLineGas, CalculationLine } from "../../api/recalculation";
+import { periodText } from "./format";
 import { formatGasTonnes, formatInputQuantity } from "../../utils/verificationTable";
-import { DASH, EquationTable, Missing, Section, StationaryFoot, type Col, type StationaryExtras } from "./StationaryTrace";
+import { DASH, EquationTable, GAS_ORDER, Missing, RESULT_HEADS, Section, StationaryFoot, recordSize, totalHead, type Col, type StationaryExtras } from "./StationaryTrace";
 
 /**
  * Claire's stationary layout filled from the line's summary numbers (`calculation_lines`), for while the step-by-step
  * trace loads or when it cannot: the same sections, the same Accept and Notes, so the old layout never shows. Every
- * figure is the backend's; the equations and the choices need the trace and appear once it is there.
+ * figure is the backend's; the equations and the choices need the trace and appear once it is there. A line whose
+ * records add up to 0 or less has no results, steps or method: its records show, everything after them is empty.
  */
 
 const GAS_LABEL: Record<CalcGas, string> = { CO2: "CO₂", CH4: "CH₄", N2O: "N₂O" };
-const GAS_ORDER: CalcGas[] = ["CH4", "N2O", "CO2"];
 const METHOD_EQUATION = "Emissions (mtCO₂e) = Σ per gas [ Fuel × emission factor × GWP ], equation chosen per gas";
 const qty = formatInputQuantity;
 const factorText = (v: number) => (v === 1 ? "×1" : `×${qty(v)}`);
-const period = (start: string | null, end: string | null) => (!start || !end ? (start ?? end ?? "No service period") : start === end ? start : `${start} to ${end}`);
+/** "650,000 therms", or empty where the units do not add up to one total. */
+const amount = (q: { quantity: number | null; unit: string | null } | undefined) => (q && q.quantity !== null ? `${qty(q.quantity)} ${q.unit}` : DASH);
 
 export function StationaryFallback({ line, extras, onOpenDocument }: { line: CalculationLine; extras: StationaryExtras; onOpenDocument?: (documentId: string, valueId?: string) => void }) {
   const company = line.company;
   const total = line.step1.total;
-  const mine = (gas: CalcGas): CalcLineGas | undefined => line.step3.gases.find((g) => g.gas === gas);
+  const mine = (gas: CalcGas): CalcLineGas | undefined => line.step3?.gases.find((g) => g.gas === gas);
   const theirs = (gas: CalcGas): CalcLineGas | undefined => company?.step3.gases.find((g) => g.gas === gas);
   const val = (x: CalcLineGas | undefined, pick: (x: CalcLineGas) => string) => (x ? pick(x) : DASH);
-  const gases = GAS_ORDER.filter((g) => mine(g));
+  const gases = line.results ? GAS_ORDER.filter((g) => mine(g)) : GAS_ORDER;
+  const share = `${line.consolidated_share_pct}%`;
 
   const perGas = (gas: CalcGas): Col[] => {
     const g = mine(gas);
@@ -52,14 +55,18 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
     ];
   };
   const perResult = (gas: CalcGas): Col[] => [
-    { key: "mass", head: "Mass (mt)", company: company ? formatGasTonnes(company.results.mass_t[gas]) : DASH, recomputed: formatGasTonnes(line.results.mass_t[gas]), op: "gap" },
-    { key: "co2e", head: "mtCO₂e", company: company ? formatGasTonnes(company.results.gas_co2e_t[gas]) : DASH, recomputed: formatGasTonnes(line.results.gas_co2e_t[gas]) },
+    { key: "mass", head: RESULT_HEADS.mass, company: formatGasTonnes(company?.results.mass_t[gas]), recomputed: formatGasTonnes(line.results?.mass_t[gas]) },
+    { key: "co2e", head: RESULT_HEADS.co2e, company: formatGasTonnes(company?.results.gas_co2e_t[gas]), recomputed: formatGasTonnes(line.results?.gas_co2e_t[gas]), op: "×" },
+    { key: "share", head: RESULT_HEADS.share, company: company ? share : DASH, recomputed: share, op: "=" },
+    // The summary has no share-adjusted figure per gas for the company: it comes with the trace.
+    { key: "mass_share", head: RESULT_HEADS.massShare, company: DASH, recomputed: formatGasTonnes(line.results?.share_adjusted?.mass_t[gas]), op: "gap", result: true },
+    { key: "co2e_share", head: RESULT_HEADS.co2eShare, company: DASH, recomputed: formatGasTonnes(line.results?.share_adjusted?.co2e_t[gas]), result: true },
   ];
 
   return (
     <div className="s1-sp-detail" data-trace-state="summary">
       <Section title="Calculation method">
-        <span className="s1-sp-pill">{line.method.route}</span>
+        <span className="s1-sp-pill">{line.method?.route ?? DASH}</span>
         <p className="s1-sp-eqline">
           <span className="s1-sp-pick__label">Equation</span> <span className="s1-sp-code">{METHOD_EQUATION}</span>
         </p>
@@ -70,41 +77,42 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
           <table className="s1-sp-t1" aria-label="Step 1 · Activity data">
             <thead>
               <tr>
-                <th>Record</th>
-                <th aria-hidden />
+                <th>Period / Date</th>
+                <th>
+                  <span className="s1-cp-sr">Operator</span>
+                </th>
                 <th>Company values</th>
                 <th>Recomputed (accepted values)</th>
               </tr>
             </thead>
             <tbody>
-              {line.step1.rows.map((r, i) => (
-                <tr key={`${r.document_id}:${i}`}>
-                  <td className="s1-cp-wrap">
-                    {onOpenDocument ? (
-                      <button className="s1-linklike" type="button" onClick={() => onOpenDocument(r.document_id, r.candidate_id ?? undefined)}>
-                        {period(r.period_start, r.period_end)}
-                      </button>
-                    ) : (
-                      period(r.period_start, r.period_end)
-                    )}
-                  </td>
-                  <td className="s1-sp-plus">
-                    <button className="s1-button s1-button--icon s1-sp-add" type="button" disabled aria-label={`Add company value for ${period(r.period_start, r.period_end)}`}>
-                      +
-                    </button>
-                  </td>
-                  <td>
-                    <Missing />
-                  </td>
-                  <td className="s1-sp-shade">{r.quantity === null ? DASH : `${qty(r.counted_quantity)} ${r.unit}`}</td>
-                </tr>
-              ))}
+              {line.step1.rows.map((r, i) => {
+                const period = (r.date_missing ? null : periodText(r.period_start, r.period_end)) ?? DASH;
+                return (
+                  <tr key={`${r.document_id}:${i}`}>
+                    <td className="s1-sp-period">
+                      {onOpenDocument ? (
+                        <button className="s1-linklike" type="button" aria-label={`${period} · ${r.file_name ?? r.document_id}`} onClick={() => onOpenDocument(r.document_id, r.candidate_id ?? undefined)}>
+                          {period}
+                        </button>
+                      ) : (
+                        period
+                      )}
+                    </td>
+                    <td className="s1-sp-plus">{r.operator}</td>
+                    <td>
+                      <Missing />
+                    </td>
+                    <td className="s1-sp-shade">{r.quantity === null ? DASH : `${qty(Number(recordSize(r.counted_quantity, r.operator)))} ${r.unit}`}</td>
+                  </tr>
+                );
+              })}
               <tr className="s1-sp-t1__total">
                 <td>Total</td>
                 <td className="s1-sp-plus">=</td>
                 <td>{company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : <Missing />}</td>
                 <td className="s1-sp-shade is-result">
-                  {qty(total.quantity)} {total.unit}
+                  {amount(total)}
                 </td>
               </tr>
             </tbody>
@@ -117,9 +125,9 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
         <EquationTable
           name="Step 2 · Conversion"
           cols={[
-            { key: "a", head: "Activity data", company: company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : DASH, recomputed: `${qty(total.quantity)} ${total.unit}`, op: "×" },
-            { key: "f", head: "Unit conversion", company: company ? factorText(company.step2.factor) : DASH, recomputed: factorText(line.step2.factor), op: "=" },
-            { key: "c", head: "Activity data (unit converted)", company: company ? `${qty(company.step2.result.quantity)} ${company.step2.result.unit}` : DASH, recomputed: `${qty(line.step2.result.quantity)} ${line.step2.result.unit}`, result: true },
+            { key: "a", head: "Activity data", company: company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : DASH, recomputed: amount(total), op: "×" },
+            { key: "f", head: "Unit conversion", company: company ? factorText(company.step2.factor) : DASH, recomputed: line.step2 ? factorText(line.step2.factor) : DASH, op: "=" },
+            { key: "c", head: "Activity data (unit converted)", company: company ? `${qty(company.step2.result.quantity)} ${company.step2.result.unit}` : DASH, recomputed: amount(line.step2?.result), result: true },
           ]}
         />
       </Section>
@@ -129,7 +137,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
         aside={
           <>
             <span className="s1-sp-pick">
-              <span className="s1-sp-pick__label">Emission factor source</span> {line.step3.gases[0]?.ef.source ?? DASH}
+              <span className="s1-sp-pick__label">Emission factor source</span> {line.step3?.gases[0]?.ef.source ?? DASH}
             </span>
             <span className="s1-sp-pick">
               <span className="s1-sp-pick__label">GWP set</span> {extras.gwpSet}
@@ -141,7 +149,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
           <div key={gas} className="s1-sp-gas">
             <div className="s1-sp-gas__head">
               <strong>{GAS_LABEL[gas]}</strong>
-              {line.method.equations[gas] ? (
+              {line.method?.equations[gas] ? (
                 <>
                   <span className="s1-sp-pick__label">Equation</span> {line.method.equations[gas]}
                 </>
@@ -158,7 +166,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             <div className="s1-sp-gas__head">
               <strong>{GAS_LABEL[gas]}</strong>
             </div>
-            <EquationTable cols={perResult(gas)} name={`Results · ${GAS_LABEL[gas]}`} />
+            <EquationTable cols={perResult(gas)} name={`Results · ${GAS_LABEL[gas]}`} even />
           </div>
         ))}
         <div className="s1-sp-gas">
@@ -168,11 +176,11 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             </strong>
           </div>
           <EquationTable
+            even
             name="Total"
             cols={[
-              { key: "sum", head: "Gases added (mtCO₂e)", company: company ? formatGasTonnes(company.results.sum_co2e_t) : DASH, recomputed: formatGasTonnes(line.results.sum_co2e_t), op: "×" },
-              { key: "share", head: "Consolidated share", company: `${line.consolidated_share_pct}%`, recomputed: `${line.consolidated_share_pct}%`, op: "=" },
-              { key: "total", head: "Total (mtCO₂e)", company: company ? formatGasTonnes(company.results.total_co2e_t) : DASH, recomputed: formatGasTonnes(line.results.total_co2e_t), result: true },
+              ...gases.map((gas, i): Col => ({ key: gas, head: totalHead(gas), company: DASH, recomputed: formatGasTonnes(line.results?.share_adjusted?.co2e_t[gas]), op: i < gases.length - 1 ? "+" : "=" })),
+              { key: "total", head: RESULT_HEADS.total, company: formatGasTonnes(company?.results.total_co2e_t), recomputed: formatGasTonnes(line.results?.total_co2e_t), result: true },
             ]}
           />
         </div>

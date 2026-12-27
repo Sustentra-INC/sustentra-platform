@@ -297,6 +297,8 @@ export interface CalcLineResults {
   /** Sum times the consolidated share. Null as `sum_co2e_t`. */
   total_co2e_t: number | null;
   biogenic_co2_t: number;
+  /** A stationary line only: each gas after the consolidated share. Null while the figures wait. */
+  share_adjusted?: { mass_t: Record<CalcGas, number | null>; co2e_t: Record<CalcGas, number | null>; biogenic_co2_t: number | null } | null;
   company_total_co2e_t?: number | null;
   company_gas_co2e_t?: Record<CalcGas, number | null> | null;
   difference_to_company_t?: number | null;
@@ -322,6 +324,8 @@ export interface CalcLineStep1Row {
   quality?: RecordQualityFlag[];
   /** True when the record has no accepted service period. The server decides; the page never works it out. */
   date_missing?: boolean;
+  /** Whether the record is added or subtracted at its size. */
+  operator?: "+" | "−";
 }
 
 /** The company's side of a line: its annual activity run through the same steps and factors. */

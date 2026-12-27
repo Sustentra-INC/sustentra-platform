@@ -37,6 +37,19 @@ export function prettyUnit(unit: string | undefined): string {
   return (unit ?? "").replace(/CO2/g, "CO₂").replace(/CH4/g, "CH₄").replace(/N2O/g, "N₂O");
 }
 
+/** "2025-01-31" as "01/31/25"; null when it is not a date. */
+function shortDate(iso: string | null | undefined): string | null {
+  const part = /^\d{2}(\d{2})-(\d{2})-(\d{2})/.exec(iso ?? "");
+  return part ? `${part[2]}/${part[3]}/${part[1]}` : null;
+}
+
+/** A record's Period / Date as the trace writes it: "MM/DD/YY", or "MM/DD/YY – MM/DD/YY"; null when it has no date. */
+export function periodText(start: string | null | undefined, end: string | null | undefined): string | null {
+  const [from, to] = start && end && start > end ? [end, start] : [start, end];
+  const [first, last] = [shortDate(from), shortDate(to)];
+  return first && last && first !== last ? `${first} – ${last}` : (first ?? last);
+}
+
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /** The text of one operand: "53.06 kg/MMBtu", "100%", a string value as given, or null when it has no value. */

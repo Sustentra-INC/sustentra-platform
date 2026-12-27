@@ -864,7 +864,7 @@ function LineDetail({
       <TraceSection
         engagementId={engagementId}
         lineKey={line.key}
-        version={`${line.results.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${gwpSet}`}
+        version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${gwpSet}`}
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
         canDecide={canDecide}
@@ -1133,10 +1133,10 @@ export function CalculationPanels({
                                 {line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t)}
                               </td>
                               <td className="s1-vw-num">
-                                {line.smb?.mixed ? <span className="s1-muted">Mixed refrigerants</span> : formatGasTonnes(line.results.total_co2e_t)}
+                                {line.smb?.mixed ? <span className="s1-muted">Mixed refrigerants</span> : formatGasTonnes(line.results?.total_co2e_t)}
                               </td>
                               <td className="s1-vw-num">
-                                <DiffChip value={line.difference_t} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />
+                                <DiffChip value={line.difference_t ?? null} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />
                               </td>
                               {claire ? null : (
                                 <>

@@ -50,6 +50,9 @@ export type TraceInputKind =
 /** "×", "÷", "+", "−" (U+2212). */
 export type TraceOpSymbol = "×" | "÷" | "+" | "−";
 
+/** The sign a Step 1 record counts with. */
+export type TraceOperator = Extract<TraceOpSymbol, "+" | "−">;
+
 export type TraceSourceKind =
   | "document"
   | "workbook_cell"
@@ -135,6 +138,14 @@ export interface TraceInputRow {
   company?: TraceSide;
   recomputed?: TraceSide;
   difference?: number;
+  /** A stationary Step 1 record's Period / Date, "MM/DD/YY" or "MM/DD/YY – MM/DD/YY"; absent when the record has no date. */
+  period?: string;
+  /** The record has no accepted date; it still counts. */
+  date_missing?: boolean;
+  /** Whether the record is added or subtracted at its size: always set on a stationary line. */
+  operator?: TraceOperator;
+  /** Who switched `operator`, when and why; present only once a reviewer has. */
+  operator_decision?: TraceDecision;
 }
 
 export interface TraceInput {
@@ -229,6 +240,10 @@ export interface TraceColumn {
   display_unit?: string;
 }
 
+/**
+ * One box of a step. A stationary line's Results holds, per gas, `results.gas.<gas>.mass` and `.co2e` (the gas's figure
+ * × share = its share-adjusted figure), and `results.gas_total`, which adds the share-adjusted CO₂e of the three gases.
+ */
 export interface TraceBlock {
   id: string;
   label: string;
@@ -323,7 +338,7 @@ export type AutomaticFigure = string | { value?: number | string | null; unit?: 
 export interface DecisionEntry {
   target: "choice" | "input";
   id: string;
-  side: "company" | "recomputed" | null;
+  side: "company" | "recomputed" | "operator" | null;
   status: string;
   reason?: string;
   message?: string;
@@ -378,8 +393,11 @@ export function decideChoice(engagementId: string, lineKey: string, choiceId: st
   return api(`${lineBase(engagementId, lineKey)}/choices/${encodeURIComponent(choiceId)}`, { method: "POST", body });
 }
 
-/** POST .../inputs/{input_id}/{side}. An input's row is "<input>/<row id>": its slash stays a path separator. */
-export function decideInput(engagementId: string, lineKey: string, inputId: string, side: "company" | "recomputed", body: InputDecisionBody): Promise<unknown> {
+/**
+ * POST .../inputs/{input_id}/{side}. An input's row is "<input>/<row id>": its slash stays a path separator.
+ * Side "operator" switches a stationary Step 1 record between + and −: an edit with the operator as `value` and a reason.
+ */
+export function decideInput(engagementId: string, lineKey: string, inputId: string, side: "company" | "recomputed" | "operator", body: InputDecisionBody): Promise<unknown> {
   const id = inputId.split("/").map(encodeURIComponent).join("/");
   return api(`${lineBase(engagementId, lineKey)}/inputs/${id}/${side}`, { method: "POST", body });
 }
@@ -479,7 +497,7 @@ export interface LineHistoryEntry {
   by: string;
   target: "choice" | "input" | "company";
   id: string;
-  side: "company" | "recomputed" | null;
+  side: "company" | "recomputed" | "operator" | null;
   /** Counts up from 1 per decided box. */
   seq: number;
   /** "accept" | "edit" | "reject" | "revert" (choosing an option is saved as an "edit"). */

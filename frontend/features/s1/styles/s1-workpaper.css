@@ -5060,10 +5060,10 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-sp-eq .s1-sp-sidecol, .s1-sp-eq .s1-sp-side { width: 7rem; }
 .s1-sp-eq .s1-sp-op { width: 1.75rem; }
 .s1-sp-eq th { overflow-wrap: anywhere; }
-.s1-sp-t1 .s1-sp-plus { width: 2.5rem; text-align: right; color: var(--ink-3); }
+.s1-sp-t1 .s1-sp-plus { width: 2.5rem; text-align: center; color: var(--ink-3); }
+.s1-sp-period { white-space: nowrap; }
 .s1-sp-eq .s1-sp-gap { width: 1rem; padding: 0; background: transparent; border: 0; }
 .s1-sp-eq .s1-sp-re td.s1-sp-gap { background: transparent; }
-.s1-sp-eq--wide th.is-result { width: 15rem; white-space: nowrap; }
 .s1-sp-re td.is-result { border-bottom: var(--hairline-width) solid var(--accent-line); border-end-start-radius: var(--radius-input); border-end-end-radius: var(--radius-input); }
 .s1-sp-addrow { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .s1-sp-addin { width: 8rem; }
@@ -5112,7 +5112,8 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-sp-pick { flex-wrap: wrap; min-width: 0; gap: var(--sp-1) var(--sp-2); overflow-wrap: anywhere; }
 .s1-sp-eq { table-layout: auto; min-width: 0; }
 .s1-sp-eq .s1-sp-sidecol, .s1-sp-eq .s1-sp-side { width: auto; min-width: 5.5rem; }
-.s1-sp-eq--wide th.is-result { width: auto; white-space: normal; }
+.s1-sp-eq--even { table-layout: fixed; min-width: 44rem; }
+.s1-sp-eq--even .s1-sp-sidecol { width: 6rem; }
 .s1-sp-eq th { overflow-wrap: normal; text-align: right; }
 .s1-sp-eq th.s1-sp-sidecol { text-align: left; }
 .s1-sp-eq td.s1-sp-v { overflow-wrap: normal; text-align: right; }

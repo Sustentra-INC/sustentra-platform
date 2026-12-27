@@ -192,7 +192,7 @@ describe("calculation panels in Verification results", () => {
 
     const step1 = block("Step 1 · Activity data");
     const headers = within(step1).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(headers).toEqual(["Record", "Company values", "Recomputed (accepted values)"]);
+    expect(headers).toEqual(["Period / Date", "Operator", "Company values", "Recomputed (accepted values)"]);
     expect(headers).not.toContain("Evidence");
     expect(headers).not.toContain("Review");
     // Reading the workbook is one button in the header, not a "+" on every record.
@@ -205,7 +205,7 @@ describe("calculation panels in Verification results", () => {
     const step3 = block("Step 3 · Emissions by gas");
     expect(step3.textContent).toContain("Emission factor source");
     expect(step3.textContent).toContain("GWP set");
-    // CH₄, N₂O and CO₂, each on one row from activity to CO₂e, with its Equation.
+    // CO₂, CH₄ and N₂O, each on one row from activity to CO₂e, with its Equation.
     expect(within(step3).getAllByText("Equation")).toHaveLength(3);
     const ch4 = within(step3).getByRole("table", { name: "Step 3 · CH₄" });
     expect(within(ch4).getAllByRole("columnheader").map((h) => h.textContent)).toContain("CH₄ (mtCO₂e)");
