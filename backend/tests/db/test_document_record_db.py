@@ -8,6 +8,7 @@ Hand-worked: natural gas is 53.06 kg CO2 per MMBtu, so 100 MMBtu is 100 x 53.06 
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 from pathlib import Path
 from typing import Any
@@ -562,6 +563,35 @@ def test_a_value_removed_from_the_record_is_taken_back_when_it_is_accepted_again
     assert heat["review_decision_id"] in gone
     standing = [d for d in decisions() if d["decision"] != "retracted" and d["review_decision_id"] not in gone]
     assert not {d["field_name"] for d in standing} & {"heat_content", "meter_number"}
+
+
+def _values_of(engagement_id: str) -> dict:
+    tree = call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member")
+    assert tree.status_code == 200, tree.text
+    return next(s["counts"] for s in tree.json()["blocks"]["supporting"]["scopes"] if s["counts"]["documents"])
+
+
+def test_a_value_cleared_before_accept_counts_nowhere_and_comes_back_on_undo(store: FakeStore) -> None:
+    """Nobody had decided the meter number the read found: cleared from the record, it is not used, not waiting, and
+    Accept all does not take it. Undo accept puts it back to review."""
+    engagement_id = make_engagement()
+    items = add_document(store, engagement_id)
+    meter = {**copy.deepcopy(next(i for i in items if i["field_name"] == "facility_name")), "field_name": "meter_number",
+             "candidate_id": f"candidate::{EVIDENCE}::{DOC}::meter_number", "normalized_value": "GM-55102"}
+    store.results[DOC][-1]["items"].append(meter)
+    before = _values_of(engagement_id)
+    record = record_of(engagement_id)["record"]
+    assert "ref-meter_number" in {p["id"] for p in record["reference"]}
+    record["reference"] = [p for p in record["reference"] if p["id"] != "ref-meter_number"]
+    put(engagement_id, record)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    counts = _values_of(engagement_id)
+    assert counts["to_review"] == 0 and counts["accepted"] == counts["values"] > 0
+    assert "meter_number" not in {d["field_name"] for d in decisions()}
+    preview = call("GET", f"{BASE}/{engagement_id}/documents/{DOC}/accept-all/preview", "a_member").json()
+    assert preview["would_accept"] == 0 and preview["held"] == {"already_decided": 6}
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    assert _values_of(engagement_id) == before
 
 
 def test_a_period_turned_into_a_date_takes_back_the_end_date(store: FakeStore) -> None:

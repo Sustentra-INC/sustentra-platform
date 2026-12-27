@@ -50,7 +50,9 @@ from backend.app.services import document_record as rec
 from backend.app.services import engagement_service, request_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
+from backend.app.services.bill_alternate import BASIS_FIELD
 from backend.app.services.reviewed_evidence import (
+    LEFT_OUT,
     REVIEWED,
     added_candidates,
     items_with_added,
@@ -280,6 +282,11 @@ def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUse
     entries: list[dict[str, Any]] = []
     present = {name for name, _value, _unit, _place in rec.decision_values(loaded.canonical, record)}
     entries += _removed_entries(loaded, present, merged, decisions, user)
+    # what the read has for the record and the record does not hold: no value to review while this Accept stands
+    left_out: dict[str, list[Any]] = {}
+    for item in loaded.record_items:
+        if item.get("field_name") in {*rec.record_fields(loaded.canonical), BASIS_FIELD} - present:
+            left_out.setdefault(str(item["field_name"]), []).append(item.get("normalized_value"))
     for field_name, value, unit, place in rec.decision_values(loaded.canonical, record):
         if not added._field_on_type(items, loaded.canonical, field_name):
             continue
@@ -306,13 +313,16 @@ def _acceptance_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUse
                 entry: dict[str, Any] = {"candidate": candidate, "reviewer_id": user.email, "org_id": org_of(user)}
                 if place is not None:  # the highlight the reviewer gave this value
                     entry["extra"] = {"reviewed_location": place}
+                if left_out and field_name == "activity_quantity":
+                    entry["extra"] = {**entry.get("extra", {}), LEFT_OUT: left_out}
                 if same and not rec._blank(item.get("normalized_value")):
                     entries.append({**entry, "decision": "accepted"})
                 else:
                     entries.append({**entry, "decision": "edited", "reviewed_value": stored_value, "reviewed_unit": unit or None})
             continue
         built = {"reviewed_location": place, "added_by_reviewer": True, "reviewer_entered": True,
-                 "added_record": target.identity, "entered_group": uuid4().hex[:12]}
+                 "added_record": target.identity, "entered_group": uuid4().hex[:12],
+                 **({LEFT_OUT: left_out} if left_out and field_name == "activity_quantity" else {})}
         candidate = target.candidate or added._new_candidate(
             document, latest, items, target, field_name, stored_value, unit, place, numbers.get(target.identity or "", None))
         entries.append({"candidate": candidate, "decision": "edited", "reviewer_id": user.email, "org_id": org_of(user),

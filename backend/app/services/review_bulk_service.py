@@ -30,6 +30,7 @@ from backend.app.services.reviewed_evidence import (
     PERIOD_FIELDS,
     group_reviewed_records,
     items_with_added,
+    outside_record,
     resolve_decisions,
     reviews_for_latest_type,
     value_counts,
@@ -190,11 +191,14 @@ def plan_accept_all(
         {"document_id": document_id, "file_name": None}, canonical, items, applying)
         if r.date_missing} if canonical in DATED_TYPES else set()
     seen: set[str] = set()
-    for item, resolved in zip(items, resolve_decisions(items, applying)):
+    decided = resolve_decisions(items, applying)
+    for item, resolved, outside in zip(items, decided, outside_record(canonical, items, decided)):
         key = str(item.get("candidate_id") or "")
         if key in seen:  # a read that repeats a candidate id: one value per id, as the decision is per id
             continue
         seen.add(key)
+        if outside:  # the document's record leaves it out: no value to review, so neither accepted nor held back
+            continue
         flags = flag_codes(item.get("validation_flags"))
         if not value_counts(str(item.get("field_name") or ""), decided=resolved.decision is not None,
                             blank=is_empty(item.get("normalized_value")),
