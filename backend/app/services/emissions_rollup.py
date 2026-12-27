@@ -409,6 +409,20 @@ def _fugitive_vector(result: calc.CategoryResult, ref: EmissionFactorReference, 
     return vector, lines
 
 
+def leave_out_excluded(result: calc.CategoryResult, ref: EmissionFactorReference) -> None:
+    """Take out of the fugitive category's total a gas outside the 7 (Claire, Q7), so the scope totals, the comparisons
+    and the roll-up give one figure. Its line keeps its own CO2e, which the roll-up shows under ``excluded``."""
+
+    counted = {line.key: line.steps[-1].result for line in result.lines
+               if ref.gas_groups(line.key, result.gwp_set or "AR5") is not None
+               or (found := find_refrigerant(line.key)) is None or found.family != "other"}
+    if len(counted) == len(result.lines):
+        return
+    result.total_co2e = sum(counted.values())
+    result.steps = [calc.Step(s.label, s.formula, {k: v for k, v in s.inputs.items() if k in counted},
+                              result.total_co2e, s.result_unit) for s in result.steps]
+
+
 def _source_states(categories: Mapping[str, calc.CategoryResult | None], open_items: Mapping[str, int],
                    absent: Mapping[str, str], ref: EmissionFactorReference, gwp_set: str | None) -> dict[str, _SourceState]:
     states: dict[str, _SourceState] = {}

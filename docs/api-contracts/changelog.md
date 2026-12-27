@@ -1,5 +1,9 @@
 # Changelog
 
+## One Scope 1 total (PRO-127, 27 Dec 2026)
+
+No migration, no new route or field. **This changes numbers on purpose**: a gas outside the 7 with an entered GWP (ammonia, a hydrocarbon, a single HFO) is no longer in `categories.fugitive_refrigerants.total_co2e`, so it is out of `scope_totals`, `comparisons`, the workpaper's Summary and everything else built on the category, as the roll-up already had it. Its line keeps its own figure and `rollup.categories.fugitive_refrigerants` shows it under `excluded`. Not changed: a refrigerant whose make-up is unknown still counts in the category and not in the roll-up.
+
 ## A blend counts its HFCs and PFCs in the accepted GWP set (PRO-126, 27 Dec 2026)
 
 No migration, no new route. **This changes numbers on purpose** (AR4 and AR6 refrigerant blends, and blends holding an HCFC or hydrocarbon that had an entered GWP).

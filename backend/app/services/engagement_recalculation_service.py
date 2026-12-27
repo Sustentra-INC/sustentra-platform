@@ -1208,6 +1208,9 @@ class EngagementRecalculationService:
         worked = {k for k in gated if categories[k] is not None}  # had evidence worked before the gate emptied it
         for name in gated:
             categories[name] = None
+        # one Scope 1 total: a gas no total counts leaves the category before anything adds it up
+        if fugitive_result := categories.get("fugitive_refrigerants"):
+            rollup.leave_out_excluded(fugitive_result, self.reference)
         totals = self._scope_totals(categories)
         for scope_name, names in SCOPE_CATEGORIES.items():
             if any(n in gated for n in names):  # a scope total never leaves out a category that waits
