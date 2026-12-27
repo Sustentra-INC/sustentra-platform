@@ -55,7 +55,7 @@ from backend.app.adapters.llm.base import (
 )
 from backend.app.adapters.llm.factory import get_llm
 from backend.app.api import documents as documents_api
-from backend.app.api.engagements import _visible, require_open_engagement, settings_too_large
+from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api import evidence_tree as evidence_tree_api
 from backend.app.api.evidence_tree import document_decisions
 from backend.app.api.company_column import WORKBOOK_KINDS
@@ -462,8 +462,8 @@ _WORKBOOK_ROWS: dict[tuple[str, str], list[dict[str, Any]]] = {}
 _WORKBOOK_ROWS_MAX = 128
 
 
-def _workbook_rows(document: dict[str, Any]) -> list[dict[str, Any]]:
-    """The facility rows of one stored workbook (none for any other file, or one that cannot be read)."""
+def _workbook_rows(document: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The facility rows of one stored workbook (none for any other file); None for a workbook that cannot be read."""
 
     try:
         storage = documents_api.current_upload_service().storage_service
@@ -478,6 +478,8 @@ def _workbook_rows(document: dict[str, Any]) -> list[dict[str, Any]]:
         key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri))
         if key not in _WORKBOOK_ROWS:
             grid = company_locator.parse_workbook(path, document_id, document.get("mime_type"))
+            if not grid.sheets:  # the parser answers a damaged file with no cells
+                raise ValueError("no cells")
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
             _WORKBOOK_ROWS[key] = facility_list.from_grid(grid, document_id, document.get("file_name"))
@@ -485,7 +487,7 @@ def _workbook_rows(document: dict[str, Any]) -> list[dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
         logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",
                                             document.get("document_id"), type(exc).__name__)
-        return []
+        return None
 
 
 async def _loaded(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> Any:
@@ -506,13 +508,23 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
     """The company's facility list as its documents give it (``services/facility_list``). Set-aside documents are not
     read; a workbook is read when it is a summary document (Block 1 types and facility lists)."""
 
-    docs = list(loaded.docs) if loaded is not None else []
+    if loaded is None:  # not "the documents list nothing": nothing is suggested from what is left
+        return facility_list.suggest([], [], [], [])
+    docs = list(loaded.docs)
     tables: list[dict[str, Any]] = []
+    unread = 0
     for doc in docs:
         if doc.canonical_type_id in calculation_lines.SUMMARY_TYPES or doc.canonical_type_id in facility_list.LIST_TYPES:
-            tables += await run_in_threadpool(_workbook_rows, doc.document)
+            rows = await run_in_threadpool(_workbook_rows, doc.document)
+            unread += rows is None
+            tables += rows or []
+    settings = engagement.get("settings") or {}
+    # The reviewer's edits before Accept count as existing facilities, so they survive a change in the documents.
+    draft = (settings.get(facility_list.DRAFT_KEY) or {}).get("facilities") or []
+    edited = {f.get("facilityId") for f in draft}
+    existing = [*draft, *(f for f in setup_facilities(settings) if not f.get("facilityId") or f["facilityId"] not in edited)]
     return facility_list.suggest(facility_list.from_records(docs), tables, facility_list.from_entities(stored),
-                                 setup_facilities(engagement.get("settings")))
+                                 existing, unread)
 
 
 def _facility_list_view(suggestion: dict[str, Any], settings: dict[str, Any] | None) -> dict[str, Any]:
@@ -688,6 +700,9 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], body: Facil
 
     if body is None or body.facilities is None or body.signature != suggestion["signature"]:
         raise _list_changed()
+    if suggestion["too_large"] or facility_list.size_of(body.facilities) > facility_list.MAX_LIST_BYTES:
+        raise HTTPException(status_code=422, detail={"code": "facility_list_too_large", "message": (
+            "The facility list is over the size limit, so it can't be accepted.")})
     suggested = {f["facilityId"]: f for f in suggestion["facilities"]}
     chosen = body.facilities
     given = [str(f.get("facilityId")) for f in chosen]
@@ -703,10 +718,8 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], body: Facil
         raise HTTPException(status_code=422, detail="Every facility needs a name.")
     out = {k: v for k, v in settings.items() if k != facility_list.DRAFT_KEY}
     out["facilities"] = facilities
-    out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now())}
-    if settings_too_large(out):
-        raise HTTPException(status_code=422, detail={"code": "facility_list_too_large", "message": (
-            "The facility list is too large to save. Remove some facilities and accept again.")})
+    out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
+                                       "names_only": suggestion["names_only"]}
     return out
 
 
@@ -753,7 +766,9 @@ async def accept_facility_shares(
         ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
     return {**consolidation_basis.list_view(approach, settings, basis),
-            "facilities": settings.get("facilities") or []}
+            "facilities": settings.get("facilities") or [],
+            # which list was accepted: a later save sends it back with the facilities (``facility_list.keep_accepted``)
+            "accepted_list": settings.get(facility_list.ACCEPTED_KEY)}
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/{field_id}/edit", response_model=dict[str, Any])

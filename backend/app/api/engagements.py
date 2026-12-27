@@ -28,7 +28,13 @@ from backend.app.api.engagement_access import require_engagement_access
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import category_lock, client_portal_service, engagement_member_service, engagement_service
+from backend.app.services import (
+    category_lock,
+    client_portal_service,
+    engagement_member_service,
+    engagement_service,
+    facility_list,
+)
 from backend.app.services.calculation_lines import assign_group_ids, check_new_lines
 from backend.app.services.engagement_recalculation_service import (
     setup_facilities,
@@ -86,8 +92,12 @@ SETTINGS_KEYS = frozenset(
 ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories",
                          "facilityShares", "facilityList")
 MAX_SETTINGS_BYTES = 64 * 1024
-MAX_DRAFT_BYTES = 64 * 1024  # the unaccepted edits of the suggested facility list (PRO-121)
-MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024  # a cheap guard before the setup keys are processed
+# PRO-121: the facility list and the reviewer's edits of the suggested one each have their own cap, apart from the 64 KB.
+FACILITY_SETTINGS = ("facilities", facility_list.DRAFT_KEY)
+FACILITY_LIST_TOO_LARGE = {"code": "facility_list_too_large",
+                           "message": "The facility list is over the size limit, so it can't be saved."}
+# a cheap guard before the setup keys are processed
+MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024 + len(FACILITY_SETTINGS) * facility_list.MAX_LIST_BYTES
 _NOT_FOUND = HTTPException(status_code=404, detail="Engagement not found.")
 
 
@@ -102,7 +112,8 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
     # The reviewers' lines change only through the Evidence actions (api/evidence_actions.py), which
     # lock the engagement, check the line and write an audit event. Whatever a save sends for them is
     # dropped here, so a stale Setup autosave can never delete, rename or bring back a line.
-    value = {k: v for k, v in value.items() if k not in ACTION_OWNED_SETTINGS}
+    # Only which facility list the save was made from is kept, to tell a save prepared before an Accept (PRO-121).
+    value = {k: v for k, v in value.items() if k not in ACTION_OWNED_SETTINGS or k == facility_list.ACCEPTED_KEY}
     unknown = sorted(set(value) - SETTINGS_KEYS)
     if unknown:
         raise ValueError(f"unknown settings: {', '.join(unknown)}")
@@ -114,8 +125,6 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
         validate_facilities(value["facilities"])
     if value.get("facilityDraft") is not None:
         draft = value["facilityDraft"]
-        if len(json.dumps(draft)) > MAX_DRAFT_BYTES:  # its own cap: not part of the 64 KB of the settings
-            raise ValueError("facilityDraft is too large")
         if not isinstance(draft, dict) or not isinstance(draft.get("signature"), str):
             raise ValueError("facilityDraft must hold the suggested list's signature and facilities")
         validate_facilities(draft.get("facilities"))
@@ -278,6 +287,8 @@ async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: 
         if exc.entry is not None:
             raise SetupEntryHTTPException(exc.code, exc.entry) from exc
         raise HTTPException(status_code=422, detail=exc.code) from exc
+    if any(facility_list.size_of(out.get(key)) > facility_list.MAX_LIST_BYTES for key in FACILITY_SETTINGS):
+        raise HTTPException(status_code=422, detail=FACILITY_LIST_TOO_LARGE)
     # The 64 KB cap is checked on what will be stored (ids, mirrors and flags included).
     if settings_too_large(out):
         raise HTTPException(status_code=422, detail="settings_too_large")
@@ -285,15 +296,15 @@ async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: 
 
 
 def settings_too_large(settings: dict[str, Any]) -> bool:
-    """Whether the settings are over the 64 KB cap (without what the actions own and the facility list's draft)."""
+    """Whether the settings are over the 64 KB cap (without what the actions own and the facility list)."""
 
-    uncounted = (*ACTION_OWNED_SETTINGS, "facilityDraft")
+    uncounted = (*ACTION_OWNED_SETTINGS, *FACILITY_SETTINGS)
     return len(json.dumps({k: v for k, v in settings.items() if k not in uncounted})) > MAX_SETTINGS_BYTES
 
 
 def _check_no_new_facility(settings: dict[str, Any], stored: dict[str, Any] | None) -> None:
-    """PRO-121: facilities only come from the company's list, so a save may edit or remove a stored facility, never
-    add one (which also stops a save from a stale page bringing back a list an Accept replaced)."""
+    """PRO-121: facilities only come from the company's list, so while none is accepted a save may edit or remove a
+    stored facility, never add one. (After an Accept: ``facility_list.keep_accepted``.)"""
 
     def ids(of: dict[str, Any] | None) -> Counter[str]:  # one without an id (legacy) may still be renamed
         return Counter(str(f.get("facilityId") or "") for f in (of or {}).get("facilities") or [] if isinstance(f, dict))
@@ -430,7 +441,8 @@ async def create_engagement(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
     assert user.org_id is not None  # s1_writer excludes provider_admin
-    settings = await _prepare_settings(db, payload.settings, user.org_id)
+    settings = await _prepare_settings(
+        db, {k: v for k, v in payload.settings.items() if k != facility_list.ACCEPTED_KEY}, user.org_id)
     _give_group_ids(settings, None)
     row = await engagement_service.create_engagement(
         db,
@@ -476,6 +488,7 @@ async def update_engagement(
     changes = payload.model_dump(exclude_unset=True)
     if "settings" in changes:  # the evidence actions change lines too: take turns, and keep the lines they saved
         current = await engagement_service.lock_engagement(db, engagement_id) or current
+        made_from = changes["settings"].get(facility_list.ACCEPTED_KEY)
         changes["settings"] = {k: v for k, v in changes["settings"].items() if k not in ACTION_OWNED_SETTINGS}
         for kept_key in ACTION_OWNED_SETTINGS:
             kept = (current.get("settings") or {}).get(kept_key)
@@ -495,7 +508,11 @@ async def update_engagement(
     if not changes:
         return await _out_with_portal(db, current)
     if "settings" in changes:
-        _check_no_new_facility(changes["settings"], current.get("settings"))
+        if facility_list.accepted_of(current.get("settings")) is not None:
+            changes["settings"] = facility_list.keep_accepted(
+                {**changes["settings"], facility_list.ACCEPTED_KEY: made_from}, current["settings"])
+        else:
+            _check_no_new_facility(changes["settings"], current.get("settings"))
         changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
                                                       current.get("settings"), current["id"])
     _give_group_ids(changes.get("settings"), current.get("settings"))

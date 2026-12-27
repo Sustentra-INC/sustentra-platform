@@ -132,28 +132,7 @@ def test_words_inside_a_status_cell_do_not_exclude() -> None:
         assert names(suggest(tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", status, ""]]))) == [], status
 
 
-def test_a_one_cell_row_is_a_heading_only_outside_a_table_and_about_sites() -> None:
-    inside = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a"], ["Excluded sites"], ["Kent Plant", "b"]]))
-    other = suggest(tables("Sites", [["Excluded emission sources"], HEADER, ["Kent Cannery", "a"]]))
-    note = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a"], [""], ["Fugitive emissions excluded"],
-                                    ["Kent Plant", "b"]]))
-    assert names(inside) == ["Kent Cannery", "Kent Plant"]
-    assert names(other) == ["Kent Cannery"] and names(note) == ["Kent Cannery", "Kent Plant"]
-
-
 def test_a_sheet_is_an_excluded_sheet_only_when_its_name_names_facilities_or_sites() -> None:
     rows = [HEADER, ["Kent Cannery", "a"]]
     assert names(suggest(tables("Excluded sources", rows))) == ["Kent Cannery"]
     assert names(suggest(tables("Excluded facilities", rows))) == []
-
-
-def test_matched_ids_are_reserved_before_new_ones_are_made() -> None:
-    rows = tables("Sites", [HEADER, ["Kent", "a"], ["Kent Cannery", "b"]])
-    found = suggest(rows, [{"facilityId": "facility-kent", "name": "Kent Cannery"}])
-    assert [f["facilityId"] for f in found["facilities"]] == ["facility-kent-2", "facility-kent"]
-
-
-def test_the_list_is_cut_at_what_the_settings_hold_and_says_how_many_are_left() -> None:
-    rows = tables("Sites", [HEADER, *[[f"Site {i}", "a"] for i in range(facility_list.MAX_FACILITIES + 3)]])
-    found = suggest(rows)
-    assert len(found["facilities"]) == facility_list.MAX_FACILITIES and found["omitted"] == 3

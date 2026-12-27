@@ -16,6 +16,7 @@ import {
   editField,
   getMethodologyReview,
   acceptFacilityShares,
+  type AcceptedFacilities,
   autoReadActive,
   rejectField,
   revealField,
@@ -1234,6 +1235,12 @@ export function BackendMethodologyReview({
     gridRegions?: { code: string; name: string }[];
     lookupZip?: (zip: string) => Promise<string[]>;
     readOnly?: boolean;
+    /** Waits for the page's saves to finish; false when the facilities on the page are not what the server has. */
+    settle?: () => Promise<boolean>;
+    /** The list the server put in place on Accept: the page's copy, and any save still waiting, take it. */
+    onAccepted?: (done: AcceptedFacilities) => void;
+    /** The Accept was refused: the page reads the engagement again (someone else may have accepted the list). */
+    onRefused?: () => void;
     /** Whether the facility edits are saved, and why not: the same line Engagement setup showed. */
     save?: SetupSaveInfo;
   };
@@ -1490,9 +1497,14 @@ export function BackendMethodologyReview({
                   onOpenDocument={onOpenDocument}
                   onAccept={(suggested) =>
                     void act(async () => {
-                      const done = await acceptFacilityShares(engagementId, suggested);
-                      // The server replaced the list: the page's copy follows, so a later save keeps it.
-                      if (suggested && done.facilities) facilities.onChange({ ...facilities.engagement, facilities: done.facilities, facilityDraft: undefined });
+                      const settled = (await facilities.settle?.()) ?? true;
+                      // The shares accepted are the saved ones; a suggested list is sent whole.
+                      if (!suggested && !settled) throw new Error("Your last changes aren't saved yet. Save them, then accept.");
+                      const done = await acceptFacilityShares(engagementId, suggested).catch((error: unknown) => {
+                        facilities.onRefused?.();
+                        throw error;
+                      });
+                      if (suggested) facilities.onAccepted?.(done);
                     })
                   }
                 />

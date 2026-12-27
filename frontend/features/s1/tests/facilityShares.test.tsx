@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { FacilityShares } from "../api/methodologyReview";
+import type { FacilityList, FacilityShares } from "../api/methodologyReview";
 import { FacilitiesEditor, facilityAnchor } from "../components/FacilitiesEditor";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, FacilityOption } from "../types/engagement";
@@ -141,19 +141,37 @@ describe("The company's facility list (PRO-121)", () => {
 });
 
 describe("An accepted company list (PRO-121)", () => {
-  it("keeps the names and offers no Remove; shares and numbers stay editable", () => {
+  const accepted = { signature: "s1", at: "2026-12-27T10:00:00Z" };
+  const show = (list: Partial<FacilityList>, engagement: Partial<EngagementConfig> = {}) =>
     render(
       <FacilitiesEditor
-        engagement={{ ...engagementConfig, facilities: [CANNERY] }}
+        engagement={{ ...engagementConfig, facilities: [CANNERY], facilityList: accepted, ...engagement }}
         onChange={() => {}}
-        shares={{ approach: "Equity Share", state: "accepted", rows: [] }}
-        list={{ state: "accepted", signature: "s1", facilities: [], excluded: [] }}
+        shares={{ approach: "Equity Share", state: "pending", rows: [] }}
+        list={{ state: "accepted", signature: "s1", facilities: [], excluded: [], ...list }}
+        onAccept={() => {}}
       />,
     );
+
+  it.each(["accepted", "none"] as const)("keeps the names and offers no Remove (documents: %s); shares and numbers stay editable", (state) => {
+    show({ state });
     expect((screen.getByLabelText("Facility name") as HTMLInputElement).readOnly).toBe(true);
     expect(screen.queryByRole("button", { name: "Remove Kent Cannery" })).toBeNull();
     expect((screen.getByLabelText("Share (Equity Share), Kent Cannery") as HTMLInputElement).readOnly).toBe(false);
     expect(screen.getByLabelText("Add account number")).toBeTruthy();
+  });
+
+  it("says how many rows and documents could not be read", () => {
+    show({ unread: 1, unread_documents: 2 });
+    expect(screen.getByText("1 row in the company's documents could not be read.")).toBeTruthy();
+    expect(screen.getByText("2 documents could not be read.")).toBeTruthy();
+  });
+
+  it("does not offer Accept for a list over the limit, and says so", () => {
+    const source = { documentId: "d", fileName: "List.xlsx", quote: "Kent" };
+    show({ state: "pending", too_large: true, facilities: [{ ...CANNERY, source }] });
+    expect(screen.getByText("The facility list is over the size limit, so it can't be accepted.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   });
 });
 

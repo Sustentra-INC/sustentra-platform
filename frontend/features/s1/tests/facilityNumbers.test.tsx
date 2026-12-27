@@ -113,6 +113,14 @@ describe("facility numbers: matching", () => {
     expect(matchByIdentifier("4417-2290-31", "E-1", [KC, STL]).facility).toBeNull();
     expect(sharedNumbers([KC, STL])).toEqual([]);
   });
+
+  it("finds a shared number however it is spaced, in a list of 500 facilities, without comparing every pair", () => {
+    const list = Array.from({ length: 500 }, (_, i) => ({ ...KC, facilityId: `F${i}`, accountNumbers: Array.from({ length: 6 }, (_, n) => `4417-${i}-${n}00`) }));
+    list[499].accountNumbers = ["4417 0 000", "44170100"];
+    const started = performance.now();
+    expect(sharedNumbers(list).map((s) => [s.value, s.facilityIds])).toEqual([["4417-0-000", ["F0", "F499"]], ["4417-0-100", ["F0", "F499"]]]);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
 });
 
 function Harness({ initial }: { initial: FacilityOption[] }) {

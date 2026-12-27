@@ -56,6 +56,14 @@ export interface TeamMember {
   userId?: string;
 }
 
+/** The record of the facility list's Accept, written by the server. */
+export interface AcceptedFacilityList {
+  signature: string;
+  by?: string;
+  at: string;
+  names_only?: boolean;
+}
+
 export interface EngagementConfig {
   clientName: string;
   engagementId: string;
@@ -68,6 +76,9 @@ export interface EngagementConfig {
   facilities: FacilityOption[];
   /** PRO-121: the reviewer's edits of the suggested facility list before its Accept. */
   facilityDraft?: { signature: string; facilities: FacilityOption[] };
+  /** PRO-121: which of the company's lists `facilities` was accepted from (the server's record). Sent back with
+   *  `facilities`, so the server can tell a save prepared before an Accept and keep the accepted list. */
+  facilityList?: AcceptedFacilityList;
   regulation: string;
   conclusionType: string;
   assuranceLevel: string;

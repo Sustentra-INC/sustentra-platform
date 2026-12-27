@@ -67,7 +67,7 @@ import { BackendVerificationResults } from "../components/BackendVerificationRes
 import { BackendPageView } from "../components/BackendPageView";
 import { DocumentContentView } from "../components/DocumentContentView";
 import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } from "../components/SummaryDocumentReview";
-import type { SourceAt } from "../api/methodologyReview";
+import type { AcceptedFacilities, SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
 import { BackendDashboard } from "../components/BackendDashboard";
 import { coverageRules } from "../fixtures/verification/coverageRules";
@@ -95,6 +95,7 @@ import {
   adoptSavedEntries,
   createEngagement,
   engagementFromBackend,
+  facilitiesSaved,
   getEngagement,
   setupSaveChangesNothing,
   setupSaveError,
@@ -103,6 +104,7 @@ import {
   pickEngagement,
   rememberEngagement,
   saveEngagement,
+  withLaterFacilityList,
   type BackendEngagement,
 } from "../api/engagements";
 import { useBackendRequestsStore } from "../requests/backendRequestsStore";
@@ -929,7 +931,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setSetupSave((current) => (current.savedAt ? { ...current, state: "saved", message: null } : current));
   }
 
-  async function persistEngagement(config: EngagementConfig) {
+  /** Every Setup save still on its way, for `settleSaves`. */
+  const runningSaves = useRef(new Set<Promise<void>>());
+
+  function persistEngagement(config: EngagementConfig): Promise<void> {
+    const save = sendEngagement(config).finally(() => runningSaves.current.delete(save));
+    runningSaves.current.add(save);
+    return save;
+  }
+
+  async function sendEngagement(config: EngagementConfig) {
     // Each section saves on its own: one that cannot be saved yet keeps its last saved value in this save, and the
     // rest go through. (The vehicle groups hold themselves back in SetupVehicleGroups.)
     const { payload, problems } = setupSavePayload(config, savedConfigOf(config.engagementId));
@@ -994,6 +1005,34 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
+  /** Sends what is waiting to be saved and waits for every save on its way. False when the facilities on the page are
+   *  still not the ones the server has (a save failed). */
+  async function settleSaves(): Promise<boolean> {
+    const page = pendingSave.current ?? engagement;
+    if (pendingSave.current ?? failedSave.current) saveSetupNow();
+    while (runningSaves.current.size) await Promise.allSettled([...runningSaves.current]);
+    const row = lastAnswer.current.get(page.engagementId);
+    return !row || facilitiesSaved(page, row);
+  }
+
+  /** The facility list an Accept put in place, on the page and in any save still waiting: without it, that save would
+   *  carry the list from before the Accept. */
+  function takeAcceptedList(engagementId: string, done: AcceptedFacilities) {
+    if (!stillOpen(engagementId) || !done.facilities) return;
+    const take = (config: EngagementConfig): EngagementConfig => ({
+      ...config, facilities: done.facilities!, facilityList: done.facilityList, facilityDraft: undefined,
+    });
+    setEngagement(take);
+    if (pendingSave.current) pendingSave.current = take(pendingSave.current);
+    if (failedSave.current) failedSave.current = take(failedSave.current);
+    const row = lastAnswer.current.get(engagementId);
+    if (row) {
+      const { facilityDraft: _accepted, ...settings } = row.settings ?? {};
+      void _accepted;
+      takeAnswer({ ...row, settings: { ...settings, facilities: done.facilities, facilityList: done.facilityList } });
+    }
+  }
+
   /** The engagement as the server last had it, or null if it is not known yet. */
   function savedConfigOf(engagementId: string): EngagementConfig | null {
     const row = lastAnswer.current.get(engagementId);
@@ -1050,17 +1089,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     });
   }
 
-  // Engagement setup reads a fresh copy of the engagement when it opens (not the list's copy). Edits still waiting
-  // to save win: the answer then only becomes the base of that save.
+  // Engagement setup, and Methodology review for its facility list, read a fresh copy of the engagement when they open
+  // (not the list's copy). Edits still waiting to save win: the answer then only becomes the base of that save.
+  const [readAgain, setReadAgain] = useState(0);
   useEffect(() => {
     const id = engagement.engagementId;
-    if (activeView.name !== "setup" || !id) return;
+    if ((activeView.name !== "setup" && activeView.name !== "methodology") || !id) return;
     let active = true;
     getEngagement(id)
       .then((row) => {
         if (!active || !stillOpen(id)) return;
         takeAnswer(row);
-        if (!pendingSave.current) setEngagement((current) => (current.engagementId === id ? withAnswer(current, row) : current));
+        if (!pendingSave.current && !savesInFlight.current)
+          // An answer read before an Accept does not bring back the list it replaced.
+          setEngagement((current) => (current.engagementId === id ? withLaterFacilityList(withAnswer(current, row), current) : current));
       })
       .catch((error: unknown) => {
         if (!active || handleSessionEnded(error)) return;
@@ -1070,8 +1112,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads once per opening of Setup for this engagement
-  }, [activeView.name, engagement.engagementId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads once per opening of either page for this engagement
+  }, [activeView.name, engagement.engagementId, readAgain]);
 
   /** Saves the recalculation inputs now, folding in any Setup edit still waiting to save. */
   async function saveRecalculationInputs(recalculation: RecalculationSettings) {
@@ -1091,7 +1133,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const next = requested;
     const row = await saveEngagement(next, lastAnswer.current.get(next.engagementId)?.settings);
     takeAnswer(row);
-    setEngagement(next);
+    setEngagement(withLaterFacilityList(next, engagementFromBackend(row)));
     adoptSavedGroups(row);
     setSignoffsNudge((n) => n + 1);
   }
@@ -2349,6 +2391,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               gridRegions: dataMode === "backend" ? gridRegions : undefined,
               lookupZip: dataMode === "backend" ? lookupEgridZip : undefined,
               readOnly: setupReadOnly,
+              settle: settleSaves,
+              onRefused: () => setReadAgain((n) => n + 1),
+              onAccepted: (done) => takeAcceptedList(engagement.engagementId, done),
               save: engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined,
             }}
             followUp={{

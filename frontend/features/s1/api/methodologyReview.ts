@@ -1,4 +1,5 @@
 import type { FacilityOption } from "../types";
+import type { AcceptedFacilityList } from "../types/engagement";
 import { api } from "../../../lib/api";
 import { NO_REASON, type AiExplanation } from "./aiExplanation";
 
@@ -288,8 +289,12 @@ export interface FacilityList {
   facilities: SuggestedFacility[];
   /** Facilities the company lists as out of scope: not in the list. */
   excluded: { name: string }[];
-  /** Facilities the documents list beyond what the list holds. */
-  omitted?: number;
+  /** Rows of the documents' lists that could not be read as a facility. */
+  unread?: number;
+  /** Workbooks that could not be read at all. */
+  unread_documents?: number;
+  /** The list is over the size limit, so it cannot be accepted. */
+  too_large?: boolean;
 }
 
 export interface MethodologyReviewData {
@@ -375,14 +380,20 @@ function readFacilityList(wire: WireFacilityList): FacilityList {
   };
 }
 
+/** The facility list after an Accept, and the server's record of which list it is. */
+export interface AcceptedFacilities {
+  facilities?: FacilityOption[];
+  facilityList?: AcceptedFacilityList;
+}
+
 /** The one Accept for the whole facility list: with the suggested list, it takes over the facility list (the answer's
  *  `facilities`). A 409 (no approach accepted, a share missing, the list changed) throws an ApiError with the server's sentence. */
 export async function acceptFacilityShares(
   engagementId: string,
   suggested?: { signature: string; facilities: FacilityOption[] }
-): Promise<FacilityShares & { facilities?: FacilityOption[] }> {
-  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[] }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: suggested ?? {} });
-  return { ...readFacilityShares(wire), ...(wire.facilities ? { facilities: wire.facilities } : {}) };
+): Promise<FacilityShares & AcceptedFacilities> {
+  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: suggested ?? {} });
+  return { ...readFacilityShares(wire), ...(wire.facilities ? { facilities: wire.facilities } : {}), ...(wire.accepted_list ? { facilityList: wire.accepted_list } : {}) };
 }
 
 /** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */

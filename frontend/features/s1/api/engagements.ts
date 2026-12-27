@@ -41,6 +41,7 @@ export const SETTINGS_KEYS = [
   "recalculation",
   "outOfScopeDataPoints",
   "facilityDraft",
+  "facilityList",
 ] as const satisfies readonly (keyof EngagementConfig)[];
 
 /** Read from `settings` but never sent back. The reviewers' Evidence lines change only through the Evidence
@@ -49,7 +50,7 @@ const READ_ONLY_KEYS = ["evidenceLines", "evidenceFolders", "evidenceLevel2Names
 
 /** Kept by the server whatever a save sends (changed only by their own routes), and the key it derives itself. A save
  *  leaves them out: the server keeps the stored ones. */
-const NOT_SENT = ["evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories", "materialityThresholdPct"];
+const NOT_SENT = ["evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories", "facilityShares", "materialityThresholdPct"];
 
 /** Most client contacts an engagement can have (the API refuses more). */
 export const MAX_CONTACTS = 25;
@@ -219,8 +220,9 @@ export function saveEngagement(config: EngagementConfig, base?: Record<string, u
  * initials. Used while newer edits are waiting, so they keep what is typed and send the ids back next time (a new
  * contact without its id would be sent again as new). Contacts match by email, members by login.
  */
-export function adoptSavedEntries(config: EngagementConfig, row: BackendEngagement): EngagementConfig {
+export function adoptSavedEntries(page: EngagementConfig, row: BackendEngagement): EngagementConfig {
   const saved = engagementFromBackend(row);
+  const config = withLaterFacilityList(page, saved);
   const contactByEmail = new Map((saved.clientContacts ?? []).map((c) => [c.email.toLowerCase(), c]));
   const memberByLogin = new Map((saved.engagementTeam ?? []).map((m) => [m.login?.toLowerCase(), m]));
   const contacts = config.clientContacts?.map((c) => (c.id ? c : { ...c, id: contactByEmail.get(c.email.trim().toLowerCase())?.id }));
@@ -234,6 +236,17 @@ export function adoptSavedEntries(config: EngagementConfig, row: BackendEngageme
     ...(contacts ? { clientContacts: contacts.map((c) => (c.id ? c : withoutId(c))), clientContact: contacts[0] } : {}),
     ...(team ? { engagementTeam: team } : {}),
   };
+}
+
+/** `config` with the facility list of `other` when that one was accepted later (here or in another tab). */
+export function withLaterFacilityList(config: EngagementConfig, other: EngagementConfig): EngagementConfig {
+  if ((other.facilityList?.at ?? "") <= (config.facilityList?.at ?? "")) return config;
+  return { ...config, facilities: other.facilities, facilityList: other.facilityList, facilityDraft: other.facilityDraft };
+}
+
+/** Whether the facilities on the page are the ones the server last answered with. */
+export function facilitiesSaved(config: EngagementConfig, row: BackendEngagement): boolean {
+  return sameShape(config.facilities) === sameShape(row.settings?.facilities ?? []);
 }
 
 function withoutId(contact: ClientContact): ClientContact {
@@ -296,7 +309,7 @@ export function setupSaveError(error: unknown): SetupSaveError | null {
   }
   // R-6: a data scope the server refuses ({code, message}); its sentence shows as sent.
   const refusal = detail as { code?: unknown; message?: unknown } | null | undefined;
-  if (refusal && (refusal.code === "scope3_not_available" || refusal.code === "data_scope_invalid") && typeof refusal.message === "string") {
+  if (refusal && ["scope3_not_available", "data_scope_invalid", "facility_list_too_large"].includes(String(refusal.code)) && typeof refusal.message === "string") {
     return { place: "page", message: refusal.message };
   }
   return { place: "page", message: error.detail };

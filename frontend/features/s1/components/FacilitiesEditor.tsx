@@ -108,8 +108,9 @@ export function FacilitiesEditor({
   onOpenDocument?: (documentId: string, at?: SourceAt) => void;
 }) {
   const pending = list?.state === "pending";
-  // An accepted list is the company's: its names stand, and a change to the list comes with a new suggestion.
-  const locked = list?.state === "accepted";
+  // An accepted list is the company's: its names stand, and a change to the list comes with a new suggestion. It stays
+  // so when its documents are removed or cannot be read.
+  const locked = !pending && Boolean(engagement.facilityList);
   const draft = engagement.facilityDraft;
   const facilities: FacilityOption[] = !pending
     ? engagement.facilities
@@ -220,13 +221,16 @@ export function FacilitiesEditor({
             ))}
           </ul>
         ) : null}
-        {pending && list.omitted ? (
-          <span className="s1-muted">{list.omitted} more facilities in the company&apos;s documents don&apos;t fit in this list.</span>
+        {list?.unread ? <span className="s1-muted">{list.unread === 1 ? "1 row" : `${list.unread} rows`} in the company&apos;s documents could not be read.</span> : null}
+        {list?.unread_documents ? (
+          <span className="s1-muted">{list.unread_documents === 1 ? "1 document" : `${list.unread_documents} documents`} could not be read.</span>
         ) : null}
         {!facilities.length && list ? <p className="s1-mr-none">Not detected</p> : null}
         {shares && facilities.length ? (
           shares.state === "no_approach" ? (
             pending ? <span className="s1-muted">Accept the organizational boundary approach first.</span> : null
+          ) : pending && list.too_large ? (
+            <span className="s1-muted">The facility list is over the size limit, so it can&apos;t be accepted.</span>
           ) : !pending && shares.state === "accepted" ? (
             <span className="s1-fac__share-state">Accepted</span>
           ) : onAccept ? (
