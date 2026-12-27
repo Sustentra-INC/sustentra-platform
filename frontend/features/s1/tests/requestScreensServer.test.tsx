@@ -779,6 +779,8 @@ describe("Evidence waits for the server", () => {
   const otherBill = manufacturerEvidence.find((e) => e.detectedType === "Electricity bill" && e.disposition === "active" && e !== bill)!;
 
   const menuAction = (name: string, filename = bill.filename) => {
+    // Add to request is a button on the row; everything else is in its menu.
+    if (name === "Add to requests") return fireEvent.click(screen.getByRole("button", { name: `Add to request for ${filename}` }));
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${filename}` }));
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name }));
   };

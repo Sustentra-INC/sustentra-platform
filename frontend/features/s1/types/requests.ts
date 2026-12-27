@@ -23,7 +23,7 @@ export const REQUEST_TYPES: ReadonlyArray<{ value: RequestType; label: string }>
 ];
 
 /** Where an ask was raised. Enough to render the Item cell and link back. */
-export type AskOrigin = "workspace_document" | "review_value" | "expected_item" | "data_point" | "methodology_row" | "requests_tab";
+export type AskOrigin = "workspace_document" | "review_value" | "expected_item" | "data_point" | "methodology_row" | "requests_tab" | "calculation_line";
 
 export interface AskSource {
   origin: AskOrigin;
@@ -39,6 +39,8 @@ export interface AskSource {
   sourcePage?: number | null;
   /** How the raised-from item arrived (for the modal header line). */
   arrival?: string | null;
+  /** `calculation_line` only: the key of the line the ask was raised from. */
+  lineKey?: string | null;
 }
 
 export type AskState = "not_yet_sent" | "requested" | "resolved" | "withdrawn";
