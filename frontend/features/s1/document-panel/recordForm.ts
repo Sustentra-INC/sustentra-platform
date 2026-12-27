@@ -3,7 +3,7 @@
  * the state is `useDocumentRecord.ts`, the calls are `recordClient.ts`.
  */
 import type { ReviewValue } from "../types/review";
-import type { DocumentRecord, OtherValueType, RecordFields, RecordLocation, RecordPair } from "./recordClient";
+import type { DocumentRecord, OtherValueType, RecordAnswer, RecordFields, RecordLocation, RecordPair } from "./recordClient";
 
 export interface FormPair {
   number: string;
@@ -58,8 +58,9 @@ export function newId(prefix: "v" | "r"): string {
 
 /** As the server reads a number: digits, a decimal point, thousands commas in groups of three. */
 const PLAIN_NUMBER = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
-export const isNumberText = (text: string) => PLAIN_NUMBER.test(text.trim());
-const toNumber = (text: string) => (isNumberText(text) ? Number(text.trim().replace(/,/g, "")) : NaN);
+/** `credit`: the document's own figure is negative, so a minus sign is one too. */
+export const isNumberText = (text: string, credit = false) => PLAIN_NUMBER.test(credit ? text.trim().replace(/^-/, "") : text.trim());
+const toNumber = (text: string) => (isNumberText(text, true) ? Number(text.trim().replace(/,/g, "")) : NaN);
 const sameNumber = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 const sameWord = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -130,22 +131,45 @@ const SLOT_OF_FIELD: Record<string, string> = {
   distance: "distance",
 };
 
+/** The readings of the records the document's record holds. */
+export function readingsOfRecord(readings: ReviewValue[], answer: Pick<RecordAnswer, "other_records" | "reference_records"> | null): ReviewValue[] {
+  const others = new Set([...(answer?.other_records ?? []), ...(answer?.reference_records ?? [])]);
+  return others.size ? readings.filter((v) => v.recordIndex == null || !others.has(v.recordIndex)) : readings;
+}
+
+/** The values that may be a negative number, as the server allows one: those that are on the record now, or as they were
+ *  read (a credit). Named "quantity", "second", or an other value's type. */
+export function creditsOf(record: DocumentRecord, readings: ReviewValue[]): Set<string> {
+  const negative = (value: unknown) => toNumber(String(value ?? "")) < 0;
+  const out = new Set<string>();
+  if (negative(record.quantity.number)) out.add("quantity");
+  if (negative(record.quantity_second?.number)) out.add("second");
+  for (const o of record.other_values) if (negative(o.number)) out.add(o.type);
+  for (const v of readings) {
+    const slot = SLOT_OF_FIELD[v.methodologyFieldId ?? ""];
+    if (slot && !v.missing && negative(v.value)) out.add(slot);
+  }
+  return out;
+}
+
 function printedPairs(readings: ReviewValue[]): PrintedPair[] {
   return readings.flatMap((v) => {
     const slot = SLOT_OF_FIELD[v.methodologyFieldId ?? ""];
     const value = toNumber(v.value);
     if (!slot || v.missing || !Number.isFinite(value)) return [];
     const raw = (v.rawText ?? "").trim();
-    if (v.asPrinted?.converted) return [{ slot, value, unit: v.unit, number: v.asPrinted.value, printedUnit: v.asPrinted.unit }];
-    const number = sameNumber(toNumber(raw), value) ? raw : v.asPrinted?.value ?? v.value;
-    return [{ slot, value, unit: v.unit, number, printedUnit: v.asPrinted?.unit ?? v.unit }];
+    // One printed in a way a box cannot take back ("(1,284)") shows as it is used.
+    if (v.asPrinted?.converted && Number.isFinite(toNumber(v.asPrinted.value))) return [{ slot, value, unit: v.unit, number: v.asPrinted.value, printedUnit: v.asPrinted.unit }];
+    const as = v.asPrinted && !v.asPrinted.converted ? v.asPrinted : null;
+    const number = sameNumber(toNumber(raw), value) ? raw : as && Number.isFinite(toNumber(as.value)) ? as.value : grouped(v.value);
+    return [{ slot, value, unit: v.unit, number, printedUnit: as?.unit ?? v.unit }];
   });
 }
 
 /** "1975" -> "1,975": a number the document does not print is shown with the thousands commas a reviewer types. */
 function grouped(number: string): string {
-  const [, whole, rest] = /^(\d{4,})(\.\d+)?$/.exec(number) ?? [];
-  return whole ? `${whole.replace(/\B(?=(\d{3})+$)/g, ",")}${rest ?? ""}` : number;
+  const [, minus, whole, rest] = /^(-?)(\d{4,})(\.\d+)?$/.exec(number) ?? [];
+  return whole ? `${minus}${whole.replace(/\B(?=(\d{3})+$)/g, ",")}${rest ?? ""}` : number;
 }
 
 function showPair(slot: string, pair: RecordPair, printed: PrintedPair[]): FormPair {
@@ -268,28 +292,28 @@ export function emptyRequired(form: RecordForm, fields: RecordFields): string[] 
 export const LIMITS = { text: 200, unit: 40, description: 2000 } as const;
 
 /** The fields holding something the server cannot keep, with what they take. Such a record is not saved until it is
- *  put right, so what was typed stays on the screen. */
-export function invalidFields(form: RecordForm): Map<string, string> {
+ *  put right, so what was typed stays on the screen. `credits`: the values that may be negative (`creditsOf`). */
+export function invalidFields(form: RecordForm, credits: ReadonlySet<string> = new Set()): Map<string, string> {
   const out = new Map<string, string>();
   const date = (key: string, text: string) => !blank(text) && !readDate(text) && out.set(key, "Enter the date as MM/DD/YY");
-  const number = (key: string, text: string) => !blank(text) && !isNumberText(text) && out.set(key, "Enter a number, such as 5,130");
+  const number = (key: string, text: string, credit: boolean) => !blank(text) && !isNumberText(text, credit) && out.set(key, "Enter a number, such as 5,130");
   const long = (key: string, text: string, limit: number) => text.trim().length > limit && out.set(key, `Up to ${limit} characters`);
   if (form.dateKind === "period") {
     date("period_start", form.start);
     date("period_end", form.end);
   } else date("date", form.date);
   long("fuel", form.level2, LIMITS.text);
-  const pairs: [string, FormPair][] = [["quantity", form.quantity]];
-  if (form.second) pairs.push(["quantity_second", form.second]);
+  const pairs: [string, FormPair, string][] = [["quantity", form.quantity, "quantity"]];
+  if (form.second) pairs.push(["quantity_second", form.second, "second"]);
   for (const o of form.others) {
     const key = `other_values.${o.id}`;
     long(`${key}.label`, o.label, LIMITS.text);
-    if (HAS_UNIT.has(o.type)) pairs.push([key, o]);
+    if (HAS_UNIT.has(o.type)) pairs.push([key, o, o.type]);
     else if (o.type === "model_year" && !blank(o.value) && !/^[1-9]\d{3}$/.test(o.value.trim())) out.set(`${key}.value`, "Enter a 4-digit year");
     else long(`${key}.value`, o.value, LIMITS.text);
   }
-  for (const [key, pair] of pairs) {
-    number(`${key}.number`, pair.number);
+  for (const [key, pair, slot] of pairs) {
+    number(`${key}.number`, pair.number, credits.has(slot));
     long(`${key}.unit`, pair.unit, LIMITS.unit);
   }
   for (const r of form.references) {
@@ -298,6 +322,18 @@ export function invalidFields(form: RecordForm): Map<string, string> {
   }
   if (form.description !== null) long("description", form.description, LIMITS.description);
   return out;
+}
+
+/** The first field that keeps the record from being saved, by the name on the screen: "Fuel quantity: Enter a number, such
+ *  as 5,130". */
+export function invalidWords(invalid: ReadonlyMap<string, string>, form: RecordForm, fields: RecordFields): string | null {
+  const [first] = invalid;
+  if (!first) return null;
+  const [key, takes] = first;
+  const [, kind, id] = /^(other_values|reference)\.(.+)\.[a-z]+$/.exec(key) ?? [];
+  const label = { period_start: "Start date", period_end: "End date", date: "Date" }[key]
+    ?? partLabel(kind ? `${kind === "reference" ? "ref" : "other"}:${id}` : key.split(".")[0], form, fields);
+  return `${label}: ${takes}.`;
 }
 
 /* ------------------------------------- two people, one record ------------------------------------- */

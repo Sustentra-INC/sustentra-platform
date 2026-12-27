@@ -7,7 +7,7 @@ import {
   acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord,
   type RecordAnswer,
 } from "./recordClient";
-import { changedParts, emptyRequired, invalidFields, mergeForms, partLabel, partText, sameForm, toForm, toRecord, type RecordForm } from "./recordForm";
+import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, type RecordForm } from "./recordForm";
 
 /**
  * One document's record while it is open: the boxes, undo and redo, saving, and Accept.
@@ -25,6 +25,8 @@ const SAVE_AFTER_MS = 700;
 const HISTORY = 100;
 
 export interface RecordChange {
+  /** The part of the record that changed. */
+  key: string;
   label: string;
   /** What the record holds now. */
   now: string;
@@ -68,11 +70,15 @@ const START: Model = {
 const kept = new Map<string, { answer: RecordAnswer; form: RecordForm }>();
 export const clearKeptEdits = () => kept.clear();
 
+/** What a colleague changed, with what they changed before that the reviewer has not dismissed: the latest of each field. */
+const together = (earlier: RecordNotice | null, changes: RecordChange[]): RecordChange[] =>
+  earlier?.kind === "changed" ? [...earlier.changes.filter((c) => !changes.some((n) => n.key === c.key)), ...changes] : changes;
+
 /** The order of the keys is the database's, and differs between a save's answer and a read. */
 const inOrder = (_key: string, value: unknown) =>
   value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value;
 const sameAnswer = (a: RecordAnswer, b: RecordAnswer) =>
-  a.version === b.version && JSON.stringify([a.record, a.accepted], inOrder) === JSON.stringify([b.record, b.accepted], inOrder);
+  a.version === b.version && JSON.stringify([a.record, a.accepted, a.other_records, a.reference_records, a.quantity_gap], inOrder) === JSON.stringify([b.record, b.accepted, b.other_records, b.reference_records, b.quantity_gap], inOrder);
 
 const isDirty = ({ form, base }: Model) => Boolean(form && base && !sameForm(form, base));
 
@@ -81,6 +87,7 @@ const NO_HISTORY = { past: [], future: [], lastEdit: null } satisfies Partial<Mo
 
 function changesOf(before: RecordForm, after: RecordForm, answer: RecordAnswer, only?: string[]): RecordChange[] {
   return (only ?? changedParts(before, after)).map((key) => ({
+    key,
     // Level 2 has no name on the screen but what it held: "Natural gas is now Propane".
     label: partLabel(key, key !== "fuel" && partText(key, after) ? after : before, answer.fields),
     now: partText(key, after),
@@ -105,6 +112,8 @@ export interface DocumentRecordState {
   /** Required fields that are empty, once an Accept was refused for them. */
   missing: ReadonlySet<string>;
   invalid: ReadonlyMap<string, string>;
+  /** The field that keeps the record from being saved, by name, with what it takes. */
+  invalidText: string | null;
   /** Changes the record. `key`: the field being typed in, so typing on is one step of Undo. */
   change: (update: (form: RecordForm) => RecordForm, key?: string) => void;
   undo: () => void;
@@ -147,6 +156,8 @@ export function useDocumentRecord({
   // The same model, for the calls on their way: they read what is in the boxes now, not when they started.
   const model = useRef<Model>(START);
   const live = useRef(true);
+  // The session ended: its page says the edits are lost, and nothing of them is kept.
+  const ended = useRef(false);
   const outside = useRef({ readings, onChanged, onLost, onError });
   useEffect(() => {
     outside.current = { readings, onChanged, onLost, onError };
@@ -154,13 +165,19 @@ export function useDocumentRecord({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // One call at a time: a save never overtakes the one before it, and Accept waits for both.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // The next save by itself, for a save that ends with more typed meanwhile.
+  const next = useRef<() => void>(() => undefined);
   const keptKey = `${engagementId}|${documentId}`;
 
   const set = useCallback((next: Partial<Model>) => {
     model.current = { ...model.current, ...next };
     if (live.current) setM(model.current);
   }, []);
-  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, outside.current.readings), []);
+  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer)), []);
+  const invalidIn = useCallback(
+    (form: RecordForm, answer: RecordAnswer) => invalidFields(form, creditsOf(answer.record, readingsOfRecord(outside.current.readings, answer))),
+    []
+  );
   const inTurn = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
     const mine = queue.current.then(run, run);
     queue.current = mine.catch(() => undefined);
@@ -189,7 +206,8 @@ export function useDocumentRecord({
         base: mergeForms(base, base, before, theirs).form,
         form: merged.form,
         waiting: null,
-        notice: changes.length ? { kind: "changed", changes } : null,
+        // Nothing that shows moved this time: what was said before still stands until it is dismissed.
+        ...(changes.length ? { notice: { kind: "changed", changes: together(model.current.notice, changes) } } : model.current.notice?.kind === "conflict" ? { notice: null } : {}),
         ...(changes.length ? NO_HISTORY : {}),
       });
       return true;
@@ -197,15 +215,17 @@ export function useDocumentRecord({
     [formOf, set]
   );
 
-  const saveNow = useCallback(async (): Promise<boolean> => {
-    for (let round = 0; round < 5; round += 1) {
+  /** `whole`: goes on until what is typed meanwhile is saved too (Accept, closing). A save by itself leaves that to the next one. */
+  const saveNow = useCallback(async (whole: boolean): Promise<boolean> => {
+    // Rounds in which the record changed on the server; the reviewer's own typing never uses them up.
+    for (let round = 0; round < 5; ) {
       const { form, answer, waiting } = model.current;
       if (!form || !answer || !isDirty(model.current)) {
         set({ save: "idle", saveProblem: null });
         return true;
       }
       // The reviewer is choosing, or a field holds something that cannot be saved: it stays in the boxes.
-      if (waiting || invalidFields(form).size) {
+      if (waiting || invalidIn(form, answer).size) {
         set({ save: "failed", saveProblem: null });
         return false;
       }
@@ -214,33 +234,51 @@ export function useDocumentRecord({
         const fresh = await getRecord(engagementId, documentId);
         if (!sameAnswer(fresh, answer)) {
           takeIn(fresh);
+          round += 1;
           continue;
         }
-        const saved = await putRecord(engagementId, documentId, toRecord(form, answer.fields, outside.current.readings), answer.version);
+        const saved = await putRecord(engagementId, documentId, toRecord(form, answer.fields, readingsOfRecord(outside.current.readings, answer)), answer.version);
         set({ answer: saved, base: form });
         // An edit of an accepted record un-accepted it: the document's counts move.
         outside.current.onChanged?.(answer.accepted ? "accepted" : "saved");
+        if (!whole && isDirty(model.current)) {
+          set({ save: "idle" });
+          next.current();
+          return false;
+        }
       } catch (error) {
-        if (isOutOfDate(error)) continue; // changed between the two calls: read it again
-        if (outside.current.onError?.(error)) return false;
+        if (isOutOfDate(error)) {
+          round += 1; // changed between the two calls: read it again
+          continue;
+        }
+        if (outside.current.onError?.(error)) {
+          ended.current = true;
+          return false;
+        }
         set({ save: "failed", saveProblem: recordMessage(error) });
         return false;
       }
     }
     set({ save: "failed", saveProblem: "Try again." });
     return false;
-  }, [documentId, engagementId, set, takeIn]);
+  }, [documentId, engagementId, invalidIn, set, takeIn]);
 
   const flush = useCallback((): Promise<boolean> => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    return inTurn(saveNow);
+    return inTurn(() => saveNow(true));
   }, [inTurn, saveNow]);
 
   const later = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flush(), SAVE_AFTER_MS);
-  }, [flush]);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      void inTurn(() => saveNow(false));
+    }, SAVE_AFTER_MS);
+  }, [inTurn, saveNow]);
+  useEffect(() => {
+    next.current = later;
+  }, [later]);
 
   const load = useCallback(
     () =>
@@ -299,7 +337,7 @@ export function useDocumentRecord({
       void flush().then((ok) => {
         const { answer, form, saveProblem } = model.current;
         // Saved, or on the screen again (React's development double run): nothing is left behind.
-        if (ok || live.current || !answer || !form) return;
+        if (ok || live.current || ended.current || !answer || !form) return;
         kept.set(keptKey, { answer, form });
         outside.current.onLost?.(saveProblem ?? "Open it to check them.");
       });
@@ -341,16 +379,20 @@ export function useDocumentRecord({
       set({ showMissing: true });
       return;
     }
+    // What was said before the click has been seen.
+    const seen = model.current.notice;
     set({ acting: true, actProblem: null });
     try {
       if (!(await flush())) return;
+      // Saving took in a change of someone else's: it shows first, and Accept is the reviewer's to press again.
+      if (model.current.notice && model.current.notice !== seen) return;
       await inTurn(async () => {
         const before = model.current.answer!;
         const fresh = await getRecord(engagementId, documentId);
         // Never accept figures the reviewer has not seen: they show first, and Accept is theirs to press again.
         if (!sameAnswer(fresh, before)) {
           takeIn(fresh);
-          if (model.current.notice || fresh.accepted) return;
+          if ((model.current.notice && model.current.notice !== seen) || fresh.accepted) return;
         }
         const done = await acceptRecord(engagementId, documentId, fresh.version);
         set({ answer: done, showMissing: false, notice: null });
@@ -388,15 +430,18 @@ export function useDocumentRecord({
 
   const choose = useCallback(
     (mine: boolean) => {
-      const { answer, waiting, base, form } = model.current;
+      const { answer, waiting, base, form, notice } = model.current;
       if (!answer || !waiting || !base || !form) return;
       const [before, theirs] = [formOf(answer), formOf(waiting)];
       const newBase = mergeForms(base, base, before, theirs).form;
+      // What else changed there, beside the fields they chose between: it is on the record now, so it is said.
+      const asked = notice?.kind === "conflict" ? notice.changes.map((c) => c.key) : [];
+      const rest = changesOf(before, theirs, waiting).filter((c) => !asked.includes(c.key));
       set({
         answer: waiting,
         base: newBase,
         waiting: null,
-        notice: null,
+        notice: rest.length ? { kind: "changed", changes: rest } : null,
         // The version not chosen stays one Undo away when it is the reviewer's own.
         ...(mine ? { form: mergeForms(base, form, before, theirs).form, ...NO_HISTORY } : { form: newBase, past: [form], future: [], lastEdit: null }),
       });
@@ -406,6 +451,7 @@ export function useDocumentRecord({
   );
 
   const dirty = isDirty(m);
+  const invalid = m.form && m.answer ? invalidFields(m.form, creditsOf(m.answer.record, readingsOfRecord(readings, m.answer))) : new Map<string, string>();
   return {
     status: m.status,
     message: m.message,
@@ -423,7 +469,8 @@ export function useDocumentRecord({
     actProblem: m.actProblem,
     notice: m.notice,
     missing: new Set(m.showMissing && m.form && m.answer ? [...emptyRequired(m.form, m.answer.fields), ...m.refused] : []),
-    invalid: m.form ? invalidFields(m.form) : new Map(),
+    invalid,
+    invalidText: m.form && m.answer ? invalidWords(invalid, m.form, m.answer.fields) : null,
     change,
     undo: useCallback(() => step(true), [step]),
     redo: useCallback(() => step(false), [step]),

@@ -83,6 +83,12 @@ export interface RecordAnswer {
   can_undo_accept: boolean;
   /** The read's records counted inside the accepted total. */
   counted_in_total: number[];
+  /** The document's records this record does not hold: it is then the first one's own values, and these are reviewed one by one. */
+  other_records: number[];
+  /** Its records that sit in Block 1 when it is split between places: reference only, so none of their values show here. */
+  reference_records: number[];
+  /** Why the quantity is empty, when the records it is made of say so. */
+  quantity_gap: "units_differ" | "unit_missing" | "number_missing" | null;
   /** Sent with every save and Accept: the server refuses when the document's values changed since. */
   version: string;
   fields: RecordFields;
@@ -146,6 +152,10 @@ const REFUSED: Record<string, string> = {
   busy_try_again: "The server was busy. Try again.",
   too_many_saved_changes: "The record is too long to save.",
   not_accepted: "The record isn't accepted.",
+  counted_in_total: "This value is counted in the document's total. Change the total instead.",
+  id_repeated: "The same value is on the record twice. Close the document and open it again.",
+  sheet_required: "Select the value on its sheet again.",
+  invalid_cell: "Select the value's cell again.",
 };
 
 /** What a failed call says: the refusal's sentence, or the server's own. */
