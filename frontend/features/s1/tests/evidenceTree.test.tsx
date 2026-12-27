@@ -1728,14 +1728,39 @@ describe("row actions on documents and the data point review", () => {
     </AssignTaskProvider>
   );
 
-  it("has an Add to request button on a document, and a menu with no Open or Assign to", async () => {
+  it("has an Add to request button on a document, and a menu with Assign to and no Open", async () => {
     render(inAssign(<Harness />));
     await expandAll();
     const row = screen.getByRole("button", { name: "feb.pdf" }).closest(".s1-et-doc") as HTMLElement;
     expect(within(row).getByRole("button", { name: "Add to request for feb.pdf" })).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Assign to…" }));
+    const window = await screen.findByRole("dialog", { name: "Assign to…" });
+    expect(window).toHaveTextContent("feb.pdf");
+    expect(screen.getByLabelText("Task")).toHaveValue("Review feb.pdf");
+  });
+
+  it("offers no Assign to where assigning is not available, and no View in requests for a document in none", async () => {
+    render(<Harness />);
+    await expandAll();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for feb.pdf" }));
     await screen.findByRole("menuitem", { name: "Move to…" });
-    expect(screen.queryByRole("menuitem", { name: /Open|Assign/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /Open|Assign|View in requests/ })).toBeNull();
+  });
+
+  it("says in the tree menu that a document is already in a request", async () => {
+    const onOpenRequests = vi.fn();
+    render(<Harness hasRequest={(id) => id === "feb"} onOpenRequests={onOpenRequests} />);
+    await expandAll();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for feb.pdf" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "View in requests" }));
+    expect(onOpenRequests).toHaveBeenCalled();
+  });
+
+  it("disables Add to request where nothing can be written", async () => {
+    render(<Harness writesEnabled={false} />);
+    await expandAll();
+    expect(screen.getByRole("button", { name: "Add to request for feb.pdf" })).toBeDisabled();
   });
 
   it("opens the Add to requests window from a tree document row", async () => {
@@ -1766,7 +1791,7 @@ describe("row actions on documents and the data point review", () => {
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent("feb.pdf");
   });
 
-  it("has the button on a document row of the document-type view, and no Open or Assign to in its menu", async () => {
+  it("has the button on a document row of the document-type view, and Assign to in its menu but no Open", async () => {
     const view = render(
       inAssign(
         <EvidenceWorkspace
@@ -1782,15 +1807,13 @@ describe("row actions on documents and the data point review", () => {
     for (const head of view.container.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(head);
     const first = manufacturerEvidence.find((item) => item.disposition !== "withdrawn")!;
     fireEvent.click(screen.getAllByRole("button", { name: `Actions for ${first.filename}` })[0]);
-    await screen.findByRole("menuitem", { name: "Set type" });
-    expect(screen.queryByRole("menuitem", { name: /^Open|Assign|Add to request/ })).toBeNull();
+    await screen.findByRole("menuitem", { name: "Assign to…" });
+    expect(screen.queryByRole("menuitem", { name: /^Open|Add to request/ })).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: `Add to request for ${first.filename}` })[0]);
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent(first.filename);
   });
 
-  it("PRO-81: shows the same counts on the calculation-line view, and a count lists its documents by type", async () => {
-    const onViewChange = vi.fn();
-    const onTabChange = vi.fn();
+  it("PRO-81: shows the same counts on the calculation-line view, as figures with nothing to click", async () => {
     render(
       <EvidenceWorkspace
         engagement={{ ...engagementConfig, engagementId: ENG }}
@@ -1801,9 +1824,9 @@ describe("row actions on documents and the data point review", () => {
         onOpenExtraction={vi.fn()}
         tree={{
           view: "lines",
-          onViewChange,
+          onViewChange: vi.fn(),
           tab: "summary",
-          onTabChange,
+          onTabChange: vi.fn(),
           openIds: null,
           onOpenIdsChange: vi.fn(),
           facilityId: null,
@@ -1816,12 +1839,11 @@ describe("row actions on documents and the data point review", () => {
         }}
       />,
     );
-    const counts = screen.getByRole("group", { name: "Show only" });
-    expect(within(counts).getByRole("button", { name: /New since last visit/ })).toBeInTheDocument();
-    expect(within(counts).getByRole("button", { name: /Blocked/ })).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(within(counts).getByRole("button", { name: /To review/ }));
-    expect(onTabChange).toHaveBeenCalledWith("supporting");
-    expect(onViewChange).toHaveBeenCalledWith("types");
+    const counts = screen.getByRole("group", { name: "Document counts" });
+    expect(counts).toHaveTextContent("To review");
+    expect(counts).toHaveTextContent("New since last visit");
+    expect(counts).toHaveTextContent("Blocked");
+    expect(within(counts).queryByRole("button")).toBeNull();
   });
 
   it("asks from the data point review for its line, in place of Assign to", async () => {
@@ -1846,7 +1868,7 @@ describe("row actions on documents and the data point review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add to request" }));
     const dialog = await screen.findByRole("dialog", { name: "Add to requests" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add to requests" }));
-    expect(onSaveAsk).toHaveBeenCalledWith(expect.objectContaining({ origin: "calculation_line", lineKey: KENT.key, itemLabel: "Kent · Natural gas" }));
+    expect(onSaveAsk).toHaveBeenCalledWith(expect.objectContaining({ origin: "calculation_line", lineKey: KENT.key, itemLabel: "Kent · Natural gas", whatIsNeeded: expect.stringMatching(/^Kent · Natural gas · FY \d{4}: $/) }));
     expect(await screen.findByText("Added to requests · not yet sent")).toBeInTheDocument();
   });
 });

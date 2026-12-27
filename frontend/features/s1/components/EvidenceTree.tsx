@@ -38,6 +38,7 @@ import { factsReadByDocument } from "../utils/methodologyFacts";
 import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig } from "../types";
 import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod";
+import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu } from "./ActionMenu";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { ContainerStateSurface } from "./ContainerStateSurface";
@@ -78,6 +79,9 @@ export interface EvidenceTreeProps {
   onOpenExtraction: (documentId: string) => void;
   /** Opens the Add to requests window for a document. */
   onAddToRequest: (documentId: string) => void;
+  /** Whether a document is already in a request; its menu then offers "View in requests". */
+  hasRequest?: (documentId: string) => boolean;
+  onOpenRequests?: () => void;
   onOpenSchedule: (lineKey: string) => void;
   onOpenSetup?: () => void;
   /** Opens Methodology review, where the facts read from a summary document are and where it can be read. */
@@ -186,6 +190,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   const setTab = props.onTabChange ?? setOwnTab;
   // The facility filter applies to Supporting evidence only: Block 1 is never filtered.
   const facilityId = tab === "supporting" ? props.facilityId : null;
+  const assign = useAssignTask();
   const [tree, setTree] = useState<EvidenceTreeData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -389,6 +394,22 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         isOpen={menuId === id}
         onOpenChange={(o) => setMenuId(o ? id : null)}
         entries={[
+          // Nobody raises a second request by accident: a document already in one says so here.
+          ...(props.hasRequest?.(doc.document_id)
+            ? [{ label: "View in requests", action: () => props.onOpenRequests?.(), icon: <IconSend size={16} /> }]
+            : []),
+          ...(assign
+            ? [{
+                label: "Assign to…",
+                action: () =>
+                  assign({
+                    kind: "Document",
+                    label: doc.file_name,
+                    target: { kind: "document", item_id: doc.document_id },
+                    title: `Review ${doc.file_name}`,
+                  }),
+              }]
+            : []),
           { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
           ...(section === BLOCK_SUMMARY && folderList.length > 0 && props.onSetDocumentFolder
             ? [{ label: "Move to folder…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "folderOf", doc }) }]
@@ -481,6 +502,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             type="button"
             aria-label={`Add to request for ${doc.file_name}`}
             title="Add to request"
+            disabled={!props.writesEnabled}
             onClick={() => props.onAddToRequest(doc.document_id)}
           >
             <IconSend size={18} aria-hidden />
@@ -1287,7 +1309,7 @@ function Fold({
 }) {
   return (
     <section className={`s1-et-node s1-et-node--d${depth}${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}>
-      <div className="s1-et-head">
+      <div className={`s1-et-head${countOnly && counts && !locked ? " s1-et-head--count" : ""}`}>
         <button className="s1-et-toggle" type="button" aria-expanded={open} onClick={() => onToggle(id)}>
           <ChevronRight className="s1-et-caret" aria-hidden />
           {icon ? <span className="s1-et-icon" aria-hidden>{icon}</span> : null}
@@ -1308,7 +1330,6 @@ function Fold({
             <span className="s1-et-n">
               {counts.documents} {counts.documents === 1 ? "document" : "documents"}
             </span>
-            {countOnly ? <span className="s1-et-fill s1-et-fill--count" /> : null}
             {countOnly ? null : <span className="s1-ws-gr__bar s1-et-bar-track" aria-hidden>
               {/* A zero count draws nothing: a segment keeps a minimum width, so it would show as a stub. */}
               {counts.accepted > 0 ? <span className="s1-ws-gr__seg s1-ws-gr__seg--resolved" style={{ flexGrow: counts.accepted }} /> : null}

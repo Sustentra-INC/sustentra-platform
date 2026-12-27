@@ -323,7 +323,8 @@ function lineTarget(line: LineSchedule["line"], year: string | null, engagement:
     period,
     headerLine: name,
     defaultType: "clarify",
-    prefill: `${[name, facility, period].filter(Boolean).join(" · ")}: `,
+    // The line's name often carries the facility already: it is not said twice.
+    prefill: `${[name, facility && name.includes(facility) ? null : facility, period].filter(Boolean).join(" · ")}: `,
   };
 }
 
