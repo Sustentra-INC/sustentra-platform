@@ -90,6 +90,7 @@ export function FacilitiesEditor({
   shares,
   list,
   onAccept,
+  busy = false,
   onOpenDocument,
 }: {
   engagement: EngagementConfig;
@@ -105,6 +106,8 @@ export function FacilitiesEditor({
   list?: FacilityList;
   /** The one Accept for the whole list; with the suggested list when it is the one waiting. */
   onAccept?: (suggested?: { signature: string; facilities: FacilityOption[] }) => void;
+  /** An action is running (an Accept, for one): nothing can be changed or accepted meanwhile. */
+  busy?: boolean;
   onOpenDocument?: (documentId: string, at?: SourceAt) => void;
 }) {
   const pending = list?.state === "pending";
@@ -132,7 +135,7 @@ export function FacilitiesEditor({
   const sourceOf = (f: FacilityOption) => (pending ? list.facilities.find((s) => s.facilityId === f.facilityId)?.source : undefined);
 
   return (
-    <fieldset className="s1-fac-set" disabled={readOnly}>
+    <fieldset className="s1-fac-set" disabled={readOnly || busy}>
       <div className="s1-people">
         {facilities.length ? (
           <div className="s1-fac">
@@ -204,7 +207,6 @@ export function FacilitiesEditor({
                 <FacilityNumbersField kind="meter" facilityName={f.name} values={numbersOf(f, "meter")} onChange={(meterNumbers) => patchFacility(f.facilityId, { meterNumbers })} />
                 {sourceOf(f) ? (
                   <span className="s1-mr-muted s1-fac__source">
-                    {sourceOf(f)!.quote ? `“${sourceOf(f)!.quote}” · ` : ""}
                     <button className="s1-linklike s1-mb-source" type="button" onClick={() => onOpenDocument?.(sourceOf(f)!.documentId)}>
                       {sourceOf(f)!.fileName}
                     </button>
@@ -222,9 +224,11 @@ export function FacilitiesEditor({
           </ul>
         ) : null}
         {list?.unread ? <span className="s1-muted">{list.unread === 1 ? "1 row" : `${list.unread} rows`} in the company&apos;s documents could not be read.</span> : null}
-        {list?.unread_documents ? (
-          <span className="s1-muted">{list.unread_documents === 1 ? "1 document" : `${list.unread_documents} documents`} could not be read.</span>
+        {list?.unread_documents?.length ? <span className="s1-muted">{list.unread_documents.join(", ")} could not be read.</span> : null}
+        {list?.blocked_by?.length ? (
+          <span className="s1-muted">{list.blocked_by.join(", ")} could not be read. An updated facility list can&apos;t be accepted until it is replaced or set aside.</span>
         ) : null}
+        {list?.all_excluded ? <span className="s1-muted">The company&apos;s documents now list all of these facilities as out of scope.</span> : null}
         {!facilities.length && list ? <p className="s1-mr-none">Not detected</p> : null}
         {shares && facilities.length ? (
           shares.state === "no_approach" ? (

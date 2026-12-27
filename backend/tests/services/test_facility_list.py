@@ -28,6 +28,7 @@ def suggest(rows: list[dict[str, Any]], existing: list[dict[str, Any]] | None = 
 
 
 HEADER = ["Facility or site name", "Address", "Account number", "Meter number", "Status", "Ownership %"]
+STATUS = ["Facility or site name", "Address", "Status"]
 
 
 def test_a_workbook_tab_gives_names_addresses_numbers_and_joint_venture_with_the_cell_they_came_from() -> None:
@@ -43,9 +44,8 @@ def test_a_workbook_tab_gives_names_addresses_numbers_and_joint_venture_with_the
 
 
 def test_out_of_scope_facilities_are_not_in_the_list() -> None:
-    by_status = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", "In scope", ""],
-                                         ["Reno Depot", "b", "", "", "Out of scope", ""]]))
-    by_section = suggest(tables("Facility list", [["Site name"], ["Kent Cannery"], [""], ["Excluded sites"], ["Reno Depot"]]))
+    by_status = suggest(tables("Sites", [STATUS, ["Kent Cannery", "a", "In scope"], ["Reno Depot", "b", "Out of scope"]]))
+    by_section = suggest(tables("Facility list", [STATUS, ["Kent Cannery", "a"], ["Excluded sites"], ["Reno Depot", "b"]]))
     by_column = suggest(tables("Sites", [["Site", "Address", "In scope?"], ["Kent Cannery", "a", "Yes"],
                                          ["Reno Depot", "b", "No"]]))
     for found in (by_status, by_section, by_column):
@@ -69,8 +69,11 @@ def test_facility_list_records_are_read_and_a_rejected_name_is_not() -> None:
                                    SimpleNamespace(fields={"facility_name": value("Wrong", "rejected")}),
                                    SimpleNamespace(fields={"facility_name": value("Reno Depot"),
                                                            "operating_status": value("Excluded")})])
+    doc.records.append(SimpleNamespace(fields={"facility_name": value("Boston"), "operating_status": value("Excluded"),
+                                               "source_name": value("Boiler")}))  # the status is the source's
     found = facility_list.suggest(facility_list.from_records([doc]), [], [], [])
-    assert [(f["name"], f["address"]) for f in found["facilities"]] == [("Kent Cannery", "Kent, WA")]
+    assert [(f["name"], f.get("address", "")) for f in found["facilities"]] == [
+        ("Kent Cannery", "Kent, WA"), ("Boston", "")]
     assert [e["name"] for e in found["excluded"]] == ["Reno Depot"]
 
 
@@ -129,7 +132,7 @@ def test_words_inside_a_status_cell_do_not_exclude() -> None:
         found = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", status, ""]]))
         assert names(found) == ["Kent Cannery"], status
     for status in ("Out of scope", "Excluded", "not included", "Outside the boundary."):
-        assert names(suggest(tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", status, ""]]))) == [], status
+        assert names(suggest(tables("Sites", [STATUS, ["Kent Cannery", "a", status]]))) == [], status
 
 
 def test_a_sheet_is_an_excluded_sheet_only_when_its_name_names_facilities_or_sites() -> None:

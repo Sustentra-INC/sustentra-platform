@@ -56,6 +56,13 @@ export interface TeamMember {
   userId?: string;
 }
 
+/** The reviewer's saved edits of the suggested facility list. `rev` is the server's: a save sends it back as `was`. */
+export interface FacilityDraft {
+  signature: string;
+  facilities: FacilityOption[];
+  rev?: string;
+}
+
 /** The record of the facility list's Accept, written by the server. */
 export interface AcceptedFacilityList {
   signature: string;
@@ -75,7 +82,7 @@ export interface EngagementConfig {
   };
   facilities: FacilityOption[];
   /** PRO-121: the reviewer's edits of the suggested facility list before its Accept. */
-  facilityDraft?: { signature: string; facilities: FacilityOption[] };
+  facilityDraft?: FacilityDraft;
   /** PRO-121: which of the company's lists `facilities` was accepted from (the server's record). Sent back with
    *  `facilities`, so the server can tell a save prepared before an Accept and keep the accepted list. */
   facilityList?: AcceptedFacilityList;

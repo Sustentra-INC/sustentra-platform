@@ -224,6 +224,8 @@ class EngagementResponse(BaseModel):
     categories: list[dict[str, Any]] = Field(default_factory=list)
     # BE-15a: what Setup still needs ("reporting_period_missing" while either date is empty)
     setup_open_items: list[dict[str, str]] = Field(default_factory=list)
+    # PRO-121: why facility changes in this save were not taken (null: they were, or there were none)
+    facilities_not_saved: str | None = None
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -304,7 +306,7 @@ def settings_too_large(settings: dict[str, Any]) -> bool:
 
 def _check_no_new_facility(settings: dict[str, Any], stored: dict[str, Any] | None) -> None:
     """PRO-121: facilities only come from the company's list, so while none is accepted a save may edit or remove a
-    stored facility, never add one. (After an Accept: ``facility_list.keep_accepted``.)"""
+    stored facility, never add one. (After an Accept: ``facility_list.merge_save``.)"""
 
     def ids(of: dict[str, Any] | None) -> Counter[str]:  # one without an id (legacy) may still be renamed
         return Counter(str(f.get("facilityId") or "") for f in (of or {}).get("facilities") or [] if isinstance(f, dict))
@@ -507,12 +509,12 @@ async def update_engagement(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not changes:
         return await _out_with_portal(db, current)
+    not_saved = False
     if "settings" in changes:
-        if facility_list.accepted_of(current.get("settings")) is not None:
-            changes["settings"] = facility_list.keep_accepted(
-                {**changes["settings"], facility_list.ACCEPTED_KEY: made_from}, current["settings"])
-        else:
+        if facility_list.accepted_of(current.get("settings")) is None:
             _check_no_new_facility(changes["settings"], current.get("settings"))
+        changes["settings"], not_saved = facility_list.merge_save(
+            {**changes["settings"], facility_list.ACCEPTED_KEY: made_from}, current.get("settings"), str(user.id))
         changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
                                                       current.get("settings"), current["id"])
     _give_group_ids(changes.get("settings"), current.get("settings"))
@@ -532,4 +534,5 @@ async def update_engagement(
             {"request_id": getattr(request.state, "request_id", None),
              "ip_address": request.client.host if request.client else None,
              "user_agent": request.headers.get("user-agent")})
-    return await _out_with_portal(db, row)
+    out = await _out_with_portal(db, row)
+    return out.model_copy(update={"facilities_not_saved": facility_list.NOT_SAVED}) if not_saved else out

@@ -291,8 +291,12 @@ export interface FacilityList {
   excluded: { name: string }[];
   /** Rows of the documents' lists that could not be read as a facility. */
   unread?: number;
-  /** Workbooks that could not be read at all. */
-  unread_documents?: number;
+  /** Workbooks that could not be read at all, by file name. */
+  unread_documents?: string[];
+  /** Of an accepted list: the unreadable workbooks that hold back an updated one. */
+  blocked_by?: string[];
+  /** The documents now list every accepted facility as out of scope. */
+  all_excluded?: boolean;
   /** The list is over the size limit, so it cannot be accepted. */
   too_large?: boolean;
 }

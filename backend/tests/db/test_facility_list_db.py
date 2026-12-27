@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from backend.app.api import methodology_review as api
+from backend.app.services import facility_list
 from backend.tests.db.test_engagements import BASE, call, create, pytestmark, seeded  # noqa: F401
 from backend.tests.db.test_facility_shares_db import accept, approach
 from backend.tests.db.test_methodology_review import no_known_values, review  # noqa: F401
@@ -116,10 +117,14 @@ def settings_of(eid: str) -> dict[str, Any]:
     return call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]
 
 
-def save(eid: str, settings: dict[str, Any]) -> dict[str, Any]:
-    done = call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": settings})
+def saved(eid: str, settings: dict[str, Any], token: str = "a_member") -> dict[str, Any]:
+    done = call("PATCH", f"{BASE}/{eid}", token, {"settings": settings})
     assert done.status_code == 200, done.text
-    return done.json()["settings"]
+    return done.json()
+
+
+def save(eid: str, settings: dict[str, Any]) -> dict[str, Any]:
+    return saved(eid, settings)["settings"]
 
 
 @pytest.mark.parametrize("current", [True, False])
@@ -133,7 +138,9 @@ def test_no_save_adds_removes_or_renames_an_accepted_facility(payload: str, curr
                           "no ids": [{"name": f["name"]} for f in listed]}[payload]
     if payload == "missing":
         del sent["facilities"]
-    out = save(eid, sent)
+    answer = saved(eid, sent)
+    out = answer["settings"]
+    assert answer["facilities_not_saved"] == (None if current or payload == "missing" else facility_list.NOT_SAVED)
     assert out["facilities"] == listed and out["assuranceLevel"] == "Limited"  # the rest of the save goes through
     assert out["facilityList"] == after["facilityList"] and listing(eid)["state"] == "accepted"
 
@@ -159,8 +166,49 @@ def test_the_fields_of_an_accepted_facility_are_still_edited_by_id() -> None:
     edited = {**second, "sharePct": 0, "gridRegion": "NWPP", "accountNumbers": ["4417-2290"], "meterNumbers": ["M-8823"]}
     out = save(eid, {**after, "facilities": [edited, first]})
     assert out["facilities"] == [first, edited]  # matched by id, in the accepted order
-    cleared = save(eid, {**out, "facilities": [first, {k: v for k, v in edited.items() if k != "accountNumbers"}]})
-    assert "accountNumbers" not in cleared["facilities"][1]
+    # Only the fields sent change (null clears one), so another reviewer's newer share of the same facility stays.
+    cleared = save(eid, {**out, "facilities": [{"facilityId": second["facilityId"], "accountNumbers": None}]})
+    assert "accountNumbers" not in cleared["facilities"][1] and cleared["facilities"][1]["sharePct"] == 0
+
+
+def test_an_unrelated_save_keeps_the_draft_and_a_newer_share() -> None:
+    eid = create()["id"]
+    page = {k: v for k, v in settings_of(eid).items()}  # a colleague's page, opened before the edits
+    signature, chosen = chosen_of(eid)
+    saved(eid, {**page, "facilityDraft": {"signature": signature, "facilities": [{**chosen[0], "sharePct": 0}, chosen[1]]}})
+    out = saved(eid, {**page, "assuranceLevel": "Limited"}, "a_admin")
+    assert out["settings"]["facilityDraft"]["facilities"][0]["sharePct"] == 0 and out["facilities_not_saved"] is None
+    # The colleague edits the list without having seen that draft: it stays, and they are told.
+    other = saved(eid, {**page, "facilityDraft": {"signature": signature, "facilities": chosen[:1]}}, "a_admin")
+    assert other["facilities_not_saved"] == facility_list.NOT_SAVED
+    assert len(other["settings"]["facilityDraft"]["facilities"]) == 2
+
+
+def test_accept_is_refused_when_someone_else_edited_the_list_meanwhile() -> None:
+    eid = create(settings={})["id"]
+    approach(eid, "Operational Control")
+    signature, chosen = chosen_of(eid)
+    edited = [{**chosen[0], "sharePct": 0}]
+    assert patch(eid, facilityDraft={"signature": signature, "facilities": edited}).status_code == 200
+    refused = send(eid, signature, chosen)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "facility_list_changed"
+    assert facilities_of(eid) == [] and send(eid, signature, edited).status_code == 200
+
+
+def test_a_joint_venture_share_changed_in_the_document_can_be_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    def rows(jv: float) -> list[dict[str, Any]]:
+        return [facility_list._row("Stockton", {"document_id": "d1", "file_name": "W.xlsx", "quote": "Stockton"}, jv=jv)]
+
+    monkeypatch.setattr(api, "_workbook_rows", lambda document: rows(50.0))
+    eid = create()["id"]
+    approach(eid, "Financial Control")
+    signature, chosen = chosen_of(eid)
+    chosen[2]["sharePct"] = 50
+    assert send(eid, signature, chosen).status_code == 200
+    monkeypatch.setattr(api, "_workbook_rows", lambda document: rows(40.0))
+    signature, chosen = chosen_of(eid)
+    assert send(eid, signature, chosen).status_code == 200
+    assert facilities_of(eid)[2]["sharePct"] == facilities_of(eid)[2]["jointVenturePct"] == 40
 
 
 def test_a_new_engagement_cannot_claim_an_accepted_list() -> None:
@@ -189,7 +237,23 @@ def test_a_workbook_that_cannot_be_read_is_counted_and_does_not_reopen_the_list(
     eid, _, _ = accepted()
     monkeypatch.setattr(api, "_workbook_rows", lambda document: None)
     found = listing(eid)
-    assert found["state"] == "accepted" and found["unread_documents"] == 1
+    assert found["state"] == "accepted" and found["blocked_by"] == ["Facility list.pdf"] and not found["unread_documents"]
+
+
+def test_a_workbook_a_reviewer_moved_to_the_summary_documents_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services.calculation_lines import BLOCK_SUMMARY, BLOCK_UNASSIGNED, Slot
+
+    row = facility_list._row("Stockton", {"document_id": "d2", "file_name": "Facility list.xlsx", "quote": "Stockton"})
+    monkeypatch.setattr(api, "_workbook_rows", lambda document: [row])
+    for target, names in ((BLOCK_SUMMARY, ["Stockton"]), (BLOCK_UNASSIGNED, [])):
+        doc = SimpleNamespace(document_id="d2", document={"file_name": "Facility list.xlsx"}, canonical_type_id="",
+                              records=[], slots=[Slot(target)])
+
+        async def loaded(db: Any, engagement: Any, user: Any, doc: Any = doc) -> Any:
+            return SimpleNamespace(docs=[doc])
+
+        monkeypatch.setattr(api, "_loaded", loaded)
+        assert [f["name"] for f in listing(create()["id"])["facilities"]] == names
 
 
 def test_a_damaged_workbook_is_unread_and_not_an_empty_one(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -238,6 +302,7 @@ def test_500_facilities_with_numbers_are_accepted_and_saved(monkeypatch: pytest.
              "accountNumbers": [f"4417-2290-{i}-{n}" for n in range(4)],
              "meterNumbers": [f"M-88231-{i}-{n}" for n in range(4)]} for i, f in enumerate(chosen)]
     assert patch(eid, facilityDraft={"signature": signature, "facilities": full}).status_code == 200
+    assert listing(eid)["too_large"] is False
     assert send(eid, signature, full).status_code == 200
     assert len(facilities_of(eid)) == 500
     # The rest of the settings has its 64 KB to itself.

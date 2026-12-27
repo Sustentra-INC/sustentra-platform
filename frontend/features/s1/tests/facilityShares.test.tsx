@@ -161,10 +161,12 @@ describe("An accepted company list (PRO-121)", () => {
     expect(screen.getByLabelText("Add account number")).toBeTruthy();
   });
 
-  it("says how many rows and documents could not be read", () => {
-    show({ unread: 1, unread_documents: 2 });
+  it("says which rows and documents could not be read, and when the documents exclude the whole list", () => {
+    show({ unread: 1, unread_documents: ["Old.xlsx"], blocked_by: ["Sites.xlsx"], all_excluded: true });
     expect(screen.getByText("1 row in the company's documents could not be read.")).toBeTruthy();
-    expect(screen.getByText("2 documents could not be read.")).toBeTruthy();
+    expect(screen.getByText("Old.xlsx could not be read.")).toBeTruthy();
+    expect(screen.getByText("Sites.xlsx could not be read. An updated facility list can't be accepted until it is replaced or set aside.")).toBeTruthy();
+    expect(screen.getByText("The company's documents now list all of these facilities as out of scope.")).toBeTruthy();
   });
 
   it("does not offer Accept for a list over the limit, and says so", () => {

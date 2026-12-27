@@ -506,17 +506,21 @@ async def _loaded(db: AsyncSession, engagement: dict[str, Any], user: CurrentUse
 async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], loaded: Any,
                                 stored: dict[str, Any]) -> dict[str, Any]:
     """The company's facility list as its documents give it (``services/facility_list``). Set-aside documents are not
-    read; a workbook is read when it is a summary document (Block 1 types and facility lists)."""
+    read; a workbook is read when it is a summary document (Block 1, by its type or because a reviewer moved it there) or
+    a facility list."""
 
     if loaded is None:  # not "the documents list nothing": nothing is suggested from what is left
         return facility_list.suggest([], [], [], [])
     docs = list(loaded.docs)
     tables: list[dict[str, Any]] = []
-    unread = 0
+    unread: list[dict[str, Any]] = []
     for doc in docs:
-        if doc.canonical_type_id in calculation_lines.SUMMARY_TYPES or doc.canonical_type_id in facility_list.LIST_TYPES:
+        is_list = doc.canonical_type_id in facility_list.LIST_TYPES
+        if is_list or doc.canonical_type_id in calculation_lines.SUMMARY_TYPES or calculation_lines.in_summary_block(doc.slots):
             rows = await run_in_threadpool(_workbook_rows, doc.document)
-            unread += rows is None
+            if rows is None:
+                unread.append({"document_id": str(doc.document_id), "file_name": doc.document.get("file_name") or "",
+                               "is_list": is_list})
             tables += rows or []
     settings = engagement.get("settings") or {}
     # The reviewer's edits before Accept count as existing facilities, so they survive a change in the documents.
@@ -525,10 +529,6 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
     existing = [*draft, *(f for f in setup_facilities(settings) if not f.get("facilityId") or f["facilityId"] not in edited)]
     return facility_list.suggest(facility_list.from_records(docs), tables, facility_list.from_entities(stored),
                                  existing, unread)
-
-
-def _facility_list_view(suggestion: dict[str, Any], settings: dict[str, Any] | None) -> dict[str, Any]:
-    return {"state": facility_list.state_of(suggestion, settings), **suggestion}
 
 
 async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, loaded: Any,
@@ -593,7 +593,7 @@ async def get_methodology_review(
         # PRO-20: the Organizational boundary box's share column (one row per facility) and the list's one Accept
         "facility_shares": await _facility_shares(db, engagement, stored),
         # PRO-121: the company's facility list as its documents give it, and whether it waits for Accept
-        "facility_list": _facility_list_view(suggestion, engagement.get("settings")),
+        "facility_list": facility_list.view(suggestion, engagement.get("settings")),
         "ai": await ai_status(db, engagement, user),
     }
 
@@ -700,7 +700,9 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], body: Facil
 
     if body is None or body.facilities is None or body.signature != suggestion["signature"]:
         raise _list_changed()
-    if suggestion["too_large"] or facility_list.size_of(body.facilities) > facility_list.MAX_LIST_BYTES:
+    if facility_list.differs_from_draft(body.facilities, settings, suggestion["signature"]):
+        raise _list_changed()  # someone else edited the list since this page loaded it
+    if facility_list.size_of(body.facilities) > facility_list.MAX_LIST_BYTES:
         raise HTTPException(status_code=422, detail={"code": "facility_list_too_large", "message": (
             "The facility list is over the size limit, so it can't be accepted.")})
     suggested = {f["facilityId"]: f for f in suggestion["facilities"]}
@@ -719,7 +721,7 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], body: Facil
     out = {k: v for k, v in settings.items() if k != facility_list.DRAFT_KEY}
     out["facilities"] = facilities
     out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
-                                       "names_only": suggestion["names_only"]}
+                                       "names_only": suggestion["names_only"], "documents": suggestion["documents"]}
     return out
 
 
@@ -767,7 +769,7 @@ async def accept_facility_shares(
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
     return {**consolidation_basis.list_view(approach, settings, basis),
             "facilities": settings.get("facilities") or [],
-            # which list was accepted: a later save sends it back with the facilities (``facility_list.keep_accepted``)
+            # which list was accepted: a later save sends it back with the facilities (``facility_list.merge_save``)
             "accepted_list": settings.get(facility_list.ACCEPTED_KEY)}
 
 

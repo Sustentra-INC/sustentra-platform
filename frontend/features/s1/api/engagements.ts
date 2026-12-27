@@ -1,5 +1,6 @@
 import { api, ApiError } from "../../../lib/api";
-import type { ClientContact, EngagementConfig, TeamMember } from "../types";
+import type { ClientContact, EngagementConfig, FacilityOption, TeamMember } from "../types";
+import type { AcceptedFacilityList, FacilityDraft } from "../types/engagement";
 
 /**
  * Workpaper engagements (S1-BE-002): stored by the API in Postgres, scoped to the
@@ -18,6 +19,8 @@ export interface BackendEngagement {
   settings: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+  /** On the answer to a save: why its facility changes were not taken, in one sentence. */
+  facilities_not_saved?: string | null;
 }
 
 /** Setup fields the API keeps in `settings` (same names as EngagementConfig). */
@@ -108,19 +111,110 @@ export function contactIncomplete(contact: ClientContact): boolean {
   return !contact.id && (!contact.name.trim() || !contact.email.trim());
 }
 
+/** The facility list's settings: a save sends one only when this page changed it, and the server keeps the stored one
+ *  otherwise, so an unrelated save never carries an older copy (PRO-121). */
+const FACILITY_KEYS: ReadonlySet<string> = new Set(["facilities", "facilityDraft", "facilityList"]);
+/** Of an accepted facility: only an Accept changes these. */
+const FIXED_FIELDS = ["facilityId", "name", "listKey"];
+
+const facilitiesOf = (settings: Record<string, unknown>) => (Array.isArray(settings.facilities) ? (settings.facilities as FacilityOption[]) : []);
+const draftOf = (draft: FacilityDraft | null | undefined) => (draft ? { signature: draft.signature, facilities: draft.facilities } : null);
+
+/** What this page changed in the facility list since the server's last answer (`base`). Of an accepted list, only the
+ *  changed fields of the changed facilities (null clears one), so a colleague's newer value of another field stays. */
+function facilityEdits(config: EngagementConfig, base: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const before = facilitiesOf(base);
+  if (!config.facilityList) {
+    if (sameShape(config.facilities) !== sameShape(before)) out.facilities = config.facilities;
+  } else {
+    const changed = config.facilities.flatMap((facility) => {
+      const mine = facility as unknown as Record<string, unknown>;
+      const was = (before.find((f) => f.facilityId === facility.facilityId) ?? {}) as Record<string, unknown>;
+      const fields = [...new Set([...Object.keys(mine), ...Object.keys(was)])].filter((k) => !FIXED_FIELDS.includes(k) && sameShape(mine[k]) !== sameShape(was[k]));
+      return fields.length ? [{ facilityId: facility.facilityId, ...Object.fromEntries(fields.map((k) => [k, mine[k] ?? null])) }] : [];
+    });
+    if (changed.length) out.facilities = changed;
+  }
+  const saved = base.facilityDraft as FacilityDraft | null | undefined;
+  if (config.facilityDraft && sameShape(draftOf(config.facilityDraft)) !== sameShape(draftOf(saved))) {
+    out.facilityDraft = { ...draftOf(config.facilityDraft), ...(saved?.rev ? { was: saved.rev } : {}) };
+  }
+  if (Object.keys(out).length && config.facilityList) out.facilityList = config.facilityList;
+  return out;
+}
+
+/** Whether this page has facility changes the server's last answer (`base`) does not have. */
+export function facilitiesEdited(config: EngagementConfig, base: Record<string, unknown>): boolean {
+  return Object.keys(facilityEdits(config, base)).length > 0;
+}
+
+/**
+ * The page's copy after the server answered (`now`), when its last answer before was `before`: what this page changed
+ * stays, and everything else becomes the server's. A list accepted in between replaces the page's (`lost`: the page had
+ * changes to the old one).
+ */
+export function rebaseFacilities(
+  config: EngagementConfig,
+  before: Record<string, unknown>,
+  now: Record<string, unknown>,
+  refused = false
+): { config: EngagementConfig; lost: boolean } {
+  const edited = facilitiesEdited(config, before);
+  const theirs = {
+    facilities: facilitiesOf(now),
+    facilityList: (now.facilityList ?? undefined) as EngagementConfig["facilityList"],
+    facilityDraft: (now.facilityDraft ?? undefined) as FacilityDraft | undefined,
+  };
+  const replaced = sameShape(config.facilityList ?? null) !== sameShape(theirs.facilityList ?? null);
+  let next = theirs;
+  if (!replaced && !refused && edited) {
+    const edits = facilityEdits(config, before);
+    const changed = new Map(((edits.facilities as Record<string, unknown>[] | undefined) ?? []).map((f) => [f.facilityId, f]));
+    next = {
+      ...theirs,
+      facilities: !edits.facilities
+        ? theirs.facilities
+        : !config.facilityList
+          ? config.facilities
+          : theirs.facilities.map((f) => {
+              const mine = changed.get(f.facilityId);
+              return mine ? (Object.fromEntries(Object.entries({ ...f, ...mine }).filter(([, v]) => v !== null)) as unknown as FacilityOption) : f;
+            }),
+      facilityDraft: edits.facilityDraft ? config.facilityDraft : theirs.facilityDraft,
+    };
+  }
+  const same =
+    sameShape([config.facilities, config.facilityList ?? null, config.facilityDraft ?? null]) ===
+    sameShape([next.facilities, next.facilityList ?? null, next.facilityDraft ?? null]);
+  return { config: same ? config : { ...config, ...next }, lost: edited && (replaced || refused) };
+}
+
+/** `row` with the facility list of `last` when that one was accepted later: an answer from before an Accept, or one
+ *  that arrives late, never brings back the list it replaced. */
+export function withLaterList(row: BackendEngagement, last: BackendEngagement | undefined): BackendEngagement {
+  const at = (r: BackendEngagement | undefined) => (r?.settings?.facilityList as AcceptedFacilityList | undefined)?.at ?? "";
+  if (!last || at(row) >= at(last)) return row;
+  const { facilities, facilityList, facilityDraft } = last.settings;
+  return { ...row, settings: { ...row.settings, facilities, facilityList, facilityDraft } };
+}
+
 /**
  * What a save sends. PATCH replaces `settings` as a whole, so it is the complete `settings` of the server's last
  * answer (`base`, from GET or the previous PATCH) with the page's edits laid over it: a key this page doesn't know is
- * sent back as it came. Entries go back with their ids. A new contact with no name or email yet stays on the page.
+ * sent back as it came. The facility list goes only when this page changed it. Entries go back with their ids. A new contact with no name or email yet stays on the page.
  */
 export function engagementToBackend(config: EngagementConfig, base: Record<string, unknown> = {}): EngagementPayload {
   const settings: Record<string, unknown> = { ...base };
   for (const key of NOT_SENT) delete settings[key];
   for (const key of SETTINGS_KEYS) {
+    if (FACILITY_KEYS.has(key)) continue;
     const value = config[key];
     if (value === undefined) delete settings[key];
     else settings[key] = key === "recalculation" ? withoutRetiredGwp(value) : value;
   }
+  for (const key of FACILITY_KEYS) delete settings[key];
+  Object.assign(settings, facilityEdits(config, base));
   if (config.clientContacts) {
     const contacts = config.clientContacts.filter((c) => !contactIncomplete(c));
     settings.clientContacts = contacts;
@@ -184,7 +278,7 @@ function sameShape(value: unknown): string {
 export function setupSaveChangesNothing(config: EngagementConfig, saved: BackendEngagement): boolean {
   const body = engagementToBackend(config, saved.settings);
   const kept: Record<string, unknown> = { ...saved.settings };
-  for (const key of NOT_SENT) delete kept[key];
+  for (const key of [...NOT_SENT, ...FACILITY_KEYS]) delete kept[key];
   return (
     body.name === saved.name &&
     (body.client_name ?? null) === (saved.client_name ?? null) &&
@@ -220,9 +314,8 @@ export function saveEngagement(config: EngagementConfig, base?: Record<string, u
  * initials. Used while newer edits are waiting, so they keep what is typed and send the ids back next time (a new
  * contact without its id would be sent again as new). Contacts match by email, members by login.
  */
-export function adoptSavedEntries(page: EngagementConfig, row: BackendEngagement): EngagementConfig {
+export function adoptSavedEntries(config: EngagementConfig, row: BackendEngagement): EngagementConfig {
   const saved = engagementFromBackend(row);
-  const config = withLaterFacilityList(page, saved);
   const contactByEmail = new Map((saved.clientContacts ?? []).map((c) => [c.email.toLowerCase(), c]));
   const memberByLogin = new Map((saved.engagementTeam ?? []).map((m) => [m.login?.toLowerCase(), m]));
   const contacts = config.clientContacts?.map((c) => (c.id ? c : { ...c, id: contactByEmail.get(c.email.trim().toLowerCase())?.id }));
@@ -236,17 +329,6 @@ export function adoptSavedEntries(page: EngagementConfig, row: BackendEngagement
     ...(contacts ? { clientContacts: contacts.map((c) => (c.id ? c : withoutId(c))), clientContact: contacts[0] } : {}),
     ...(team ? { engagementTeam: team } : {}),
   };
-}
-
-/** `config` with the facility list of `other` when that one was accepted later (here or in another tab). */
-export function withLaterFacilityList(config: EngagementConfig, other: EngagementConfig): EngagementConfig {
-  if ((other.facilityList?.at ?? "") <= (config.facilityList?.at ?? "")) return config;
-  return { ...config, facilities: other.facilities, facilityList: other.facilityList, facilityDraft: other.facilityDraft };
-}
-
-/** Whether the facilities on the page are the ones the server last answered with. */
-export function facilitiesSaved(config: EngagementConfig, row: BackendEngagement): boolean {
-  return sameShape(config.facilities) === sameShape(row.settings?.facilities ?? []);
 }
 
 function withoutId(contact: ClientContact): ClientContact {

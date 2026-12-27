@@ -234,7 +234,7 @@ One screen for the engagement's name, client, period, facilities, contacts, team
 Order: `GET /engagements/{engagement_id}` on open, `GET /reference/recalculation` once, then autosave with debounce.
 
 Rules that protect data (details in [the Do not list](README.md#do-not)):
-- Never send a partial `settings`. Every key you leave out is deleted, except the four server-owned keys (`evidenceLines`, `evidenceFolders`, `evidenceLevel2Names`, `requestCategories`). Echoing those back is harmless; changing them is ignored. `facilities` is kept too once a facility list is accepted: send it with `facilityList` as read ([engagement-setup.md](engagement-setup.md)).
+- Never send a partial `settings`. Every key you leave out is deleted, except the four server-owned keys (`evidenceLines`, `evidenceFolders`, `evidenceLevel2Names`, `requestCategories`). Echoing those back is harmless; changing them is ignored. `facilities` and `facilityDraft` are kept too when left out: send them only when this page changed them ([engagement-setup.md](engagement-setup.md)).
 - Send entries back exactly as GET gave them (with their `id`). The server checks only the entries the user changed.
 - On `422` keep the user's text, show the code's message and do not retry unchanged.
 - Setup autosave still works on an archived engagement, so it can be reactivated.

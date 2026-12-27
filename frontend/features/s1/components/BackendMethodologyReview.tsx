@@ -613,7 +613,7 @@ export function FieldRow({
   maxYear?: number;
   /** The server's sentence for why the last whole-box Accept left this row alone. */
   skipReason?: string;
-  /** PRO-121: facilities the company lists as out of scope (the boundary exclusions item). */
+  /** PRO-121: facilities the company lists as out of scope that the boundary exclusions item does not name yet. */
   outOfScope?: string[];
   /** On a document's own page: this row is the one whose quote is highlighted, and a click on the row selects it. */
   selected?: boolean;
@@ -1417,7 +1417,7 @@ export function BackendMethodologyReview({
       followUp={followUp}
       maxYear={periodEnd}
       skipReason={skipped.get(def.fieldId)}
-      outOfScope={def.fieldId === BOUNDARY_TAIL_START ? data.facilityList?.excluded.map((f) => f.name) : undefined}
+      outOfScope={def.fieldId === BOUNDARY_TAIL_START ? unnamedIn(records.get(def.fieldId), data.facilityList?.excluded.map((f) => f.name)) : undefined}
       onAct={act}
       onOpenDocument={onOpenDocument}
     />
@@ -1494,12 +1494,13 @@ export function BackendMethodologyReview({
                   readOnly={facilities.readOnly}
                   shares={data?.facilityShares}
                   list={data?.facilityList}
+                  busy={busy}
                   onOpenDocument={onOpenDocument}
                   onAccept={(suggested) =>
                     void act(async () => {
                       const settled = (await facilities.settle?.()) ?? true;
-                      // The shares accepted are the saved ones; a suggested list is sent whole.
-                      if (!suggested && !settled) throw new Error("Your last changes aren't saved yet. Save them, then accept.");
+                      // What is accepted is what this page shows and the server has.
+                      if (!settled) throw new Error("The facility list changed or isn't saved yet. Check it, then accept again.");
                       const done = await acceptFacilityShares(engagementId, suggested).catch((error: unknown) => {
                         facilities.onRefused?.();
                         throw error;
@@ -1742,6 +1743,13 @@ export function BackendMethodologyReview({
       ) : null}
     </section>
   );
+}
+
+/** The out-of-scope facilities the exclusions item does not already name: its suggestion usually lists them all. */
+function unnamedIn(record: MethodologyRecord | undefined, names: string[] = []): string[] {
+  const shown = record?.decision?.status === "accepted" || record?.decision?.status === "edited" ? record.decision.value : record?.suggestion?.value;
+  const text = typeof shown === "string" ? shown.toLowerCase() : "";
+  return names.filter((name) => !text.includes(name.toLowerCase()));
 }
 
 /** The Add to requests window's target for a whole box: `box:<id>` as the field key, and the box's label (the two Scope 2 boxes share one Requests node, so the label tells them apart). */
