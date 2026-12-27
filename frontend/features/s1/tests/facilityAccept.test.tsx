@@ -22,6 +22,9 @@ let row: BackendEngagement;
 let calls: { what: string; body: Record<string, unknown> }[] = [];
 let hold: Promise<void> | null = null;
 let refuse = false;
+/** The engagement list held open, or empty. */
+let holdList: Promise<void> | null = null;
+let noEngagements = false;
 
 const revOf = (settings: Settings) => JSON.stringify([settings.facilities, settings.facilityDraft, settings.facilityList]);
 let clock = 0;
@@ -53,7 +56,10 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   const path = String(input).replace(/^\/api\/v1/, "");
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
   if (path === "/auth/me") return json(200, { email: "m@example.com", role: "org_member" });
-  if (path === "/engagements") return json(200, { items: [row] });
+  if (path === "/engagements") {
+    if (holdList) await holdList;
+    return json(200, { items: noEngagements ? [] : [row] });
+  }
   if (path === "/engagements/ENG-1" && init?.method === "PATCH") {
     calls.push({ what: "save", body });
     if (hold) await hold;
@@ -104,6 +110,8 @@ beforeEach(() => {
   calls = [];
   hold = null;
   refuse = false;
+  holdList = null;
+  noEngagements = false;
   vi.stubGlobal("fetch", fetchMock);
   window.localStorage.clear();
 });
@@ -145,6 +153,30 @@ describe("Accepting the facility list", () => {
     await settle(50);
     expect(calls.map((c) => c.what)).toEqual(["save"]);
     expect(screen.getByText("The facility list changed or isn't saved yet. Check it, then accept again.")).toBeInTheDocument();
+  }, 20000);
+});
+
+describe("Opening Methodology review by its link", () => {
+  const asked = () => fetchMock.mock.calls.map(([url]) => String(url));
+
+  it("asks for the review only once the engagement is known", async () => {
+    let release!: () => void;
+    holdList = new Promise<void>((resolve) => (release = resolve));
+    fetchMock.mockClear();
+    await open({ facilities: [] });
+    expect(asked().filter((url) => url.includes("methodology-review"))).toEqual([]);
+    release();
+    await settle(50);
+    expect(screen.getAllByLabelText("Facility name")).toHaveLength(2);
+    expect(asked().filter((url) => url.includes("/engagements//"))).toEqual([]);
+  }, 20000);
+
+  it("with no engagement, says to pick one and asks for nothing", async () => {
+    noEngagements = true;
+    fetchMock.mockClear();
+    await open({ facilities: [] });
+    expect(screen.getByText("Pick or create an engagement in Engagement setup to see its methodology review.")).toBeInTheDocument();
+    expect(asked().filter((url) => url.includes("methodology-review"))).toEqual([]);
   }, 20000);
 });
 

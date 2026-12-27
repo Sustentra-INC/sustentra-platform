@@ -1289,6 +1289,7 @@ export function BackendMethodologyReview({
   }, [facilitiesSavedAt]);
 
   useEffect(() => {
+    if (!engagementId) return; // nothing to ask for until the engagement is known
     let live = true;
     getMethodologyReview(engagementId)
       .then((next) => {
@@ -1383,6 +1384,15 @@ export function BackendMethodologyReview({
   // Optional rows with nothing on them stay off the page until "Add an item" brings one on.
   const hiddenOptional = (data?.catalog ?? []).filter((d) => records.get(d.fieldId)?.shown === false);
 
+  if (!engagementId) {
+    return (
+      <section className="s1-content">
+        <div className="s1-ws-empty">
+          <p>Pick or create an engagement in Engagement setup to see its methodology review.</p>
+        </div>
+      </section>
+    );
+  }
   if (!data) {
     return (
       <section className="s1-content">

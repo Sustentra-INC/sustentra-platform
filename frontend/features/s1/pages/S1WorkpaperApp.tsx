@@ -2352,7 +2352,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             : undefined
         }
       >
-        {waitsForWorkspace && workspaceStatus !== "ready" ? (
+        {(waitsForWorkspace || (activeView.name === "methodology" && !engagement.engagementId)) && workspaceStatus !== "ready" ? (
           <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
         ) : activeView.name === "dashboard" ? (
           STAGING_SCREENS ? (
