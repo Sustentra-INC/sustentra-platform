@@ -53,10 +53,24 @@ export function indexOf(readings: ReviewValue[]): ReadingIndex {
 /** Of the values read for a reference field, the ones a pair of the record is about: those that read what it holds; once
  *  it is edited, those of its own place in the list ("ref-meter_number-r2" is the second different one). */
 function readOfReference(id: string, value: string, read: ReviewValue[]): ReviewValue[] {
-  const same = read.filter((v) => norm(v.value) === norm(value));
-  if (same.length) return same;
-  const own = [...new Set(read.map((v) => norm(v.value)))][Number(/-r(\d+)$/.exec(id)?.[1] ?? 1) - 1];
-  return read.filter((v) => norm(v.value) === own);
+  const values = byValue(read);
+  return values.get(norm(value)) ?? [...values.values()][Number(/-r(\d+)$/.exec(id)?.[1] ?? 1) - 1] ?? [];
+}
+
+/** The readings of one field by what they read, in the order read; worked out once for each list of them. */
+const valueIndexes = new WeakMap<ReviewValue[], Map<string, ReviewValue[]>>();
+function byValue(read: ReviewValue[]): Map<string, ReviewValue[]> {
+  const known = valueIndexes.get(read);
+  if (known) return known;
+  const values = new Map<string, ReviewValue[]>();
+  for (const v of read) {
+    const text = norm(v.value);
+    const list = values.get(text);
+    if (list) list.push(v);
+    else values.set(text, [v]);
+  }
+  valueIndexes.set(read, values);
+  return values;
 }
 
 /** What a reading is on the page, in its own words: a total is read in many places, and each says what is printed there. */
@@ -86,7 +100,7 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
         keep(id, [name, text, location, reviewState], () => [{ ...common, label: `${name}: ${text}`, id, ...placeOf(location, text) }]);
         return;
       }
-      const all = from.flatMap((f) => byField.get(f) ?? []);
+      const all = from.length === 1 ? byField.get(from[0]) ?? [] : from.flatMap((f) => byField.get(f) ?? []);
       const mine = kind === "reference" && all.length > 1 ? readOfReference(field, text, all) : all;
       const read = mine.length === 1 ? text : null;
       // One reading: it says what the record holds. Several: each says its own, so typing changes none of them.

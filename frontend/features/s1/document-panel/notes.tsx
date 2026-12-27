@@ -77,7 +77,8 @@ function holds(v: ReviewValue, field: string | null, form: RecordForm, readings:
 
 interface Note {
   key: string;
-  node: ReactNode;
+  /** Drawn only when shown: a document of 1,000 records has as many notes, and five are on the screen. */
+  node: () => ReactNode;
   /** The part of a field of two values it is about; none when it is said of both. */
   of?: string;
 }
@@ -90,23 +91,25 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
   // The reviewer took it out of the record: what was said of it is about nothing on the screen.
   if (v.outsideRecord === "taken_out") return null;
   if (field === null && !v.outsideRecord && !v.missing && v.reviewState !== "rejected") return null;
+  // The record has no place for it, so nothing is missing from the record.
+  if (v.missing && v.outsideRecord) return null;
   // A value with no box is never decided itself: the document's Accept ends its warning, as it does the others'.
   const waiting = v.reviewState === "to_review" && !(accepted && v.outsideRecord);
   const box = boxText(v, field, form);
   const held = holds(v, field, form, readings);
-  const parts: [string, ReactNode][] = [];
+  const parts: [string, () => ReactNode][] = [];
   if (v.missing) {
-    if (waiting && !box?.trim()) parts.push(["missing", <div key="missing">Not found on the document</div>]);
+    if (waiting && !box?.trim()) parts.push(["missing", () => <div key="missing">Not found on the document</div>]);
   } else {
     const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")) : [];
-    if (v.asPrinted?.converted && held && v.methodologyFieldId !== "activity_unit" && !onSeveral(v, readings)) parts.push([`${v.value} ${v.unit}`, <div key="converted">{`= ${v.value}${v.unit ? ` ${v.unit}` : ""}, used in the calculation`}</div>]);
+    if (v.asPrinted?.converted && held && v.methodologyFieldId !== "activity_unit" && !onSeveral(v, readings)) parts.push([`${v.value} ${v.unit}`, () => <div key="converted">{`= ${v.value}${v.unit ? ` ${v.unit}` : ""}, used in the calculation`}</div>]);
     if (v.reviewState === "corrected") {
       const was = v.originalValue ? showDate(v.originalValue) || v.originalValue : null;
-      parts.push([`was ${was}`, <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
+      parts.push([`was ${was}`, () => <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
     }
-    if (v.reviewState === "rejected") parts.push(["rejected", <div key="rejected">{REJECT.notUsed}</div>]);
-    if (v.estimatedRead && held) parts.push(["estimated", <EstimatedReadNote key="estimated" value={v} />]);
-    if (v.rereadChanged || v.valueChangedSinceReview) parts.push([`reread ${v.rereadChanged} ${waiting}`, <RereadNote key="reread" value={v} />]);
+    if (v.reviewState === "rejected") parts.push(["rejected", () => <div key="rejected">{REJECT.notUsed}</div>]);
+    if (v.estimatedRead && held) parts.push(["estimated", () => <EstimatedReadNote key="estimated" value={v} />]);
+    if (v.rereadChanged || v.valueChangedSinceReview) parts.push([`reread ${v.rereadChanged} ${waiting}`, () => <RereadNote key="reread" value={v} />]);
     // The AI's own reading is no news once the box holds it; two readings that differ stay in question until decided.
     const ai = v.ai && {
       ...(v.ai.suggested && held ? { suggested: true } : {}),
@@ -114,16 +117,17 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
       ...(v.ai.disagrees && !(box !== null && sameText(v, v.ai.disagrees.value, box)) ? { disagrees: v.ai.disagrees } : {}),
     };
     if (ai && ((waiting && (ai.suggested || ai.conflict)) || ai.disagrees)) {
-      parts.push([JSON.stringify([ai, v.snippet, v.page]), <AiValueNote key="ai" value={{ ...v, ai }} />]);
+      parts.push([JSON.stringify([ai, v.snippet, v.page]), () => <AiValueNote key="ai" value={{ ...v, ai }} />]);
       // The other of two readings is in no box: what it reads.
-      if (ai.conflict && !held) parts.push([textOf(v), <div key="other">{`${textOf(v)}${v.snippet ? ` · “${v.snippet}”` : ""}${v.page ? ` · page ${v.page}` : ""}`}</div>]);
+      if (ai.conflict && !held) parts.push([textOf(v), () => <div key="other">{`${textOf(v)}${v.snippet ? ` · “${v.snippet}”` : ""}${v.page ? ` · page ${v.page}` : ""}`}</div>]);
     }
-    if (words.length) parts.push([words.join(), <div key="words" className="s1-dp-note__words">{words.join(", ")}</div>]);
+    if (words.length) parts.push([words.join(), () => <div key="words" className="s1-dp-note__words">{words.join(", ")}</div>]);
   }
   if (!parts.length) return null;
   // One with no box is named.
-  const name = field === null ? <div key="name">{[v.whatItIs, v.missing ? "" : textOf(v)].filter(Boolean).join(": ")}</div> : null;
-  return { key: [name && `${v.whatItIs} ${textOf(v)}`, ...parts.map(([key]) => key)].join("|"), node: [name, ...parts.map(([, node]) => node)],
+  const name = field === null ? [v.whatItIs, v.missing ? "" : textOf(v)].filter(Boolean).join(": ") : null;
+  return { key: [name !== null && `${v.whatItIs} ${textOf(v)}`, ...parts.map(([key]) => key)].join("|"),
+    node: () => [name === null ? null : <div key="name">{name}</div>, ...parts.map(([, node]) => node())],
     ...(field !== null && ONE_OF_TWO.includes(v.methodologyFieldId ?? "") ? { of: v.whatItIs } : {}) };
 }
 
@@ -142,7 +146,7 @@ function NoteList({ notes }: { notes: Note[] }) {
     <div className="s1-dp-notes s1-muted">
       <FoldedList items={notes} render={(n) => <li key={n.key}>
         {n.of ? <div>{n.of}</div> : null}
-        {n.node}
+        {n.node()}
       </li>} />
     </div>
   );
@@ -263,7 +267,7 @@ function QuantityToCount({ basis, texts, open, onChoose }: {
  *  stopped partway.", or that the document or engagement takes no Accept. */
 function useHeldBack(readings: ReviewValue[], accepted: boolean, check?: () => Promise<AcceptAllPreview>): string | null {
   const [text, setText] = useState<string | null>(null);
-  const asked = readings.map((v) => `${v.id} ${v.value} ${v.reviewState}`).join("|");
+  const asked = useMemo(() => readings.map((v) => `${v.id} ${v.value} ${v.reviewState}`).join("|"), [readings]);
   useEffect(() => {
     if (!check || accepted) return;
     let live = true;

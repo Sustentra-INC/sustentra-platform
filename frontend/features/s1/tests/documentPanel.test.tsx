@@ -878,6 +878,7 @@ describe("what the read says about a value, under its field", () => {
       readings: [
         reading({ id: "candidate:d", whatItIs: "Statement date", methodologyFieldId: "statement_date", value: "2024-02-03", outsideRecord: "no_place", warnings: ["format_mismatch"] }),
         reading({ id: "candidate:m", whatItIs: "Meter number", methodologyFieldId: "meter_number", value: "M-9", warnings: ["format_mismatch"] }),
+        reading({ id: "candidate:l", whatItIs: "Fueling location", methodologyFieldId: "fueling_location", value: "", missing: true, outsideRecord: "no_place" }),
       ],
       notes: { typeItem: { detectedType: "Natural gas bill", typeConfirmed: false, aiType: { quote: "Fuel oil", page: 1, typeName: "Fuel oil invoice", used: false, disagrees: true } } },
     });
@@ -886,6 +887,7 @@ describe("what the read says about a value, under its field", () => {
     expect(within(top).getByText("Statement date: 2024-02-03")).toBeInTheDocument();
     expect(within(top).getAllByText("unexpected format")).toHaveLength(1);
     expect(within(top).queryByText(/Meter number/)).toBeNull();
+    expect(within(top).queryByText("Fueling location")).toBeNull(); // the record has no place for it: nothing is missing
     expect(within(top).getByText(/The rules chose Natural gas bill, but Sustentra's AI read the document as Fuel oil invoice/)).toBeInTheDocument();
     press("Accept");
     await waitFor(() => expect(screen.queryByText("unexpected format")).toBeNull());

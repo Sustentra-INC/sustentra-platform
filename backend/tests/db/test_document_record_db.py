@@ -937,14 +937,16 @@ def test_the_record_names_the_documents_records_it_does_not_hold(store: FakeStor
     """PRO-101: a document of several sites shows its first record; the answer says which others there are."""
 
     engagement_id = make_engagement()
-    items = add_document(store, engagement_id)
+    set_facilities(engagement_id, [KENT, {"facilityId": "F2", "name": "Erie Depot"}])
+    add_document(store, engagement_id)
     assert record_of(engagement_id)["other_records"] == [] and record_of(engagement_id)["quantity_gap"] is None
-    several = [{**item, "record_index": n, "candidate_id": f"{item['candidate_id']}-{n}"} for n in (1, 2, 4) for item in items]
-    store.results[DOC] = [extraction_result(several, str(ORG_A), canonical_type_id="CT-S1-FUELQTY", document_id=DOC)]
+    items = [*gas_bill_items(100, record_index=1, document_id=DOC),
+             *(i for n in (2, 4) for i in gas_bill_items(250, record_index=n, document_id=DOC, plant="Erie Depot"))]
+    store.results[DOC] = [extraction_result(items, str(ORG_A), canonical_type_id="CT-S1-FUELQTY", document_id=DOC)]
     shown = record_of(engagement_id)
     assert shown["other_records"] == [2, 4]
     assert shown["record"]["quantity"]["number"] == 100
-    saved = put(engagement_id, shown["record"])
+    saved = put(engagement_id, {**shown["record"], "description": "Kent only"})
     assert saved.status_code == 200 and saved.json()["other_records"] == [2, 4]
 
 

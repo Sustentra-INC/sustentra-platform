@@ -291,8 +291,8 @@
   --rail-min-w:      72px;   /* collapsed icon rail (document view) */
   --xr-addform-page-col: 70px;   /* page-number field width in the add-value form */
   --xr-panel-w:     380px;   /* review panel width */
-  --dp-w:          66.6667vw;   /* document panel: about two thirds of the screen (Claire's sheet, document review B5) */
-  --dp-w-min:      720px;   /* document panel: narrowest at which the document and its boxes sit side by side; the tree keeps the rest */
+  --dp-w:          min(66.6667vw, 100vw - 440px);   /* document panel: about two thirds of the screen (Claire's sheet, document review B5), less where the tree's names would be cut */
+  --dp-w-min:      660px;   /* document panel: narrowest at which the document and its boxes sit side by side */
   --dp-card-w:     clamp(320px, 50vw - 260px, 380px);   /* document panel: the Record and Reference information boxes */
   --dd-hlform-w:    296px;   /* extract pick popover width */
 
