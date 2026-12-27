@@ -50,6 +50,8 @@ const ROLE_LABEL: Record<WorkpaperUser["role"], string> = {
 };
 
 interface S1ChromeProps {
+  /** Changes when Methodology review is read or saved: the accepted boundary approach is read again (PRO-125). */
+  methodologyData?: unknown;
   engagement: EngagementConfig;
   /** The engagement has not loaded yet: the context bar shows a placeholder, not "Company not set". */
   engagementLoading?: boolean;
@@ -125,6 +127,7 @@ export function S1Chrome({
   navCounts,
   search,
   switcher,
+  methodologyData,
 }: S1ChromeProps) {
   // A tablet (768 to 1024 px) starts with the icon rail, so the screens keep their width. The toggle still opens it.
   const onTablet = useSyncExternalStore(subscribeTablet, isTablet, () => false);
@@ -226,6 +229,7 @@ export function S1Chrome({
           user={user}
           onSignOut={onSignOut}
           page={current}
+          methodologyData={methodologyData}
         />
         {children}
       </section>
@@ -654,6 +658,7 @@ function ContextBar({
   user,
   onSignOut,
   page,
+  methodologyData,
 }: {
   engagement: EngagementConfig;
   loading: boolean;
@@ -662,11 +667,12 @@ function ContextBar({
   user?: WorkpaperUser;
   onSignOut?: () => void;
   page?: NavKey;
+  methodologyData?: unknown;
 }) {
   const assign = useAssignTask();
   const contextTitle = loading ? { title: "Loading…", sub: "" } : contextBarTitle(engagement);
   const detail = (value: string) => (loading ? "—" : value);
-  const boundaryApproach = useBoundaryApproach(engagement.engagementId, expanded, page);
+  const boundaryApproach = useBoundaryApproach(engagement.engagementId, expanded, page, methodologyData);
   return (
     <div className={`s1-ctx${expanded ? " s1-ctx--open" : ""}`}>
       <div className="s1-ctx__bar">
@@ -763,7 +769,7 @@ function ContextBar({
 
 /** The approach accepted on Methodology review, read only while the Details are open, and again on each change of page
  *  (it is accepted on one of them). */
-function useBoundaryApproach(engagementId: string, open: boolean, page?: NavKey): string {
+function useBoundaryApproach(engagementId: string, open: boolean, page?: NavKey, methodologyData?: unknown): string {
   const [answer, setAnswer] = useState<{ id: string; value: string } | null>(null);
   useEffect(() => {
     if (!open || !engagementId) return;
@@ -778,7 +784,7 @@ function useBoundaryApproach(engagementId: string, open: boolean, page?: NavKey)
     return () => {
       live = false;
     };
-  }, [engagementId, open, page]);
+  }, [engagementId, open, page, methodologyData]);
   if (!engagementId) return "Not set";
   return answer?.id === engagementId ? answer.value : "—";
 }

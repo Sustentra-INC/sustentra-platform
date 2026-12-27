@@ -56,7 +56,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     points: [
       "Grouped by document type per facility; the group headers are collapsible.",
       "Each row shows facility, type, processing state (Extracted / Blocked / Extracting) and any issue.",
-      "You can add a document to requests or open it to review its values.",
+      "You can add a document to requests or open it in Extraction review.",
     ],
   },
   requests: {
@@ -67,7 +67,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   coverage: {
-    title: "Coverage checks show what can and cannot be checked.",
+    title: "Check coverage shows what can and cannot be checked.",
     points: [
       "34 inputs present, 12 missing, 8 not applicable, 5 out of scope.",
       "This is input readiness, not a pass/fail — rule evaluation is not wired yet.",
@@ -78,7 +78,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     points: [
       "Total emissions 13,540 tCO₂e; materiality threshold 677 tCO₂e (5%).",
       "Identified misstatement 179 tCO₂e; uncorrected exceptions 165 tCO₂e (below threshold).",
-      "Open any row to see its calculation: the formula, emission factor with reference, extracted data and sources.",
+      "Open any row's ‘Show working’ to see the formula, emission factor with reference, extracted data and sources.",
       "Outcomes: Held (within tolerance), Exception (exceeds), Could not check (no recompute path).",
     ],
   },
@@ -92,13 +92,12 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
 };
 
 /** Live data: what each page does, without figures (the page itself shows them). */
-const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> = {
+export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> = {
   dashboard: {
     title: "The dashboard shows this engagement as it stands.",
     points: [
-      "Documents held, values reviewed, open requests and checks ready come from the engagement's own records.",
-      "Recalculated emissions by category use reviewed values only, on the 2025 GHG Emission Factors Hub.",
-      "The phase tracker shows how far Engagement setup, evidence intake, review and verification have got.",
+      "Evidence intake, Review, Assessment and Opinion show how far this engagement has got, from its own records.",
+      "Below them is what needs you, each with a link to the page where it is done.",
     ],
   },
   setup: {
@@ -144,7 +143,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     title: "Verification compares each reported data point with its recalculated value.",
     points: [
       "Recalculation uses reviewed values only, following the equations in the GHG Required Data workbook.",
-      "Held is within the materiality tolerance, Exception exceeds it, Could not check means a reported value, a review or an input is missing.",
+      "Each difference is marked above materiality or below materiality. Not reported means the client's files have no figure; Incomplete means a source is still open.",
       "Open a row to see its calculation: the formula, each input with its source document, and each factor with its EPA table and row.",
       "Grid regions are set on each facility and the GWP set on Methodology review; vehicle groups are in Engagement setup.",
       "A fuel choice, refrigerant GWP, steam heat content, renewable energy certificates or a missing reported total is entered beside the Verification row that needs it.",
@@ -159,11 +158,11 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
   },
 };
 
-const LIVE_KB: { keys: string[]; answer: string }[] = [
+export const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["materiality", "misstatement", "threshold", "tolerance"],
     answer:
-      "The materiality threshold comes from Engagement setup. Each reported data point is compared with its recalculated value: a difference within the threshold is Held, beyond it is an Exception. The tiles on Verification add up the identified and uncorrected misstatement on the Scope 1 and Scope 2 (location-based) totals. While anything is awaiting review or an input, the conclusion stays provisional.",
+      "The materiality threshold comes from Engagement setup. On Verification each recalculated value is compared with the reported one, and a difference is marked above materiality or below materiality.",
   },
   {
     keys: ["emission factor", "factor", "egrid", "epa", "gwp"],
@@ -194,7 +193,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["held", "exception", "could not check", "outcome", "out of scope"],
     answer:
-      "Held: the recalculated value is within the materiality tolerance of the reported one. Exception: it is beyond it. Could not check: the reported value is not entered, a value is awaiting review, or an input is missing. Out of scope: not recalculated yet.",
+      "On Verification a difference is marked above materiality or below materiality. Not reported: the client's files have no figure for it. Incomplete: a source is still open. Out of scope: not recalculated yet.",
   },
   {
     keys: ["highlight", "extraction", "document", "cross-check", "cross check", "source", "review", "accept"],
@@ -209,7 +208,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["withdraw", "duplicate", "supersede", "left out"],
     answer:
-      "In Supporting documents you can withdraw a document, mark it as a duplicate, or say a newer one supersedes it. Those documents are left out of the numbers and listed with the reason under Set aside in Supporting documents.",
+      "In Supporting documents you can withdraw a document, mark it as a duplicate, or say a newer one supersedes it. Those documents are left out of the numbers and listed with the reason under Excluded documents in Supporting documents.",
   },
   {
     keys: ["requests", "request", "email", "client ask"],
@@ -237,7 +236,7 @@ const KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["emission factor", "factor", "egrid", "epa", "kgco2e"],
     answer:
-      "Location-based electricity uses 0.223 kgCO₂e/kWh (eGRID2023, NWPP subregion). Natural gas uses 5.30 kgCO₂e/therm (2025 GHG Emission Factors Hub). Each factor and its source is shown when you open a row on Verification, next to the formula and the extracted data.",
+      "Location-based electricity uses 0.223 kgCO₂e/kWh (eGRID2023, NWPP subregion). Natural gas uses 5.30 kgCO₂e/therm (2025 GHG Emission Factors Hub). Each factor and its source is shown under a row's ‘Show working’ on Verification, next to the formula and the extracted data.",
   },
   {
     keys: ["scope 2", "location", "market", "location-based", "market-based"],
@@ -263,7 +262,7 @@ const KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["highlight", "extraction", "document", "cross-check", "cross check", "source"],
     answer:
-      "When you open a document from Supporting documents, it sits in the middle with the extracted figures highlighted. Clicking a highlight selects its value card on the right; each value can be Accepted, Corrected, or Added to requests. The highlighted 182,400 kWh, for example, ties straight to the electricity line on the invoice.",
+      "In Extraction review the document sits in the middle with the extracted figures highlighted. Clicking a highlight selects its value card on the right; each value can be Accepted, Corrected, or Added to requests. The highlighted 182,400 kWh, for example, ties straight to the electricity line on the invoice.",
   },
   {
     keys: ["cascade", "client", "who", "facilities", "facility"],

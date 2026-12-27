@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from typing import Any
 
+from backend.app.core.security_primitives import hash_token
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     BASE,
+    ORG_B,
     _admin,
     call,
     create,
@@ -98,3 +101,10 @@ def test_the_header_reads_only_the_accepted_boundary_approach() -> None:
     assert act(eid, "consolidation_approach", "accept").status_code == 200
     assert read().json() == {"approach": "Operational Control"}
     assert read("b_member").status_code == 404
+    other_admin, token = uuid.uuid4(), "b_admin"
+    asyncio.run(_admin("INSERT INTO users (id, org_id, email, role) VALUES ($1, $2, 'admin@beta.test', 'org_admin')",
+                       other_admin, ORG_B))
+    asyncio.run(_admin("INSERT INTO sessions (user_id, org_id, token_hash, created_at, expires_at, last_seen_at) "
+                       "VALUES ($1, $2, $3, now(), now() + interval '1 day', now())",
+                       other_admin, ORG_B, hash_token(token)))
+    assert read(token).status_code == 404

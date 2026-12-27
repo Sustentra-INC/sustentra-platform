@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-const server = vi.hoisted(() => ({ approach: null as string | null, asked: [] as string[] }));
+const server = vi.hoisted(() => ({ approach: null as string | null, fails: false, asked: [] as string[] }));
 vi.mock("../../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/api")>()),
   api: vi.fn((path: string) => {
     server.asked.push(path);
+    if (server.fails && path.endsWith("/boundary-approach")) return Promise.reject(new Error("down"));
     return Promise.resolve(path.endsWith("/boundary-approach") ? { approach: server.approach } : {});
   }),
 }));
@@ -17,6 +18,7 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 import { label } from "../../admin/AuditLog";
 import { serverValueTotals, treeValueTotals } from "../api/dashboard";
 import type { EvidenceTree } from "../api/evidenceTree";
+import { LIVE_BRIEF, LIVE_KB } from "../components/AssistantWidget";
 import { S1Chrome } from "../components/S1Chrome";
 import { engagementConfig } from "../fixtures/engagementConfig";
 
@@ -45,10 +47,36 @@ describe("one value count for Dashboard, Requests and Findings", () => {
 });
 
 describe("built-in help", () => {
-  it("names no screen that is gone", () => {
-    const source = readFileSync(join(__dirname, "../components/AssistantWidget.tsx"), "utf8");
-    for (const gone of ["Check coverage", "Extraction review", "Recalculation inputs", "Show working"]) {
-      expect(source).not.toContain(gone);
+  const help = JSON.stringify([LIVE_BRIEF, LIVE_KB]);
+  const source = (file: string) => readFileSync(join(__dirname, "..", file), "utf8");
+
+  // Each name the help uses, and where that name is drawn. A screen renamed without the help fails here.
+  it.each([
+    ["Supporting documents", "components/S1Chrome.tsx", 'label: "Supporting documents"'],
+    ["Engagement setup", "components/S1Chrome.tsx", 'label: "Engagement setup"'],
+    ["Methodology review", "components/S1Chrome.tsx", 'label: "Methodology review"'],
+    ["Verification", "components/S1Chrome.tsx", 'label: "Verification"'],
+    ["Findings and conclusions", "components/S1Chrome.tsx", 'label: "Findings and conclusions"'],
+    ["Excluded documents", "components/EvidenceTree.tsx", 'title="Excluded documents"'],
+    ["Evidence intake", "components/DashboardScreen.tsx", '>Evidence intake</span>'],
+    ["Review", "components/DashboardScreen.tsx", '>Review</span>'],
+    ["Assessment", "components/DashboardScreen.tsx", '>Assessment</span>'],
+    ["Opinion", "components/DashboardScreen.tsx", '>Opinion</span>'],
+    ["press Send", "components/EvidenceRequests.tsx", ': "Send"}'],
+    ["Excel", "components/OutputScreen.tsx", "Download workpaper (Excel)"],
+    ["above materiality", "components/VerificationWorkspace.tsx", '"above" : "below"} materiality'],
+    ["below materiality", "components/VerificationWorkspace.tsx", '"above" : "below"} materiality'],
+    ["Not reported", "components/VerificationWorkspace.tsx", ">Not reported</td>"],
+    ["Incomplete", "adapters/recalculationResultsAdapter.ts", 'label: "Incomplete"'],
+    ["vehicle groups", "components/SetupVehicleGroups.tsx", "Vehicle groups"],
+  ])("says %s as the screen does", (name, file, drawn) => {
+    expect(help).toContain(name);
+    expect(source(file)).toContain(drawn);
+  });
+
+  it("names nothing that is gone from the screens", () => {
+    for (const gone of ["Check coverage", "Extraction review", "Recalculation inputs", "Show working", "Set aside", "phase tracker", "Could not check", "tiles on Verification"]) {
+      expect(help).not.toContain(gone);
     }
   });
 });
@@ -77,5 +105,32 @@ describe("boundary approach in the header's Details", () => {
     server.approach = null;
     open()();
     await vi.waitFor(() => expect(value()).toBe("Boundary approachNot set"));
+  });
+
+  const chrome = (current: "dashboard" | "setup", methodologyData?: unknown) => (
+    <S1Chrome engagement={{ ...engagementConfig, engagementId: "ENG-1", boundaryApproach: "" }} current={current} methodologyData={methodologyData}>
+      <div />
+    </S1Chrome>
+  );
+
+  it("is read again when Methodology changes on the same page", async () => {
+    server.approach = null;
+    const view = render(chrome("dashboard", []));
+    fireEvent.click(screen.getByRole("button", { name: /Details/ }));
+    await vi.waitFor(() => expect(value()).toBe("Boundary approachNot set"));
+    server.approach = "Financial Control";
+    view.rerender(chrome("dashboard", []));
+    await screen.findByText("Financial Control");
+  });
+
+  it("says Couldn't load when the read fails, and reads again on a page change", async () => {
+    server.fails = true;
+    server.approach = "Equity Share";
+    const view = render(chrome("dashboard"));
+    fireEvent.click(screen.getByRole("button", { name: /Details/ }));
+    await screen.findByText("Couldn't load");
+    server.fails = false;
+    view.rerender(chrome("setup"));
+    await screen.findByText("Equity Share");
   });
 });

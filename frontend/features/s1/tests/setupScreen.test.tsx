@@ -277,6 +277,12 @@ describe("Engagement team columns (PRO-125: Name, Initial, Title)", () => {
     expect(saved.at(-1)!.engagementTeam).toEqual([{ name: "Ada Lee", login: "ada@acme.test", userId: "u-1", title: "Manager" }]);
   });
 
+  it("keeps a member's saved login when their name is edited", () => {
+    const saved = open(null);
+    fireEvent.change(within(card(/^Engagement team/)).getByRole("textbox", { name: "Name" }), { target: { value: "Ada L. Lee" } });
+    expect(saved.at(-1)!.engagementTeam).toEqual([{ name: "Ada L. Lee", login: "ada@acme.test", userId: "u-1" }]);
+  });
+
   it("has Login when the people list can't load and members are typed in", () => {
     open("Couldn't load your company's people. Add members by name for now.");
     expect(within(card(/^Engagement team/)).getByRole("textbox", { name: "Login" })).toHaveValue("ada@acme.test");

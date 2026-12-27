@@ -3841,7 +3841,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Block 1 rows: the status ("Not read yet · Read") stays on one line, so the column fits its text. */
 .s1-et-doc--summary { grid-template-columns: fit-content(50%) minmax(0, 1fr) max-content 5.5rem; }
 .s1-et-doc--summary .s1-et-doc__vals { white-space: nowrap; }
-.s1-et-doc .s1-doc-link { font-weight: var(--weight-regular); }
+.s1-et-doc .s1-doc-link { font-weight: var(--weight-regular); min-width: 0; overflow-wrap: anywhere; }
 .s1-et-doc > :last-child { justify-self: end; }
 .s1-et-body > .s1-et-docs > .s1-et-doc:first-child { border-top: 0; }
 /* a long group draws its rows in wrappers (windowed): the first row still has no top border */

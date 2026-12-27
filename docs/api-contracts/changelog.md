@@ -4,7 +4,7 @@
 
 No migration. Additive only.
 
-- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value counted once. Dashboard, Requests and Findings read it.
+- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value once; a document with a row in Summary documents adds nothing. Dashboard, Requests and Findings read it.
 - New `GET /engagements/{id}/methodology-review/boundary-approach`: the accepted consolidation approach, or `null`.
 
 ## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)

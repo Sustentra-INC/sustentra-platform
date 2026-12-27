@@ -4,8 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { apiPath } from "../../../lib/api";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
-import { serverValueTotals, type ValueTotals } from "../api/dashboard";
-import { getEvidenceTree } from "../api/evidenceTree";
+import type { ValueTotals } from "../api/dashboard";
 import {
   describeLeftOut,
   coverageFromRecalculation,
@@ -36,6 +35,7 @@ export function BackendOutputScreen({
   values,
   asks,
   findings,
+  valueTotals,
   onError,
 }: {
   engagement: EngagementConfig;
@@ -43,6 +43,8 @@ export function BackendOutputScreen({
   values: ReviewValue[];
   asks: Ask[];
   findings: Finding[];
+  /** The server's value count. null: not read, so no line. undefined (the demo): the page counts its own values. */
+  valueTotals?: ValueTotals | null;
   onError: (error: unknown) => boolean;
 }) {
   const [result, setResult] = useState<Recalculation | null>(null);
@@ -65,8 +67,6 @@ export function BackendOutputScreen({
       live = false;
     };
   }, [engagement.engagementId]);
-
-  const valueTotals = useValueTotals(engagement.engagementId, values);
 
   const current = result && result.engagement_id === engagement.engagementId ? result : null;
   const output = useMemo(
@@ -107,27 +107,6 @@ export function BackendOutputScreen({
       live={{ ...output.live, onError, valueTotals }}
     />
   );
-}
-
-/** The engagement's value counts from the Evidence tree. null while unread or unreadable; undefined when the tree
- *  carries none (the demo), and the page counts its own values. */
-function useValueTotals(engagementId: string, values: ReviewValue[]): ValueTotals | null | undefined {
-  const [answer, setAnswer] = useState<{ id: string; totals: ValueTotals | undefined } | null>(null);
-  useEffect(() => {
-    if (!engagementId) return;
-    let live = true;
-    getEvidenceTree(engagementId)
-      .then((tree) => {
-        if (live) setAnswer({ id: engagementId, totals: serverValueTotals(tree) ?? undefined });
-      })
-      .catch(() => {
-        // The line is left out; the statement itself reports a failed load.
-      });
-    return () => {
-      live = false;
-    };
-  }, [engagementId, values]);
-  return answer?.id === engagementId ? answer.totals : null;
 }
 
 /** The live statement and the lines it is built from (the same as Verification results). */
