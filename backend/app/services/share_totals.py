@@ -54,6 +54,12 @@ def _close(a: float, b: float) -> bool:
     return math.isclose(a, b, rel_tol=REL_TOL, abs_tol=REL_TOL) or (a != a and b != b)
 
 
+def _nothing(mass: float) -> bool:
+    """No figure for the category to hold: zero, or unknown (NaN)."""
+
+    return _close(mass, 0.0) or mass != mass
+
+
 def share_of(line: Mapping[str, Any]) -> float:
     """A line's share for the totals. A line with no share yet (``share_unmapped``) counts 0: the totals are then a
     lower bound, and an open item says so."""
@@ -183,11 +189,12 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
     if grouped is None:
         return False
     if category is None:  # nothing counted: the lines must hold nothing either
-        return all(_close(m.get(g, 0.0), 0.0) for parts in grouped.values() for _, m, _ in parts for g in calc.GASES)
+        return all(_nothing(m.get(g, 0.0)) for parts in grouped.values() for _, m, _ in parts for g in calc.GASES)
     new_lines = [copy.deepcopy(line) for line in category.lines]
     ratios: dict[str, dict[str, float]] = {}  # facility -> per-gas ratio (new / old), for the market-based category
     seen: set[int] = set()
     touched: list[dict[str, Any]] = []
+    from_zero = False  # a share turned a zero total into a figure
     for key, parts in grouped.items():
         position = _category_line(category, family, key)
         if position is None:
@@ -211,8 +218,9 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
                     {_line_label(line): {"value": scaled(m.get(gas, 0.0), line), "unit": "t",
                                          "source": f"{share_of(line):g}% ({_source_text(line)})"}
                      for line, m, _ in parts}, new, "t"))
-            ratios.setdefault(old.key, {})[gas] = new / old.mass_t[gas] if old.mass_t.get(gas, 0.0) != 0.0 else (
-                1.0 if new == 0.0 else math.nan)
+            # an unknown figure (NaN) gives an unknown ratio: the market-based figure it moves stays unknown
+            ratios.setdefault(old.key, {})[gas] = new / old.mass_t[gas] if old.mass_t.get(gas, 0.0) != 0.0 else 1.0
+            from_zero = from_zero or (old.mass_t.get(gas, 0.0) == 0.0 and new != 0.0)
             line_out.mass_t[gas] = new
         line_out.biogenic_co2_t = sum(scaled(b, line) for line, _, b in parts)
         line_out.flags = sorted({*line_out.flags, FLAG})
@@ -222,8 +230,8 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
                 any(not _close(line.mass_t.get(g, 0.0), 0.0) for g in calc.GASES)
                 or not _close(line.biogenic_co2_t, 0.0)):
             return False
-    if any(math.isnan(r) for per in ratios.values() for r in per.values()):
-        return False  # a share that turns a zero total into a figure cannot be carried to market-based by a ratio
+    if from_zero:
+        return False  # it cannot be carried to market-based by a ratio
     result = calc.retotal(category, new_lines, ref, [FLAG])
     result.details = {**result.details, "consolidated_share": _lines_note(touched)}
     categories[name] = result
@@ -267,7 +275,7 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], members: 
     if grouped is None:
         return False
     if category is None:
-        return all(_close(m.get(g, 0.0), 0.0) for parts in grouped.values() for _, m, _ in parts for g in m)
+        return all(_nothing(m.get(g, 0.0)) for parts in grouped.values() for _, m, _ in parts for g in m)
     new_lines = {line.key: copy.deepcopy(line) for line in category.lines}
     touched: list[dict[str, Any]] = []
     held = {gas for (gas,) in grouped}

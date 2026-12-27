@@ -11,6 +11,7 @@ import pytest
 
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.app.services import calculation_lines as cl
+from backend.app.services import share_totals
 from backend.tests.methodology_gate_support import HUB, ef_accepted
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
@@ -186,3 +187,44 @@ def test_two_lines_of_one_fuel_on_two_sources_still_take_the_consolidated_share(
     assert not [n for n in response["needs_input"] if n["kind"] == "consolidated_share" and "stationary" in n["key"]]
     assert response["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
         sum(ln["results"]["total_co2e_t"] for ln in lines(response, "stationary")))
+
+
+SHARE = {"fac-kc01": 60.0}
+
+
+def share_items(response: dict[str, Any]) -> list[str]:
+    return [n["key"] for n in response["needs_input"] if n["kind"] == "consolidated_share"]
+
+
+@pytest.mark.parametrize(("s1", "s2", "pin"), [
+    ((), (), None),  # nothing accepted
+    ((HUB, HUB24), (HUB,), None),  # Scope 1 lines unpicked
+    ((HUB,), (HUB, HUB24), None),  # Scope 2 lines unpicked
+    ((HUB,), (HUB,), HUB24),  # a pin to a source that is not accepted
+])
+def test_a_share_below_100_raises_no_item_while_the_figures_are_unknown(s1: tuple[str, ...], s2: tuple[str, ...],
+                                                                       pin: str | None) -> None:
+    events = None
+    if pin:
+        keys = [ln["key"] for ln in lines(run(), "stationary")]
+        events = [event(keys[0], CHOICE, "edited", pin)]
+    response = run(s1, s2, events=events, shares=SHARE)
+    assert share_items(response) == []
+
+
+def test_a_share_below_100_is_applied_once_every_source_is_known() -> None:
+    category = run(shares=SHARE)["categories"]["stationary_combustion"]
+    assert category["total_co2e"] < run()["categories"]["stationary_combustion"]["total_co2e"]
+
+
+def test_lines_that_do_not_add_up_to_their_category_still_raise_the_share_item(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    real = share_totals._gather  # noqa: SLF001
+
+    def short(*args: Any) -> Any:
+        grouped = real(*args)
+        return grouped and {k: [(ln, {g: m / 2 for g, m in mass.items()}, bio) for ln, mass, bio in parts]
+                            for k, parts in grouped.items()}
+
+    monkeypatch.setattr(share_totals, "_gather", short)
+    assert "consolidated_share:stationary" in share_items(run(shares=SHARE))

@@ -2098,9 +2098,10 @@ class EngagementRecalculationService:
                 try:
                     calc.mobile_combustion([item], self.reference, gwp_set=inputs.gwp_set)
                 except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
-                    needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
-                                        "message": _unusable_message(fuel, entry, exc)})
-                    self._ledger.contributions.extend(_set_aside(entry))
+                    if entry["documents"]:  # a source that only vehicle groups are on has no records to name
+                        needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
+                                            "message": _unusable_message(fuel, entry, exc)})
+                        self._ledger.contributions.extend(_set_aside(entry))
                     continue
                 kept.extend(mine)
                 usable[(fuel, base, source)] = entry
