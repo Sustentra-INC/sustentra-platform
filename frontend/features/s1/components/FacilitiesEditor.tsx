@@ -5,7 +5,7 @@ import { useState } from "react";
 import { IconBuilding, IconPin, IconPlus, IconTrash } from "./icons";
 
 import type { FacilityList, FacilityShares, SourceAt } from "../api/methodologyReview";
-import { SHOW_FACILITY_DETAILS } from "../constants/features";
+import { SHOW_FACILITY_ADDRESS_AND_NUMBERS } from "../constants/features";
 import type { EngagementConfig, FacilityOption } from "../types";
 import { numbersOf, sharedNumberNote, sharedNumbers } from "../utils/facilityNumbers";
 import { Dropdown } from "./Dropdown";
@@ -15,8 +15,8 @@ import { ZipRegionHint } from "./ZipRegionHint";
 /**
  * The facility list: names and shares (Claire's sheet, row 6), edited on Methodology review (the "Facilities in the
  * organizational boundary" box). Edits go through the engagement, so they save with the rest of Engagement setup's data.
- * A facility also keeps an address, grid region, account and meter numbers, which place its documents and feed Scope 2:
- * see SHOW_FACILITY_DETAILS.
+ * Each row also has the grid region, which decides its Scope 2 factor. The address, account and meter numbers, which place
+ * its documents, are kept and not shown: see SHOW_FACILITY_ADDRESS_AND_NUMBERS.
  *
  * PRO-121: the list comes from the company's documents, and a reviewer can add to it. While the list read from them
  * (`list`, state "pending") waits, the box shows it: edits are saved as `facilityDraft`, and the box's one Accept puts it
@@ -136,13 +136,11 @@ export function FacilitiesEditor({
     setAdded(facilityId);
     set([...facilities, { facilityId, name: "", added: true }]);
   };
-  // Facilities whose grid region was chosen here: the field stays, so a wrong choice can be put right.
-  const [regionChosen, setRegionChosen] = useState<ReadonlySet<string>>(new Set());
   const patchFacility = (facilityId: string, patch: Partial<FacilityOption>) =>
     set(facilities.map((f) => (f.facilityId === facilityId ? { ...f, ...patch } : f)));
   const removeFacility = (facility: FacilityOption) =>
     set(facilities.filter((f) => f.facilityId !== facility.facilityId), facility.listKey ? [...removed, facility.listKey] : removed);
-  const shared = SHOW_FACILITY_DETAILS ? sharedNumbers(facilities) : [];
+  const shared = SHOW_FACILITY_ADDRESS_AND_NUMBERS ? sharedNumbers(facilities) : [];
   const approach = shares?.approach;
   const equity = approach === "Equity Share";
   const control = approach === OPERATIONAL || approach === FINANCIAL;
@@ -156,14 +154,19 @@ export function FacilitiesEditor({
       <div className="s1-people">
         {facilities.length ? (
           <div className="s1-fac">
-            {shares ? <div className="s1-fac__share-head">{shareHeader}</div> : null}
+            {shares || gridRegions ? (
+              <div className="s1-fac__head">
+                {gridRegions ? <span aria-hidden="true" className="s1-fac__head-region">Grid region</span> : null}
+                {shares ? <span className="s1-fac__head-share">{shareHeader}</span> : null}
+              </div>
+            ) : null}
             {facilities.map((f) => (
               <div className="s1-fac__row" key={f.facilityId}>
                 <span aria-hidden="true" className="s1-fac__icon">
                   <IconBuilding size={18} />
                 </span>
                 <input className="s1-input s1-fac__name" aria-label="Facility name" value={f.name} autoFocus={f.facilityId === added} onChange={(e) => patchFacility(f.facilityId, { name: e.target.value })} />
-                {SHOW_FACILITY_DETAILS ? (
+                {SHOW_FACILITY_ADDRESS_AND_NUMBERS ? (
                   <div className="s1-fac__address-wrap">
                     <IconPin size={16} aria-hidden="true" />
                     <input
@@ -175,16 +178,13 @@ export function FacilitiesEditor({
                     />
                   </div>
                 ) : null}
-                {gridRegions && (SHOW_FACILITY_DETAILS || !f.gridRegion || regionChosen.has(f.facilityId)) ? (
+                {gridRegions ? (
                   <>
                     <span id={`grl-${f.facilityId}`} className="s1-sr-only">Grid region</span>
                     <div className="s1-fac__region-wrap">
                       <Dropdown
                         value={f.gridRegion ?? ""}
-                        onChange={(v) => {
-                          setRegionChosen((current) => new Set(current).add(f.facilityId));
-                          patchFacility(f.facilityId, { gridRegion: v || undefined });
-                        }}
+                        onChange={(v) => patchFacility(f.facilityId, { gridRegion: v || undefined })}
                         options={[{ value: "", label: "Not set" }, ...gridRegions.map((r) => ({ value: r.code, label: `${r.code} · ${r.name}` }))]}
                         placeholder="Not set"
                         labelId={`grl-${f.facilityId}`}
@@ -217,13 +217,13 @@ export function FacilitiesEditor({
                     {shareRow(f)?.correctedFromPct != null ? <span className="s1-muted">Corrected from {pct(shareRow(f)!.correctedFromPct!)}</span> : null}
                   </div>
                 ) : null}
-                <button className="s1-button s1-button--icon" type="button" aria-label={`Remove ${f.name || "facility"}`} onClick={() => removeFacility(f)}>
+                <button className="s1-button s1-button--icon s1-fac__remove" type="button" aria-label={`Remove ${f.name || "facility"}`} onClick={() => removeFacility(f)}>
                   <IconTrash size={16} aria-hidden="true" />
                 </button>
-                {SHOW_FACILITY_DETAILS && gridRegions && lookupZip ? (
+                {SHOW_FACILITY_ADDRESS_AND_NUMBERS && gridRegions && lookupZip ? (
                   <ZipRegionHint address={f.address} region={f.gridRegion} lookup={lookupZip} onUse={(code) => patchFacility(f.facilityId, { gridRegion: code })} />
                 ) : null}
-                {SHOW_FACILITY_DETAILS ? (
+                {SHOW_FACILITY_ADDRESS_AND_NUMBERS ? (
                   <>
                     <FacilityNumbersField kind="account" facilityName={f.name} values={numbersOf(f, "account")} onChange={(accountNumbers) => patchFacility(f.facilityId, { accountNumbers })} />
                     <FacilityNumbersField kind="meter" facilityName={f.name} values={numbersOf(f, "meter")} onChange={(meterNumbers) => patchFacility(f.facilityId, { meterNumbers })} />

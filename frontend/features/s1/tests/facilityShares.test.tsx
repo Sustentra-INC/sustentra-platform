@@ -170,13 +170,13 @@ describe("An accepted company list (PRO-121)", () => {
     expect(screen.getByRole("button", { name: "Add a facility" })).toBeTruthy();
   });
 
-  it("shows the facility and its share only (Claire's sheet, row 6)", () => {
+  it("does not show the address, account or meter numbers", () => {
     show({}, { facilities: [{ ...CANNERY, address: "12 Dock Rd, Kent, WA 98032", gridRegion: "NWPP", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] }] });
     for (const label of ["Street address", "Add account number", "Add meter number"]) expect(screen.queryByLabelText(label)).toBeNull();
-    expect(screen.queryByText(/Grid region|4417-2290|M-8823|98032/)).toBeNull();
+    expect(screen.queryByText(/4417-2290|M-8823|98032/)).toBeNull();
   });
 
-  it("keeps the grid region field for a facility that has none, also once one is chosen, and an edit keeps what is hidden", () => {
+  it("shows every facility's grid region, set or not, and an edit keeps what is hidden", () => {
     const hidden = { address: "12 Dock Rd", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] };
     function Editing() {
       const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities: [{ ...CANNERY, ...hidden }, { ...PLANT, gridRegion: "RFCE" }], facilityList: accepted });
@@ -188,12 +188,15 @@ describe("An accepted company list (PRO-121)", () => {
       );
     }
     render(<Editing />);
-    expect(screen.getAllByText("Grid region")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: /Grid region/ }));
+    const regions = () => screen.getAllByRole("button", { name: /Grid region/ });
+    expect(regions().map((b) => b.textContent)).toEqual(["Not set", "RFCE · East"]);
+    fireEvent.click(regions()[0]);
     fireEvent.click(screen.getByRole("option", { name: "NWPP · Northwest" }));
-    expect(screen.getAllByText("Grid region")).toHaveLength(1);
+    fireEvent.click(regions()[1]); // a wrong region is corrected here
+    fireEvent.click(screen.getByRole("option", { name: "NWPP · Northwest" }));
+    expect(regions().map((b) => b.textContent)).toEqual(["NWPP · Northwest", "NWPP · Northwest"]);
     fireEvent.change(screen.getAllByLabelText("Facility name")[0], { target: { value: "Kent Main" } });
-    expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([{ ...CANNERY, ...hidden, name: "Kent Main", gridRegion: "NWPP" }, { ...PLANT, gridRegion: "RFCE" }]);
+    expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([{ ...CANNERY, ...hidden, name: "Kent Main", gridRegion: "NWPP" }, { ...PLANT, gridRegion: "NWPP" }]);
   });
 
   it("says which rows and documents could not be read", () => {

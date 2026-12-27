@@ -223,7 +223,7 @@ describe("Methodology review after the staging cleanup", () => {
     await waitFor(() => expect(calls().some(([path]) => String(path) === `${BASE}/gas%3Aco2/revert`)).toBe(true));
   });
 
-  it("keeps the facility list in the boundary box, its name editable and the rest kept but not shown, with its save state", async () => {
+  it("keeps the facility list in the boundary box, its name and grid region editable and the rest kept but not shown, with its save state", async () => {
     const onChange = vi.fn();
     const save = { state: "error", savedAt: null, problems: { facilities: "the server refused the address." }, message: null, onSaveNow: vi.fn(), canRetry: false } as never;
     await open(fixture(), { facilities: { engagement: facilityEngagement, onChange, gridRegions: [{ code: "NWPP", name: "WECC Northwest" }], save } });
@@ -232,6 +232,7 @@ describe("Methodology review after the staging cleanup", () => {
     expect(within(boundary).getByText("Not saved: the server refused the address.")).toBeTruthy();
     fireEvent.change(within(boundary).getByRole("textbox", { name: "Facility name" }), { target: { value: "Boise Plant" } });
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ facilities: [{ ...facilityEngagement.facilities[0], name: "Boise Plant" }] }));
+    expect(within(boundary).getByRole("button", { name: /Grid region/ }).textContent).toBe("NWPP · WECC Northwest");
     expect(within(boundary).queryByRole("textbox", { name: "Street address" })).toBeNull();
     expect(within(boundary).queryByLabelText("Add account number")).toBeNull();
     expect(within(boundary).queryByLabelText("Add meter number")).toBeNull();
