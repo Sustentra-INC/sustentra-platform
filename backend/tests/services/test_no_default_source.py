@@ -17,7 +17,6 @@ from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.test_calculation_lines import KC, STL
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _diesel_purchase, _own
 from backend.tests.services.share_basis import move_typed_shares
-from backend.tests.services.test_calculation_lines import _elec as _elec_record
 from backend.tests.services.test_thermal import _thermal
 
 HUB24, CFR, EGRID = "epa_ghg_hub_2024", "epa_40cfr98_subpart_c", "egrid_2023"

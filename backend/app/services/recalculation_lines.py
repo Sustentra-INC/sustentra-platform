@@ -552,7 +552,7 @@ class _Builder:
             mine = [c for c in bucket.contribs if c.sub == sub]
             try:
                 subs.append(self.run_sub(bucket, sub, mine, bucket.groups.get(sub), source))
-            except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError):
+            except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError) as exc:
                 flags.add("calculation_failed")  # the line stays, with what could be calculated
                 printed = ", ".join(sorted({c.unit for c in mine}))
                 where = f"{sub[0]} in {printed or sub[-1]}" if len(sub) > 1 else "This line"
@@ -566,7 +566,8 @@ class _Builder:
                             why = ef_source.mixed_line_why(why, source, sub[0], printed)
                         issue = ef_source.issue(source, sub[0], sub[1], why, str(found.missing), hhv)
                         flags.add(ef_source.reason_of(found.missing))
-                failed.append({"sub": list(sub), "why": why,
+                no_factor = issue is not None or isinstance(exc, EmissionFactorNotFoundError)
+                failed.append({"sub": list(sub), "why": why, **({"no_factor": True} if no_factor else {}),
                                "message": why if why.startswith(where) else f"{where}: {why}"})
         line = bucket.line
         for s in subs:

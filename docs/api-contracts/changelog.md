@@ -12,7 +12,7 @@ No migration, no new route. **This changes numbers on purpose**: nothing is calc
 - A line's pick counts only when it is an accepted source (flag `ef_source_not_accepted`); other sources are unavailable options.
 - Mobile combustion reads the accepted Scope 1 source (it always read the 2025 Hub before). `ef_sources_used` follows.
 - A line's `ef_source.id` and `scope_default` are `null` when there is none, with `message` saying why.
-- A line none of whose runs could be calculated (`failed_runs`, no gas rows) serves `null` figures, not 0.
+- A mobile line with nothing calculated because the accepted source has no factor for it serves `null` figures, not 0 (`failed_runs[].no_factor`, additive).
 - A facility whose electricity or steam lines pick different sources is not calculated, and `needs_input` `ef_source_not_picked` says why. Its `category` is the roll-up source (`purchased_electricity`, `purchased_steam`, …).
 
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
