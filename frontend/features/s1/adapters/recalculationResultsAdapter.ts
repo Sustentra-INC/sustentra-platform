@@ -90,6 +90,8 @@ interface NodeValue {
   status: NodeStatus;
   missing: RollupMissing[];
   countedAsZero: RollupMissing[];
+  /** Why the server holds this node's figure, when it does. */
+  reason?: string;
   locked: boolean;
   excludesLocked: string[];
 }
@@ -140,6 +142,8 @@ function sumOrNull(values: (number | null)[]): number | null {
 /** A market-based figure with no residual mix factor. */
 const NO_FACTOR_STATE: ResultState = { tone: "open", label: "Not available", detail: NO_MARKET_FACTOR };
 
+const METHODOLOGY_NOT_ACCEPTED = "methodology_not_accepted";
+
 function noFactor(node: NodeValue): boolean {
   return node.co2e === null && node.missing.some((m) => m.reason === FACTOR_NOT_AVAILABLE);
 }
@@ -152,6 +156,7 @@ function nodeOf(result: Recalculation, key: string, fallback: CategoryKey[]): No
       co2e: locked ? null : node.co2e_t,
       status: node.status,
       missing: node.missing ?? [],
+      reason: node.reason,
       countedAsZero: node.counted_as_zero ?? [],
       locked,
       excludesLocked: lockedCategoryNames(node.excludes_locked),
@@ -250,20 +255,49 @@ function awaitingMethodology(result: Recalculation, sources: RollupSourceKey[]):
   return { tone: "open", label: lacking ? "Not available" : "Awaiting Methodology accept", detail };
 }
 
-/** A total held for a missing factor: the gate's own sentence when it has one, else the market-based one. */
-function missingFactorState(result: Recalculation): ResultState {
-  const held = Object.values(result.methodology_gate?.categories ?? {}).filter((c) => c.reason === FACTOR_NOT_AVAILABLE);
-  const detail = Array.from(new Set(held.map((c) => c.message))).join(" ");
-  return detail ? { ...NO_FACTOR_STATE, detail } : NO_FACTOR_STATE;
+/** The gate's sentences for these categories only, so a figure never gives another total's reason. */
+function gateMessages(result: Recalculation, categories: CategoryKey[], reason: string): string[] {
+  const held = categories.map((c) => result.methodology_gate?.categories[c]).filter((c) => c?.reason === reason);
+  return Array.from(new Set(held.map((c) => c!.message)));
+}
+
+/** A figure empty for a missing factor: why, from its own categories (the gate's, and market-based's own). */
+function missingFactorState(result: Recalculation, categories: CategoryKey[]): ResultState {
+  const reasons = gateMessages(result, categories, FACTOR_NOT_AVAILABLE);
+  const noResidual = categories.some((key) => {
+    const category = result.categories[key];
+    return category?.total_co2e === null && category.flags.includes("no_residual_mix_factor");
+  });
+  if (noResidual) reasons.push(NO_MARKET_FACTOR);
+  return reasons.length ? { ...NO_FACTOR_STATE, detail: reasons.join(" ") } : NO_FACTOR_STATE;
+}
+
+/** Some source of these has evidence: an empty figure beside it is held, never "no evidence". */
+function hasEvidence(result: Recalculation, sources: RollupSourceKey[]): boolean {
+  return sources.some((s) => ["calculated", "partial", "awaiting_inputs"].includes(result.rollup?.categories[s]?.status ?? ""));
+}
+
+/** An empty figure held for Methodology review by another category of its total: the gate says which. */
+function heldForMethodology(result: Recalculation, out: Output | null, node: NodeValue, sources: RollupSourceKey[], categories: CategoryKey[]): ResultState | null {
+  if (node.co2e !== null || (out?.reason ?? node.reason) !== METHODOLOGY_NOT_ACCEPTED || !hasEvidence(result, sources)) return null;
+  const detail = gateMessages(result, categories, METHODOLOGY_NOT_ACCEPTED).join(" ") || AWAITING_METHODOLOGY_DETAIL;
+  return { tone: "open", label: "Awaiting Methodology accept", detail };
 }
 
 /** A line's state from its node and sources; none when its numbers say it all. */
-function lineState(result: Recalculation, out: Output | null, node: NodeValue, sources: RollupSourceKey[]): ResultState | undefined {
+function lineState(result: Recalculation, out: Output | null, node: NodeValue, spec: LineSpec): ResultState | undefined {
+  const { sources } = spec;
   if (out?.locked || node.locked) return LOCKED_STATE;
   if (out?.status === "not_in_scope") return NOT_IN_SCOPE;
   const awaiting = awaitingMethodology(result, sources);
   if (awaiting) return awaiting;
-  if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) return missingFactorState(result);
+  const scope = boxCategories(spec.box);
+  if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) {
+    const own = spec.categories.some((c) => result.categories[c]?.total_co2e === null || result.methodology_gate?.categories[c]);
+    return missingFactorState(result, own ? spec.categories : scope);
+  }
+  const held = heldForMethodology(result, out, node, sources, scope);
+  if (held) return held;
   const words = listed(sources.map((s) => SOURCE_WORDS[s]));
   if (node.status === "not_available") {
     const reasons = new Set([...node.missing, ...node.countedAsZero].map((m) => m.reason));
@@ -661,7 +695,7 @@ const NO_FUEL: Partial<Record<Scope1Category, string>> = {
 function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
   const out = spec.output ? outputOf(result, spec.output) : null;
   const node = nodeOf(result, spec.node, spec.categories);
-  const state = lineState(result, out, node, spec.sources);
+  const state = lineState(result, out, node, spec);
   const [key] = spec.categories;
   const locked = Boolean(out?.locked || node.locked);
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
@@ -718,6 +752,10 @@ const BOX_SPECS: { box: ResultBoxKey; output: string; categories: CategoryKey[];
 ];
 
 /** "Counted as 0 (not calculated yet): process sources, agricultural sources". */
+function boxCategories(box: ResultBoxKey): CategoryKey[] {
+  return BOX_SPECS.find((s) => s.box === box)?.categories ?? [];
+}
+
 function countedAsZero(items: RollupMissing[]): string[] {
   const byReason = new Map<string, string[]>();
   for (const item of items) {
@@ -750,10 +788,12 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   const excludes = out?.excludesLocked.length ? out.excludesLocked : node.excludesLocked;
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
   let state: ResultState | undefined;
+  let held: ResultState | null;
   if (locked) state = LOCKED_STATE;
   else if (out?.status === "not_in_scope") state = NOT_IN_SCOPE;
   else if (waiting) state = waiting;
-  else if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) state = missingFactorState(result);
+  else if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) state = missingFactorState(result, spec.categories);
+  else if ((held = heldForMethodology(result, out, node, spec.sources, spec.categories))) state = held;
   else if (node.co2e === null || (node.co2e === 0 && spec.sources.every((s) => node.countedAsZero.some((z) => z.source === s)))) {
     state = { tone: "unverifiable", label: "No reviewed evidence", detail: "Nothing in this box is recalculated from reviewed evidence yet." };
   } else if (out?.status === "incomplete") {
@@ -836,15 +876,18 @@ const GAS_GROUP: Record<string, string> = {
   scope2_market: "Scope 2, market-based",
 };
 
-function gasState(out: Output, tolerance: number, gwpSet: string | null): ResultState | undefined {
+function gasState(result: Recalculation, out: Output, box: ResultBoxKey): ResultState | undefined {
+  const { tolerance_pct: tolerance, gwp_set: gwpSet } = result;
   if (out.locked) return LOCKED_STATE;
-  if (out.reason === FACTOR_NOT_AVAILABLE) return NO_FACTOR_STATE;
+  if (out.reason === FACTOR_NOT_AVAILABLE) return missingFactorState(result, boxCategories(box));
   // With or without a reported value: the reason the recomputed cell is blank.
   if (out.reason === "gas_split_no_component_gwp")
     return {
       tone: "open",
       label: "No gas split",
-      detail: `Sustentra's reference data has no ${gwpSet} GWP for a component of this blend, so CO₂e is not split by gas. It still counts in the totals.`,
+      detail:
+        `Sustentra's reference data has no ${gwpSet} GWP for a component of this blend, so CO₂e is not split by gas.` +
+        (result.rollup?.nodes.scope1_total?.co2e_t === null ? "" : " It still counts in the totals."),
     };
   switch (out.status) {
     case "within_tolerance":
@@ -885,7 +928,7 @@ function gasRows(result: Recalculation): GasResultRow[] {
     const partial = rolled?.status === "partial" && !(rolled.excludes_locked?.length && !rolled.missing?.length);
     // A value with no reported figure to compare still says it is a lower bound while its sources are open.
     const state =
-      gasState(out, result.tolerance_pct, result.gwp_set) ??
+      gasState(result, out, match[1] === "scope1" ? "scope1" : match[1] === "scope2" ? "scope2_location" : "scope2_market") ??
       (partial ? { tone: "open" as const, label: "Partial", detail: "A source is still open, so this recalculated value is a lower bound." } : undefined);
     return [{
       key,

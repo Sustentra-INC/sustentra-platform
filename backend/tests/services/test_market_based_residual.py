@@ -13,13 +13,13 @@ from openpyxl import load_workbook
 from backend.app.reference.emission_factor_loader import Factor
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.app.services.workpaper_export_service import build_workbook
-from backend.tests.methodology_gate_support import ef_accepted
+from backend.tests.methodology_gate_support import ef_accepted, gwp_accepted
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
 from backend.tests.services.share_basis import with_equity_shares
 from backend.tests.services.test_calculation_lines import ELEC_KC, ELEC_STL, GAS_KC, KC, STL
 from backend.tests.services.test_calculation_lines import _gas as _gas_record
-from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own, _refrigerant
 from backend.tests.services.test_thermal import _thermal
 
 HUB, CFR, GREEN_E = "epa_ghg_hub_2025", "epa_40cfr98_subpart_c", "green_e_residual_mix_2025"
@@ -298,3 +298,78 @@ def test_a_line_no_run_of_which_could_be_calculated_shows_no_figure_and_moves_no
     assert set(line["results"]["mass_t"].values()) == {None}
     assert response["scope_totals"]["scope1"]["total_co2e"] == before["scope_totals"]["scope1"]["total_co2e"]
     assert response["rollup"]["nodes"]["scope1_total"]["status"] == "partial"
+
+
+# --- a category worked beside a held one, and a facility with no share ----------------------------------------------
+def _picked(line: str, source: str) -> dict:
+    return event(line, "choice|ef_source|", "edited", source)
+
+
+def _thermal_on_subpart_c(energy: str, shares: dict[str, float] | None = None, amount: float = 1250,
+                          unit: str = "MMBtu") -> dict:
+    """Electricity picked on the Hub at both facilities; the thermal bill, at Kansas City, on Subpart C."""
+
+    store = mixed_store()
+    store.add_document(*_steam(energy, amount, unit))
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "methodology_ef_sources": ef_accepted(s2=(HUB, CFR)),
+                  "settings": {"facilities": [KC, STL], "recalculation": {"grid_regions": REGIONS}}}
+    if shares is not None:
+        engagement = with_equity_shares(engagement, shares)
+    line = f"s2:purchased_energy:{'steam' if energy == 'steam' else 'heating'}:fac-kc01"
+    decisions = [_picked(ELEC_KC, HUB), _picked(ELEC_STL, HUB), _picked(line, CFR)]
+    return EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, None, line_decisions=decisions)
+
+
+def test_a_category_worked_beside_a_held_one_keeps_its_own_figure() -> None:
+    response = _thermal_on_subpart_c("hot_water")
+    nodes = response["rollup"]["nodes"]
+    assert nodes["purchased_electricity_total"]["co2e_t"] == pytest.approx(348.14798, abs=1e-5)
+    assert nodes["purchased_electricity_market_total"]["co2e_t"] == pytest.approx(348.14798, abs=1e-5)
+    for held in ("purchased_heating_total", "scope2_location_total", "scope2_co2", "inventory_location_total"):
+        assert nodes[held]["co2e_t"] is None, held
+    out = next(o for o in response["rollup"]["final_outputs"] if o["key"] == "purchased_electricity_total")
+    assert out["recalculated"] == pytest.approx(348.14798, abs=1e-5)
+
+
+@pytest.mark.parametrize("amount,unit", [(1250, "MMBtu"), (5000, "lb")], ids=["energy", "weight_no_heat_content"])
+def test_a_missing_factor_at_a_facility_with_no_share_holds_nothing(amount: float, unit: str) -> None:
+    response = _thermal_on_subpart_c("steam", {"fac-kc01": 0.0}, amount, unit)
+    for basis in ("location", "market"):
+        assert response["scope_totals"][f"scope2_{basis}"]["total_co2e"] == pytest.approx(216.66246, abs=1e-5)
+        assert response["rollup"]["nodes"][f"scope2_{basis}_total"]["co2e_t"] == pytest.approx(216.66246, abs=1e-5)
+    assert not response["methodology_gate"]["categories"]
+
+
+def test_the_working_sheet_and_the_blend_note_never_print_a_figure_that_is_not_there(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    _fixture_residual(monkeypatch, {"CO2": Factor(1000.0, "lb per MWh", "fixture")})
+    response = run(mixed_store(), s2=(HUB, GREEN_E))
+    book = load_workbook(BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=response,
+                                                register={}, items=[], exported_by="x")))
+    inputs = [str(row[4]) for row in book["Working"].iter_rows(min_row=2, values_only=True)]
+    assert any("not available" in text for text in inputs)
+    assert not [text for text in inputs if "None" in text or "nan t" in text]
+    outcomes = {row[1]: row[7] for row in book["Data points"].iter_rows(min_row=2, values_only=True)}
+    assert outcomes["Scope 1 HFCs"].startswith("Not compared: per-gas HFC, PFC and SF6 totals are not compared yet.")
+
+
+@pytest.mark.parametrize("s1,counts", [((HUB,), True), ((), False)], ids=["total_shown", "total_empty"])
+def test_an_unsplit_blend_says_it_counts_only_where_the_total_has_a_figure(s1: tuple[str, ...],
+                                                                           counts: bool) -> None:
+    store = mixed_store()
+    store.add_document("REF", "CT-S1-REFRSVC", [
+        {**_refrigerant("R-508A", "2025-01-22", added=45), "facility_name": (KC["name"], None)}])
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "methodology_gwp": gwp_accepted("AR4"), "methodology_ef_sources": ef_accepted(s1=s1),
+                  "settings": {"facilities": [KC, STL], "recalculation": {
+                      "grid_regions": REGIONS, "vehicle_groups": [GROUP_ROAD],
+                      "refrigerant_gwps": {"R-508A": {"value": 13000, "gwp_set": "AR4"}}}}}
+    response = EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
+    book = load_workbook(BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=response,
+                                                register={}, items=[], exported_by="x")))
+    text = " ".join(str(cell) for name in ("Roll-up", "Categories")
+                    for row in book[name].iter_rows(values_only=True) for cell in row if cell)
+    assert "so CO₂e is not split by gas." in text
+    assert ("It still counts in the totals." in text) is counts

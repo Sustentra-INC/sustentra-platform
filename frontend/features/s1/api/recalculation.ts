@@ -787,6 +787,8 @@ export interface RollupNode {
   missing: RollupMissing[];
   /** A partial value that can only grow (no negative contributions). */
   lower_bound: boolean;
+  /** Why the figure is held: `methodology_not_accepted` or `factor_not_available`. */
+  reason?: string;
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
   /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
@@ -1070,6 +1072,7 @@ export const FLAG_NOTE: Record<string, string> = {
   model_year_older_than_table:
     "A vehicle older than the EPA table's first model year uses that first year's factor.",
   no_certificates_market_equals_location: "No certificates entered, so market-based equals location-based.",
+  no_residual_mix_factor: NO_MARKET_FACTOR,
   grid_region_from_zip: "A facility's eGRID subregion came from its ZIP code (eGRID2023).",
   certificates_exceed_consumption: "Certificates exceed consumption; coverage was capped at 100%.",
   unit_converted: "Quantities were converted to the EPA factor's unit.",

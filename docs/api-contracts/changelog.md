@@ -19,6 +19,10 @@ No migration, no new route, no new field on a request. With every factor availab
 - A stationary or mobile line with a run the accepted source has no factor for serves no line total (`null`, never 0 or the other runs' sum). The runs that were worked keep their `step3.gases` rows.
 - A line none of whose runs could be calculated (a unit the factor does not take, a heat content outside its range) serves `null` figures, never 0. Totals are unchanged.
 - `categories.purchased_electricity_market_based.details.residual_mix: true` (additive) when a residual mix source is accepted.
+- Only what is missing is empty. In a scope held only for a factor, a category nothing is missing from keeps its own roll-up total (e.g. `purchased_electricity_total`); the scope, gas and inventory totals that include the held one stay `null`.
+- A facility with a 0% consolidated share holds no total back for a missing factor: its share is 0, and `no_residual_mix_factor` is not raised for it.
+- The sign-off's calculation rules version is now `2026-12-27-pro-117-missing-factor`, so earlier sign-offs read "changed since signing".
+- Workpaper export: a figure that is not there prints "not available" in Working inputs; the unsplit-blend note drops "It still counts in the totals." when the Scope 1 total is empty; the per-gas HFC, PFC and SF6 data points say they are not compared yet.
 
 ## No default emission factor source or GWP set (PRO-116, 24 Dec 2026)
 

@@ -64,7 +64,7 @@ from backend.app.services.methodology_gwp import GwpChoice, no_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
-from backend.app.services.calculation_lines import GROUP_ID, LINE_KEY
+from backend.app.services.calculation_lines import GROUP_ID, LINE_KEY, facility_anchor_id
 from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported: callers import them here
     reviews_for_latest_type,
     STATIONARY,
@@ -1873,10 +1873,30 @@ class EngagementRecalculationService:
                 "Pick the same source on each.")
         return ef_source.NO_SOURCE
 
-    def _note_no_factor(self, source_key: str, fuel: str, entry: dict[str, Any], exc: Exception) -> None:
+    def _share_of_nothing(self, contributions: list[Contribution], inputs: RecalculationInputs) -> bool:
+        """Every record sits at a facility with a 0% share: a factor missing for them takes nothing from any total, so
+        it holds none back."""
+
+        filing = getattr(self, "_filing", None)
+        names = {facility_anchor_id(f): f.get("name") for f in self._facilities}
+        for part in contributions:
+            line = recalculation_lines.line_for(filing.known, filing.slot_of, part) if filing is not None else None
+            anchor = line.anchor_id if line is not None and line.anchor_kind == "facility" else None
+            if anchor is None:
+                setup = self._setup_facility(part.record)
+                anchor = facility_anchor_id(setup) if setup else None
+            if anchor is None:
+                return False
+            share = consolidation_basis.resolve(inputs.consolidation_basis, names.get(anchor), anchor)
+            if share.unmapped or share.pct != 0.0:
+                return False
+        return bool(contributions)
+
+    def _note_no_factor(self, source_key: str, fuel: str, entry: dict[str, Any], exc: Exception,
+                        inputs: RecalculationInputs) -> None:
         """A fuel the source has no factor for: its category has no total. Any other failure keeps today's behaviour."""
 
-        if isinstance(exc, EmissionFactorNotFoundError):
+        if isinstance(exc, EmissionFactorNotFoundError) and not self._share_of_nothing(entry.get("ledger", []), inputs):
             self._no_factor[(source_key, fuel)] = (_unusable_message(fuel, entry, exc) if entry["documents"]
                                                    else f"{fuel}. {str(exc).rstrip('.')}.")
 
@@ -1962,7 +1982,8 @@ class EngagementRecalculationService:
                                 for c in entry.get("ledger", []))
                     question = self._source_question(source, fuel, base, found, entry, hhv, mixed)
                     needs_input.append(question)
-                    if found.missing != "hhv":  # a heat content out of range is not a missing factor
+                    # a heat content out of range is not a missing factor
+                    if found.missing != "hhv" and not self._share_of_nothing(entry.get("ledger", []), inputs):
                         self._no_factor[("stationary_combustion", fuel)] = question["message"]
                     # the line stays, with no number, for the reviewer to pick a source on (it counts in no total)
                     self._ledger.contributions.extend(_set_aside(entry))
@@ -1973,7 +1994,7 @@ class EngagementRecalculationService:
             except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
                 needs_input.append({"kind": "fuel_line", "key": f"stationary:{fuel}:{base}",
                                     "message": _unusable_message(fuel, entry, exc)})
-                self._note_no_factor("stationary_combustion", fuel, entry, exc)
+                self._note_no_factor("stationary_combustion", fuel, entry, exc, inputs)
                 # G1: the records stay on their line (shown, counted in no total) with the open item above
                 self._ledger.contributions.extend(_set_aside(entry))
                 continue
@@ -2114,7 +2135,7 @@ class EngagementRecalculationService:
                 except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
                     needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
                                         "message": _unusable_message(fuel, entry, exc)})
-                    self._note_no_factor("mobile_combustion", fuel, entry, exc)
+                    self._note_no_factor("mobile_combustion", fuel, entry, exc, inputs)
                     self._ledger.contributions.extend(_set_aside(entry))  # shown on its line, counted in no total
                     del on_source[source]
                     unusable = True
@@ -2135,7 +2156,7 @@ class EngagementRecalculationService:
                 try:
                     calc.mobile_combustion([item], self.reference, gwp_set=inputs.gwp_set)
                 except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
-                    self._note_no_factor("mobile_combustion", fuel, entry, exc)
+                    self._note_no_factor("mobile_combustion", fuel, entry, exc, inputs)
                     if entry["documents"]:  # a source that only vehicle groups are on has no records to name
                         needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
                                             "message": _unusable_message(fuel, entry, exc)})
@@ -2301,8 +2322,9 @@ class EngagementRecalculationService:
             if factor_source and scope2_source.lacks(factor_source, scope2_source.ELECTRICITY):
                 # R-4: the source has no eGRID factors: nothing is calculated, never on another source
                 self._ledger.contributions.extend(_set_aside(entry))
-                self._no_factor[("purchased_electricity", key)] = scope2_source.missing_message(
-                    factor_source, scope2_source.ELECTRICITY)
+                if not self._share_of_nothing(entry.get("ledger", []), inputs):
+                    self._no_factor[("purchased_electricity", key)] = scope2_source.missing_message(
+                        factor_source, scope2_source.ELECTRICITY)
                 if not any(n.get("key") == "scope2_ef_source:purchased_electricity" for n in needs_input):
                     needs_input.append(self._scope2_item("purchased_electricity", scope2_source.ELECTRICITY, factor_source))
                 continue
@@ -2383,6 +2405,7 @@ class EngagementRecalculationService:
 
         totals: dict[tuple[str, str], dict[str, Any]] = {}
         lacking: dict[str, str] = {}  # thermal category -> its source that has no steam and heat table (R-4)
+        lacking_parts: dict[str, list[Contribution]] = {}  # and the bills on it
         for record in (r for r in records if r.canonical_type_id == THERMAL):
             source = rollup_category(THERMAL, record.best("energy_type")) or "purchased_steam"
             before = len(awaiting)
@@ -2424,6 +2447,8 @@ class EngagementRecalculationService:
             part = Contribution("steam", record, (facility,), _number(record.reviewed("activity_quantity")) or 0.0,
                                 quantity, unit, 1.0, start, end, [flag] if flag else [], terms={},
                                 **period_facts(start, end, period, record.date_missing))
+            if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
+                lacking_parts.setdefault(source, []).append(part)
             if fuel_units.dimension_of(unit) == fuel_units.MASS:
                 btu_per_lb = inputs.steam_heat_content.get(facility)
                 if btu_per_lb is None:
@@ -2448,6 +2473,7 @@ class EngagementRecalculationService:
             entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "documents": [], "sources": set()})
             entry["sources"].add(factor_source)
             entry["mmbtu"] += mmbtu
+            entry.setdefault("records", []).append(part)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit, "share_in_period": 1.0})
             if kind == "steam":
@@ -2459,12 +2485,15 @@ class EngagementRecalculationService:
         needs_input.extend(self._scope2_item(category, scope2_source.THERMAL, found)
                            for category, found in sorted(lacking.items()))
         for category, found in lacking.items():
-            if not any(source == category for source, _ in totals):
+            if (not any(source == category for source, _ in totals)
+                    and not self._share_of_nothing(lacking_parts.get(category, []), inputs)):
                 self._no_factor[(category, "")] = scope2_source.missing_message(found, scope2_source.THERMAL)
         for (source, facility), entry in totals.items():
             factor_source = self._one_source(entry["sources"], source, facility)
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
-                self._no_factor[(source, facility)] = scope2_source.missing_message(factor_source, scope2_source.THERMAL)
+                if not self._share_of_nothing(entry.get("records", []), inputs):
+                    self._no_factor[(source, facility)] = scope2_source.missing_message(factor_source,
+                                                                                       scope2_source.THERMAL)
                 for part in entry.get("parts", []):
                     part.in_total = False
                 continue
@@ -2801,8 +2830,18 @@ class EngagementRecalculationService:
         if scopes & {"scope1", "scope2_market"}:
             scopes.add("inventory_market")
         emptied: set[str] = set()
+        def worked_beside(key: str) -> bool:
+            """A category's own node, worked, in a scope held only for a factor another category lacks."""
+
+            node = rollup.NODE_BY_KEY[key]
+            if node.kind != "category" or any(n in gated and n not in lacking for n in reads_of[node.scope]):
+                return False
+            reads = [backend.get(node.basis) or backend.get("location")
+                     for backend in (rollup.SOURCE_BY_KEY[t.split(":", 1)[1]].backend for t in node.terms)]
+            return any(reads) and not any(name in gated for name in reads)
+
         for key, node in response["rollup"]["nodes"].items():
-            if node.get("scope") not in scopes:
+            if node.get("scope") not in scopes or worked_beside(key):
                 continue
             emptied.add(key)
             node["co2e_t"], node["status"], node["lower_bound"] = None, "incomplete", False

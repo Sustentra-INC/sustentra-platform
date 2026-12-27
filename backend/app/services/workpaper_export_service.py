@@ -44,8 +44,9 @@ from backend.app.services.reviewed_evidence import add_exact_copies, exact_copie
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _LINK_FONT = Font(color="0563C1", underline="single")
+_STILL_COUNTS = " It still counts in the totals."  # left off where that total is empty
 _REASON_NO_SPLIT = ("Sustentra's reference data has no {set} GWP for a component of this blend, so CO₂e is not split "
-                    "by gas. It still counts in the totals.")
+                    "by gas." + _STILL_COUNTS)
 _STATUS = {
     "within_tolerance": "Held",
     "exceeds_tolerance": "Exception",
@@ -62,6 +63,9 @@ _ROLLUP_FLAGS = {
     "kyoto_share_uses_ar5_blend_gwp": ("A blend with an HCFC or hydrocarbon share is counted at the 2025 GHG Emission "
                                        "Factors Hub's AR5 blend GWP, not the entered one."),
 }
+# The per-gas data points, in the words the screen uses for them.
+_PER_GAS_NOT_COMPARED = ("Not compared: per-gas HFC, PFC and SF6 totals are not compared yet. Refrigerant emissions are "
+                         "recalculated under Direct emissions from fugitive sources.")
 _GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds (Claire's Q2 note)
     "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),
     "scope2_location": ("purchased_electricity_location", "purchased_steam_location", "purchased_heating_location"),
@@ -77,6 +81,8 @@ def _comparison_outcome(item: dict[str, Any]) -> Any:
     reason = str(item.get("reason"))
     if reason in ("factor_not_available", "methodology_not_accepted"):
         return _REASON[reason]
+    if item.get("status") == "not_recalculated" and str(item.get("key")).endswith(("_hfcs", "_pfcs", "_sf6", "_nf3")):
+        return _PER_GAS_NOT_COMPARED
     return _STATUS.get(str(item.get("status")), item.get("status"))
 
 
@@ -84,6 +90,15 @@ def _source_status(category: dict[str, Any]) -> Any:
     if category.get("status") == "awaiting_methodology" and category.get("reason") == "factor_not_available":
         return "Not available"
     return _SOURCE_STATUS.get(str(category.get("status")), category.get("status"))
+
+
+def _working_input(name: str, item: dict[str, Any]) -> str:
+    """One input of a Working sheet step. A figure that is not there says so: never "None" or "nan"."""
+
+    value = item.get("value")
+    if value is None or value != value:
+        return f"{name} = not available"
+    return f"{name} = {value} {item.get('unit') or ''}".strip()
 
 
 def _category_words(key: str) -> str:
@@ -347,6 +362,12 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
     categories = rollup.get("categories") or {}
     labels = {key: str(c.get("label") or key) for key, c in categories.items()}
     gwp_set = str(rollup.get("gwp_set"))
+    scope1 = (rollup.get("nodes") or {}).get("scope1_total")
+    scope1_empty = scope1 is not None and scope1.get("co2e_t") is None
+
+    def words(text: str) -> str:
+        text = text.replace("{set}", gwp_set)
+        return text.replace(_STILL_COUNTS, "") if scope1_empty else text
 
     def outcome(o: dict[str, Any]) -> Any:
         if o.get("status") == "incomplete" and o.get("reason") == "gas_split_no_component_gwp":
@@ -355,10 +376,10 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
 
     def why(o: dict[str, Any]) -> Any:
         text = _REASON.get(str(o.get("reason")), o.get("reason"))
-        return text.replace("{set}", gwp_set) if isinstance(text, str) else text
+        return words(text) if isinstance(text, str) else text
 
     def flag_words(flags: list[str] | None) -> str:
-        return ", ".join(_ROLLUP_FLAGS.get(f, f).replace("{set}", gwp_set) for f in flags or [])
+        return ", ".join(words(_ROLLUP_FLAGS.get(f, f)) for f in flags or [])
 
     _sheet(
         book, "Final outputs",
@@ -1347,14 +1368,14 @@ def build_workbook_with_fingerprint(
         for line in category.get("lines") or []:
             for step in line.get("steps") or []:
                 inputs = "; ".join(
-                    f"{name} = {i.get('value')} {i.get('unit') or ''}".strip()
+                    _working_input(name, i)
                     + (f" [{i.get('source')}]" if i.get("source") else "")
                     for name, i in (step.get("inputs") or {}).items()
                 )
                 working.append([key, line.get("key"), step.get("label"), step.get("formula"), inputs,
                                 step.get("result"), step.get("result_unit")])
         for step in category.get("steps") or []:
-            inputs = "; ".join(f"{name} = {i.get('value')} {i.get('unit') or ''}".strip()
+            inputs = "; ".join(_working_input(name, i)
                                for name, i in (step.get("inputs") or {}).items())
             working.append([key, "(category total)", step.get("label"), step.get("formula"), inputs,
                             step.get("result"), step.get("result_unit")])
