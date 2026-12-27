@@ -12,6 +12,7 @@ import pytest
 from backend.app.adapters.llm.base import StructuredReply, TokenUsage
 from backend.app.core.config import Settings
 from backend.app.reference.emission_factor_loader import load_emission_factor_reference
+from backend.app.services import document_parts as dp
 from backend.app.services import line_suggest as ls
 from backend.app.services.ai_locator import document_lines
 from backend.app.services.methodology_prefill import PrefillDocument
@@ -104,8 +105,8 @@ def level(docs: list[PrefillDocument], split: str, lines: list[dict[str, Any]], 
 def run(docs: list[PrefillDocument], *replies: Any, facilities: Any = FACILITIES, spent: int = 0,
         **over: Any) -> tuple[ls.SuggestResult, FakeClient, FakeLedger]:
     client, ledger = FakeClient(*replies), FakeLedger(spent)
-    result = ls.suggest(docs, facilities, client=client, ledger=ledger, settings=settings(**over), org_id=ORG,
-                        engagement_id=ENG, ref=REF)
+    result = ls.suggest(docs, facilities, block1_ids=[d.document_id for d in docs], client=client, ledger=ledger,
+                        settings=settings(**over), org_id=ORG, engagement_id=ENG, ref=REF)
     return result, client, ledger
 
 
@@ -114,6 +115,7 @@ def labels(result: ls.SuggestResult, key: str = "stationary:natural-gas") -> lis
 
 
 GAS = "stationary:natural-gas"
+PART_TOKENS = ls.RESERVED_TOKENS + 6_000  # parts of 18,000 characters
 
 
 # --- the splits the sheet names ------------------------------------------------------------------
@@ -294,7 +296,7 @@ def test_a_citation_to_a_line_or_document_that_does_not_exist() -> None:
     missing = level(docs, "entity", [line(docs, "Acme East")], shows="by legal entity")
     missing["level2_cite"] = {"document": "D2", "line": "L99", "quote": "Natural gas"}
     result, _, _ = run(docs, [missing])
-    assert result.status == "ok" and result.levels == {}
+    assert result.status == "failed" and result.levels == {}
 
 
 def test_duplicate_names_and_duplicate_answers_are_company_wide() -> None:
@@ -372,13 +374,13 @@ def test_large_documents_are_read_in_parts_and_merged() -> None:
     second = level(docs, "company", [], level2_in="calculated per facility")
     merged = level(docs, "facility", [line(docs, "Plant 1")], shows="calculated per facility")
     client = FakeClient([first])
-    max_chars = 3 * (16_000 - ls.RESERVED_TOKENS)
+    max_chars = dp.part_chars(PART_TOKENS, ls.RESERVED_TOKENS)
     parts = len(ls.build_contents([ls.view(d) for d in docs], FACILITIES, max_chars))
     assert parts > 2
     client.replies = [[first], *([[]] * (parts - 2)), [second], [merged]]
     ledger = FakeLedger()
-    result = ls.suggest(docs, FACILITIES, client=client, ledger=ledger, settings=settings(ai_part_tokens=16_000),
-                        org_id=ORG, engagement_id=ENG, ref=REF)
+    result = ls.suggest(docs, FACILITIES, block1_ids=["DOC-D1", "DOC-D2"], client=client, ledger=ledger,
+                        settings=settings(ai_part_tokens=PART_TOKENS), org_id=ORG, engagement_id=ENG, ref=REF)
     assert result.status == "ok" and labels(result) == ["Plant 1"]
     assert len(client.calls) == parts + 1 == len(ledger.rows)
     assert "too long for one read" in client.calls[-1]["system"]
@@ -391,9 +393,9 @@ def test_large_documents_are_read_in_parts_and_merged() -> None:
 def test_one_part_with_findings_needs_no_merge_call() -> None:
     docs = _large()
     found = level(docs, "company", [])
-    max_chars = 3 * (16_000 - ls.RESERVED_TOKENS)
+    max_chars = dp.part_chars(PART_TOKENS, ls.RESERVED_TOKENS)
     parts = len(ls.build_contents([ls.view(d) for d in docs], FACILITIES, max_chars))
-    result, client, _ = run(docs, [found], *([[]] * parts), ai_part_tokens=16_000)
+    result, client, _ = run(docs, [found], *([[]] * parts), ai_part_tokens=PART_TOKENS)
     assert result.status == "ok" and len(client.calls) == parts
 
 
@@ -403,8 +405,8 @@ def test_ai_off() -> None:
     docs, _ = _by_entity()
     result, client, _ = run(docs, [], ai_suggestions_enabled=False)
     assert result.status == "off" and result.plan() == {} and client.calls == []
-    off = ls.suggest(docs, [], client=None, ledger=FakeLedger(), settings=settings(), org_id=ORG, engagement_id=ENG,
-                     ref=REF)
+    off = ls.suggest(docs, [], block1_ids=[], client=None, ledger=FakeLedger(), settings=settings(), org_id=ORG,
+                     engagement_id=ENG, ref=REF)
     assert off.status == "off"
 
 
@@ -412,9 +414,9 @@ def test_the_monthly_limit_or_the_document_limits_stop_the_read() -> None:
     docs, _ = _by_entity()
     result, client, _ = run(docs, [], spent=25_000_000)
     assert result.status == "cap_reached" and client.calls == []
-    result, client, _ = run(_large(), [], ai_part_tokens=16_000, ai_max_parts_per_document=2)
+    result, client, _ = run(_large(), [], ai_part_tokens=PART_TOKENS, ai_max_parts_per_document=2)
     assert result.status == "cap_reached" and client.calls == []
-    result, client, ledger = run(_large(), [], ai_part_tokens=16_000, ai_max_usd_per_document=0.003)
+    result, client, ledger = run(_large(), [], ai_part_tokens=PART_TOKENS, ai_max_usd_per_document=0.003)
     assert result.status == "cap_reached" and len(client.calls) == 1 == len(ledger.rows) and result.levels == {}
 
 
@@ -423,12 +425,13 @@ def test_an_ai_failure_is_no_result(reply: Any) -> None:
     docs, _ = _by_entity()
     result, _, ledger = run(docs, reply)
     assert result.status == "failed" and result.levels == {} and result.checks == {}
-    assert len(ledger.rows) == (0 if isinstance(reply, Exception) else 1)
+    # A reply cut off is asked again one category at a time; the first of those is cut off too.
+    assert len(ledger.rows) == (0 if isinstance(reply, Exception) else 2 if reply == "incomplete" else 1)
 
 
 def test_a_failed_later_part_gives_no_partial_plan() -> None:
     docs = _large()
-    result, _, _ = run(docs, [level(docs, "company", [])], "refused", ai_part_tokens=16_000)
+    result, _, _ = run(docs, [level(docs, "company", [])], "refused", ai_part_tokens=PART_TOKENS)
     assert result.status == "failed" and result.levels == {}
 
 
@@ -442,3 +445,234 @@ def test_the_reply_schema_is_strict() -> None:
         ls.LineSuggestOutput.model_validate({"levels": [], "note": "x"})
     with pytest.raises(ValueError):
         ls.LineSuggestOutput.model_validate({"levels": [{"category": "biogenic"}]})
+
+
+# --- the prompt carries rows 21 and 22 -------------------------------------------------------------
+
+def test_the_electricity_rules_and_the_identifier_note_are_in_the_instructions() -> None:
+    system = " ".join(ls.system_prompt(REF).split())
+    for words in ("One row per facility, each with its own factor, suggests per facility",
+                  "summed for all sites in a region before the factor is applied suggests per grid region",
+                  "ZIP code", "the method only", "The market-based calculation uses the same groups",
+                  "They do not decide how the company calculates"):
+        assert words in system, words
+
+
+# --- a failed read is never ok with an empty plan ----------------------------------------------------
+
+def test_a_reply_no_citation_bears_out_is_a_failure() -> None:
+    docs, _ = _by_entity()
+    bad = level(docs, "company", [])
+    bad["level2_cite"] = {"document": "D2", "line": "L1", "quote": "not printed"}
+    result, _, _ = run(docs, [bad])
+    assert result.status == "failed"
+
+
+@pytest.mark.parametrize("merged", ["nothing", "one_of_two"])
+def test_a_merge_that_drops_a_level_is_a_failure(merged: str) -> None:
+    filler = [[f"Note {i} " + "x" * 80] for i in range(400)]
+    docs = [workbook({"By site": [["Facility", "Natural gas", "Diesel"], *filler]}),
+            prose("Natural gas is one total.", "Diesel is one total.", *[f"Text {i} " + "y" * 90 for i in range(400)])]
+    gas = level(docs, "company", [])
+    diesel = level(docs, "company", [], category="mobile", level2="Diesel Fuel", level2_in="Diesel is")
+    parts = len(ls.build_contents([ls.view(d) for d in docs], FACILITIES,
+                                  dp.part_chars(PART_TOKENS, ls.RESERVED_TOKENS)))
+    final = [] if merged == "nothing" else [gas]
+    result, client, _ = run(docs, [gas], *([[]] * (parts - 2)), [diesel], final, ai_part_tokens=PART_TOKENS)
+    assert len(client.calls) == parts + 1 and result.status == "failed" and result.levels == {}
+
+
+# --- the per-group evidence ----------------------------------------------------------------------------
+
+def _mismatch(docs: list[PrefillDocument], shows: str, **kwargs: Any) -> ls.SuggestResult:
+    lines = [line(docs, "Plant 1", ("100", "Plant 1 | 100")), line(docs, "Plant 2", ("200", "Plant 2 | 200"))]
+    return run(docs, [level(docs, "facility", lines, shows=shows, total=("500", "Total | 500"), **kwargs)])[0]
+
+
+@pytest.mark.parametrize("quote", ["a", "Report", "Plan", "epared for a"])
+def test_evidence_that_is_not_tied_to_the_split_is_no_evidence(quote: str) -> None:
+    docs = [workbook({"Cover": [["Report prepared for a review"], ["Plan"]],
+                      "By site": [["Facility", "Natural gas"], ["Plant 1", "100"], ["Plant 2", "200"],
+                                  ["Total", "500"]]})]
+    result = _mismatch(docs, quote)
+    assert labels(result) == ["Company-wide"] and result.checks[GAS].shows_per_group is None
+
+
+@pytest.mark.parametrize(("header", "quote"), [("Facility", "Facility"), ("Where", "Where"), ("NG therms", "NG therms")])
+def test_a_table_heading_is_evidence_under_merged_and_two_row_headers(header: str, quote: str) -> None:
+    docs = [workbook({"By site": [["Annual use by site"], [header, "NG"], ["", "therms"], ["Plant 1", "100"],
+                                  ["Plant 2", "200"], ["Total", "500"]]})]
+    result = _mismatch(docs, quote, level2_in="NG")
+    assert labels(result) == ["Plant 1", "Plant 2"] and result.checks[GAS].result == "mismatch"
+
+
+def test_the_companys_statement_about_fuel_use_is_evidence() -> None:
+    docs = [prose("Each office enters its fuel use quarterly.", "Plant 1 and Plant 2 burn natural gas.")]
+    result, _, _ = run(docs, [level(docs, "facility", [line(docs, "Plant 1"), line(docs, "Plant 2")],
+                                    level2_in="natural gas", shows="enters its fuel use")])
+    assert labels(result) == ["Plant 1", "Plant 2"]
+
+
+@pytest.mark.parametrize(("extra", "expected"), [
+    ([["Plant 3", "200"]], ["Company-wide"]),  # a named row left out: the split is incomplete
+    ([["North subtotal", "200"]], ["Plant 1", "Plant 2"]),
+    ([["Checked by J. Smith"]], ["Plant 1", "Plant 2"])])
+def test_a_mismatch_with_a_named_row_left_out_voids_the_split(extra: list[list[str]], expected: list[str]) -> None:
+    docs = [workbook({"By site": [["Natural gas"], ["Facility", "2024"], ["Plant 1", "100"], ["Plant 2", "200"], *extra,
+                                  ["Total", "500"]]})]
+    assert labels(_mismatch(docs, "Facility | 2024")) == expected
+
+
+def test_two_groups_citing_one_total_cell_give_no_total() -> None:
+    docs = [workbook({"S": [["Natural gas"], ["Plant 1", "50"], ["Plant 2", ""], ["Total", "100"]]})]
+    lines = [line(docs, "Plant 1", ("50", "Plant 1 | 50")), line(docs, "Plant 2", ("50", "Plant 1 | 50"))]
+    result, _, _ = run(docs, [level(docs, "facility", lines, total=("100", "Total | 100"))])
+    assert result.checks[GAS].result == "no_total" and labels(result) == ["Company-wide"]
+
+
+# --- grid regions and members ----------------------------------------------------------------------------
+
+ELECTRICITY: dict[str, Any] = {"category": "electricity", "level2": "Electricity", "level2_in": "kWh"}
+
+
+@pytest.mark.parametrize(("header", "name", "accepted"), [
+    ("eGRID subregion", "Upstate New York", True), ("Grid region", "Texas", True),
+    ("State", "Texas", False), ("State", "CAMX", True)])
+def test_a_grid_region_is_a_known_code_or_stated_as_a_region(header: str, name: str, accepted: bool) -> None:
+    docs = [workbook({"Power": [["Electricity by site"], ["Facility", header, "kWh"], ["Plant A", name, "100"]]})]
+    member = {"kind": "facility", "value": "Plant A", "cite": cite(docs, "Plant A")}
+    result, _, _ = run(docs, [level(docs, "grid_region", [line(docs, name, members=[member])],
+                                    shows="Facility", **ELECTRICITY)])
+    lines = result.levels["purchased_energy:electricity"].lines
+    assert lines[0].label == (name if accepted else "Company-wide")
+    assert lines[0].members == ((ls.PlanMember("facility", "Plant A"),) if accepted else ())
+
+
+def test_a_member_must_sit_with_its_group() -> None:
+    docs = [workbook({"Fleet": [["Vehicle", "Department", "Diesel"], ["V-101", "Delivery", "10"],
+                                ["V-202", "Sales", "20"]],
+                      "Delivery": [["Card", "C-9"]]})]
+    cites = [{"kind": "vehicle", "value": v, "cite": cite(docs, v)} for v in ("V-101", "V-202", "C-9")]
+    result, _, _ = run(docs, [level(docs, "vehicle_group", [line(docs, "Delivery", members=cites)],
+                                    category="mobile", level2="Diesel Fuel", level2_in="Diesel",
+                                    shows="Department")])
+    assert [m.value for m in result.levels["mobile:diesel-fuel"].lines[0].members] == ["V-101", "C-9"]
+
+
+# --- group names -------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("cell", "name"), [
+    ("Acme East Ltd", "Acme"), ("Diesel", "Diesel"), ("Total", "Total"), ("300", "300"), ("Grand total", "Grand total"),
+    ("All sites", "All sites"), ("R-410A", "R-410A"), ("Natural gas", "Natural gas")])
+def test_what_is_not_a_group_name(cell: str, name: str) -> None:
+    docs = [workbook({"By entity": [["Entity", "Natural gas"], [cell, "100"]]})]
+    result, _, _ = run(docs, [level(docs, "entity", [line(docs, name, name_in=cell)], shows="Entity | Natural gas")])
+    assert labels(result) == ["Company-wide"]
+
+
+@pytest.mark.parametrize(("cell", "name"), [("Region: North", "North"), ("Acme East Ltd", "Acme East Ltd"),
+                                            ("Diesel Trucks", "Diesel Trucks"), ("North Region", "North Region")])
+def test_a_whole_cell_or_tab_is_a_group_name(cell: str, name: str) -> None:
+    docs = [workbook({cell.replace(":", " -"): [["Natural gas", "1"]], "S": [["Natural gas"], [cell, "100"]]})]
+    result, _, _ = run(docs, [level(docs, "other", [line(docs, name, name_in=cell)], shows="Natural gas")])
+    assert labels(result) == [name]
+
+
+def test_a_shortened_name_in_prose() -> None:
+    docs = [prose("Natural gas is totalled by entity: Acme East Ltd only.")]
+    result, _, _ = run(docs, [level(docs, "entity", [line(docs, "Acme")], shows="by entity")])
+    assert labels(result) == ["Company-wide"]
+
+
+def test_an_abbreviated_tab_names_a_listed_facility() -> None:
+    facilities = [{"facilityId": "b", "name": "Boise Depot"}, {"facilityId": "k", "name": "Kent Depot"}]
+    docs = [workbook({"Boise": [["NG therms", "100"]], "Kent": [["NG therms", "200"]]})]
+    lines = [line(docs, "Boise Depot", ("100", "therms | 100"), name_in="Sheet tab: Boise"),
+             line(docs, "Kent Depot", ("200", "therms | 200"), name_in="Sheet tab: Kent")]
+    result, _, _ = run(docs, [level(docs, "facility", lines, level2_in="NG", shows="Sheet tab: Boise")],
+                       facilities=facilities)
+    assert labels(result) == ["Boise Depot", "Kent Depot"]
+    wrong = [line(docs, "Boise Depot", name_in="Sheet tab: Kent")]
+    result, _, _ = run(docs, [level(docs, "facility", wrong, level2_in="NG", shows="Sheet tab: Boise")],
+                       facilities=facilities)
+    assert labels(result) == ["Company-wide"]
+
+
+# --- the Level 2 against its citation ------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("category", "level2", "quote", "key"), [
+    ("stationary", "Propane", "Natural gas", None),
+    ("stationary", "Natural Gas", "NG", GAS),
+    ("stationary", "NG", "Nat gas", GAS),
+    ("mobile", "Diesel Fuel", "ULSD", "mobile:diesel-fuel"),
+    ("stationary", "Distillate Fuel Oil No. 2", "Heating oil", "stationary:distillate-fuel-oil-no-2"),
+    ("mobile", "Motor Gasoline", "Unleaded", "mobile:motor-gasoline"),
+    ("stationary", "Natural Gas", "Natural gasoline", None),
+    ("fugitive", "R-410A", "R-404A", None),
+    ("fugitive", "R-410A", "Puron", "fugitive:r-410a")])
+def test_the_cited_words_name_the_same_fuel_or_gas(category: str, level2: str, quote: str, key: str | None) -> None:
+    docs = [prose(f"{quote} is one total.")]
+    result, _, _ = run(docs, [level(docs, "company", [], category=category, level2=level2, level2_in=quote)])
+    assert (result.status, list(result.levels)) == (("ok", [key]) if key else ("failed", []))
+
+
+# --- the reply's size ------------------------------------------------------------------------------------------
+
+def test_a_cut_off_reply_is_asked_again_by_category() -> None:
+    docs, _ = _by_entity()
+    gas = level(docs, "company", [])
+    result, client, ledger = run(docs, "incomplete", [gas], [], [], [], [])
+    assert ls.MAX_OUTPUT_TOKENS == 16_000 and result.status == "ok" and list(result.levels) == [GAS]
+    assert len(client.calls) == 6 == len(ledger.rows) and 'category "mobile"' in client.calls[2]["system"]
+
+
+# --- minor ---------------------------------------------------------------------------------------------------------
+
+def test_market_based_totals_under_a_column_header_are_not_used() -> None:
+    docs = [workbook({"Power": [["Facility", "Location-based", "Market-based"], ["", "kWh", "kWh"],
+                                ["Plant 1", "120", "90"], ["Total", "120", "90"]]})]
+    for quote, expected in (("90", "no_total"), ("120", "match")):
+        claim = level(docs, "facility", [line(docs, "Plant 1", (quote, "Plant 1 | 120"))],
+                      total=(quote, "Total | 120"), shows="Facility", **ELECTRICITY)
+        result, _, _ = run(docs, [claim])
+        assert result.checks["purchased_energy:electricity"].result == expected, quote
+
+
+def test_a_slug_that_drops_letters_gets_a_hash() -> None:
+    assert ls._anchor_id("custom", "North Region") == "custom-north-region"
+    first, second = ls._anchor_id("entity", "Zürich"), ls._anchor_id("entity", "Zárich")
+    assert first != second and first.endswith("-z-rich")
+
+
+def test_a_meter_number_in_a_name_is_not_masked_as_a_card() -> None:
+    number = "4111111111111111"
+    facilities = [{"name": f"Meter {number}"}]
+    docs = [workbook({f"Meter {number}": [["Natural gas", "1"]]})]
+    result, client, _ = run(docs, [level(docs, "company", [])], facilities=facilities)
+    assert client.calls[0]["content"].count(number) >= 2
+    docs = [workbook({f"Card {number}": [["Natural gas therms"], ["Plant 1", "1"]]})]
+    claim = level(docs, "facility", [line(docs, "Plant 1", ("1", "Plant 1 | 1"))], shows="Natural gas therms",
+                  total=("1", "Plant 1 | 1"))
+    result, client, _ = run(docs, [claim])
+    assert number not in client.calls[0]["content"] and number not in repr(result.checks)
+
+
+class Priced(FakeClient):
+    model = "claude-sonnet-5-5"
+
+
+@pytest.mark.parametrize("over", [{"ai_max_usd_per_document": 0.01}, {"ai_monthly_cap_usd": 0.01}])
+def test_the_whole_reads_cost_is_estimated_before_the_first_call(over: dict[str, float]) -> None:
+    docs, _ = _by_entity()
+    client = Priced([])
+    assert ls.estimate_microusd(client, "x", "y", ls.MAX_OUTPUT_TOKENS) > 10_000
+    result = ls.suggest(docs, [], block1_ids=[], client=client, ledger=FakeLedger(), settings=settings(**over),
+                        org_id=ORG, engagement_id=ENG, ref=REF)
+    assert result.status == "cap_reached" and client.calls == []
+
+
+def test_block_1_files_that_could_not_be_read_are_named() -> None:
+    docs, _ = _by_entity()
+    result = ls.suggest(docs, [], block1_ids=["DOC-D2", "DOC-LOST"], client=FakeClient([]), ledger=FakeLedger(),
+                        settings=settings(), org_id=ORG, engagement_id=ENG, ref=REF)
+    assert result.status == "ok" and result.unread == ("DOC-LOST",)
