@@ -96,6 +96,7 @@ class DecidedLine:
     decided: Decided
     figures: Figures
     before: dict[str, Any] = field(default_factory=dict)
+    source: str | None = None  # the emission factor source its run is on (stationary and mobile)
 
     def write(self, tolerance: float) -> None:
         """The decided figures on the line: its results, the difference to the company and to the reported total,
@@ -220,6 +221,7 @@ class Built:
     # BE-11b: open items about the shares (a facility with no entity yet, a record moved off an excluded facility),
     # for the recalculation to count among its needs_input before it totals.
     share_items: list[dict[str, Any]] = field(default_factory=list)
+    sources: dict[int, str] = field(default_factory=dict)  # ``id(line)`` -> the source a stationary line is on
 
 
 _DIMENSION_RANK = {"MMBtu": 0, "gal": 1, "scf": 1, "short_ton": 2}  # energy first, then volume, then mass
@@ -336,6 +338,7 @@ class _Builder:
         self.gwp = {gas: self._gwp(gas) for gas in calc.GASES}
         self.needs_input: list[dict[str, Any]] = []
         self.parts: dict[int, list[tuple[tuple[str, ...], dict[str, float], float]]] = {}
+        self.sources: dict[int, str] = {}
         # (fuel, base) -> everything the category counted of it, to tell a line that holds all of a fuel
         self.fuel_totals: dict[tuple[str, ...], float] = {}
         for c in ledger.contributions:
@@ -614,6 +617,8 @@ class _Builder:
         if failed:
             out["failed_runs"] = failed  # G2: additive; the trace lists them as blocking
         self.parts[id(out)] = [(s.sub, dict(s.result.mass_t), float(s.result.biogenic_co2_t)) for s in subs]
+        if family == "stationary":
+            self.sources[id(out)] = source
         return self._finish(out, family, bucket, primary, primary.sub if primary is not None else None)
 
     def _finish(self, out: dict[str, Any], family: str, bucket: _Bucket, primary: _Sub | None,
@@ -656,8 +661,9 @@ class _Builder:
             if self.with_traces:
                 out["trace"] = decided.trace
             if decided.figures is not None and sub is not None:
-                self.decided.append(DecidedLine(out, family, sub, float(out["step2"]["result"]["quantity"]),
-                                                decided, decided.figures))
+                self.decided.append(DecidedLine(
+                    out, family, sub, float(out["step2"]["result"]["quantity"]), decided, decided.figures,
+                    source=self.line_source(bucket)[0] if family in ("stationary", "mobile") else None))
         elif self.with_traces:  # opt-in: the default response carries no trace key at all
             out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
         return out
@@ -1368,4 +1374,5 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     built.needs_input = builder.needs_input
     built.decided = builder.decided
     built.parts = builder.parts
+    built.sources = builder.sources
     return built

@@ -10,25 +10,32 @@ from typing import Any
 import pytest
 
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
+from backend.app.services import calculation_lines as cl
 from backend.tests.methodology_gate_support import HUB, ef_accepted
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.test_calculation_lines import KC, STL
-from backend.tests.services.test_engagement_recalculation_service import _own
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _diesel_purchase, _own
+from backend.tests.services.share_basis import move_typed_shares
+from backend.tests.services.test_calculation_lines import _elec as _elec_record
+from backend.tests.services.test_thermal import _thermal
 
 HUB24, CFR, EGRID = "epa_ghg_hub_2024", "epa_40cfr98_subpart_c", "egrid_2023"
 CHOICE = "choice|ef_source|"
 
 
-def run(s1: tuple[str, ...] = (HUB,), s2: tuple[str, ...] = (HUB,),
-        events: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    store = mixed_store()
+def run(s1: tuple[str, ...] = (HUB,), s2: tuple[str, ...] = (HUB,), events: list[dict[str, Any]] | None = None,
+        store: FakeStore | None = None, groups: list[dict[str, Any]] | None = None,
+        shares: dict[str, float] | None = None, proposal: Any = None,
+        documents: dict[str, Any] | None = None) -> dict[str, Any]:
+    store = store or mixed_store()
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
                   "settings": {"facilities": [KC, STL],
-                               "recalculation": {"grid_regions": REGIONS, "vehicle_groups": [GROUP_ROAD]}},
+                               "recalculation": {"grid_regions": REGIONS, "vehicle_groups": groups or [GROUP_ROAD],
+                                                 **({"consolidated_shares": shares} if shares else {})}},
                   "methodology_ef_sources": ef_accepted(s1, s2)}
     return EngagementRecalculationService(store, store, store).recalculate(
-        engagement, _own, None, with_traces=True, line_decisions=events)
+        move_typed_shares(engagement), _own, documents, with_traces=True, line_decisions=events, proposal=proposal)
 
 
 def lines(response: dict[str, Any], family: str) -> list[dict[str, Any]]:
@@ -51,7 +58,7 @@ def test_mobile_is_empty_when_the_accepted_source_has_no_mobile_factor() -> None
     response = run(s1=(CFR,))
     assert response["categories"]["mobile_combustion"] is None
     assert any(n["kind"] == "mobile" and "No mobile CO2 factor" in n["message"] for n in response["needs_input"])
-    assert all(ln["results"] is None or ln["results"]["total_co2e_t"] in (None, 0) for ln in lines(response, "mobile"))
+    assert all(ln["results"] is None or ln["results"]["total_co2e_t"] is None for ln in lines(response, "mobile"))
 
 
 @pytest.mark.parametrize(("family", "category", "s1", "s2"), [
@@ -113,3 +120,70 @@ def test_a_decision_on_a_line_with_no_source_is_still_taken() -> None:
     line = next(ln for ln in response["calculation_lines"] if ln["key"] == key)
     assert empty(line)
     assert not [n for n in line["decisions"]["not_applied"] if "no number" in n.get("message", "")]
+
+
+@pytest.mark.parametrize("category", [
+    "purchased_electricity_location_based", "purchased_electricity_market_based",
+    "purchased_steam_location_based", "purchased_steam_market_based",
+])
+def test_every_scope_2_category_waiting_for_a_pick_says_so(category: str) -> None:
+    store = mixed_store()
+    store.add_document("STEAM", "CT-S2-THERMAL",
+                       [_thermal("steam", 1250, "MMBtu", KC["name"], "2025-01-01", "2025-12-31")])
+    response = run(s2=(HUB, HUB24), store=store)
+    gated = response["methodology_gate"]["categories"][category]
+    assert response["categories"][category] is None
+    assert "Choose one on the line" in gated["message"] and "Awaiting Accept" not in gated["message"]
+
+
+def test_the_options_list_the_accepted_loaded_sources_only() -> None:
+    def ids(response: dict[str, Any]) -> list[str]:
+        return [o["id"] for o in response["ef_sources"]["options"]]
+
+    assert ids(run((), ())) == []
+    assert ids(run(("desnz_ghg_conversion_2026",), (EGRID,))) == []
+    assert ids(run((HUB, HUB24), (EGRID,))) == [HUB, HUB24]
+
+
+def test_a_facility_whose_lines_pick_different_sources_says_why() -> None:
+    store = mixed_store()
+    service = EngagementRecalculationService(store, store, store)
+    service._ef_problems = {}  # noqa: SLF001 - set at the start of a recalculation
+    assert service._one_source({HUB, HUB24}, "purchased_electricity", "Kansas City Plant") == ""  # noqa: SLF001
+    assert "Pick the same source on each" in service._ef_problems[("purchased_electricity", "Kansas City Plant")]  # noqa: SLF001
+
+
+def _two_fleet_groups() -> tuple[list[dict[str, Any]], list[str]]:
+    groups = [{**GROUP_ROAD, "group_id": "vg-one", "label": "One", "distance": 1000},
+              {**GROUP_ROAD, "group_id": "vg-two", "label": "Two", "distance": 3000}]
+    return groups, ["s1:mobile:diesel-fuel:vg-one", "s1:mobile:diesel-fuel:vg-two"]
+
+
+def test_two_vehicle_groups_of_one_fuel_on_two_sources_count_once_each() -> None:
+    groups, keys = _two_fleet_groups()
+    store = mixed_store()
+    store.documents = [d for d in store.documents if d["document_id"] != "FLEET"]
+    placed = {}
+    for name, gallons, key in (("FLEET-ONE", 600, keys[0]), ("FLEET-TWO", 400, keys[1])):
+        store.add_document(name, "CT-S1-MOBFUEL", [_diesel_purchase(gallons)])
+        placed[name] = {"placements": [{"from": cl.ALL_PLACES, "to": key}]}
+    picks = [event(keys[0], CHOICE, "edited", HUB), event(keys[1], CHOICE, "edited", HUB24)]
+    picked = run(s1=(HUB, HUB24), groups=groups, store=store, documents=placed, events=picks)
+    category = picked["categories"]["mobile_combustion"]
+    assert category is not None
+    # CH4 and N2O: each group once, never once per source; the lines and the category agree
+    by_line = lines(picked, "mobile")
+    assert [ln["key"] for ln in by_line] == keys
+    for gas in ("CO2", "CH4", "N2O"):
+        assert category["total_mass_t"][gas] == pytest.approx(sum(ln["results"]["mass_t"][gas] for ln in by_line))
+
+
+def test_two_lines_of_one_fuel_on_two_sources_still_take_the_consolidated_share() -> None:
+    store = mixed_store()
+    stationary = [ln["key"] for ln in lines(run(store=store), "stationary")]
+    assert len(stationary) == 2
+    events = [event(stationary[0], CHOICE, "edited", HUB), event(stationary[1], CHOICE, "edited", HUB24)]
+    response = run((HUB, HUB24), store=mixed_store(), events=events, shares={"fac-kc01": 60.0})
+    assert not [n for n in response["needs_input"] if n["kind"] == "consolidated_share" and "stationary" in n["key"]]
+    assert response["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
+        sum(ln["results"]["total_co2e_t"] for ln in lines(response, "stationary")))

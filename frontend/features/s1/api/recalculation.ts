@@ -152,7 +152,9 @@ export interface RecalcNeedsInput {
     | "thermal_type"
     | "company_activity"
     | "calculation_lines"
-    | "possible_double_count";
+    | "possible_double_count"
+    | "ef_source_not_picked"
+    | "scope2_ef_source";
   /** Absent on a calculation_lines item (the lines could not be built at all). */
   key?: string;
   message?: string;

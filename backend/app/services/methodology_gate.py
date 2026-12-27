@@ -261,15 +261,17 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
         code = EF_S1 if family in FAMILY_EF and FAMILY_EF[family] == EF_S1 else EF_S2
         missing = [c for c in (GWP, EF_S1, EF_S2) if c in missing or c == code]
     no_evidence = "no_evidence" in (line.get("flags") or [])
+    # every run of the line failed (the accepted source has no factor, a unit cannot count): there is no figure, not a 0
+    uncalculated = bool(line.get("failed_runs")) and not (line.get("step3") or {}).get("gases")
     if missing:
-        _empty_line_results(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
+        _empty_line_results(line, mass_too=uncalculated or any(c in (EF_S1, EF_S2) for c in missing))
         _empty_company_computed(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
-        text = " ".join(own if own and c in (EF_S1, EF_S2) else MESSAGES[c] for c in missing)
+        text = " ".join(dict.fromkeys(own if own and c in (EF_S1, EF_S2) else MESSAGES[c] for c in missing))
         line["recomputed_awaiting"] = {"reason": REASON, "awaiting": missing, "message": text}
         if line.get("status") in ("within", "above"):
             line["status"] = "awaiting_review"
         line["trace"] = mask_trace(line.get("trace"), missing) if "trace" in line else line.get("trace")
-    elif no_evidence:
+    elif no_evidence or uncalculated:
         _empty_line_results(line, mass_too=True)
         if line.get("status") in ("within", "above"):  # nothing recomputed to judge against the company's figure
             line["status"] = "awaiting_review"

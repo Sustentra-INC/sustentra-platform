@@ -32,7 +32,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from backend.app.reference.emission_factor_loader import EmissionFactorReference
+from backend.app.reference.emission_factor_loader import DEFAULT_SOURCE_ID, EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.recalculation_lines import Built, DecidedLine
 
@@ -90,10 +90,11 @@ def _parts(line: dict[str, Any], family: str, built: Built, decided: dict[int, D
     return built.parts.get(id(line))
 
 
-def _key_of(family: str, sub: tuple[str, ...]) -> tuple[str, ...]:
-    """The category line a run sits in: its fuel and base unit (stationary), else its facility or refrigerant."""
+def _key_of(family: str, sub: tuple[str, ...], source: str) -> tuple[str, ...]:
+    """The category line a run sits in: its fuel, base unit and source (stationary), else its facility or
+    refrigerant."""
 
-    return sub if family == "stationary" else (sub[0],)
+    return (*sub, source) if family == "stationary" else (sub[0],)
 
 
 def _line_label(line: Mapping[str, Any]) -> str:
@@ -157,7 +158,8 @@ def _gather(family: str, members: list[dict[str, Any]], built: Built, applied: d
         if parts is None:
             return None
         for sub, mass, biogenic in parts:
-            grouped.setdefault(_key_of(family, sub), []).append((line, mass, biogenic))
+            source = built.sources.get(id(line), DEFAULT_SOURCE_ID)
+            grouped.setdefault(_key_of(family, sub, source), []).append((line, mass, biogenic))
     return grouped
 
 
@@ -166,7 +168,8 @@ def _category_line(category: calc.CategoryResult, family: str, key: tuple[str, .
         inputs = category.details.get("inputs") or []
         if len(inputs) != len(category.lines):
             return None
-        found = [i for i, item in enumerate(inputs) if (item.get("fuel"), item.get("unit")) == key]
+        found = [i for i, item in enumerate(inputs)
+                 if (item.get("fuel"), item.get("unit"), item.get("ef_source", DEFAULT_SOURCE_ID)) == key]
     else:
         found = [i for i, line in enumerate(category.lines) if line.key == key[0]]
     return found[0] if len(found) == 1 else None
