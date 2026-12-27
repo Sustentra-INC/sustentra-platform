@@ -357,12 +357,12 @@ def test_a_gwp_citation_names_a_place_the_file_has() -> None:
     gases = [r["formula"] for r in ref.data["gwp"] if r.get("formula")]
     assert {"CO2", "CH4", "N2O", "SF6"} <= set(gases)
     for gas in gases:
-        source = ref.gwp(gas).source
+        source = ref.gwp(gas, source="stationary_combustion").source
         assert source.startswith(loader.GWP_DATABASE + ", ") and source.endswith(", AR5")
         assert "Table" not in source and "row" not in source
     for gas in ("CO2", "CH4", "N2O"):
         for gwp_set in ("AR4", "AR6"):
-            source = ref.gwp(gas, gwp_set).source
+            source = ref.gwp(gas, gwp_set, "stationary_combustion").source
             assert source.startswith(loader.GWP_DATABASE + ", ") and source.endswith(f", {gwp_set}")
             assert "Table" not in source and "row" not in source
     for row in ref.data["gwp_refrigerant_blends"]:
@@ -393,7 +393,7 @@ def test_a_stored_old_label_reads_as_the_new_name() -> None:
 def test_gas_names_are_worded_as_the_gwp_file_words_them() -> None:
     ref = loader.load_emission_factor_reference()
     for gwp_set in ("AR4", "AR5", "AR6"):
-        assert ref.gwp("CH4", gwp_set).source.endswith(f", Methane – non-fossil (CH4), {gwp_set}")
+        assert ref.gwp("CH4", gwp_set, "stationary_combustion").source.endswith(f", Methane – non-fossil (CH4), {gwp_set}")
     for gas, name in (("PFC-318", "PFC-C-318 (PFC-318)"), ("PFC-31-10", "PFC-31-10 (n-C4F10)"),
                       ("PFC-41-12", "PFC-41-12 (n-C5F12)"), ("PFC-51-14", "PFC-51-14 (n-C6F14)")):
-        assert ref.gwp(gas).source == f"{loader.GWP_DATABASE}, {name}, AR5"
+        assert ref.gwp(gas, source="stationary_combustion").source == f"{loader.GWP_DATABASE}, {name}, AR5"

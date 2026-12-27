@@ -731,7 +731,16 @@ export interface RollupCategory {
   /** `awaiting_methodology`: what the reviewer accepts on Methodology review to calculate it. */
   message?: string;
   /** Fugitive refrigerants: each line split into the 7 gases, and what falls outside them. */
-  gas_split?: Record<string, { groups: Partial<Record<GasGroup, GasAmount>>; flags: string[]; excluded: GasAmount }>;
+  gas_split?: Record<
+    string,
+    {
+      /** `co2e_t` is null when the accepted GWP set cannot split the blend; `unsplit_co2e_t` then counts it. */
+      groups: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+      flags: string[];
+      excluded: GasAmount;
+      unsplit_co2e_t?: number;
+    }
+  >;
   /** Fugitive refrigerants: gases outside the 7 (HFOs, ammonia, a blend's HCFC share), in no total. */
   excluded?: GasAmount;
 }
@@ -770,7 +779,8 @@ export interface RollupNode {
   lower_bound: boolean;
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
-  gases?: Partial<Record<GasGroup, GasAmount>>;
+  /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
+  gases?: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];

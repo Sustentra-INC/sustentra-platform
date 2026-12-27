@@ -12,6 +12,8 @@ Code: `backend/app/services/emissions_rollup.py` (pure, table-driven). TypeScrip
 ## The rules
 
 - **The 7 gases.** Every scope uses CO2, CH4, N2O, HFCs, PFCs, SF6 and NF3. Anything else (HFOs, ammonia, hydrocarbons, the HCFC share of a blend) is excluded from every total and shown under the category's `excluded`.
+- **Blend split.** A blend's CO2e is split by each component's GWP in the accepted set. When the set lacks one (AR4 and AR6 hold no HFC or PFC values) and the split needs it (more than one gas group, or an HCFC or hydrocarbon share), each group's `co2e_t` is `null` in `categories.fugitive_refrigerants.gas_split`, the gas nodes and the category `gases`; mass stays (it comes from weight %). The blend's counted CO2e is `gas_split.<gas>.unsplit_co2e_t` and is still in the category and every total. Line flag `gas_split_no_component_gwp`; a gas row compared in t CO2e is `incomplete` with reason `gas_split_no_component_gwp`. A blend that is all one gas group needs no component GWP. `kyoto_share_uses_ar5_blend_gwp`: under AR4 or AR6, the amount counted for a blend with an HCFC or hydrocarbon share is capped at mass x the 2025 Hub's AR5 blend GWP.
+- **Methane GWP.** Fixed by the emission source (`METHANE_ORIGIN`): fossil (AR5 30, AR6 29.8; AR4 has none and is refused) for oil and gas or coal mining fugitives and fossil-carbon processes; non-fossil (AR4 25, AR5 28, AR6 27.0) for everything else, combustion included. Every category calculated today is non-fossil.
 - **Two numbers per gas.** Each category gives, for every gas, the mass (t of gas) and the CO2e (t).
   - Mass adds up gas by gas across categories: one total per gas, per scope.
   - CO2e adds up within each category to the category total; the category totals add up to the scope total.
