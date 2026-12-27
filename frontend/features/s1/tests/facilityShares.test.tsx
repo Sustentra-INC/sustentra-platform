@@ -140,6 +140,23 @@ describe("The company's facility list (PRO-121)", () => {
   });
 });
 
+describe("An accepted company list (PRO-121)", () => {
+  it("keeps the names and offers no Remove; shares and numbers stay editable", () => {
+    render(
+      <FacilitiesEditor
+        engagement={{ ...engagementConfig, facilities: [CANNERY] }}
+        onChange={() => {}}
+        shares={{ approach: "Equity Share", state: "accepted", rows: [] }}
+        list={{ state: "accepted", signature: "s1", facilities: [], excluded: [] }}
+      />,
+    );
+    expect((screen.getByLabelText("Facility name") as HTMLInputElement).readOnly).toBe(true);
+    expect(screen.queryByRole("button", { name: "Remove Kent Cannery" })).toBeNull();
+    expect((screen.getByLabelText("Share (Equity Share), Kent Cannery") as HTMLInputElement).readOnly).toBe(false);
+    expect(screen.getByLabelText("Add account number")).toBeTruthy();
+  });
+});
+
 describe("facilityAnchor matches the server's key", () => {
   it("uses the id, else name-<slug> as calculation_lines.facility_anchor_id does", () => {
     expect(facilityAnchor({ facilityId: "F1", name: "x" })).toBe("F1");

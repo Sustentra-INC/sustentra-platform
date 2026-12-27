@@ -31,7 +31,8 @@ from backend.app.services.company_column.grid import Cell, Grid
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
 DRAFT_KEY = "facilityDraft"  # the reviewer's edits of the suggested list, saved with Setup's settings
 ACCEPTED_KEY = "facilityList"  # which suggested list was accepted (action-owned)
-MAX_FACILITIES = 500
+# What fits in the engagement settings (64 KB) with addresses and numbers.
+MAX_FACILITIES = 150
 MAX_TEXT = 200
 MAX_HEADING = 60
 
@@ -42,9 +43,13 @@ _METER_HEADER = re.compile(r"\bmeter\b\s*(?:number|no\.?|#|id)?s?$")
 _STATUS_HEADER = re.compile(r"\bstatus\b|\bscope\b|\bboundary\b|\bincluded\b")
 _SHARE_HEADER = re.compile(r"joint venture|\bjv\b|ownership|equity (?:share|interest|%)")
 _LIST_SHEET = re.compile(r"^(?:list of )?(?:facilit(?:y|ies)|sites?)(?: (?:and sites?|list|register))?(?: list)?$")
-_OUT = re.compile(r"\bout[ -]of[ -](?:scope|boundary)\b|\bexclud(?:ed|e|es)\b|\bnot in (?:scope|the boundary)\b|"
-                  r"\bnot included\b|\boutside (?:the )?(?:scope|boundary)\b")
-_IN = re.compile(r"\bincluded\b|\bin[ -]scope\b")
+# A status cell (or record status) that says, on its own, the facility is out; never a word found inside a sentence.
+_OUT_STATUS = re.compile(r"^(?:out[ -]of[ -](?:scope|boundary)|excluded|not included|outside (?:the )?boundary)\.?$")
+# A section heading or sheet name opens an excluded (or included) section only when it names facilities or sites.
+_PLACES = re.compile(r"\b(?:facilit(?:y|ies)|sites?|locations?|buildings?)\b")
+_OUT_WORDS = re.compile(r"\bout[ -]of[ -](?:scope|boundary)\b|\bexcluded\b|\bexclusions\b|\bnot in (?:scope|the boundary)\b|"
+                        r"\bnot included\b|\boutside (?:the )?(?:scope|boundary)\b")
+_IN_WORDS = re.compile(r"\bincluded\b|\bin[ -](?:scope|boundary)\b")
 _PERCENT = re.compile(r"^(\d{1,3}(?:\.\d+)?)\s*(%?)$")
 
 
@@ -87,7 +92,7 @@ def from_records(docs: Iterable[Any]) -> list[dict[str, Any]]:
             status, _ = _field_value(record, "operating_status")
             out.append(_row(name, {"document_id": str(doc.document_id), "file_name": doc.document.get("file_name"),
                                    "quote": name, "source_reference": found.source_reference},
-                            address=address, excluded=bool(_OUT.search(status.casefold()))))
+                            address=address, excluded=bool(_OUT_STATUS.match(status.casefold()))))
     return out
 
 
@@ -125,7 +130,7 @@ def _header(row: Sequence[Cell], sheet: str) -> dict[str, list[int]] | None:
 
 def _out_of_scope(header: str, value: str) -> bool:
     text = key_of(value)
-    if _OUT.search(text):
+    if _OUT_STATUS.match(text):
         return True
     label = key_of(header)
     if ("in scope" in label or "included" in label) and text in ("no", "n"):
@@ -134,14 +139,15 @@ def _out_of_scope(header: str, value: str) -> bool:
 
 
 def _heading(text: str) -> bool | None:
-    """A short one-cell heading that opens a section: True for an excluded one, False for an included one."""
+    """A short heading (or sheet name) naming facilities or sites: True when it opens an excluded section, False an
+    included one, None when it is neither."""
 
     label = key_of(text)
-    if len(label) > MAX_HEADING:
+    if len(label) > MAX_HEADING or not _PLACES.search(label):
         return None
-    if _OUT.search(label):
+    if _OUT_WORDS.search(label):
         return True
-    return False if _IN.search(label) else None
+    return False if _IN_WORDS.search(label) else None
 
 
 def from_grid(grid: Grid, document_id: str, file_name: str | None) -> list[dict[str, Any]]:
@@ -149,7 +155,7 @@ def from_grid(grid: Grid, document_id: str, file_name: str | None) -> list[dict[
     for sheet in grid.sheets:
         columns: dict[str, list[int]] | None = None
         labels: dict[int, str] = {}
-        section_out, previous = bool(_OUT.search(key_of(sheet))), 0
+        section_out, previous = _heading(sheet) is True, 0
         for number in grid.rows(sheet):
             row = grid.row(sheet, number)
             found = _header(row, sheet)
@@ -157,7 +163,9 @@ def from_grid(grid: Grid, document_id: str, file_name: str | None) -> list[dict[
                 columns, labels, previous = found, {c.column: c.text for c in row}, number
                 continue
             if len(row) == 1 and (opened := _heading(row[0].text)) is not None:
-                section_out, previous = opened, number
+                # A heading only outside a table: before one, or after a blank row. Inside it, it is not a facility.
+                if columns is None or number - previous > 1:
+                    section_out, previous = opened, number
                 continue
             if columns is None:
                 continue
@@ -220,7 +228,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
             continue
         kept["address"] = kept["address"] or row["address"]
         kept["jv"] = kept["jv"] if kept["jv"] is not None else row["jv"]
-        kept["excluded"] = kept["excluded"] or row["excluded"]
+        kept["excluded"] = kept["excluded"] and row["excluded"]  # out only when no row has it in
         for numbers in ("accounts", "meters"):
             kept[numbers] += [n for n in row[numbers] if n not in kept[numbers]]
     excluded = [{"name": r["name"], "source": r["source"]} for r in merged.values() if r["excluded"]]
@@ -230,12 +238,21 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
         for name in (facility.get("listKey"), facility.get("name")):
             if name:
                 before.setdefault(key_of(name), facility)
+    listed = [(k, r) for k, r in merged.items() if not r["excluded"]]
+    omitted = max(0, len(listed) - MAX_FACILITIES)
+    listed = listed[:MAX_FACILITIES]
+    matched: dict[str, str] = {}  # the ids of the matching facilities are taken before any new one is made
     taken: set[str] = set()
+    for key, _ in listed:
+        facility_id = str((before.get(key) or {}).get("facilityId") or "")
+        if facility_id and facility_id not in taken:
+            matched[key] = facility_id
+            taken.add(facility_id)
     facilities: list[dict[str, Any]] = []
-    for key, row in [(k, r) for k, r in merged.items() if not r["excluded"]][:MAX_FACILITIES]:
+    for key, row in listed:
         old = before.get(key) or {}
-        facility_id = str(old.get("facilityId") or "")
-        if not facility_id or facility_id in taken:
+        facility_id = matched.get(key, "")
+        if not facility_id:
             facility_id = base = f"facility-{_slug(key)}"
             n = 1
             while facility_id in taken:
@@ -258,7 +275,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     said = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
                   for k, r in merged.items())
     signature = hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
-    return {"signature": signature, "facilities": facilities, "excluded": excluded}
+    return {"signature": signature, "facilities": facilities, "excluded": excluded, "omitted": omitted}
 
 
 def state_of(suggestion: Mapping[str, Any], settings: Mapping[str, Any] | None) -> str:

@@ -108,6 +108,8 @@ export function FacilitiesEditor({
   onOpenDocument?: (documentId: string, at?: SourceAt) => void;
 }) {
   const pending = list?.state === "pending";
+  // An accepted list is the company's: its names stand, and a change to the list comes with a new suggestion.
+  const locked = list?.state === "accepted";
   const draft = engagement.facilityDraft;
   const facilities: FacilityOption[] = !pending
     ? engagement.facilities
@@ -139,7 +141,7 @@ export function FacilitiesEditor({
                 <span aria-hidden="true" className="s1-fac__icon">
                   <IconBuilding size={18} />
                 </span>
-                <input className="s1-input s1-fac__name" aria-label="Facility name" value={f.name} onChange={(e) => patchFacility(f.facilityId, { name: e.target.value })} />
+                <input className="s1-input s1-fac__name" aria-label="Facility name" value={f.name} readOnly={locked} onChange={(e) => patchFacility(f.facilityId, { name: e.target.value })} />
                 <div className="s1-fac__address-wrap">
                   <IconPin size={16} aria-hidden="true" />
                   <input
@@ -189,9 +191,11 @@ export function FacilitiesEditor({
                     {shareRow(f)?.correctedFromPct != null ? <span className="s1-muted">Corrected from {pct(shareRow(f)!.correctedFromPct!)}</span> : null}
                   </div>
                 ) : null}
-                <button className="s1-button s1-button--icon" type="button" aria-label={`Remove ${f.name || "facility"}`} onClick={() => removeFacility(f.facilityId)}>
-                  <IconTrash size={16} aria-hidden="true" />
-                </button>
+                {locked ? null : (
+                  <button className="s1-button s1-button--icon" type="button" aria-label={`Remove ${f.name || "facility"}`} onClick={() => removeFacility(f.facilityId)}>
+                    <IconTrash size={16} aria-hidden="true" />
+                  </button>
+                )}
                 {gridRegions && lookupZip ? (
                   <ZipRegionHint address={f.address} region={f.gridRegion} lookup={lookupZip} onUse={(code) => patchFacility(f.facilityId, { gridRegion: code })} />
                 ) : null}
@@ -215,6 +219,9 @@ export function FacilitiesEditor({
               <li key={`${s.kind}:${s.value}`}>{sharedNumberNote(s)}</li>
             ))}
           </ul>
+        ) : null}
+        {pending && list.omitted ? (
+          <span className="s1-muted">{list.omitted} more facilities in the company&apos;s documents don&apos;t fit in this list.</span>
         ) : null}
         {!facilities.length && list ? <p className="s1-mr-none">Not detected</p> : null}
         {shares && facilities.length ? (

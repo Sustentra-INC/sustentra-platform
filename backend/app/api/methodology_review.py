@@ -55,7 +55,7 @@ from backend.app.adapters.llm.base import (
 )
 from backend.app.adapters.llm.factory import get_llm
 from backend.app.api import documents as documents_api
-from backend.app.api.engagements import _visible, require_open_engagement
+from backend.app.api.engagements import _visible, require_open_engagement, settings_too_large
 from backend.app.api import evidence_tree as evidence_tree_api
 from backend.app.api.evidence_tree import document_decisions
 from backend.app.api.company_column import WORKBOOK_KINDS
@@ -675,15 +675,19 @@ async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored:
     return consolidation_basis.list_view((basis or {}).get("approach"), engagement.get("settings"), basis)
 
 
+def _list_changed() -> HTTPException:
+    return HTTPException(status_code=409, detail={
+        "code": "facility_list_changed",
+        "message": "The company's facility list changed. Reload the page and accept it again."})
+
+
 def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], body: FacilityAcceptBody | None,
                user: CurrentUser) -> dict[str, Any]:
     """The settings with the company's list in place of the facility list. ``body.facilities`` is the suggested list as
     the reviewer left it: any field edited, any facility removed, none added."""
 
     if body is None or body.facilities is None or body.signature != suggestion["signature"]:
-        raise HTTPException(status_code=409, detail={
-            "code": "facility_list_changed",
-            "message": "The company's facility list changed. Reload the page and accept it again."})
+        raise _list_changed()
     suggested = {f["facilityId"]: f for f in suggestion["facilities"]}
     chosen = body.facilities
     given = [str(f.get("facilityId")) for f in chosen]
@@ -700,6 +704,9 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], body: Facil
     out = {k: v for k, v in settings.items() if k != facility_list.DRAFT_KEY}
     out["facilities"] = facilities
     out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now())}
+    if settings_too_large(out):
+        raise HTTPException(status_code=422, detail={"code": "facility_list_too_large", "message": (
+            "The facility list is too large to save. Remove some facilities and accept again.")})
     return out
 
 
@@ -722,6 +729,8 @@ async def accept_facility_shares(
     suggestion = await _suggested_facilities(db, locked, await _loaded(db, locked, user), stored)
     if facility_list.state_of(suggestion, settings) == "pending":
         settings = _take_over(settings, suggestion, body, user)
+    elif body is not None and body.facilities is not None:  # already accepted, or no longer read from the documents
+        raise _list_changed()
     basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
     approach = (basis or {}).get("approach")
     for facility in settings.get("facilities") or [] if body is not None and body.facilities else []:

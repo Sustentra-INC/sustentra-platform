@@ -288,6 +288,8 @@ export interface FacilityList {
   facilities: SuggestedFacility[];
   /** Facilities the company lists as out of scope: not in the list. */
   excluded: { name: string }[];
+  /** Facilities the documents list beyond what the list holds. */
+  omitted?: number;
 }
 
 export interface MethodologyReviewData {

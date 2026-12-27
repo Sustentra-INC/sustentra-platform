@@ -720,3 +720,38 @@ def test_an_unmapped_facilitys_line_that_fails_to_build_does_not_say_it_counts_z
     response = run(gas_store(), jv_near_miss(), {A: 90.0, B: 100.0, C: 100.0})
     assert not any(i["kind"] == "consolidated_share_unmapped" for i in response["needs_input"])
     assert any(i["kind"] == "calculation_line" for i in response["needs_input"])
+
+
+# --- PRO-121: the accepted facility list, end to end -----------------------------------------------------------------
+def from_list(approach: str, facilities: list[dict[str, Any]], store: FakeStore) -> dict[str, Any]:
+    """The recalculation with the basis made from the settings' facility list, as ``load_basis`` makes it."""
+
+    settings = {"facilities": facilities}
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "settings": {**settings, "recalculation": {"grid_regions": REGIONS}},
+                  cb.ATTACHED: {"approach": approach, "entities": [], "facility_shares": cb.facility_shares(settings),
+                                "facility_jv": cb.joint_ventures(settings)}}
+    return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
+
+
+def test_a_joint_venture_share_counts_under_financial_control() -> None:
+    venture = [KC, {**STL, "sharePct": 50.0, "jointVenturePct": 50.0}, CHI]
+    full = from_list("Financial Control", [KC, STL, CHI], gas_store())
+    half = from_list("Financial Control", venture, gas_store())
+    assert line(half, B, "natural-gas")["consolidated_share_pct"] == 50.0
+    assert half["scope_totals"]["scope1"]["total_co2e"] < full["scope_totals"]["scope1"]["total_co2e"]
+    co2 = line(half, B, "natural-gas")["results"]["share_adjusted"]["mass_t"]["CO2"]
+    assert co2 == close(line(full, B, "natural-gas")["results"]["share_adjusted"]["mass_t"]["CO2"] / 2)
+
+
+@pytest.mark.parametrize("approach", ["Equity Share", "Operational Control"])
+def test_a_bill_of_an_excluded_facility_is_placed_nowhere_and_raises_no_share_item(approach: str) -> None:
+    store = FakeStore()
+    store.add_document("G-A", "CT-S1-FUELQTY", [_gas(1000)])
+    before = from_list(approach, [{**KC, "sharePct": 100.0}], store)
+    store.add_document("G-X", "CT-S1-FUELQTY", [_gas(500, plant="Reno Depot")])  # excluded: not in the list
+    after = from_list(approach, [{**KC, "sharePct": 100.0}], store)
+    assert after["scope_totals"] == before["scope_totals"]
+    assert [ln["facility_id"] for ln in after["calculation_lines"]] == [A]
+    assert not [i for i in after["needs_input"] if i["kind"].startswith("consolidated_share")]
+    assert [d["document_id"] for d in after["uncounted_values"]["documents"]] == ["G-X"]

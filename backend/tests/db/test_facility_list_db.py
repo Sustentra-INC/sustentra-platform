@@ -78,3 +78,51 @@ def test_an_out_of_scope_facility_is_suggested_for_the_boundary_exclusions() -> 
     wanted = known.from_excluded(excluded)["exclusion:boundary"]
     assert wanted["value"] == "Reno Depot" and wanted["origin"] == "evidence"
     assert "boundary:entities" not in known.from_setup({"settings": {"facilities": [{"name": "Kent"}]}})
+
+
+def chosen_of(eid: str) -> tuple[str, list[dict[str, Any]]]:
+    found = listing(eid)
+    return found["signature"], [{k: v for k, v in f.items() if k != "source"} for f in found["facilities"]]
+
+
+def patch(eid: str, **settings: Any) -> Any:
+    current = call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]
+    return call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": {**current, **settings}})
+
+
+def test_a_save_cannot_add_a_facility_or_bring_back_a_replaced_list() -> None:
+    old = [{"facilityId": "F1", "name": "Kent Cannery"}, {"facilityId": "F9", "name": "Typed in by hand"}]
+    eid = create(settings={"facilities": old})["id"]
+    approach(eid, "Operational Control")
+    assert send(eid, *chosen_of(eid)).status_code == 200
+    accepted = facilities_of(eid)
+    stale = patch(eid, facilities=old)
+    assert stale.status_code == 422 and stale.json()["detail"]["code"] == "facility_not_listed"
+    assert patch(eid, facilities=[*accepted, accepted[0]]).status_code == 422
+    assert facilities_of(eid) == accepted
+    assert patch(eid, facilities=[{**accepted[0], "name": "Kent Cannery East"}]).status_code == 200  # edit and remove
+    assert send(eid, *chosen_of(eid)).json()["detail"]["code"] == "facility_list_changed"  # nothing waits
+
+
+def test_a_draft_is_checked_and_not_counted_in_the_settings_cap() -> None:
+    eid = create()["id"]
+    assert patch(eid, facilityDraft={"facilities": []}).status_code == 422
+    assert patch(eid, facilityDraft={"signature": "s", "facilities": [{"name": "A", "sharePct": 200}]}).status_code == 422
+    big = [{"facilityId": f"f{i}", "name": "n", "address": "x" * 500} for i in range(100)]  # about 55 KB
+    draft = {"signature": "s", "facilities": big}
+    assert patch(eid, facilityDraft=draft, scopeBoundaryStatement="y" * 20000).status_code == 200
+    too_big = {"signature": "s", "facilities": [*big, *big]}
+    assert patch(eid, facilityDraft=too_big).status_code == 422
+
+
+def test_an_accept_that_would_not_fit_is_refused_and_a_stale_signature_or_share_too() -> None:
+    eid = create(settings={})["id"]
+    approach(eid, "Operational Control")
+    signature, chosen = chosen_of(eid)
+    huge = [{**f, "address": "x" * 40000} for f in chosen]
+    refused = send(eid, signature, huge)
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "facility_list_too_large"
+    assert send(eid, "stale", chosen).json()["detail"]["code"] == "facility_list_changed"
+    half = send(eid, signature, [{**chosen[0], "sharePct": 50}, chosen[1]])
+    assert half.status_code == 409 and half.json()["detail"]["code"] == "facility_share_not_allowed"
+    assert facilities_of(eid) == []

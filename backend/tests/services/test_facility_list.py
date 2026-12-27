@@ -45,7 +45,7 @@ def test_a_workbook_tab_gives_names_addresses_numbers_and_joint_venture_with_the
 def test_out_of_scope_facilities_are_not_in_the_list() -> None:
     by_status = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", "In scope", ""],
                                          ["Reno Depot", "b", "", "", "Out of scope", ""]]))
-    by_section = suggest(tables("Facility list", [["Site name"], ["Kent Cannery"], ["Excluded sites"], ["Reno Depot"]]))
+    by_section = suggest(tables("Facility list", [["Site name"], ["Kent Cannery"], [""], ["Excluded sites"], ["Reno Depot"]]))
     by_column = suggest(tables("Sites", [["Site", "Address", "In scope?"], ["Kent Cannery", "a", "Yes"],
                                          ["Reno Depot", "b", "No"]]))
     for found in (by_status, by_section, by_column):
@@ -68,7 +68,7 @@ def test_facility_list_records_are_read_and_a_rejected_name_is_not() -> None:
                                                            "location": value("Kent, WA")}),
                                    SimpleNamespace(fields={"facility_name": value("Wrong", "rejected")}),
                                    SimpleNamespace(fields={"facility_name": value("Reno Depot"),
-                                                           "operating_status": value("Excluded from boundary")})])
+                                                           "operating_status": value("Excluded")})])
     found = facility_list.suggest(facility_list.from_records([doc]), [], [], [])
     assert [(f["name"], f["address"]) for f in found["facilities"]] == [("Kent Cannery", "Kent, WA")]
     assert [e["name"] for e in found["excluded"]] == ["Reno Depot"]
@@ -105,3 +105,55 @@ def test_the_shares_each_approach_allows() -> None:
     assert share(cb.FINANCIAL, 0.0) == 0.0 and share(cb.FINANCIAL, 50.0, 50.0) == 50.0
     assert share(cb.FINANCIAL, 40.0, 50.0) == 100.0 and share(cb.FINANCIAL, 40.0) == 100.0
     assert share(cb.FINANCIAL, None, 50.0) == 100.0 and share(cb.EQUITY, 37.5) == 37.5
+
+
+def names(found: dict[str, Any]) -> list[str]:
+    return [f["name"] for f in found["facilities"]]
+
+
+def test_a_facility_is_out_only_when_every_row_naming_it_says_so() -> None:
+    one_out = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", "", ""],
+                                       ["Kent Cannery", "a", "", "", "Out of scope", ""]]))
+    wb = grid("Sites", [HEADER, ["Kent Cannery", "a", "", "", "In scope", ""]])
+    for r, row in enumerate([HEADER, ["Kent Cannery", "a", "", "", "", ""]], start=1):
+        for c, text in enumerate(row, start=1):
+            if text:
+                wb.add("Excluded sites", r, c, text)
+    both = suggest(facility_list.from_grid(wb, "doc-1", "x.xlsx"))
+    for found in (one_out, both):
+        assert names(found) == ["Kent Cannery"] and found["excluded"] == []
+
+
+def test_words_inside_a_status_cell_do_not_exclude() -> None:
+    for status in ("Excluded Scope 3 sources", "Emergency generator excluded", "Not included in the pilot"):
+        found = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", status, ""]]))
+        assert names(found) == ["Kent Cannery"], status
+    for status in ("Out of scope", "Excluded", "not included", "Outside the boundary."):
+        assert names(suggest(tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", status, ""]]))) == [], status
+
+
+def test_a_one_cell_row_is_a_heading_only_outside_a_table_and_about_sites() -> None:
+    inside = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a"], ["Excluded sites"], ["Kent Plant", "b"]]))
+    other = suggest(tables("Sites", [["Excluded emission sources"], HEADER, ["Kent Cannery", "a"]]))
+    note = suggest(tables("Sites", [HEADER, ["Kent Cannery", "a"], [""], ["Fugitive emissions excluded"],
+                                    ["Kent Plant", "b"]]))
+    assert names(inside) == ["Kent Cannery", "Kent Plant"]
+    assert names(other) == ["Kent Cannery"] and names(note) == ["Kent Cannery", "Kent Plant"]
+
+
+def test_a_sheet_is_an_excluded_sheet_only_when_its_name_names_facilities_or_sites() -> None:
+    rows = [HEADER, ["Kent Cannery", "a"]]
+    assert names(suggest(tables("Excluded sources", rows))) == ["Kent Cannery"]
+    assert names(suggest(tables("Excluded facilities", rows))) == []
+
+
+def test_matched_ids_are_reserved_before_new_ones_are_made() -> None:
+    rows = tables("Sites", [HEADER, ["Kent", "a"], ["Kent Cannery", "b"]])
+    found = suggest(rows, [{"facilityId": "facility-kent", "name": "Kent Cannery"}])
+    assert [f["facilityId"] for f in found["facilities"]] == ["facility-kent-2", "facility-kent"]
+
+
+def test_the_list_is_cut_at_what_the_settings_hold_and_says_how_many_are_left() -> None:
+    rows = tables("Sites", [HEADER, *[[f"Site {i}", "a"] for i in range(facility_list.MAX_FACILITIES + 3)]])
+    found = suggest(rows)
+    assert len(found["facilities"]) == facility_list.MAX_FACILITIES and found["omitted"] == 3

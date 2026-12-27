@@ -12,6 +12,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import json
+from collections import Counter
 import re
 import unicodedata
 import uuid
@@ -85,6 +86,7 @@ SETTINGS_KEYS = frozenset(
 ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories",
                          "facilityShares", "facilityList")
 MAX_SETTINGS_BYTES = 64 * 1024
+MAX_DRAFT_BYTES = 64 * 1024  # the unaccepted edits of the suggested facility list (PRO-121)
 MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024  # a cheap guard before the setup keys are processed
 _NOT_FOUND = HTTPException(status_code=404, detail="Engagement not found.")
 
@@ -112,6 +114,8 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
         validate_facilities(value["facilities"])
     if value.get("facilityDraft") is not None:
         draft = value["facilityDraft"]
+        if len(json.dumps(draft)) > MAX_DRAFT_BYTES:  # its own cap: not part of the 64 KB of the settings
+            raise ValueError("facilityDraft is too large")
         if not isinstance(draft, dict) or not isinstance(draft.get("signature"), str):
             raise ValueError("facilityDraft must hold the suggested list's signature and facilities")
         validate_facilities(draft.get("facilities"))
@@ -275,9 +279,28 @@ async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: 
             raise SetupEntryHTTPException(exc.code, exc.entry) from exc
         raise HTTPException(status_code=422, detail=exc.code) from exc
     # The 64 KB cap is checked on what will be stored (ids, mirrors and flags included).
-    if len(json.dumps({k: v for k, v in out.items() if k not in ACTION_OWNED_SETTINGS})) > MAX_SETTINGS_BYTES:
+    if settings_too_large(out):
         raise HTTPException(status_code=422, detail="settings_too_large")
     return out
+
+
+def settings_too_large(settings: dict[str, Any]) -> bool:
+    """Whether the settings are over the 64 KB cap (without what the actions own and the facility list's draft)."""
+
+    uncounted = (*ACTION_OWNED_SETTINGS, "facilityDraft")
+    return len(json.dumps({k: v for k, v in settings.items() if k not in uncounted})) > MAX_SETTINGS_BYTES
+
+
+def _check_no_new_facility(settings: dict[str, Any], stored: dict[str, Any] | None) -> None:
+    """PRO-121: facilities only come from the company's list, so a save may edit or remove a stored facility, never
+    add one (which also stops a save from a stale page bringing back a list an Accept replaced)."""
+
+    def ids(of: dict[str, Any] | None) -> Counter[str]:  # one without an id (legacy) may still be renamed
+        return Counter(str(f.get("facilityId") or "") for f in (of or {}).get("facilities") or [] if isinstance(f, dict))
+
+    if ids(settings) - ids(stored):
+        raise HTTPException(status_code=422, detail={"code": "facility_not_listed", "message": (
+            "Facilities come from the company's facility list. Reload the page to see the current list.")})
 
 
 def _changed_keys(before: dict[str, Any] | None, after: dict[str, Any] | None) -> list[str]:
@@ -472,6 +495,7 @@ async def update_engagement(
     if not changes:
         return await _out_with_portal(db, current)
     if "settings" in changes:
+        _check_no_new_facility(changes["settings"], current.get("settings"))
         changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
                                                       current.get("settings"), current["id"])
     _give_group_ids(changes.get("settings"), current.get("settings"))
