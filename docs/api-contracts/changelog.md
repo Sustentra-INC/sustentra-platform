@@ -10,7 +10,7 @@ No migration or new route. **No figure or count moves.**
 
 ## Green-e is read only from the residual mix's own name (28 Dec 2026)
 
-No migration, route or field. A Methodology row that mentions Green-e or a residual mix in other words (certificates, RECs, a tariff, another market's residual mix, "not available") no longer names the residual mix, so **market-based figures that used it go back to what they are without it**. Saved sign-offs read as needing review (calculation rules version).
+No migration or route. Green-e is read from the residual mix's own name, in its common written forms. Certificate and tariff wordings that do not say "residual mix" are ignored. An accepted Scope 2 row that mentions a residual mix and can't be read as the 2025 Green-e residual mix (another year, European or AIB, "not available", a second source in the same row) leaves **market-based electricity empty**, never on another row's source; location-based and Scope 1 are unchanged. The reason is in `ef_sources.scopes.s2.residual_unread`, the market-based category's `details.residual_unread` and the comparison's `message`. Certificates that cover all consumption still give 0. Saved sign-offs read as needing review (calculation rules version).
 
 ## Sign-offs after eGRID2023 and Green-e (PRO-151, PRO-154, 28 Dec 2026)
 
