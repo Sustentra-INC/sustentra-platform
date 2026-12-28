@@ -120,6 +120,13 @@ def _single_kind(text: str) -> str | None:
     return next(iter(kinds)) if len(kinds) == 1 else None
 
 
+def _gas_note(records: Sequence[UsageRecord]) -> str:
+    lines = "; ".join(
+        " ".join(part for part in (r.hint, r.quantity.raw, r.unit_raw or r.quantity_header) if part) for r in records)
+    return (f"This bill also has a natural gas table ({lines}). Gas is a fuel, not steam, heat or cooling, so it is "
+            "not in the values below. Enter it as a separate natural gas record.")
+
+
 # How far above a usage line a heading ("Steam Consumption") still belongs to it.
 _HEADING_REACH = 6
 AMBIGUOUS_ENERGY_NOTE = (
@@ -537,6 +544,9 @@ class ThermalExtractor(ElectricityExtractor):
         if not tables:
             return self._usable(rows, unit_hint, doc_kinds, self._labeled_quantity_records(rows)), unread
         chosen = [t for t in tables if not t.history] or tables[:1]
+        gas = [t for t in chosen if self._is_gas_table(rows, t.header)]
+        if any(self._usable(rows, unit_hint, doc_kinds, t.records) for t in chosen if t not in gas):
+            chosen = [t for t in chosen if t not in gas]  # never filed as steam beside the bill's own thermal table
         usable: list[UsageRecord] = []
         kinds: set[str] = set()
         ids: set[str] = set()
@@ -554,6 +564,20 @@ class ThermalExtractor(ElectricityExtractor):
             kinds |= mine_kinds
             ids |= mine_ids
         return usable, sorted(problems, key=lambda h: h.index)
+
+    def _is_gas_table(self, rows: Sequence[Row], header: Row) -> bool:
+        """A table under a "Natural gas" heading that names no steam, heat or cooling."""
+
+        texts = [r.text for r in self._headings(rows, header)[-1:]] + [header.text]
+        return any("natural gas" in _norm(t) for t in texts) and not any(thermal_kinds(t) for t in texts)
+
+    def _gas_records(self, rows: Sequence[Row], taken: Sequence[UsageRecord]) -> list[UsageRecord]:
+        """The lines of the bill's gas tables that were left out of the thermal values."""
+
+        used = {r.quantity.row.index for r in taken if r.quantity.row is not None}
+        return [record for table in self._usage_tables(rows)[0] if self._is_gas_table(rows, table.header)
+                for record in table.records
+                if record.quantity.row is not None and record.quantity.row.index not in used]
 
     @staticmethod
     def _document_kinds(rows: Sequence[Row]) -> set[str]:
@@ -696,6 +720,8 @@ class ThermalExtractor(ElectricityExtractor):
         # Nothing drops silently: a table whose header was found but whose lines gave no usable thermal
         # quantity is named by its page. (A history table is not a missed reading and is not named.)
         notes.extend(_unread_table_note(header.page) for header in unread)
+        if gas := self._gas_records(rows, records):
+            notes.append(_gas_note(gas))
         return records, notes
 
     def _part_energy(self, rows: Sequence[Row]) -> Located | None:
