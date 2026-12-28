@@ -320,9 +320,9 @@ describe("a box's header", () => {
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText("Consolidation approach")).toBeTruthy();
     expect(within(rows[0]).getByText("Equity Share → Operational Control")).toBeTruthy();
-    expect(within(rows[0]).getByText("M. Osei")).toBeTruthy();
+    expect(within(rows[0]).getByText("MO").getAttribute("title")).toBe("M. Osei"); // initials, the name on hover
     expect(within(rows[1]).getByText("Reporting period")).toBeTruthy();
-    expect(within(rows[1]).getByText("A. Admin")).toBeTruthy();
+    expect(within(rows[1]).getByText("AA")).toBeTruthy();
   });
 });
 

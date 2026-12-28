@@ -1152,6 +1152,7 @@ export function FieldRow({
 
 /** A box's edit log: what changed, from and to, who and when, newest first (the server sorts). */
 function BoxHistory({ engagementId, box, refreshKey }: { engagementId: string; box: MethodologyBox; refreshKey: unknown }) {
+  const signedBy = useSignedBy();
   const [items, setItems] = useState<BoxHistoryEntry[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -1188,7 +1189,7 @@ function BoxHistory({ engagementId, box, refreshKey }: { engagementId: string; b
             <tr key={index}>
               <td>{entry.label}</td>
               <td>{entry.scope === "field" ? `${entry.fromText ?? ""} → ${entry.toText ?? ""}` : entry.text}</td>
-              <td>{entry.by?.name ?? ""}</td>
+              <td title={entry.by?.name}>{entry.by ? signedBy(entry.by) : ""}</td>
               <td>{when(entry.at)}</td>
             </tr>
           ))}
