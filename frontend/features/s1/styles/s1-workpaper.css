@@ -1822,6 +1822,13 @@ html { font-size: 82%; }
 .s1-side__label { flex: 1; }
 /* The longest name: a little tighter, so it ends inside its pill. */
 .s1-side__item[title="Findings and conclusions"] .s1-side__label { letter-spacing: -0.03em; }
+/* The open sidebar at 48rem and up: less space around each name, so the longest still ends inside its pill when the
+   sidebar has its own scroll bar. */
+@media (min-width: 48rem) {
+  .s1-side:not(.s1-side--min) { padding-inline: var(--sp-2-5); }
+  .s1-side:not(.s1-side--min) .s1-side__item { gap: var(--sp-2); padding-inline: var(--sp-2-5); }
+  .s1-side:not(.s1-side--min) .s1-side__group { padding-inline: var(--sp-2-5); }
+}
 .s1-side--min .s1-side__item { justify-content: center; padding: var(--sp-2); width: auto; }
 .s1-side--min .s1-side__label { display: none; }
 
@@ -4799,6 +4806,13 @@ th .s1-cp-unit { white-space: nowrap; }
 /* A narrow values pane: Accept all takes its own line under the file name, on the right. */
 /* The values pane is narrow at every width: a document's Accept all (button, look-first link, reasons) wraps under its name. */
 .s1-xr-doc:has(.s1-xr-acceptall) { flex-wrap: wrap; }
+/* What scrolls up under the counts header fades out before it reaches the edge, so a line of Accept all's reasons is
+   never sliced through. At rest the fade lies over the space above the first file row. */
+.s1-xr-values:has(.s1-xr-acceptall) .s1-xr-vhead::after {
+  content: ""; position: absolute; top: 100%; left: 0; right: 0; height: var(--xr-fade); pointer-events: none;
+  background: linear-gradient(var(--sf-card) 40%, transparent);
+}
+.s1-xr-values { --xr-fade: 1.5rem; }
 
 /* ===================================================================
    UI parity with the demo site (looks only). Staging's structure and behaviour stay; these rules
