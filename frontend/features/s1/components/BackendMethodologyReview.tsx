@@ -813,7 +813,7 @@ export function FieldRow({
       <span className="s1-mr-actions s1-mb-actions">
         {editedLabel}
         {issue ? (
-          <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Resolve: ${def.label}`} title={issue.message} aria-describedby={layout === "factor" ? `${def.fieldId}-issue` : undefined} onClick={() => finish(() => resolveField(engagementId, def.fieldId))}>
+          <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Resolve: ${def.label}`} title={issue.message} aria-describedby={layout !== "list" ? `${def.fieldId}-issue` : undefined} onClick={() => finish(() => resolveField(engagementId, def.fieldId))}>
             Resolve
           </button>
         ) : null}
@@ -837,7 +837,11 @@ export function FieldRow({
       {issue ? (
         <span className="s1-mb-issue" role="alert">
           <span className="s1-mb-issue__word">{ISSUE_WORD[issue.code] ?? "Issue"}</span>
-          <span className="s1-mb-issue__text">{issue.message}</span>
+        </span>
+      ) : null}
+      {issue ? (
+        <span id={`${def.fieldId}-issue`} className="s1-sr-only">
+          {issue.message}
         </span>
       ) : null}
     </td>

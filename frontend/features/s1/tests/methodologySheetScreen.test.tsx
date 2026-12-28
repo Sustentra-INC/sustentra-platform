@@ -61,7 +61,7 @@ function fixture(over: { entity?: Record<string, unknown> } = {}): Record<string
         suggestion: null,
         decision: { status: "edited", value: { set: "AR5", horizon: "20-year" }, by, at },
         history: [],
-        issues: [{ code: "not_100_year", message: "The time horizon is 20-year. Sustentra calculates with 100-year GWP values only." }],
+        issue: { code: "not_100_year", message: "The time horizon is 20-year. Sustentra calculates with 100-year GWP values only.", resolved: false, resolved_by: null, resolved_at: null },
       },
       {
         field_id: "calculation:source_records",
@@ -151,6 +151,17 @@ describe("Sheet labels (S4, S5)", () => {
       expect(within(card(name)).getByRole("rowheader", { name: "Purchased Electricity" })).toBeTruthy();
     }
     expect(within(card("Scope 2 market-based")).getByRole("rowheader", { name: "Scope 2 instrument types (market-based)" })).toBeTruthy();
+  });
+});
+
+describe("GWP Issue cell (M3)", () => {
+  it("shows only the few words", async () => {
+    await open();
+    const gwp = card("GWP source");
+    const cell = gwp.querySelector(".s1-mb-issue") as HTMLElement;
+    expect(cell.textContent).toBe("Not 100-year");
+    expect(within(gwp).getByRole("button", { name: "Resolve: GWP source" }).getAttribute("aria-describedby")).toBe("gwp-issue");
+    expect(gwp.querySelector("#gwp-issue")?.className).toBe("s1-sr-only");
   });
 });
 

@@ -5019,7 +5019,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-tbody[data-issue] td, .s1-mb-tbody[data-issue] th { background: color-mix(in srgb, var(--state-blocking-bg) 70%, var(--sf-card)); }
 .s1-mb-issue { display: flex; flex-direction: column; gap: var(--sp-half); padding: var(--sp-1-5) var(--sp-2-5); border: var(--hairline-width) solid var(--state-blocking-line); border-radius: var(--radius-input); background: var(--state-blocking-bg); color: var(--state-blocking-fg); font-size: var(--text-sm); }
 .s1-mb-issue__word { font-weight: var(--weight-strong); }
-.s1-mb-issue__text { overflow-wrap: anywhere; }
 .s1-mb-skip { display: block; }
 .s1-mb-unplaced__list { display: flex; flex-direction: column; margin: 0; padding: var(--sp-3) var(--sp-5); list-style: none; }
 .s1-mb-unplaced__row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); padding: var(--sp-1-5) 0; }
