@@ -144,8 +144,9 @@ def _await(item: dict[str, Any]) -> None:
         item.pop(key, None)
 
 
-def mask_trace(trace: dict[str, Any] | None, missing: list[str]) -> dict[str, Any] | None:
-    """The trace with every recomputed value that depends on an unaccepted choice emptied (in place, and returned)."""
+def mask_trace(trace: dict[str, Any] | None, missing: list[str], own: str = "") -> dict[str, Any] | None:
+    """The trace with every recomputed value that depends on an unaccepted choice emptied (in place, and returned).
+    ``own``: why this line has no source of its own (``mask_line``), said instead of asking for an accept."""
 
     if not trace or not missing:
         return trace
@@ -173,7 +174,7 @@ def mask_trace(trace: dict[str, Any] | None, missing: list[str]) -> dict[str, An
     blocking = trace.setdefault("blocking", [])
     for code in missing:
         if not any(b.get("input_id") == f"methodology.{code}" for b in blocking):
-            blocking.append({"input_id": f"methodology.{code}", "message": MESSAGES[code]})
+            blocking.append({"input_id": f"methodology.{code}", "message": own if own and code in (EF_S1, EF_S2) else MESSAGES[code]})
     return trace
 
 
@@ -285,7 +286,7 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
         line["recomputed_awaiting"] = {"reason": REASON, "awaiting": missing, "message": text}
         if line.get("status") in ("within", "above"):
             line["status"] = "awaiting_review"
-        line["trace"] = mask_trace(line.get("trace"), missing) if "trace" in line else line.get("trace")
+        line["trace"] = mask_trace(line.get("trace"), missing, own) if "trace" in line else line.get("trace")
     elif no_evidence or uncalculated:
         _empty_line_results(line, mass_too=True, rows_too=no_evidence or not worked_rows)
         if line.get("status") in ("within", "above"):  # nothing recomputed to judge against the company's figure
