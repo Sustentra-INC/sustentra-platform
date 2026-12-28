@@ -120,3 +120,21 @@ def test_exists_returns_true_for_saved_file_and_false_otherwise(tmp_path: Path):
 
     assert service.exists(result["storage_uri"]) is True
     assert service.exists("uploads/ENG-1/EV-1/DOC-1/missing.txt") is False
+
+
+@pytest.mark.parametrize("name", ["账" * 200 + ".pdf", "a" * 300 + ".pdf"])
+def test_a_name_longer_than_the_disk_takes_is_stored_and_found(tmp_path: Path, name: str):
+    service = LocalStorageService(storage_root=tmp_path / "uploads")
+    saved = [service.save_upload(file_name=name, content=b"%PDF-1.4", engagement_id="ENG", evidence_id="EV",
+                                 document_id="DOC") for _ in range(2)]
+    assert saved[0]["stored_file_name"] == name and saved[0]["storage_uri"].endswith(name)
+    paths = [service.resolve_storage_uri(s["storage_uri"]) for s in saved]
+    assert paths[0] != paths[1] and all(p.is_file() and p.suffix == ".pdf" and len(p.name.encode()) <= 255 for p in paths)
+
+
+def test_a_file_already_on_disk_under_a_long_name_is_found_where_it_is(tmp_path: Path):
+    service = LocalStorageService(storage_root=tmp_path / "uploads")
+    name = "a" * 251 + ".pdf"  # 255 bytes: the longest a disk takes
+    saved = service.save_upload(file_name=name, content=b"%PDF-1.4", engagement_id="ENG", evidence_id="EV",
+                                document_id="DOC")
+    assert service.resolve_storage_uri(saved["storage_uri"]).name == name
