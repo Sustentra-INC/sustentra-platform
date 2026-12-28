@@ -29,3 +29,12 @@ describe("PRO-68: the category's name stays in view while its documents scroll",
     expect(css).not.toMatch(/\.s1-et-supp \{[^}]*overflow: hidden/);
   });
 });
+
+describe("PRO-52: Accept, Correct, Request and Reject share one row", () => {
+  it("gives the four the same width, with no cut words", () => {
+    const row = rule(".s1-xr-card .s1-xr-actions:has(> .s1-button:nth-child(4))");
+    expect(row).toContain("grid-auto-flow: column");
+    expect(row).toContain("grid-auto-columns: 1fr");
+    expect(rule(".s1-xr-card .s1-xr-actions .s1-button")).not.toContain("ellipsis");
+  });
+});
