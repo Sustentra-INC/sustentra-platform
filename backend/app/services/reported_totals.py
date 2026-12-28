@@ -259,6 +259,33 @@ _ROW = re.compile(r"scope\s*([123])\s*(?:[-:,]\s*)?(?:\(?\s*(location|market)[\s
 _DIRECT_ROWS: ContextVar[bool] = ContextVar("direct_scope1_rows", default=False)
 
 
+_TOTAL_WORD = re.compile(r"\b(?:sub-?)?total\b|\bgross\b", re.IGNORECASE)
+_SCOPE_1_ALONE = re.compile(r"scope\s*1\b(?!\s*(?:\+|&|,|/|-|–|and|to|through)\s*(?:scope\s*)?[23])", re.IGNORECASE)
+_DIRECT_WORD = re.compile(r"\bdirect\b", re.IGNORECASE)
+_LABEL_LENGTH = 60  # a longer text is a sentence, not a row's label
+
+
+def _label_texts(parser_output: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """The short texts of the document: its text blocks, and its table cells (two views of the same words)."""
+
+    blocks = [part.strip() for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)
+              for part in _text(b.get("text")).split("|")]  # a table file's block is a whole row, "label | value"
+    cells = [_text(c) for table in parser_output.get("tables") or [] if isinstance(table, dict)
+             for row in table.get("rows") or [] for c in row]
+    short = [[s for s in texts if len(s) <= _LABEL_LENGTH and _SCOPE_1_ALONE.search(s)] for texts in (blocks, cells)]
+    return short[0], short[1]
+
+
+def _direct_parts_only(parser_output: Mapping[str, Any]) -> bool:
+    """Whether a "direct" row must not be read as Scope 1: the document prints a Scope 1 total under a label that is
+    not read, or has several "direct" Scope 1 rows, so each is a part. Call with the direct rows allowed."""
+
+    views = _label_texts(parser_output)
+    if any(_TOTAL_WORD.search(s) and scope_row(s) is None for texts in views for s in texts):
+        return True
+    return max(sum(1 for s in texts if _DIRECT_WORD.search(s)) for texts in views) > 1
+
+
 def scope_row(label: str) -> str | None:
     """The row a label names ("Scope 2 (location-based)" -> "s2_location"); None for anything else, and for a
     "Scope 2" that does not say its basis (it could be either)."""
@@ -1059,6 +1086,8 @@ class ReportedTotalsExtractor:
             return hits, notes
         token = _DIRECT_ROWS.set(True)
         try:
+            if _direct_parts_only(parser_output):
+                return hits, notes
             direct, _ = self._hits_of(parser_output, document_id)
         finally:
             _DIRECT_ROWS.reset(token)

@@ -83,3 +83,30 @@ def test_a_plant_tables_direct_row_leaves_the_companys_figure(tmp_path: Path,
 @pytest.mark.parametrize("make", MAKE)
 def test_a_direct_row_alone_is_the_scope_1_figure(tmp_path: Path, make: Callable[[Path, Tables], Path]) -> None:
     assert _scope1(make(tmp_path, [[("Scope 1, direct emissions", "700"), ("Scope 3", "90")]])) == 700
+
+
+@pytest.mark.parametrize("make", MAKE)
+@pytest.mark.parametrize("label", ["Total Scope 1 emissions", "Total Scope 1", "Scope 1 total emissions",
+                                   "Total direct emissions (Scope 1)", "Scope 1 subtotal", "Gross Scope 1 emissions"])
+def test_a_direct_part_is_never_read_beside_a_total_label(tmp_path: Path, make: Callable[[Path, Tables], Path],
+                                                          label: str) -> None:
+    rows = [("Scope 1 direct emissions", "700"), (label, "1,200"), ("Scope 3", "90")]
+    assert _scope1(make(tmp_path, [rows])) in (1200, None)
+
+
+@pytest.mark.parametrize("make", MAKE)
+def test_two_direct_parts_and_no_total_are_not_read(tmp_path: Path, make: Callable[[Path, Tables], Path]) -> None:
+    rows = [("Scope 1 direct emissions", "700"), ("Scope 1 direct fugitive emissions", "500"), ("Scope 3", "90")]
+    assert _scope1(make(tmp_path, [rows])) is None
+
+
+@pytest.mark.parametrize("make", MAKE)
+def test_a_direct_total_row_alone_is_read(tmp_path: Path, make: Callable[[Path, Tables], Path]) -> None:
+    assert _scope1(make(tmp_path, [[("Scope 1 - direct emissions total", "700"), ("Scope 3", "90")]])) == 700
+
+
+@pytest.mark.parametrize("make", MAKE)
+def test_a_total_of_several_scopes_does_not_hide_the_direct_row(tmp_path: Path,
+                                                                make: Callable[[Path, Tables], Path]) -> None:
+    rows = [("Scope 1 direct emissions", "700"), ("Scope 3", "90"), ("Total Scope 1 and 2", "900")]
+    assert _scope1(make(tmp_path, [rows])) == 700
