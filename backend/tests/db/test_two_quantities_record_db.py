@@ -332,15 +332,16 @@ def test_an_added_second_quantity_takes_the_main_box_only_once_it_can_be_compare
     assert half(engagement_id, "quantity_second", then, values[then]) == [(1, "MMBtu"), (1000, "ccf")]
 
 
-def test_accept_shows_the_boxes_first_when_it_would_swap_them(store: Any) -> None:
+def test_accept_refuses_a_unit_nobody_can_read_in_the_other_box(store: Any) -> None:
     engagement_id = bill(store)
     count_in(engagement_id, "ccf")
     half(engagement_id, "quantity_second", "unit", "xx")  # therms' unit unreadable: the ccf stays in the main box
     count_in(engagement_id, None)  # the bill's own default is the therms
     assert boxes(engagement_id)[0] == (1000, "ccf")
+    # Accept would count the therms, whose unit nobody can read: refused, and nothing moves
     refused = call("POST", url(engagement_id, "/accept"), "a_member")
-    assert refused.status_code == 409 and refused.json()["detail"] == "record_out_of_date", refused.text
-    assert boxes(engagement_id)[0] == (103.7, "xx")
+    assert refused.status_code == 422 and refused.json()["missing"] == ["quantity_second.unit"], refused.text
+    assert boxes(engagement_id)[0] == (1000, "ccf")
 
 
 # --- a unit as printed or typed counts as that unit -------------------------------------------------------------------

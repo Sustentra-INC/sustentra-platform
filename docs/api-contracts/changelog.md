@@ -1,5 +1,12 @@
 # Changelog
 
+## A quantity in a unit the calculation cannot read is not accepted (28 Dec 2026)
+
+No migration, no new field. No counted figure changes; values accepted earlier are left as they are.
+
+- `.../record/accept`: 422 `record_incomplete` naming `quantity.unit` / `quantity_second.unit` for a unit no unit is read in, and on electricity for anything but kWh or MWh.
+- The review `PUT` and `added-values`: 422 `A required field is empty.` for the same, on accept and on correction. Accept all leaves it, `invalid`.
+
 ## Undo accept does not take back an Accept the person has not seen (28 Dec 2026)
 
 No migration, no new route. No counted figure changes by itself.

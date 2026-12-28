@@ -26,6 +26,7 @@ from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
 # may repeat a record Sustentra's AI read another way): a person decides each one
 from backend.app.services.ai_first_extraction import AI_DID_NOT_READ, AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT
 from backend.app.services.bill_alternate import BASIS_FIELD, TWO_QUANTITIES_FLAG
+from backend.app.services.document_record import unreadable_value
 from backend.app.services.document_total import COUNTED_IN_TOTAL, Placing, counted
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
@@ -244,7 +245,8 @@ def plan_accept_all(
             plan.skipped.append({"field": key, "reason": CATEGORY_LOCKED})
         elif partly_read:
             plan.skipped.append({"field": key, "reason": PARTLY_READ})
-        elif not is_acceptable_candidate(item, document_id, evidence_id):
+        elif not is_acceptable_candidate(item, document_id, evidence_id) or unreadable_value(
+                canonical, str(item.get("field_name")), item.get("normalized_value"), item.get("unit")):
             plan.skipped.append({"field": key, "reason": INVALID})
         elif is_empty(item.get("normalized_value")):
             plan.skipped.append({"field": key, "reason": EMPTY})
