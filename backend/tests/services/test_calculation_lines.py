@@ -149,10 +149,9 @@ def test_removing_a_vehicle_group_never_drops_its_documents() -> None:
     assert sorted(_lines_with_docs(before)[mine]) == ["M1", "M2"]
     after = tree([])  # the group is removed in Setup
     assert mine not in {line["key"] for line in after["lines"]}
-    unassigned = {row["document_id"] for row in after["blocks"]["supporting"]["unassigned"]}
-    assert unassigned == {"M2"}  # M2's move to the removed line shows in Unassigned supporting evidence ...
-    general = _general_docs(after, "mobile")
-    assert general == ["M1"]  # ... and M1 (category known, no line any more) is in Mobile combustion's General (BE-15h)
+    # both go to the fuel's Company-wide line (PRO-97): M2's saved move from Unassigned names a place it is not in
+    assert sorted(_lines_with_docs(after)["s1:mobile:diesel-fuel:company"]) == ["M1", "M2"]
+    assert after["blocks"]["supporting"]["unassigned"] == [] and _general_docs(after, "mobile") == []
     assert after["set_aside"] == []
 
 
@@ -169,8 +168,9 @@ def test_mobile_takes_the_vehicle_group_only_when_exactly_one_uses_the_fuel() ->
     assert _place("CT-S1-MOBFUEL", _mobile(), groups=one).line_key == "s1:mobile:diesel-fuel:vg-delivery-trucks"
     two = [_group("Diesel Fuel", "Delivery trucks"), _group("Diesel Fuel", "Yard equipment")]
     placement = _place("CT-S1-MOBFUEL", _mobile(), groups=two)
-    assert (placement.category, placement.level2, placement.line_key) == ("mobile", "diesel-fuel", None)
-    assert _place("CT-S1-MOBFUEL", _mobile()).line_key is None  # no vehicle groups set up
+    company = "s1:mobile:diesel-fuel:company"  # PRO-97: a fuel no Setup group uses is on its Company-wide line
+    assert (placement.category, placement.level2, placement.line_key) == ("mobile", "diesel-fuel", None)  # as before
+    assert _place("CT-S1-MOBFUEL", _mobile()).line_key == company  # no vehicle groups set up
 
 
 def test_electricity_thermal_and_refrigerant_placements() -> None:

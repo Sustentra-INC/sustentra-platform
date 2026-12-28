@@ -3,7 +3,6 @@ give on separate lines at their own facilities' shares, for every category, gas 
 
 from __future__ import annotations
 
-import functools
 from typing import Any
 
 import pytest
@@ -148,10 +147,9 @@ def test_setup_vehicle_groups_of_a_fuel_worked_from_records_are_not_added_again(
     assert any("not used" in n["message"] for n in with_group["needs_input"] if n["kind"] == "vehicle_group")
 
 
-def test_a_company_wide_biofuel_line_works_its_records_too(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_company_wide_biofuel_line_works_its_records_too() -> None:
     """The company-wide default (task 6 turns it on) puts vehicle biofuel on one line."""
 
-    monkeypatch.setattr(cl, "default_lines", functools.partial(cl.default_lines, company_wide_by_default=True))
     store = FakeStore()
     for document, gallons, distance in (("B1", 120, 1500), ("B2", 80, 1100)):
         store.add_document(document, "CT-S1-MOBFUEL", [_record("b", "kc", gallons, "Buses", None, distance, "mi")])

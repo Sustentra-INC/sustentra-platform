@@ -33,6 +33,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
+from backend.app.services import facility_identifiers
 from backend.app.services.facility_tables import key_of
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
@@ -60,6 +61,7 @@ SUPPORTING_UNASSIGNED = "supporting:unassigned"  # Block 3: Unassigned supportin
 CLIENT_UPLOADS = "supporting:client_uploads"  # BE-8: "Uploaded by client" (Supporting documents), like a General folder
 CLIENT_UPLOADS_LABEL = "Uploaded by client"
 ALL_PLACES = "*"  # a move's ``from`` that means every place the document is in (see ``apply_placements``)
+FROM_NO_LINE = "fromNoLine"  # a move: also applies to the Company-wide line the record has since been given
 
 SCOPES: tuple[tuple[str, str], ...] = (("s1", "Scope 1"), ("s2", "Scope 2"), ("biogenic", "Biogenic"))
 CATEGORIES: tuple[tuple[str, str, str], ...] = (  # (key, label, scope)
@@ -715,15 +717,74 @@ class RecordPlacement:
 
 def place_record(record: ReviewedRecord, *, ref: EmissionFactorReference, facilities: list[dict[str, Any]],
                  decisions: dict[str, dict[str, Any]], vehicle_groups: list[dict[str, Any]],
-                 fuel_choices: dict[str, str], company: str | None = None) -> RecordPlacement:
+                 fuel_choices: dict[str, str], company: str | None = None,
+                 plan: LinePlan | None = None) -> RecordPlacement:
+    """The line a record belongs on by default (the reviewer's moves come after, ``file_documents``): its Level 2's
+    line of the plan, else the Company-wide line, else (biogenic burned on site, steam, heat, cooling) its facility's.
+    A vehicle fuel a Setup vehicle group uses still goes to that group's line, while Setup has vehicle groups."""
+
     placement = place_on_facility(facilities, decisions, record.document_id, record, company)
-    return replace(_place_record(record, ref, placement.facility, vehicle_groups, fuel_choices),
-                   facility_placement=placement)
+    read = _read_record(record, ref, placement.facility, vehicle_groups, fuel_choices)
+    return replace(_on_line(read, record, plan, facilities, vehicle_groups), facility_placement=placement)
 
 
-def _place_record(record: ReviewedRecord, ref: EmissionFactorReference, facility: dict[str, Any] | None,
-                  vehicle_groups: list[dict[str, Any]], fuel_choices: dict[str, str]) -> RecordPlacement:
-    """The line a record belongs on, from what the backend already knows of it.
+def _on_line(read: RecordPlacement, record: ReviewedRecord, plan: LinePlan | None, facilities: list[dict[str, Any]],
+             vehicle_groups: list[dict[str, Any]]) -> RecordPlacement:
+    """``read`` on its line. A facility line takes the records placed on its facility; another line of the plan those
+    naming one of its members. None, or several, is no line (``anchor_id`` None): never a guess."""
+
+    category, level2, label = read.category, read.level2, read.level2_label
+    if not (category and level2 and label and read.anchor_kind):
+        return read
+    split = planned_lines(category, level2, label, plan, facilities)
+    if not split:
+        if _has_group(label, read.anchor_kind, vehicle_groups) or not _company_wide(category, level2, read.anchor_kind):
+            return read
+        return replace(read, anchor_kind="company", anchor_id=COMPANY_ANCHOR)
+    matches = [line for _, line in split if line.anchor_kind == "company"]
+    if not matches and read.facility is not None:
+        own = facility_anchor_id(read.facility)
+        # ("name-none" is shared by facilities with no id and no Latin letter: their planned anchor tells them apart)
+        matches = [line for _, line in split if line.facility_id == own
+                   and (own != "name-none" or line.anchor_id == planned_facility_anchor(read.facility))]
+    if not matches:
+        matches = [line for entry, line in split if (line.anchor_kind != "facility" or line.facility_id is None)
+                   and _is_member(record, read.facility, entry)]
+    if len(matches) == 1:
+        return replace(read, anchor_kind=matches[0].anchor_kind, anchor_id=matches[0].anchor_id)
+    by_facility = all(line.anchor_kind == "facility" for _, line in split)
+    return replace(read, anchor_kind="facility" if by_facility else "custom", anchor_id=None)
+
+
+def _is_member(record: ReviewedRecord, facility: dict[str, Any] | None, planned: PlannedLine) -> bool:
+    """Whether the record names one of a planned line's identifiers."""
+
+    from backend.app.services.ai_first_extraction import vehicle_code  # the reader imports this module
+
+    def words(value: Any) -> str:
+        return " ".join(re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", str(value or ""))).casefold().split())
+
+    def number(value: Any) -> str:
+        return facility_identifiers.normalise(facility_identifiers.clean_account(value))
+
+    names = {_same_name(record.for_placement("facility_name")), _same_name((facility or {}).get("name"))} - {""}
+    for member in planned.members:
+        if member.kind == "facility":
+            if _same_name(member.value) in names:
+                return True
+            continue
+        field_name, compared = {
+            "account": ("account_number", number), "meter": ("meter_number", number),
+            "address": ("service_address", words), "vehicle": ("vehicle_or_equipment_id", vehicle_code)}[member.kind]
+        value = record.for_placement(field_name)
+        if value is not None and compared(value) and compared(value) == compared(member.value):
+            return True
+    return False
+
+
+def _read_record(record: ReviewedRecord, ref: EmissionFactorReference, facility: dict[str, Any] | None,
+                 vehicle_groups: list[dict[str, Any]], fuel_choices: dict[str, str]) -> RecordPlacement:
+    """What the record itself says about its line: category, Level 2 and facility (a vehicle's: the group).
 
     The fuel is the EPA name the recalculation resolves (``fuel_choices`` included); a biomass
     fuel goes under Biogenic. The facility is the document decision's, else the name/address
@@ -822,42 +883,58 @@ def planned_line(category: str, level2: str, level2_label: str, planned: Planned
     return replace(line, facility_id=facility_id, label=str(found[0].get("name") or facility_id))
 
 
+def planned_lines(category: str, level2: str, level2_label: str, plan: LinePlan | None,
+                  facilities: list[dict[str, Any]]) -> list[tuple[PlannedLine, CalculationLine]]:
+    """The lines the plan splits a Level 2 into, each with its plan entry; none when the plan does not split it."""
+
+    if plan is None or not split_by_documents(category, level2):
+        return []
+    found = [(entry, planned_line(category, level2, level2_label, entry, facilities))
+             for entry in plan.lines_for(category, level2)]
+    # ("name-none" is what facilities with no id and no Latin letter share as an id: not one facility)
+    linked = [line.facility_id for _, line in found if line.facility_id not in (None, "name-none")]
+    # two lines of the plan that are one facility now: a split is taken whole or not at all
+    return found if len(set(linked)) == len(linked) else []
+
+
+def _company_wide(category: str, level2: str, anchor_kind: str) -> bool:
+    """Whether a Level 2 the plan does not split has one Company-wide line: all but those listed per facility
+    (``split_by_documents``), plus vehicle biofuel."""
+
+    return split_by_documents(category, level2) or (
+        category == "biogenic" and anchor_kind in ("vehicle_group", "company"))
+
+
+def _has_group(fuel: str, anchor_kind: str, vehicle_groups: list[dict[str, Any]]) -> bool:
+    """Whether this is a vehicle fuel a Setup vehicle group uses (its lines stay the groups' until Setup has none)."""
+
+    return anchor_kind == "vehicle_group" and any(
+        str(group.get("fuel", "")).strip().lower() == fuel.lower() for group in vehicle_groups)
+
+
 def default_lines(placements: Iterable[RecordPlacement], facilities: list[dict[str, Any]],
-                  vehicle_groups: list[dict[str, Any]], plan: LinePlan | None = None, *,
-                  company_wide_by_default: bool = False) -> list[CalculationLine]:
-    """The system lines: for each level 2 that has at least one record, the plan's lines, else one line per Setup
-    facility (per vehicle group that uses the fuel, for mobile). With ``company_wide_by_default`` a level 2 the plan
-    does not split has one Company-wide line instead, except those listed per facility (``split_by_documents``;
-    vehicle biofuel is company-wide too)."""
+                  vehicle_groups: list[dict[str, Any]], plan: LinePlan | None = None) -> list[CalculationLine]:
+    """The system lines: for each level 2 that has at least one record, the plan's lines, else one Company-wide line;
+    biogenic burned on site, steam, heat and cooling have one line per facility instead, and a vehicle fuel a Setup
+    vehicle group uses has one per such group."""
 
     groups = {(p.category, p.level2, p.level2_label, p.anchor_kind) for p in placements
               if p.category and p.level2 and p.level2_label and p.anchor_kind}
     lines: dict[str, CalculationLine] = {}
     for category, level2, level2_label, anchor_kind in sorted(groups, key=lambda g: tuple(str(x) for x in g)):
-        assert category and level2 and level2_label  # filtered above
-        follows = split_by_documents(category, level2)
-        planned = plan.lines_for(category, level2) if plan is not None and follows else ()
-        found = [planned_line(category, level2, level2_label, entry, facilities) for entry in planned]
-        # ("name-none" is what facilities with no id and no Latin letter share as an id: not one facility)
-        linked = [line.facility_id for line in found if line.facility_id not in (None, "name-none")]
-        if len(set(linked)) != len(linked):
-            planned = ()  # two lines of the plan are one facility now: a split is taken whole or not at all
-        if planned:
-            for line in found:
-                lines.setdefault(line.key, line)
-        elif company_wide_by_default and (follows or (category == "biogenic" and anchor_kind == "vehicle_group")):
-            line = make_line(category, level2, level2_label, "company", COMPANY_ANCHOR, COMPANY_LABEL,
-                             created_by_user=False)
+        assert category and level2 and level2_label and anchor_kind  # filtered above
+        found = [line for _, line in planned_lines(category, level2, level2_label, plan, facilities)]
+        if not found and _has_group(level2_label, anchor_kind, vehicle_groups):
+            found = [vehicle_group_line(category, level2, level2_label, anchor_id, group)
+                     for anchor_id, group in vehicle_group_anchors(vehicle_groups)
+                     if str(group.get("fuel", "")).strip().lower() == level2_label.lower()]
+        elif not found and _company_wide(category, level2, anchor_kind):
+            found = [make_line(category, level2, level2_label, "company", COMPANY_ANCHOR, COMPANY_LABEL,
+                               created_by_user=False)]
+        elif not found:
+            found = [facility_line(category, level2, level2_label, facility) for facility in facilities]
+        for line in found:
             lines.setdefault(line.key, line)
-        elif anchor_kind == "facility":
-            for facility in facilities:
-                line = facility_line(category, level2, level2_label, facility)
-                lines.setdefault(line.key, line)
-        elif anchor_kind == "vehicle_group":
-            for anchor_id, group in vehicle_group_anchors(vehicle_groups):
-                if str(group.get("fuel", "")).strip().lower() == level2_label.lower():
-                    line = vehicle_group_line(category, level2, level2_label, anchor_id, group)
-                    lines.setdefault(line.key, line)
     return list(lines.values())
 
 
@@ -974,6 +1051,10 @@ def apply_placements(slots: list[Slot], overrides: Any, known_lines: set[str] | 
             continue
         moving = list(out) if source == ALL_PLACES else [
             s for s in out if s.target == source or _effective(s, known) == source or source in s.aliases]
+        if not moving and move.get(FROM_NO_LINE):
+            # PRO-97: saved while the record had no line; it now has its Company-wide line (set by migration 0062)
+            moving = [s for s in out if s.target.endswith(f":{COMPANY_ANCHOR}")
+                      and (source == SUPPORTING_UNASSIGNED or general_target(s.target.split(":")[1]) == source)]
         if not moving and source == SUPPORTING_UNASSIGNED:
             # BE-15h: a move saved before General became the default still moves a document the system now files
             # there, but only when the document has no unassigned record of its own (those it never pulls along)

@@ -42,6 +42,12 @@ def _lock_stationary(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, doc: 
         env["decisions"][doc] = {"documentId": doc, "placements": [{"from": "*", "to": f"{place}:general"}]}
 
 
+def _unplace(env: dict[str, Any], doc: str) -> None:
+    """Move ``doc`` off every line (PRO-97: left alone, a gas bill is on the Company-wide natural gas line)."""
+
+    env["decisions"][doc] = {"documentId": doc, "placements": [{"from": "*", "to": "supporting:unassigned"}]}
+
+
 def _single(env: dict[str, Any], doc: str, field_name: str, decision: str = "accepted", **extra: Any):
     item = next(i for i in _bill(doc) if i["field_name"] == field_name)
     candidate = {k: item[k] for k in ("candidate_id", "evidence_id", "document_id", "field_name", "display_label",
@@ -75,6 +81,7 @@ def test_accept_all_still_accepts_in_an_enabled_category_and_when_unplaced(env: 
     env["add"]("M", _bill("M"))
     env["add"]("U", _bill("U"))
     _lock_stationary(env, monkeypatch, "M", place="mobile")  # mobile is enabled; U has no category at all
+    _unplace(env, "U")
     assert _post(env, "M").json()["accepted"] == 6
     assert _post(env, "U").json()["accepted"] == 6
 
@@ -100,6 +107,7 @@ def test_a_single_accept_works_in_an_enabled_category_and_when_unplaced(env: dic
     env["add"]("M", _bill("M"))
     env["add"]("U", _bill("U"))
     _lock_stationary(env, monkeypatch, "M", place="mobile")
+    _unplace(env, "U")
     assert _single(env, "M", "activity_quantity").status_code == 200
     assert _single(env, "U", "activity_quantity").status_code == 200  # on no category: nothing to lock
 

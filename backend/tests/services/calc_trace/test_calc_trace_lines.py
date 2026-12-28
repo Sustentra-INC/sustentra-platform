@@ -97,6 +97,8 @@ def test_the_default_response_is_byte_identical_to_before_traces_existed(name: s
     # hand in test_share_totals); every other scenario is unchanged. MVP-437: the "share" digest is re-stated once, as the 60%
     # is now an accepted Equity Share approach (Setup's typed shares are no longer read), which words the share source differently.
     # PRO-116: every digest re-stated (the accepted sources are listed, the "default" source is gone); no total changed.
+    # PRO-97: "no_regions" re-stated: its fleet, which no vehicle group takes, is now on the Company-wide diesel line
+    # (1,000 gal, CO2 only: 10.21 t added to mobile combustion, no other category moves).
     response = scenarios(with_traces=False)[name]
     assert "trace" not in json.dumps(response)
     assert _digest(response) == BEFORE[name]["sha256"]
@@ -130,7 +132,7 @@ def test_every_trace_validates_against_the_schema_and_reproduces_the_calculator(
                 assert block["recomputed"]["result"]["value"] == pytest.approx(
                     gases[block["id"].split(".")[1]]["mass_t"], rel=1e-9)
             seen += 1
-    assert seen == 19
+    assert seen == 20
 
 
 def test_unplaced_and_unknown_lines_carry_no_trace() -> None:

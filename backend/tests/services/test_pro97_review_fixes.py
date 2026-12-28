@@ -43,10 +43,10 @@ def _check(entry: dict[str, Any]) -> None:
     cl.check_new_lines(cl.normalize_evidence_lines([entry]), stored_keys=set(), facilities=[KC], vehicle_groups=[])
 
 
-def test_a_mobile_line_on_a_facility_gives_no_fuel_type_yet() -> None:
+def test_a_mobile_line_on_a_facility_gives_its_fuel_type() -> None:
     diesel = [_line("mobile", "diesel-fuel", "Diesel Fuel", kind, anchor, "x")
               for kind, anchor in (("facility", "fac-kc01"), ("company", cl.COMPANY_ANCHOR))]
-    assert [line_fuel.single_fuel(line, REF, "mobile") for line in diesel] == [None, "Diesel Fuel"]
+    assert [line_fuel.single_fuel(line, REF, "mobile") for line in diesel] == ["Diesel Fuel", "Diesel Fuel"]
     gas = _line("stationary", "natural-gas", "Natural gas", "facility", "fac-kc01", "x")
     assert line_fuel.single_fuel(gas, REF, "stationary") == "Natural Gas"
 

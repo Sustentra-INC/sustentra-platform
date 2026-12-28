@@ -290,6 +290,7 @@ def _assert_same(got: object, want: object, path: str) -> None:
 # --- purely additive ---------------------------------------------------------------------------------------------------
 def test_the_existing_recalculation_output_for_the_stationary_fixtures_is_unchanged() -> None:
     before = json.loads(GOLDEN.read_text())
+    # PRO-97: the golden's "no_regions" is re-stated: its fleet is now counted on the Company-wide diesel line
     # 17 Dec: the built-in natural gas folder is "Natural gas" (was "Natural Gas"): a name only, read back as the golden has it
     after = json.loads(json.dumps(snapshot(), sort_keys=True, ensure_ascii=False).replace('"Natural gas"', '"Natural Gas"'))
     assert set(after) == set(before)

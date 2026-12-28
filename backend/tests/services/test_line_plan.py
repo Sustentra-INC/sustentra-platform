@@ -75,8 +75,9 @@ PLACEMENTS = [_placed("stationary", "natural-gas", "Natural gas"),
               _placed("fugitive", "r-410a", "R-410A")]
 
 
+@pytest.mark.company_wide_default
 def test_company_wide_by_default_keeps_steam_and_stationary_biomass_per_facility() -> None:
-    lines = cl.default_lines(PLACEMENTS, [KC, STL], [], company_wide_by_default=True)
+    lines = cl.default_lines(PLACEMENTS, [KC, STL], [])
     assert sorted(line.key for line in lines) == [
         "biogenic:biogenic:biodiesel-100:company",
         "biogenic:biogenic:wood-and-wood-residuals:fac-kc01", "biogenic:biogenic:wood-and-wood-residuals:fac-stl2",
@@ -90,10 +91,9 @@ def test_company_wide_by_default_keeps_steam_and_stationary_biomass_per_facility
         "purchased_energy": "electricity"}
 
 
-def test_the_default_without_the_argument_is_still_one_line_per_facility() -> None:
-    lines = cl.default_lines(PLACEMENTS, [KC, STL], [])
-    assert {line.anchor_kind for line in lines} == {"facility"}
-    assert cl.default_lines(PLACEMENTS, [KC, STL], [], line_plan.LinePlan()) == lines
+def test_an_empty_plan_splits_nothing() -> None:
+    lines = cl.default_lines(PLACEMENTS, [KC, STL], [], line_plan.LinePlan())
+    assert lines == cl.default_lines(PLACEMENTS, [KC, STL], [])
 
 
 # --- a plan that names today's lines moves nothing -------------------------------------------------------------------

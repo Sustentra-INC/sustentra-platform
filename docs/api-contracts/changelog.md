@@ -1,5 +1,13 @@
 # Changelog
 
+## The Company-wide line is the default (PRO-97, 27 Dec 2026)
+
+- **Default line:** one "Company-wide" line per fuel, electricity and refrigerant (`<scope>:<category>:<level2>:company`) unless the company's line plan splits it. Biogenic burned on site, steam, heat and cooling stay one line per facility; vehicle biofuel is company-wide. A vehicle fuel that a Setup vehicle group uses stays on the group's line while Setup has vehicle groups.
+- **Split Level 2s:** a facility line takes the records placed on its facility; a named line takes the records that name one of its members. A record that no line, or more than one, names is in Unassigned supporting evidence.
+- **Figures:** a record with no known facility, or a vehicle record no group uses, was in General or left out; it now counts on the company line (and so falls under its category's lock).
+- **Mobile lines on a facility** give their fuel type again.
+- **Migration `0062_company_wide_lines`:** saved document moves that name an old facility line now name the company line (the old moves are kept in `before0062`); `workpaper_items` takes the kind `line_plan`. Migrate, then swap containers. Sign-offs that depend on a rewritten document become stale.
+
 ## Second fixes after review (PRO-97, 27 Dec 2026)
 
 - **Certificates:** a 0% facility with no grid region still has no figure and no question, but its MWh stays in the total the certificates are divided by, so the market-based total is the same with or without its region. `details.uncounted_mwh` on the market-based category says how much that is.

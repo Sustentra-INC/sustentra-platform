@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -26,6 +27,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "company_wide_default: no facility line plan, in a module that runs with one")
     config.addinivalue_line(
         "markers",
         "requires_test_db: marks tests that rely on TEST_DATABASE_URL and TEST_APP_DATABASE_URL",
@@ -73,6 +75,99 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
 # The tests of the arithmetic work an engagement with no Methodology choice attached: for those, and only those, AR5 and
 # the 2025 Hub are attached as accepted. A test that attaches a choice, or loads one from stored Methodology rows, keeps
 # it; ``@pytest.mark.methodology_gate`` leaves every engagement as production would, with nothing accepted.
+
+
+# PRO-97: the default line is one Company-wide line. These modules were written for one line per facility, which is now
+# what a company's line plan gives; they run with that plan. The default itself: services/test_company_wide_default.py.
+_TESTS = Path(__file__).parent
+_ONE_LINE_PER_FACILITY = frozenset({
+    "db/test_calc_line_preview_db.py",
+    "db/test_category_lock_db.py",
+    "db/test_ef_source_line_pick_db.py",
+    "api/test_category_lock_api.py",
+    "api/test_company_column_api.py",
+    "api/test_document_total_sequences.py",
+    "api/test_evidence_tree.py",
+    "api/test_partly_read_api.py",
+    "api/test_recalculation.py",
+    "api/test_workpaper_monthly_route.py",
+    "services/calc_trace/test_calc_trace_decisions.py",
+    "services/calc_trace/test_calc_trace_electricity_region.py",
+    "services/calc_trace/test_calc_trace_fugitive.py",
+    "services/calc_trace/test_calc_trace_fugitive_material_balance.py",
+    "services/calc_trace/test_calc_trace_fugitive_screening.py",
+    "services/calc_trace/test_calc_trace_lines.py",
+    "services/calc_trace/test_calc_trace_mobile.py",
+    "services/calc_trace/test_ef_source.py",
+    "services/calc_trace/test_ef_sources_used.py",
+    "services/calc_trace/test_line_totals.py",
+    "services/calc_trace/test_stationary_all_fields_editable.py",
+    "services/calc_trace/test_stationary_bill_hhv_matching.py",
+    "services/calc_trace/test_stationary_equations.py",
+    "services/calc_trace/test_stationary_method_defaults.py",
+    "services/calc_trace/test_stationary_panel_shape.py",
+    "services/calc_trace/test_stationary_step1_equations.py",
+    "services/calc_trace/test_stationary_unit_conversion.py",
+    "services/test_accepted_values.py",
+    "services/test_account_label_and_annex_name.py",
+    "services/test_ai_value_check_surfaces.py",
+    "services/test_be11k_records_as_accepted.py",
+    "services/test_calculation_lines.py",
+    "services/test_category_lock.py",
+    "services/test_company_side.py",
+    "services/test_date_missing.py",
+    "services/test_decision_carryover.py",
+    "services/test_duplicate_flags.py",
+    "services/test_engagement_recalculation_service.py",
+    "services/test_facility_address_note_on_number.py",
+    "services/test_facility_identifiers.py",
+    "services/test_facility_placement_cases.py",
+    "services/test_facility_placement_layouts.py",
+    "services/test_full_quantity.py",
+    "services/test_general_placement.py",
+    "services/test_golden_pro97.py",
+    "services/test_line_fuel.py",
+    "services/test_line_plan.py",
+    "services/test_market_based_residual.py",
+    "services/test_meter_and_statement_date.py",
+    "services/test_methodology_boxes_no_number_change.py",
+    "services/test_methodology_gate.py",
+    "services/test_methodology_gwp.py",
+    "services/test_no_default_source.py",
+    "services/test_pro97_review_fixes.py",
+    "services/test_quality_counted_state.py",
+    "services/test_recalculation_lines.py",
+    "services/test_recalculation_lines_company.py",
+    "services/test_schedule_v2.py",
+    "services/test_scope2_source.py",
+    "services/test_share_totals.py",
+    "services/test_shared_line_shares.py",
+    "services/test_two_quantities_on_a_bill.py",
+    "services/test_unassigned_not_counted.py",
+    "services/test_workpaper_summary_counts.py",
+    "services/test_workpaper_trace_sheets.py",
+    "services/test_year_end_bills.py",
+})
+
+
+@pytest.fixture(autouse=True)
+def _one_line_per_facility(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if (request.node.get_closest_marker("company_wide_default") or not request.path.is_relative_to(_TESTS)
+            or request.path.relative_to(_TESTS).as_posix() not in _ONE_LINE_PER_FACILITY):
+        return
+    from backend.app.services import calculation_lines as cl
+    from backend.app.services import line_plan
+
+    planned = cl.planned_lines
+
+    def facility_plan(category, level2, label, plan, facilities):
+        found = planned(category, level2, label, plan, facilities)
+        if found or not cl.split_by_documents(category, level2) or category == "mobile":
+            return found
+        return [(line_plan.PlannedLine("facility", cl.facility_anchor_id(f), str(f.get("name"))),
+                 cl.facility_line(category, level2, label, f)) for f in facilities]
+
+    monkeypatch.setattr(cl, "planned_lines", facility_plan)
 
 
 @pytest.fixture(autouse=True)

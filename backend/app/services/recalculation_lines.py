@@ -1425,12 +1425,12 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
                  company: str | None = None) -> Filing:
     """The line each record is filed on (default placement, then the reviewer's moves)."""
 
+    plan = line_plan.read_plan(settings)
     placements = {
         id(r): cl.place_record(r, ref=ref, facilities=facilities, decisions=decisions,
                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                               company=company)
+                               company=company, plan=plan)
         for r in records}
-    plan = line_plan.read_plan(settings)
     system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, plan)
     known = {line.key: line for line in cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))}
     by_document: dict[str, list[ReviewedRecord]] = {}
@@ -1510,10 +1510,10 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED and not by_system:
             return "moved_to_another_place"
         place = placements[id(c.record)]
-        if c.family == "mobile" and place.level2_label:
+        if c.family == "mobile" and place.anchor_kind == "vehicle_group" and place.level2_label:
             count = groups_using.get(place.level2_label.lower(), 0)
             return "fuel_shared_by_vehicle_groups" if count > 1 else "no_vehicle_group"
-        if place.anchor_id is None and place.facility is None:
+        if place.anchor_kind == "facility" and place.anchor_id is None and place.facility is None:
             found = place_on_facility(facilities, decisions, c.record.document_id, c.record, company)
             if found.row_names is not None:  # the whole document was placed on another facility than its row names
                 return "row_names_other_facility"

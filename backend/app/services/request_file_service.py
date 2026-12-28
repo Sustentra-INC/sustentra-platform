@@ -26,6 +26,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from backend.app.services import calculation_lines as cl
+from backend.app.services import line_plan
 from backend.app.services import request_origin as ro
 from backend.app.services import request_tree_service as rts
 from backend.app.services.evidence_tree_service import DocState, Loaded
@@ -263,7 +264,7 @@ def read_facts(read: Mapping[str, Any] | None, *, loaded: Loaded, reference: Any
     named = [r for r in records if _names_a_place(r)]
     every = [cl.place_record(r, ref=reference, facilities=loaded.facilities, decisions={},
                              vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                             company=company) for r in (named or records)]
+                             company=company, plan=line_plan.read_plan(settings)) for r in (named or records)]
     anchors = {cl.facility_anchor_id(p.facility) if p.facility else None for p in every}
     placed = every[0] if every and len(anchors) == 1 else None
     facility = placed.facility if placed is not None else None
@@ -281,7 +282,8 @@ def read_facts(read: Mapping[str, Any] | None, *, loaded: Loaded, reference: Any
         name = printed.pop() if len(printed) == 1 else None
     periods = [cl.record_period(r) for r in records]
     starts, ends = [p[0] for p in periods if p[0]], [p[1] for p in periods if p[1]]
-    line_key = placed.line_key if placed is not None else None
+    keys = {p.line_key for p in every}  # one line for every row (a company-wide one holds several facilities')
+    line_key = next(iter(keys)) if len(keys) == 1 else None
     if line_key is None and anchor and placed is not None and placed.category and placed.level2 and placed.anchor_kind:
         # the facility's line of that fuel as it is listed (a planned one may carry the facility's earlier name)
         line_key = next((ln.key for ln in loaded.lines if ln.anchor_kind == placed.anchor_kind == "facility"

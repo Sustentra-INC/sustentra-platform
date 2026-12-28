@@ -188,7 +188,8 @@ class EvidenceTreeService:
                              dt.Placing.of(engagement, decisions, lambda: self.reference)).records
         placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
                                       vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                                      company=engagement.get("client_name")) for r in records]
+                                      company=engagement.get("client_name"),
+                                      plan=line_plan.read_plan(settings)) for r in records]
         not_evidence = False
         if not canonical:  # an untyped document the pipeline recognised as not evidence is filed as supporting evidence
             try:
@@ -266,13 +267,14 @@ class EvidenceTreeService:
             new_id = replaced_by.get(entry["document_id"])
             if entry["reason"] == "superseded" and new_id is not None:
                 entry["superseded_by"] = {"document_id": new_id, "file_name": names.get(new_id)}
+        plan = line_plan.read_plan(settings)
         placements = {
             id(record): cl.place_record(record, ref=self.reference, facilities=facilities, decisions=decisions,
                                         vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                                        company=engagement.get("client_name"))
+                                        company=engagement.get("client_name"), plan=plan)
             for doc in docs for record in doc.records
         }
-        system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, line_plan.read_plan(settings))
+        system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, plan)
         lines = cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))
         known = {line.key for line in lines}
         locked = category_lock.locked_set(settings)
@@ -283,7 +285,7 @@ class EvidenceTreeService:
         for doc in aside:  # never feeds the system lines: only where its records would go by default
             doc.default_slots = cl.document_slots(doc.canonical_type_id, [
                 cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
-                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices)
+                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices, plan=plan)
                 for r in doc.records], locked)
         for doc in docs:
             doc.slots = filed[doc.document_id]

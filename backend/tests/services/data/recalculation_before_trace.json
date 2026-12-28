@@ -12,12 +12,12 @@
  "no_regions": {
   "categories": {
    "fugitive_refrigerants": null,
-   "mobile_combustion": null,
+   "mobile_combustion": 10.21,
    "purchased_electricity_location_based": 924.7320626683963,
    "purchased_electricity_market_based": 924.7320626683963,
-   "stationary_combustion": 3478.9997499999995
+   "stationary_combustion": 3478.99975
   },
-  "sha256": "de1c642b01bbf51e36aa8eeb4636cfb9646b2c2d335c1a91b9c83c9ac69d473a"
+  "sha256": "e2c89b9c6b90602bfb45e2a6f1c4885e658c2c780a15e1350c07da1084cdb152"
  },
  "plain": {
   "categories": {
