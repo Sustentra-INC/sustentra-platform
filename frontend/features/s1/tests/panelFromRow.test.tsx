@@ -127,6 +127,37 @@ describe("the calculation is in the right-hand panel only (V1)", () => {
     expect(new Set(seen)).toEqual(new Set(all.map((l) => l.label)));
   });
 
+  const energy = (name: string, tonnes: number) =>
+    line({ key: `s2:purchased_energy:${name.toLowerCase()}:fac-1`, level2: name, level2_key: name.toLowerCase(), label: `${name} site`, results: { ...structuredClone(ELECTRICITY.results!), total_co2e_t: tonnes } });
+  const tonnes = (text: string | null) => Number(text!.replace(/,/g, ""));
+
+  it.each([
+    ["beside an electricity line", [energy("Electricity", 100), energy("Heating", 48.1), energy("Cooling", 200)]],
+    ["with no other electricity line", [energy("Heating", 148.1), energy("Cooling", 200)]],
+  ])("lists an electricity bill on a Heating or Cooling line under Electricity, whose total counts it, %s (B4)", async (_name, all) => {
+    const { boxes, openBox, focus } = await show([...all, line({ ...STEAM, results: { ...structuredClone(ELECTRICITY.results!), total_co2e_t: 83 } })]);
+    openBox(/Scope 2.*location-based/i);
+    const seen: string[] = [];
+    for (const name of ["Electricity", "Steam", "Heating", "Cooling"]) {
+      const row = within(boxes).queryAllByRole("button", { name })[0];
+      if (!row) continue;
+      fireEvent.click(row);
+      const rows = [...drawer().querySelectorAll(".s1-cp-lines tr.s1-vw-row")];
+      if (!rows.length) continue;
+      const header = /Recomputed ([\d,.]+)/.exec(drawer().querySelector(".s1-vw-summary")!.textContent!)![1];
+      expect(Math.abs(rows.reduce((sum, r) => sum + tonnes(r.children[4].textContent), 0) - tonnes(header)), name).toBeLessThan(0.6); // the header is in whole tonnes
+      seen.push(...rows.map((r) => r.querySelector(".s1-vw-rowbtn")!.textContent!.split(" · ")[0]));
+    }
+    expect(seen.sort()).toEqual([...all.map((l) => l.label), "Boiler house"].sort()); // each once
+    for (const l of all) {
+      focus(l.key);
+      expect(drawer().getAttribute("aria-label")).toContain("Electricity");
+      expect(drawer().querySelector(`.s1-cp-lines [aria-expanded="true"]`)!.textContent).toContain(l.label);
+    }
+    // Electricity's own comparison: the client's reported total and whether it differs.
+    expect(drawer().querySelector(".s1-vw-summary")!.textContent).toContain("Reported 348");
+  });
+
   it("gives the keyboard focus back to the row when the panel closes", async () => {
     const { boxes } = await show([FUGITIVE, STEAM], { empty: true });
     for (const close of [() => fireEvent.click(within(drawer()).getByRole("button", { name: "Close calculation" })), () => fireEvent.keyDown(window, { key: "Escape" })]) {

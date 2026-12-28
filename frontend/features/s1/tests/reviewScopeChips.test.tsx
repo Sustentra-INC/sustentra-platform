@@ -107,6 +107,8 @@ describe("a backend electricity card's chips", () => {
     fireEvent.click(within(quantity as HTMLElement).getByRole("button", { name: "Request" }));
     const about = document.querySelector(".s1-req-add__facts")!;
     expect(about.getAttribute("title")).toContain(" · Scope 2 · location- and market-based · ");
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toContain("Scope 2 · location- and market-based");
+    // The window says the scope in words, beside the value in the message.
+    expect(within(about as HTMLElement).getByText("Scope").nextElementSibling).toHaveTextContent("Scope 2 · location- and market-based");
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe('Please confirm. We have "182.4".');
   });
 });

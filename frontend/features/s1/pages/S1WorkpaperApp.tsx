@@ -2646,34 +2646,42 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       }
       if (STAGING_SCREENS && dataMode === "backend" && isSummaryView(documentId, activeView.field)) {
         return (
-          <SummaryDocumentReview
+          <TypedGuard
             key={`${activeView.documentId}:${activeView.field ?? ""}:${activeView.entry ?? ""}:${activeView.page ?? ""}`}
-            engagementId={engagement.engagementId}
-            documentId={activeView.documentId}
-            at={{ fieldId: activeView.field, entry: activeView.entry, page: activeView.page }}
-            onError={handleSessionEnded}
-            onSave={(run, isOpen) => saveSaid(run, { isOpen, left })}
-            renderViewer={(viewer) => {
-              const format = evidenceItems.find((e) => e.documentId === activeView.documentId)?.format;
-              return format === "pdf" || format === "image" ? (
-                <BackendPageView
-                  key={viewer.viewerKey}
-                  documentId={activeView.documentId}
-                  span={viewer.span}
-                  openPage={viewer.page}
-                  marks={viewer.marks}
-                  selectedMarkIds={viewer.selectedMarkIds}
-                  pageNote={viewer.pageNote}
-                  onPickMark={viewer.onPickMark}
-                />
-              ) : (
-                <>
-                  {viewer.pageNote ? <p className="s1-mb-notlocated" role="status">{viewer.pageNote}</p> : null}
-                  <DocumentContentView key={activeView.documentId} documentId={activeView.documentId} marks={[]} selectedId={null} />
-                </>
-              );
-            }}
-          />
+            onGuard={setLeaveGuard}
+            onLost={(why) => left("notSaved", why)}
+          >
+            {(onTyped) => (
+              <SummaryDocumentReview
+                onTyped={onTyped}
+                engagementId={engagement.engagementId}
+                documentId={activeView.documentId}
+                at={{ fieldId: activeView.field, entry: activeView.entry, page: activeView.page }}
+                onError={handleSessionEnded}
+                onSave={(run, isOpen) => saveSaid(run, { isOpen, left })}
+                renderViewer={(viewer) => {
+                  const format = evidenceItems.find((e) => e.documentId === activeView.documentId)?.format;
+                  return format === "pdf" || format === "image" ? (
+                    <BackendPageView
+                      key={viewer.viewerKey}
+                      documentId={activeView.documentId}
+                      span={viewer.span}
+                      openPage={viewer.page}
+                      marks={viewer.marks}
+                      selectedMarkIds={viewer.selectedMarkIds}
+                      pageNote={viewer.pageNote}
+                      onPickMark={viewer.onPickMark}
+                    />
+                  ) : (
+                    <>
+                      {viewer.pageNote ? <p className="s1-mb-notlocated" role="status">{viewer.pageNote}</p> : null}
+                      <DocumentContentView key={activeView.documentId} documentId={activeView.documentId} marks={[]} selectedId={null} />
+                    </>
+                  );
+                }}
+              />
+            )}
+          </TypedGuard>
         );
       }
       // A company summary document that also has reported values: its Methodology facts are a second tab.

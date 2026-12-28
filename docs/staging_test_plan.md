@@ -177,15 +177,15 @@ A document without a record is reviewed value by value:
 
 ### 7a. Calculation panels (stationary, mobile, electricity)
 
-1. Under the boxes, "Scope 1 › Stationary combustion" (and Mobile, and Scope 2 › Purchased
-   electricity) show Reported, Recomputed and Difference. One panel is open at a time.
+1. Click a row in a box (Natural gas, a mobile fuel, Electricity): its lines open in the panel on the
+   right, and add up to the panel's Recomputed. There is no list of lines at the bottom of the page.
 2. Open a line: Step 1 to 3 and Results are tabs. Step 3 lists one row per gas.
 3. Change the GWP set above Step 3 to AR6: it saves, the page reloads, and only GWP-dependent
    numbers change.
 4. "Edit company figures": enter the company's annual activity (for example 650,000 therms) and
    total. A non-number answers in words. After saving, the Company side fills in.
-5. Click a document name in Step 1: Extraction review opens at that value. Click a factor: its
-   source shows.
+5. On a mobile or electricity line, click a record's period in Step 1, then "Open in Supporting documents":
+   the document opens over the panel, and Escape closes the document only. Click a factor: its source shows.
 6. Record an examination and add a note on a line. Reload: both are still there.
 
 ## 8. Output

@@ -42,12 +42,12 @@ import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
 import type { RowExtra } from "./VerificationWorkspace";
 
-/** The Results row whose panel holds a calculation line. A line worked as electricity is on the Electricity row. */
-function rowOfLine(line: Pick<CalculationLine, "counts_toward" | "level2" | "level2_key">): string {
+/** The Results row whose panel holds a calculation line: the row whose total counts it. An electricity bill on a Heating or
+ *  Cooling line counts in purchased electricity; steam is the only other energy with calculation lines. */
+function rowOfLine(line: Pick<CalculationLine, "counts_toward">): string {
   if (line.counts_toward === "steam") return "s2l-steam";
   if (line.counts_toward !== "purchased_energy") return `s1-${line.counts_toward}`;
-  const word = (line.level2_key || line.level2).trim().toLowerCase();
-  return `s2l-${["heating", "cooling"].includes(word) ? word : "electricity"}`;
+  return "s2l-electricity";
 }
 
 /** The Results row a data quality finding's category belongs to. */

@@ -501,6 +501,64 @@ describe("what is said of it is what happened", () => {
     await settle();
   });
 
+  /** jan.pdf as a summary document with one fact; `figures`: it has reported figures beside it. */
+  async function openFact(figures: boolean) {
+    if (figures) server.summary = ["jan"];
+    const def = { group_label: "x", user_added: false, field_id: "standard", group: "boundary", label: "Standard", kind: "text" };
+    const suggestion = { value: "GHG Protocol", quote: "We follow the GHG Protocol.", document_id: "jan", file_name: "jan.pdf", source_reference: { page_number: 1 }, origin: "ai", model: "m", request_id: "r", suggested_at: "2026-11-01T10:00:00Z" };
+    server.hook = (path, method) => {
+      if (method !== "GET") return null;
+      if (path.endsWith("/locations")) return Promise.resolve(json(200, { items: [{ field_id: "standard", entry: null, page: 1, located: false, rects: [] }] }));
+      if (path.endsWith("/methodology-review")) return Promise.resolve(json(200, { ai: { enabled: true, reason_code: null, reason: null }, groups: [{ group: "boundary", label: "Organizational boundary" }], row_groups: [], catalog: [def], fields: [{ field_id: "standard", user_added: false, history: [], suggestion, decision: null }] }));
+      return null;
+    };
+    window.history.replaceState(null, "", `/?view=review&doc=jan&field=standard&e=ENG-1`);
+    render(<S1WorkpaperApp user={USER} />);
+    await settle();
+    return document.querySelector<HTMLElement>('[data-field-id="standard"]')!;
+  }
+  const closeDocument = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Close document view" }));
+    await settle();
+  };
+
+  it.each([["alone", false], ["beside its reported figures", true]])("asks before typed text in a Methodology fact is left, on a summary document %s", async (_name, figures) => {
+    const fact = await openFact(figures);
+    fireEvent.click(within(fact).getByRole("button", { name: "Edit: Standard" }));
+    await closeDocument(); // nothing typed: nothing to ask
+    expect(screen.queryByRole("dialog", { name: "Your changes aren't saved" })).toBeNull();
+    expect(document.querySelector(".s1-dp")).toBeNull();
+    cleanup();
+
+    const again = await openFact(figures);
+    fireEvent.click(within(again).getByRole("button", { name: "Edit: Standard" }));
+    const box = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Value: Standard" });
+    fireEvent.change(box(), { target: { value: "ISO 14064-1" } });
+    if (figures) {
+      // The other tab keeps what was typed here.
+      fireEvent.click(screen.getByRole("tab", { name: "Reported figures" }));
+      fireEvent.click(screen.getByRole("tab", { name: /Methodology facts/ }));
+      expect(box().value).toBe("ISO 14064-1");
+    }
+    await closeDocument();
+    await answer("Go back");
+    expect(box().value).toBe("ISO 14064-1");
+    await closeDocument();
+    await answer("Close without saving");
+    expect(document.querySelector(".s1-dp")).toBeNull();
+  });
+
+  it("says that a typed Methodology fact was not saved, when Back took the document away", async () => {
+    window.history.replaceState(null, "", "/?view=evidence&e=ENG-1");
+    window.history.pushState(null, "", "/");
+    const fact = await openFact(false);
+    fireEvent.click(within(fact).getByRole("button", { name: "Reject: Standard" }));
+    fireEvent.change(within(fact).getByRole("textbox"), { target: { value: "Last year's" } });
+    act(() => window.history.back());
+    await waitFor(() => expect(document.querySelector(".s1-dp")).toBeNull());
+    expect(await banner("Your changes to jan.pdf weren't saved")).toHaveTextContent("Type it again.");
+  });
+
   it("a decision on a Methodology fact of a summary document that fails after it was left is said", async () => {
     const def = { group_label: "x", user_added: false, field_id: "consolidation_approach", group: "boundary", label: "Consolidation approach", kind: "enum", allowed: ["Operational Control"] };
     const suggestion = { value: "Operational Control", quote: "We use operational control.", document_id: "jan", file_name: "jan.pdf", source_reference: { page_number: 1 }, origin: "ai", model: "m", request_id: "r", suggested_at: "2026-11-01T10:00:00Z" };
@@ -596,9 +654,19 @@ describe("a document opened from a calculation panel", () => {
     await settle();
     expect(document.querySelector(".s1-dp")).toBeNull();
     expect(panel()).toBeTruthy();
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(document.activeElement).toBe(within(panel() as HTMLElement).getByRole("button", { name: "2025-01-01 to 2025-12-31" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await settle();
     expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Diesel Fuel" }));
+  });
+
+  it("Back closes the document only, and leaves the calculation line open", async () => {
+    await openOverPanel();
+    act(() => window.history.back());
+    await waitFor(() => expect(document.querySelector(".s1-dp")).toBeNull());
+    expect(view()).toBe("results");
+    expect(within(panel() as HTMLElement).getByRole("button", { name: "2025-01-01 to 2025-12-31" })).toBeInTheDocument();
   });
 
   it("asks before it closes with something unsaved, and Go back keeps both panels", async () => {

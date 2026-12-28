@@ -2015,3 +2015,102 @@ def test_a_record_whose_new_facility_is_on_a_line_in_block_1_is_not_accepted(sto
     refused = call("POST", url(engagement_id, "/accept"), "a_member")
     assert (refused.status_code, refused.json()["detail"]) == (409, "reference_document")
     assert decisions() == []
+
+
+def test_a_decision_taken_back_in_block_1_does_not_refuse_the_accept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a re-read the record of an earlier Accept can sit in Block 1: only what is being saved is refused there."""
+
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from backend.app.api import added_values, evidence_tree
+
+    in_block_1 = SimpleNamespace(fields={"q": SimpleNamespace(each=lambda: [SimpleNamespace(candidate_id="old")])})
+    monkeypatch.setattr(evidence_tree, "_service",
+                        lambda: SimpleNamespace(summary_block_records=lambda *_: [in_block_1]))
+    place = SimpleNamespace(engagement={}, decision={"placements": [{"to": "block:summary"}]})
+
+    def entry(candidate: str, decision: str) -> dict[str, Any]:
+        return {"candidate": {"candidate_id": candidate, "field_name": "activity_quantity"}, "decision": decision,
+                "reviewed_value": None, "reviewed_unit": None, "extra": {}}
+
+    def check(*entries: dict[str, Any]) -> None:
+        added_values._refuse_if_filed_in_summary_block(place, {"document_id": DOC}, [], [], list(entries))  # type: ignore[arg-type]
+
+    check(entry("old", "retracted"), entry("new", "accepted"))
+    with pytest.raises(HTTPException) as refused:
+        check(entry("old", "accepted"))
+    assert refused.value.detail == "reference_document"
+
+
+@pytest.mark.parametrize(("counts", "edit", "mmbtu"), [
+    ("alternate", None, 103.7), ("alternate", {"quantity_second": {"number": "104", "unit": "MMBtu"}}, 104.0),
+    ("primary", None, None), ("primary", {"quantity": {"number": "1,040", "unit": "ccf"}}, None)])
+def test_each_quantity_of_a_bill_with_two_counts_as_it_is_shown(
+        store: FakeStore, counts: str, edit: dict[str, Any] | None, mmbtu: float | None) -> None:
+    """"Usage 1,000 CCF" and "Billed Therms 1,037" (kept as 103.7 MMBtu): an unedited Accept and an edit of each."""
+
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [{**meter(1000, "GM-1", unit="ccf"), "alternate_quantity": (103.7, "MMBtu"),
+                                    "quantity_basis": counts}])
+    record = record_of(engagement_id)["record"]
+    assert (record["quantity"]["number"], record["quantity"]["unit"]) == (1000, "ccf")
+    assert (record["quantity_second"]["number"], record["quantity_second"]["unit"]) == (103.7, "MMBtu")
+    if edit:
+        assert put(engagement_id, {**record, **edit}).status_code == 200
+    accept(engagement_id)
+    tonnes = co2(store, engagement_id)
+    if mmbtu is not None:
+        assert tonnes == pytest.approx(mmbtu * 53.06 / 1000, rel=1e-6)
+    else:  # 0.05444 kg CO2 per scf, 100 scf a ccf
+        assert tonnes == pytest.approx((1040 if edit else 1000) * 100 * 0.05444 / 1000, rel=1e-3)
+
+
+# --- two sites with one name (PRO-121 lists each with its address) -----------------------------------------------------
+MILL, DOCK = "10 Mill Rd, Kent, WA 98032", "5 Dock St, Reno, NV 89501"
+
+
+def twin_sites(store: FakeStore, *addresses: str) -> str:
+    """Two meters of "Kent Cannery" at these addresses, and two facilities with that name."""
+
+    engagement_id = make_engagement()
+    save_facilities(engagement_id, [{"facilityId": f"F-{a[:1]}", "name": f"Kent Cannery ({a})", "address": a, "street": a.split(", ")[0]}
+                                    for a in (MILL, DOCK)])
+    rows_of(store, engagement_id, [{**meter(quantity, f"GM-{n}"), "service_address": address}
+                                   for n, (quantity, address) in enumerate(zip((100, 50), addresses), 1)])
+    return engagement_id
+
+
+def counted_at(engagement_id: str) -> dict[str, float]:
+    """Facility id -> the natural gas counted on its line, as Verification asks for it (the reviewer's moves too)."""
+
+    result = call("GET", f"{BASE}/{engagement_id}/recalculation", "a_member")
+    assert result.status_code == 200, result.text
+    return {line["facility_id"]: line["step1"]["total"]["quantity"] for line in result.json()["calculation_lines"]
+            if line["step1"]["rows"]}
+
+
+def test_a_total_stays_with_its_own_site_when_two_sites_share_a_name(store: FakeStore) -> None:
+    engagement_id = twin_sites(store, DOCK, DOCK)
+    assert record_of(engagement_id)["record"]["quantity"]["number"] == 150
+    assert list(lines_of(engagement_id)) == ["F-5"]
+    accept(engagement_id)
+    assert counted_at(engagement_id) == {"F-5": 150} and co2(store, engagement_id) == total_co2(150)
+    move(engagement_id, lines_of(engagement_id)["F-5"], lines_of(engagement_id)["F-5"].replace("f-5", "f-1"))
+    assert list(lines_of(engagement_id)) == ["F-1"]
+    assert counted_at(engagement_id) == {"F-1": 150} and record_of(engagement_id)["accepted"] is not None
+    undo(engagement_id)
+    assert counted_at(engagement_id) == {} and list(lines_of(engagement_id)) == ["F-1"]
+    accept(engagement_id)
+    assert counted_at(engagement_id) == {"F-1": 150} and co2(store, engagement_id) == total_co2(150)
+
+
+def test_two_sites_with_one_name_are_never_totalled(store: FakeStore) -> None:
+    engagement_id = twin_sites(store, MILL, DOCK)
+    shown = record_of(engagement_id)
+    assert shown["record"]["quantity"]["number"] == 100 and shown["other_records"] == [1]
+    accept(engagement_id)
+    assert counted_at(engagement_id) == {"F-1": 100}
+    accept_values(store, 1)
+    assert counted_at(engagement_id) == {"F-1": 100, "F-5": 50}

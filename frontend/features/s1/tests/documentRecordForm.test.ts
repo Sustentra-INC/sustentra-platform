@@ -215,6 +215,14 @@ describe("highlights", () => {
     expect(place({ ...f, references: [f.references[0], { ...f.references[1], value: "M-29" }] })).toEqual([0.2]);
   });
 
+  it("never says a printed number in the unit it was converted to, where a second quantity is read twice", () => {
+    const second = (n: number) => reading({ id: `candidate:s${n}`, methodologyFieldId: "alternate_quantity", value: "103.7", unit: "MMBtu", rawText: "1,037", span: { page: n, x: 0.1, y: 0.1, w: 0.1, h: 0.02 } });
+    const f = form({ second: { ...emptyPair(), number: "207.4", unit: "MMBtu" } });
+    const labels = recordMarks(f, FIELDS, [second(1), second(2)], false).filter((m) => m.field === "quantity_second").map((m) => m.label);
+    expect(labels).toHaveLength(2);
+    for (const label of labels) expect(label).toMatch(/: 103\.7 MMBtu$/);
+  });
+
   it("typing redraws only the field typed in, and nothing when each highlight says its own words", () => {
     const rows = Array.from({ length: 1000 }, (_, n) => reading({ id: `candidate:q${n}`, recordIndex: n + 1, methodologyFieldId: "activity_quantity", value: String(n), unit: "therm", span: { page: 1, x: 0.1, y: 0.1, w: 0.1, h: 0.02 } }));
     const draw = markDrawer();
