@@ -72,6 +72,8 @@ DELIVERY_TICKET_LOG_RE = re.compile(r"\bticket(?: (?:no|number|#))?[\s,|;]+(?:da
 # An electricity bill or consolidated statement whose words match no variant ("kWh used" by location and meter): a
 # kWh quantity beside an amount due. Anything that names another kind of energy, a certificate or a vehicle is not it.
 KWH_QUANTITY_RE = re.compile(r"\d[\d,.]*\s*kwh\b|\bkwh used\b")
+# the words of electricity bought and used: a quote, a reminder, a solar export or a recharge line has none of them
+ELECTRICITY_USED_RE = re.compile(r"\bkwh used\b|\belectricity (?:used|this period|consumption|usage)\b")
 AMOUNT_DUE_RE = re.compile(r"\b(?:amount|total) due\b")
 NOT_AN_ELECTRICITY_BILL_RE = re.compile(
     r"\bsteam\b|\bchilled water\b|\bhot water\b|\bmmbtu\b|\bcertificates?\b|\brecs?\b|\bpropane\b|\bdiesel\b|\bgasoline\b")
@@ -451,7 +453,8 @@ class ClassificationService:
 
     @staticmethod
     def _reads_as_electricity_bill(search_text: str) -> bool:
-        return bool(KWH_QUANTITY_RE.search(search_text) and AMOUNT_DUE_RE.search(search_text)
+        return bool(KWH_QUANTITY_RE.search(search_text) and ELECTRICITY_USED_RE.search(search_text)
+                    and AMOUNT_DUE_RE.search(search_text)
                     and "electric" in search_text and not NOT_AN_ELECTRICITY_BILL_RE.search(search_text)
                     and not GAS_UNIT_RE.search(search_text) and not FUEL_VOLUME_RE.search(search_text)
                     and not REFRIGERANT_RE.search(search_text) and not VEHICLE_RE.search(search_text)

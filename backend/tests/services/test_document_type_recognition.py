@@ -211,6 +211,16 @@ def test_bills_or_a_log_keep_their_type_beside_factors_and_a_summary(
     assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
 
 
+@pytest.mark.parametrize("line", [
+    "Estimated annual use 120,000 kWh", "Last year you used 12,400 kWh", "Electricity exported to grid 5,000 kWh",
+])
+def test_a_kwh_figure_that_is_not_electricity_bought_does_not_type_a_document(tmp_path: Path, line: str) -> None:
+    _, typed, _ = _read(_lines(tmp_path / "letter.txt", [
+        "Northfield Electric", line, "Total amount due $300.00", "July 3, 2025", "Thank you"]))
+
+    assert typed["status"] != "classified" or typed["primary_canonical_type_id"] != "CT-S2-ELEC"
+
+
 def test_the_hours_log_of_a_machine_is_not_typed_as_a_generator_log(tmp_path: Path) -> None:
     path = _lines(tmp_path / "ex2_2025.csv", [
         "Date,Excavator,Run hours,Diesel used (gal)", "2025-02-03,EX-2,6.0,21.0", "2025-02-04,EX-2,5.5,19.0"])
