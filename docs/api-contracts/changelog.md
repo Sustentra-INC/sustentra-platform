@@ -5,6 +5,8 @@
 No migration, no new route.
 
 - `trace.choices[]`, stationary equations: new `company_awaits` (`"hhv.1"`). The company's equation is offered (`company`) while the line stays on Eq. 1; it becomes the default once a reviewer accepts that value (`POST .../company-workbook/values/{value_id}`). Absent when nothing waits.
+- A reviewer's own accept, edit, reject or revert of that heat content also moves a line already signed or decided on, and its sign-off then needs review again. An unaccepted heat content or carbon content leaves the sign-off as it was.
+- A workbook that cannot be opened is `422` on `locate` and writes nothing, as in the automatic read, which tries again when something next changes: what was read before stays.
 - A workbook that is withdrawn, marked a duplicate or replaced gives no value, no method and no figure to compare with. A value a reviewer accepted from it stays on the company side, with `source.set_aside` (`"withdrawn"`, `"duplicate"`, `"superseded"`). `409` on `locate`, and on accepting or linking a cell of it. Restoring it brings all of it back.
 - `source` of a typed company value: `{"kind": "entered", "by", "at", "reason"}`, as the schema asks. The schema also lists `comparison.converted_from`, which was already sent.
 
@@ -22,7 +24,7 @@ No migration, no new route. **No recomputed figure moves.**
 No migration, no new route or field. **Recomputed figures can move**, on one kind of line only: its fuel is measured by volume or mass, its workbook has a per-energy factor and one heat content (Eq. 2), a reviewer has accepted that heat content, and nobody had decided on or signed the line before. It goes from Eq. 1 to Eq. 2 with the workbook's heat content. Example (sample workbook A, propane, 385 gal at 0.091 MMBtu/gal, 2025 Hub, AR6): 2.21021185 to 2.211163955 t CO2e. Its category, scope and `difference_t` follow. A company on Eq. 1 moves nothing.
 
 - `trace.choices[]` of a stationary line: `company` is the company's equation per gas, and `chosen_by: "company"` marks a default taken from the workbook (equations, `hhv_source`, `unit_conversion`). `inputs.hhv.recomputed.source` is then the workbook cell.
-- A line with a standing decision, or ever signed, keeps the method its company values showed when that was made; no later read, accept, edit or reject reaches it. Unknown or doubtful: as before. Nothing is calculated before the emission factor source and GWP are accepted. Details in `docs/company-column.md` 6a.
+- A line with a standing decision, or signed, keeps the method its company values showed when that was made; a later read, or a decision on another company value, does not reach it. A cancelled signature holds nothing. Unknown or doubtful: as before. Nothing is calculated before the emission factor source and GWP are accepted. Details in `docs/company-column.md` 6a.
 - A verification sign-off given before such a method was known reads as needing review again (`stale_parts`: `lines`).
 
 ## The company workbook is read by itself (28 Dec 2026)

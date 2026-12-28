@@ -214,7 +214,8 @@ export function CompanyValueControls({ value, inCell = false }: { value: Company
       <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={startEdit}>
         Edit
       </button>
-      {value.status === "suggested" || value.status === "accepted" || value.status === "edited" ? (
+      {/* A decided value is taken back with Revert first: the backend refuses Reject on one. */}
+      {value.status === "suggested" ? (
         <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => { setReason(""); setMode("reject"); }}>
           Reject
         </button>

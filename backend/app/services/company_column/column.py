@@ -336,11 +336,12 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
         if ambiguous:
             out["ambiguous"] = ambiguous
     out.update(status=status, value=value, unit=unit)
-    # an activity record's own period; a decided one's is that of the cell it was decided on
-    decided = status in (review_field.ACCEPTED, review_field.EDITED) and isinstance(record, Mapping)
-    own = (record or {}).get("suggestion") if decided else suggestion
-    if isinstance(own, Mapping) and own.get("period"):
-        out["period"] = dict(own["period"])
+    if status in (review_field.ACCEPTED, review_field.EDITED) and isinstance(record, Mapping):
+        period = _decided_period(record, located)
+    else:
+        period = (suggestion or {}).get("period")
+    if period:
+        out["period"] = dict(period)
     if suggestion:
         out["suggestion"] = suggestion
     if isinstance(decision, Mapping):
@@ -350,6 +351,25 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
         if judged is not None:
             out["comparison"] = judged
     return out
+
+
+def _decided_period(record: Mapping[str, Any], located: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The period of an activity record a reviewer decided on: that of the cell it was read from, as it was kept with the
+    decision, else as that same cell reads now (a decision made before periods were read has none)."""
+
+    decision, kept = record.get("decision") or {}, record.get("suggestion") or {}
+    cell = _cell_of(decision if decision.get("kind") == WORKBOOK_CELL else kept.get("source"))
+    if cell is None:
+        return None
+    for read in (kept, *((located or {}).get("found") or {}).values()):
+        if read.get("period") and _cell_of(read.get("source")) == cell:
+            return read["period"]
+    return None
+
+
+def _cell_of(source: Any) -> tuple[str, str, str] | None:
+    place = tuple(str((source or {}).get(k) or "") for k in ("document_id", "sheet", "cell"))
+    return (place[0], place[1], place[2]) if all(place) else None
 
 
 def _ids(level: str, located: Mapping[str, Any] | None, records: Mapping[str, Any]) -> list[str]:

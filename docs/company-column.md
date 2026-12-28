@@ -162,9 +162,10 @@ factor on that basis, and another value than the heat content that only Sustentr
   still waits for a heat content entered on the line.
 * Step 2's conversion is the one from the evidence's unit to the unit the company's equation uses. Each unit has one
   conversion, so this names where the default comes from and moves nothing.
-* **A line already decided on does not move.** With a standing decision on the line, or once it was signed, the method is
-  the one its company values showed at the first of those, rebuilt from the add-only history. Accepting the heat content
-  afterwards does not move it either; a reviewer can still choose the equation and enter the heat content.
+* **A line already decided on does not move.** With a standing decision on the line, or while it is signed (a cancelled
+  signature does not count), the method is the one its company values showed at the first of those, rebuilt from the
+  add-only history: a later read, or a decision on another company value, does not reach it. **A reviewer's own accept,
+  edit, reject or revert of the heat content does**: the line follows it, and a sign-off then needs review again.
 * **A workbook that is withdrawn, a duplicate or replaced** (`column.counted`) shows no method, on a signed line either,
   as withdrawn evidence stops counting on one. What a reviewer typed or accepted stays on the company side, its source
   marked `set_aside`.

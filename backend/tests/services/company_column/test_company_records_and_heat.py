@@ -117,3 +117,29 @@ def test_a_lower_heating_value_is_only_ever_that(header: str, note: str | None) 
 def test_a_btu_heat_content_is_compared_in_our_unit() -> None:
     judged = column.compare(91000.0, "Btu/gal", [(0.091, "MMBtu/gal")], 5.0)
     assert judged is not None and judged["company"] == pytest.approx(0.091) and judged["difference"] == pytest.approx(0)
+
+
+def test_a_record_accepted_before_periods_were_read_stands_beside_its_bill() -> None:
+    """Review of e070ef95, 5: the period is the one its own cell has in the new read; the accepted value stays."""
+
+    found = read([HEAD, month("Mar", 200), month("Jan", 85)])
+    located = column.located_record(found, document_id="WB", file_name="a.xlsx", at="t", by={}, ai="off", read_in_part=False,
+                                    level=cv.LINE)
+    old = {k: v for k, v in located["found"]["activity.record.1"].items() if k != "period"}
+    source = old["source"]
+
+    def paired(**decision: Any) -> dict[str, Any]:
+        record = {"suggestion": old, "decision": {"status": "accepted", "value": 200, "unit": "gal", "at": "t", **decision}}
+        values = column.company_values({"located": located, "decisions": {"activity.record.1": record}}, None, None, 0.0,
+                                       levels=(cv.LINE,))
+        panel.pair_records({"inputs": {"activity.total": {"rows": [{"id": i, "period": p} for i, p in BILLS]}}}, values)
+        return next(v for v in values if v["id"] == "activity.record.1")
+
+    cell = {k: source[k] for k in ("document_id", "sheet", "cell")}
+    kept = paired(kind="workbook_cell", **cell)
+    assert (kept["row_id"], kept["value"], kept["period"]["text"]) == ("mar", 200, "Mar")
+    assert paired(status="edited", value=199, kind="entered")["row_id"] == "mar"  # typed over that record's reading
+    january = located["found"]["activity.record.2"]["source"]["cell"]
+    assert paired(status="edited", kind="workbook_cell", **{**cell, "cell": january})["period"]["text"] == "Jan"  # its own cell's
+    for elsewhere in ({"cell": "Z99"}, {"document_id": "WB-0"}):  # not read there: no period is made up
+        assert "row_id" not in paired(kind="workbook_cell", **{**cell, **elsewhere})

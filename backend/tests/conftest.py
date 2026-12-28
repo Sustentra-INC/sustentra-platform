@@ -117,6 +117,7 @@ _ONE_LINE_PER_FACILITY = frozenset({
     "db/test_vehicle_group_ids.py",
     "db/test_workpaper_copies.py",
     "db/test_category_lock_db.py",
+    "db/test_company_column_db.py",
     "db/test_ef_source_line_pick_db.py",
     "api/test_category_lock_api.py",
     "api/test_company_column_api.py",

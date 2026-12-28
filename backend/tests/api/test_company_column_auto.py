@@ -7,6 +7,7 @@ import asyncio
 import copy
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -208,3 +209,38 @@ def test_a_workbook_read_by_older_rules_is_read_again_and_keeps_what_the_ai_foun
         client.get(RECALCULATION)
         background.run()
         assert len([e for e in company.events if e["line_key"] == GAS_KC]) == 2
+
+
+@pytest.mark.parametrize("damage", [lambda whole: whole[: len(whole) // 2], lambda whole: b"not a workbook at all"])
+def test_a_workbook_that_no_longer_opens_keeps_what_was_read(act_as, company: Rows, background: Background,  # noqa: ANN001, F811
+                                                             tmp_path: Path, damage: Callable[[bytes], bytes]) -> None:
+    """Review of e070ef95, 2, with a really damaged file: the parser answers "failed", it does not raise."""
+
+    path = tmp_path / "company.xlsx"
+    whole = path.read_bytes()
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        path.write_bytes(damage(whole))
+        client.get(RECALCULATION)
+        background.run()
+        assert company.events == [] and company.audit == []
+        assert shown(client)["activity.total"]["status"] == "not_searched"  # never "not found": nothing was read
+        refused = client.post(f"{BASE}/locate", json={"document_id": "WB-1"})
+        assert refused.status_code == 422 and refused.json()["detail"] == "The workbook could not be read."
+        assert company.events == []
+
+        path.write_bytes(whole)
+        something_changed()
+        client.get(RECALCULATION)
+        background.run()
+        assert shown(client)["activity.total"]["status"] == "suggested"  # it was tried again
+        for event in company.events:  # as older rules read it: due another read
+            event["record"].pop("reader")
+        before = copy.deepcopy(company.events)
+        path.write_bytes(damage(whole))
+        something_changed()
+        client.get(RECALCULATION)
+        background.run()
+        assert company.events == before and background.jobs == [] and auto._running == set()  # and it asks for no other run
+        assert client.post(f"{BASE}/locate", json={"document_id": "WB-1"}).status_code == 422
+        assert company.events == before and shown(client)["activity.total"]["suggestion"]["value"] == 1000

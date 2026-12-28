@@ -40,7 +40,7 @@ class CompanyMethod:
     heat: CompanyHeat | None = None  # what an Eq. 2 of the company's was worked with; never a typical one in its place
     # the unit of the activity data the company's equation uses: Step 2 converts the evidence to it (spec B39)
     activity_unit: str | None = None
-    held: bool = False  # the line was decided on or signed: the method is the one of then, and a later Accept moves nothing
+    offers: bool = True  # an unaccepted ``heat`` is there to accept on the company side now
     awaiting: tuple[float, frozenset[str]] | None = None  # (heat content in the line's unit, gases): Eq. 2 once accepted
 
     def conversion(self) -> str | None:

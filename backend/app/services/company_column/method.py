@@ -18,7 +18,8 @@ or another value than the heat content that only Sustentra's AI placed and no re
 company's Eq. 2 is offered beside a line that stays on Eq. 1 (``stationary.begin``).
 
 **A line a reviewer has already decided on does not move.** With a standing decision, or once signed, it has the method its
-company values showed when the first of them was made (``in_force``), rebuilt from the add-only history. ``identify`` and
+company values showed when the first of them was made, or when a reviewer last decided on its heat content if that is later
+(``in_force``), rebuilt from the add-only history. ``identify`` and
 ``in_force`` are pure; ``methods_of`` reads the stored rows.
 """
 
@@ -174,10 +175,12 @@ def _as_of(events: Iterable[Mapping[str, Any]], until: str) -> list[Mapping[str,
 def in_force(company_events: Iterable[Mapping[str, Any]], line_events: Iterable[Mapping[str, Any]],
              signed: Mapping[str, str]) -> dict[str, CompanyMethod]:
     """``{line key: its method}`` for the lines whose company method is known. ``company_events``: every one ever stored,
-    not only the current ones. ``signed``: line key -> when it was first signed.
+    not only the current ones. ``signed``: line key -> since when it is signed (a cancelled signature is not one).
 
     A line that was decided on or signed has the method its company values showed at the first of those: the workbook as
-    it was read then and the company values as they were decided then, each by its own time. Nothing later reaches it."""
+    it was read then and the company values as they were decided then, each by its own time. A later read, and a decision on
+    any other company value, does not reach it. **A reviewer's own move on the heat content does** (accept, edit, reject or
+    revert): it says what the line is to be worked with, so the line has the method as it stood at the latest such move."""
 
     first = dict(signed)
     for event in line_events:
@@ -191,19 +194,30 @@ def in_force(company_events: Iterable[Mapping[str, Any]], line_events: Iterable[
     for key, events in by_key.items():
         if key == cv.ENGAGEMENT_KEY:
             continue
-        held = key in first
-        state = column.by_line(_as_of(events, first[key] if held else LATEST)).get(key)
-        method = identify(state) if state else UNKNOWN
+        now = _method_at(key, events, LATEST)
+        method = now
+        if key in first:
+            moves = [_moved_at(e.get("record") or {}) for e in events if str(e.get("target_id")).startswith("hhv.")]
+            method = _method_at(key, events, max([first[key], *moves]))
+            if method.heat is not None and not method.heat.accepted:  # still there to accept: as the workbook has it now
+                waits = now.heat is not None and not now.heat.accepted
+                method = replace(method, heat=now.heat if waits else method.heat, offers=waits)
         if method.known:
-            out[key] = replace(method, held=held)
+            out[key] = method
     return out
 
 
-def moving(methods: Mapping[str, CompanyMethod]) -> dict[str, CompanyMethod]:
-    """Those that can move a recomputed figure: a gas on Eq. 2 with a heat content a reviewer accepted, or on Eq. 3."""
+def _method_at(key: str, events: Iterable[Mapping[str, Any]], until: str) -> CompanyMethod:
+    state = column.by_line(_as_of(events, until)).get(key)
+    return identify(state) if state else UNKNOWN
 
-    return {key: m for key, m in methods.items() if any(
-        m.equation(gas) == EQ3 or (m.equation(gas) == EQ2 and m.heat is not None and m.heat.accepted) for gas in cv.GASES)}
+
+def moving(methods: Mapping[str, CompanyMethod]) -> dict[str, CompanyMethod]:
+    """Those that move a recomputed figure: a gas on Eq. 2 with a heat content a reviewer accepted. The company's Eq. 3
+    does not by itself: it needs the carbon content a reviewer decided on the line, which a sign-off counts already."""
+
+    return {key: m for key, m in methods.items() if m.heat is not None and m.heat.accepted and any(
+        m.equation(gas) == EQ2 for gas in cv.GASES)}
 
 
 async def methods_of(db: Any, engagement_id: uuid.UUID, company_events: list[dict[str, Any]],
@@ -219,5 +233,5 @@ async def methods_of(db: Any, engagement_id: uuid.UUID, company_events: list[dic
     history = await calc_line_review.company_events(db, engagement_id)
     if line_events is None:
         line_events = await calc_line_review.current(db, engagement_id)
-    signed = await calc_line_review.first_signed(db, engagement_id)
+    signed = await calc_line_review.signed_since(db, engagement_id)
     return in_force(column.counted(history, set_aside), line_events, signed)

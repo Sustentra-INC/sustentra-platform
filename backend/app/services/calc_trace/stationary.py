@@ -599,7 +599,7 @@ def begin(trace: LineTrace, context: dict[str, Any] | None) -> company.CompanyMe
             on_eq2 = frozenset(g for g, e in theirs.equations.items() if e == EQ2)
             fits = not offer.has_bills or (offer.complete and math.isclose(offer.bill_value(), value, rel_tol=1e-9))
             theirs = replace(theirs, equations={g: e for g, e in theirs.equations.items() if e != EQ2},
-                             awaiting=(value, on_eq2) if fits and not theirs.held else None)
+                             awaiting=(value, on_eq2) if fits and theirs.offers else None)
         elif offer is not None and value is not None and not offer.has_bills:
             offer.company, offer.company_value = theirs.heat, value
         elif choice is not None and offer is not None and value is not None and offer.complete and math.isclose(

@@ -18,6 +18,10 @@ from backend.app.services.company_column.values import Located
 STATIONARY = "stationary"  # the recalculation line's ``counts_toward``
 
 
+class UnreadableWorkbook(Exception):
+    """The file cannot be read as a workbook (damaged, protected, or not one)."""
+
+
 def line_refs(calculation_lines: Iterable[Mapping[str, Any]], facilities: Sequence[Mapping[str, Any]]
               ) -> list[rules.LineRef]:
     """The recalculation's stationary lines as the locator sees them: key, facility names, fuel and unit."""
@@ -51,11 +55,14 @@ def _slug(text: Any) -> str:
 
 
 def parse_workbook(path: Path, document_id: str, mime_type: str | None) -> grids.Grid:
-    """The workbook's cells, read by the same parser the pipeline uses (nothing is kept)."""
+    """The workbook's cells, read by the same parser the pipeline uses (nothing is kept). ``UnreadableWorkbook`` when it
+    cannot be opened: the parser answers that as a failed read with no cells, which is not a workbook without values."""
 
     from backend.app.services.parser_service import ParserService
 
     output = ParserService().parse_document(path, document_id, "company-column", mime_type=mime_type)
+    if output.get("status") == "failed":
+        raise UnreadableWorkbook("The workbook could not be opened.")
     return grids.from_parser_output(output)
 
 

@@ -53,7 +53,7 @@ class Rows:
     async def company_events(self, db: Any, engagement_id: Any) -> list[dict[str, Any]]:
         return [e for e in self.events if e.get("target") == "company"]
 
-    async def first_signed(self, db: Any, engagement_id: Any) -> dict[str, str]:
+    async def signed_since(self, db: Any, engagement_id: Any) -> dict[str, str]:
         return {}
 
     async def all_events(self, db: Any, engagement_id: Any, line_key: str) -> list[dict[str, Any]]:
@@ -100,7 +100,7 @@ def rows(monkeypatch: pytest.MonkeyPatch, wired: FakeStore) -> Rows:  # noqa: F8
     monkeypatch.setattr(calc_line_review, "append", store.append)
     monkeypatch.setattr(calc_line_review, "all_events", store.all_events)
     monkeypatch.setattr(calc_line_review, "company_events", store.company_events)
-    monkeypatch.setattr(calc_line_review, "first_signed", store.first_signed)
+    monkeypatch.setattr(calc_line_review, "signed_since", store.signed_since)
     monkeypatch.setattr(calc_line_review, "lock", store.lock)
     monkeypatch.setattr(review_api, "write_audit_event", store.audit_event)
 

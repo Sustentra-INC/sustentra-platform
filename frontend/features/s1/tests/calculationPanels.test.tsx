@@ -1012,8 +1012,9 @@ describe("company workbook column on the stationary panel (placeholder controls)
     fireEvent.click(rejectButton());
     await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "reject", reason: "Wrong row" } }));
 
-    // The accepted total has no Accept, and can be reverted.
+    // The accepted total has no Accept and no Reject (it is taken back first), and can be reverted.
     expect(within(total()).queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(within(total()).queryByRole("button", { name: "Reject" })).toBeNull();
     fireEvent.click(within(total()).getByRole("button", { name: "Revert" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.total"), { method: "POST", body: { line_key: STATIONARY, action: "revert" } }));
     expect(vi.mocked(api).mock.calls.filter((c) => c[0] === traceUrl(STATIONARY)).length).toBeGreaterThan(1);

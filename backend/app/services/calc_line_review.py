@@ -281,14 +281,19 @@ async def company_events(db: AsyncSession, engagement_id: uuid.UUID) -> list[dic
     return [_row(r)["payload"] for r in rows.mappings()]
 
 
-async def first_signed(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, str]:
-    """When each calculation line was first signed, as ``{line key: stamp}``."""
+async def signed_since(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, str]:
+    """Since when each signed calculation line is signed, as ``{line key: stamp}``: the first signature after the last
+    cancel (a line has one signature at a time, ``signoff_service.standing``). A line whose signature was cancelled is not
+    in it."""
 
     from backend.app.services.request_service import stamp
 
     rows = await db.execute(
-        text("SELECT target_key, min(at) AS at FROM engagement_signoffs "
-             "WHERE engagement_id = :engagement_id AND target_type = 'calc_line' AND action = 'signed' GROUP BY target_key"),
+        text("SELECT target_key, min(at) AS at FROM engagement_signoffs s "
+             "WHERE engagement_id = :engagement_id AND target_type = 'calc_line' AND action = 'signed' "
+             "AND seq_no > (SELECT coalesce(max(c.seq_no), 0) FROM engagement_signoffs c "
+             "WHERE c.engagement_id = s.engagement_id AND c.target_type = 'calc_line' AND c.target_key = s.target_key "
+             "AND c.role = s.role AND c.action = 'cancelled') GROUP BY target_key"),
         {"engagement_id": engagement_id})
     return {str(r["target_key"]): stamp(r["at"]) for r in rows.mappings()}
 
