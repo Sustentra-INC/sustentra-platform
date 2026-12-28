@@ -5,8 +5,10 @@ is in the list. Before, they went by the facility's name; one of those counts on
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from backend.app.services.calculation_lines import facility_anchor_id
@@ -94,14 +96,46 @@ def as_saved(sent: Any, stored: Any, before: Sequence[Any], after: Sequence[Any]
     return out
 
 
-def with_stored(settings: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
-    """The settings with the inputs per facility as they are stored."""
+def _mark(field: str, key: str, value: Any) -> str:
+    said = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else value  # 1170 is 1170.0
+    return hashlib.sha256(json.dumps([field, key, said], sort_keys=True, default=str).encode()).hexdigest()[:10]
 
+
+def _inputs(settings: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    given = settings.get("recalculation")
+    return {field: dict(given[field]) for field in BY_FACILITY if isinstance(given, Mapping) and isinstance(given.get(field), Mapping)}
+
+
+def marks_of(settings: Mapping[str, Any]) -> list[str]:
+    """One mark for each stored value. They travel in ``facilities_rev``, so a save says which values its page was shown."""
+
+    return sorted({_mark(field, key, value) for field, values in _inputs(settings).items() for key, value in values.items()})
+
+
+def merged(settings: Mapping[str, Any], stored: Mapping[str, Any], shown: Collection[str], older: bool) -> dict[str, Any]:
+    """The settings of a save with the inputs per facility it leaves. ``shown``: the marks of the values the page was given;
+    ``older``: the facility list has changed since then, or the page does not say.
+
+    A value the page was shown and sends back is not a choice: the stored one stays, whoever changed it since. Any other is
+    what someone entered here and is taken, from an older page only under the id of a facility still in the list: a name may
+    be another site by now. One left out was cleared here, and is removed while it is still the one the page
+    was shown: a colleague's newer value stays, and so does one that moved to the facility's id since."""
+
+    sent, held = _inputs(settings), _inputs(stored)
+    ids = {facility_anchor_id(dict(f)) for f in stored.get("facilities") or [] if isinstance(f, Mapping) and f.get("name")}
     out = dict(settings)
-    before = stored.get("recalculation")
-    held = {field: before[field] for field in BY_FACILITY if field in before} if isinstance(before, Mapping) else {}
     given = out.get("recalculation")
-    if held or isinstance(given, Mapping):
-        rest = {k: v for k, v in given.items() if k not in BY_FACILITY} if isinstance(given, Mapping) else {}
-        out["recalculation"] = {**rest, **held}
+    if not isinstance(given, Mapping) and not held:
+        return out
+    inputs = {k: v for k, v in given.items() if k not in BY_FACILITY or k not in sent} if isinstance(given, Mapping) else {}
+    for field in BY_FACILITY:
+        if field not in sent and field not in held:
+            continue
+        mine, theirs = sent.get(field, {}), held.get(field, {})
+        kept = {k: v for k, v in theirs.items() if k in mine or _mark(field, k, v) not in shown}
+        # A page that shows no marks at all cannot be told from one that sends an old value back: only a gap is filled.
+        kept.update({k: v for k, v in mine.items() if _mark(field, k, v) not in shown
+                     and (not older or (k in ids and (shown or k not in theirs)))})
+        inputs[field] = kept
+    out["recalculation"] = inputs
     return out

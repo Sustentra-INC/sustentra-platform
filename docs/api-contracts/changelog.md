@@ -5,10 +5,26 @@
 **Migration 0063** (the sign-off target check admits `evidence_line`). No new route.
 
 - `POST/GET .../signoffs` take `target_type: "evidence_line"`, `target_key` a line key. It is separate from `calc_line`, which Accept on the calculation panel signs.
-- Signing needs the line to have values with none left to review: `409 line_not_reviewed`. A value marked "needs more evidence" is not reviewed yet; a rejected one is.
-- `GET .../evidence-tree`: each line node has `needsEvidence`, the number of its values marked so. An unknown line is `404 line_not_found`.
+- Signing needs the line to have values with none left to review: `409 line_not_reviewed`. A value marked "needs more evidence" is not reviewed yet; a rejected one is. An unknown line is `404 line_not_found`.
+- `GET .../evidence-tree`: each line node has `needsEvidence`, the number of its values marked so.
 - It goes stale when the line's accepted values change; `stale_parts` is `["values"]`.
 - The activity log and the workpaper's sign-off sheet ("Supporting evidence line") include it.
+
+## Methodology review: row names as the sheet words them (27 Dec 2026, PRO-4, PRO-84)
+
+No migration, no new route. Only `label` words change; field ids, group ids, box ids and stored values do not.
+
+- `consolidation_approach`: "Organizational boundary approach".
+- `exclusion:inventory`: "Facilities, operations and/or emissions sources excluded from this inventory".
+- `exclusion:materiality`: "Sources excluded based on the materiality threshold".
+- `calculation:process`: "Process-specific calculations, including tools or models used".
+- Field `gwp` and group `gwp`: "GWP source". The `set` part of a GWP row: "Assessment report".
+- `entity` rows are still served and stored, and no screen draws them. `POST .../boxes/boundary/accept` no longer accepts them, pending or edited: they are in neither `accepted` nor `skipped`, and a box with only such rows waiting answers `409 nothing_to_accept`.
+- A waiting entity row is left out of Sustentra's AI's methodology summary and explanations, and of the workpaper.
+- An entity row accepted before this change still carries its equity % under Equity Share. `facility_shares` (on the `GET` and on the list's Accept) has new `carried` (`{facility_id: %}`), and the page shows it in the facility's share box.
+- **A figure moves only where two facilities go by one name** (each one's own address in brackets aside) and an old entity row names it: neither takes the carried share by name now, and both are asked for a share.
+- Notes on an entity row are listed in `unplaced_notes`, with `target_type` and `label`.
+- The calculation rules version is raised (`2026-12-28-carried-share`, which replaces `2026-12-27-facility-list-after-blends`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 
 ## A scope with nothing calculated has no figure; messages name where an input is (27 Dec 2026, PRO-130, V2)
 
@@ -26,7 +42,8 @@ No migration, no new route. **No figure moves on its own:** under Operational or
 
 - New `settings.facilities[].controlShare` (`{approach, pct}`): the 0% or joint venture % a reviewer chose under that control approach. It counts after the list is accepted with it under that approach. An Accept under another approach drops it. `sharePct` is the Equity Share % and is read under Equity Share only.
 - `facility_shares.rows[]`: `share_pct` is what counts, `entered_pct` the chosen share, which may still wait for Accept.
-- `PATCH /engagements/{id}`: send `facilities_rev` with every save. When it is missing or not current, `recalculation.grid_regions` and `recalculation.steam_heat_content` stay as stored; the rest is saved.
+- `PATCH /engagements/{id}`: send `facilities_rev` with every save. It is opaque: it also carries a mark for each grid region and steam heat content the page was given. In `recalculation.grid_regions` and `recalculation.steam_heat_content` a value sent back as it was given keeps the stored one, a value entered on the page is taken (from an older list only under the id of a facility still in it), and one left out is removed when it is still the value the page was given. Without `facilities_rev`, a stored value stays.
+- The open item `not_on_a_line:<category>:facility_not_in_setup` names the facility as the bill does: "3 accepted records not counted in this category: Reno Depot is not in Setup. Add them in Setup."
 - `facility_list`: the entity rows are no longer read, and `names_only` is gone. While no document lists a facility nothing is suggested, so an Accept keeps every facility in `settings.facilities`.
 
 ## An input entered for a facility stays with that facility (PRO-121, 27 Dec 2026)

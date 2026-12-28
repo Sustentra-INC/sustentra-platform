@@ -26,7 +26,7 @@ import logging
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -146,6 +146,19 @@ def not_on_a_line_hint(reason: str, count: int) -> str:
     one = count == 1
     return NOT_ON_A_LINE_HINT[reason].format(it="it" if one else "them", them="it" if one else "them",
                                              its="its" if one else "their")
+
+
+def _why_not_on_a_line(reason: str, names: Sequence[str] | None) -> str:
+    """Why, with the names behind it: "Reno Depot is not in Setup"."""
+
+    said = [n if len(n) <= 80 else f"{n[:79].rstrip()}…" for n in names or [] if n]
+    if not said:
+        return NOT_ON_A_LINE_WHY[reason]
+    more = f" and {len(said) - 5} more" if len(said) > 5 else ""
+    if reason == "facility_not_in_setup" and "" not in (names or []):  # each of the records gives a name
+        listed = ", ".join(said[:5]) + more if more else " and ".join([", ".join(said[:-1]), said[-1]] if said[1:] else said)
+        return f"{listed} {'is' if len(said) == 1 else 'are'} not in Setup"
+    return f"{NOT_ON_A_LINE_WHY[reason]} ({', '.join(said[:5])}{more})"
 
 
 THERMAL_SOURCE = {"steam": "purchased_steam", "hot_water": "purchased_heating", "chilled_water": "purchased_cooling"}
@@ -1062,9 +1075,7 @@ class EngagementRecalculationService:
                 "kind": "not_on_a_line", "key": f"not_on_a_line:{category}:{reason}",
                 **({"category": category} if category != "None" else {}),
                 "message": f"{count} accepted {'record' if count == 1 else 'records'} not counted in this category: "
-                           f"{NOT_ON_A_LINE_WHY[reason]}"
-                           + (f" ({', '.join(names[:5])}{f' and {len(names) - 5} more' if len(names) > 5 else ''})" if names else "")
-                           + f". {not_on_a_line_hint(reason, count)}"})
+                           f"{_why_not_on_a_line(reason, names)}. {not_on_a_line_hint(reason, count)}"})
 
         # Possible duplicates and overlaps (formula library Q-003, Q-004), over every document that exists, placed or
         # not (a bill not on a line yet is not a missing month). Each one still open is an open item, so its category
@@ -1566,6 +1577,11 @@ class EngagementRecalculationService:
                 continue
             category = str(rollup_category(record.canonical_type_id, record.best("energy_type")))
             by_category[(category, reason)] += 1
+            if reason == "facility_not_in_setup":  # the message names it as the bill does ("": it gives no name)
+                name = " ".join(_text_of(record.for_placement("facility_name")).split())
+                known = general_documents.setdefault((category, reason), set())
+                if name.casefold() not in {n.casefold() for n in known}:
+                    known.add(name)
             if reason == ROW_NAMES_OTHER_FACILITY:  # the message names the facility the rows point at
                 named = place_on_facility(self._facilities, decisions, record.document_id, record, self._company).row_names
                 if named is not None:

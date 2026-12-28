@@ -274,6 +274,9 @@ export function getEngagement(id: string): Promise<BackendEngagement> {
   return api<BackendEngagement>(`/engagements/${encodeURIComponent(id)}`);
 }
 
+/** The part of `facilities_rev` that stands for the facility list. After it come the inputs saved per facility. */
+export const facilityListRev = (row?: Pick<BackendEngagement, "facilities_rev">): string | undefined => row?.facilities_rev?.split(".")[0];
+
 /** PATCH with the complete settings: `last` is the server's last answer for this engagement. */
 export function saveEngagement(config: EngagementConfig, last?: BackendEngagement): Promise<BackendEngagement> {
   return api<BackendEngagement>(`/engagements/${encodeURIComponent(config.engagementId)}`, {

@@ -112,7 +112,7 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     const acceptList = boundary.getByRole("button", { name: "Accept", exact: true });
     await expect(boundary.getByText("Accept the organizational boundary approach first.")).toBeVisible();
     await expect(acceptList).toHaveCount(0);
-    const approach = boundary.getByRole("button", { name: "Choose: Consolidation approach", exact: true });
+    const approach = boundary.getByRole("button", { name: "Choose: Organizational boundary approach", exact: true });
     await approach.click();
     await page.getByRole("option", { name: "Operational Control", exact: true }).click();
     await expect(approach).toHaveText("Operational Control");

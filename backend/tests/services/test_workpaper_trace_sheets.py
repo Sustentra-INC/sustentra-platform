@@ -122,7 +122,7 @@ def test_method_shows_what_the_reviewer_decided_and_what_is_only_suggested() -> 
         _item("exclusion:boundary", suggestion=None, decision=None),
     ]
     rows = {(r["Question"]): r for r in _rows(_book(items=items), "Method")}
-    accepted = rows["Consolidation approach"]
+    accepted = rows["Organizational boundary approach"]
     assert accepted["Group"] == "Organizational boundary" and accepted["Status"] == "Accepted"
     assert accepted["Answer"] == "Operational Control"
     assert accepted["Quote"] == SUGGESTION["quote"] and accepted["Document"] == "report.pdf"
@@ -170,7 +170,7 @@ def test_method_writes_structured_answers_in_words() -> None:
     ]
     rows = {r["Question"]: r["Answer"] for r in _rows(_book(items=items), "Method")}
     assert rows["Reporting period"] == "Jan 1, 2026 – Dec 31, 2026 (Calendar year)"
-    assert rows["GWP factors source"] == "IPCC Fifth Assessment Report (AR5), 100-year"
+    assert rows["GWP source"] == "IPCC Fifth Assessment Report (AR5), 100-year"
     assert "Acme West" in rows["Entity"] and "KC plant" in rows["Entity"] and "100" in rows["Entity"]
     assert rows["Source records"] == "Utility bills (monthly bills)"
 

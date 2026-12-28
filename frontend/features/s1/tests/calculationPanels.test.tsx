@@ -129,6 +129,8 @@ describe("a save in a document open over the page", () => {
     const { store, view } = renderScreen({ focusLineKey: STATIONARY });
     const asked = (path: string) => vi.mocked(api).mock.calls.filter(([p]) => p === path).length;
     await waitFor(() => expect(document.querySelector("[data-trace-state]")).toBeTruthy());
+    // The panel shows before its working is asked for: count only once both first reads have gone out.
+    await waitFor(() => expect([asked("/engagements/ENG-1/recalculation"), asked(traceUrl(STATIONARY))]).toEqual([1, 1]));
     const before = [asked("/engagements/ENG-1/recalculation"), asked(traceUrl(STATIONARY))];
     view.rerender(
       <BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} focusLineKey={STATIONARY} revision={1} />

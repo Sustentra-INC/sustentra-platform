@@ -586,7 +586,7 @@ def _method_row(item: Mapping[str, Any]) -> tuple[int, list[Any]] | None:
     if field_id == methodology_review.META_KEY or not isinstance(record, Mapping) or record.get("removed"):
         return None
     field = methodology_review.catalog_field(field_id) or methodology_review.row_field(field_id)
-    if field is None:
+    if field is None or methodology_review.is_hidden_waiting(field_id, record):
         return None
     decision = record.get("decision") if isinstance(record.get("decision"), Mapping) else None
     suggestion = record.get("suggestion") if isinstance(record.get("suggestion"), Mapping) else None
