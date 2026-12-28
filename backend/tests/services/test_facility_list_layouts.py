@@ -471,7 +471,10 @@ def test_exclusions_written_as_sentences_leave_out_the_facility_they_explain() -
     assert out(f"{leased}. Kent was closed before the reporting year.") == out(f"Kent (sold); {leased}") == ["Kent", "Kent Plant"]
     for text in (f"{leased}, but its boiler is included.", f"{leased}. Its boiler is included.", f"{leased} from June 2025.",
                  "Kent Plant is leased to a tenant, and we run it.", "Kent Plant is not leased to a tenant.",
-                 "Kent Plant is leased to a tenant that controls its operations and is included.", f"Half of {leased}."):
+                 "Kent Plant is leased to a tenant that controls its operations and is included.", f"Half of {leased}.",
+                 # another part that contradicts it, or that we cannot read and names the site
+                 f"{leased}; but it is still counted.", f"{leased}; its boiler is included.", f"{leased}; Kent Plant is not excluded.",
+                 f"Included: Kent Plant; {leased}."):
         assert out(text) == [], text
 
 
