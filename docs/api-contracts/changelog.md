@@ -1,5 +1,16 @@
 # Changelog
 
+## A usage row with no quantity no longer ends the table (28 Dec 2026)
+
+No migration, no new route, field or flag. **This changes numbers on purpose** for a file read again.
+
+- Fixed: in a usage table with dates, one row with a blank or unreadable quantity ("n/a", "-", "TBD", text) ended the read. Every later row was left out, a second site too, with nothing said. Gas, electricity and steam.
+- Such a row is now a record with an empty `activity_quantity`, flagged `field_not_found`, with its own period, site and unit. The rows after it are read.
+- The document's record has no quantity (`quantity_gap: number_missing`) until a person enters it, and Accept answers `422 record_incomplete`. "Accept all" takes the other rows; the recalculation lists this one in `awaiting_review` and the line's schedule shows its period with an empty quantity.
+- A quantity cell such as "1,2 34" or "see note 3" in such a table was read as 1.2 or 3. It is now empty.
+- Fleet and refrigerant readers, and tables with no date or month on each row, read as before.
+- A document already read keeps what is stored. It changes only when someone reads it again.
+
 ## The heat content (HHV) is entered in Step 3 of a line that can't be calculated without it (27 Dec 2026, PRO-132)
 
 No migration, no new route. Details in `verification.md`, "A source with per-MMBtu factors only".
