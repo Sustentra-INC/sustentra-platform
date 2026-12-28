@@ -25,6 +25,7 @@ from backend.app.services import category_lock, data_quality_checks, evidence_ca
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values, with_read_outcome
+from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
     company_dimension,
@@ -842,6 +843,16 @@ class EvidenceTreeService:
         ``recalculation``: the results of ``load`` and of that recalculation for these same inputs, when the caller
         kept them (they are only read here); otherwise both are worked out."""
 
+        logins: dict[str, str] = {}  # the sign-in behind each name shown, to find its initials in Setup
+
+        def shown_name(login: str) -> str:
+            name = name_of(login)
+            logins[name] = login
+            return name
+
+        def initials_of(name: str) -> str:
+            return team_initials_for(engagement.get("settings"), logins.get(name), name)
+
         loaded = loaded or self.load(engagement, can_see, decisions)
         line = next((ln for ln in loaded.lines if ln.key == key), None)
         if line is None and key in cl.GENERAL_TARGETS:
@@ -881,7 +892,7 @@ class EvidenceTreeService:
                 waiting = [label_of(f) for f in open_fields if label_of(f) not in rejected]
                 fuel_note = self._fuel_source(fuel_notes.get((doc.document_id, record.label)))
                 if item is None:
-                    rows.append(self._row_of(doc, record, None, None, None, (start, end), name_of, [], [], line))
+                    rows.append(self._row_of(doc, record, None, None, None, (start, end), shown_name, [], [], line))
                     rows[-1].update(fuel_note)
                     continue
                 thermal = record.canonical_type_id == THERMAL
@@ -891,7 +902,7 @@ class EvidenceTreeService:
                 reviewed = item.status in REVIEWED
                 waiting, rejected = (waiting, rejected) if reviewed else ([], [])
                 held = bool(waiting or rejected)  # the recalculation does not count this record yet
-                rows.append(self._row_of(doc, record, item, shown, unit, (start, end), name_of, waiting, rejected, line))
+                rows.append(self._row_of(doc, record, item, shown, unit, (start, end), shown_name, waiting, rejected, line))
                 rows[-1].update(fuel_note)
                 if record.parts and name == "activity_quantity":
                     covered += cl.covered_by(record, to_number(shown), unit, tuple(waiting), reviewed and not held)
@@ -899,7 +910,7 @@ class EvidenceTreeService:
                     counted_start, counted_end = cl.counting_period(record)
                     covered.append(cl.Covered(counted_start, counted_end, to_number(shown), unit, reviewed and not held,
                                               doc.document_id, tuple(waiting)))
-                who = name_of(item.reviewer) if item.reviewer else None
+                who = shown_name(item.reviewer) if item.reviewer else None
                 page = (item.source_reference or {}).get("page_number")
                 decision = item.status if item.status != "unreviewed" else "not_reviewed"
                 if held:
@@ -915,7 +926,7 @@ class EvidenceTreeService:
                     "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
                     **fuel_note,
                 })
-                history.extend(self._decision_entries(doc, record, name_of))
+                history.extend(self._decision_entries(doc, record, shown_name))
         # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the
         # other record and why; the flag stays until the pair is resolved. Present only on a flagged record.
         flags = data_quality_checks.flags_by_record(recalculation.get("quality_checks") or [])
@@ -946,6 +957,12 @@ class EvidenceTreeService:
         history.sort(key=lambda h: h["at"] is None)
         history_total = len(history)
         history = history[:HISTORY_CAP]
+        for entry in history:
+            if entry["actor_name"] and entry["action"] != "extracted":
+                entry["actor_initials"] = initials_of(entry["actor_name"])
+        for entry in rows:
+            if entry["saved_by"]:
+                entry["saved_by"]["initials"] = initials_of(entry["saved_by"]["name"])
         return {
             "line": {**line.to_dict(), "kind": "general", "feedsCalculation": False}
             if key in cl.GENERAL_TARGETS else line.to_dict(),
@@ -961,7 +978,7 @@ class EvidenceTreeService:
                                                               loaded.company),
             "values": values,
             "accepted_values": accepted_values.accepted_values(on_line, self._quantity_source,
-                                                                self._value_place),
+                                                                self._value_place, engagement.get("settings")),
             "rows": rows,
             "columns": self._columns(rows),
             "activity_quantity_note": self._activity_note(line),

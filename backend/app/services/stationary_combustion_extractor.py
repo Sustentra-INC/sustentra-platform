@@ -38,6 +38,7 @@ from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_alternate as alternate_bill
 from backend.app.services import bill_notes
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
+from backend.app.services.reviewed_evidence import ADDED_ROW
 
 _LOG = logging.getLogger("sustentra.stationary_extractor")
 
@@ -189,6 +190,7 @@ PLANNED_QUANTITY = "planned_quantity"  # a 3+ column table's quantity header say
 HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
+SECOND_READ_MAX_ROWS = 10_000  # two reads of more could run past the reader's time limit
 FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
 _IDENTIFYING_COLUMNS = frozenset({"date", "start", "end", "range", "label_period", "id", "meter"})
 # A line that prices a block of the usage (tiers, time-of-use periods): its quantity is a part of the usage, never a repeat.
@@ -848,9 +850,10 @@ _POINTER_RE = re.compile(r"\s*(?:see|refer)\b", re.IGNORECASE)
 _MONEY_LINE_RE = re.compile(r"\b(?:payments?|paid|balance|amount due|total due|credits?|adjust\w*|fees?|late|"
                             r"refunds?|deposits?|interest|tax(?:es)?)\b", re.IGNORECASE)
 _NEXT_PERIOD_DAYS = 100  # a last row with no quantity is the table's own when it is no more than a quarter on
-# A line under a Total with these words, or money in its usage column, is read and left for the reviewer (PRO-137).
-_DOUBTFUL_UNDER_TOTAL_RE = re.compile(
-    r"\b(?:payments?|fees?|balance|amount due|total due|deposits?|refunds?|interest|tax(?:es)?)\b", re.IGNORECASE)
+
+
+def _no_figure(cell: Cell | None) -> bool:
+    return cell is None or cell.text.strip().lower() in (*_BLANK_PART, "n/a", "na", "tbd")
 
 
 class _TableShape:
@@ -1721,38 +1724,73 @@ class StationaryCombustionExtractor:
     def extract(self, parser_output: dict, targets: Sequence[dict], evidence_id: str) -> ExtractionOutcome:
         token = _DOC_NET_WORDING.set(_net_wording(parser_output))
         try:
+            self._more_to_read, self._run = False, None
             further = copy.copy(self)  # before anything is noted on this reader
             outcome = self._extract_document(parser_output, targets, evidence_id)
-            # A second reading goes past rows with no figure and repeated headers. It is taken only when it holds
-            # every figure of the first as the first read it, so it can add rows and never cost one (PRO-137).
+            held = getattr(self, "_hold_note", None) or (outcome.halt_reason and not outcome.ai_may_read)
+            first = self._by_record(outcome)
+            if held or not self._more_to_read or not any(figure for figure, _ in first):
+                return outcome
+            if len(self._rows(parser_output)) > SECOND_READ_MAX_ROWS:
+                outcome.notes.append(f"This file has more than {SECOND_READ_MAX_ROWS:,} rows: rows after a blank one "
+                                     "may not have been read.")
+                return outcome
+            # A second reading goes past rows with no figure and repeated headers. It is taken only when it holds every
+            # record of the first; what it adds is flagged and waits for a person (PRO-137).
             further._reads_on = True
             longer = further._extract_document(parser_output, targets, evidence_id)
-            if self._figures(outcome) - self._figures(longer) or self._figures(longer) == self._figures(outcome) \
-                    and len(longer.candidates) <= len(outcome.candidates):
-                return outcome
-            return longer
+            return self._only_adding(first, outcome, longer)
         finally:
             _DOC_NET_WORDING.reset(token)
 
     _reads_on = False  # the second reading (see ``extract``)
+    _more_to_read = False  # the reading met something only the second one goes past
+    _run: tuple | None = None  # the last look ahead of ``_passed_by_a_further_reading``
 
     @staticmethod
-    def _figures(outcome: ExtractionOutcome) -> Counter:
-        """Each read figure with everything its record says (value, unit, dates, site) and where it was printed."""
+    def _by_record(outcome: ExtractionOutcome) -> list[tuple[tuple | None, list[dict]]]:
+        """(its figure's place and every value it says, its candidates) of each record; None without a figure."""
 
         records: dict[Any, list[dict]] = {}
         for candidate in outcome.candidates:
             records.setdefault(candidate.get("record_index"), []).append(candidate)
-        out: Counter = Counter()
+        out: list[tuple[tuple | None, list[dict]]] = []
         for values in records.values():
             quantity = next((c for c in values if c["field_name"] == "activity_quantity"), None)
-            if quantity is None or quantity["normalized_value"] is None:
-                continue
-            where = quantity["source_reference"]
-            out[(where.get("page_number"), where.get("sheet_name"), where.get("cell_or_range"),
-                 str(where.get("bounding_box")),
-                 tuple(sorted((c["field_name"], str(c["normalized_value"]), str(c.get("unit"))) for c in values)))] += 1
+            key = None
+            if quantity is not None and quantity["normalized_value"] is not None:
+                where = quantity["source_reference"]
+                key = (where.get("page_number"), where.get("sheet_name"), where.get("cell_or_range"),
+                       str(where.get("bounding_box")), StationaryCombustionExtractor._said(values))
+            out.append((key, values))
         return out
+
+    @staticmethod
+    def _said(values: list[dict]) -> tuple:
+        return tuple(sorted((c["field_name"], str(c["normalized_value"]), str(c.get("unit"))) for c in values))
+
+    def _only_adding(self, first: list[tuple[tuple | None, list[dict]]], outcome: ExtractionOutcome,
+                     longer: ExtractionOutcome) -> ExtractionOutcome:
+        """``longer`` when it holds every record of ``outcome``, those with their flags as the first reading gave them
+        and every other one flagged; else ``outcome``."""
+
+        waiting: dict[tuple, list[list[dict]]] = {}
+        for key, values in first:
+            waiting.setdefault(key or (None, self._said(values)), []).append(values)
+        added: list[dict] = []
+        for key, values in self._by_record(longer):
+            same = waiting.get(key or (None, self._said(values)))
+            if not same:
+                added += values
+                continue
+            flags = {c["field_name"]: c["validation_flags"] for c in same.pop(0)}
+            for c in values:
+                c["validation_flags"] = list(flags.get(c["field_name"], c["validation_flags"]))
+        if any(waiting.values()) or not added:
+            return outcome
+        for c in added:
+            c["validation_flags"] = list(dict.fromkeys([*c["validation_flags"], POSSIBLE_DOUBLE_COUNT, ADDED_ROW]))
+        return longer
 
     def _passed_by_a_further_reading(self, rows: Sequence[Row], position: int, row: Row, assigned: dict[int, Cell],
                                      header_cells: Sequence[Cell], quantity: int) -> bool:
@@ -1761,25 +1799,30 @@ class StationaryCombustionExtractor:
         def filled(cells: dict[int, Cell]) -> dict[int, str]:
             return {i: _kind(c.text) for i, c in cells.items() if i != quantity and c.text.strip()}
 
-        figure = assigned.get(quantity)
-        if figure is not None and figure.text.strip().lower() not in (*_BLANK_PART, "n/a", "na", "tbd"):
+        if not _no_figure(assigned.get(quantity)):
             return False  # words in the quantity cell ("gal", a header) are no usage row
         here, previous = filled(assigned), row
         if not here:
             return False
-        for below in rows[position:]:
+        run = self._run
+        if run is not None and run[0] == (id(rows), row.sheet, row.page, tuple(here.items())) and position <= run[1]:
+            return run[2]  # the rows with no figure one after another share one look ahead
+        key, at, found = (id(rows), row.sheet, row.page, tuple(here.items())), position, False
+        for at, below in enumerate(rows[position:], position):
             if (below.page != row.page or below.sheet != row.sheet or (
                     below.sheet_row is not None and previous.sheet_row is not None
                     and below.sheet_row - previous.sheet_row > 1)):
-                return False
+                break
             cells = self._assign_columns(below, header_cells)
             if filled(cells) != here:
-                return False
+                break
             number = cells.get(quantity)
             if number is not None and parse_number(number.text, quantity=True) is not None:
-                return True
+                found = True
+                break
             previous = below
-        return False
+        self._run = (key, at, found)
+        return found
 
     def _extract_document(self, parser_output: dict, targets: Sequence[dict], evidence_id: str) -> ExtractionOutcome:
         document_id = str(parser_output.get("document_id") or "")
@@ -4461,7 +4504,6 @@ class StationaryCombustionExtractor:
         leading_skips = 0
         after_total = False
         skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
-        below_total = False  # a Total line of this table has been passed
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
         labels: dict[int, str] = {}  # a two-column table's period label, by record
         first_header = header_row.index
@@ -4501,7 +4543,6 @@ class StationaryCombustionExtractor:
                 (w for w in _TOTAL_ROW_WORDS if first == w or first.startswith(w + " ")), None)
             first_is_total = total_at == 0 or (words_first is not None and words_first in ("total", "totals", "subtotal"))
             if first_is_total or total_at is not None:
-                below_total = True
                 # A total or summary line is skipped, never a stop, when a dated line with a quantity follows it in
                 # this table (a subtotal per card, a total per product). With none after it, it ends the table (the
                 # statement total and the summary blocks below it). Undated lines under it are not transactions.
@@ -4514,9 +4555,11 @@ class StationaryCombustionExtractor:
                 continue
             if words_first is not None:
                 break
-            if self._reads_on and after_total and records and [_norm(c.text) for c in row.cells] == header_texts:
-                after_total = False  # another block under its own header
-                continue
+            if after_total and records and [_norm(c.text) for c in row.cells] == header_texts:
+                self._more_to_read = True
+                if self._reads_on:
+                    after_total = False  # another block under its own header
+                    continue
             if skip_undated:
                 if not dated:
                     continue
@@ -4536,6 +4579,8 @@ class StationaryCombustionExtractor:
             if not records and leading_skips < _LEADING_FLAT_LINES and self._flat_charge_line(row):
                 leading_skips += 1  # "Demand Charge ... $3,950.00": a flat charge listed before the first usage line
                 continue
+            if assigned and _no_figure(assigned.get(columns["quantity"])):
+                self._more_to_read = True
             quarter_label = " ".join(assigned[0].text.split()) if self._reads_on and 0 in assigned else ""
             quarter_between = bool(self._QUARTER_LABEL.match(quarter_label) or QUARTER_TOTAL_RE.match(quarter_label))
             if (passed_blank and not quarter_between
@@ -4661,9 +4706,6 @@ class StationaryCombustionExtractor:
             self._row_dates(record, row, assigned, columns, header_row, document_year)
             if not quarter_between:
                 shape.unseen.append(assigned)  # a quarter's row is no pattern for the months
-            if below_total and ((qty_cell is not None and re.search(r"[$€£]", qty_cell.text)) or any(
-                    i != columns["quantity"] and _DOUBTFUL_UNDER_TOTAL_RE.search(c.text) for i, c in assigned.items())):
-                record.double_count = "a line under a Total that may not be usage"
             if no_quantity:
                 passed_blank = passed_blank or not passed_further
                 blank.append(record)
@@ -5287,10 +5329,8 @@ class StationaryCombustionExtractor:
         one out only when it equals what those months add up to; else it is read and flagged."""
 
         equal = self._flag_quarters(records)
+        self._more_to_read = self._more_to_read or bool(restating)
         ids = {id(r) for r in restating if not self._reads_on or id(r) in equal}
-        for record in restating:
-            if id(record) not in ids:
-                record.double_count = "may repeat the months listed"
         kept: list[UsageRecord] = []
         blank: list[UsageRecord] = []  # blank rows that hung on a subtotal stay with the next row read
         for record in records:

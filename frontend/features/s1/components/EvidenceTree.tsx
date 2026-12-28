@@ -109,7 +109,6 @@ export interface EvidenceTreeProps {
   hasRequest?: (documentId: string) => boolean;
   onOpenRequests?: () => void;
   onOpenSchedule: (lineKey: string) => void;
-  onOpenSetup?: () => void;
   /** Opens Methodology review, where the facts read from a summary document are and where it can be read. */
   onOpenMethodology?: () => void;
   /** Saves one move of one placement; rejects with the reason when it did not save. */
@@ -425,19 +424,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         </>
       );
     }
-    return (
-      <>
-        Not read yet
-        {open ? (
-          <>
-            {" · "}
-            <button className="s1-linklike" type="button" onClick={open} aria-label={`Read ${doc.file_name} with Sustentra's AI`}>
-              Read
-            </button>
-          </>
-        ) : null}
-      </>
-    );
+    return "Not read yet";
   }
 
   function docMenu(id: string, documentId: string, fileName: string, moves: ActionMenuEntry[]) {
@@ -676,8 +663,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const { line } = node;
     const id = `line:${line.key}`;
     if (noneFor(node.counts) || noMatch(node.documents)) return null;
-    // Under a facility filter the counts are that facility's only, so a line isn't signed from that view.
-    const reviewed = !filtered && node.counts.values > 0 && node.counts.to_review === 0 && !node.needsEvidence;
     return (
       <Fold
         key={line.key}
@@ -690,7 +675,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         tag={line.created_by_user ? addedByText(line.created_by_name, line.created_at) : undefined}
         // Under a locked category the category's own row says it: no count, bar or % here.
         counts={locked ? undefined : node.counts}
-        signOff={locked ? null : <SignOffControl target={{ type: "evidence_line", key: line.key }} name={lineTitle(line)} canSign={reviewed} compact />}
+        signOff={locked ? null : <SignOffControl target={{ type: "evidence_line", key: line.key }} name={lineTitle(line)} canSign={canSignLine(node)} compact />}
         actions={
           <>
             {/* A category not in scope has no calculation to review. */}
@@ -713,6 +698,9 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       </Fold>
     );
   }
+
+  /** Under a facility filter the counts are that facility's only, so a line isn't signed from that view. */
+  const canSignLine = (node: TreeLineNode) => !filtered && node.counts.values > 0 && node.counts.to_review === 0 && !node.needsEvidence;
 
   function level2Node(scope: string, category: TreeCategory, l2: TreeLevel2) {
     const id = `l2:${category.category}:${l2.level2}`;
@@ -737,6 +725,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         dot={dotOf(l2.pendingFromRequests)}
         tag={l2.created_by_user ? createdByText(l2.created_by_name, l2.created_at) : undefined}
         counts={category.locked ? undefined : l2.counts}
+        // A company-wide line has no row of its own, so its sign-off sits here (PRO-77).
+        signOff={category.locked || !companyWide.length ? undefined : companyWide.map((n) => <SignOffControl key={n.line.key} target={{ type: "evidence_line", key: n.line.key }} name={l2.label} canSign={canSignLine(n)} compact />)}
         actions={
           <>
           {category.locked ? null : companyWide.map((n) => reviewButton(n.line))}
@@ -750,7 +740,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                 {
                   label: "Delete",
                   action: () => openDeleteFuel(category, l2),
-                  unavailable: l2.created_by_user ? undefined : "Created by the system from your Setup; can't be deleted.",
+                  unavailable: l2.created_by_user ? undefined : "Created by the system; can't be deleted.",
                 },
               ]}
             />
@@ -1161,7 +1151,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           dialog={dialog}
           tree={tree}
           engagement={engagement}
-          onOpenSetup={props.onOpenSetup}
+          onOpenMethodology={props.onOpenMethodology}
           onError={onError}
           onCancel={() => setDialog(null)}
           onCreate={async (entry) => {
@@ -1710,7 +1700,7 @@ function FolderMoveDialog({
           disabled={busy}
           onChange={setTo}
           options={[
-            { value: "", label: "Top of Summary documents and workbook" },
+            { value: "", label: "Summary documents and workbook" },
             ...[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((f) => ({ value: f.folder_id, label: f.name })),
           ]}
         />
@@ -1763,7 +1753,7 @@ function NewLineDialog({
   dialog,
   tree,
   engagement,
-  onOpenSetup,
+  onOpenMethodology,
   onError,
   onCancel,
   onCreate,
@@ -1771,7 +1761,7 @@ function NewLineDialog({
   dialog: Extract<Dialog, { kind: "newLine" | "newFuel" }>;
   tree: EvidenceTreeData;
   engagement: EngagementConfig;
-  onOpenSetup?: () => void;
+  onOpenMethodology?: () => void;
   onError: OnError;
   onCancel: () => void;
   onCreate: (entry: EvidenceLineSetting, isFuel: boolean) => Promise<void>;
@@ -1812,9 +1802,9 @@ function NewLineDialog({
           Accept the company&apos;s facility list in Methodology review first, then add the line.
         </p>
         <div className="s1-modal__actions">
-          {onOpenSetup ? (
-            <button className="s1-button s1-button--pri" type="button" onClick={onOpenSetup}>
-              Open Engagement setup
+          {onOpenMethodology ? (
+            <button className="s1-button s1-button--pri" type="button" onClick={onOpenMethodology}>
+              Open Methodology review
             </button>
           ) : null}
           <button className="s1-button" type="button" onClick={onCancel}>

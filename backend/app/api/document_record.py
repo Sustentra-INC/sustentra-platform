@@ -63,6 +63,7 @@ from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
 from backend.app.services import engagement_service, request_service, workpaper_item_service
 from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
+from backend.app.services.engagement_setup import initials_of_signer, team_initials_for
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
     LEFT_OUT,
@@ -155,6 +156,9 @@ def _refuse(status: int, code: str) -> HTTPException:
 class Loaded:
     def __init__(self, document: dict[str, Any], results: list[dict[str, Any]], items: list[dict[str, Any]],
                  decisions: list[dict[str, Any]], reference: frozenset[Any] = frozenset()) -> None:
+        # ``items``: the read's, without the records only its second reading found that nobody has accepted (PRO-137)
+        self.every_record = {i.get("record_index") for i in items}
+        items = rec.without_held(items, decisions)
         self.document, self.results, self.latest, self.items, self.decisions = document, results, results[-1], items, decisions
         self.canonical = str(self.latest.get("canonical_type_id") or "")
         self.reference = reference  # the records (``record_index``) that sit in Block 1 of a document split between places
@@ -401,6 +405,7 @@ def _accept_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser, a
     total = loaded.shape == dt.TOTAL
     actor = request_service.actor_of(user)
     signed: dict[str, Any] = {"by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
+                              "initials": team_initials_for(loaded.engagement.get("settings"), actor.login, actor.name),
                               "record": record, "level2": loaded.level2}
     if total:
         signed["built_from"] = dt.built_from(loaded.canonical, loaded.items, loaded.decisions)
@@ -604,7 +609,7 @@ def _other_records(loaded: Loaded) -> list[int]:
     held = {i.get("record_index") for i in loaded.shown_items}
     if loaded.shape == dt.TOTAL and loaded.counted.accept is not None:
         held = set(loaded.counted.in_total)
-    every = {i.get("record_index") for i in loaded.all_items}
+    every = {i.get("record_index") for i in loaded.all_items} | loaded.every_record
     return sorted(i for i in every - held - loaded.reference if isinstance(i, int))
 
 
@@ -627,7 +632,8 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "document_id": str(loaded.document["document_id"]),
         "record": loaded.as_shown(_shown_record(state, loaded)),
         "second_in_main": loaded.second_in_main,
-        "accepted": {"by": signed.by, "at": signed.at} if signed else None,
+        "accepted": {"by": signed.by, "at": signed.at, "initials": initials_of_signer(
+            loaded.engagement.get("settings"), signed.by, signed.initials)} if signed else None,
         # Undo accept has something to take back: an Accept that holds, or one that no longer holds (``accepted`` is
         # null) whose decisions are still kept
         "can_undo_accept": bool(_undoable(loaded, loaded.accepts)),

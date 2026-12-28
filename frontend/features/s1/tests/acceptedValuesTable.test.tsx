@@ -128,3 +128,11 @@ describe("the activity quantity's name (document review sheet, C43 to C46)", () 
     expect(note("fugitive", "R-410A")).toBe("Activity quantity: from the server");
   });
 });
+
+describe("PRO-76: the Accepted by clock shows the initials from Setup", () => {
+  it("uses the server's initials, not ones worked out from the name", () => {
+    const rows = [record({ accepted_by: { name: "Casey Quinn", initials: "KQ", at: "2025-03-02T14:41:00" } })];
+    render(<AcceptedValuesTable rows={acceptedRows(schedule(rows), [])} onOpenDocument={vi.fn()} />);
+    expect(screen.getByRole("img", { name: /^Accepted by KQ · / })).toBeInTheDocument();
+  });
+});

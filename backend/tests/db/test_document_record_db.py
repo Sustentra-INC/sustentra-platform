@@ -221,7 +221,7 @@ def test_accept_signs_the_record_off_and_counts_it_as_the_fields_did(store: Fake
     response = call("POST", url(engagement_id, "/accept"), "a_member")
     assert response.status_code == 200, response.text
     signed = response.json()["accepted"]
-    assert set(signed) == {"by", "at"} and signed["by"] and signed["at"].endswith("Z")
+    assert set(signed) == {"by", "initials", "at"} and signed["by"] and signed["initials"] and signed["at"].endswith("Z")
     assert record_of(engagement_id)["accepted"] == signed
     saved = decisions()
     assert {d["field_name"] for d in saved} == {"fuel_type", "service_period_start", "service_period_end",
@@ -1779,7 +1779,7 @@ def test_a_record_accepted_before_this_release_stays_accepted_and_can_be_undone_
     rows_of(store, engagement_id, [meter(100, "GM-1")])
     saved = signed_off_before(store, engagement_id)
     shown = record_of(engagement_id)
-    assert shown["accepted"] == {"by": saved["by"], "at": saved["at"]} and shown["can_undo_accept"]
+    assert shown["accepted"] == {"by": saved["by"], "initials": "AR", "at": saved["at"]} and shown["can_undo_accept"]
     assert accept(engagement_id)["accepted"]["by"] == "Ana Reyes" and co2(store, engagement_id) == total_co2(100)
     shown = undo(engagement_id)
     assert shown["accepted"] is None and shown["can_undo_accept"] is False and co2(store, engagement_id) == pytest.approx(0)
@@ -2136,3 +2136,14 @@ def test_two_sites_with_one_name_are_never_totalled(store: FakeStore) -> None:
     assert counted_at(engagement_id) == {"F-1": 100}
     accept_values(store, 1)
     assert counted_at(engagement_id) == {"F-1": 100, "F-5": 50}
+
+
+def test_pro_76_the_stamp_carries_the_initials_setup_gives_the_signer(store: FakeStore) -> None:
+    """Found by the signer's e-mail, so a team row under another spelling of the name still counts."""
+
+    engagement_id = make_engagement()
+    asyncio.run(_admin("UPDATE engagements SET settings = jsonb_set(settings, '{engagementTeam}', $2::jsonb) WHERE id = $1",
+                       engagement_id, json.dumps([{"name": "M. Member", "email": "member@acme.test", "initials": "ZQ"}])))
+    add_document(store, engagement_id)
+    signed = accept(engagement_id)["accepted"]
+    assert signed["initials"] == "ZQ" and record_of(engagement_id)["accepted"] == signed

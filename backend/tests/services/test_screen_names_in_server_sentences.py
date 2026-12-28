@@ -28,8 +28,8 @@ def test_not_counted_hints_send_the_reviewer_to_supporting_documents() -> None:
         "in_general": "Move {them} from Unassigned onto a calculation line in Supporting documents.",
         "awaiting_reread": "Re-read in Supporting documents.",
         "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
-        "no_vehicle_group": "Add {it} in Setup.",
-        "fuel_shared_by_vehicle_groups": "Choose the vehicle group in Supporting documents.",
+        "no_vehicle_group": "Place {them} in Supporting documents.",
+        "fuel_shared_by_vehicle_groups": "Place {them} in Supporting documents.",
         "facility_not_in_setup": "Add {it} in Setup.",
         "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number "
                                             "is on more than one facility in Setup).",

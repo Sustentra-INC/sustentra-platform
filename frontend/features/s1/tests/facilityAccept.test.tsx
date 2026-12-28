@@ -264,7 +264,7 @@ describe("Facility changes someone else made", () => {
     const full = { ...LIST[0], listKey: "kent", address: "12 Dock Rd", gridRegion: "NWPP", accountNumbers: ["4417-2290"], meterNumbers: ["M-8823"] };
     await open({ facilities: [full], facilityList: ACCEPTED });
     fireEvent.change(screen.getByLabelText("Facility name"), { target: { value: "Kent Main" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add a facility" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add facility" }));
     fireEvent.change(screen.getAllByLabelText("Facility name")[1], { target: { value: "Troy" } });
     await settle(900);
     expect(row.settings.facilities).toEqual([{ ...full, name: "Kent Main" }, { facilityId: expect.stringMatching(/^facility-/), name: "Troy", added: true }]);

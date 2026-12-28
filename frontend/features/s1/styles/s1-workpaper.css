@@ -3564,6 +3564,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Four actions (Accept, Correct, Request, Reject) fit on one line of the panel. */
 .s1-xr-card .s1-xr-actions { margin: 0; gap: var(--sp-1); }
 .s1-xr-card .s1-xr-actions .s1-button { padding: 0.25rem var(--sp-2); font-size: var(--text-sm); }
+.s1-xr-card .s1-xr-actions:has(> .s1-button:nth-child(4)) { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.s1-xr-card .s1-xr-actions:has(> .s1-button:nth-child(4)) > .s1-button { padding-inline: var(--sp-1); justify-content: center; }
 @media (prefers-reduced-motion: reduce) { .s1-xr-card__more { transition: none; } }
 
 /* Extraction review: the document's key, pinned above the cards (Vivian, 21 Oct). */
@@ -3848,7 +3850,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Supporting-evidence card: redesigned layout with header, legend, column headers, brighter bar. */
 .s1-et-supp {
   background: var(--sf-card); border-radius: var(--r-pop);
-  box-shadow: var(--shadow-card-soft); overflow: hidden;
+  box-shadow: var(--shadow-card-soft); overflow: clip;
 }
 .s1-et-supp .s1-et-node { background: var(--sf-card); border-radius: 0; border-left: 0; border-right: 0; }
 .s1-et-supp .s1-et-node--d1 { background: var(--sf-sunken); }
@@ -4829,6 +4831,10 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title { font-weight: var(--weight-strong); }
 .s1-et-supp .s1-et-node--d3 > .s1-et-head .s1-et-title { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-n { font-size: var(--text-sm); color: var(--ink-2); }
+/* PRO-68: an open category's row stays at the top of the window while its documents scroll, and goes with its end.
+   Menus and the document panel are drawn over it; a row reached by keyboard scrolls clear of it. */
+.s1-et-supp .s1-et-node--d2.is-open > .s1-et-head { position: sticky; top: 0; z-index: 1; background: var(--sf-card); box-shadow: 0 var(--hairline-width) 0 var(--line); }
+.s1-et-supp .s1-et-node--d2 > .s1-et-body :is(button, a, [tabindex]) { scroll-margin-top: var(--et-node-min-h); }
 .s1-et-supp > .s1-et-nofac { padding-inline-start: var(--sp-4); }
 @media (max-width: 64rem) {
   .s1-et-supp .s1-et-head { grid-template-columns: 1fr auto auto; }
@@ -4851,6 +4857,9 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-et-doc--tagged .s1-doc-link { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
 .s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }
+/* PRO-61: a document's "⋯" is plain, a folder's, fuel's and line's keep the grey chip. */
+.s1-et-doc .s1-menu .s1-button--icon { background: transparent; }
+.s1-et-doc .s1-menu .s1-button--icon:hover, .s1-et-doc .s1-menu .s1-button--icon[aria-expanded="true"] { background: var(--sf-inset); }
 
 /* Verification and calculation-line tables: the difference reads on one line, number and note in one chip, like the demo. */
 .s1-cp-diffcell { flex-direction: row; align-items: center; justify-content: flex-end; gap: 0; white-space: nowrap; }

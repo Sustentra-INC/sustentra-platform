@@ -105,6 +105,7 @@ class Accept:
     basis_decided: bool = False
     legacy: bool = False  # signed off before PRO-124: its decisions are named by the document's saved decision
     record_index: Any = None  # of an Accept of a record's own values: the record it stands on, as numbered now
+    initials: str | None = None  # the signer's initials as Setup had them at Accept (none on an earlier Accept)
 
     @property
     def ids(self) -> set[str]:
@@ -162,14 +163,14 @@ def accepts_of(reviews: Iterable[dict[str, Any]], state: dict[str, Any] | None =
                 (state or {}).get("level2"), values,
                 [d for d in decisions if d.get("decision") == RETRACTED and not d.get("accept_id")
                  and str(d.get("retracts_review_decision_id")) in removed and str(d["review_decision_id"]) not in gone],
-                whole=len(values) == len(old), legacy=True))
+                whole=len(values) == len(old), legacy=True, initials=signed.get("initials")))
     for accept_id, mine in live.items():
         head = heads.get(accept_id) or {}
         values = [d for d in mine if d.get("decision") != RETRACTED]
         out.append(Accept(accept_id, any(d.get(DOCUMENT_TOTAL) for d in mine), head.get("by"), head.get("at"),
                           head.get("record") or {}, head.get("level2"), values,
                           [d for d in mine if d.get("decision") == RETRACTED], accept_id not in broken and bool(head),
-                          head.get("built_from"), bool(head.get("basis_decided"))))
+                          head.get("built_from"), bool(head.get("basis_decided")), initials=head.get("initials")))
     return out
 
 
@@ -192,6 +193,7 @@ def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str
 
     if canonical_type_id not in rec.TYPES:
         return ONE
+    items = rec.without_held(items, reviews)
     groups, loose = rec.records_of(items_with_added(items, reviews))
     if len(groups) < 2:
         return ONE
@@ -245,7 +247,7 @@ def built_from(canonical_type_id: str, items: list[dict[str, Any]], reviews: lis
     Accepting a value as it was read changes nothing here, unless another quantity then counts; a re-read or a decision
     that changes, adds or removes a value does. ``items``: the read's."""
 
-    merged = items_with_added(items, reviews)
+    merged = items_with_added(rec.without_held(items, reviews), reviews)
     resolved_of = {id(i): r for i, r in zip(merged, resolve_decisions(merged, reviews))}
     names = rec.record_fields(canonical_type_id) | {BASIS_FIELD}
     of_the_figure = rec.usage_fields(canonical_type_id) | {"activity_quantity", BASIS_FIELD}
@@ -287,7 +289,9 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
     (``reviews_for_latest_type``), oldest first; ``state``: see ``accepts_of``."""
 
     reviews = list(reviews)
-    records = group_reviewed_records(document, canonical_type_id, items, reviews, with_history)
+    every, items = items, rec.without_held(items, reviews)
+    records = group_reviewed_records(document, canonical_type_id, every, reviews, with_history)
+    held = {i.get("record_index") for i in every} - {i.get("record_index") for i in items}
     accepts = accepts_of(reviews, state, canonical_type_id) if canonical_type_id in rec.TYPES else []
     if not accepts:
         return Counted(records)
@@ -297,7 +301,7 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
         if total is None or total.built_from != built_from(canonical_type_id, items, reviews):
             return Counted(records)
         parts = group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews)
-        return _with_total(document, canonical_type_id, records, parts, total, with_history)
+        return _with_total(document, canonical_type_id, records, parts, total, with_history, held)
     merged = items_with_added(items, reviews)
     standing: dict[Any, set[str]] = {}
     for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
@@ -341,8 +345,9 @@ def accepts_on(accepts: Iterable[Accept], items: list[dict[str, Any]], reviews: 
 
 
 def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[ReviewedRecord],
-                parts: list[ReviewedRecord], total: Accept, with_history: bool) -> Counted:
-    waiting = [r for r in records if rec.is_turned_down(r) and rec.has_another_figure(r)]
+                parts: list[ReviewedRecord], total: Accept, with_history: bool, held: set[Any]) -> Counted:
+    waiting = [r for r in records if r.record_index in held
+               or (rec.is_turned_down(r) and rec.has_another_figure(r))]
     apart = {r.record_index for r in waiting}
     parts = [p for p in parts if p.record_index not in apart]
     pairs = [(dict(d["candidate_snapshot"]), Resolution(d, history=[d])) for d in total.values]

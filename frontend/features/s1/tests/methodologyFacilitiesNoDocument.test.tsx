@@ -69,3 +69,11 @@ describe("A facility no document names", () => {
     expect(await openPage({ ...review, facility_list: undefined, facility_shares: undefined }, settings)).toHaveLength(settings.facilities.length);
   });
 });
+
+describe("PRO-4: the consolidation approach says what it does to the list below", () => {
+  it("shows the hint under the approach when the facility list is on the page", async () => {
+    const { review, settings } = server.pending;
+    await openPage(review, settings);
+    expect(screen.getByText("↓ Sets the share of each facility below").closest('[data-field-id="consolidation_approach"]')).not.toBeNull();
+  });
+});

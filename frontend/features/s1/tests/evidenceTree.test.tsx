@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SignOffContext } from "../components/SignOff";
 
 const mocks = vi.hoisted(() => ({ byPath: {} as Record<string, unknown>, calls: [] as { path: string; options?: { method?: string; body?: unknown } }[] }));
 vi.mock("../../../lib/api", async (importOriginal) => ({
@@ -374,6 +375,26 @@ describe("the Evidence tree", () => {
     expect(optionsOf(within(dialog).getByLabelText("Move to"))).toContainEqual(expect.objectContaining({ value: PPA.key, label: "PPAs" }));
   });
 
+  it("offers the reviewer sign-off on a company-wide contractual line once its values are accepted (PRO-77)", async () => {
+    const PPA = line("s2:contractual:ppas:company", "Company-wide", { scope: "s2", category: "contractual", level2: "ppas", level2_label: "PPAs", anchor_kind: "company", anchor_id: "company", created_by_user: true });
+    const tree = structuredClone(TREE);
+    tree.lines.push(PPA);
+    tree.blocks.supporting.scopes[1].categories.push({
+      category: "contractual", label: "Contractual instruments", counts: counts(1, 2, 2),
+      level2s: [{ level2: "ppas", label: "PPAs", counts: counts(1, 2, 2), lines: [{ line: PPA, counts: counts(1, 2, 2), documents: [doc("ppa", { values: 2, accepted: 2 })] }] }],
+    });
+    mocks.byPath = { [TREE_PATH]: tree };
+    const post = vi.fn().mockResolvedValue({ target_type: "evidence_line", target_key: PPA.key, signed: true });
+    render(
+      <SignOffContext.Provider value={{ states: new Map(), readOnly: null, post, onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() }}>
+        <Harness />
+      </SignOffContext.Provider>
+    );
+    await expandAll();
+    fireEvent.click(screen.getByRole("button", { name: "Review PPAs: sign off as reviewer" }));
+    expect(post).toHaveBeenCalledWith({ type: "evidence_line", key: PPA.key }, "sign");
+  });
+
   it("keeps the Level 3 row of a contractual line that sits on a facility (PRO-122)", async () => {
     const onSite = line("s2:contractual:ppas:fac-kc01", "Kent solar", { scope: "s2", category: "contractual", level2: "ppas", level2_label: "PPAs" });
     const tree = structuredClone(TREE);
@@ -455,6 +476,19 @@ describe("the Evidence tree", () => {
         scope: "s1", category: "stationary", level2_label: "Natural gas", anchor_kind: "facility", anchor_id: "FAC-NW03", label: "North works",
       })
     );
+  });
+
+  it("PRO-55: with no facility list, the window's button opens Methodology review and says so", async () => {
+    const onOpenMethodology = vi.fn();
+    render(<Harness engagement={{ ...ENGAGEMENT, facilities: [] }} onOpenMethodology={onOpenMethodology} />);
+    await expandAll();
+    const category = screen.getByText("Purchased energy").closest("section") as HTMLElement;
+    fireEvent.click(within(category).getByRole("button", { name: "New fuel" }));
+    const dialog = screen.getByRole("dialog", { name: "New fuel" });
+    expect(dialog).toHaveTextContent("Accept the company's facility list in Methodology review first");
+    expect(within(dialog).queryByRole("button", { name: "Open Engagement setup" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open Methodology review" }));
+    expect(onOpenMethodology).toHaveBeenCalledTimes(1);
   });
 
   it("shows the server's message when a line is refused", async () => {
@@ -1952,6 +1986,8 @@ describe("Block 1 folders", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for GHG workbook.xlsx" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
     dialog = screen.getByRole("dialog");
+    // PRO-67: the block is named by its plain name.
+    expect(optionsOf(within(dialog).getByLabelText("Folder"))).toContainEqual(expect.objectContaining({ value: "", label: "Summary documents and workbook" }));
     pickOption(within(dialog).getByLabelText("Folder"), "");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("workbook", null));
@@ -1994,7 +2030,7 @@ describe("a summary document's row label", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it("says 1 fact for one, and Not read yet with the way to read it when there are none", async () => {
+  it("says 1 fact for one, and Not read yet with no Read link when there are none (PRO-58)", async () => {
     mocks.byPath[METHODOLOGY_PATH] = methodology([field("a", "workbook")]);
     const { unmount } = render(<Harness tab="summary" onOpenMethodology={vi.fn()} />);
     const row = await workbookRow();
@@ -2004,8 +2040,9 @@ describe("a summary document's row label", () => {
     mocks.byPath[METHODOLOGY_PATH] = methodology([field("a", "another-doc")]);
     render(<Harness tab="summary" onOpenMethodology={vi.fn()} />);
     const again = await workbookRow();
-    await waitFor(() => expect(again).toHaveTextContent("Not read yet · Read"));
-    expect(within(again).getByRole("button", { name: "Read GHG workbook.xlsx with Sustentra's AI" })).toBeInTheDocument();
+    await waitFor(() => expect(again).toHaveTextContent("Not read yet"));
+    expect(again).not.toHaveTextContent("Not read yet ·");
+    expect(within(again).queryByRole("button", { name: /^Read / })).toBeNull();
   });
 
   it("keeps the old wording when the read facts cannot be loaded, and never for a document with values", async () => {

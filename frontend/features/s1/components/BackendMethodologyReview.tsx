@@ -630,7 +630,10 @@ export function FieldRow({
   maxYear = new Date().getFullYear(),
   skipReason,
   onTyped,
+  hint,
 }: {
+  /** A fixed line under a table row's value. */
+  hint?: string | null;
   /** How the row is drawn: a list item (the document page's side panel), or a table body, or a factor or GWP table. */
   layout?: "list" | "table" | "factor" | "gwp";
   /** The year a `year` field can go up to: the year the reporting period ends. */
@@ -1065,6 +1068,7 @@ export function FieldRow({
           </th>
           <td className="s1-mb-valuecell">
             {selectNode ? valueCell : editable(def.kind === "multiselect" ? <span className="s1-mr-value">{valueCell}</span> : <ClampText>{valueCell}</ClampText>)}
+            {hint ? <div className="s1-mr-muted">{hint}</div> : null}
             {skipNote}
           </td>
           <td className="s1-mb-actionscell">
@@ -1367,6 +1371,7 @@ export function BackendMethodologyReview({
       followUp={followUp}
       maxYear={periodEnd}
       skipReason={skipped.get(def.fieldId)}
+      hint={facilities && def.fieldId === "consolidation_approach" ? "↓ Sets the share of each facility below" : null}
       onAct={act}
       onOpenDocument={onOpenDocument}
     />

@@ -1,13 +1,23 @@
 # Changelog
 
-## Rows missed by a usage table, and doubtful rows flagged (28 Dec 2026, PRO-137)
+## Rows a usage table missed are read, flagged, and count only once accepted by hand (28 Dec 2026, PRO-137)
 
-No migration, no new route, field, flag or screen text. A document already read keeps what is stored.
+No migration, no new route, field or screen text. One new flag code, `found_on_second_read`. A document already read keeps what is stored.
 
-- A file is read as before, then read a second time past rows with no figure and, after a Total, under a repeated header. The second reading is used only when it holds every figure of the first with the same value, unit, dates and site; otherwise the first stands whole.
-- Added rows: rows after a blank first month, past a blank in a table with no dates, past a blank month beside quarter rows, and a second block under its own header. A quarter left out before is now read unless it equals what the listed months of the same site, meter and other words add up to (a tenant billed by the quarter, say).
-- Flagged `possible_double_count` (Accept all leaves it for the reviewer): a quarter row with months of its quarter listed, and a line under a Total that names a payment, fee, balance, deposit, refund, interest or tax, or shows money in the usage column. It is read, not dropped. A site or a note with one of those words is flagged too.
-- Unchanged: quarter rows that were read beside their months are still read (now flagged); year rows are read and not flagged.
+- A file is read as before. Where that reading met a row with no figure, a repeated header after a Total, or left a quarter row out, it is read a second time. The second reading is used only when it holds every record of the first with the same values, units, dates and site, and those keep their flags.
+- Every row the second reading adds is flagged `possible_double_count` and `found_on_second_read`, whatever it says: it can be last year's month, a repeated table, a payment or a total line.
+- An added row is in no total until a person accepts that row itself. "Accept all" never takes it, with `include_flagged` or without. `GET`/`PUT .../documents/{document_id}/record` and its `accept` leave it out of the record and list its number in `other_records`.
+- Accepting an added row ends an accepted total of that document, as adding any record does: Accept the record again and the total holds it.
+- The second reading is not made when the first held the file or read no figure, or for a file of more than 10,000 rows (a note on the read says rows after a blank one may not have been read).
+- A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
+
+## Initials from Setup on every stamp (PRO-76, 28 Dec 2026)
+
+No migration, no new route. New fields only; no stored figure or decision changes.
+
+- `GET`/`PUT .../documents/{document_id}/record` and its `accept`: `accepted.initials`.
+- `GET .../calculation-lines/{line_key}/schedule`: `accepted_values.rows[].accepted_by.initials`, `rows[].saved_by.initials`, `history[].actor_initials` (not on the `extracted` entry).
+- They are the initials Setup gives the person (found by e-mail, else by exact name), else worked from the name. An Accept stores them, as a sign-off does; an earlier Accept is looked up when read.
 
 ## A gas table in CCF and therms is one quantity a row (PRO-144, 28 Dec 2026)
 
@@ -18,6 +28,15 @@ No migration, no new route, field or flag. A document already read keeps what is
 - Before, each row could be read twice, once from each column, and the document's total added both.
 - On such a table the site is the name printed at the start of the service address, where the only other name is the customer's.
 - A table that does not prove it is read as before.
+
+## A bill's meter table is read per meter (PRO-144, 28 Dec 2026)
+
+No migration, no new route, field or flag. A document already read keeps what is stored.
+
+- A table of meter, readings and kWh used gives one reading per meter, each with its meter number; a printed total is not one of them. The document's record is their total. Two such tables, each under its own site name and address, give each meter that site's name, address, account and dates.
+- Before, such a bill could be read from its usage-history table, or as one site's subtotal.
+- The table is used only where the usual read is whole and off. Unchanged: a bill held today; one already read as each meter or their total; one with figures in thousands, spaced for thousands or "x 1000"; a meter table with any other column (site, address, account, dates); and one with usage the meter table does not account for. With two meter tables, a bill that labels its site ("Service address") or a pay-to or mailing address is also read as before.
+- On such a bill a facility or supplier is no longer taken from a charge or payment line printed level with a side column; it is left empty.
 
 ## A usage row with no quantity no longer ends the table (28 Dec 2026)
 

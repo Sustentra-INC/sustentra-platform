@@ -1,5 +1,5 @@
 """A second reading of a usage table (past rows with no figure, under a repeated header) only ever adds to the first;
-doubtful lines under a Total, and quarter rows beside their months, are flagged for the reviewer."""
+every row it adds, and quarter rows beside their months, are flagged for the reviewer."""
 
 from __future__ import annotations
 
@@ -36,14 +36,6 @@ def _head(kind: str) -> list[object]:
 
 def _month(q: int, value: object, year: int = 2025) -> list[object]:
     return [f"{year}-{q:02d}-01", f"{year}-{q:02d}-28", value]
-
-
-@pytest.mark.parametrize("line", ["Payment received", "Late fee", "Balance forward", "Deposit", "Sales tax", "$120"])
-def test_a_doubtful_line_under_the_total_is_read_and_flagged(tmp_path: Path, line: str) -> None:
-    rows = [_head("gas"), _month(1, 100), _month(2, 110), _month(3, 120), ["Total", "", 330],
-            ["2025-04-05", "", line] if line.startswith("$") else [line, "2025-04-05", 120]]
-    assert _values("gas", tmp_path, rows) == [100, 110, 120, 120]
-    assert _counted("gas", tmp_path, rows) == [100, 110, 120]
 
 
 @pytest.mark.parametrize("figure", [120, -40])
@@ -95,8 +87,10 @@ def test_quarter_rows_beside_their_months_are_not_counted_again(tmp_path: Path, 
 
 @pytest.mark.parametrize("kind", list(KINDS))
 def test_a_blank_month_beside_quarter_rows_stays_and_reading_goes_on(tmp_path: Path, kind: str) -> None:
-    values = _counted(kind, tmp_path, _with_quarters(kind, "Month", blank=(6,)))
-    assert values == [100] * 5 + [None] + [100] * 6
+    rows = _with_quarters(kind, "Month", blank=(6,))
+    found = _values(kind, tmp_path, rows)
+    assert found[:8] == [100, 100, 100, 300, 100, 100, None, 200] and len(found) == 16
+    assert _counted(kind, tmp_path, rows) == [100] * 5 + [None]  # what comes after waits for the reviewer
 
 
 def test_a_quarter_or_year_whose_months_are_not_listed_is_read(tmp_path: Path) -> None:
@@ -138,6 +132,17 @@ def test_a_second_block_of_months_under_its_own_header_is_read(tmp_path: Path) -
     months = [[_named(q), 100, "$5"] for q in (1, 2, 3)]
     rows = [head, *months, ["Subtotal", 300, ""], head, *months]
     assert _values("gas", tmp_path, rows) == [100] * 6
+    assert _counted("gas", tmp_path, rows) == [100] * 3
+
+
+@pytest.mark.parametrize("year", [2024, 2025])
+def test_last_years_or_the_same_table_again_is_flagged(tmp_path: Path, year: int) -> None:
+    head = ["Month", "Usage (therms)", "Cost"]
+    block = [[date(year, q, 1).strftime("%B %Y"), 90, "$5"] for q in (1, 2, 3)]
+    first = [[_named(q), 100, "$5"] for q in (1, 2, 3)]
+    rows = [head, *first, ["Total", 300, "$15"], head, *block, ["Total", 270, "$15"]]
+    assert _counted("gas", tmp_path, rows) == [100] * 3
+    assert _values("gas", tmp_path, rows) == [100] * 3 + [90] * 3
 
 
 @pytest.mark.parametrize("first", ["H1", "M-1", "Main"])
@@ -210,7 +215,8 @@ def test_quarters_beside_months_with_invoice_numbers_and_a_blank_month(tmp_path:
         rows.append([_named(month), "" if month == 5 else 100, f"INV-{month}"])
         if month % 3 == 0:
             rows.append([f"Q{month // 3} 2025", 200 if month == 6 else 300, ""])
-    assert _counted("gas", tmp_path, rows) == [100] * 4 + [None] + [100] * 7
+    assert _counted("gas", tmp_path, rows) == [100] * 4 + [None, 100]  # what comes after waits for the reviewer
+    assert len(_values("gas", tmp_path, rows)) == 16
 
 
 def test_a_site_named_like_the_weather_is_a_site(tmp_path: Path) -> None:
@@ -251,17 +257,25 @@ def _random_table(seed: int) -> tuple[str, str, list[list[object]]]:
 @pytest.mark.parametrize("start", range(0, 300, 25))
 def test_nothing_the_first_reading_has_is_lost_or_changed(tmp_path: Path, start: int,
                                                           monkeypatch: pytest.MonkeyPatch) -> None:
-    """The first reading is the one made with ``_reads_on`` off; the reader as used must hold all of it."""
+    """The first reading is the one made with ``_reads_on`` off; the reader as used holds all of it, with the same
+    flags, and flags every record it adds."""
 
     read = StationaryCombustionExtractor.extract
     compared: list[int] = []
 
     def checked(self: StationaryCombustionExtractor, *args: Any) -> Any:
-        first = copy.copy(self)._extract_document(*args)
+        alone = copy.copy(self)._extract_document(*args)
         outcome = read(self, *args)
-        lost = self._figures(first) - self._figures(outcome)
-        assert not lost, lost
-        compared.append(sum(self._figures(first).values()))
+        first = [(key or self._said(values), values) for key, values in self._by_record(alone)]
+        for key, values in self._by_record(outcome):
+            same = next((pair for pair in first if pair[0] == (key or self._said(values))), None)
+            if same is None:
+                assert all("possible_double_count" in c["validation_flags"] for c in values), values
+                continue
+            first.remove(same)
+            assert [sorted(c["validation_flags"]) for c in values] == [sorted(c["validation_flags"]) for c in same[1]]
+        assert not first, first
+        compared.append(len(self._by_record(alone)))
         return outcome
 
     monkeypatch.setattr(StationaryCombustionExtractor, "extract", checked)  # electricity and thermal inherit it
