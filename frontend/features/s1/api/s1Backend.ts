@@ -2,6 +2,7 @@ import { CATEGORY_LOCK_ERRORS } from "../utils/lockedCategories";
 import { api, ApiError, apiPath, resetSharedReads } from "../../../lib/api";
 import { lastRealm, signInPath } from "../../auth/lastRealm";
 import { mapBackendDocumentToEvidenceItem, type BackendDocumentLike } from "../adapters/evidenceAdapter";
+import { UNIT_FIELDS } from "../adapters/reviewValueAdapter";
 import {
   decodeReviewCandidateToken,
   mapBackendCandidateToExtractedField,
@@ -63,6 +64,8 @@ export interface BackendReviewDecision {
   /** B-1: where the reviewer put the value; a hand-made value carries `reviewer_entered`. */
   reviewed_location?: ReviewedLocation | null;
   reviewer_entered?: boolean;
+  /** Set on a decision a reviewer has since taken back. */
+  removed_by_decision_id?: string;
   /** A record or field the read missed, built by hand (it has no card in the extraction result). */
   added_by_reviewer?: boolean;
   added_record?: string | null;
@@ -158,30 +161,43 @@ export function fieldsFromExtraction(
 }
 
 /** The records and fields the read missed that a reviewer added by hand: no card in the extraction result, so each is
- *  built from its live decision (`reviewer_entered`, `added_by_reviewer`) and its candidate snapshot. A taking back
+ *  built, whatever was decided on it last, from its live decision (`reviewer_entered`, `added_by_reviewer`) and its candidate snapshot. A taking back
  *  (`retracted`) and anything that is not live draw nothing. */
 export function handAddedFields(reviews: BackendReviewDecision[], canonicalTypeId: string | null): ExtractedField[] {
   const out: ExtractedField[] = [];
   for (const review of reviews) {
     if (review.decision === "retracted" || review.document_total || !review.live || !review.reviewer_entered || !review.added_by_reviewer) continue;
     const snapshot = review.candidate_snapshot;
-    if (!snapshot || review.reviewed_value === null || review.reviewed_value === undefined) continue;
-    const base = mapBackendCandidateToExtractedField({ ...snapshot, candidate_id: review.candidate_id }, canonicalTypeId);
-    out.push({
+    const edited = review.decision === "edited";
+    if (!snapshot || (edited && (review.reviewed_value === null || review.reviewed_value === undefined))) continue;
+    // The unit it was first added with stands in for a later one only on a field that has units: elsewhere it was a
+    // slip, and clearing it must stick.
+    const unit = UNIT_FIELDS.has(snapshot.field_name ?? "") ? snapshot.unit ?? null : null;
+    const base = mapBackendCandidateToExtractedField({ ...snapshot, candidate_id: review.candidate_id, unit }, canonicalTypeId);
+    // Remove takes back a value as it was entered or corrected, so an accepted one names the last of those.
+    const entered = edited
+      ? review
+      : reviews.filter((r) => r.candidate_id === review.candidate_id && r.decision === "edited" && r.reviewer_entered && !r.removed_by_decision_id).at(-1);
+    const shared = {
       ...base,
-      value: null,
-      fieldState: "populated",
-      correctedValue: String(review.reviewed_value),
-      correctedUnit: review.reviewed_unit ?? snapshot.unit ?? null,
-      reviewStatus: "keyed_by_reviewer",
-      reviewedBy: review.reviewer_id ?? null,
-      reviewedAt: review.reviewed_at ?? null,
+      fieldState: "populated" as const,
       recordIndex: review.record_index_now ?? base.recordIndex ?? null,
       reviewedLocation: review.reviewed_location ?? null,
       addedByHand: true,
       addedRecord: review.added_record ?? null,
-      ...(review.review_decision_id ? { addedDecisionId: review.review_decision_id } : {}),
-    });
+      ...(entered?.review_decision_id ? { addedDecisionId: entered.review_decision_id } : {}),
+    };
+    const who = { reviewedBy: review.reviewer_id ?? null, reviewedAt: review.reviewed_at ?? null };
+    if (edited) {
+      out.push({ ...shared, ...who, value: null, correctedValue: String(review.reviewed_value), correctedUnit: review.reviewed_unit ?? unit, reviewStatus: "keyed_by_reviewer" });
+    } else if (review.decision === "accepted") {
+      out.push({ ...shared, ...who, unit: review.reviewed_unit ?? unit, reviewStatus: "accepted" });
+    } else if (review.decision === "rejected") {
+      // The value shown is the one first entered: the one Accept brings back.
+      out.push({ ...shared, ...who, reviewStatus: "rejected", rejectionReason: review.reviewer_note ?? null, placementBlocked: true });
+    } else {
+      out.push({ ...shared, placementBlocked: true });
+    }
   }
   return out;
 }

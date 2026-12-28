@@ -17,7 +17,8 @@ from fastapi.testclient import TestClient
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.review_bulk_service import candidate_of
 from backend.app.services.review_decision_service import UNIT_LEFT_OUT
-from backend.tests.added_values_support import EVIDENCE, gas_bill_items
+from backend.app.services.reviewed_evidence import group_reviewed_records
+from backend.tests.added_values_support import DOCUMENT, EVIDENCE, gas_bill_items
 from backend.tests.api.test_added_values import URL, Env, _co2, add, client, env  # noqa: F401
 
 ROUTES = ["review", "added-values"]
@@ -117,6 +118,46 @@ def test_a_field_with_no_unit_never_asks(env: Env, client: TestClient, read: lis
     assert plant["field_name"] == "facility_name"
     ok(edit(client, route, plant, "Kent Cannery", None))
     ok(edit(client, route, plant, "Kansas City Plant", None))
+
+
+def _unit_of(env: Env, field: str) -> str | None:  # noqa: F811
+    items = env.store.results[DOCUMENT][-1]["items"]
+    record = group_reviewed_records(env.document, "CT-S1-FUELQTY", items, env.saved())[0]
+    return record.fields[field].unit
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_stored_unit_on_a_field_that_has_none_can_be_cleared(
+        env: Env, client: TestClient, read: list[dict], route: str) -> None:  # noqa: F811
+    plant = read[5]
+    ok(edit(client, "review", plant, "Kent Cannery", "therms"))
+    assert ok(edit(client, route, plant, "Kent Cannery", None))["reviewed_unit"] is None
+    assert _unit_of(env, "facility_name") is None
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_value_added_by_hand_with_a_stray_unit_can_be_cleared(
+        env: Env, client: TestClient, read: list[dict], route: str) -> None:  # noqa: F811
+    added = ok(client.post(URL, json={"field_name": "alternate_quantity", "value": "1037", "unit": "therms",
+                                      "location": None}))
+    quantity = added["candidate_snapshot"]
+    assert edit(client, "review", quantity, "1038", None).status_code == 200  # the first unit is the candidate's own
+    ok(edit(client, "added-values", quantity, "1037", "MMBtu"))
+    assert edit(client, route, quantity, "1038", None).status_code == 422  # a quantity still asks
+
+    stray = ok(client.post(URL, json={"field_name": "account_number", "value": "A-1", "unit": "therms",
+                                      "location": None}))["candidate_snapshot"]
+    assert ok(edit(client, route, stray, "A-1", None))["reviewed_unit"] is None
+    assert _unit_of(env, "account_number") is None
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_field_not_listed_that_the_read_gave_a_unit_still_asks(
+        env: Env, client: TestClient, read: list[dict], route: str) -> None:  # noqa: F811
+    read[5]["unit"] = "site"
+    env.store.results[read[5]["document_id"]][-1]["items"][5]["unit"] = "site"
+    ok(edit(client, "review", read[5], "Kent Cannery", "yard"))
+    assert edit(client, route, read[5], "Kent Cannery", None).status_code == 422
 
 
 def test_the_pages_list_of_unit_fields_is_the_backends() -> None:

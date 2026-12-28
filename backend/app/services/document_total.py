@@ -11,9 +11,9 @@ back never changes a decision on a value the read made. ``counted`` is the one a
 * it does not stand, or there is none: every record the read made (or a reviewer added) counts on its own once accepted.
 
 The total stands only while the document still is what was accepted: its values as they stand are the ones the total was
-built from (``built_from``), and its records are still on one place and one fuel (``shape``). A re-read that adds, changes
-or removes a figure, a record a reviewer adds, or a facility added to Setup that parts the records, each end that by
-themselves: nothing has to be written for the total to stop counting, and the records wait for review again.
+built from (``built_from``), and its records are still on one place, one fuel and one calculation line (``shape``). A re-read that
+adds, changes or removes a figure, a record a reviewer adds, or a facility added to Setup or a split of the lines that
+parts the records, each end that by themselves: nothing has to be written for the total to stop counting, and the records wait for review again.
 
 Everything one Accept writes carries one ``accept_id``, in one transaction, and its first decision holds the sign-off
 (``accept``). So the Accept is found, held and taken back from the decisions alone.
@@ -32,6 +32,7 @@ from typing import Any
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
+from backend.app.services import line_plan
 from backend.app.services.bill_alternate import BASIS_FIELD
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
@@ -69,6 +70,7 @@ class Placing:
     vehicle_groups: list[dict[str, Any]] = field(default_factory=list)
     fuel_choices: dict[str, str] = field(default_factory=dict)
     company: str | None = None
+    plan: line_plan.LinePlan | None = None  # the calculation lines the documents show (PRO-97)
 
     @classmethod
     def of(cls, engagement: dict[str, Any] | None, decisions: dict[str, dict[str, Any]] | None,
@@ -78,11 +80,12 @@ class Placing:
         settings = (engagement or {}).get("settings") or {}
         inputs = parse_inputs(settings)
         return cls(reference, setup_facilities(settings), decisions or {}, inputs.vehicle_groups, inputs.fuel_choices,
-                   (engagement or {}).get("client_name"))
+                   (engagement or {}).get("client_name"), line_plan.read_plan(settings))
 
     def place(self, record: ReviewedRecord) -> cl.RecordPlacement:
         return cl.place_record(record, ref=self.reference(), facilities=self.facilities, decisions=self.decisions,
-                               vehicle_groups=self.vehicle_groups, fuel_choices=self.fuel_choices, company=self.company)
+                               vehicle_groups=self.vehicle_groups, fuel_choices=self.fuel_choices, company=self.company,
+                               plan=self.plan)
 
 
 @dataclass
@@ -184,7 +187,8 @@ def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str
     """``ONE``, ``TOTAL`` or ``SEPARATE``. The places are those of the values the reviewer sees, so a facility or fuel
     that Sustentra's AI read and nobody has decided yet parts the records as an accepted one does. A record that is on no
     facility is never added to one that is (its figure would be counted there), nor one with no fuel to one that has a
-    fuel. ``items``: the read's."""
+    fuel. Records the line plan puts on different lines are apart too (PRO-97): a total is on one line. ``items``: the
+    read's."""
 
     if canonical_type_id not in rec.TYPES:
         return ONE
@@ -193,6 +197,7 @@ def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str
         return ONE
     sites: set[Any] = set()
     fuels: set[Any] = set()
+    lines: set[Any] = set()
     on_a_site = on_none = no_fuel = False
     for record in group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews):
         if loose and record.record_index is None:  # fields of the whole document: no figure of their own
@@ -200,6 +205,7 @@ def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str
         placed = placing.place(record)
         if placed.category and placed.level2:
             fuels.add((placed.category, placed.level2))
+            lines.add((placed.anchor_kind, placed.anchor_id))
         elif text := _words(record.for_placement(rec.TYPES[canonical_type_id]["fuel"])):
             fuels.add(text)
         else:
@@ -211,7 +217,7 @@ def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str
         on_none = True
         if any(named := tuple(_words(record.for_placement(n)) for n in ("facility_name", "service_address"))):
             sites.add(named)
-    apart = len(sites) > 1 or len(fuels) > 1 or (on_a_site and on_none) or (bool(fuels) and no_fuel)
+    apart = len(sites) > 1 or len(fuels) > 1 or len(lines) > 1 or (on_a_site and on_none) or (bool(fuels) and no_fuel)
     return SEPARATE if apart else TOTAL
 
 

@@ -334,7 +334,7 @@ function PageAddForm({
           value={fieldName}
           onChange={(next) => {
             setFieldName(next);
-            fieldPicked();
+            fieldPicked(fields.find((f) => f.fieldName === next));
           }}
           options={fields.map((f) => ({ value: f.fieldName, label: f.label }))}
           labelId="pageadd-what"

@@ -112,8 +112,8 @@ export function acceptRecord(engagementId: string, documentId: string, version: 
   return answered(api<RecordAnswer>(`${base(engagementId, documentId)}/accept`, { method: "POST", body: { version } }));
 }
 
-export function undoAcceptRecord(engagementId: string, documentId: string): Promise<RecordAnswer> {
-  return answered(api<RecordAnswer>(`${base(engagementId, documentId)}/undo-accept`, { method: "POST" }));
+export function undoAcceptRecord(engagementId: string, documentId: string, version: string): Promise<RecordAnswer> {
+  return answered(api<RecordAnswer>(`${base(engagementId, documentId)}/undo-accept`, { method: "POST", body: { version } }));
 }
 
 /** The code of a refusal: `{"detail": "<code>"}` or `{"detail": {"code": "<code>", …}}`. */

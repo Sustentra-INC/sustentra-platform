@@ -408,8 +408,8 @@ def test_mobile_fuel_receipts_sum_per_fuel_and_skip_other_years() -> None:
     # BE-11k. Before: 40 + 60 = 100 gal (the 500 gal of 2024-12-30 left out), 1.021 t. After: all accepted, 600 gal.
     assert lines["Diesel Fuel"]["mass_t"]["CO2"] == pytest.approx(600 * 10.21 / 1000, rel=1e-12)  # Table 2: 6.126 t
     assert lines["Motor Gasoline"]["mass_t"]["CO2"] == pytest.approx(15 * 8.78 / 1000)
-    # receipts carry no vehicle type / model year / distance: CH4 and N2O need vehicle groups
-    assert "ch4_n2o_need_vehicle_groups" in result["categories"]["mobile_combustion"]["flags"]
+    # receipts carry no vehicle type / model year / distance: CH4 and N2O need each record's vehicle data (PRO-97)
+    assert "ch4_n2o_need_vehicle_data" in result["categories"]["mobile_combustion"]["flags"]
     assert _by_key(result)["mobile_combustion_total"]["recalculated"] == pytest.approx(
         result["categories"]["mobile_combustion"]["total_co2e"])
 

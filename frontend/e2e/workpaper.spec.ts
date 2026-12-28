@@ -30,8 +30,8 @@ const WORKBOOK_NAME = "Harborview_GHG_inventory_2024.xlsx";
 const WORKBOOK = path.join(__dirname, "fixtures", WORKBOOK_NAME);
 const FACILITY = "Harborview Cold Storage LLC";
 const ADDRESS = "210 Dock Street, Erie, PA 16507";
-// PRO-96: a system line is named by its facility, under a fuel folder named by the fuel.
-const LINE = FACILITY;
+// PRO-97: with no line plan a fuel has one Company-wide line, under a fuel folder named by the fuel.
+const LINE = "Company-wide";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -138,7 +138,7 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     await uploadAndRead(page, BILL, BILL_NAME);
   });
 
-  await test.step("the bill is filed on the facility's natural gas line", async () => {
+  await test.step("the bill is filed on the company-wide natural gas line", async () => {
     await expect(page.getByText("1 document", { exact: true }).first()).toBeVisible();
     await page.getByRole("button", { name: LINE, exact: true }).first().click();
     await page.getByRole("button", { name: BILL_NAME, exact: true }).click();
@@ -189,6 +189,8 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     // 128.4 MMBtu x 53.06 kg CO2/MMBtu (EPA 2025, natural gas) plus CH4 and N2O: about 6.8 tCO2e.
     // The line is in the panel its row opens.
     await page.getByRole("region", { name: "Reported vs recomputed" }).getByRole("button", { name: /^natural gas$/i }).click();
-    await expect(page.getByRole("region", { name: "Scope 1 › Stationary combustion by line" }).getByRole("row").nth(1)).toContainText("6.8");
+    const row = page.getByRole("region", { name: "Scope 1 › Stationary combustion by line" }).getByRole("row").nth(1);
+    await expect(row).toContainText(LINE);
+    await expect(row).toContainText("6.8");
   });
 });

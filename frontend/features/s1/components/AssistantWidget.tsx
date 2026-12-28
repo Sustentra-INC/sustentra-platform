@@ -145,7 +145,7 @@ export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[
       "Recalculation uses reviewed values only, following the equations in the GHG Required Data workbook.",
       "Each scope total that can be compared says above materiality, below materiality or agrees. Not entered: the client's reported figure has not been entered. Incomplete: evidence is still open, or a category is not in scope, so the total is not compared. Not in scope: left out in Engagement setup. Not calculated yet: Sustentra does not calculate it yet.",
       "Open a row to see its calculation: the formula, each input with its source document, and each factor with its EPA table and row.",
-      "Grid regions are set on each facility and the GWP set on Methodology review; vehicle groups are in Engagement setup.",
+      "Grid regions are set on each facility and the GWP set on Methodology review.",
       "A fuel choice, refrigerant GWP, steam heat content, renewable energy certificates or a missing reported total is entered beside the Verification row that needs it.",
     ],
   },
@@ -177,7 +177,7 @@ export const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["scope 1", "combustion", "gas", "diesel", "fuel", "vehicle"],
     answer:
-      "Scope 1 is direct emissions. Fuel burned on site and vehicle fuel are recalculated from reviewed bills and fuel records; refrigerants and fire-suppression gases from reviewed service records. Vehicle CH₄ and N₂O are added once you enter vehicle groups in Engagement setup: on-road vehicles by distance and model year, non-road equipment by the fuel it used. Process emissions are not recalculated yet.",
+      "Scope 1 is direct emissions. Fuel burned on site and vehicle fuel are recalculated from reviewed bills and fuel records; refrigerants and fire-suppression gases from reviewed service records. Process emissions are not recalculated yet.",
   },
   {
     keys: ["refrigerant", "fugitive", "hfc", "r-22", "r-410a", "fire suppression"],

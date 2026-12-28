@@ -302,6 +302,11 @@ export function formatSignedTonnes(value: number): string {
 }
 
 /** A fraction as a percentage with one decimal; signed adds + or − (none on 0.0%). */
+/** A line's consolidated share as shown: two decimals at most (the figure itself is not rounded); empty when unknown. */
+export function formatShare(value: number | null | undefined): string {
+  return value === null || value === undefined ? "—" : `${Number(value.toFixed(2))}%`;
+}
+
 export function formatPercent(fraction: number, signed = false): string {
   const tenths = Math.round(fraction * 1000);
   const text = `${(Math.abs(tenths) / 10).toFixed(1)}%`;

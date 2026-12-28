@@ -783,8 +783,30 @@ def upgraded(canonical_type_id: str, draft: dict[str, Any]) -> dict[str, Any]:
     return {**draft, "other_values": others, "reference": [p for p in draft["reference"] if p not in moved]}
 
 
+UNREADABLE_UNIT = "The calculation can't read this unit. Correct the unit first."  # said of a unit that is there
+
+
+def unreadable_unit(canonical_type_id: str, unit: Any) -> bool:
+    """Whether a quantity in this unit would count nothing: the calculation reads no unit in it, or for electricity
+    neither kWh nor MWh. No unit at all is not this: that is an empty field."""
+
+    if canonical_type_id not in TYPES or _blank(unit):
+        return False
+    found = fuel_units.unit_named(str(unit))
+    return found not in ("kWh", "MWh") if canonical_type_id == ELECTRICITY else found is None
+
+
+def unreadable_value(canonical_type_id: str, field_name: str, value: Any, unit: Any) -> bool:
+    """``unreadable_unit`` of one value: a quantity's own unit, or the unit field's value."""
+
+    if field_name == "activity_unit":
+        return unreadable_unit(canonical_type_id, value)
+    return field_name in ("activity_quantity", ALTERNATE_FIELD) and unreadable_unit(canonical_type_id, unit)
+
+
 def missing_fields(record: dict[str, Any], canonical_type_id: str) -> list[str]:
-    """What Accept needs and the record lacks (sheet rows 18-22 and the mockup): the Level 2 (Scope 1), the period's two
+    """What Accept needs and the record lacks (a quantity's unit the calculation can't read is lacking too)
+    (sheet rows 18-22 and the mockup): the Level 2 (Scope 1), the period's two
     dates or the date, the quantity's number and unit (not where a mobile record holds a distance instead), the second
     quantity's number and unit when it is shown, and each other value's label and value (number and unit when it has a
     unit). Reference information and the description are not required."""
@@ -802,7 +824,8 @@ def missing_fields(record: dict[str, Any], canonical_type_id: str) -> list[str]:
         pair = record[name]
         if pair is None or (name == "quantity" and distance and pair["number"] is None):
             continue
-        out += [f"{name}.{part}" for part in ("number", "unit") if pair[part] is None]
+        out += [f"{name}.{part}" for part in ("number", "unit")
+                if pair[part] is None or (part == "unit" and unreadable_unit(canonical_type_id, pair[part]))]
     for one in record["other_values"]:
         if one["label"] is None:
             out.append(f"other_values.{one['id']}.label")

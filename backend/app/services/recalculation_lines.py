@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 from collections.abc import Callable, Mapping
 
@@ -43,7 +43,7 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services import calculation_lines as cl
 from backend.app.services import consolidation_basis as basis
 from backend.app.services import category_lock
-from backend.app.services import ef_source, scope2_source
+from backend.app.services import ef_source, line_plan, line_shares, scope2_source, vehicle_data
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
@@ -101,6 +101,8 @@ class DecidedLine:
     figures: Figures
     before: dict[str, Any] = field(default_factory=dict)
     source: str | None = None  # the emission factor source its run is on (stationary and mobile)
+    # PRO-97, electricity at several facilities: each run's (sub, mass by gas, MWh) as calculated
+    runs: list[tuple[tuple[str, ...], dict[str, float], float]] = field(default_factory=list)
     # a fugitive line's decisions worked again without its component GWPs, for when those are not counted
     without_gwps: Callable[[], Decided] | None = None
 
@@ -118,10 +120,14 @@ class DecidedLine:
         results["gas_co2e_t"] = {g: figures.gas_co2e_t.get(g, results["gas_co2e_t"].get(g, 0.0)) for g in calc.GASES}
         results["sum_co2e_t"], results["total_co2e_t"] = figures.sum_co2e_t, figures.total_co2e_t
         results["biogenic_co2_t"] = figures.biogenic_co2_t
+        if figures.row_share_pct is not None:  # PRO-97: a shared line's records were changed
+            out["consolidated_share_pct"] = figures.row_share_pct
         if figures.share_pct is not None:  # PRO-114: the consolidated share a reviewer entered for the line
             out["consolidated_share_pct"] = figures.share_pct
             out["consolidated_share_source"] = {"kind": "entered", "field": "share"}
-        if self.family == "stationary":
+        if figures.share_adjusted is not None:  # PRO-97: a line of two parts, each after its own share
+            results["share_adjusted"] = figures.share_adjusted
+        elif self.family == "stationary":
             results["share_adjusted"] = share_adjusted(
                 results["mass_t"], results["gas_co2e_t"], float(out["consolidated_share_pct"]),
                 results["biogenic_co2_t"])
@@ -146,8 +152,11 @@ class DecidedLine:
             own["activity"] = {**own["activity"], "quantity": figures.activity_total}
             if figures.step2_factor is not None:
                 own["factor"] = figures.step2_factor
+        seen: dict[str, int] = {}
         for row in rows:
-            worked = figures.rows.get(row["gas"])
+            seen[row["gas"]] = seen.get(row["gas"], 0) + 1  # one row per gas and run
+            nth = seen[row["gas"]]
+            worked = figures.rows.get(row["gas"] if nth == 1 else f"{row['gas']}#{nth}")
             if worked is None:
                 continue
             row["activity"]["value"], row["ef"]["value"] = worked["activity"], worked["ef"]
@@ -242,6 +251,11 @@ class Built:
     # for the recalculation to count among its needs_input before it totals.
     share_items: list[dict[str, Any]] = field(default_factory=list)
     sources: dict[int, str] = field(default_factory=dict)  # ``id(line)`` -> the source a stationary line is on
+    # PRO-97: lines holding several facilities' bills (``line_shares``). ``run_shares``: ``id(line)`` -> [(sub, mass,
+    # biogenic CO2, share)] for one with more than one calculator run; ``unfigured``: those that show no figure.
+    run_shares: dict[int, list[tuple[tuple[str, ...], dict[str, float], float, float]]] = field(default_factory=dict)
+    unfigured: set[int] = field(default_factory=set)
+    per_record: set[int] = field(default_factory=set)  # lines whose CH4 and N2O come from each record
 
 
 _DIMENSION_RANK = {"MMBtu": 0, "gal": 1, "scf": 1, "short_ton": 2}  # energy first, then volume, then mass
@@ -361,6 +375,13 @@ class _Builder:
         self.needs_input: list[dict[str, Any]] = []
         self.parts: dict[int, list[tuple[tuple[str, ...], dict[str, float], float]]] = {}
         self.sources: dict[int, str] = {}
+        self.accepted: Mapping[str, Any] | None = inputs.consolidation_basis
+        self.bill_shares: dict[int, float] = {}  # ``id(record)`` -> its share, for bills on a shared line
+        self.run_shares: dict[int, list[tuple[tuple[str, ...], dict[str, float], float, float]]] = {}
+        # ``id(line)`` -> Step 1 row id -> (its calculator run, its bill's share)
+        self.row_info: dict[int, dict[str, tuple[int, float]]] = {}
+        self.per_record: set[int] = set()
+        self.unsplit: set[str] = set()  # line keys whose bills' shares could not be worked into one figure
         # (fuel, base) -> everything the category counted of it, to tell a line that holds all of a fuel
         self.fuel_totals: dict[tuple[str, ...], float] = {}
         for c in ledger.contributions:
@@ -484,8 +505,9 @@ class _Builder:
                     item.heat_content = calc.Measure(float(hhv or 0), f"MMBtu per {base}")
             result = calc.stationary_combustion([item], self.ref, gwp_set=gwp_set).lines[0]
         else:
+            groups = vehicle_data.combined(g for c in contribs if c.per_record for g in c.vehicles) or ([group] if group else [])
             result = calc.mobile_combustion(
-                [calc.MobileFuel(fuel, calc.Measure(quantity, base), vehicle_groups=[group] if group else [])],
+                [calc.MobileFuel(fuel, calc.Measure(quantity, base), vehicle_groups=groups)],
                 self.ref, gwp_set=gwp_set).lines[0]
         rows = _fuel_rows(result, self.gwp, family == "mobile")
         first = next((r for r in rows if r["gas"] == "CO2"), None)
@@ -510,10 +532,12 @@ class _Builder:
         and it shows no figure. Counted in no category (``Ledger.no_figure``)."""
 
         line = bucket.line
+        together = {c.sub for c in bucket.contribs} if bucket.family == "electricity" and self.shared(bucket) else None
         first = bucket.contribs[0].sub if bucket.contribs else ("",)
         base = "MWh" if bucket.family == "electricity" else (first[1] if len(first) > 1 else "MMBtu")
         try:
-            step1 = self._step1(bucket, _Sub(first, [], None, base, 0.0))  # type: ignore[arg-type]
+            step1 = self._step1(bucket, _Sub(first, [], None, base, 0.0),  # type: ignore[arg-type]
+                                together=together)
         except (fuel_units.UnitError, KeyError, IndexError, ValueError):  # units that do not add (steam by weight)
             step1 = {"rows": [{"period_start": _iso(c.start), "period_end": _iso(c.end or c.start),
                                "document_id": c.record.document_id, "file_name": c.record.file_name,
@@ -538,6 +562,51 @@ class _Builder:
             "reported_total_co2e_t": self.inputs.reported_lines.get(line.key) if line else None,
             "difference_t": None, "difference_pct_of_base": None, "status": why, "reason": why,
             "flags": [why], "inputs_incomplete": True}
+
+    # --- a line holding several facilities' bills (PRO-97) ----------------------------------------------
+    @staticmethod
+    def shared(bucket: _Bucket) -> bool:
+        return bucket.line is not None and cl.spans_facilities(bucket.line)
+
+    def _amount(self, family: str, c: Contribution, sub: tuple[str, ...]) -> float:
+        """A bill's quantity in its run's own unit, to weigh its share by."""
+
+        if family == "electricity":
+            return c.counted / 1000 if c.unit == "kWh" else c.counted
+        if family == "fugitive":
+            terms = c.terms or {}
+            signed = sum(sign * float(terms.get(k, 0.0)) for k, sign in
+                         (("P_N", 1), ("C_N", -1), ("P_S", 1), ("C_D", 1), ("R_D", -1)))
+            return fuel_units.convert_exact(signed, c.unit, "metric_ton")
+        if family == "steam":
+            return fuel_units.convert_exact(c.counted, c.unit, "klb" if steam._is_mass(c.unit) else "MMBtu")
+        return fuel_units.convert_exact(c.counted, c.unit, sub[1])
+
+    def run_share(self, bucket: _Bucket, sub: tuple[str, ...], contribs: list[Contribution]) -> float:
+        """The share of one calculator run, from its bills' own shares."""
+
+        try:
+            found = line_shares.weighted(
+                (self._amount(bucket.family, c, sub), self.bill_shares.get(id(c.record), 100.0)) for c in contribs)
+        except (fuel_units.UnitError, KeyError, ValueError):
+            found = None  # a run that cannot be added up has no figure either
+        if found is None and bucket.line is not None:
+            self.unsplit.add(bucket.line.key)
+        return 100.0 if found is None else found
+
+    @staticmethod
+    def line_share(shares: list[float], co2e: list[float]) -> float:
+        """The line's share: its runs' shares weighted by their CO2e."""
+
+        if len(set(shares)) <= 1:
+            return shares[0] if shares else 100.0
+        total = sum(co2e)
+        if not math.isfinite(total) or total == 0.0:
+            return shares[0]
+        return sum(c * s for c, s in zip(co2e, shares, strict=True)) / total
+
+    def _co2e(self, mass: Mapping[str, float]) -> float:
+        return sum(mass.get(g, 0.0) * self.gwp[g]["value"] for g in calc.GASES)
 
     def assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         """One line. A line other than stationary reads its factors from its own source (a stationary line's source
@@ -580,6 +649,10 @@ class _Builder:
 
     def _assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         family = bucket.family
+        if bucket.line is not None and bucket.line.key in self.ledger.held_lines:  # PRO-97
+            held = self._no_figure_line(bucket, share_pct, "calculation_failed")
+            held["consolidated_share_pct"] = None  # its records' shares were never worked into one
+            return held
         if (bucket.line is not None and bucket.line.key in self.ledger.no_figure) or (
                 family == "steam" and bucket.contribs and bucket.contribs[0].sub[0] in self.ledger.steam_no_figure):
             return (self._no_figure_worked if family == "stationary" else self._no_figure_line)(bucket, share_pct)
@@ -592,10 +665,14 @@ class _Builder:
         if self._scope2_lacks(family):  # R-4: the Scope 2 source has no factor for it: shown, not worked, not counted
             return self._no_figure_line(bucket, share_pct, ef_source.NO_FACTOR)
         if family == "fugitive":  # the simplified material balance of one refrigerant (``calc_trace/fugitive``)
+            if self.shared(bucket) and bucket.contribs:
+                share_pct = bucket.share = self.run_share(bucket, bucket.contribs[0].sub, bucket.contribs)
             made = self._fugitive_line(bucket, share_pct)
+            if self.shared(bucket):
+                self._note_rows(made, bucket, [bucket.contribs[0].sub] if bucket.contribs else [])
             return self._finish(made, family, bucket, None, (str(made["smb"]["gas"]),))
         if family == "steam":  # one facility's purchased steam (``calc_trace/steam``)
-            made = self._steam_line(bucket, share_pct)
+            made = self._shared_steam(bucket) if self.shared(bucket) else self._steam_line(bucket, share_pct)
             if self.line_source(bucket)[2] or self.line_pin(bucket) is not None:
                 made["ef_source"] = self._source_shown(bucket)
             return self._finish(made, family, bucket, None, (str(made["steam"]["facility"]),))
@@ -603,8 +680,14 @@ class _Builder:
         for sub in [c.sub for c in bucket.contribs] + list(bucket.groups):
             if sub not in subs_order:
                 subs_order.append(sub)
+        if family == "electricity" and self.shared(bucket):  # PRO-97: a 0% facility with no region runs nothing
+            subs_order = [sub for sub in subs_order if sub[0] not in self.ledger.boundary_only]
         if len(subs_order) > 1 and all(len(sub) == 2 for sub in subs_order):
             subs_order.sort(key=run_order)
+        shared = self.shared(bucket)
+        regional = shared and family == "electricity"  # one run per facility, each on its own grid region
+        if regional:
+            subs_order.sort()
         # G1: a record in no total sets none of the "counted" period flags; its other flags (fuel match...) stay
         flags = {f for c in bucket.contribs for f in c.flags if c.in_total or f not in PERIOD_FLAGS_OF_COUNTED_RECORDS}
         if bucket.no_evidence:
@@ -642,11 +725,31 @@ class _Builder:
         line = bucket.line
         for s in subs:
             flags |= set(s.result.flags)
-        if len(subs_order) > 1:  # G2: still mixed when one of the runs failed
+        if len(subs_order) > 1 and not regional:  # G2: still mixed when one of the runs failed
             flags.add("mixed_units_or_fuels")
         primary = subs[0] if subs else None
-        step1 = self._step1(bucket, primary, subs_order, {s.sub for s in subs})
-        step2 = self._step2(step1["total"], primary)
+        run_pcts: list[float] = []
+        by_share: list[tuple[tuple[str, ...], dict[str, float], float, float]] = []
+        if shared and subs and family == "mobile":
+            # each record at its own share: CO2 follows its fuel and CH4 and N2O its distance, so the records of each
+            # share are worked apart and added
+            for s in subs:
+                mine = [c for c in bucket.contribs if c.sub == s.sub]
+                for pct in sorted({self.bill_shares.get(id(c.record), 100.0) for c in mine}):
+                    part = self.run_sub(bucket, s.sub, [c for c in mine
+                                                        if self.bill_shares.get(id(c.record), 100.0) == pct], None)
+                    by_share.append((s.sub, dict(part.result.mass_t), float(part.result.biogenic_co2_t), pct))
+            run_pcts = [self.run_share(bucket, s.sub, [c for c in bucket.contribs if c.sub == s.sub]) for s in subs]
+            share_pct = bucket.share = self.line_share([p for *_, p in by_share],
+                                                       [self._co2e(m) for _, m, _, _ in by_share])
+        elif shared and subs:
+            run_pcts = [self.run_share(bucket, s.sub, [c for c in bucket.contribs if c.sub == s.sub]) for s in subs]
+            share_pct = bucket.share = self.line_share(run_pcts, [self._co2e(s.result.mass_t) for s in subs])
+        whole = replace(primary, activity=sum(s.activity for s in subs)) \
+            if regional and primary is not None and len(subs) > 1 else primary
+        step1 = self._step1(bucket, primary, subs_order, {s.sub for s in subs},
+                            {s.sub for s in subs} if regional else None)
+        step2 = self._step2(step1["total"], whole)
         step2["distance"], step2["implied_fuel_economy"] = self._distance(bucket, primary, subs)
         if family == "stationary" and len(subs) > 1:  # one conversion per calculation of a line that mixes units or fuels
             totals: dict[tuple[str, ...], dict[str, Any]] = {
@@ -693,6 +796,36 @@ class _Builder:
                 out["results"]["biogenic_co2_t"])
         if failed:
             out["failed_runs"] = failed  # G2: additive; the trace lists them as blocking
+        if shared:
+            self._note_rows(out, bucket, [s.sub for s in subs])
+            if len(by_share) > 1:
+                self.run_shares[id(out)] = by_share
+                after = [share_adjusted(mass, {g: mass.get(g, 0.0) * self.gwp[g]["value"] for g in calc.GASES}, pct,
+                                        biogenic) for _, mass, biogenic, pct in by_share]
+                out["results"]["share_adjusted"] = {
+                    "mass_t": {g: sum(a["mass_t"][g] for a in after) for g in after[0]["mass_t"]},
+                    "co2e_t": {g: sum(a["co2e_t"][g] for a in after) for g in after[0]["co2e_t"]},
+                    "biogenic_co2_t": sum(a["biogenic_co2_t"] for a in after)}
+            if len(subs) > 1 and family != "mobile":
+                self.run_shares[id(out)] = [(s.sub, dict(s.result.mass_t), float(s.result.biogenic_co2_t), pct)
+                                            for s, pct in zip(subs, run_pcts, strict=True)]
+                if family == "stationary":  # each calculation after its own share, then added
+                    after = [share_adjusted(dict(s.result.mass_t),
+                                            {g: s.result.mass_t.get(g, 0.0) * self.gwp[g]["value"] for g in calc.GASES},
+                                            pct, float(s.result.biogenic_co2_t))
+                             for s, pct in zip(subs, run_pcts, strict=True)]
+                    out["results"]["share_adjusted"] = {
+                        "mass_t": {g: sum(a["mass_t"][g] for a in after) for g in after[0]["mass_t"]},
+                        "co2e_t": {g: sum(a["co2e_t"][g] for a in after) for g in after[0]["co2e_t"]},
+                        "biogenic_co2_t": sum(a["biogenic_co2_t"] for a in after)}
+        if family == "mobile" and any(c.per_record for c in bucket.contribs):
+            self.per_record.add(id(out))
+            out["flags"] = sorted({*out["flags"], "per_record_vehicle_data"} - {"ch4_n2o_need_vehicle_groups"})
+            worked = [c for c in bucket.contribs if c.per_record and c.in_total]
+            if any(c.lacks_data for c in worked):
+                out["flags"] = sorted({*out["flags"], vehicle_data.SOME_MISSING,
+                                       *([] if any(c.vehicles for c in worked) else [vehicle_data.NONE_CALCULATED])})
+                out["inputs_incomplete"] = True
         self.parts[id(out)] = [(s.sub, dict(s.result.mass_t), float(s.result.biogenic_co2_t)) for s in subs]
         if family == "stationary":
             self.sources[id(out)] = source
@@ -727,9 +860,10 @@ class _Builder:
                     if self.line_source(bucket)[0] != before:
                         return self.assemble(bucket, float(out["consolidated_share_pct"]))
         # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
+        regrouped = self._other_fuel(bucket) not in (None, 0.0)  # PRO-97: other lines moved this group's fuel
         company_default = family == "stationary" and line is not None and any(
             method_source.company_method_of_line(out.get("key")).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
-        if records or company_default:  # the reviewer's decisions on the line, read into its working
+        if records or company_default or regrouped:  # the reviewer's decisions on the line, read into its working
             records = records or {}
             context = self._context(family, bucket, primary, out)
             part = self._working_part(bucket, out, context, records) if family == "stationary" else None
@@ -744,13 +878,99 @@ class _Builder:
                     "has not decided. Choose it again to confirm; until then the line stays on Eq. 1.")})
             if self.with_traces:
                 out["trace"] = decided.trace
+            if regrouped and sub is None:  # PRO-97: the group's line holds no record of its own
+                sub = self._whole_group(bucket)
             if decided.figures is not None and sub is not None:
+                runs = []
+                if family == "electricity" and id(out) in self.run_shares:
+                    worked_mwh = [r["activity"]["value"] for r in out["step3"]["gases"] if r["gas"] == "CO2"]
+                    runs = [(s, dict(m), float(mwh)) for (s, m, _, _), mwh in
+                            zip(self.run_shares[id(out)], worked_mwh, strict=True)]
                 self.decided.append(DecidedLine(
                     out, family, sub, float(out["step2"]["result"]["quantity"]), decided, decided.figures,
-                    source=self.line_source(bucket)[0] if family in ("stationary", "mobile") else None,
+                    source=self.line_source(bucket)[0] if family in ("stationary", "mobile") else None, runs=runs,
                     without_gwps=self._without_gwps(family, bucket, primary, out, records)))
         elif self.with_traces:  # opt-in: the default response carries no trace key at all
             out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
+        return out
+
+    @staticmethod
+    def _row_ids(out: dict[str, Any], bucket: _Bucket) -> list[tuple[str, Contribution]]:
+        """The counted Step 1 rows as the trace names them (``calc_trace/_line``), each with its record."""
+
+        ordered = sorted(bucket.contribs, key=lambda c: (_iso(c.start) or "9999", c.record.file_name or ""))
+        rows = out["step1"]["rows"]
+        if len(ordered) != len(rows):
+            return []
+        found: list[tuple[str, Contribution]] = []
+        for row, c in zip(rows, ordered, strict=True):
+            if row.get("counted_in_base") is not None:
+                found.append((f"{row['document_id']}/{row.get('candidate_id') or len(found)}", c))
+        return found
+
+    def _fuel_driven(self, out: dict[str, Any], bucket: _Bucket) -> set[str]:
+        """PRO-97: the Step 1 rows worked from their own non-road vehicle data: their fuel is the fuel of the line's
+        CH4 and N2O (Eq. 5)."""
+
+        return {row for row, c in self._row_ids(out, bucket)
+                if c.per_record and c.vehicles and not any(g.on_road for g in c.vehicles)}
+
+    @staticmethod
+    def _whole_group(bucket: _Bucket) -> tuple[str, ...] | None:
+        """The fuel and unit whose whole quantity a lone non-road Setup group on this line used, or None."""
+
+        return next((sub for sub, group in bucket.groups.items()
+                     if not group.on_road and group.fuel_quantity is not None
+                     and group.fuel_quantity.source == vehicle_data.ALL_OF_THE_FUEL), None)
+
+    def _other_fuel(self, bucket: _Bucket) -> float | None:
+        """PRO-97: for a line whose group used all of a fuel, the gallons reviewers' decisions on the fuel's other lines
+        added (those lines are built first); None for any other line."""
+
+        sub = self._whole_group(bucket)
+        if sub is None:
+            return None
+        added = 0.0
+        for item in self.decided:
+            if item.family == "mobile" and item.sub[:2] == sub[:2] and bucket.line is not None \
+                    and item.line["key"] != bucket.line.key:
+                change = item.figures.activity - item.activity
+                unit = item.line["step2"]["result"]["unit"]
+                added += change if unit == "gal" else fuel_units.convert_exact(change, unit, "gal")
+        return added
+
+    def _note_rows(self, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]]) -> None:
+        """Each Step 1 row of a shared line with its calculator run and its bill's share, so a record a reviewer
+        changes moves the line's share with it. Rows are named as the trace names them (``calc_trace/_line``)."""
+
+        found = {row: (subs.index(c.sub) if c.sub in subs else 0, self.bill_shares.get(id(c.record), 100.0))
+                 for row, c in self._row_ids(out, bucket)}
+        if found:
+            self.row_info[id(out)] = found
+
+    def _shared_steam(self, bucket: _Bucket) -> dict[str, Any]:
+        """Steam on a line of several facilities: each facility's bills at its own heat content and share."""
+
+        by_facility: dict[str, list[Contribution]] = {}
+        for c in bucket.contribs:
+            by_facility.setdefault(c.sub[0], []).append(c)
+        pcts = [self.run_share(bucket, (name,), mine) for name, mine in by_facility.items()]
+        if len(by_facility) < 2:
+            bucket.share = pcts[0] if pcts else bucket.share
+            out = self._steam_line(bucket, bucket.share)
+            self._note_rows(out, bucket, list((n,) for n in by_facility))
+            return out
+        worked = [steam.line_parts(mine, facility=name, heat_content=self.inputs.steam_heat_content.get(name),
+                                   ref=self.ref, gwp=self.gwp, gwp_set=self.inputs.gwp_set, share_pct=pct, iso=_iso)
+                  for (name, mine), pct in zip(by_facility.items(), pcts, strict=True)]
+        bucket.share = self.line_share(pcts, [w["results"]["sum_co2e_t"] for w in worked])
+        out = self._steam_line(bucket, bucket.share)
+        mass = {g: sum(w["results"]["mass_t"][g] for w in worked) for g in calc.GASES}
+        co2e = {g: sum(w["results"]["gas_co2e_t"][g] for w in worked) for g in calc.GASES}
+        out["results"].update(mass_t=mass, gas_co2e_t=co2e, sum_co2e_t=sum(co2e.values()),
+                              total_co2e_t=sum(co2e.values()) * bucket.share / 100)
+        self.run_shares[id(out)] = [((name,), dict(w["results"]["mass_t"]), 0.0, pct)
+                                    for name, w, pct in zip(by_facility, worked, pcts, strict=True)]
         return out
 
     def _offered(self, family: str, out: dict[str, Any], bucket: _Bucket, primary: _Sub | None,
@@ -793,10 +1013,13 @@ class _Builder:
         if found is None:
             return None
         line, plain = found
+        shares = {sub: pct for sub, _, _, pct in self.run_shares.get(id(out), ())}  # PRO-97: each part's own
         new = self.proposal.stream if self.proposal is not None and bucket.line is not None \
             and bucket.line.key == self.proposal.line_key else None
-        return WorkingPart(line, plain, run_tag(calculated[0]["fuel"], calculated[0]["base_unit"]),
-                           plain.get("other_parts") or (), new)
+        mine = (calculated[0]["fuel"], calculated[0]["base_unit"])
+        other = shares.get((calculated[1]["fuel"], calculated[1]["base_unit"]), float(out["consolidated_share_pct"]))
+        return WorkingPart(line, plain, run_tag(*mine), plain.get("other_parts") or (), new,
+                           share=float(line["consolidated_share_pct"]), other_share=other)
 
     def _without_heat_content(self, bucket: _Bucket, share_pct: float, records: Mapping[str, Mapping[str, Any]]
                               ) -> tuple[dict[str, Any], dict[str, Any]] | None:
@@ -815,7 +1038,7 @@ class _Builder:
             self.line_decisions, self.proposal, self._forced_records = held
             self._plain = None
             del self.decided[counted:], self.needs_input[asked:]
-        for made in (self.parts, self.sources):
+        for made in (self.parts, self.sources, self.run_shares, self.row_info):
             made.pop(id(line), None)
         return (line, context) if sum(r["calculated"] for r in line["step1"]["runs"]) == 1 else None
 
@@ -901,7 +1124,7 @@ class _Builder:
         """One facility's steam: its bills, as the category counted them, and the company's side."""
 
         line = bucket.line
-        setup = bucket.facility or self.setup_facilities.get(line.anchor_id if line else "") or {}
+        setup = bucket.facility or self.setup_facilities.get((line.facility_id if line else None) or "") or {}
         facility = next((c.sub[0] for c in bucket.contribs), None) or str(setup.get("name") or bucket.anchor or "")
         parts = steam.line_parts(bucket.contribs, facility=facility,
                                  heat_content=self.inputs.steam_heat_content.get(facility), ref=self.ref,
@@ -980,6 +1203,9 @@ class _Builder:
                  out: dict[str, Any] | None = None) -> dict[str, Any]:
         context: dict[str, Any] = {}
         picked: dict[str, Any] = {}
+        rows_of = self.row_info.get(id(out)) if out is not None else None
+        if rows_of:  # PRO-97: a shared line's records, each with its run and share
+            context["row_info"] = rows_of
         if family in ef_source.FAMILY_TABLE and family != "stationary":
             shown = self._source_shown(bucket)
             pick = self._source_pick(bucket, shown)
@@ -989,16 +1215,18 @@ class _Builder:
                           "ef_source": {"effective": effective, **({"message": why} if why else {})}}
         if family == "steam":  # the reference (the factors), the company's own values, and the line to rework
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
-            return {"ref": self.ref, "company": steam.company_values(records), "line": out, **picked}
+            return {"ref": self.ref, "company": steam.company_values(records), "line": out, **picked, **context}
         if family == "fugitive":  # the reference (a blend's components), the company's terms, and the line to rework
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
-            return {"ref": self.ref, "company_terms": fugitive.company_terms_of(records), "line": out}
+            return {"ref": self.ref, "company_terms": fugitive.company_terms_of(records), "line": out, **context}
         if family == "electricity":
+            if len({r for r, _ in (rows_of or {}).values()}) > 1:  # several regions: none stands for the line
+                return context
             name = primary.sub[0] if primary is not None else (bucket.anchor or bucket.level2)
-            setup = bucket.facility or self.setup_facilities.get(bucket.line.anchor_id if bucket.line else "") or {}
+            setup = bucket.facility or self.setup_facilities.get((bucket.line.facility_id if bucket.line else None) or "") or {}
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
             addresses = [setup.get("address"), *(c.record.best("service_address") for c in bucket.contribs)]
-            context = electricity.context(
+            context = context | electricity.context(
                 self.ref, region=self.ledger.regions.get(name) or self._region_of(bucket, name),
                 chosen=self.inputs.grid_regions.get(name), setup_region=setup.get("gridRegion"),
                 addresses=addresses, records=records) | {"ref": self.ref} | picked
@@ -1039,6 +1267,9 @@ class _Builder:
                                                             unit, context)
         if family == "mobile":
             context.update(picked)
+            if out is not None:
+                context["fuel_driven"] = self._fuel_driven(out, bucket)
+                context["other_fuel"] = self._other_fuel(bucket)
         group = bucket.groups.get(primary.sub) if family == "mobile" and primary is not None else None
         if group is not None and group.on_road:  # what a decided fuel economy is decided for (its stale basis)
             context["vehicle_group"] = (f"Vehicle group: {group.vehicle_type}, {group.factor_fuel_type}, "
@@ -1079,8 +1310,11 @@ class _Builder:
                    for c in mine), total_unit
 
     def _step1(self, bucket: _Bucket, primary: _Sub | None, order: list[tuple[str, ...]] | None = None,
-               calculated: set[tuple[str, ...]] | None = None) -> dict[str, Any]:
-        mine = [c for c in bucket.contribs if primary is not None and c.sub == primary.sub]
+               calculated: set[tuple[str, ...]] | None = None,
+               together: set[tuple[str, ...]] | None = None) -> dict[str, Any]:
+        # ``together``: runs that add up to one Step 1 total (electricity at several facilities, PRO-97)
+        mine = [c for c in bucket.contribs
+                if primary is not None and (c.sub == primary.sub or (together is not None and c.sub in together))]
         base = "MWh" if bucket.family == "electricity" else (
             primary.sub[1] if primary and len(primary.sub) > 1 else "MMBtu")  # a steam sub is (facility,)
         total, total_unit = self._run_total(mine, base)
@@ -1177,6 +1411,11 @@ class _Builder:
         text = "Fuel × CO₂ factor (Eq. 1)"
         group = bucket.groups.get(primary.sub) if primary else None
         if group is None:
+            made = primary.result.equations.get("CH4") if primary else None  # PRO-97: from the records
+            if made == "Eq 4":
+                return text + "; distance × CH₄ and N₂O factors (Eq. 4, on-road)"
+            if made == "Eq 5":
+                return text + "; fuel × CH₄ and N₂O factors (Eq. 5, non-road)"
             return text
         if group.on_road:
             return text + "; distance × CH₄ and N₂O factors (Eq. 4, on-road)"
@@ -1209,6 +1448,9 @@ class _Builder:
             self.needs_input.append({"kind": "company_activity", "key": key,
                                      "message": f"{out['level2']}, {out['label']}: {message}"})
 
+        if len(subs) != 1 and self.shared(bucket) and bucket.family == "electricity":
+            ask("the company's activity cannot be run on this line: it covers more than one facility's grid.")
+            return
         if len(subs) != 1:
             ask("the company's activity cannot be run on this line: it mixes units or fuels, or it cannot be "
                 "calculated. Move the other records to their own line first.")
@@ -1264,13 +1506,37 @@ class _Builder:
 
 
 # --- lines the company has figures for but that have no evidence ---------------------------------------
-def _resolve_key(key: str, known: dict[str, cl.CalculationLine], facilities: list[dict[str, Any]],
-                 anchors: list[tuple[str, dict[str, Any]]], ref: EmissionFactorReference
-                 ) -> tuple[cl.CalculationLine, str, dict[str, Any] | None] | None:
-    """A line key as a (line, family, facility) when it is a known line or names a Setup facility or
-    vehicle group with a fuel the calculator knows; None when it matches nothing."""
+def _planned_key(key: str, plan: line_plan.LinePlan, facilities: list[dict[str, Any]],
+                 ref: EmissionFactorReference) -> cl.CalculationLine | None:
+    """A line of the plan with this key, for a Level 2 with no record yet; None when the plan has none or the
+    calculator does not know its fuel or gas."""
 
-    line = known.get(key)
+    parts = key.split(":")
+    if len(parts) != 4 or not cl.split_by_documents(parts[1], parts[2]):
+        return None
+    _, category, level2, _ = parts
+    if category == "purchased_energy":
+        label: str | None = ELECTRICITY_LEVEL2
+    elif category == "fugitive":
+        gas = find_refrigerant(level2.replace("-", " "))
+        label = gas.name if gas is not None and not gas.montreal and cl.slug(gas.name) == level2 else None
+    else:
+        fuels = ref.stationary_fuel_types() if category == "stationary" else \
+            [r["fuel_type"] for r in ref.data["mobile_co2"]] if category == "mobile" else []
+        label = next((n for n in fuels if cl.slug(n) == level2), None)
+    if label is None:
+        return None
+    lines = (cl.planned_line(category, level2, label, p, facilities) for p in plan.lines_for(category, level2))
+    return next((line for line in lines if line.key == key), None)
+
+
+def _resolve_key(key: str, known: dict[str, cl.CalculationLine], facilities: list[dict[str, Any]],
+                 anchors: list[tuple[str, dict[str, Any]]], ref: EmissionFactorReference, plan: line_plan.LinePlan
+                 ) -> tuple[cl.CalculationLine, str, dict[str, Any] | None] | None:
+    """A line key as a (line, family, facility) when it is a known line, a line of the plan, or names a Setup facility
+    or vehicle group with a fuel the calculator knows; None when it matches nothing."""
+
+    line = known.get(key) or _planned_key(key, plan, facilities, ref)
     parts = key.split(":")
     if line is None:
         if len(parts) != 4 or cl.CATEGORY_SCOPE.get(parts[1]) != parts[0]:
@@ -1305,19 +1571,10 @@ def _resolve_key(key: str, known: dict[str, cl.CalculationLine], facilities: lis
             return None
         if line.key != key:
             return None
-    if line.category == "purchased_energy":
-        if line.level2 not in ("electricity", "steam"):
-            return None
-        family = str(line.level2)
-    elif line.category == "mobile" or line.anchor_kind == "vehicle_group":
-        family = "mobile"
-    elif line.category in ("stationary", "biogenic") and line.anchor_kind == "facility":
-        family = "stationary"
-    elif line.category == "fugitive":
-        family = "fugitive"
-    else:
+    family = line.family
+    if family is None:
         return None
-    facility = next((f for f in facilities if cl.facility_anchor_id(f) == line.anchor_id), None)
+    facility = next((f for f in facilities if cl.facility_anchor_id(f) == line.facility_id), None)
     return line, family, facility
 
 
@@ -1331,6 +1588,7 @@ class Filing:
     # Documents moved onto a line of another type whose re-read has not finished (or failed): their records, still
     # of the old type, count on no line until the new read arrives.
     awaiting_reread: frozenset[str] = frozenset()
+    plan: line_plan.LinePlan = field(default_factory=line_plan.LinePlan)  # read once per recalculation (PRO-97)
 
     def in_summary_block(self, record: ReviewedRecord) -> bool:
         """True when the record's document sits in Block 1 (reference only), by placement and not by type."""
@@ -1362,15 +1620,17 @@ def line_for(known: dict[str, cl.CalculationLine], slot_of: dict[int, cl.Slot], 
 
 def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], inputs: RecalculationInputs,
                  settings: dict[str, Any], decisions: dict[str, dict[str, Any]], facilities: list[dict[str, Any]],
-                 company: str | None = None) -> Filing:
-    """The line each record is filed on (default placement, then the reviewer's moves)."""
+                 company: str | None = None, plan: line_plan.LinePlan | None = None) -> Filing:
+    """The line each record is filed on (default placement, then the reviewer's moves). ``plan``: the settings' own,
+    where the caller has read it."""
 
+    plan = line_plan.read_plan(settings) if plan is None else plan
     placements = {
         id(r): cl.place_record(r, ref=ref, facilities=facilities, decisions=decisions,
                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                               company=company)
+                               company=company, plan=plan)
         for r in records}
-    system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups)
+    system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, plan)
     known = {line.key: line for line in cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))}
     by_document: dict[str, list[ReviewedRecord]] = {}
     for record in records:
@@ -1385,7 +1645,24 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
                 slot_of[id(by_document[doc][index])] = slot
     awaiting = frozenset(doc for doc, recs in by_document.items()
                          if cl.reread_pending(decisions.get(doc), recs[0].canonical_type_id) is not None)
-    return Filing(placements, known, slot_of, awaiting)
+    return Filing(placements, known, slot_of, awaiting, plan)
+
+
+def _no_facility_item(line: cl.CalculationLine, family: str, records: list[str], approach: str) -> dict[str, Any]:
+    named = ", ".join(records[:5]) + (f" and {len(records) - 5} more" if len(records) > 5 else "")
+    one = len(records) == 1
+    return {"kind": "consolidated_share", "category": ROLLUP_SOURCE[family],
+            "key": f"consolidated_share_no_facility:{line.key}",
+            "message": f"{line.level2_label}, {line.label}: {named} "
+                       f"{'names' if one else 'name'} no facility in the facility list. Under {approach} "
+                       f"{'it counts' if one else 'they count'} in full. Check the facility."}
+
+
+def _unmapped_item(own_id: str, name: str, family: str, resolved: basis.Share) -> dict[str, Any]:
+    return {"kind": "consolidated_share_unmapped", "category": ROLLUP_SOURCE[family],
+            "key": f"consolidated_share_unmapped:{own_id}:{family}", "facility_id": own_id, "facility": name,
+            "candidates": resolved.source["candidates"], "reason": resolved.source["unresolved"],
+            "message": _unmapped_message(name, resolved.source)}
 
 
 def _unmapped_message(name: str, source: dict[str, Any]) -> str:
@@ -1420,7 +1697,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     def anchor_label(line: cl.CalculationLine) -> str | None:
         if line.anchor_kind == "facility":
-            return facility_names.get(line.anchor_id, line.label)
+            return facility_names.get(line.facility_id or line.anchor_id, line.label)
         if line.anchor_kind == "vehicle_group":
             return next((cl.vehicle_group_label(g) for a, g in anchors if a == line.anchor_id), line.label)
         return line.label
@@ -1432,10 +1709,10 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED and not by_system:
             return "moved_to_another_place"
         place = placements[id(c.record)]
-        if c.family == "mobile" and place.level2_label:
+        if c.family == "mobile" and place.anchor_kind == "vehicle_group" and place.level2_label:
             count = groups_using.get(place.level2_label.lower(), 0)
             return "fuel_shared_by_vehicle_groups" if count > 1 else "no_vehicle_group"
-        if place.anchor_id is None and place.facility is None:
+        if place.anchor_kind == "facility" and place.anchor_id is None and place.facility is None:
             found = place_on_facility(facilities, decisions, c.record.document_id, c.record, company)
             if found.row_names is not None:  # the whole document was placed on another facility than its row names
                 return "row_names_other_facility"
@@ -1471,11 +1748,12 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     # The company's figures for a line with no evidence: a line of zero, so the gap shows.
     wanted = sorted(set(inputs.reported_lines) | set(inputs.reported_activity))
+    plan = filing.plan
     unknown: list[dict[str, str]] = []
     for key in wanted:
         if key in buckets:
             continue
-        found = _resolve_key(key, known, facilities, anchors, ref)
+        found = _resolve_key(key, known, facilities, anchors, ref, plan)
         if found is None:
             unknown.extend({"setting": name, "key": key} for name, mapping in
                            (("reported_lines", inputs.reported_lines), ("reported_activity", inputs.reported_activity))
@@ -1490,21 +1768,46 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         return basis.resolve(inputs.consolidation_basis, facility_names.get(anchor_id), anchor_id)
 
     unmapped_seen: set[tuple[str, str]] = set()
-    for bucket in buckets.values():
+    # a group that used all of a fuel is built after the fuel's other lines: its CH4 and N2O follow their decisions
+    for bucket in sorted(buckets.values(), key=lambda b: builder._whole_group(b) is not None):
         pending_unmapped: tuple[tuple[str, str], dict[str, Any]] | None = None
+        nameless = 0  # PRO-97: bills on a shared line with no known facility and, under Equity Share, no share
+        unshared = False  # PRO-97: a shared line with a bill that has no share
+        if builder.shared(bucket):  # each bill keeps its own facility's share; the line's comes from its runs
+            found_shares = [(c, line_shares.bill_share(inputs.consolidation_basis, placements.get(id(c.record))))
+                            for c in bucket.contribs]
+            for c, resolved in found_shares:
+                builder.bill_shares[id(c.record)] = resolved.pct
+            bucket.share_source = line_shares.line_source(inputs.consolidation_basis)
+            bucket.excluded = bool(found_shares) and all(r.excluded for _, r in found_shares)
+            bucket.unmapped = bool(found_shares) and all(r.unmapped for _, r in found_shares)
+            control = (inputs.consolidation_basis or {}).get("approach") in basis.CONTROL
+            loose = [c.record.label for c, _ in found_shares
+                     if control and getattr(placements.get(id(c.record)), "facility", None) is None]
+            if loose and bucket.line is not None:  # PRO-97: they count in full; say which they are
+                built.share_items.append(_no_facility_item(bucket.line, bucket.family, loose,
+                                                           str(bucket.share_source.get("approach"))))
+            unshared = any(r.unmapped for _, r in found_shares)
+            for c, resolved in found_shares:
+                if not resolved.unmapped:
+                    continue
+                facility = placements[id(c.record)].facility
+                if facility is None:
+                    nameless += 1
+                    continue
+                own_id = cl.facility_anchor_id(facility)
+                if (own_id, bucket.family) not in unmapped_seen:
+                    unmapped_seen.add((own_id, bucket.family))
+                    built.share_items.append(_unmapped_item(own_id, str(facility.get("name")), bucket.family, resolved))
         if bucket.line is not None and bucket.line.anchor_kind == "facility":
+            own_id = bucket.line.facility_id or bucket.line.anchor_id  # a planned line may have lost its facility
             # BE-11b / PRO-20: the accepted approach decides it (control 100, equity the facility's entered share)
-            resolved = share_of_facility(bucket.line.anchor_id)
+            resolved = share_of_facility(own_id)
             bucket.share, bucket.share_source, bucket.excluded = resolved.pct, resolved.source, resolved.excluded
             bucket.unmapped = resolved.unmapped
-            if resolved.unmapped and (bucket.line.anchor_id, bucket.family) not in unmapped_seen:
-                name = facility_names.get(bucket.line.anchor_id) or bucket.line.label
-                pending_unmapped = ((bucket.line.anchor_id, bucket.family), {
-                    "kind": "consolidated_share_unmapped", "category": ROLLUP_SOURCE[bucket.family],
-                    "key": f"consolidated_share_unmapped:{bucket.line.anchor_id}:{bucket.family}",
-                    "facility_id": bucket.line.anchor_id, "facility": name,
-                    "candidates": resolved.source["candidates"], "reason": resolved.source["unresolved"],
-                    "message": _unmapped_message(name, resolved.source)})
+            if resolved.unmapped and (own_id, bucket.family) not in unmapped_seen:
+                name = facility_names.get(own_id) or bucket.line.label
+                pending_unmapped = ((own_id, bucket.family), _unmapped_item(own_id, name, bucket.family, resolved))
         try:
             item = builder.assemble(bucket, bucket.share)
         except Exception as exc:  # noqa: BLE001 - one line that cannot be built must never empty the response
@@ -1518,6 +1821,30 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         if pending_unmapped is not None:  # only a line that was built says "counts 0 here"
             unmapped_seen.add(pending_unmapped[0])
             built.share_items.append(pending_unmapped[1])
+        if builder.shared(bucket):
+            if item.get("results") is None:
+                built.unfigured.add(id(item))
+            if unshared:
+                item["flags"] = sorted({*item["flags"], "consolidated_share_unmapped"})
+                item["inputs_incomplete"] = True
+            if nameless:
+                item["flags"] = sorted({*item["flags"], "consolidated_share_unmapped"})
+                item["inputs_incomplete"] = True
+                built.share_items.append({
+                    "kind": "consolidated_share_unmapped", "category": ROLLUP_SOURCE[bucket.family],
+                    "key": f"consolidated_share_unmapped:{item['key']}", "facility_id": None, "facility": None,
+                    "candidates": [], "reason": basis.NO_FACILITY_SHARE,
+                    "message": f"{item['level2']}, {item['label']}: {nameless} "
+                               f"{'record names' if nameless == 1 else 'records name'} no facility in the facility "
+                               f"list, so under {bucket.share_source.get('approach')} "
+                               f"{'it has' if nameless == 1 else 'they have'} no share and "
+                               f"{'is' if nameless == 1 else 'are'} not counted."})
+            if item.get("key") in builder.unsplit:
+                builder.needs_input.append({
+                    "kind": "consolidated_share", "key": f"consolidated_share:{item['key']}",
+                    "category": ROLLUP_SOURCE[bucket.family],
+                    "message": f"{item['level2']}, {item['label']}: the facilities' shares could not be applied to "
+                               "this line, because its records add up to 0. Check the line."})
         if bucket.unmapped:  # no share, so no share-adjusted figure: ``share_totals.null_unmapped`` takes them out
             item["flags"] = sorted({*item["flags"], "consolidated_share_unmapped"})
             item["inputs_incomplete"] = True
@@ -1542,7 +1869,9 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         own = place.anchor_id if place is not None and place.anchor_kind == "facility" else None
         if own is None or id(c.record) in noted:
             continue
-        goes_to = bucket.line.anchor_id if bucket.line is not None and bucket.line.anchor_kind == "facility" else None
+        if bucket.line is not None and cl.spans_facilities(bucket.line):
+            continue  # PRO-97: it keeps its own facility's share there
+        goes_to = bucket.line.facility_id if bucket.line is not None else None
         if goes_to == own:
             continue
         own_share = share_of_facility(own)
@@ -1568,4 +1897,6 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     built.decided = builder.decided
     built.parts = builder.parts
     built.sources = builder.sources
+    built.run_shares = builder.run_shares
+    built.per_record = builder.per_record
     return built

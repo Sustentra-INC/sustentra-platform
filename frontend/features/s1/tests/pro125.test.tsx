@@ -71,7 +71,6 @@ describe("built-in help", () => {
     ["Opinion", "components/DashboardScreen.tsx", '>Opinion</span>'],
     ["press Send", "components/EvidenceRequests.tsx", ': "Send"}'],
     ["Excel", "components/OutputScreen.tsx", "Download workpaper (Excel)"],
-    ["vehicle groups", "components/SetupVehicleGroups.tsx", "Vehicle groups"],
   ])("says %s as the screen does", (name, file, drawn) => {
     expect(help).toContain(name);
     expect(source(file)).toContain(drawn);

@@ -57,9 +57,10 @@ export const UNIT_FIELDS = new Set(
   ).split(" ")
 );
 
-/** Whether a value can't be saved without a unit: its field is one that has a unit, or it has one now. */
-export function hasUnit(field: string | undefined, unit: string): boolean {
-  return Boolean(unit.trim()) || UNIT_FIELDS.has(field ?? "");
+/** Whether a value can't be saved without a unit: its field is one that has a unit, or the read gave it one. Never by the
+ *  unit it has now, so a unit typed on a field that has none can be cleared (the server's `unit_left_out` agrees). */
+export function hasUnit(field: string | undefined, readUnit: string): boolean {
+  return Boolean(readUnit.trim()) || UNIT_FIELDS.has(field ?? "");
 }
 
 /** What a rejection says on the value's record, here and when the card rejects it in the session. */
@@ -119,15 +120,18 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         scope: scopeOf(field.canonicalTypeId, fieldNameOf(field)),
         value: (corrected ? field.correctedValue : field.value) ?? "",
         unit: (corrected ? field.correctedUnit ?? field.unit : field.unit) ?? "",
+        // A value added by hand was not read, whatever unit it was first added with.
+        readUnit: field.addedByHand ? "" : field.unit ?? "",
         methodologyFieldId: fieldNameOf(field) ?? undefined,
         reviewState: accepted ? "accepted" : corrected ? "corrected" : rejected ? "rejected" : "to_review",
         originalValue: corrected ? field.value : undefined,
+        originalAs: corrected && field.value !== null ? asPrinted(field, candidate, printedUnits) ?? { value: field.value, unit: field.unit ?? "" } : undefined,
         record: [
           {
             kind: "machine",
             actor: field.valueProperties.includes("ai_suggested") ? "Sustentra's AI" : "Extraction",
             at: field.readAt ?? document?.uploadedAt ?? "",
-            action: field.value === null ? "did not find this on the document" : field.snippet ? `read "${field.snippet}"` : "extracted",
+            action: field.value === null || field.addedByHand ? "did not find this on the document" : field.snippet ? `read "${field.snippet}"` : "extracted",
           },
           ...(accepted || corrected || rejected
             ? [{
@@ -135,10 +139,10 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
                 code: (accepted ? "accepted" : rejected ? "rejected" : field.value === null ? "keyed" : "corrected") as ProvenanceAction,
                 actor: field.reviewedBy ?? "Reviewer",
                 at: field.reviewedAt ?? "",
-                action: field.addedDecisionId
+                action: field.addedDecisionId && corrected
                   ? "added by hand"
                   : accepted
-                  ? "accepted as read"
+                  ? field.addedByHand ? "accepted" : "accepted as read"
                   : rejected
                     ? REJECTED_ACTION
                     : field.value === null

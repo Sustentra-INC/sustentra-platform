@@ -204,7 +204,7 @@ exports[`the Evidence tree > draws the Move and New fuel dialogs as it always ha
       class="s1-modal__field"
     >
       <span>
-        Facility
+        Calculation line
       </span>
       <div
         class="s1-dd"
@@ -213,7 +213,7 @@ exports[`the Evidence tree > draws the Move and New fuel dialogs as it always ha
           aria-controls="ID-panel"
           aria-expanded="false"
           aria-haspopup="listbox"
-          aria-label="Facility"
+          aria-label="Calculation line"
           class="s1-dd__trigger"
           data-value=""
           type="button"

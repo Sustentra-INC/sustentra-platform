@@ -671,6 +671,27 @@ async def _save(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
         payload=_with_state(document_id, payload, state), user_id=user.id)
 
 
+async def unaccepted_edit(db: AsyncSession, engagement: dict[str, Any], document_id: str, user: CurrentUser,
+                          saved: dict[str, Any] | None, *, lock: bool) -> bool:
+    """Whether the document's record holds a saved edit, not accepted, that gives another value than the document.
+    ``saved``: the document's saved decision as the caller read it, so a document nobody typed on reads nothing more."""
+
+    state = (saved or {}).get(rec.KEY)
+    if not isinstance(state, dict) or not isinstance(state.get("draft"), dict):
+        return False
+    try:
+        loaded, payload = await _load_with(db, engagement, document_id, user, lock=lock)
+    except HTTPException as exc:
+        if exc.detail in ("document_not_read", "no_record_for_type"):  # no record to hold an edit
+            return False
+        raise
+    state = _state(payload, loaded)
+    if loaded.counted.accept is not None or not isinstance(state.get("draft"), dict):
+        return False
+    now = rec.derived(loaded.canonical, loaded.shown_items, loaded.decisions, loaded.level2)
+    return bool(rec.differences(now, _current(state, loaded)[0]))
+
+
 def _own_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser,
                  decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The decisions Accept writes: for each value of the record the read has a field for, ``accepted`` when it is what
@@ -1030,15 +1051,19 @@ async def undo_accept(
     engagement_id: str,
     document_id: str,
     request: Request,
+    body: AcceptIn | None = None,
     user: CurrentUser = Depends(s1_writer),
     _open: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
-) -> dict[str, Any]:
+) -> Any:
     engagement = await _locked(db, engagement_id, document_id)
     loaded, payload = await _load_with(db, engagement, document_id, user, lock=True)
     state = _state(payload, loaded)
     if not _undoable(loaded, loaded.accepts):
         raise _refuse(409, "not_accepted")
+    _orient(state, loaded)  # the version the page was given was worked out on the boxes it shows
+    if body is not None and body.version is not None and body.version != _version(state, loaded):
+        return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": []})
     await run_in_threadpool(_guard_writable, db, loaded, user)
     await run_in_threadpool(_take_back, loaded, lambda accepts: _undoable(loaded, accepts), state, request, user)
     loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
