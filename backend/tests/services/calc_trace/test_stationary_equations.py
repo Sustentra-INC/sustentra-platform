@@ -370,7 +370,7 @@ def test_unicode_and_control_characters_in_a_choice_value_are_not_an_option() ->
         assert reasons(line_of(after, COAL)) == ["option_not_available"], repr(value)
 
 
-def test_a_line_that_mixes_units_offers_no_equation_but_eq1() -> None:
+def test_a_line_that_mixes_units_offers_each_part_its_own_equations() -> None:
     store = FakeStore()
     store.add_document("S1", "CT-S1-FUELQTY", [{**_gas_record(100, fuel="coal"), "activity_quantity": (100, "short_ton"),
                                                 "activity_unit": ("short_ton", None)}])
@@ -381,11 +381,13 @@ def test_a_line_that_mixes_units_offers_no_equation_but_eq1() -> None:
     trace = plain["trace"]
     if trace is None:
         pytest.skip("this mix is not traced")
-    for choice in [c for c in trace["choices"][1:] if c["id"].startswith("equation:")]:
-        assert [o["available"] for o in choice["options"]] == [True, False, False]
-    assert "hhv" not in trace["inputs"]
+    # PRO-128: each part offers its own: the MMBtu part has no per-unit quantity for Eq. 2, the short tons have
+    offered = {c["id"].split("#")[1]: [o["available"] for o in c["options"]]
+               for c in trace["choices"] if c["id"].startswith("equation:CO2#")}
+    assert offered == {"bituminous.MMBtu": [True, False, False], "bituminous.short_ton": [True, True, False]}
+    assert "hhv" not in trace["inputs"]  # none for the whole line
     after = line_of(worked(store, COAL, [hhv(), pick("CO2", "eq_2")]), COAL)
-    assert after["trace"]["result"] == trace["result"]
+    assert after["trace"]["result"] == trace["result"]  # plain saved ones count as before: not at all
 
 
 def test_a_line_with_no_evidence_offers_no_equation_but_eq1() -> None:

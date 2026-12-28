@@ -112,24 +112,26 @@ def test_on_a_mixed_line_only_the_part_without_a_factor_needs_it(subpart_c: Fake
         assert _box(trace, f"emissions.CO2{TAG}")[0][1] == ("hhv", None)
         energy = _box(trace, "emissions.CO2")
         assert energy[1] == pytest.approx(36.98, rel=1e-12)
-        assert _equation(trace, "equation:CO2")[0] == "eq_1" and _equation(trace, f"equation:CO2{TAG}")[0] == "eq_2"
-        assert trace["inputs"]["hhv"]["decidable"] and not trace["inputs"]["ef.CO2#2"]["decidable"]
+        assert _equation(trace, "equation:CO2#distillate-fuel-oil-no-2.MMBtu")[0] == "eq_1" and _equation(trace, f"equation:CO2{TAG}")[0] == "eq_2"
+        own = f"hhv{TAG}"  # PRO-128: each part's inputs and choices name it
+        assert trace["inputs"][own]["decidable"] and not trace["inputs"][f"ef.CO2{TAG}"]["decidable"]
 
         assert _enter(client, key, 0, "MMBtu/gal").status_code == 422
         assert _enter(client, key, 138).status_code == 409 and rows.events == []
         assert _enter(client, key, 0.138).status_code == 200
         line, shown, scope1 = _served(client)
         assert scope1 == pytest.approx(ENERGY + ONE, rel=1e-12)
-        assert [d["id"] for d in shown["decisions"]["applied"]] == ["hhv"] and shown["decisions"]["not_applied"] == []
+        assert [d["id"] for d in shown["decisions"]["applied"]] == [own] and shown["decisions"]["not_applied"] == []
         assert _box(shown["trace"], "emissions.CO2#distillate-fuel-oil-no-2.MMBtu") == energy
         assert _box(shown["trace"], f"emissions.CO2{TAG}")[0] == [
             ("activity", 1000.0), ("hhv", 0.138), ("ef", 73.96), ("conversion", 0.001)]
-        assert shown["trace"]["inputs"]["hhv"]["recomputed"]["value"] == 0.138
+        assert shown["trace"]["inputs"][own]["recomputed"]["value"] == 0.138
 
         assert _enter(client, key, 0.14).status_code == 200  # and changed
         assert _served(client)[2] == pytest.approx(ENERGY + ONE / 0.138 * 0.14, rel=1e-12)
         for _ in range(2):
-            assert client.post(f"{BASE}/{key}/inputs/hhv/recomputed", json={"action": "revert"}).status_code == 200
+            assert client.post(f"{BASE}/{key}/inputs/{_id(client, key, 'hhv', '.gal')}/recomputed",
+                               json={"action": "revert"}).status_code == 200
         _, back, scope1 = _served(client)
         assert scope1 is None and back["trace"]["steps"] == trace["steps"]
 
@@ -147,17 +149,18 @@ def test_a_bill_in_ccf_takes_the_heat_content_per_scf(subpart_c: FakeStore, rows
         assert scope1 == pytest.approx(102.6 * (53.06 + 0.001 * 28 + 0.0001 * 265) / 1000, rel=1e-12)
 
 
-def test_several_parts_that_need_one_have_no_box_and_say_to_move_the_bills(subpart_c: FakeStore,
-                                                                           rows: Rows) -> None:  # noqa: F811
-    """A line has one heat content: with gallons and short tons on it, neither part can say whose it is."""
+def test_each_part_that_needs_a_heat_content_takes_its_own(subpart_c: FakeStore, rows: Rows) -> None:  # noqa: F811
+    """PRO-128: gallons and short tons of one fuel on one line, one heat content each."""
 
     add_fuel(subpart_c, OIL, 1000, "gallon", "OIL")
     add_fuel(subpart_c, OIL, 5, "short_ton", "OIL-T")
     with TestClient(app) as client:
         line, shown, scope1 = _served(client)
-        assert scope1 is None and "hhv" not in shown["trace"]["inputs"] and shown["trace"]["steps"] == []
-        assert "to their own calculation line" in shown["trace"]["blocking"][0]["message"]
-        assert _enter(client, line["key"], 0.138).status_code in (404, 409, 422) and rows.events == []
+        boxes = {i for i in shown["trace"]["inputs"] if i.startswith("hhv")}
+        assert scope1 is None and boxes == {"hhv#distillate-fuel-oil-no-2.gal"}  # no reference per short ton
+        assert _enter(client, line["key"], 0.138).status_code == 200
+        line, shown, scope1 = _served(client)
+        assert scope1 is None and line["results"]["total_co2e_t"] is None  # the short tons still have no figure
 
 
 def test_biomass_co2_has_no_gwp_box_while_it_waits(subpart_c: FakeStore, rows: Rows) -> None:  # noqa: F811
@@ -187,5 +190,6 @@ def test_the_panel_fixture_is_what_the_backend_serves(subpart_c: FakeStore, rows
                     event["record"]["decision"]["at"] = "2026-12-27T10:00:00Z"
                 line, shown, _ = _served(client)
                 made[f"{name}_{state}"] = {"line": line, "trace": shown["trace"], "decisions": shown.get("decisions")}
-            client.post(f"{BASE}/{line['key']}/inputs/hhv/recomputed", json={"action": "revert"})
+            client.post(f"{BASE}/{line['key']}/inputs/{_id(client, line['key'], 'hhv', '.gal')}/recomputed",
+                        json={"action": "revert"})
     assert json.loads(FIXTURE.read_text()) == json.loads(json.dumps(made))

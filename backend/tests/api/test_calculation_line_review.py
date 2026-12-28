@@ -408,11 +408,12 @@ def test_a_decision_the_working_cannot_take_is_refused_up_front_with_a_code(act_
         lines = client.get("/v1/engagements/ENG-1/recalculation").json()["calculation_lines"]
         mixed = next(ln for ln in lines if "mixed_units_or_fuels" in ln["flags"])
         trace = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{mixed['key']}/trace").json()["trace"]
-        assert trace["inputs"]["ef.CO2"]["decidable"] is False and "mixes fuels" in trace["inputs"]["ef.CO2"]["why_not"]
+        # PRO-128: each part has its own factor, and the line has none that stands for both
+        own = [i for i in trace["inputs"] if i.startswith("ef.CO2#")]
+        assert len(own) == 2 and "ef.CO2" not in trace["inputs"] and all(trace["inputs"][i]["decidable"] for i in own)
         refused = client.post(f"{BASE}/{mixed['key']}/inputs/ef.CO2/recomputed",
                               json={"action": "edit", "value": 50, "unit": "kg/MMBtu", "reason": "r"})
-        assert refused.status_code == 409 and refused.json()["code"] == "mixed_line", refused.text
-        assert "mixes fuels or units" in refused.json()["detail"]
+        assert refused.status_code == 404, refused.text
         key = next(ln["key"] for ln in lines if ln["counts_toward"] == "purchased_energy")
         gwp = client.post(f"{BASE}/{key}/inputs/gwp.CH4/recomputed", json={"action": "edit", "value": 30,
                                                                               "unit": "t CO2e/t", "reason": "r"})

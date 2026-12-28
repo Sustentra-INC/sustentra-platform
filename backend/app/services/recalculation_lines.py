@@ -975,7 +975,7 @@ class _Builder:
         """Each part's automatic working, as a decision on one of its inputs is made on it."""
 
         share = float(out["consolidated_share_pct"])
-        records = self.heat_records(bucket) or {}
+        records = self.line_decisions.get(bucket.line.key) or {}  # as stored: not a move in the run that checks it
         made = []
         for sub in subs:
             own = parts.records_of(records, (sub[0], sub[1]))
@@ -1018,6 +1018,10 @@ class _Builder:
             said = out["decisions"] = {"applied": said["applied"], "not_applied": earlier}
         share = float(out["consolidated_share_pct"])
         old = self._old_by_part(family, out, bucket, subs, before, said["applied"], new)
+        if not new:  # display only: a heat content that counts on nothing keeps its box on its part
+            heat = self._heat_context(bucket, out) if family == "stationary" else None
+            old = parts.with_history(old, {k: r for k, r in before.items() if parts.is_heat_stream(k)},
+                                     (heat["fuel"], heat["unit"]) if heat else None)
         if parts.SHARE in new:
             new, stale = parts.judged_share(new, said["applied"], self._record_shares(bucket),
                                             float(out["consolidated_share_pct"]))
@@ -1131,7 +1135,8 @@ class _Builder:
                         **whole["step2"]["runs"][index]["activity"], "quantity": first["total"]["quantity"]}
                 whole["step2"]["runs"][index]["factor"] = line["step2"]["factor"]
                 gases.extend(line["step3"]["gases"])
-                whole["method"]["equations"].update(line["method"]["equations"])
+                if any(str(e.get("id", "")).startswith("equation:") for e in given[index]["applied"]):  # a chosen one
+                    whole["method"]["equations"].update(line["method"]["equations"])
             whole["step2"]["factor"] = lines[0]["step2"]["factor"]
             whole["step3"]["gases"] = gases
             if self.with_traces and whole.get("trace"):

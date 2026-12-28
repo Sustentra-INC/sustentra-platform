@@ -84,7 +84,11 @@ def with_history(records_by_part: dict[Part, dict[str, Mapping[str, Any]]],
             continue
         part = sources.part_of(record)
         if part not in every:
-            part = heat if is_heat_stream(stream) else next((p for p in every if p != heat), None)
+            if is_heat_stream(stream):  # the one asked for now, else the one in the unit it was entered per
+                unit = str((record.get("decision") or {}).get("unit") or "").rsplit("/", 1)[-1]
+                part = heat or next((p for p in every if p[1] == unit), None)
+            else:
+                part = next((p for p in every if p != heat), None)
         if part in records_by_part:
             records_by_part[part][stream] = record
     return records_by_part
@@ -198,7 +202,9 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
     inputs = {k: v for k, v in given.items() if not is_parts_own(k) and "#" not in k}
     choices = [c for c in whole.get("choices") or [] if c["id"] == sources.CHOICE_ID]
     steps = {s["id"]: s for s in whole["steps"]}
-    blocking = [b for b in whole.get("blocking") or [] if b.get("input_id") == "calculation.run"]
+    # the line's own words on the calculations that failed; a part says no more of them
+    said = whole.get("blocking") or []
+    blocking = [b for b in said if b.get("input_id") == "calculation.run"] or said
     for piece in pieces:
         tag, trace = run_tag(*piece.part), piece.trace
         for input_id, item in (trace.get("inputs") or {}).items():
@@ -237,8 +243,6 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
                 if made["company"] is None:
                     del made["company"]
                 held[at] = {k: v for k, v in made.items() if v is not None}
-        blocking += [{**b, "input_id": retag(b["input_id"], tag)} for b in trace.get("blocking") or []
-                     if b.get("input_id") != "calculation.run"]
     whole["inputs"], whole["choices"], whole["blocking"] = inputs, choices, blocking
     whole["flags"] = sorted({*whole.get("flags", []), *(f for p in pieces for f in p.trace.get("flags", []))})
     return whole
