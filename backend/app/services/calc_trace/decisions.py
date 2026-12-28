@@ -64,6 +64,7 @@ APPLIED_FLAG = "reviewer_decisions_applied"
 REJECTED_FLAG = "reviewer_rejected_input"
 GROUP_FUEL_FLAG = "decided_ch4_n2o_use_vehicle_group"
 DECIDED = ("accepted", "edited")
+NO_LONGER = "This input is no longer part of the line's working."
 OPERATOR_SIDE = "operator"  # PRO-112: the stream side of a Step 1 record's + / − (stationary panel)
 PLUS, MINUS = "+", "−"
 
@@ -86,6 +87,8 @@ class Figures:
     # PRO-114 (stationary): Step 2's factor and the consolidated share (%), when a reviewer decided it for the line
     step2_factor: float | None = None
     share_pct: float | None = None
+    # PRO-132: on a line of two parts, the decided part's own figures; ``rows`` and the activity are that part's, too
+    part: Figures | None = None
 
 
 @dataclass
@@ -137,6 +140,25 @@ def _record_number(value: Any) -> float | None:
     if not math.isfinite(number) or number == 0 or abs(number) > MAX_NUMBER:
         return None
     return number
+
+
+def of_one_part(target: str, target_id: str) -> bool:
+    """On a line of several fuels or units: the decision is about one part, and its id does not say which. A record is in
+    one part; the consolidated share and the source are the whole line's; the heat content has its own rules."""
+
+    if target == "choice":
+        return target_id not in (sources.CHOICE_ID, stationary.hhv_source.CHOICE_ID)
+    return target_id not in ("share", "hhv") and not is_record_input(target_id)
+
+
+def _anothers_heat_content(record: Mapping[str, Any], heat: Mapping[str, Any] | None,
+                           context: Mapping[str, Any] | None) -> bool:
+    """PRO-132: the heat content was entered for another fuel (or unit) than the one the line needs it for now. One saved
+    before that was stored says none: it stays as it was."""
+
+    made_for, info = sources.part_of(record), (context or {}).get("ef_source") or {}
+    now = (heat["fuel"], heat["unit"]) if heat is not None else ((context or {}).get("fuel"), info.get("unit"))
+    return made_for is not None and None not in now and made_for != now
 
 
 def operator_of(value: Any) -> str | None:
@@ -230,12 +252,13 @@ def mark_decidable(trace: LineTrace, context: dict[str, Any] | None = None) -> N
         why = not_decidable(input_id, trace.panel)
         if why is None and trace.panel == "stationary":
             why = _stationary_refusal(trace, input_id, context)
-        if mixed and trace.panel == "stationary" and "#" in input_id:  # another calculation's own total or conversion
+        if trace.panel == "stationary" and "#" in input_id:  # another calculation's own total or conversion
             why = MIXED_RUNS
         # A fugitive line blocked on a GWP still has its working: its terms and missing component GWPs can be decided.
         if why is None and trace.panel == "fugitive" and fugitive.MIXED_FLAG in trace.flags:
             why = MIXED_REFRIGERANTS
-        heat = input_id == "hhv" and any(b.input_id == sources.CHOICE_ID for b in trace.blocking)  # BE-11e
+        # BE-11e, PRO-132: the heat content of the part of the line that has no per-unit factor
+        heat = input_id == "hhv" and (context or {}).get("heat_run") is not None
         if why is None and not heat and (mixed or (trace.state == "blocked" and (
                 trace.panel not in ("fugitive", "steam") or not trace.steps))):
             why = MIXED_RUNS if mixed else "this line has no working to calculate from"
@@ -269,6 +292,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         status = str(decision.get("status"))
         if status == "pending":  # a suggestion, or a revert back to the automatic value: no operand
             continue
+        if panel == "stationary" and side != "company" and of_one_part(target, target_id) and not multi_run \
+                and status in DECIDED and sources.part_of(record) in ((context or {}).get("other_parts") or ()):
+            # PRO-132: made for another part of the line, which is not calculated
+            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_runs",
+                                              message=f"Not applied: {MIXED_RUNS}."))
+            continue
         if target == "choice":
             chosen.append((target_id, decision))
             continue
@@ -283,7 +312,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="not_on_this_line",
                                               message=(mobile.NOT_OFFERED if panel == "mobile" else mobile.NOT_VEHICLE_LINE)
                                               if target_id == mobile.FUEL_ECONOMY
-                                              else "This input is no longer part of the line's working."))
+                                              else NO_LONGER))
             continue
         if why is None and panel == "stationary":
             why = _stationary_refusal(out, target_id, context)
@@ -297,10 +326,14 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         if status not in DECIDED:
             continue
-        if multi_run:
+        heat = (context or {}).get("heat_run") if panel == "stationary" and target_id == "hhv" else None
+        if (multi_run and heat is None) or (panel == "stationary" and "#" in target_id):
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_runs",
                                               message="Not applied: this line mixes fuels or units. Move the other "
                                                       "records to their own line first."))
+            continue
+        if panel == "stationary" and target_id == "hhv" and _anothers_heat_content(record, heat, context):
+            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="stale", message=NO_LONGER))
             continue
         if _set_not_known(found, decision):
             outcome.not_applied.append(_entry(
@@ -345,7 +378,9 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         implausible: str | None = None
         if panel == "stationary" and target_id in stationary.SITE_INPUTS:
-            implausible = stationary.check_site(target_id, number, out, context, bool(decision.get("reason")))
+            implausible = stationary.check_site(
+                target_id, number, out, {**(context or {}), "fuel": heat["fuel"]} if heat is not None else context,
+                bool(decision.get("reason")))
         elif panel == "stationary" and target_id == "share" and number > 100:
             implausible = "Not applied: a consolidated share is at most 100%."
         elif panel == "mobile" and target_id == mobile.FUEL_ECONOMY:
@@ -355,6 +390,14 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         if implausible is not None:
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="invalid_value",
                                               message=implausible))
+            continue
+        if heat is not None and heat["tag"] and not heat["waiting"]:
+            # PRO-132: one part of a mixed line: calculated with it already, and no other part of the line uses it
+            found.recomputed = _decided_side(side_now, number, decision, record)
+            outcome.applied.append(_entry(target, target_id, side, status=status, value=number, unit=side_now.unit,
+                                          decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
+                                          reason_given=str(decision.get("reason") or ""),
+                                          uses="the heat content drives this line's Eq. 2 factors"))
             continue
         values[target_id] = (number, decision, record)
         outcome.applied.append(_entry(target, target_id, side, status=status, value=number, unit=side_now.unit,
