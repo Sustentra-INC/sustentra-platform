@@ -132,7 +132,7 @@ State object:
 | 409 | `partly_read_documents` | C-1: `sign` (not `cancel`) on the Verification page, a block or a calculation line while a visible, not set-aside document was read only in part and nobody resolved it. The body also lists them: `{"detail": "partly_read_documents", "documents": [{document_id, file_name, reason}]}`. The Methodology page's sign-off is not held back |
 | 422 | `invalid_target_type`, `invalid_target_key`, `invalid_action`, `invalid_note` | |
 
-- Side effects: audit `signoff_signed` / `signoff_cancelled` (target and role; a summary document's also carry its `file_name`; never the note). The signer's initials come from the Setup engagement team (matched by email, then name), else are derived from the name. The values the sign-off depends on are fingerprinted under the engagement lock in the same transaction.
+- Side effects: audit `signoff_signed` / `signoff_cancelled` (target and role; never the note or a file name). The signer's initials come from the Setup engagement team (matched by email, then name), else are derived from the name. The values the sign-off depends on are fingerprinted under the engagement lock in the same transaction.
 - Idempotency: two clicks give one event and one `409`; treat `already_signed` / `not_signed` as "state is already what you wanted" and use the `current` state from the body. **Exception: a stale sign-off is still the current one**, so `sign` on it is `409 already_signed` with `current.stale: true`. To sign again, send `cancel`, then `sign`.
 - UI notes: the Sign off button on Methodology review and Verification, and on a calculation line.
 

@@ -8,7 +8,6 @@ No migration, no new route, no stored row changes. **No figure or count moves.**
 - A `calc_line` keeps one signature: another person's `sign` replaces it only once it needs review again.
 - Activity log: sign-off events name the page; a summary document's read "accepted / undid the accept of / signed off / cancelled the sign-off of <file>", and `target_type=summary_document` filters.
 - Sign-off states gain `signatures`. The workpaper's Sign-offs sheet has one row per reviewer.
-- A summary document's sign-off audit events carry `file_name`, so the org audit log names the file.
 - A cancel of someone else's sign-off saved before this still counts.
 
 ## Accept and sign-off on summary documents (PRO-62, 28 Dec 2026)

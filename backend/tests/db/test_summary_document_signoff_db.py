@@ -4,6 +4,7 @@ and Postgres: the Accept records that the preparer checked the document and deci
 Needs TEST_DATABASE_URL (owner) and TEST_APP_DATABASE_URL (app_user).
 """
 
+# ruff: noqa: F811 (tests take the imported ``store`` fixture as an argument)
 from __future__ import annotations
 
 import asyncio
@@ -208,6 +209,6 @@ def test_the_activity_log_says_accept_and_sign_off_and_names_the_file(store: Fak
     assert [i["label"] for i in got] == ["Document accepted", "Signed off", "Sign-off cancelled", "Document Accept undone"]
     assert all(i["target"] == {"type": "summary_document", "id": SUMMARY, "name": "bill.pdf"} for i in got)
     assert len(call("GET", f"{url}&target_id={SUMMARY}", "a_member").json()["items"]) == 4
-    # the org audit log has no document listing: its events carry the file name
+    # an audit event outlives the document: it carries ids, never the file name
     written = asyncio.run(_admin("SELECT metadata::text AS m FROM audit_logs WHERE target_type = 'engagement_signoff'"))
-    assert [json.loads(r["m"]).get("file_name") for r in written] == ["bill.pdf"] * 4
+    assert len(written) == 4 and not any("bill.pdf" in r["m"] for r in written)

@@ -132,16 +132,14 @@ export function label(eventType: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : "Unknown event";
 }
 
-/** A summary document's events name the file; its Accept is a sign-off of the preparer (PRO-62), said as the
- *  Activity log says it. */
-function summaryDocument(event: AuditEvent): { label?: string; file?: string } {
+/** A summary document's Accept is stored as the preparer's sign-off (PRO-62): said as the Activity log says it. */
+function eventLabel(event: AuditEvent): string {
   const meta = event.metadata;
-  if (meta?.target_type !== "summary_document") return {};
-  const accept = meta.role === "preparer";
-  return {
-    label: !accept ? undefined : event.event_type === "signoff_signed" ? "Document accepted" : "Document Accept undone",
-    file: typeof meta.file_name === "string" ? meta.file_name : undefined,
-  };
+  if (meta?.target_type === "summary_document" && meta.role === "preparer") {
+    if (event.event_type === "signoff_signed") return "Document accepted";
+    if (event.event_type === "signoff_cancelled") return "Document Accept undone";
+  }
+  return label(event.event_type);
 }
 
 function when(iso: string): string {
@@ -244,17 +242,14 @@ export function AuditLog({ orgId }: { orgId: string }) {
                 </td>
               </tr>
             ) : (
-              events.map((event) => {
-                const summary = summaryDocument(event);
-                return (
-                  <tr key={event.id}>
-                    <td className={styles.muted}>{when(event.created_at)}</td>
-                    <td>{summary.label ?? label(event.event_type)}</td>
-                    <td>{event.actor ?? "—"}</td>
-                    <td className={styles.muted}>{event.target ?? summary.file ?? "—"}</td>
-                  </tr>
-                );
-              })
+              events.map((event) => (
+                <tr key={event.id}>
+                  <td className={styles.muted}>{when(event.created_at)}</td>
+                  <td>{eventLabel(event)}</td>
+                  <td>{event.actor ?? "—"}</td>
+                  <td className={styles.muted}>{event.target ?? "—"}</td>
+                </tr>
+              ))
             )}
           </tbody>
         </table>
