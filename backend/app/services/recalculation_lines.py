@@ -1316,9 +1316,15 @@ class _Builder:
                     "held": parts.held(parts.with_history(
                         {(s[0], s[1]): self._read_by(s, new, old, settle=False) for s in subs}, before,
                         (heat["fuel"], heat["unit"]) if heat else None))}
-        if trace is None or family != "stationary" or context.get("fuel") is None:
+        if trace is None:
             return trace
-        return {**trace, "part": [context["fuel"], context["ef_source"]["unit"]], "named": True,
+        if family == "stationary" and context.get("fuel") is not None:
+            part = [context["fuel"], context["ef_source"]["unit"]]
+        elif family == "mobile" and bucket.contribs and len(bucket.contribs[0].sub) == 2:
+            part = list(bucket.contribs[0].sub)  # it stays that fuel's when another arrives
+        else:
+            return trace
+        return {**trace, "part": part, "named": True,
                 "shares": self._record_shares(bucket),
                 **({"heat_part": [heat["fuel"], heat["unit"]]} if heat is not None else {}),
                 "saved_changes": self._saved_changes or {},

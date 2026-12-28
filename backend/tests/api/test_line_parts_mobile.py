@@ -60,12 +60,14 @@ def test_a_second_fuel_arrives_and_each_is_changed_on_its_own(
         # entered while the line holds one fuel: a record's value and a company figure
         _post(client, ROW, 1200, "gal")
         _post(client, "activity.total", 1111, "gal", "company")
+        _post(client, "ef.CO2", 9.5, _served(client)[1]["inputs"]["ef.CO2"]["recomputed"]["unit"])
         _add(wired, "O", fuel, quantity, unit)
         moves["O"] = {"documentId": "O", "placements": [{"from": from_line, "to": GASOLINE_LINE}]}
         line, trace = _served(client)
         said = line.get("decisions") or {"applied": [], "not_applied": []}
         # what was saved counts or is said not to, once; the company's figure is still shown
-        assert len([e for e in said["applied"] + said["not_applied"] if e["id"].endswith("activity_quantity")]) <= 1
+        assert [e["id"].endswith("activity_quantity") or e["id"].startswith("ef.CO2") for e in said["applied"]] == [
+            True, True] and said["not_applied"] == []
         assert any(((i.get("company") or {}).get("decision") or {}).get("value") == 1111
                    for i in trace["inputs"].values())
         assert {b["label"] for s in trace["steps"] for b in s["blocks"] if b["label"].startswith("CO₂ (")} == {
