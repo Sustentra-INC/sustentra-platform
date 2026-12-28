@@ -1236,7 +1236,8 @@ def record_period(record: ReviewedRecord) -> tuple[date | None, date | None]:
     if record.canonical_type_id == REFRIGERANT:
         day = to_date(record.best("service_date"))
         return day, day
-    start, end = to_date(record.best("service_period_start")), to_date(record.best("service_period_end"))
+    start, end = (to_date(record.shown_date("service_period_start")),
+                  to_date(record.shown_date("service_period_end")))
     return start or end, end or start
 
 

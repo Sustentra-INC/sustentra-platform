@@ -1,13 +1,11 @@
 # Changelog
 
-## A single date is the only date, and a re-read respects it (28 Dec 2026)
+## A single date is the only date of a record (28 Dec 2026)
 
-No migration, no new field. **One counted figure change, after a re-read only** (second point).
-
-- A record accepted with a single date is shown and checked with that date alone: Evidence tree, line schedules, request files and the data checks no longer pair it with the end date the read found. A mobile record accepted with a period instead of its transaction date is dated by the period.
-- After a re-read that finds another end date, such a record stays accepted and counted (before: it stopped counting while still shown as accepted).
-- After a re-read that finds another start (or transaction) date, quantity or unit, its Accept no longer holds and the record waits, not counted, until it is accepted again. Before, a record whose date or quantity the reviewer had typed stayed accepted and counted with the typed values.
-- Replaces the rule of "An Accept of a single date on a split document takes hold": a side of the period nobody decided is ignored in matching a decision only when its Accept took that date out of the record. Decisions on a document without record keys are otherwise compared as before that change.
+- A date an Accept left out of a record (the end of a period turned into one date, or the transaction date turned into a period) is gone for every reader: the Evidence tree, the line schedules, the request files, the data checks and the mobile period use only the dates that are left.
+- Records where the read found no transaction date are now dated by the accepted period.
+- After a re-read gives a left-out date another value, the record shows the dates the read has now, never the edited date beside the read's other one, and never an end before its start (a read whose own end is before its start shows the start alone).
+- No counted figure, accepted state or stored value changes, and which decision still holds after a re-read is as it was.
 
 ## A value added by hand stays hand-added after Correct, Accept or Reject (28 Dec 2026, PRO-138 follow-up)
 

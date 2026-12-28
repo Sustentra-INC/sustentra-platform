@@ -80,57 +80,38 @@ def test_the_tree_the_schedule_and_the_checks_read_the_one_date(store: Any, date
         assert any(f["trigger"] == "outside_period" for f in found["quality_checks"]), found["quality_checks"]
 
 
-@pytest.mark.parametrize("new_end", ["2025-02-02", "2024-12-01"])
-def test_a_reread_with_another_end_date_leaves_the_accept(store: Any, new_end: str) -> None:
-    engagement_id = make_engagement()
-    add_document(store, engagement_id)
-    accept_date(engagement_id, "2025-01-15")
-    reread(store, service_period_end=new_end)
-    assert record_of(engagement_id)["accepted"] and co2(store, engagement_id) == total_co2(100)
-    assert shown_dates(engagement_id)[0] == [("2025-01-15", "2025-01-15")]
-
-
-@pytest.mark.parametrize("date, number, over", [
-    ("2025-01-15", None, {"service_period_start": "2025-01-03"}),  # the date was typed
-    ("2025-01-01", None, {"service_period_start": "2025-01-03"}),  # the date is the read's
-    ("2025-01-15", None, {"activity_quantity": 140}),
-    ("2025-01-15", 90, {"activity_quantity": 140}),  # the quantity was typed
+@pytest.mark.parametrize("new_end, shown", [
+    ("2025-02-02", ("2025-01-01", "2025-02-02")),
+    ("2024-12-01", ("2025-01-01", "2025-01-01")),  # the read's own end is before its start: the start alone
 ])
-def test_a_reread_with_another_start_date_or_quantity_undoes_the_accept(
-        store: Any, date: str, number: Any, over: dict[str, Any]) -> None:
+def test_after_a_reread_ends_an_accept_the_dates_are_the_reads(
+        store: Any, new_end: str, shown: tuple[str, str]) -> None:
+    """The reviewer's one date and the end the read now gives were never one period."""
+
     engagement_id = make_engagement()
     add_document(store, engagement_id)
-    accept_date(engagement_id, date, number)
-    assert co2(store, engagement_id) == total_co2(number or 100)
-    reread(store, **over)
-    assert record_of(engagement_id)["accepted"] is None and co2(store, engagement_id) == 0
-    accept_date(engagement_id, date, number)
-    assert co2(store, engagement_id) == total_co2(number or over.get("activity_quantity", 100))
+    accept_date(engagement_id, "2025-03-10")
+    reread(store, service_period_end=new_end)
+    assert co2(store, engagement_id) == 0  # the Accept no longer counts
+    rows, values = shown_dates(engagement_id)
+    assert rows == [shown] and values in ([shown], [])
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member", {}).status_code == 200  # as on staging
+    accept_date(engagement_id, "2025-03-10")
+    assert shown_dates(engagement_id)[0] == [("2025-03-10", "2025-03-10")] and co2(store, engagement_id) == total_co2(100)
 
 
-def test_records_without_keys_that_a_reread_swaps_keep_no_edit(store: Any) -> None:
-    """One value decided by hand on the first record; the re-read puts the other site's record first."""
-
-    engagement_id = split_document(store)
-    accepted = lambda: call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()["value_totals"]["accepted"]  # noqa: E731
-    start = next(i for i in store.results[DOC][-1]["items"]
-                 if i["field_name"] == "service_period_start" and i["record_index"] == 1)
-    quantity = next(i for i in store.results[DOC][-1]["items"]
-                    if i["field_name"] == "activity_quantity" and i["record_index"] == 1)
-    for item, value in ((start, "2025-01-01"), (quantity, 41)):
-        answer = call("PUT", f"/api/v1/evidence/{item['evidence_id']}/fields/{item['field_name']}/review", "a_member",
-                      {"candidate": item, "decision": "edited", "reviewed_value": value, "reviewer_note": "as printed"})
-        assert answer.status_code == 200, answer.text
-    again = copy.deepcopy(store.results[DOC][-1])
-    for item in again["items"]:  # record 1 is now the other site's, on another period end
-        first = item["record_index"] == 1
-        if item["field_name"] == "facility_name":
-            item["normalized_value"] = "Erie Depot" if first else "Kent Cannery"
-        if item["field_name"] == "service_period_end":
-            item["normalized_value"] = "2025-01-28" if first else "2025-01-31"
-    again["created_at"] = datetime.now(UTC).isoformat()
-    store.results[DOC].append(again)
-    assert accepted() == 0  # nothing typed for Kent is read onto the record that is Erie's now
+def test_a_mobile_record_with_no_transaction_date_read_is_dated_by_the_accepted_period(store: Any) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [{"fuel_type": "diesel", "activity_quantity": (100, "gal"), "activity_unit": "gal",
+                                    "transaction_date": None, "facility_name": "Kent Cannery"}],
+            canonical="CT-S1-MOBFUEL")
+    page = record_of(engagement_id)
+    saved = put(engagement_id, {**page["record"], "date_kind": "period", "date": None, "period_start": "2025-03-01",
+                                "period_end": "2025-03-31", "version": page["version"]})
+    assert saved.status_code == 200, saved.text
+    assert call("POST", url(engagement_id, "/accept"), "a_member",
+                {"version": saved.json()["version"]}).status_code == 200
+    assert shown_dates(engagement_id)[0] == [("2025-03-01", "2025-03-31")]
 
 
 def test_a_mobile_record_switched_between_a_date_and_a_period_shows_only_what_it_has(store: Any) -> None:

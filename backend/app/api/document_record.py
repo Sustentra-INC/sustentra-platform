@@ -65,7 +65,6 @@ from backend.app.services import engagement_service, request_service, workpaper_
 from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
-    DATE_FIELDS,
     LEFT_OUT,
     REVIEWED,
     added_candidates,
@@ -888,8 +887,6 @@ def _left_out(loaded: Loaded, record: dict[str, Any]) -> dict[str, list[Any]]:
     for item in loaded.record_items:
         if item.get("field_name") in {*rec.record_fields(loaded.canonical), BASIS_FIELD} - present:
             out.setdefault(str(item["field_name"]), []).append(item.get("normalized_value"))
-    for name in rec.record_fields(loaded.canonical) & set(DATE_FIELDS) - present:
-        out.setdefault(name, [])  # also a date the read has not found yet: a later read's is not waited for
     return out
 
 
