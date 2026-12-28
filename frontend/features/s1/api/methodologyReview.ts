@@ -281,6 +281,8 @@ export interface FacilityShares {
   approach: string | null;
   state: "no_approach" | "pending" | "accepted";
   rows: FacilityShareRow[];
+  /** By facility id: the % a facility of the shown list counts at while none is entered (PRO-4; Equity Share only). */
+  carried?: Record<string, number>;
 }
 
 /** One facility of the company's list, with where the documents name it. */
@@ -368,6 +370,7 @@ type WireFacilityShares = {
   approach: string | null;
   state: FacilityShares["state"];
   rows: { facility_id: string; share_pct: number | null; changed_from_pct: number | null; corrected_from_pct: number | null }[];
+  carried?: Record<string, number>;
 };
 
 function readFacilityShares(wire: WireFacilityShares): FacilityShares {
@@ -375,6 +378,7 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
     approach: wire.approach,
     state: wire.state,
     rows: wire.rows.map((r) => ({ facilityId: r.facility_id, sharePct: r.share_pct, changedFromPct: r.changed_from_pct, correctedFromPct: r.corrected_from_pct })),
+    ...(wire.carried ? { carried: wire.carried } : {}),
   };
 }
 

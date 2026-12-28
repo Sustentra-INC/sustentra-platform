@@ -11,7 +11,8 @@ No migration, no new route. Only `label` words change; field ids, group ids, box
 - Field `gwp` and group `gwp`: "GWP source". The `set` part of a GWP row: "Assessment report".
 - `entity` rows are still served and stored, and no screen draws them. `POST .../boxes/boundary/accept` no longer accepts them, pending or edited: they are in neither `accepted` nor `skipped`, and a box with only such rows waiting answers `409 nothing_to_accept`.
 - A waiting entity row is left out of Sustentra's AI's methodology summary and explanations, and of the workpaper.
-- An entity row accepted before this change still carries its equity % as before. No saved figure moves.
+- An entity row accepted before this change still carries its equity % under Equity Share. `facility_shares` (on the `GET` and on the list's Accept) has new `carried` (`{facility_id: %}`), and the page shows it in the facility's share box.
+- **A figure moves only where two facilities go by one name** (address in brackets aside) and an old entity row names it: neither takes the carried share by name now, and both are asked for a share.
 
 ## An input entered for a facility stays with that facility (PRO-121, 27 Dec 2026)
 

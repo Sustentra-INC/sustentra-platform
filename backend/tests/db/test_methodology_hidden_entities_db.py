@@ -101,3 +101,64 @@ def test_an_edited_entity_row_is_not_accepted_with_the_box_either() -> None:
     assert accept_box(eid, "boundary").json()["accepted"] == ["exclusion:boundary"]
     assert record(eid, ROW)["decision"]["status"] == "edited"
     assert kent(eid)["share_pct"] is None
+
+
+def old_entity(eid: str, value: dict[str, Any] = ENTITY) -> None:
+    """An entity row a reviewer accepted before this change."""
+
+    put(eid, ROW, rules.accept({"field_id": ROW, "suggestion": sug(value), "decision": None, "history": []},
+                               rules.row_field(ROW), Actor(user_id="u1", login="old@example.test", name="Old Accept"),
+                               datetime(2026, 12, 1, tzinfo=UTC)))
+
+
+def rows(eid: str) -> dict[str, Any]:
+    return {r["facility_id"]: r["share_pct"] for r in shares_of(eid)["rows"]}
+
+
+def recorded(eid: str) -> dict[str, Any]:
+    return call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]["facilityShares"]["shares"]
+
+
+def test_a_carried_share_is_sent_as_the_value_to_show_and_the_accept_records_it() -> None:
+    eid = create(settings={"facilities": [{**FACILITIES[0], "added": True}, {**FACILITIES[1], "added": True, "sharePct": 60}]})["id"]
+    approach(eid, "Equity Share")
+    old_entity(eid)
+    assert shares_of(eid)["carried"] == {"F1": 40.0} and rows(eid) == {"F1": 40.0, "F2": 60.0}
+    assert accept_shown(eid).status_code == 200
+    assert recorded(eid) == {"F1": 40.0, "F2": 60.0}
+    assert shares_of(eid)["carried"] == {"F1": 40.0}  # the accept answer and the next read agree
+
+
+def test_two_facilities_of_one_name_both_get_no_carried_share_and_are_asked() -> None:
+    for second in ("Kent Cannery", "Kent Cannery (2 Oak Street)"):
+        both = [{**FACILITIES[0], "added": True}, {"facilityId": "F2", "name": second, "added": True}]
+        eid = create(settings={"facilities": both}, name=second)["id"]
+        approach(eid, "Equity Share")
+        old_entity(eid)
+        assert shares_of(eid)["carried"] == {} and rows(eid) == {"F1": None, "F2": None}
+        refused = accept_shown(eid)
+        assert refused.json()["detail"]["code"] == "facility_share_missing"
+        assert second in refused.json()["detail"]["message"]
+
+
+@pytest.mark.parametrize("approach_value", ["Operational Control", "Financial Control"])
+def test_a_carried_share_neither_counts_nor_shows_under_a_control_approach(approach_value: str) -> None:
+    eid = create(settings={"facilities": FACILITIES})["id"]
+    approach(eid, approach_value)
+    old_entity(eid)
+    assert shares_of(eid)["carried"] == {} and rows(eid) == {"F1": 100.0, "F2": 100.0}
+
+
+def test_a_waiting_company_list_is_sent_with_the_shares_its_accept_will_record() -> None:
+    """No facility yet: the list waits (read from the entity row's names, PRO-121) and its box must show the 40 %."""
+
+    eid = create()["id"]
+    approach(eid, "Equity Share")
+    old_entity(eid)
+    view = review(eid).json()
+    assert view["facility_list"]["state"] == "pending"
+    facility_id = view["facility_list"]["facilities"][0]["facilityId"]
+    assert view["facility_shares"]["carried"] == {facility_id: 40.0}
+    done = accept_shown(eid)
+    assert done.status_code == 200, done.text
+    assert done.json()["carried"] == {facility_id: 40.0} and recorded(eid) == {facility_id: 40.0}

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.app.services import consolidation_basis
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import workpaper_export_service as export
 
@@ -34,3 +35,11 @@ def test_a_waiting_entity_row_is_in_neither_list() -> None:
 def test_an_accepted_entity_row_is_still_listed() -> None:
     assert [r["field_key"] for r in meth.summary({ROW: stored("accepted")})["suggestions"]] == [ROW]
     assert len(rows("accepted")) == 1
+
+
+def test_the_calculation_gives_a_shared_name_no_carried_share_either() -> None:
+    entity = {"field_id": ROW, "facilities": ["Acme Plant"], "equity_share_pct": 40}
+    basis = {"approach": "Equity Share", "entities": [entity], "facility_shares": {}}
+    alone = consolidation_basis.resolve({**basis, "facility_names": ["Acme Plant"]}, "Acme Plant", "F1")
+    shared = consolidation_basis.resolve({**basis, "facility_names": ["Acme Plant", "Acme Plant"]}, "Acme Plant", "F1")
+    assert alone.pct == 40.0 and shared.unmapped and shared.pct == 0.0

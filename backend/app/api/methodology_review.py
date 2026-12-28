@@ -593,7 +593,7 @@ async def get_methodology_review(
         # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
         "ef_sources": ef_source.choice_from_records(stored),
         # PRO-20: the Organizational boundary box's share column (one row per facility) and the list's one Accept
-        "facility_shares": await _facility_shares(db, engagement, stored),
+        "facility_shares": await _facility_shares(db, engagement, stored, suggestion),
         # PRO-121: the company's facility list as its documents give it, and whether it waits for Accept
         "facility_list": facility_list.view(suggestion, engagement.get("settings")),
         "ai": await ai_status(db, engagement, user),
@@ -693,12 +693,17 @@ async def reveal_field(
     return {"field_id": field_id, "shown": True}
 
 
-async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored: dict[str, Any]) -> dict[str, Any]:
+async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored: dict[str, Any],
+                           suggestion: dict[str, Any]) -> dict[str, Any]:
     basis = consolidation_basis.basis_from_records(stored)
     if basis is not None:  # the mapping feeds the pre-PRO-20 carry-over of an entity's equity %
         from backend.app.services import consolidation_mapping
         basis["mapping"] = await consolidation_mapping.current(db, engagement["id"])
-    return consolidation_basis.list_view((basis or {}).get("approach"), engagement.get("settings"), basis)
+    approach, settings = (basis or {}).get("approach"), engagement.get("settings") or {}
+    shown = (facility_list.waiting(suggestion, settings)[0]  # the list the box shows
+             if facility_list.state_of(suggestion, settings) == "pending" else settings.get("facilities"))
+    return {**consolidation_basis.list_view(approach, settings, basis),
+            "carried": consolidation_basis.carried_shares(approach, shown, basis)}
 
 
 def _list_changed() -> HTTPException:
@@ -780,6 +785,7 @@ async def accept_facility_shares(
         ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
     return {**consolidation_basis.list_view(approach, settings, basis),
+            "carried": consolidation_basis.carried_shares(approach, settings.get("facilities"), basis),
             "facilities": settings.get("facilities") or [],
             "accepted_list": settings.get(facility_list.ACCEPTED_KEY),
             "recalculation": settings.get("recalculation") or {},  # its inputs by facility follow the list

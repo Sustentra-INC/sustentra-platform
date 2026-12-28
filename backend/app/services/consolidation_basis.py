@@ -154,7 +154,9 @@ async def load_basis(db: AsyncSession, engagement_id: uuid.UUID | str,
                                 if r["item_key"] == APPROACH_FIELD or str(r["item_key"]).startswith(ENTITY_PREFIX)})
     if found is None:
         return None  # no approach: every share is 100
+    facilities = (settings or {}).get("facilities") or []
     return {**found, "facility_shares": facility_shares(settings), "facility_jv": joint_ventures(settings),
+            "facility_names": [f.get("name") for f in facilities if isinstance(f, dict) and f.get("name")],
             "mapping": await consolidation_mapping.current(db, engagement_id)}
 
 
@@ -205,13 +207,17 @@ def carried_share(basis: Mapping[str, Any] | None, facility_name: str | None,
                   facility_id: str | None) -> float | None:
     """PRO-20 carry-over (read time, nothing rewritten): a facility with no share entered on its row takes the equity %
     of the accepted entity it was tied to before, the reviewer's mapping first (``basis["mapping"]``), else the one
-    entity whose facility list names it (case and spacing aside). None when neither gives a 0 to 100 equity %."""
+    entity whose facility list names it (case and spacing aside). None when neither gives a 0 to 100 equity %. A name
+    that several of ``basis["facility_names"]`` go by (address in brackets aside) picks none of them."""
 
     entities = (basis or {}).get("entities") or []
     mapped = ((basis or {}).get("mapping") or {}).get(facility_id) if facility_id else None
     found = [e for e in entities if e.get("field_id") == mapped] if mapped else []
     if not found:
         wanted = _same(facility_name)
+        names = [_same(n) for n in (basis or {}).get("facility_names") or []]
+        if sum(n == wanted or n.startswith(f"{wanted} (") for n in names) > 1:
+            return None
         found = [e for e in entities if wanted and any(_same(f) == wanted for f in e.get("facilities") or [])]
     return share_pct(found[0].get("equity_share_pct")) if len(found) == 1 else None
 
@@ -221,10 +227,20 @@ def _entered(approach: str | None, settings: Mapping[str, Any] | None,
              basis: Mapping[str, Any] | None) -> dict[str, float | None]:
     """Each facility's entered share, or under Equity Share its carried-over entity equity % when none is entered."""
 
-    names = {facility_anchor_id(f): f.get("name") for f in ((settings or {}).get("facilities") or [])
-             if isinstance(f, dict) and f.get("name")}
-    return {k: v if v is not None or approach != EQUITY else carried_share(basis, names.get(k), k)
-            for k, v in facility_shares(settings).items()}
+    carried = carried_shares(approach, (settings or {}).get("facilities"), basis)
+    return {k: v if v is not None else carried.get(k) for k, v in facility_shares(settings).items()}
+
+
+def carried_shares(approach: str | None, facilities: Any, basis: Mapping[str, Any] | None) -> dict[str, float]:
+    """``{facility id: %}`` each of these facilities counts at while it has no share entered: the carried-over share,
+    under Equity Share only."""
+
+    if approach != EQUITY:
+        return {}
+    named = {facility_anchor_id(f): f.get("name") for f in facilities or [] if isinstance(f, dict) and f.get("name")}
+    known = {**(basis or {}), "facility_names": list(named.values())}
+    found = {k: carried_share(known, name, k) for k, name in named.items()}
+    return {k: v for k, v in found.items() if v is not None}
 
 
 def effective(approach: str | None, entered: float | None, jv: float | None = None) -> float | None:
