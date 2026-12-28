@@ -455,7 +455,7 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
                   company={
                     <>
                       {co ? (confirmed(own) && own.source ? <TraceSourceNote label={co} side="company" source={own.source} onOpenDocument={ctx.onOpenDocument} /> : co) : <Missing />}
-                      {own ? <CompanyValueControls value={own} /> : null}
+                      {own ? <div><CompanyValueControls value={own} /></div> : null}
                     </>
                   }
                 >
@@ -475,7 +475,7 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
               <td>Total</td>
               <td>
                 {companyTotal ? (confirmed(total) && total.source ? <TraceSourceNote label={companyTotal} side="company" source={total.source} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : companySource ? null : <Missing />}
-                {total ? <CompanyValueControls value={total} /> : null}
+                {total ? <div><CompanyValueControls value={total} /></div> : null}
                 {companySource ? <span className="s1-muted"> {COMPANY_SOURCE_TEXT[companySource]}</span> : null}
               </td>
               <td className="s1-sp-plus s1-sp-shade">=</td>

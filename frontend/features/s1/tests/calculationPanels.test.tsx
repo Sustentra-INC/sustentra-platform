@@ -790,6 +790,8 @@ describe("company workbook column on the stationary panel (placeholder controls)
     const record = () => within(step1).getByRole("group", { name: "Company value Record 1" });
     const total = () => within(step1).getByRole("group", { name: "Company value Activity total" });
     expect(record().textContent).toContain("Suggested: 640000 therm");
+    // On a line of its own under the value, not run into it.
+    for (const group of [record(), total()]) expect(group.parentElement?.tagName).toBe("DIV");
     vi.mocked(api).mockClear();
 
     fireEvent.click(within(record()).getByRole("button", { name: "Accept" }));
