@@ -10,6 +10,9 @@ No migration, no new route, field or flag. **This changes numbers on purpose** f
 - A quantity cell such as "1,2 34" or "see note 3" in such a table was read as 1.2 or 3. It is now empty.
 - Fleet and refrigerant readers, and tables with no date or month on each row, read as before.
 - A document already read keeps what is stored. It changes only when someone reads it again.
+- Past such a row, reading goes on only to rows like the ones before it: date cells holding only a date, the same columns filled, no line about money, no period that site or meter already has, no earlier year. Anything else ends the table, as a blank did.
+- A read-again document keeps each decision on the value it was made on. Where the record key does not single out a record (two sites with the same months, rows with no period, one row before and more now), a decision follows its sheet and cell, or page and position, never the record number. One that cannot be placed applies to no value and the existing "Review it again" note shows. A unique key works as before.
+- Missing months: a month is covered only by a record with a quantity that counts, not by an empty, rejected or "needs more evidence" one. **This changes findings on stored engagements** at once: a month with only such a record is now reported missing.
 
 ## An autosave no longer takes back a colleague's Accept (28 Dec 2026, PRO-134)
 

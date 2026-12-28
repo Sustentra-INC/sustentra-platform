@@ -1413,11 +1413,11 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
         return items
     top = top_record_index(items)
     number: dict[str, int] = {}
-    read_records: dict[str, tuple[Any, str]] = {}  # identity of a read record -> its index and key in this read
+    read_records: dict[str, dict[Any, str]] = {}  # identity of a read record -> the index and key of each that has it
     for read in items:
         key = record_key_of(read)
         if key and record_identity(key):
-            read_records.setdefault(str(record_identity(key)), (read.get("record_index"), key))
+            read_records.setdefault(str(record_identity(key)), {}).setdefault(read.get("record_index"), key)
     placed: list[dict[str, Any]] = []
     for item in fresh:
         identity = item.get("added_record")
@@ -1430,12 +1430,27 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
         elif record_identity(record_key_of(item)):
             # a value added to a record the read made: it goes on the record that has the same identity in THIS read, not
             # on whichever record sits at the old index (a re-read renumbers); no such record: it applies to nothing
-            found = read_records.get(str(record_identity(record_key_of(item))))
-            if found is None:
+            found = read_records.get(str(record_identity(record_key_of(item))), {})
+            index = next(iter(found)) if len(found) == 1 else _twin_of(item, found, items, reviews)
+            if index not in found:
                 continue
-            item["record_index"], item["record_key"] = found
+            item["record_index"], item["record_key"] = index, found[index]
         placed.append(item)
     return [*items, *placed]
+
+
+def _twin_of(added: dict[str, Any], records: Mapping[Any, str], items: list[dict[str, Any]],
+             reviews: list[dict[str, Any]]) -> Any:
+    """Which of several records with one identity a value was added to: the one holding a place decided on the record it
+    was added to, else the one still at its number."""
+
+    identity, index = record_identity(record_key_of(added)), added.get("record_index")
+    places = {_place_of(d.get("candidate_snapshot")) for d in reviews
+              if _doc_of(d) == _doc_of(added) and _index_of(d) == index
+              and record_identity(record_key_of(d.get("candidate_snapshot"))) == identity} - {None}
+    held = {i.get("record_index") for i in items if _doc_of(i) == _doc_of(added) and _place_of(i) in places}
+    held &= set(records)
+    return next(iter(held)) if len(held) == 1 else index
 
 
 def top_record_index(items: list[dict[str, Any]]) -> int:

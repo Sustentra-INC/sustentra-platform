@@ -4140,7 +4140,7 @@ class StationaryCombustionExtractor:
         span = self._row_span(assigned, columns, document_year)
         if span is None:
             return None
-        if any(i != columns["quantity"] and (m := _MONEY_LINE_RE.search(c.text)) and _norm(c.text) not in shape.words
+        if any(i != columns["quantity"] and _MONEY_LINE_RE.search(c.text) and _norm(c.text) not in shape.words
                for i, c in assigned.items()):
             return None
         for i, kind in (shape.cells or {}).items():

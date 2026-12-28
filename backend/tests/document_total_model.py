@@ -667,8 +667,11 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
             f"{where}: the main box was {main}, after Accept {after}"
         # a figure the reviewer changed is another figure; of a total, what its records say is still what is checked
         as_read = model.is_total() or close(value, model.base()[0])
+        turned_down = any(model.figure(m) is None for m in model.meters)
         model.accepted(value, str(unit))
         gone_now = before.gone_in(driver.warnings()) if as_read else []
+        if turned_down:  # a rejected figure covers no month; once Accept counts one, its month is covered again
+            gone_now = [g for g in gone_now if g[0] != "missing_month"]
         assert not gone_now, f"{where}: accepting took away {gone_now}"
         done[-1] += ":total" if model.total else ":own"
     elif move == "undo":

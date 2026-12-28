@@ -622,3 +622,16 @@ def test_a_box_that_moved_a_little_is_the_same_row_and_never_the_next_one() -> N
     gone = _sheets([("pdf", 1, 10.0), ("pdf", 2, 10.0)])  # the row itself is no longer read
     assert {status for status, _ in _quantities(gone, reviews).values()} == {"unreviewed"}
     assert _fields(gone, reviews)[2]["activity_quantity"].reread_changed
+
+
+def test_a_value_added_to_one_of_two_records_with_the_same_months_stays_on_it() -> None:
+    before = _sheets([("North", 2, 10.0), ("South", 2, 20.0)], period=True)
+    south = before[3]  # South's date
+    added = {**copy.deepcopy(before[2]), "field_name": "meter_number", "normalized_value": "M-7",
+             "candidate_id": f"candidate::EV-1::{DOC}::meter_number::r2",
+             "validation_flags": [re_.ADDED_BY_REVIEWER], "source_reference": {"document_id": DOC}}
+    reviews = _decide([added], "edited", fields=("meter_number",), value="M-7") + _decide([south], fields=(south["field_name"],))
+    reviews[0]["candidate_snapshot"].update(record_index=2, record_key=added["record_key"])  # as the server stores one
+    after = _sheets([("North", 2, 10.0), ("North", 3, 11.0), ("South", 2, 20.0)], period=True)
+    fields = _fields(after, reviews)
+    assert "meter_number" in fields[3] and "meter_number" not in fields[1]
