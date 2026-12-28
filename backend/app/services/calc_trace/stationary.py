@@ -32,6 +32,7 @@ from backend.app.services import ef_source as sources
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import company_method as company
 from backend.app.services.calc_trace import ops
+from backend.app.services.calc_trace import stationary_heat as heat_content
 from backend.app.services.calc_trace import stationary_hhv as hhv_source
 from backend.app.services.calc_trace import stationary_unit as unit_source
 from backend.app.services.calc_trace._common import HUB, option_id
@@ -66,6 +67,7 @@ class Shape:
     single_run: bool
     decided: frozenset[str]
     offer: hhv_source.Offer | None = None  # the heat contents Eq. 2 can use besides one a reviewer enters
+    no_eq1: str | None = None  # why the source has no per-unit factor for this fuel and unit (PRO-132)
 
 
 def site_decided(records: Mapping[str, Mapping[str, Any]] | None) -> list[str]:
@@ -104,7 +106,9 @@ def _shape(line: dict[str, Any], context: dict[str, Any]) -> Shape | None:
     to_unit = normalise_unit(str(line["step2"]["to_unit"]))
     if (context.get("ef_source") or {}).get("hhv") is not None and to_unit == "MMBtu":
         # Eq. 2 on a decided heat content (a source with no per-unit factor): the fuel is still measured in Step 1's unit
-        to_unit = normalise_unit(str(line["step2"]["from_unit"]))
+        # (or in the unit the heat content is per: a bill in ccf takes it per scf)
+        to_unit = context["heat_run"]["unit"] if heat_content.is_whole_line(context) else normalise_unit(
+            str(line["step2"]["from_unit"]))
     try:
         dimension = fuel_units.dimension_of(to_unit)
         row: dict[str, Any] | None = _row_of(fuel, context)
@@ -112,7 +116,8 @@ def _shape(line: dict[str, Any], context: dict[str, Any]) -> Shape | None:
         dimension, row = None, None
     return Shape(fuel, to_unit, dimension in (fuel_units.MASS, fuel_units.LIQUID_VOLUME, fuel_units.GAS_VOLUME),
                  dimension == fuel_units.MASS, row, len(_groups(line["step3"]["gases"])) == 1,
-                 frozenset(context.get("decided") or ()), context.get("hhv_offer"))
+                 frozenset(context.get("decided") or ()), context.get("hhv_offer"),
+                 context["heat_run"]["why"] if heat_content.is_whole_line(context) else None)
 
 
 def _options(gas: str, shape: Shape | None) -> list[ChoiceOption]:
@@ -126,7 +131,7 @@ def _options(gas: str, shape: Shape | None) -> list[ChoiceOption]:
 
 def _available(option: str, gas: str, shape: Shape | None) -> tuple[bool, str | None, list[str]]:
     if option == EQ1:
-        return True, None, []
+        return shape is None or shape.no_eq1 is None, shape.no_eq1 if shape is not None else None, []
     needs = ["hhv"] if option == EQ2 else ["cc"] if gas == "CO2" else []
     if shape is None:
         return False, "This line has no working to calculate from.", needs
@@ -261,18 +266,63 @@ def _inputs(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] |
     return out
 
 
-def _heat_content_input(trace: LineTrace, issue: dict[str, Any], context: dict[str, Any]) -> None:
+def _heat_shape(context: dict[str, Any]) -> Shape:
+    heat = context["heat_run"]
+    return Shape(str(heat["fuel"]), str(heat["unit"]), True,
+                 fuel_units.dimension_of(str(heat["unit"])) == fuel_units.MASS,
+                 _row_of(str(heat["fuel"]), context), not heat["tag"], frozenset(context.get("decided") or ()), None,
+                 str(heat["why"]))
+
+
+def _heat_choices(heat: dict[str, Any], shape: Shape) -> list[Choice]:
+    """The equation of each gas of a part that needs a heat content: Eq. 2, the only one the source has factors for."""
+
+    out = []
+    for gas in GAS_LABEL:
+        options = _options(gas, shape)
+        for option in options:
+            if option.id == EQ2:
+                option.available, option.why_unavailable = True, None
+        out.append(Choice(f"equation:{gas}{heat['tag']}", f"{gas} equation", options, chosen=EQ2))
+    return out
+
+
+def _heat_inputs(heat: dict[str, Any], shape: Shape, context: dict[str, Any]) -> dict[str, TraceInput]:
+    """The line's ``hhv`` input for that part and, while it waits for one, the factors and GWPs it will be worked with
+    (once calculated the line has them)."""
+
+    unit = shape.to_unit
+    if not heat["waiting"]:
+        return {"hhv": TraceInput("hhv", "Site heat content (HHV)", "reviewer_entered", symbol="HHV", required_for=[EQ2],
+                                  recomputed=Side(None, f"MMBtu/{unit}", "awaiting_review"),
+                                  source_hint="fuel supplier's certificate of analysis")}
+    out = {"hhv": _waiting_heat_content(heat["issue"], unit)}
+    keys = {"CO2": "co2_kg_per_mmbtu", "CH4": "ch4_g_per_mmbtu", "N2O": "n2o_g_per_mmbtu"}
+    row = shape.row or {}
+    for gas in GAS_LABEL:
+        ef_id, gwp_id = f"ef.{gas}{heat['pos']}", f"gwp.{gas}{heat['pos']}"
+        out[ef_id] = TraceInput(ef_id, f"{GAS_LABEL[gas]} emission factor", "reference", symbol=f"EF {gas}",
+                                recomputed=Side(float(row["per_energy"][keys[gas]]), ENERGY_UNIT[gas], "reference",
+                                                reference_source(_reference_cite(row, context))))
+        gwp = heat["gwp"][gas]
+        value = float(gwp["value"])
+        out[gwp_id] = TraceInput(gwp_id, f"{GAS_LABEL[gas]} global warming potential", "reference", symbol=f"GWP {gas}",
+                                 recomputed=Side(None if value != value else value, "t CO2e/t", "reference",
+                                                 reference_source(gwp.get("source"))))
+    return out
+
+
+def _waiting_heat_content(issue: dict[str, Any], unit: str) -> TraceInput:
     """A line blocked for want of an energy basis (or for an implausible heat content) keeps its ``hhv`` input, so the
     reviewer can enter, correct or clear it on the line (the existing decision route). The entered value is not
     shown as the automatic one: the hint says what was entered and what is expected."""
 
-    unit = str(issue["unit"])
     expected = issue.get("expected_range")
     hint = (f"Expected {expected[0]:g} to {expected[1]:g} MMBtu per {unit}." if expected else
             f"Enter it in MMBtu per {unit}.")
     if issue.get("reason") == "hhv_implausible" and issue.get("entered") is not None:
         hint = f"The heat content entered ({issue['entered']:g}) is implausible. {hint}"
-    trace.inputs["hhv"] = TraceInput(
+    return TraceInput(
         "hhv", "Site heat content (HHV)", "reviewer_entered", symbol="HHV", required_for=[EQ2],
         recomputed=Side(None, f"MMBtu/{unit}", "awaiting_review"), source_hint=hint)
 
@@ -290,14 +340,19 @@ def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTr
         # C6: a line blocked for want of a heat content: the reviewer can put it on the bills' accepted ones
         at = next((i for i, c in enumerate(choices) if c.id == sources.CHOICE_ID), len(choices))
         choices.insert(at, hhv_choice(offer, context.get("company_method"), blocked=True))
-    trace = _line.build("stationary", line, choices=choices,
-                        context={**context, "inputs": {**_inputs(line, shape, context), **context.get("inputs", {})}})
+    inputs = {**_inputs(line, shape, context), **context.get("inputs", {})}
+    if heat_content.has_own_boxes(context):  # PRO-132: a part of the line that needs the fuel's heat content
+        own = _heat_shape(context)
+        at = next((i for i, c in enumerate(choices) if c.id == sources.CHOICE_ID), len(choices))
+        choices[at:at] = _heat_choices(context["heat_run"], own)
+        inputs.update(_heat_inputs(context["heat_run"], own, context))
+    trace = _line.build("stationary", line, choices=choices, context={**context, "inputs": inputs})
+    if trace is not None and trace.state == "blocked":
+        trace.inputs.update(inputs)
     if trace is not None and trace.state == "blocked" and issue:  # no factor in the source: say so, never fall back
         # the generic "no accepted activity data" reason is not why this line is blocked; any other stays
         trace.blocking = [b for b in trace.blocking if b.input_id != "activity.total"] + [
             Blocking(sources.CHOICE_ID, str(issue["message"]))]
-    if trace is not None and trace.state == "blocked" and issue and issue.get("missing") in ("unit", "hhv"):
-        _heat_content_input(trace, issue, context)
     flag = (context.get("ef_source") or {}).get("flag")
     if trace is not None and flag:  # the scope's source is no confirmed Methodology decision (not shown as one)
         trace.flags = sorted({*trace.flags, str(flag)})

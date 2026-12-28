@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -436,9 +436,40 @@ def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
 HHV_HINT = "enter the fuel's heat content (HHV) on this line to use Eq. 2, or choose another factor source for this line."
 
 
+def no_unit_factor_why(source_id: str, fuel: str, unit: str) -> str | None:
+    """Why ``fuel`` measured in ``unit`` has no Eq. 1 in this source (it publishes per-MMBtu factors only), or None. A
+    heat content (HHV) is then what the line needs, for Eq. 2."""
+
+    if source_id == DEFAULT_SOURCE_ID or source_id not in SOURCE_IDS:
+        return None
+    why = str(availability(source_id, fuel, unit).why or "")
+    return why.split(" Enter the quantity", 1)[0] if HHV_HINT in why else None
+
+
+def heat_run(source_id: str, runs: Iterable[tuple[str, ...]],
+             records: Mapping[str, Mapping[str, Any]] | None) -> tuple[str, ...] | None:
+    """The one (fuel, unit) part of a line whose heat content is entered on the line (PRO-132). A line has one heat
+    content: when several of its parts need one, it is the part in the unit of the value already entered, else none."""
+
+    needing = [r for r in dict.fromkeys(runs) if len(r) == 2 and no_unit_factor_why(source_id, r[0], r[1])]
+    if len(needing) > 1:
+        needing = [r for r in needing if hhv_available(records, r[1]) is not None]
+    return needing[0] if len(needing) == 1 else None
+
+
+def hhv_is_ambiguous(source_id: str, runs: Iterable[tuple[str, ...]], run: tuple[str, ...],
+                     records: Mapping[str, Mapping[str, Any]] | None) -> bool:
+    """True when the heat content entered on the line fits several of its fuels (same unit): it is one fuel's, so it is
+    used for none of them."""
+
+    return hhv_available(records, run[1]) is not None and sum(
+        1 for r in dict.fromkeys(runs)
+        if len(r) == 2 and r[1] == run[1] and no_unit_factor_why(source_id, r[0], r[1])) > 1
+
+
 def mixed_line_why(why: str, source_id: str, fuel: str, printed: str) -> str:
-    """G2: on a line that mixes units the heat content cannot be entered (the line offers no HHV input), so the open item
-    for a per-MMBtu-only source says to move the bills in that unit to their own line first."""
+    """G2: on a line several parts of which need a heat content none can be entered (the line has one, ``heat_run``), so the
+    open item for a per-MMBtu-only source says to move the bills in that unit to their own line first."""
 
     if HHV_HINT not in why:
         return why

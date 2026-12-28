@@ -37,7 +37,8 @@ from collections.abc import Callable, Mapping
 from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant
 from backend.app.reference.emission_factor_loader import (
-    DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference, emission_factor_source, source_supplies,
+    DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference, emission_factor_source, fuel_key,
+    source_supplies,
 )
 from backend.app.services import calculation_lines as cl
 from backend.app.services import consolidation_basis as basis
@@ -48,7 +49,7 @@ from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
 )
 from backend.app.services.calc_trace.model import Choice, ChoiceOption
-from backend.app.services.calc_trace._line import normalise_unit
+from backend.app.services.calc_trace._line import normalise_unit, run_tag
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace.decisions import Figures
 from backend.app.services.calc_trace.panel_shape import share_adjusted
@@ -372,6 +373,8 @@ class _Builder:
 
         key = bucket.line.key if bucket.line is not None else None
         theirs = method_source.company_method_of_line(key)
+        if ef_source.hhv_is_ambiguous(source, [c.sub for c in bucket.contribs], sub, self.heat_records(bucket)):
+            return None
         return stationary.matching_hhv(self.heat_records(bucket), source, sub[0], sub[1],
                                        [c for c in bucket.contribs if c.sub == sub], theirs)
 
@@ -591,6 +594,7 @@ class _Builder:
         subs: list[_Sub] = []
         source = self.line_source(bucket)[0] if family == "stationary" else DEFAULT_SOURCE_ID
         issue: dict[str, Any] | None = None
+        heat = ef_source.heat_run(source, subs_order, self.heat_records(bucket)) if family == "stationary" else None
         failed: list[dict[str, Any]] = []  # G2: the runs that could not be calculated, for the trace's blocking list
         for sub in subs_order:
             mine = [c for c in bucket.contribs if c.sub == sub]
@@ -601,16 +605,18 @@ class _Builder:
                 printed = ", ".join(sorted({c.unit for c in mine}))
                 where = f"{sub[0]} in {printed or sub[-1]}" if len(sub) > 1 else "This line"
                 why = f"{where} could not be calculated and is not in the line's total."
+                missing: str | None = None
                 if family == "stationary" and source != DEFAULT_SOURCE_ID:
                     hhv = self.line_hhv(bucket, sub, source)
                     found = ef_source.availability(source, sub[0], sub[1], hhv=hhv)
                     if not found.available:  # never another source's factor in its place: the reviewer picks
-                        why = str(found.why)
-                        if len(subs_order) > 1:  # the line's HHV input is not offered on a mixed line
+                        why, missing = str(found.why), str(found.missing)
+                        if len(subs_order) > 1 and sub != heat:  # the line's HHV input is another part's, or none's
                             why = ef_source.mixed_line_why(why, source, sub[0], printed)
-                        issue = ef_source.issue(source, sub[0], sub[1], why, str(found.missing), hhv)
+                        if issue is None or (issue["fuel"], issue["unit"]) != heat:  # the part the line's HHV is for is shown
+                            issue = ef_source.issue(source, sub[0], sub[1], why, str(found.missing), hhv)
                         flags.add(ef_source.reason_of(found.missing))
-                no_factor = (issue["missing"] != "hhv" if issue is not None
+                no_factor = (missing != "hhv" if missing is not None
                              else isinstance(exc, EmissionFactorNotFoundError))
                 failed.append({"sub": list(sub), "why": why, **({"no_factor": True} if no_factor else {}),
                                "message": why if why.startswith(where) else f"{where}: {why}"})
@@ -852,6 +858,32 @@ class _Builder:
                         row["difference_to_company_t"] = row["co2e_t"] - row["company_co2e_t"]
         return out
 
+    def _heat_context(self, bucket: _Bucket, out: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The part of the line the source gives per-MMBtu factors only for (PRO-132), which Step 3 shows on Eq. 2 with the
+        line's heat content: ``waiting`` while it is not calculated. ``tag`` is what its boxes are named with on a line of
+        several parts, ``pos`` the position its inputs carry (``_line``)."""
+
+        source = self.line_source(bucket)[0]
+        runs = (out or {}).get("step1", {}).get("runs") or []
+        heat = ef_source.heat_run(source, [(r["fuel"], r["base_unit"]) for r in runs], self.heat_records(bucket))
+        if out is None or heat is None or bucket.no_evidence:
+            return None
+        own = next(r for r in runs if (r["fuel"], r["base_unit"]) == heat)
+        done = [(r["fuel"], r["base_unit"]) for r in runs if r["calculated"]]
+        at = done.index(heat) if heat in done else len(done)
+        mine = [c for c in bucket.contribs if c.sub == heat]
+        total = own["total"]
+        return {"fuel": heat[0], "unit": heat[1], "waiting": heat not in done, "pos": f"#{at + 1}" if at else "",
+                "tag": run_tag(heat[0], heat[1]) if (len(done) > 1 if heat in done else len(runs) > 1) else "",
+                "activity": fuel_units.convert_exact(float(total["quantity"]), str(total["unit"]), heat[1]),
+                "why": ef_source.no_unit_factor_why(source, heat[0], heat[1]), "gwp": self.gwp,
+                "biogenic": str(emission_factor_source(source).stationary_fuel_by_key(fuel_key(heat[0])).get("category")
+                                or "").startswith("Biomass"),
+                "issue": (out.get("ef_source") or {}).get("issue"),
+                "offer": stationary.hhv_offer(mine, heat[1], {"fuel": heat[0], "ef_source": {"effective": source}}),
+                "hhv": (None if "hhv" in stationary.site_decided(self.heat_records(bucket))
+                        else self.line_hhv(bucket, heat, source))}  # the bills', when none is entered
+
     def _context(self, family: str, bucket: _Bucket, primary: _Sub | None,
                  out: dict[str, Any] | None = None) -> dict[str, Any]:
         context: dict[str, Any] = {}
@@ -879,6 +911,9 @@ class _Builder:
                 chosen=self.inputs.grid_regions.get(name), setup_region=setup.get("gridRegion"),
                 addresses=addresses, records=records) | {"ref": self.ref} | picked
         run = primary.sub if primary is not None else (bucket.contribs[0].sub if bucket.contribs else None)
+        heat = self._heat_context(bucket, out) if family == "stationary" else None
+        if heat is not None and primary is None:  # nothing calculated: the part that waits for its heat content
+            run = (heat["fuel"], heat["unit"])
         if family == "stationary" and run is not None:  # the equations a line can be worked on (C1)
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
             context["fuel"], context["decided"] = run[0], stationary.site_decided(records)
@@ -896,6 +931,8 @@ class _Builder:
                                     "hhv": self.line_hhv(bucket, run, effective),
                                     **({"message": why} if why else {}),
                                     **({"issue": shown["issue"]} if shown.get("issue") else {})}
+            if heat is not None:
+                context["heat_run"] = heat
             if primary is None and shown.get("issue", {}).get("missing") in ("unit", "hhv") and bucket.contribs:
                 # C6: a line blocked for want of a heat content: the bills' accepted ones are offered as the way out
                 context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == run], run[1],

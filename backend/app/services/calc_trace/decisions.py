@@ -230,12 +230,13 @@ def mark_decidable(trace: LineTrace, context: dict[str, Any] | None = None) -> N
         why = not_decidable(input_id, trace.panel)
         if why is None and trace.panel == "stationary":
             why = _stationary_refusal(trace, input_id, context)
-        if mixed and trace.panel == "stationary" and "#" in input_id:  # another calculation's own total or conversion
+        if trace.panel == "stationary" and "#" in input_id:  # another calculation's own total or conversion
             why = MIXED_RUNS
         # A fugitive line blocked on a GWP still has its working: its terms and missing component GWPs can be decided.
         if why is None and trace.panel == "fugitive" and fugitive.MIXED_FLAG in trace.flags:
             why = MIXED_REFRIGERANTS
-        heat = input_id == "hhv" and any(b.input_id == sources.CHOICE_ID for b in trace.blocking)  # BE-11e
+        # BE-11e, PRO-132: the heat content of the part of the line that has no per-unit factor
+        heat = input_id == "hhv" and (context or {}).get("heat_run") is not None
         if why is None and not heat and (mixed or (trace.state == "blocked" and (
                 trace.panel not in ("fugitive", "steam") or not trace.steps))):
             why = MIXED_RUNS if mixed else "this line has no working to calculate from"
@@ -297,7 +298,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         if status not in DECIDED:
             continue
-        if multi_run:
+        heat = (context or {}).get("heat_run") if panel == "stationary" and target_id == "hhv" else None
+        if (multi_run and heat is None) or (panel == "stationary" and "#" in target_id):
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_runs",
                                               message="Not applied: this line mixes fuels or units. Move the other "
                                                       "records to their own line first."))
@@ -345,7 +347,9 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         implausible: str | None = None
         if panel == "stationary" and target_id in stationary.SITE_INPUTS:
-            implausible = stationary.check_site(target_id, number, out, context, bool(decision.get("reason")))
+            implausible = stationary.check_site(
+                target_id, number, out, {**(context or {}), "fuel": heat["fuel"]} if heat is not None else context,
+                bool(decision.get("reason")))
         elif panel == "stationary" and target_id == "share" and number > 100:
             implausible = "Not applied: a consolidated share is at most 100%."
         elif panel == "mobile" and target_id == mobile.FUEL_ECONOMY:
@@ -355,6 +359,14 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         if implausible is not None:
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="invalid_value",
                                               message=implausible))
+            continue
+        if heat is not None and heat["tag"] and not heat["waiting"]:
+            # PRO-132: one part of a mixed line: calculated with it already, and no other part of the line uses it
+            found.recomputed = _decided_side(side_now, number, decision, record)
+            outcome.applied.append(_entry(target, target_id, side, status=status, value=number, unit=side_now.unit,
+                                          decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
+                                          reason_given=str(decision.get("reason") or ""),
+                                          uses="the heat content drives this line's Eq. 2 factors"))
             continue
         values[target_id] = (number, decision, record)
         outcome.applied.append(_entry(target, target_id, side, status=status, value=number, unit=side_now.unit,

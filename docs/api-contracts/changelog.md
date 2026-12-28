@@ -1,5 +1,16 @@
 # Changelog
 
+## The heat content (HHV) is entered in Step 3 of a line that can't be calculated without it (27 Dec 2026, PRO-132)
+
+No migration, no new route. Details in `verification.md`, "A source with per-MMBtu factors only".
+
+- A line waiting for its heat content has its Step 3 and Step 4 blocks in the trace, with `hhv` empty, and its `equation:<gas>` choices. Before, `steps` was empty.
+- On a line that mixes units or fuels, the one part that needs a heat content has its own boxes, equation choices and the line's `hhv` input. Before, a saved value was used but listed in `decisions.not_applied`, and it could not be changed or taken back. The message for such a part now says to enter the heat content on the line, not to move the bills.
+- With a heat content entered, the working reads activity × heat content × factor (before: the heat content was shown as Step 2's conversion). No figure moves.
+- `eq_1` is no longer offered where the source has no per-unit factor.
+- Fixed: a heat content for a bill in ccf, Mcf or lb was refused in both units; it is per scf or short ton.
+- **Can change a figure:** on a line with two fuels in the same unit, both without a per-unit factor, one entered heat content was used for both. It is now used for neither, and the line waits.
+
 ## A scope with nothing calculated has no figure; messages name where an input is (27 Dec 2026, PRO-130, V2)
 
 No migration, no new route.
