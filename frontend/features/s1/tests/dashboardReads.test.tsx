@@ -218,16 +218,16 @@ describe("the dashboard's Details, boundary approach (PRO-125)", () => {
     serve(fail, over);
     render(<BackendDashboard engagement={{ ...engagementConfig, engagementId: "ENG-1", boundaryApproach: "" }} refreshKey="1" onError={() => false} />);
     fireEvent.click(screen.getByRole("button", { name: /Details/ }));
-    return () => screen.getByText("Boundary approach").parentElement?.textContent;
+    return () => screen.getByText("Organizational boundary approach").parentElement?.textContent;
   };
 
   it("shows the accepted approach", async () => {
     const value = await shownAfter(new Set(), { recalculation: { ...workbookExample, consolidation_approach: "Financial Control" } });
-    await waitFor(() => expect(value()).toBe("Boundary approachFinancial Control"), SOON);
+    await waitFor(() => expect(value()).toBe("Organizational boundary approachFinancial Control"), SOON);
   });
 
   it("says Couldn't load when the results can't be read", async () => {
     const value = await shownAfter(new Set(["recalculation"]), {});
-    await waitFor(() => expect(value()).toBe("Boundary approachCouldn't load"), SOON);
+    await waitFor(() => expect(value()).toBe("Organizational boundary approachCouldn't load"), SOON);
   });
 });
