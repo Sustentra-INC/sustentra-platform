@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -62,10 +62,15 @@ afterEach(() => setDemoComments(null));
 function WithNotes({ api: given, isAdmin = false, children }: { api?: NotesApi; isAdmin?: boolean; children: ReactNode }) {
   const [api] = useState<NotesApi>(() => given ?? demoNotesApi());
   const [counts, setCounts] = useState<ReadonlyMap<string, number>>(new Map());
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
   const read = useCallback(() => {
-    void demoApi<{ items: { target_type: string; target_key: string; count: number }[] }>(`/engagements/${E}/comments/summary`).then(({ items }) =>
-      setCounts(new Map(items.map((i) => [summaryKey(i), i.count])))
-    );
+    void demoApi<{ items: { target_type: string; target_key: string; count: number }[] }>(`/engagements/${E}/comments/summary`).then(({ items }) => {
+      if (mounted.current) setCounts(new Map(items.map((i) => [summaryKey(i), i.count]))); // an answer after the test ended has no page
+    });
   }, []);
   useEffect(read, [read]);
   return <NotesContext.Provider value={{ api, counts, me: { userId: DEMO_USER_ID, isAdmin }, onChanged: read }}>{children}</NotesContext.Provider>;

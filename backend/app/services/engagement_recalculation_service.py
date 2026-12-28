@@ -32,7 +32,7 @@ from datetime import date
 from typing import Any
 
 from backend.app.domain import fuel_units
-from backend.app.domain.refrigerants import find_refrigerant, mass_unit
+from backend.app.domain.refrigerants import mass_unit, read_refrigerant
 from backend.app.reference import egrid_zip
 from backend.app.reference.emission_factor_loader import (
     DEFAULT_SOURCE_ID,
@@ -42,6 +42,7 @@ from backend.app.reference.emission_factor_loader import (
     Factor,
     default_emission_factor_reference,
     emission_factor_source,
+    outside_scope,
     source_supplies,
 )
 from backend.app.services import calculation_lines as cl
@@ -53,6 +54,7 @@ from backend.app.services import (
 )
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
+from backend.app.services import document_total as dt
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import stationary as stationary_trace
@@ -630,8 +632,11 @@ def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None, str
 
 
 def record_key_of(record: ReviewedRecord) -> str:
-    """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index."""
+    """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index; of a
+    document's accepted total, which can be beside a record of the document that still waits, ``total`` for the index."""
 
+    if record.holds_total:
+        return f"{record.document_id}:total"
     return f"{record.document_id}:{0 if record.record_index is None else record.record_index}"
 
 
@@ -675,9 +680,14 @@ class EngagementRecalculationService:
         return await evidence_cache.stamp(db, engagement, self._upload, self._pipeline, self._reviews, fresh=fresh)
 
     # ---------------------------------------------------------------------------------
-    def evidence_register(self, engagement_id: str, can_see: Callable[[dict], bool]) -> dict[str, list[dict[str, Any]]]:
+    def evidence_register(self, engagement_id: str, can_see: Callable[[dict], bool],
+                          placing: dt.Placing | None = None) -> dict[str, list[dict[str, Any]]]:
         """Every document of the engagement and every extracted value with its latest review,
-        for the workpaper export (what was read, what the reviewer decided, who and when)."""
+        for the workpaper export (what was read, what the reviewer decided, who and when). A value counted in its
+        document's accepted total says so, and the total's own values are listed after the document's (PRO-124).
+        ``placing``: the engagement's Setup and document decisions (``document_total.Placing``)."""
+
+        placing = placing or dt.Placing(lambda: self.reference)
 
         documents: list[dict[str, Any]] = []
         values: list[dict[str, Any]] = []
@@ -704,8 +714,15 @@ class EngagementRecalculationService:
             })
             reviews = reviews_for_latest_type(results, read.reviews)
             read_items = items_with_added(latest.get("items") or [], reviews)  # B-1 phase 2: records added by hand
-            for item, resolved in zip(read_items, resolve_decisions(read_items, reviews)):
+            found = dt.counted(document, str(latest.get("canonical_type_id") or ""), latest.get("items") or [], reviews,
+                               placing)
+            pairs = [*zip(read_items, resolve_decisions(read_items, reviews)), *found.total_items]
+            for number, (item, resolved) in enumerate(pairs):
                 review = resolved.decision or {}
+                if number < len(read_items) and item.get("record_index") in found.in_total - found.turned_down \
+                        and found.accept is not None and review.get("decision") not in NOT_FOR_PLACEMENT:  # turned down: counts nowhere
+                    review = {"decision": dt.COUNTED_IN_TOTAL_LABEL, "reviewer_id": found.accept.values[0]["reviewer_id"],
+                              "reviewed_at": found.accept.values[0]["reviewed_at"]}
                 values.append({
                     "file_name": document.get("file_name"), "record_index": item.get("record_index"),
                     "document_id": document_id, "candidate_id": item.get("candidate_id"),
@@ -784,7 +801,10 @@ class EngagementRecalculationService:
         return DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see)
 
     def reviewed_records(self, engagement_id: str, can_see: Callable[[dict], bool],
-                         reads: DocumentReads | None = None) -> list[ReviewedRecord]:
+                         reads: DocumentReads | None = None, placing: dt.Placing | None = None) -> list[ReviewedRecord]:
+        """The records that count or wait for review (``document_total.counted``)."""
+
+        placing = placing or dt.Placing(lambda: self.reference)
         records: list[ReviewedRecord] = []
         for read in reads or self._reads(engagement_id, can_see):
             document, results = read.document, read.results
@@ -798,7 +818,7 @@ class EngagementRecalculationService:
             if isinstance(latest.get("facility_suggestion"), dict):
                 self._suggested_facilities[document_id] = latest["facility_suggestion"]
             reviews = reviews_for_latest_type(results, read.reviews)
-            records.extend(group_reviewed_records(document, canonical_type_id, latest.get("items") or [], reviews))
+            records.extend(dt.counted(document, canonical_type_id, latest.get("items") or [], reviews, placing).records)
         return records
 
     # ---------------------------------------------------------------------------------
@@ -856,7 +876,8 @@ class EngagementRecalculationService:
             inputs.reported, inputs.reported_units, figures,
             reported_totals.period_years(period[0], period[1]))
         inputs.reported, inputs.reported_units = reported, reported_units
-        placed, set_aside = self._apply_decisions(self.reviewed_records(engagement_id, can_see, reads), decisions)
+        placed, set_aside = self._apply_decisions(self.reviewed_records(
+            engagement_id, can_see, reads, dt.Placing.of(engagement, decisions, lambda: self.reference)), decisions)
         if not gwp_choice["supported"]:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
         self._facilities = setup_facilities(engagement.get("settings"))
@@ -1008,7 +1029,7 @@ class EngagementRecalculationService:
         # Possible duplicates and overlaps (formula library Q-003, Q-004), over every document that exists, placed or
         # not (a bill not on a line yet is not a missing month). Each one still open is an open item, so its category
         # is never shown as complete; nothing is set aside here, and totals still follow acceptance (BE-15c).
-        evidence_records = [e for r in placed if (e := self._evidence_record(r)) is not None]
+        evidence_records: list[EvidenceRecord] = []
         # "Counted in full" is said only of a record that contributed to a total: not of one nobody accepted, nor an
         # accepted one that sits on no line, is held, or is on a line with no figure.
         contributed = ({record_key_of(c.record) for c in self._ledger.contributions if c.in_total}
@@ -1022,27 +1043,31 @@ class EngagementRecalculationService:
                 reasons[record_key_of(r)] = "off_line"
             elif filing is not None and getattr(filing.slot_of.get(id(r)), "target", None) in no_figure:
                 reasons[record_key_of(r)] = "no_figure"
-            if r.canonical_type_id == REFRIGERANT and (gas := find_refrigerant(str(r.reviewed("refrigerant_type") or ""))) \
-                    is not None and gas.montreal:
-                reasons[record_key_of(r)] = "montreal_gas"  # a CFC or HCFC: reported outside Scope 1, never counted
-        evidence_records = [
-            replace(e, count_state="in_full") if e.count_state == "not_accepted" and e.record_key in contributed
-            else e if e.count_state != "in_full" or e.record_key in contributed
-            else replace(e, count_state="not_counted", not_counted_reason=reasons.get(e.record_key, "other"))
-            for e in evidence_records]
+            if r.canonical_type_id == REFRIGERANT and (gas := read_refrigerant(str(r.reviewed("refrigerant_type") or ""))) \
+                    is not None and gas.outside:
+                # reported outside Scope 1, never counted
+                reasons[record_key_of(r)] = "montreal_gas" if gas.montreal else "outside_seven_gas"
+        for r in placed:
+            e = self._evidence_record(r)
+            if e is None:
+                continue
+            if e.count_state == "not_accepted" and e.record_key in contributed:
+                e = replace(e, count_state="in_full")
+            elif e.count_state == "in_full" and e.record_key not in contributed:
+                e = replace(e, count_state="not_counted", not_counted_reason=reasons.get(e.record_key, "other"))
+            evidence_records += self._counted_through(r, e) if r.parts else [e]
         findings = run_checks(evidence_records, period, {k: dict(v) for k, v in (quality_resolutions or {}).items()})
         needs_input.extend(quality.open_items(findings))
 
         # A statement of account kept beside invoices it does not add up with may count the same usage twice:
         # an open item, so the category is never shown as complete.
         flagged: set[str] = set()
-        for record in placed:
-            evidence = self._evidence_record(record)
-            if evidence is not None and evidence.total_check and record.document_id not in flagged:
-                flagged.add(record.document_id)
+        for evidence in evidence_records:
+            if evidence.total_check and evidence.document_id not in flagged:
+                flagged.add(evidence.document_id)
                 needs_input.append({
-                    "kind": "statement_total_differs", "key": f"statement_total_differs:{record.document_id}",
-                    "category": evidence.category, "document_id": record.document_id,
+                    "kind": "statement_total_differs", "key": f"statement_total_differs:{evidence.document_id}",
+                    "category": evidence.category, "document_id": evidence.document_id,
                     "message": f"{evidence.file_name}: {evidence.total_check}"})
 
         categories: dict[str, calc.CategoryResult | None] = {
@@ -1162,6 +1187,14 @@ class EngagementRecalculationService:
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
+        # A GWP entered for a whole blend and not counted is said once the lines' decisions are in: what the blend
+        # counts is what they left it with.
+        if unused := self._unused_gwp_items(categories.get("fugitive_refrigerants")):
+            needs_input.extend(unused)
+            open_items = count_open()
+            for ln in built.lines:
+                if ln.get("counts_toward") == "fugitive":
+                    ln["inputs_incomplete"] = True
         # A line that could not be built leaves its category incomplete: counted with the open items before the totals,
         # the comparisons and the roll-up are made.
         failed = [n for n in built.needs_input if n.get("kind") == "calculation_line"]
@@ -2077,8 +2110,10 @@ class EngagementRecalculationService:
         for record in (r for r in records if r.canonical_type_id == MOBILE):
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
-            day = record.dated("transaction_date")
-            flag = _period_flag(day, day, period)
+            start = end = record.dated("transaction_date")
+            if record.period_dated:
+                start, end = record.dated("service_period_start"), record.dated("service_period_end")
+            flag = _period_flag(start, end, period)
             amount = self._quantity(record)
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
@@ -2101,11 +2136,13 @@ class EngagementRecalculationService:
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit})
-            entry["flags"].update(flags + _outside_flags(flag))
+            # a total dated by its period can cross the reporting period, as a bill can
+            period_flags = ([flag] if flag else []) if record.period_dated else _outside_flags(flag)
+            entry["flags"].update(flags + period_flags)
             entry.setdefault("ledger", []).append(Contribution(
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
-                1.0, day, day, sorted(flags + ([flag] if flag else [])),
-                **period_facts(day, day, period, record.date_missing)))
+                1.0, start, end, sorted(flags + ([flag] if flag else [])),
+                **period_facts(start, end, period, record.date_missing)))
         lines = {fuel.lower() for fuel, _, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()
@@ -2518,6 +2555,27 @@ class EngagementRecalculationService:
     # =================================================================================
     # Scope 1 fugitive: refrigerants and fire suppression
     # =================================================================================
+    def _unused_gwp_items(self, category: calc.CategoryResult | None) -> list[dict[str, Any]]:
+        """One open item per refrigerant that counts, on a GWP other than the one entered for it."""
+
+        items: list[dict[str, Any]] = []
+        for gas, (entered, outside) in self._ledger.refrigerant_unused.items():
+            record = category.gwp.get(gas) if category is not None else None
+            counted = record.get("value") if record else None
+            if counted is None or not math.isfinite(float(counted)):
+                continue  # not counted at all: it has its own item, or waits for Methodology review
+            listed = outside[0] if len(outside) == 1 else f"{', '.join(outside[:-1])} and {outside[-1]}"
+            message = (f"The {gas} GWP you entered ({entered:,g}) is not counted: it is one value for the whole blend, "
+                       f"and its {listed} {'is' if len(outside) == 1 else 'are'} outside Scope 1. ")
+            if any(not outside_scope(name) for name, _ in self.reference.blend_parts(gas) or []):
+                message += (f"{gas} counts {float(counted):,.6g}, from its HFCs and PFCs. To change it, enter a "
+                            f"component's GWP on the {gas} calculation line, or clear your value.")
+            else:
+                message += f"{gas} has no HFC or PFC, so it counts nothing. Clear your value."
+            items.append({"kind": "refrigerant_gwp_not_used", "key": gas, "category": "fugitive_refrigerants",
+                          "message": message})
+        return items
+
     def _refrigerants(self, records: list[ReviewedRecord], inputs: RecalculationInputs,
                       period: tuple[date | None, date | None], needs_input: list[dict[str, Any]],
                       awaiting: list[dict[str, Any]], not_counted: list[dict[str, Any]]
@@ -2548,12 +2606,13 @@ class EngagementRecalculationService:
                                     "message": f"{record.label}: the refrigerant is blank. Enter it in Extraction "
                                                "Review to include this record."})
                 continue
-            found = find_refrigerant(text)
+            found = read_refrigerant(text)
             gas = found.name if found is not None else text
-            if found is not None and found.montreal:
+            if found is not None and found.outside:
                 not_counted.append({"document_id": record.document_id, "record": record.label,
                                     "canonical_type_id": REFRIGERANT, "period": str(day or ""),
-                                    "reason": "montreal_protocol_gas", "gas": gas})
+                                    "reason": "montreal_protocol_gas" if found.montreal else "outside_seven_gases",
+                                    "gas": gas})
                 continue
             amounts: dict[str, float] = {}
             unit = None
@@ -2624,7 +2683,24 @@ class EngagementRecalculationService:
         for gas, entry in totals.items():
             entered = next((e for k, e in inputs.refrigerant_gwps.items() if k.strip().lower() == gas.lower()), None)
             override: float | None = None
-            if entered is not None:
+            # A written mixture holding a gas outside Scope 1 beside an HFC or PFC: one GWP for the whole would count it.
+            found = read_refrigerant(gas)
+            if found is not None and found.barred:
+                named = f"{gas} names {' and '.join(found.barred)}, outside Scope 1, beside gases that count"
+                needs_input.append(
+                    {"kind": "refrigerant_record", "key": gas,
+                     "message": f"{named}, so one GWP for the whole cannot be counted. In Supporting documents, give the "
+                                "refrigerant each record is for."} if entered is None else
+                    {"kind": "refrigerant_gwp_not_used", "key": gas,
+                     "message": f"The {gas} GWP you entered ({entered[0]:,g}) is not counted: {named}. In Supporting "
+                                "documents, give the refrigerant each record is for, and clear your value."})
+                continue
+            # One value for a whole blend cannot be split: where the blend holds an HCFC or a hydrocarbon it would count
+            # them, so the components' own values count and the reviewer is told theirs is not used.
+            outside = self.reference.hcfc_or_hydrocarbon_parts(gas)
+            if entered is not None and outside:
+                self._ledger.refrigerant_unused[gas] = (entered[0], outside)
+            if entered is not None and not outside and (fridge_set is not None or entered[1] is None):
                 # An entered GWP belongs to the set it was entered under and applies only under it. A plain number
                 # (saved before sets were recorded) says no set, and none is assumed.
                 if entered[1] is None:  # saved without a set: which one it is cannot be assumed
@@ -2636,6 +2712,11 @@ class EngagementRecalculationService:
                     continue
                 if entered[1] == fridge_set:
                     override = entered[0]
+                elif (ours := self._reference_gwp(gas, str(fridge_set))) is not None:
+                    needs_input.append({
+                        "kind": "refrigerant_gwp_not_used", "key": gas,
+                        "message": f"The {gas} GWP you entered ({entered[0]:,g}, {entered[1]}) no longer applies: "
+                                   f"Methodology review chose {fridge_set}. {gas} counts {ours:,.6g}."})
                 else:
                     needs_input.append({
                         "kind": "refrigerant_gwp", "key": gas,
@@ -2645,11 +2726,12 @@ class EngagementRecalculationService:
             if override is None:
                 try:
                     self.reference.gwp(gas, fridge_set, source="fugitive_refrigerants")
-                except EmissionFactorNotFoundError:
+                except EmissionFactorNotFoundError as exc:
                     needs_input.append({
-                        "kind": "refrigerant_gwp", "key": gas,
-                        "message": f"No {fridge_set} GWP for {gas} in Sustentra's reference data. Enter the "
-                                   f"{fridge_set} 100-year GWP from the refrigerant's safety data sheet.",
+                        "kind": "refrigerant_gwp", "key": gas, "not_in_reference": True,
+                        "message": (str(exc) + f" Enter it on the {gas} calculation line." if outside else
+                                    f"No {fridge_set} GWP for {gas} in Sustentra's reference data. Enter the "
+                                    f"{fridge_set} 100-year GWP from the refrigerant's safety data sheet."),
                     })
                     continue
             terms = entry["terms"]
@@ -2668,6 +2750,12 @@ class EngagementRecalculationService:
         ]
         self._ledger.refrigerant_gwp.update({gas: dict(gwp) for gas, gwp in result.gwp.items()})
         return result
+
+    def _reference_gwp(self, gas: str, gwp_set: str) -> float | None:
+        try:
+            return float(self.reference.gwp(gas, gwp_set, source="fugitive_refrigerants").value)
+        except EmissionFactorNotFoundError:
+            return None
 
     @staticmethod
     def _mass(record: ReviewedRecord, name: str) -> tuple[float, str] | None:
@@ -2701,11 +2789,12 @@ class EngagementRecalculationService:
         flags = quality.flags_by_record(findings)
         if not flags:
             return
-        by_candidate: dict[tuple[str, Any], str] = {}
-        by_label: dict[tuple[str, str], str] = {}
+        by_candidate: dict[tuple[str, Any], list[dict[str, Any]]] = {}
+        by_label: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for record in placed:
-            key = record_key_of(record)
-            by_label[(record.document_id, record.label)] = key
+            key = quality.flags_of(flags, [record_key_of(p) for p in record.parts or [record]])
+            if record.holds_total or (record.document_id, record.label) not in by_label:
+                by_label[(record.document_id, record.label)] = key  # a record with no number is labelled as the total is
             for name in ("activity_quantity", "refrigerant_added"):
                 field_ = record.fields.get(name)
                 if field_ is not None and field_.candidate_id is not None:
@@ -2714,16 +2803,16 @@ class EngagementRecalculationService:
             for row in (line.get("step1") or {}).get("rows") or []:
                 found = by_label.get((row.get("document_id"), row.get("record"))) or by_candidate.get(
                     (row.get("document_id"), row.get("candidate_id")))
-                if found in flags:
-                    row["quality"] = flags[found]
+                if found:
+                    row["quality"] = found
             trace = line.get("trace")
             inputs = trace.get("inputs") if isinstance(trace, dict) else None
             for item in inputs.values() if isinstance(inputs, dict) else []:
                 for row in (item.get("rows") or []) if isinstance(item, dict) else []:
                     document_id, _, candidate = str(row.get("id", "")).partition("/")
                     found = by_candidate.get((document_id, candidate))
-                    if found in flags:
-                        row["quality"] = flags[found]
+                    if found:
+                        row["quality"] = found
 
     def _evidence_record(self, record: ReviewedRecord) -> EvidenceRecord | None:
         """A record as the data quality checks see it (extracted values count before review:
@@ -2754,7 +2843,7 @@ class EngagementRecalculationService:
                       DISPOSAL: ("equipment_capacity", "refrigerant_recovered")}.get(kind, ("refrigerant_added",))
             counted_field = next((n for n in wanted if n in record.fields), wanted[0])
         else:
-            if record.canonical_type_id == MOBILE:
+            if record.canonical_type_id == MOBILE and not record.period_dated:
                 start = end = _date(record.best("transaction_date"))
             else:
                 start, end = _date(record.best("service_period_start")), _date(record.best("service_period_end"))
@@ -2790,6 +2879,33 @@ class EngagementRecalculationService:
                                            and record.fields[counted_field].status in REVIEWED else "not_accepted"),
                               rejected=(counted_field in record.fields
                                         and record.fields[counted_field].status in NOT_FOR_PLACEMENT))
+
+    def _counted_through(self, total: ReviewedRecord, whole: EvidenceRecord) -> list[EvidenceRecord]:
+        """The records a document's accepted total counts, as the data quality checks see them: what each one says, counted
+        as the total is, so a warning about them (a statement printed twice, a missing month) is there before and after
+        Accept. What the reviewer corrected on the total (its fuel, place or dates) holds for its records. One whose
+        quantity was rejected, or needs more evidence, says so."""
+
+        def edited(*names: str) -> bool:
+            return any(n in total.fields and total.fields[n].status == "edited" for n in names)
+
+        corrected = cl.corrected_dates(total)
+        changed: dict[str, Any] = {}
+        if edited("facility_name", "service_address", "account_number", "meter_number"):
+            changed["facility"] = whole.facility
+        if edited("fuel_type"):
+            changed["item"] = whole.item
+        out = []
+        for part in total.parts:
+            one = self._evidence_record(part)
+            if one is None:
+                continue
+            if one.count_state not in ("rejected", "needs_evidence"):
+                one = replace(one, count_state=whole.count_state, not_counted_reason=whole.not_counted_reason)
+            if corrected is not None:
+                one = replace(one, corrected=cl.dates_within((one.start, one.end), corrected))
+            out.append(replace(one, **changed))
+        return out
 
     def _setup_facility(self, record: ReviewedRecord) -> dict[str, Any] | None:
         """The reviewer's facility for the bill's document, else a clear name/address match."""
