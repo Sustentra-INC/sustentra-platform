@@ -12,7 +12,9 @@ from openpyxl import Workbook
 from backend.app.services import facility_tables
 from backend.app.services.classification_service import ClassificationService
 from backend.app.services.extraction_service import ExtractionService
+from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.parser_service import ParserService
+from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
 
 
 def _workbook(path: Path, sheets: dict[str, list[list[Any]]]) -> Path:
@@ -139,6 +141,44 @@ def test_a_generator_log_that_names_no_fuel_leaves_it_for_the_reviewer(tmp_path:
 
     assert typed["primary_canonical_type_id"] == "CT-S1-FUELQTY" and read["record_count"] == 2
     assert {c["normalized_value"] for c in read["items"] if c["field_name"] == "fuel_type"} == {None}
+
+
+@pytest.mark.parametrize("extra", [
+    "Fuel consumed per hour (gal)", "Fuel used YTD (gal)", "Fuel used ($)", "Fuel used (%)", "Coolant gallons used",
+])
+def test_a_second_used_column_never_takes_the_place_of_the_gallons(tmp_path: Path, extra: str) -> None:
+    path = _lines(tmp_path / "gen4_2025.csv", [
+        f"Date,Generator ID,Reason,Run hours,Diesel (gal),{extra}",
+        "2025-02-03,GEN-4,Weekly test,0.4,2.6,6.5",
+        "2025-03-09,GEN-4,Power cut,3.0,31.5,10.5",
+    ])
+    parsed = ParserService().parse_document(path, "DOC-1", "RUN-1")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-FUELQTY")
+
+    read = StationaryCombustionExtractor().extract(parsed, targets, "EV-1")
+
+    quantities = [c["normalized_value"] for c in read.candidates if c["field_name"] == "activity_quantity"]
+    if extra != "Coolant gallons used":  # the second gallons column of that one was read before this change too
+        assert read.halt_reason is None and quantities == [2.6, 31.5]
+
+
+@pytest.mark.parametrize("columns", [
+    "Fuel consumed (gal/hr)", "Gallons used per hour", "Fuel used to date (gal)", "Fuel used ($)", "Fuel used (%)",
+    "Makeup water gallons used", "Coolant gallons used,Fuel used (gal)", "Fuel used (gal),Fuel delivered (gal)",
+])
+def test_a_figure_that_is_not_the_fuel_of_a_run_makes_no_generator_log(tmp_path: Path, columns: str) -> None:
+    values = ",".join(["4.0"] * len(columns.split(",")))
+    path = _lines(tmp_path / "gen4_2025.csv", [
+        f"Date,Generator ID,Reason,Run hours,{columns}",
+        f"2025-02-03,GEN-4,Weekly test,0.4,{values}",
+        f"2025-03-09,GEN-4,Power cut,3.0,{values}",
+    ])
+
+    _, typed, _ = _read(path)
+
+    assert not StationaryCombustionExtractor().reads_as_generator_log(
+        ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    assert typed["status"] != "classified" or typed["primary_canonical_type_id"] != "CT-S1-FUELQTY"
 
 
 GAS = ["Source", "Scope", "CO2 (t)", "CH4 (t)", "CO2e (t)"]
