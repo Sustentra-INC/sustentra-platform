@@ -44,7 +44,7 @@ export function AiFacilityNote({
   return (
     <div className="s1-muted s1-ai-facility" data-testid="ai-facility-note">
       <div>
-        <AiExplainPopover label={AI_FACILITY.suggested} explanation={shown} onOpenDocument={onOpenDocument} testId="ai-facility-explain" />
+        <AiExplainPopover label={AI_FACILITY.suggested} className="s1-linklike s1-linklike--quiet" explanation={shown} onOpenDocument={onOpenDocument} testId="ai-facility-explain" />
       </div>
       <div>
         “{quote}” · {where}
