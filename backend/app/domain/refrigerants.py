@@ -65,7 +65,11 @@ _PFC = re.compile(r"(?<![a-z0-9])(?:pfc[- ]?(?:c[- ]?(?=318))?(c216|31[- ]10|41[
                   r"1114|1216|318|218|116|14)|r[- ]?c?[- ]?(318|218|116|14))(?![a-z0-9])")
 # A second number written onto the first: "R-32/125", "R-404A+507A".
 _SHORTHAND = re.compile(r"(?<![a-z0-9])(?:r|hfc|hcfc|cfc|hfo)[- ]?\d{2,4}[a-z]{0,3}\s*[/+&]\s*(\d{2,4}[a-z]{0,3})"
-                        r"(?![a-z0-9])(?!\s*(?:lbs?|oz|kg|g|pounds?)(?![a-z]))")
+                        r"(?![a-z0-9]|\.\d|\s*%)(?!\s*(?:lbs?|oz|kg|g|pounds?)(?![a-z]))")
+# A gas named only as the one being replaced ("R-404A replaces R-22") is not part of the record.
+_OLD_GAS = r"(?:(?:r|refrigerant|freon|hfc|hcfc|cfc|halon)[- ]?\d{2,4}[a-z]{0,3}|sf6|nf3|co2)(?![a-z0-9])"
+_REPLACED = re.compile(rf"(?<![a-z0-9])(?:(?:replaces|replacement for|retrofit from|formerly)\s+{_OLD_GAS}"
+                       rf"|{_OLD_GAS}\s+replacement(?![a-z]))")
 
 
 @dataclass(frozen=True)
@@ -74,7 +78,7 @@ class Refrigerant:
     family: str  # hfc | pfc | sf6 | nf3 | co2 | blend | hcfc | cfc | halon | other | mixture
     raw: str  # the text it was read from
     canonical: str | None = None  # the gas the reference knows it as, when ``name`` is only how it was written
-    barred: tuple[str, ...] = ()  # a mixture's parts that rule out one GWP for the whole beside its HFCs and PFCs
+    barred: tuple[str, ...] = ()  # a mixture's parts that rule out one GWP for the whole
 
     @property
     def gas(self) -> str:
@@ -209,26 +213,45 @@ def _listed_blend(blend: str, others: list[str]) -> bool:
     return all(_key(name) in components for name in others)
 
 
+def _bracketed_make_up(blend: str, low: str) -> bool:
+    """True when ``blend`` is a blend we hold no make-up for and every other gas in ``low`` is an HFC, PFC or HFO in
+    brackets after it ("R-454B (R-32/R-1234yf)")."""
+
+    from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+
+    if _family(blend) != "blend" or default_emission_factor_reference().blend_parts(blend) is not None:
+        return False
+    plain = re.sub(r"\([ez]\)", "", low)  # an isomer's brackets are part of its name
+    parts = [n for inside in re.findall(r"\(([^()]*)\)", plain) for n in _named(inside)]
+    return (_named(re.sub(r"\([^()]*\)", " ", plain)) == [blend]
+            and all(_family(n) in ("hfc", "pfc") or _key(n).startswith(("1234", "1336")) for n in parts))
+
+
 def read_refrigerant(value: str) -> Refrigerant | None:
     """What a record's refrigerant field names, the whole field:
 
     * one gas, with or without a "%" or a purity: that gas;
     * a blend whose make-up the reference holds, followed only by its own parts: that blend;
+    * a blend we hold no make-up for, followed in brackets only by HFCs, PFCs or HFOs: that blend;
     * only gases outside the seven: excluded;
     * any other list of gases: a mixture, whose make-up is not known.
 
     ``name`` is the one ``find_refrigerant`` gives, else the text (line keys and saved GWPs are kept by it);
-    ``gas`` is the gas the reference knows it as."""
+    ``gas`` is the gas the reference knows it as. A gas named only as the one being replaced is left out."""
 
     text = " ".join(str(value).split())
     low = text.lower()
+    current = _REPLACED.sub(" ", low)
+    replaced = current != low and bool(_named(current))  # another gas is left, so the old one is not the record's
+    if replaced:
+        low = " ".join(current.split())
     names = _named(low)
-    staged = find_refrigerant(text)
+    staged = find_refrigerant(low if replaced else text)
     if not names:
         return staged
     if len(names) == 1:
         gas = names[0]
-    elif _listed_blend(names[0], names[1:]):
+    elif _listed_blend(names[0], names[1:]) or _bracketed_make_up(names[0], low):
         gas = names[0]
         staged = Refrigerant(gas, "blend", low)
     else:
@@ -237,8 +260,7 @@ def read_refrigerant(value: str) -> Refrigerant | None:
             family = "other" if "other" in families else families[0]
             return Refrigerant(text, family, low)
         barred = tuple(n for n, f in zip(names, families) if f in ("cfc", "hcfc", "halon") or n in _HYDROCARBONS)
-        beside = any(f in ("hfc", "pfc", "blend") for f in families)
-        return Refrigerant(text.upper(), "mixture", low, barred=barred if beside else ())
+        return Refrigerant(text.upper(), "mixture", low, barred=barred)
     return Refrigerant(staged.name if staged else text, _family(gas), low, gas)
 
 

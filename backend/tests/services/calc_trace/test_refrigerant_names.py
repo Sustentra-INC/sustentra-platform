@@ -6,6 +6,7 @@ import pytest
 
 from backend.app.domain.refrigerants import read_refrigerant
 from backend.tests.services.calc_trace.test_blend_decisions import KC_PLANT, T, run, scope1
+from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 
 # (the name written, the gas it is read as, its family)
 ONE_GAS = [
@@ -16,6 +17,16 @@ ONE_GAS = [
     ("R-410A (50% HFC-32 / 50% HFC-125)", "R-410A", "blend"), ("R-404A 10% leak", "R-404A", "blend"),
     ("R-402A (HFC-125, HCFC-22, propane)", "R-402A", "blend"), ("Propane", "Propane", "other"),
     ("R-1234yf (HFO-1234yf)", "R-1234yf", "other"),
+    # a decimal or a percentage after "/" is not a second gas
+    ("R-410A / 22.5 lb", "R-410A", "blend"), ("R-410A / 32 %", "R-410A", "blend"),
+    ("HFC-134a / 32.5 lb jug", "HFC-134a", "hfc"), ("R-454B (68.9% HFC-32 / 31.1% HFO-1234yf)", "R-454B", "blend"),
+    # a blend we hold no make-up for, with its make-up in brackets
+    ("R-454B", "R-454B", "blend"), ("R-454B (R-32/R-1234yf)", "R-454B", "blend"),
+    ("R-513A (HFC-134a/HFO-1234yf)", "R-513A", "blend"), ("R-452B (R-32/R-125/R-1234yf)", "R-452B", "blend"),
+    # the gas being replaced is not part of the record
+    ("R-404A replaces R-22", "R-404A", "blend"), ("R-404A (replacement for R-22)", "R-404A", "blend"),
+    ("R-407C (R-22 replacement)", "R-407C", "blend"), ("R-134a (retrofit from R-12)", "HFC-134a", "hfc"),
+    ("R-404A, formerly R-22", "R-404A", "blend"),
 ]
 OUTSIDE = ["R-22/CFC-12", "R-290/R-600a"]
 # (the name written, the parts that rule out one entered GWP)
@@ -23,7 +34,10 @@ MIXTURES = [
     ("R-22/R-410A", ("HCFC-22",)), ("HCFC-22/HFC-134a", ("HCFC-22",)), ("R-290/HFC-134a", ("R-290 (propane)",)),
     ("Halon 1301 and HFC-227ea", ("Halon 1301",)), ("50% HFC-32 / 50% HFC-125", ()), ("R-32/125 (50/50)", ()),
     ("R134a/R-404A", ()), ("R-404A+507A", ()), ("R-23/R-116", ()), ("HFC-32/HFO-1234yf", ()),
-    ("R-410A (HFC-32, HFC-134a)", ()),
+    ("R-410A (HFC-32, HFC-134a)", ()), ("R-454B / R-134a", ()),
+    # a part outside the seven rules out one entered GWP whatever stands beside it
+    ("R-22/CO2", ("HCFC-22",)), ("SF6 / R-22", ("HCFC-22",)), ("R-12 / SF6", ("CFC-12",)),
+    ("CO2/propane", ("R-290 (propane)",)), ("R-22 replaced with R-407C", ("HCFC-22",)),
 ]
 # (name, staging's AR5 t CO2e for 1,000 lb, staging's line key): every name in the repo's fixtures and the review's
 # examples that staging read as one HFC, PFC, SF6, NF3 or listed blend and had a figure for.
@@ -67,6 +81,13 @@ AS_ON_STAGING = [
     ('R-410A', 872.71171988, 's1:fugitive:r-410a:fac-kc01'),
     ('R-410A (50% HFC-32 / 50% HFC-125)', 872.71171988, 's1:fugitive:r-410a:fac-kc01'),
     ('R-410A, 25 lb', 872.71171988, 's1:fugitive:r-410a:fac-kc01'),
+    ('R-410A / 22.5 lb', 872.71171988, 's1:fugitive:r-410a:fac-kc01'),
+    ('HFC-134a / 32.5 lb jug', 589.670081, 's1:fugitive:hfc-134a:fac-kc01'),
+    ('R-404A replaces R-22', 1788.51471491, 's1:fugitive:r-404a:fac-kc01'),
+    ('R-404A (replacement for R-22)', 1788.51471491, 's1:fugitive:r-404a:fac-kc01'),
+    ('R-404A, formerly R-22', 1788.51471491, 's1:fugitive:r-404a:fac-kc01'),
+    ('R-407C (R-22 replacement)', 736.63400888, 's1:fugitive:r-407c:fac-kc01'),
+    ('R-134a (retrofit from R-12)', 589.670081, 's1:fugitive:hfc-134a:fac-kc01'),
     ('R-424A', 1407.95071648, 's1:fugitive:r-424a:fac-kc01'),
     ('R-508A', 5264.84663859, 's1:fugitive:r-508a:fac-kc01'),
     ('SF6', 10659.420695, 's1:fugitive:sf6:fac-kc01'),
@@ -100,11 +121,14 @@ def test_the_ar5_figure_and_line_key_are_stagings(written: str, total: float, ke
     assert [ln["key"] for ln in response["calculation_lines"] if ln["counts_toward"] == "fugitive"] == [key]
 
 
-@pytest.mark.parametrize("written", ["R-22/R-410A", "HCFC-22/HFC-134a"])
-def test_an_entered_gwp_is_not_counted_where_a_part_is_outside_scope(written: str) -> None:
+@pytest.mark.parametrize("written,part", [("R-22/R-410A", "HCFC-22"), ("HCFC-22/HFC-134a", "HCFC-22"),
+                                          ("R-22/CO2", "HCFC-22"), ("SF6 / R-22", "HCFC-22"),
+                                          ("R-12 / SF6", "CFC-12"), ("CO2/propane", "R-290 (propane)"),
+                                          ("R-22 replaced with R-407C", "HCFC-22")])
+def test_an_entered_gwp_is_not_counted_where_a_part_is_outside_scope(written: str, part: str) -> None:
     asked = run((written, KC_PLANT))
     [item] = [n for n in asked["needs_input"] if n["key"] == written.upper()]
-    assert item["kind"] == "refrigerant_record" and "HCFC-22" in item["message"]
+    assert item["kind"] == "refrigerant_record" and part in item["message"]
     entered = run((written, KC_PLANT), gwps={written: {"value": 2000, "gwp_set": "AR6"}})
     assert entered["categories"]["fugitive_refrigerants"] is None
     [item] = [n for n in entered["needs_input"] if n["key"] == written.upper()]
@@ -114,3 +138,26 @@ def test_an_entered_gwp_is_not_counted_where_a_part_is_outside_scope(written: st
 def test_a_mixture_without_such_a_part_counts_the_entered_gwp() -> None:
     entered = run(("HFC-32/HFO-1234yf", KC_PLANT), gwps={"HFC-32/HFO-1234yf": {"value": 500, "gwp_set": "AR6"}})
     assert scope1(entered) == pytest.approx(T * 500)
+
+
+@pytest.mark.parametrize("written,blend", [("R-454B (R-32/R-1234yf)", "R-454B"),
+                                           ("R-454B (68.9% HFC-32 / 31.1% HFO-1234yf)", "R-454B"),
+                                           ("R-513A (HFC-134a/HFO-1234yf)", "R-513A"),
+                                           ("R-452B (R-32/R-125/R-1234yf)", "R-452B")])
+def test_a_blend_written_with_its_make_up_keeps_what_was_saved_on_the_blend(written: str, blend: str) -> None:
+    line_key = f"s1:fugitive:{blend.lower()}:fac-kc01"
+    unanswered = run((written, KC_PLANT))
+    assert [n["kind"] for n in unanswered["needs_input"] if n["key"] == blend] == ["refrigerant_gwp"]
+    assert [ln["key"] for ln in unanswered["calculation_lines"] if ln["counts_toward"] == "fugitive"] == [line_key]
+    answered = run((written, KC_PLANT), gwps={blend: {"value": 466, "gwp_set": "AR6"}},
+                   line_decisions=[event(line_key, "input|P_S|recomputed", "edited", 100, "lb")])
+    [line] = [ln for ln in answered["calculation_lines"] if ln["key"] == line_key]
+    assert [r["id"] for r in line["decisions"]["applied"]] == ["P_S"]
+    assert scope1(answered) == pytest.approx(21.137, abs=0.001)
+
+
+@pytest.mark.parametrize("written", ["R-454B / R-134a", "R-22 replaced with R-407C"])
+def test_a_mixture_does_not_take_what_was_saved_on_one_of_its_gases(written: str) -> None:
+    response = run((written, KC_PLANT), gwps={"R-454B": {"value": 466, "gwp_set": "AR6"},
+                                              "R-407C": {"value": 1700, "gwp_set": "AR6"}})
+    assert response["categories"]["fugitive_refrigerants"] is None
