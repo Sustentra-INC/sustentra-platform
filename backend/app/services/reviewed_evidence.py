@@ -813,15 +813,19 @@ def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved
     no place for (``no_place``: the bill's statement date), which nobody can decide there, and a value the reviewer took
     out of the record they accepted (``taken_out``), while that Accept stands and the read still says the same. It stays stored and is no value to
     review: the counts (``ReviewedField.counts_as_value``), Accept all and the review screen's items all ask this. A type
-    with no record is reviewed value by value, so nothing of it is left out."""
+    with no record is reviewed value by value, so nothing of it is left out. An EMPTY, undecided value of a field the
+    record has no box for (a gas bill's equipment capacity, one of ``MUST_ENTER_FIELDS`` for a refrigerant log) is
+    ``no_place`` too: there is nowhere to enter it, unless its record is reviewed value by value (``_one_by_one``)."""
 
     from backend.app.services.bill_alternate import BASIS_FIELD
     from backend.app.services.document_record import TYPES, record_fields
 
     if canonical_type_id not in TYPES:
         return [None] * len(items)
-    places = {*record_fields(canonical_type_id), BASIS_FIELD, *MUST_ENTER_FIELDS}  # which of two quantities counts is a choice
+    boxes = {*record_fields(canonical_type_id), BASIS_FIELD}  # which of two quantities counts is a choice
+    places = {*boxes, *MUST_ENTER_FIELDS}
     resolved = list(resolved)
+    apart = _one_by_one(canonical_type_id, items, resolved)
     taken_out: dict[Any, dict[str, Any]] = {}
     for item, found in zip(items, resolved):
         if found.decision is not None and isinstance(found.decision.get(LEFT_OUT), dict):
@@ -830,8 +834,40 @@ def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved
     for item, found in zip(items, resolved):
         name, gone = str(item.get("field_name")), taken_out.get(item.get("record_index"), {})
         taken = found.decision is None and name in gone and item.get("normalized_value") in gone[name]
-        out.append(NO_PLACE if name not in places else TAKEN_OUT if taken else None)
+        nowhere = (name not in boxes and found.decision is None and _blank(item.get("normalized_value"))
+                   and item.get("record_index") not in apart)
+        out.append(NO_PLACE if name not in places or nowhere else TAKEN_OUT if taken else None)
     return out
+
+
+def _one_by_one(canonical_type_id: str, items: list[dict[str, Any]], resolved: list[Resolution]) -> set[Any]:
+    """The record numbers that may be reviewed value by value beside the document's record, where every field has a
+    place: when the records differ in fuel, facility or address they are not added up and the record holds only the
+    first; and one whose quantity was rejected is left out of a total. (``document_total.shape`` also asks Setup; two
+    spellings of one place read as apart here, which only keeps a value counted.)"""
+
+    from backend.app.services.document_record import TYPES, record_index_of
+
+    fuel = TYPES[canonical_type_id]["fuel"]
+    places: dict[Any, dict[str, str]] = {}
+    rejected: set[Any] = set()
+    for item, found in zip(items, resolved):
+        index, name = item.get("record_index"), str(item.get("field_name"))
+        if index is None:
+            continue
+        mine = places.setdefault(index, {})
+        decision = found.decision or {}
+        if name == "activity_quantity" and decision.get("decision") == "rejected":
+            rejected.add(index)
+        if name in (fuel, "facility_name", "service_address"):
+            value = decision.get("reviewed_value") or item.get("normalized_value")
+            if not _blank(value):
+                mine[name] = " ".join(str(value).casefold().split())
+    if len(places) < 2:
+        return set()
+    if len({tuple(sorted(p.items())) for p in places.values()}) > 1:
+        return set(places) - {record_index_of(items)}
+    return rejected
 
 
 @dataclass
