@@ -88,6 +88,7 @@ class EvidenceRecord:
     # What the totals do with this record: "in_full" (it contributed to one), "not_counted" (accepted, but not on a
     # line / held / its line has no figure: ``not_counted_reason``), "not_accepted", "rejected", "needs_evidence".
     count_state: str = "in_full"
+    site: str = ""  # the facility's id when it is in the list: a resolution holds whatever the facility is called later
     not_counted_reason: str | None = None  # "off_line" | "held" | "no_figure" | "other"
 
 
@@ -656,8 +657,9 @@ def is_flagged(finding: dict[str, Any]) -> bool:
     return "record_pairs" in finding
 
 
-def _signature(finding: dict[str, Any], by_key: dict[str, EvidenceRecord]) -> str:
-    """What the finding is about, as the records now read: a resolution made on other values is stale."""
+def _signature(finding: dict[str, Any], by_key: dict[str, EvidenceRecord], by_name: bool = False) -> str:
+    """What the finding is about, as the records now read: a resolution made on other values is stale. ``by_name``: with
+    the facility's name in place of its id, as it was made before."""
 
     parts: list[str] = []
     for ref in sorted(finding["record_refs"], key=lambda r: r["record_key"]):
@@ -666,7 +668,7 @@ def _signature(finding: dict[str, Any], by_key: dict[str, EvidenceRecord]) -> st
             parts.append(ref["record_key"])
             continue
         parts.append(repr((ref["record_key"], r.start, r.end, r.amounts, (r.unit or "").lower(), r.account, r.meter,
-                           r.bill_ids, r.facility.lower(), (r.item or "").lower())))
+                           r.bill_ids, r.facility.lower() if by_name or not r.site else r.site, (r.item or "").lower())))
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:20]
 
 
@@ -693,7 +695,7 @@ def _apply_resolutions(findings: list[dict[str, Any]], records: list[EvidenceRec
         if stored and stored.get("resolution") in RESOLUTIONS:
             note = {"by": stored.get("by"), "at": stored.get("at"), "resolution": stored["resolution"],
                     "reason": stored.get("reason")}
-            if stored.get("signature") == f["signature"]:
+            if stored.get("signature") in (f["signature"], _signature(f, by_key, by_name=True)):
                 f["resolved"] = note
                 continue
             f["stale_resolution"] = note

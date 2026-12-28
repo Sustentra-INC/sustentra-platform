@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -227,6 +227,18 @@ describe("An accepted company list (PRO-121)", () => {
     it("shows the facility's own region when the two differ", () => {
       render(<Editing facilities={[{ ...CANNERY, gridRegion: "RFCE" }]} />);
       expect(regions().map(valueOf)).toEqual(["RFCE"]);
+    });
+
+    it("goes by the facility's id, and by a name only while one facility has it", () => {
+      const twins = [{ ...CANNERY, facilityId: "A", name: "Warehouse" }, { ...PLANT, facilityId: "B", name: "Warehouse" }];
+      const show = (grid_regions: Record<string, string>, facilities: FacilityOption[]) => {
+        cleanup();
+        render(<FacilitiesEditor engagement={{ ...engagementConfig, facilities, facilityList: accepted, recalculation: { grid_regions } }} onChange={() => {}} gridRegions={REGIONS} />);
+        return regions().map(valueOf);
+      };
+      expect(show({ B: "RFCE" }, twins)).toEqual(["", "RFCE"]);
+      expect(show({ Warehouse: "NWPP", "Warehouse (1)": "NWPP" }, twins)).toEqual(["", ""]);
+      expect(show({ Warehouse: "NWPP" }, twins.slice(1))).toEqual(["NWPP"]);
     });
 
     it("keeps it through a rename, and gives it to no other facility typed through that name", () => {

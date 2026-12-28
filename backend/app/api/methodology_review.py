@@ -65,7 +65,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
-from backend.app.services import calculation_lines, facility_list, facility_tables
+from backend.app.services import calculation_lines, facility_choices, facility_list, facility_tables
 from backend.app.services import calc_line_review as line_store
 from backend.app.services.engagement_recalculation_service import validate_facilities
 from backend.app.services import methodology_issues as issues
@@ -723,6 +723,8 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: 
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     out = {k: v for k, v in settings.items() if k != facility_list.DRAFT_KEY}
     out["facilities"] = facilities
+    if "recalculation" in out:
+        out["recalculation"] = facility_choices.keep_with_sites(out["recalculation"], settings.get("facilities") or [], facilities)
     out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
                                        "names_only": suggestion["names_only"], "documents": suggestion["documents"],
                                        "removed": removed}
@@ -780,6 +782,7 @@ async def accept_facility_shares(
     return {**consolidation_basis.list_view(approach, settings, basis),
             "facilities": settings.get("facilities") or [],
             "accepted_list": settings.get(facility_list.ACCEPTED_KEY),
+            "recalculation": settings.get("recalculation") or {},  # its inputs by facility follow the list
             # the engagement this leaves: the page's next save of the box is made from it (``facility_list.merge_save``)
             "facilities_rev": facility_list.rev_of(row.get("settings")), "updated_at": row["updated_at"].isoformat()}
 

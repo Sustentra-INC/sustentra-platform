@@ -30,10 +30,11 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+from backend.app.services import facility_choices
 from backend.app.services import facility_identifiers as ids
 from backend.app.services.calc_trace.electricity import facility_region
 from backend.app.services.calculation_lines import facility_anchor_id, slug
-from backend.app.services.facility_tables import KNOWN_REASONS, clean, key_of, row_of, says_in, unread_row
+from backend.app.services.facility_tables import KNOWN_REASONS, clean, differing_repeats, key_of, row_of, says_in, unread_row
 from backend.app.services.reviewed_evidence import place_of, same_address, with_address, without_address
 
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
@@ -350,7 +351,11 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
         elif row["excluded"] is None:  # another document names it and does not leave it out
             row = {**row, "excluded": False}
         listed_rows.append({**row, "record": True})
-    listed_rows += [r for r in tables if not r.get("unread")]
+    read = [r for r in tables if not r.get("unread")]
+    differ = set(differing_repeats([r for r in read if "rest" in r]))
+    unread += [unread_row(r["line"], r["source"]) for i, r in enumerate(r for r in read if "rest" in r) if i in differ]
+    listed_rows += [r for r in read if "rest" not in r] + [
+        r for i, r in enumerate(r for r in read if "rest" in r) if i not in differ]
     merged, repeated, unclear = _merged(listed_rows or entities)
     unread += unclear
     said, not_read = _said_excluded([r for r in merged.values() if r["excluded"]], exclusions)
@@ -412,12 +417,13 @@ def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     """``suggest``'s ``existing``, ``earlier``, ``accepted`` and ``removed``: the list as the reviewer last left it. The
     saved edits of a list that waits for Accept come before the facility list, whose other facilities then only lend their
     values, and stay when they were accepted. A facility with no grid region takes the one chosen for it earlier under
-    Recalculation inputs: that choice goes by its name, which the company's list may write another way."""
+    Recalculation inputs (``facility_choices``)."""
 
     chosen = ((settings or {}).get("recalculation") or {}).get("grid_regions") or {}
+    stored = [f for f in (settings or {}).get("facilities") or [] if isinstance(f, dict) and f.get("name")]
     current = [{**f, "gridRegion": region[0]} if not f.get("gridRegion") and (region := facility_region(
-                   None, chosen.get(f["name"]), default_emission_factor_reference())) else f
-               for f in (settings or {}).get("facilities") or [] if isinstance(f, dict) and f.get("name")]
+                   None, facility_choices.of(chosen, f, stored), default_emission_factor_reference())) else f
+               for f in stored]
     shares = ((settings or {}).get(SHARES_KEY) or {}).get("shares") or {}
     agreed = [f for f in current if accepted_of(settings) or facility_anchor_id(f) in shares]
     draft = (settings or {}).get(DRAFT_KEY)
@@ -544,6 +550,8 @@ def merge_save(sent: Mapping[str, Any], stored: Mapping[str, Any] | None,
                 gone -= {g for g in gone for name in _names(f) if _may_be(g, list_key(name, _address_of(f))) and (
                     again or bool(_parts(g)[1]) == bool(_address_of(f)))}
             out[ACCEPTED_KEY] = {**accepted, "removed": sorted(gone)}
+        if "recalculation" in out:
+            out["recalculation"] = facility_choices.keep_with_sites(out["recalculation"], current, out["facilities"])
     if DRAFT_KEY in changed:
         out.pop(DRAFT_KEY, None)
         if draft := changed[DRAFT_KEY]:

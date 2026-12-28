@@ -140,6 +140,7 @@ import {
 import { DEMO_ORG_ID } from "../demo-backend/engagement";
 import { setDemoReviewView } from "../demo-backend/state";
 import { postAcceptAll, previewAcceptAll } from "../api/acceptAll";
+import { followInputs } from "../utils/facilityInputs";
 import { adoptGroupIds } from "../utils/vehicleGroupIds";
 import {
   createEvidenceFolder,
@@ -1084,6 +1085,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (!stillOpen(engagementId) || !done.facilities) return;
     const take = (config: EngagementConfig): EngagementConfig => ({
       ...config, facilities: done.facilities!, facilityList: done.facilityList, facilityDraft: undefined,
+      ...(done.recalculation ? { recalculation: done.recalculation } : {}),
     });
     setEngagement(take);
     if (pendingSave.current) pendingSave.current = take(pendingSave.current);
@@ -1092,7 +1094,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (row) {
       lastAnswer.current.set(engagementId, {
         ...row,
-        settings: { ...row.settings, facilities: done.facilities, facilityList: done.facilityList, facilityDraft: undefined },
+        settings: { ...row.settings, facilities: done.facilities, facilityList: done.facilityList, facilityDraft: undefined, ...(done.recalculation ? { recalculation: done.recalculation } : {}) },
         facilities_rev: done.rev,
         updated_at: done.updatedAt ?? row.updated_at,
       });
@@ -1118,7 +1120,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const keep = !answer.facilities_not_saved && (taken || row.facilities_rev === last?.facilities_rev);
     const before = taken && sent ? sent : boxOf(last?.settings ?? {});
     let lost = false;
-    const rebase = (config: EngagementConfig) => (last && config.engagementId === row.id ? rebaseFacilities(config, before, row.settings, keep) : { config, lost: false });
+    const rebase = (config: EngagementConfig) => {
+      if (!last || config.engagementId !== row.id) return { config, lost: false };
+      const next = rebaseFacilities(config, before, row.settings, keep);
+      return { ...next, config: followInputs(next.config, last.settings, row.settings) };
+    };
     for (const waiting of [pendingSave, failedSave]) {
       if (!waiting.current) continue;
       const next = rebase(waiting.current);
@@ -1233,7 +1239,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const { notSaved } = takeAnswer(row, next, carried);
     if (carried || notSaved) sayFacilitiesNotSaved(row.id, notSaved);
     if (stillOpen(row.id)) {
-      const withInputs = (config: EngagementConfig): EngagementConfig => ({ ...config, recalculation });
+      const saved = (row.settings?.recalculation as RecalculationSettings | undefined) ?? recalculation;
+      const withInputs = (config: EngagementConfig): EngagementConfig => ({ ...config, recalculation: saved });
       setEngagement(withInputs);
       if (pendingSave.current) pendingSave.current = withInputs(pendingSave.current);
     }

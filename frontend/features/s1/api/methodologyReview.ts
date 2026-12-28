@@ -1,5 +1,5 @@
 import type { FacilityOption } from "../types";
-import type { AcceptedFacilityList } from "../types/engagement";
+import type { AcceptedFacilityList, RecalculationSettings } from "../types/engagement";
 import { api } from "../../../lib/api";
 import { NO_REASON, type AiExplanation } from "./aiExplanation";
 
@@ -388,6 +388,8 @@ function readFacilityList(wire: WireFacilityList): FacilityList {
 export interface AcceptedFacilities {
   facilities?: FacilityOption[];
   facilityList?: AcceptedFacilityList;
+  /** The recalculation inputs as they follow the list: what was saved for a facility goes by its id. */
+  recalculation?: RecalculationSettings;
   rev?: string;
   updatedAt?: string;
 }
@@ -399,11 +401,12 @@ export async function acceptFacilityShares(
   engagementId: string,
   shown: { signature: string; facilities: FacilityOption[] }
 ): Promise<FacilityShares & AcceptedFacilities> {
-  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; facilities_rev?: string; updated_at?: string }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown });
+  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; recalculation?: RecalculationSettings; facilities_rev?: string; updated_at?: string }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown });
   return {
     ...readFacilityShares(wire),
     ...(wire.facilities ? { facilities: wire.facilities } : {}),
     ...(wire.accepted_list ? { facilityList: wire.accepted_list } : {}),
+    ...(wire.recalculation ? { recalculation: wire.recalculation } : {}),
     rev: wire.facilities_rev,
     updatedAt: wire.updated_at,
   };

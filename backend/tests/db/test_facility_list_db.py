@@ -15,6 +15,7 @@ from backend.app.api import methodology_review as api
 from backend.app.services import facility_list, facility_tables
 from backend.tests.db.test_engagements import BASE, _call, call, create, pytestmark, seeded  # noqa: F401
 from backend.tests.db.test_facility_shares_db import accept, approach
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _own, _service
 from backend.tests.services.test_facility_tables import grid
 from backend.tests.db.test_methodology_review import SUGGESTION, act, review, suggest
 
@@ -515,6 +516,78 @@ def test_a_removed_site_does_not_come_back_under_the_id_of_another(monkeypatch: 
     assert [f["name"] for f in found["facilities"]] == [AT_KENT, "Troy"] and found["removed"] == ["warehouse @@ 12 dock rd, reno, nv"]
     workbook(monkeypatch, ["Warehouse", "7 Elm St", "Boise", "ID"])  # another site of that name is not the removed one
     assert not {f["facilityId"] for f in listing(eid)["facilities"] if "Boise" in f["name"]} & {f["facilityId"] for f in before.values()}
+
+
+def figures(eid: str, *bills: tuple[str, str, dict[str, Any]]) -> dict[str, float]:
+    """The Scope 2 figure of each facility, by its id, with these bills placed on the stored list: (facility id, type, record).
+    A facility with none must be asked about."""
+
+    store = FakeStore()
+    for i, (_, kind, record) in enumerate(bills):
+        store.add_document(f"B{i}", kind, [record])
+    settings = call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]
+    result = _service(store).recalculate(_engagement(**settings), _own, {f"B{i}": {"facilityId": f} for i, (f, _, _) in enumerate(bills)})
+    out = {line["facility_id"]: round(line["results"]["total_co2e_t"], 2) for line in result["calculation_lines"] if line["results"]}
+    assert {f for f, _, _ in bills} - {f for f, t in out.items() if t} == {n["key"] for n in result["needs_input"]}
+    return {f: t for f, t in out.items() if t}
+
+
+def steam(klb: float) -> dict[str, Any]:
+    return {"energy_type": ("steam", None), "activity_quantity": (klb, "klb"), "activity_unit": ("klb", None), "facility_name": ("Warehouse", None),
+            "service_period_start": ("2025-01-01", None), "service_period_end": ("2025-01-31", None)}
+
+
+def test_a_mailing_address_never_sets_the_grid_region(monkeypatch: pytest.MonkeyPatch) -> None:
+    documents_now(monkeypatch)
+    rows = [["Site", "Address", "Mailing address"], ["Kent", "1 A St, Kent, WA 98032", "500 HQ Way, St Louis, MO 63101"]]
+    entries = facility_tables.from_grid(grid({"Sites": rows}), "d1", "Sites.xlsx", is_list=True)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: entries)
+    eid = create()["id"]
+    approach(eid, "Operational Control")
+    kent = accept_now(eid)["Kent"]
+    assert kent["address"] == "1 A St, Kent, WA 98032"
+    assert figures(eid, (kent["facilityId"], "CT-S2-ELEC", _elec(1000, "Kent", "1 A St, Kent, WA 98032"))) == {kent["facilityId"]: 288.18}
+
+
+@pytest.mark.parametrize("saved_by", ["id", "name"])
+def test_steam_stays_with_its_site_when_a_new_list_names_another(monkeypatch: pytest.MonkeyPatch, saved_by: str) -> None:
+    workbook(monkeypatch, KENT_SITE)
+    eid = create()["id"]
+    approach(eid, "Operational Control")
+    kent = accept_now(eid)["Warehouse"]["facilityId"]
+    key = kent if saved_by == "id" else "Warehouse"
+    assert patch(eid, recalculation={"steam_heat_content": {key: 1100}, "grid_regions": {key: "NWPP"}}).status_code == 200
+    before = figures(eid, (kent, "CT-S2-THERMAL", steam(1000)))
+    assert before == {kent: 73.04}
+    workbook(monkeypatch, RENO_SITE, KENT_SITE)
+    done = send(eid, *chosen_of(eid))
+    assert done.json()["recalculation"] == {"steam_heat_content": {kent: 1100}, "grid_regions": {kent: "NWPP"}}  # the page takes it over
+    now = {f["name"]: f for f in facilities_of(eid)}
+    assert now[AT_KENT]["gridRegion"] == "NWPP" and "gridRegion" not in now[AT_RENO]
+    reno = now[AT_RENO]["facilityId"]
+    assert figures(eid, (reno, "CT-S2-THERMAL", steam(1000)), (kent, "CT-S2-THERMAL", steam(1000))) == before  # Reno's is asked for
+    # Kent is removed: what was saved for it goes with it, never to the site that is left
+    saved(patch(eid, facilities=[now[AT_RENO]]))
+    assert figures(eid, (reno, "CT-S2-THERMAL", steam(1000))) == {}
+
+
+@pytest.mark.parametrize("order", ["ABC", "BAC", "CBA", "CAB"])
+def test_steam_of_three_typed_sites_stays_when_a_list_is_accepted_and_the_first_is_removed(monkeypatch: pytest.MonkeyPatch, order: str) -> None:
+    documents_now(monkeypatch)
+    rows = facility_tables.from_grid(grid({"Sites": [["Site"], ["Warehouse"], ["Troy"]]}), "d1", "Sites.xlsx", is_list=True)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: rows)
+    klb, btu = {"A": 1000, "B": 5000, "C": 2000}, {"A": 1000, "B": 1200, "C": 1100}
+    eid = create(settings={"facilities": [{"facilityId": f, "name": "Warehouse", "added": True} for f in order],
+                           "recalculation": {"steam_heat_content": btu}})["id"]
+    approach(eid, "Operational Control")
+    right = {f: round(klb[f] * btu[f] / 1000 * 464.79 / 7000, 2) for f in order}
+    bills = {f: (f, "CT-S2-THERMAL", steam(klb[f])) for f in order}
+    assert figures(eid, *bills.values()) == pytest.approx(right, abs=0.011)
+    assert send(eid, *chosen_of(eid)).status_code == 200
+    assert {"A", "B", "C"} < {f["facilityId"] for f in facilities_of(eid)}  # the list's own Warehouse could be any of them
+    assert figures(eid, *bills.values()) == pytest.approx(right, abs=0.011)
+    saved(patch(eid, facilities=[f for f in facilities_of(eid) if f["facilityId"] != order[0]]))
+    assert figures(eid, *(bills[f] for f in order[1:])) == pytest.approx({f: right[f] for f in order[1:]}, abs=0.011)
 
 
 def test_a_list_with_a_line_that_could_be_a_site_says_so_and_can_be_accepted(monkeypatch: pytest.MonkeyPatch) -> None:

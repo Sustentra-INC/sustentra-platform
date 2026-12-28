@@ -64,6 +64,7 @@ from backend.app.services.company_column import company_side
 from backend.app.services.methodology_gwp import GwpChoice, no_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
+from backend.app.services import facility_choices
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
 from backend.app.services.calculation_lines import GROUP_ID, LINE_KEY, facility_anchor_id
 from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported: callers import them here
@@ -292,7 +293,8 @@ class RecalculationInputs:
     # BE-11e: each scope's emission factor source(s), from the Methodology review (``ef_source.scope_choice``)
     ef_choice: dict[str, dict[str, Any]] = field(default_factory=ef_source.no_choice)
     refrigerant_gwp_set: str | None = None  # Q5 (Claire, 16 Dec): always the one set, ``gwp_set``
-    grid_regions: dict[str, str] = field(default_factory=dict)  # facility key -> eGRID subregion
+    # Saved by facility id (``facility_choices``); by the label its bills are added up under once a recalculation starts.
+    grid_regions: dict[str, str] = field(default_factory=dict)  # facility -> eGRID subregion
     fuel_choices: dict[str, str] = field(default_factory=dict)  # "stationary:fuel_oil" -> EPA name
     certificates: list[dict[str, Any]] = field(default_factory=list)  # [{label, mwh}]
     reported: dict[str, float] = field(default_factory=dict)  # data point key -> value
@@ -890,12 +892,8 @@ class EngagementRecalculationService:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
         self._facilities = setup_facilities(engagement.get("settings"))
         self._labels = facility_labels(self._facilities)
-        for facility in self._facilities:  # what was entered by the facility's name holds for each one with that name
-            name, label = facility["name"], self._label_of(facility)
-            if name in inputs.grid_regions:
-                inputs.grid_regions.setdefault(label, inputs.grid_regions[name])
-            if name in inputs.steam_heat_content:
-                inputs.steam_heat_content.setdefault(label, inputs.steam_heat_content[name])
+        inputs.grid_regions = facility_choices.by_label(inputs.grid_regions, self._facilities, self._labels)
+        inputs.steam_heat_content = facility_choices.by_label(inputs.steam_heat_content, self._facilities, self._labels)
         self._company = engagement.get("client_name")
         self._decisions = decisions
         self._ledger = Ledger()
@@ -1191,9 +1189,9 @@ class EngagementRecalculationService:
                              if "steam" in ln and steam_trace.ENTHALPY_FLAG in ln["flags"]}
             answered_steam = {item.sub[0] for item in built.decided if item.family == "steam"
                               and "reviewer_decisions_applied" in item.line["flags"]} - waiting_steam
-            if any(n.get("kind") == "steam_heat_content" and n.get("key") in answered_steam for n in needs_input):
+            if any(n.get("kind") == "steam_heat_content" and n.get("facility") in answered_steam for n in needs_input):
                 needs_input[:] = [n for n in needs_input
-                                  if not (n.get("kind") == "steam_heat_content" and n.get("key") in answered_steam)]
+                                  if not (n.get("kind") == "steam_heat_content" and n.get("facility") in answered_steam)]
                 open_items = count_open()
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
@@ -1307,6 +1305,7 @@ class EngagementRecalculationService:
             "tolerance_pct": tolerance,
             "comparisons": self._comparisons(inputs, totals, categories, incomplete, tolerance, not_in_scope),
             "needs_input": needs_input,
+            "facility_labels": self._labels,  # facility id -> what its figures are shown under
             "awaiting_review": awaiting,
             **({"fuel_type_notes": notes} if (notes := self._fuel_type_notes()) else {}),  # B-11: only when there are any
             # MVP-437: only when shares are still typed in Setup (deprecated, never read): a plain notice, no figure moves
@@ -2383,7 +2382,7 @@ class EngagementRecalculationService:
                 else:
                     message = f"Choose the eGRID subregion for {key}{where}."
                 needs_input.append({
-                    "kind": "grid_region", "key": key, "message": message,
+                    "kind": "grid_region", "key": self._saved_as(key), "facility": key, "message": message,
                     "options": candidates if len(candidates) > 1 else [
                         r["egrid_subregion"] for r in self.reference.egrid_subregions()],
                 })
@@ -2483,9 +2482,9 @@ class EngagementRecalculationService:
             if fuel_units.dimension_of(unit) == fuel_units.MASS:
                 btu_per_lb = inputs.steam_heat_content.get(facility)
                 if btu_per_lb is None:
-                    if not any(i.get("kind") == "steam_heat_content" and i.get("key") == facility for i in needs_input):
+                    if not any(i.get("kind") == "steam_heat_content" and i.get("facility") == facility for i in needs_input):
                         needs_input.append({
-                            "kind": "steam_heat_content", "key": facility, "category": source,
+                            "kind": "steam_heat_content", "key": self._saved_as(facility), "facility": facility, "category": source,
                             "message": f"{facility}: steam is billed by weight ({unit}). Enter its heat content "
                             "in Btu per lb from the supplier (often 1,000 to 1,200).",
                         })
@@ -2803,7 +2802,7 @@ class EngagementRecalculationService:
                 meter, meter_kind = found, "other"
         return EvidenceRecord(category=category, document_id=record.document_id,
                               file_name=record.file_name or record.document_id, label=record.label,
-                              facility=facility, item=item, account=clean_account(account) or None if account else None,
+                              facility=facility, site=facility_anchor_id(setup) if setup else "", item=item, account=clean_account(account) or None if account else None,
                               start=start, end=end, amounts=amounts, unit=unit, periodic=periodic, date_missing=record.date_missing,
                               revises=str(record.best("supersedes_reference") or "") or None,
                               revises_key=_source_value(record, "supersedes_reference", "reference_key"),
@@ -2824,6 +2823,11 @@ class EngagementRecalculationService:
         """What a facility's bills are added up under: its name, or for one that shares its name its own label."""
 
         return self._labels.get(facility_anchor_id(setup)) or str(setup["name"])
+
+    def _saved_as(self, label: str) -> str:
+        """The key an input for this facility is saved under: its id, or the name on the bills of one not in the list."""
+
+        return next((anchor for anchor, its in self._labels.items() if its == label), label)
 
     def _setup_facility(self, record: ReviewedRecord) -> dict[str, Any] | None:
         """The reviewer's facility for the bill's document, else a clear name/address match."""

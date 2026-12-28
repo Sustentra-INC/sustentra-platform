@@ -146,9 +146,17 @@ export function FacilitiesEditor({
     setAdded(facilityId);
     set([...facilities, { facilityId, name: "", added: true }]);
   };
-  /** A region chosen earlier under Recalculation inputs, which goes by the facility's name: it counts, and shows, while the
-   *  facility has none of its own (the server's `electricity.facility_region`). */
-  const chosenRegion = (f: FacilityOption) => gridRegions?.find((r) => r.code === engagement.recalculation?.grid_regions?.[f.name])?.code;
+  /** A region chosen earlier under Recalculation inputs: it counts, and shows, while the facility has none of its own (the
+   *  server's `electricity.facility_region`). It goes by the facility's id; an older one by its name, which counts only when
+   *  one facility can be meant (the server's `facility_choices.of`). */
+  const chosenRegion = (f: FacilityOption) => {
+    const saved = engagement.recalculation?.grid_regions ?? {};
+    const tidy = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+    const stored = engagement.facilities;
+    const alone = stored.filter((o) => tidy(o.name) === tidy(f.name) || tidy(o.name).startsWith(`${tidy(f.name)} (`)).length <= 1 && !stored.some((o) => o.facilityId === f.name);
+    const code = saved[f.facilityId] ?? (alone ? saved[f.name] : undefined);
+    return gridRegions?.find((r) => r.code === code)?.code;
+  };
   // A facility keeps that region when it is renamed: it becomes its own at the first edit of the name.
   const renamed = useRef(new Set<string>());
   const patchFacility = (facilityId: string, patch: Partial<FacilityOption>) => {

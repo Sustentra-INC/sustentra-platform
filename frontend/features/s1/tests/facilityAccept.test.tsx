@@ -66,6 +66,9 @@ function methodology() {
   };
 }
 
+/** As the server does (`facility_choices.keep_with_sites`): what was saved by Kent's name goes by its id. */
+const moved = (inputs: unknown) => JSON.parse(JSON.stringify(inputs).replaceAll('"Kent":', '"facility-kent":')) as object;
+
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = String(input).replace(/^\/api\/v1/, "");
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
@@ -90,9 +93,10 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
     calls.push({ what: "accept", body });
     if (refuseAccept) return json(409, { detail: { code: "facility_list_changed", message: "The facility list changed, so check it and accept it again." } });
     const facilities = body.facilities as Facility[];
-    row = stored({ ...row.settings, facilities, facilityList: ACCEPTED, facilityDraft: undefined });
+    const recalculation = row.settings.recalculation && moved(row.settings.recalculation);
+    row = stored({ ...row.settings, facilities, facilityList: ACCEPTED, facilityDraft: undefined, ...(recalculation ? { recalculation } : {}) });
     if (holdAccept) await holdAccept;
-    return json(200, { approach: "Equity Share", state: "accepted", rows: [], facilities, accepted_list: ACCEPTED, facilities_rev: row.facilities_rev, updated_at: row.updated_at });
+    return json(200, { approach: "Equity Share", state: "accepted", rows: [], facilities, accepted_list: ACCEPTED, recalculation, facilities_rev: row.facilities_rev, updated_at: row.updated_at });
   }
   if (path === "/engagements/ENG-1") {
     const answer = json(200, row);
@@ -167,6 +171,16 @@ describe("Accepting the facility list", () => {
     expect(sent.facilityDraft).toBeUndefined();
     expect((row.settings.facilities as Facility[]).map((f) => f.sharePct)).toEqual([60, 25]); // taken: made from the Accept
     expect(screen.queryByText(/Not saved/)).toBeNull();
+  }, 20000);
+
+  it("takes over the inputs the server moved to a facility's id, so the next save does not bring its old name back", async () => {
+    await open({ facilities: [{ facilityId: "facility-kent", name: "Kent" }], recalculation: { steam_heat_content: { Kent: 1100 }, grid_regions: { Kent: "NWPP" } } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await settle(900);
+    fireEvent.change(share("Reno"), { target: { value: "25" } });
+    await settle(900);
+    expect(calls.map((c) => c.what)).toEqual(["accept", "save"]);
+    expect(settingsOf(calls[1]).recalculation).toEqual({ steam_heat_content: { "facility-kent": 1100 }, grid_regions: { "facility-kent": "NWPP" } });
   }, 20000);
 
   it("does not accept shares that could not be saved", async () => {

@@ -1,5 +1,16 @@
 # Changelog
 
+## An input entered for a facility stays with that facility (PRO-121, 27 Dec 2026)
+
+No migration, no new route. **A figure moves only where two facilities share a name and one of them has a saved steam heat content or an older grid region.**
+
+- `settings.recalculation.grid_regions` and `steam_heat_content` are keyed by `facilityId`. They were keyed by the name shown, whose "(1)" and "(2)" follow the order of the list, so a value could move to another site.
+- `needs_input` items `grid_region` and `steam_heat_content`: `key` is now that id (save under it), and new `facility` is the name to show. The recalculation has new `facility_labels` (`{facilityId: name shown}`).
+- A value saved by name still counts while one facility can be meant. Where several share the name it is asked again.
+- `POST .../facility-shares/accept` also returns `recalculation`. After it, and after a `PATCH` that changes `facilities`, take the server's `recalculation` over.
+- A resolved data quality finding stays resolved when its facility's shown name changes.
+- Reading a facility list: only the site's own address is used, never a mailing, billing, remittance, email, web or IP address. One name on two tabs or documents whose other columns differ is unread, as is a line dated before the inventory. A tab or hidden tab named as a list is no longer skipped for a header like "Plant".
+
 ## The company's facility list says which rows it could not read (PRO-121, 27 Dec 2026)
 
 No migration. `GET .../methodology-review` has `facility_list` (see `methodology-review.md`): the facilities read from the company's documents, those it leaves out, and what was not read.
