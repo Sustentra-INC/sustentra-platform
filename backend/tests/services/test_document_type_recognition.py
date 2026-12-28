@@ -346,3 +346,254 @@ def test_a_helper_tab_beside_one_activity_sheet_is_no_second_source(
     _, typed, _ = _read(path)
 
     assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
+
+
+@pytest.mark.parametrize(("line", "left_out"), [
+    ("Birch Yard is leased to a tenant that runs it. Mailing address: 1 Post Road (office only, not a facility).", True),
+    ("Cedar Depot", False),  # could be a facility's own row
+    ("This list is for the site visits of the spring only.", False),
+    ("Status here is what the last visit of the team has found.", False),
+])
+def test_a_plain_explanation_under_the_table_does_not_stop_a_site_being_left_out(
+    tmp_path: Path, line: str, left_out: bool,
+) -> None:
+    path = _workbook(tmp_path / "sites.xlsx", {"Facility List": [
+        ["Example Foundry Inc. Facility List"], [],
+        ["Facility name", "Address", "Status"],
+        ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+        ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"],
+        [], [line],
+    ]})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory)
+
+    found = {r["name"]: r["excluded"] for r in rows if not r.get("unread")}
+    assert found["Birch Yard"] is left_out and found["Elm Works"] is False
+    assert any(r.get("unread") for r in rows) is not left_out
+
+
+def _ghg_rows(tmp_path: Path, note: str, ghg_workbook: bool = True) -> list[dict[str, Any]]:
+    path = _workbook(tmp_path / "inventory.xlsx", {
+        "Facility List": [["Example Foundry Inc. Facility List"], [], ["Facility name", "Address", "Status"],
+                          ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+                          ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"]],
+        "Diesel": [["Diesel in stationary equipment, company-wide"], [note], [],
+                   ["Source", "Gallons", "CO2 factor", "CO2e (metric tons)"], ["Company-wide total", 285.1, 10.21, 2.9]],
+    })
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+    return facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=ghg_workbook)
+
+
+def _excluded(rows: list[dict[str, Any]]) -> list[str]:
+    return [r["name"] for r in rows if not r.get("unread") and r["excluded"]]
+
+
+@pytest.mark.parametrize("note", [
+    "Emergency generator fuel from site logs.", "CO2 only.", "These gases appear in the CO2e column only.",
+])
+def test_a_calculation_tab_of_the_ghg_workbook_does_not_limit_its_facility_list(tmp_path: Path, note: str) -> None:
+    assert _excluded(_ghg_rows(tmp_path, note)) == ["Birch Yard"]
+    assert _excluded(_ghg_rows(tmp_path, note, ghg_workbook=False)) == []
+
+
+@pytest.mark.parametrize("note", [
+    "Only sites above 5,000 t are listed.", "Elm only.", "Inside the boundary only.", "Status is for 2024",
+    "Draft for discussion", "Proposed", "Superseded list", "Fuel use in 2024", "Limited to the spring visit.",
+])
+def test_what_really_narrows_the_list_of_a_ghg_workbook_still_does(tmp_path: Path, note: str) -> None:
+    assert _excluded(_ghg_rows(tmp_path, note)) == []
+
+
+def test_a_whole_ghg_workbook_leaves_out_its_out_of_scope_site(tmp_path: Path) -> None:
+    factor = ["Source", "Gallons", "CO2 factor", "CO2 unit", "CO2e (metric tons)"]
+
+    def company_wide(title: str, note: str) -> list[list[Any]]:
+        return [[title], [note], [], factor, ["Company-wide total", 100, 10.2, "kg CO2 per gallon", 1.0]]
+
+    path = _workbook(tmp_path / "inventory.xlsx", {
+        "Facility List": [
+            ["Example Foundry Inc. Facility List"], ["Reporting year 2025. Operational Control approach."], [],
+            ["Facility name", "Address", "Status"],
+            ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+            ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"], [],
+            ["Birch Yard is leased to a tenant that runs it. Mailing address: 1 Post Road (office only, not a facility)."]],
+        "NG Elm": [["Natural gas, Elm Works"], ["Therms billed, from supplier records."], [],
+                   ["Supplier", "Account number", "Therms billed"], ["Example Gas", "A-1", 900]],
+        "Stationary Diesel": company_wide("Diesel in stationary equipment, company-wide", "Generator fuel from site logs."),
+        "Fleet": company_wide("Company vehicles, company-wide", "Gallons from fleet card records. CO2 only."),
+        "Refrigerants": [["Refrigerant losses"], ["Loss is pounds added less pounds recovered."], [],
+                         ["Facility", "Refrigerant", "Pounds added", "GWP"], ["Elm Works", "R-410A", 4, 1924]],
+        "Emission Factors": [["Emission factors and GWPs"], ["Source: a published factor hub, 2025."], [],
+                             ["Source", "Unit of activity", "CO2 factor"], ["Natural gas", "MMBtu", 53.06]],
+        "Summary": [["Example Foundry Inc. GHG inventory summary, 2025"], [],
+                    ["Source", "Scope", "CO2 (t)", "CO2e (t)"], ["Natural gas", "Scope 1", 5, 5], [],
+                    ["These blends appear in the CO2e column only."]],
+    })
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=True)
+
+    assert _excluded(rows) == ["Birch Yard"] and not any(r.get("unread") for r in rows)
+
+
+@pytest.mark.parametrize("line", [
+    "Birch Yard was sold before the reporting year.", "Birch Yard was closed in March 2023.",
+    "Birch Yard is operated by its landlord.",
+    "Birch Yard is outside the organizational boundary and is not included.",
+])
+def test_a_plain_explanation_of_an_exclusion_is_accepted(tmp_path: Path, line: str) -> None:
+    assert _excluded(_listed_with(tmp_path, line)) == ["Birch Yard"]
+
+
+@pytest.mark.parametrize("line", [
+    "Birch Yard was brought back into the inventory in March and is counted in the totals.",
+    "This list is a draft and has not been agreed by the finance team.",
+    "The list above is superseded by the one the board has approved.",
+    "The markings above are from last year and have not been updated.",
+    "Elm Works is leased to a tenant that controls its operations.",
+    "Birch Yard was sold in June 2025.",
+    "Birch Yard is leased to a tenant that runs it. It is counted from April.",
+])
+def test_any_other_sentence_under_the_table_keeps_the_site_and_is_flagged(tmp_path: Path, line: str) -> None:
+    rows = _listed_with(tmp_path, line)
+
+    assert _excluded(rows) == [] and any(r.get("unread") for r in rows)
+
+
+def _listed_with(tmp_path: Path, line: str) -> list[dict[str, Any]]:
+    path = _workbook(tmp_path / "sites.xlsx", {"Facility List": [
+        ["Example Foundry Inc. Facility List"], [], ["Facility name", "Address", "Status"],
+        ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+        ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"], [], [line],
+    ]})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+    return facility_tables.from_grid(grid, "DOC-1", path.name, inventory)
+
+
+FIGURES = ["Source", "Gallons", "CO2 factor", "CO2e (metric tons)"]
+TOTAL_ROW = ["Company-wide total", 100, 10.2, 1.0]
+
+
+@pytest.mark.parametrize("extra", [
+    {"Diesel": [["Generator fuel from site logs."], [], FIGURES, TOTAL_ROW, ["Status correction, Birch Yard is in scope from 2025", 120]]},
+    {"Diesel": [["Generator fuel from site logs."], [], FIGURES, ["Birch Yard", "Yes", 7]]},
+    {"Diesel": [["Generator fuel from site logs."], [], FIGURES, ["Birch Yard generator", 120, 10.2, 1.2]]},
+    {"Diesel": [["Birch Yard now counted"], [], FIGURES, TOTAL_ROW]},
+    {"Diesel": [["Subsidiaries only"], [], FIGURES, TOTAL_ROW]},
+    {"Diesel": [["Everything is back in"], [], FIGURES, TOTAL_ROW]},
+    {"Second list": [["Facility name", "Address", "Status"], ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "In scope"]]},
+    {"Last year's list": [["Facility name", "Address", "Status"], ["Birch Yard", "40 Birch Lane", "In scope"]]},
+    {"Notes": [["Scenario: Birch Yard is sold"]]},
+])
+def test_whatever_contradicts_an_exclusion_keeps_the_site(tmp_path: Path, extra: dict[str, list[list[Any]]]) -> None:
+    path = _workbook(tmp_path / "inventory.xlsx", {"Facility List": [
+        ["Example Foundry Inc. Facility List"], [], ["Facility name", "Address", "Status"],
+        ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+        ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"],
+    ], **extra})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=True)
+
+    assert "Birch Yard" not in _excluded(rows)
+
+
+def _listed(tmp_path: Path, *sheets: list[list[Any]], company: str = "Example Foundry Inc.",
+            extra: dict[str, list[list[Any]]] | None = None) -> list[dict[str, Any]]:
+    book = {f"Facility List{' ' + str(i + 1) if i else ''}": [["Facility name", "Address", "Status"], *rows]
+            for i, rows in enumerate(sheets)}
+    path = _workbook(tmp_path / "inventory.xlsx", {**book, **(extra or {})})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of(company, date(2025, 1, 1), date(2025, 12, 31))
+    return facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=True)
+
+
+def _kept(rows: list[dict[str, Any]]) -> list[str]:
+    return [r["name"] for r in rows if not r.get("unread") and not r["excluded"]]
+
+
+def test_two_sites_of_one_name_at_two_addresses_are_two_sites(tmp_path: Path) -> None:
+    rows = _listed(tmp_path, [["Warehouse", "1 A Street, Dayton, OH 45402", "In scope"],
+                              ["Warehouse", "2 B Street, Akron, OH 44308", "Out of scope"]])
+
+    assert [r["excluded"] for r in rows if not r.get("unread")] == [False, True]
+    assert not any(r.get("unread") for r in rows)
+
+
+@pytest.mark.parametrize("other", ["1 A Street, Dayton, OH 45402", "1 A Street", ""])
+def test_a_site_marked_out_in_one_list_and_in_scope_in_another_is_kept_and_flagged(tmp_path: Path, other: str) -> None:
+    rows = _listed(tmp_path, [["Elm Works", "1 A Street, Dayton, OH 45402", "Out of scope"]],
+                   [["Elm Works", other, "In scope"]])
+
+    assert _excluded(rows) == [] and len(_kept(rows)) == 2 and any(r.get("unread") for r in rows)
+
+
+@pytest.mark.parametrize(("company", "stays", "out"), [
+    ("Example Foundry", ["Dayton Works", "12 Elm Row, Dayton, OH 45402"], ["Dayton Annex", "40 Birch Lane, Dayton, OH 44308"]),
+    ("Example Foundry", ["Cedar Plant", "12 Elm Row, Springfield, OH 45502"], ["Springfield Depot", "9 Oak Road, Akron, OH 44308"]),
+    ("Example Foundry", ["Cedar Plant", "12 Quarry Road, Dayton, OH 45402"], ["Quarry Depot", "9 Oak Road, Akron, OH 44308"]),
+    ("Example Foundry", ["Example Foundry Works", "12 Elm Row, Dayton, OH 45402"],
+     ["Example Foundry Annex", "9 Oak Road, Akron, OH 44308"]),
+])
+def test_a_shared_word_never_takes_another_facility_off_the_list(
+    tmp_path: Path, company: str, stays: list[str], out: list[str],
+) -> None:
+    table = [[*stays, "In scope"], [*out, "Out of scope"]]
+
+    rows = _listed(tmp_path, table, company=company)
+
+    assert _kept(rows) == [stays[0]] and _excluded(rows) == [out[0]]
+    # and whatever names the excluded site elsewhere, no facility of the table is ever lost
+    noisy = _listed(tmp_path, table, company=company, extra={"Notes": [[f"{out[0]} now counted"], [f"{company} inventory"]]})
+    assert {r["name"] for r in noisy if not r.get("unread")} == {stays[0], out[0]}
+
+
+def test_a_lease_told_in_the_past_tense_keeps_the_site(tmp_path: Path) -> None:
+    rows = _listed_with(tmp_path, "Birch Yard was leased to a tenant that controls its operations.")
+
+    assert _excluded(rows) == [] and any(r.get("unread") for r in rows)
+
+
+def test_no_facility_row_is_lost_when_a_note_speaks_of_an_excluded_site(tmp_path: Path) -> None:
+    table = [["Facility name", "Address", "Status", "Notes"],
+             ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope", "Took over the Birch generator"],
+             ["Cedar Plant", "3 Cedar Way, Toledo, OH 43607", "In scope", ""],
+             ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope", ""]]
+    path = _workbook(tmp_path / "inventory.xlsx", {"Facility List": table})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    for ghg_workbook in (True, False):
+        rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=ghg_workbook)
+
+        assert [r["name"] for r in rows if not r.get("unread")] == [row[0] for row in table[1:]]
+
+
+def _diesel_rows(tmp_path: Path, site: str, activity: str) -> list[dict[str, Any]]:
+    table = [["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+             [site, "40 Birch Lane, Akron, OH 44308", "Out of scope"]]
+    return _listed(tmp_path, table, extra={"Diesel": [
+        ["Generator fuel from site logs."], [], FIGURES, [activity, 120, 10.2, 1.2]]})
+
+
+@pytest.mark.parametrize(("site", "activity"), [
+    ("Example Foundry Annex", "Annex generator, 120 gallons"),
+    ("Plant 2", "Plant No. 2 generator"), ("Plant No. 2", "Plant 2 generator"), ("Plant 2", "Plant #2 generator"),
+    ("Plant 1", "Plants 1 and 2 generators"), ("Plant 2", "Plants 1 and 2 generators"),
+    ("Plant 2", "Plant-2 generator"), ("Plant 2", "Plant2 generator"), ("Plant 2", "Plant 02 generator"),
+    ("Plant 2", "Plants 1-3 generators"), ("Plant 2", "Plant 1 and 2 generators"), ("Facility 2", "Facilities 1 and 2"),
+])
+def test_a_site_named_for_the_company_or_a_number_is_still_found(tmp_path: Path, site: str, activity: str) -> None:
+    rows = _diesel_rows(tmp_path, site, activity)
+
+    assert _excluded(rows) == [] and site in _kept(rows) and any(r.get("unread") for r in rows)
+
+
+def test_plant_20_is_not_plant_2(tmp_path: Path) -> None:
+    assert _excluded(_diesel_rows(tmp_path, "Plant 2", "Plant 20 generator")) == ["Plant 2"]

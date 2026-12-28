@@ -18,6 +18,9 @@ No migration, no new route, no stored row changes. **No figure or count moves.**
 - `GET .../signoffs` lists reviewer sign-offs only (`history` lists both roles). New `stale_parts` codes: `reading`, `accept`.
 - `GET .../evidence-tree`: each `blocks.summary[]` row has `accepted_by_preparer` (`{by, initials, at}` or null).
 - An Accept stands while the document reads as it did (its type and values as read). Read differently, it lapses and can be given again; the sign-off then needs review again, as it does when the Accept is undone or given again. Moving folders, moving out of the block and back, and withdrawing and restoring keep both (the sign-off reads as needing review while the document is not in the block). A replacement is another document and starts with neither.
+## Facility list: an exclusion written as a sentence (PRO-142, 28 Dec 2026)
+
+No route, field or migration changes. A facility the company marks out of scope is left out of the suggested facility list also when "Regions or specific facilities excluded" names it in a known sentence ("Boise Storage Annex is leased to a tenant that controls its operations."), not only as "Name (reason)". Any other sentence keeps the facility in the list, as before.
 
 ## Initials from Setup on every stamp (PRO-76, 28 Dec 2026)
 
