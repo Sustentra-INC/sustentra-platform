@@ -367,6 +367,22 @@ def test_an_accepted_source_sustentra_does_not_have_says_so_and_calculates_nothi
     assert "Awaiting Accept" not in cells
 
 
+@pytest.mark.parametrize("words, message", [
+    *[(name, f"The year of the accepted source “{name}” is unclear.") for name in (
+        "EPA Hub", "EPA GHG Emission Factors Hub", "GHG Emission Factors Hub (April 2024, January 2025)",
+        "EPA Hub 2024 and 2025", "EPA Hub (eGRID2023)")],
+    *[(name, f"It isn't clear which source the accepted “{name}” means.") for name in (
+        "EPA", "EPA Emission Factors", "U.S. EPA emission factors 2025", "Emission factors")],
+    *[(name, f"The accepted source “{name}” isn't one Sustentra has.") for name in (
+        "EPA GHG Emission Factors Hub 2023", "DEFRA conversion factors 2023", "Our own factors",
+        "EPA AP-42", "IPCC Emission Factor Database")],
+])
+def test_why_an_accepted_row_gives_no_source(words: str, message: str) -> None:
+    rows = {f"{ef_source.ROW_PREFIX['s1']}:x": {"decision": {"status": "accepted", "value": {"database": words}}}}
+    found = ef_source.scope_choice(rows, "s1")
+    assert found["source_id"] is None and found["tables"]["stationary"]["message"] == message
+
+
 def test_an_accepted_row_that_names_nothing_still_waits() -> None:
     rows = {f"{ef_source.ROW_PREFIX['s1']}:x": {"decision": {"status": "accepted", "value": {"database": "  "}}}}
     found = ef_source.scope_choice(rows, "s1")

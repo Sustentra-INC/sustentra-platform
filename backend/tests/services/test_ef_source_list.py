@@ -255,7 +255,7 @@ def test_the_response_lists_sources_with_a_deprecated_year_that_prints_cleanly()
     ("EPA GHG Emission Factors Hub 2024; Green-e residual mix", "", HUB24),
     ("EPA Hub 2024, DEFRA for UK sites", "", HUB24),
     ("40 CFR 98 Subpart C; DEFRA", "", CFR),
-    ("EPA GHG Emission Factors Hub", "2025 (eGRID2023 subregions, DESNZ for UK)", HUB25),  # 2023 is eGRID's year
+    ("EPA GHG Emission Factors Hub", "2025 (eGRID2023 subregions, DESNZ for UK)", None),  # two years: as before
     ("EPA Hub 2025, eGRID", "", HUB25),
     ("Hub 2025 and 40 CFR 98", "", None),  # two loaded sources are still ambiguous
     ("Green-e and DESNZ", "", None),  # two unloaded, none loaded

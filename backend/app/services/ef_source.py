@@ -93,20 +93,39 @@ _EGRID_RELEASE = re.compile(
 _PATTERNS = {"cfr": _CFR, "hub": _HUB, "egrid": _EGRID, "green_e": _GREEN_E, "uk": _UK}
 _FAMILY_NAME = {"cfr": "40 CFR Part 98", "hub": "EPA GHG Emission Factors Hub", "egrid": "eGRID",
                 "green_e": "Green-e residual mix", "uk": "UK Government conversion factors"}
-_LIST_MARK = re.compile(r"\s+and\s+|\s*[&+;/,]\s*|\s+plus\s+|\s+as\s+well\s+as\s+"
-                        r"|\s+with\s+(?=(?:the\s+)?(?:20\d\d\s+)?(?:green|residual))", re.I)
-# how a clause that lists a source starts: its name, after at most what it is for, "the", a country or a year
-_LEAD = r"^\s*(?:[\w -]{0,40}:\s*)?(?:(?:and|also|the|u\.?s\.?|uk|epa(?:['’]s)?|20\d\d|annual|latest)\s+)*"
-_HEADS = {family: re.compile(f"{_LEAD}(?:{name})", re.I) for family, name in {
-    "cfr": r"40\s*cfr|cfr|part\s*98|subpart\s*c|c-[12]\b",
-    "hub": r"(?:ghg\s+)?(?:emission\s+factors?\s+)?hub|ghg\s+emission\s+factors", "egrid": r"egrid",
-    "green_e": r"green[\s-]*e\b|residual\s+mix",
-    "uk": r"desnz|beis|defra|gov(?:ernment)?\b"}.items()}
-_DESCRIBES_BEFORE = re.compile(r"\b(using|uses|used\s+by|based\s+on|from)\s+(the\s+)?((u\.?s\.?\s+)?epa\s+)?$", re.I)
-_STARTS_LIST = re.compile(r"\s*(and\b|plus\b|also\b|&|\+)", re.I)
-_SUBREGIONS = re.compile(r"egrid\s*(20\d\d\s+)?sub-?regions?\b", re.I)
-_TABLE_OF = re.compile(r"\s*table\s*\d", re.I)
-_NOT_USED = re.compile(r"\b(not|no\s+longer)\s+(used|applied|applicable|adopted)\b", re.I)
+_SOURCE_OF = {"cfr": "epa_40cfr98_subpart_c", "egrid": "egrid_2023", "green_e": "green_e_residual_mix_2025",
+              "uk": "desnz_ghg_conversion_2026"}  # the families with one source each
+_GREEN_E_CERTIFIED = re.compile(r"\bgreen[\s-]*e\b[®™]?[\s-]*(?:energy\s+)?(?:certified|certification|certificates?|recs?\b)",
+                                re.I)
+_AIB = re.compile(r"\bAIB\b")
+_RESIDUAL_MIX = re.compile(r"\bresidual\s+mix\b", re.I)
+# A plain list of sources (``_plain_list``): [what it is for:] name [for ...] (mark name ...)*. ``own`` holds the years
+# of the source itself; a Hub may describe itself by its table and eGRID in parentheses after it.
+_EPA = r"(?:the\s+)?(?:u\.?s\.?\s+)?(?:epa(?:['’]s)?\s+)?"
+_DESCRIPTION = r"(?:table\s*\d+|egrid(?:\s*20\d\d)?(?:\s+(?:sub-?regions?|rates|factors|data))?)"
+_NAMES = {family: re.compile(rf"(?P<own>{name})(?![\w-]){after}", re.I) for family, name, after in (
+    ("hub", rf"(?:20\d\d\s+)?{_EPA}(?:20\d\d\s+)?(?:(?:ghg\s+)?emission\s+factors\s+hub|ghg\s+emission\s+factors|"
+            r"(?:ghg\s+)?hub)(?:\s+20\d\d|\s*\(\s*20\d\d\s*\))?",
+     rf"(?:\s*\(\s*{_DESCRIPTION}(?:\s*,\s*{_DESCRIPTION})*\s*\))?"),
+    ("egrid", rf"{_EPA}egrid(?:\s*20\d\d)?(?:\s*rev\.?\s*\d+)?", ""),
+    ("green_e", r"(?:the\s+)?(?:20\d\d\s+)?(?:green[\s-]*e(?![\w])[®™]?(?:\s+residual\s+mix(?:\s+emissions?)?(?:\s+rates?)?)?"
+                r"|residual\s+mix)(?:\s*\(\s*20\d\d(?:\s+data)?\s*\))?", ""),
+    ("cfr", rf"{_EPA}(?:(?:40\s*)?cfr\s*(?:part\s*)?98|part\s*98|40\s*cfr|subpart\s*c)(?:,?\s*subpart\s*c)?"
+            r"(?:\s*\(\s*tables?\s*c-1(?:\s*and\s*c-2)?\s*\)|\s+tables?\s*c-1(?:\s*and\s*c-2)?)?", ""),
+    ("uk", r"(?:the\s+)?(?:20\d\d\s+)?(?:uk\s+)?(?:government\s+(?:ghg\s+)?conversion\s+factors(?:\s+for\s+company\s+"
+           r"reporting)?|(?:desnz|beis|defra)(?:\s+(?:ghg\s+)?conversion\s+factors)?)(?:\s+20\d\d)?", ""))}
+_USE = (r"(?:(?:stationary|mobile)(?:\s+and\s+(?:stationary|mobile))?(?:\s+(?:combustion|fuels?|sources?))?|"
+        r"fuels?(?:\s+combustion)?|(?:grid\s+|purchased\s+)?electricity|steam(?:\s+and\s+heat)?|heat|"
+        r"(?:location|market)[\s-]+based(?:\s+(?:electricity|emissions))?|scope\s*[12])")
+_PREFIX = re.compile(rf"(?:{_USE}\s*:\s*)?", re.I)
+_PURPOSE = re.compile(rf"(?:\s+for\s+(?:the\s+)?{_USE}(?![\w-])|\s*\(\s*{_USE}\s*\))?", re.I)
+_LIST_MARK = re.compile(r"(?:\s*(?:[,;+&\n]|\band\b))+\s*", re.I)
+_END = re.compile(r"\s*\.?\s*$")
+_EGRID_ASIDE = re.compile(r"\([^()]*egrid[^()]*\)", re.I)
+_NO_PARTICULAR_SOURCE = re.compile(
+    r"(?=.*\b(epa|environmental\s+protection\s+agency|emission\s+factors?)\b)"
+    r"(?:\b(?:the|u\.?s\.?|united\s+states|epa(?:['’]s)?|environmental\s+protection\s+agency|ghg|greenhouse\s+gas|"
+    r"emissions?|factors?|database|20\d\d)\b|[\s,.()\-])+", re.I)
 
 # Sources with one edition: the id and the years the free text may carry for it.
 EGRID, GREEN_E, UK_GOV = "egrid_2023", "green_e_residual_mix_2025", "desnz_ghg_conversion_2026"
@@ -164,38 +183,45 @@ def _one_source(families: set[str], years_of: str) -> str | None:
     return source_id if found <= _ONE_EDITION[source_id] else None
 
 
-def _hub_years(text: str) -> str:
-    """``text`` without the year that belongs to "eGRID2023", unless the Hub would then have none."""
+def _without_look_alikes(text: str) -> str:
+    """``text`` without what reads like the Green-e residual mix and is not: Green-e certified certificates, and the
+    AIB's residual mix."""
 
-    rest = _EGRID_YEAR.sub(" ", text)
-    return rest if _YEAR.search(rest) else text
-
-
-def _clauses(text: str) -> list[str]:
-    """``text`` cut at the words and marks that list sources, outside parentheses."""
-
-    out, start, depth = [], 0, 0
-    marks = {m.start(): m.end() for m in _LIST_MARK.finditer(text)}
-    for i, char in enumerate(text):
-        depth += 1 if char == "(" else -1 if char == ")" and depth else 0
-        if not depth and i in marks and i >= start:
-            out.append(text[start:i])
-            start = marks[i]
-    out.append(text[start:])
-    return [c for c in out if c.strip()]
+    text = _GREEN_E_CERTIFIED.sub(" ", text)
+    return _RESIDUAL_MIX.sub(" ", text) if _AIB.search(text) else text
 
 
-def _described(text: str) -> bool:
-    """True when every eGRID mention describes another source: in parentheses, after "using" or "based on", or naming
-    its subregions."""
+def _read_as_one(raw: str) -> str | None:
+    """The one source the text reads as when it is not a plain list of sources."""
 
-    for match in _EGRID.finditer(text):
-        before, after = text[:match.start()], text[match.start():]
-        opened = before.rfind("(")
-        inside = opened > before.rfind(")") and not _STARTS_LIST.match(before[opened + 1:])
-        if not (inside or _DESCRIBES_BEFORE.search(before) or _SUBREGIONS.match(after)):
-            return False
-    return True
+    found = _one_source(_families(raw), raw)
+    return None if found == GREEN_E and not _GREEN_E.search(_without_look_alikes(raw)) else found
+
+
+def _plain_list(raw: str) -> list[str] | None:
+    """The sources of text that is nothing but source names, each with its own year, edition or release date and at
+    most what it is for, joined by plain list marks. None for any other text: a word this does not know could deny or
+    replace a source. "or" is not a list."""
+
+    text = _EGRID_RELEASE.sub(r"\1", raw).strip()
+    found: dict[str, str] = {}
+    at = 0
+    while True:
+        at = _PREFIX.match(text, at).end()  # type: ignore[union-attr]  # may match nothing, never fails
+        names = [(m.end(), family, m) for family, pattern in _NAMES.items() if (m := pattern.match(text, at))]
+        if not names:
+            return None
+        end, family, match = max(names, key=lambda n: n[0])
+        source_id = _one_source({family}, match["own"])
+        if source_id is None or found.setdefault(family, source_id) != source_id:
+            return None
+        at = _PURPOSE.match(text, end).end()  # type: ignore[union-attr]
+        if _END.match(text, at):
+            return list(found.values())
+        mark = _LIST_MARK.match(text, at)
+        if not mark:
+            return None
+        at = mark.end()
 
 
 @dataclass(frozen=True)
@@ -211,51 +237,34 @@ def sources_named(database: Any, edition: Any = None) -> Named:
     """Every source a Methodology row's free text names. There is no default, and no source is taken that the text does
     not name.
 
-    Text that names one source reads as that source (``_one_source``). Several are each taken when each is listed in its
-    own right ("A and B", "A; B") and its edition can be told. Anything less clear keeps the one source the text reads
-    as and reports the rest as not taken. An eGRID mention that only describes the Hub or Green-e is no source. A source
-    that has a table of one the text already read as is not added to it: that would empty a figure."""
+    Several are taken only from a plain list of source names (``_plain_list``). Any other text reads as the one source
+    it did before (``_read_as_one``), or none: an unclear row never turns an empty figure into a number. A source that
+    has a table of the one the text already read as is not added to it: that would empty a figure."""
 
     raw = f"{database or ''} {edition or ''}"
-    text = _EGRID_RELEASE.sub(r"\1", raw)
-    mentioned = [family for family, pattern in _PATTERNS.items() if pattern.search(text)]
-    if "egrid" in mentioned and {"hub", "green_e"} & set(mentioned) and _described(text):
-        mentioned.remove("egrid")
-    families = _families(text) & set(mentioned)
-    single = _one_source(families, _hub_years(text) if families == {"hub"} else text)
-    if len(mentioned) < 2:
-        return Named((single,) if single else ())
-
-    listed: dict[str, list[str]] = {}
-    clear, family = True, None
-    for clause in _clauses(text):
-        head = next((f for f, pattern in _HEADS.items() if f in mentioned and pattern.match(clause)), None)
-        here = {f for f in mentioned if _PATTERNS[f].search(clause)}
-        family = head or family
-        # a second name inside a clause, one a clause does not start with, one said not to be used, or a table of one
-        clear = clear and not (here - {head}) and not _NOT_USED.search(clause) and not _TABLE_OF.match(clause)
-        if family is not None:
-            listed.setdefault(family, []).append(clause)
-    ids: dict[str, str | None] = {}
-    for found in mentioned:
-        own = " ".join(listed[found]) if found in listed else text
-        if found == "egrid" and found not in listed:
-            own = " ".join(_EGRID_YEAR.findall(text)) or text  # only the year written on eGRID is eGRID's
-        years_of = _hub_years(own) if found == "hub" else own if found == "egrid" else _EGRID_YEAR.sub(" ", own)
-        ids[found] = _one_source({found}, years_of)
-    if single and len(families) == 1:
-        ids[next(iter(families))] = single
-
-    before = _one_source(_families(raw), raw)
-    if clear and set(listed) == set(mentioned) and all(ids.values()):
-        taken = [s for s in ids.values() if s]
-        if before is not None and before != GREEN_E:
-            taken = [s for s in taken if s == before or not _share_a_table(s, before)]
+    before = _read_as_one(raw)
+    listed = _plain_list(raw)
+    if listed is None:
+        taken = [before] if before else []
+    elif before is None or before == GREEN_E:
+        taken = listed
     else:
-        taken = [single] if single else []
-    left = tuple((ids[f], label_of(str(ids[f])) if ids[f] else _FAMILY_NAME[f])
-                 for f in mentioned if ids[f] is None or ids[f] not in taken)
-    return Named(tuple(taken), left)
+        taken = [s for s in listed if s == before or not _share_a_table(s, before)]
+    said = _without_look_alikes(raw)
+    mentioned = [family for family, pattern in _PATTERNS.items() if pattern.search(said)]
+    if len(mentioned) < 2:
+        return Named(tuple(taken))
+    if listed is not None:  # recognised as a whole: only a source kept out above is left
+        left = [(s, label_of(s)) for s in listed if s not in taken]
+    else:
+        held = {_family_of(s) for s in taken}
+        left = [(source_id, label_of(source_id) if source_id else _FAMILY_NAME[f])
+                for f in mentioned if f not in held for source_id in (_SOURCE_OF.get(f),)]
+    return Named(tuple(taken), tuple(left))
+
+
+def _family_of(source_id: str) -> str:
+    return next((f for f, s in _SOURCE_OF.items() if s == source_id), "hub")
 
 
 def _share_a_table(a: str, b: str) -> bool:
@@ -268,16 +277,16 @@ def normalise(database: Any, edition: Any = None) -> str | None:
     DESNZ conversion factors): ``scope_choice`` never uses such a source for a number.
 
     "40 CFR Part 98 Subpart C" is Subpart C whatever the year. The EPA Hub is read by its edition year: 2025 or 2024; any
-    other year, or none, is None; the year in "eGRID2023" is eGRID's, not the Hub's. eGRID, Green-e / "residual mix" and
+    other year, or none, is None. eGRID, Green-e / "residual mix" and
     DESNZ / BEIS / DEFRA / "UK Government conversion factors" have one edition each: no year, or that edition's year,
-    maps; another year is None, and a release date after "eGRID2023" is not an edition. ``edition`` is only read from a
+    maps; another year is None. In a plain list of sources each year is its own source's, and a release date after
+    "eGRID2023" is not an edition. ``edition`` is only read from a
     row stored before the Year column was dropped."""
 
     taken = sources_named(database, edition).taken
     if len(taken) < 2:
         return taken[0] if taken else None
-    raw = f"{database or ''} {edition or ''}"
-    before = _one_source(_families(raw), raw)
+    before = _read_as_one(f"{database or ''} {edition or ''}")
     if before is not None and before != GREEN_E:
         return before
     others = [s for s in taken if s != GREEN_E]
@@ -302,18 +311,15 @@ def source_of_row(value: Any) -> str | None:
 
 
 def sources_of_row(value: Any) -> Named:
-    """Every source a factor row's value names: its ``source_id`` when set, with what its words name when they name
-    more than one; else what its words name (``sources_named``)."""
+    """Every source a factor row's value names: its ``source_id`` when set, and then nothing its words add; else what
+    its words name (``sources_named``)."""
 
     if not isinstance(value, Mapping):
         return Named()
-    named = sources_named(value.get("database"), value.get("edition"))
     explicit = value.get("source_id")
-    if explicit not in KNOWN_SOURCE_IDS:
-        return named
-    if len(named.taken) < 2:
+    if explicit in KNOWN_SOURCE_IDS:
         return Named((str(explicit),))
-    return Named(tuple(dict.fromkeys((str(explicit), *named.taken))), named.not_taken)
+    return sources_named(value.get("database"), value.get("edition"))
 
 
 def label_of(source_id: str) -> str:
@@ -380,13 +386,39 @@ def not_accepted_why(source_id: str) -> str:
     return f"{label_of(source_id)} isn't an accepted source on Methodology review."
 
 
-def unknown_message(names: list[str]) -> str:
-    """An accepted row whose words name no source Sustentra lists: said as that, never as something left to accept."""
+def _unread_because(words: str) -> str:
+    """Why an accepted row's words name no source: ``which`` (only "EPA" or "emission factors": no source is meant in
+    particular), ``year`` (the source is known, its year is missing or there are two) or ``unknown``."""
 
-    said = ", ".join(f"“{n if len(n) <= 80 else n[:79].rstrip() + '…'}”" for n in dict.fromkeys(names))
-    if len(set(names)) == 1:
-        return f"The accepted source {said} isn't one Sustentra has."
-    return f"The accepted sources {said} aren't ones Sustentra has."
+    outside = _EGRID_ASIDE.sub(" ", words)  # "(eGRID2023)" describes the source before it
+    if sum(bool(p.search(outside)) for p in _PATTERNS.values()) > 1:
+        return "which"
+    families = _families(words)
+    if not families:
+        return "which" if _NO_PARTICULAR_SOURCE.fullmatch(words) else "unknown"
+    years = set(_YEAR.findall(words))
+    if families == {"hub"}:
+        # the year written on "eGRID2023" is eGRID's, so a Hub beside it may have none of its own
+        years = set(_YEAR.findall(re.sub(r"\begrid\s*20\d\d", " ", words, flags=re.I)))
+        return "year" if len(years) != 1 else "unknown"
+    return "year" if len(years) > 1 else "unknown"
+
+
+def unknown_message(names: list[str]) -> str:
+    """An accepted row whose words name no source Sustentra can read: said as why, never as something left to accept."""
+
+    said: dict[str, list[str]] = {}
+    for name in dict.fromkeys(names):
+        quoted = f"“{name if len(name) <= 80 else name[:79].rstrip() + '…'}”"
+        said.setdefault(_unread_because(name), []).append(quoted)
+    out = [f"The year of the accepted source {name} is unclear." for name in said.get("year", [])]
+    out += [f"It isn't clear which source the accepted “{name[1:-1]}” means." for name in said.get("which", [])]
+    unknown = said.get("unknown", [])
+    if len(unknown) == 1:
+        out.append(f"The accepted source {unknown[0]} isn't one Sustentra has.")
+    elif unknown:
+        out.append(f"The accepted sources {', '.join(unknown)} aren't ones Sustentra has.")
+    return " ".join(out)
 
 
 def several_message(scope: str) -> str:
@@ -454,7 +486,7 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
         out.update(row=rows[0][0], text=" ".join(unmapped[0].split()) or None, unmapped_text=unmapped,
                    not_taken=not_taken)
         names = [n for words in unmapped if (n := " ".join(words.split()))]
-        if names and not ambiguous:  # accepted, so nothing is left to accept: the figures stay empty, saying why
+        if names:  # accepted, so nothing is left to accept: the figures stay empty, saying why
             out["origin"] = "methodology"
             for table in out["tables"].values():
                 table.update(origin="methodology", message=unknown_message(names))
