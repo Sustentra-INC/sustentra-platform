@@ -283,7 +283,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // Which rows of the Evidence tree are open (null: the default). Kept here so it survives a visit
   // to a document or a schedule.
   const [evidenceTreeOpen, setEvidenceTreeOpen] = useState<string[] | null>(null);
-  const [evidenceGrouping, setEvidenceGrouping] = useState<"lines" | "types">("lines");
   const [evidenceFacility, setEvidenceFacility] = useState<string | null>(null);
   // Which tab of the Evidence page is selected: kept here, like the open rows, so a visit to a document comes back to it.
   const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>("supporting");
@@ -2994,8 +2993,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               STAGING_SCREENS
                 ? {
                     openIds: evidenceTreeOpen,
-                    view: evidenceGrouping,
-                    onViewChange: setEvidenceGrouping,
                     facilityId: evidenceFacility,
                     onFacilityChange: setEvidenceFacility,
                     tab: evidenceTab,
