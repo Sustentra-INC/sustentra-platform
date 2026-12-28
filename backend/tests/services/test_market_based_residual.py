@@ -378,7 +378,7 @@ def test_an_unsplit_blend_says_it_counts_only_where_the_total_has_a_figure(s1: t
                                                 register={}, items=[], exported_by="x")))
     text = " ".join(str(cell) for name in ("Roll-up", "Categories")
                     for row in book[name].iter_rows(values_only=True) for cell in row if cell)
-    assert "so CO₂e is not split by gas." in text
+    assert "so its split into the seven gases is open." in text
     assert ("It still counts in the totals." in text) is counts
 
 

@@ -2662,11 +2662,11 @@ class EngagementRecalculationService:
                 named = f"{gas} names {' and '.join(found.barred)}, outside Scope 1, beside gases that count"
                 needs_input.append(
                     {"kind": "refrigerant_record", "key": gas,
-                     "message": f"{named}, so one GWP for the whole cannot be counted. In Extraction Review, give the "
+                     "message": f"{named}, so one GWP for the whole cannot be counted. In Supporting documents, give the "
                                 "refrigerant each record is for."} if entered is None else
                     {"kind": "refrigerant_gwp_not_used", "key": gas,
-                     "message": f"The {gas} GWP you entered ({entered[0]:,g}) is not counted: {named}. In Extraction "
-                                "Review, give the refrigerant each record is for, and clear your value."})
+                     "message": f"The {gas} GWP you entered ({entered[0]:,g}) is not counted: {named}. In Supporting "
+                                "documents, give the refrigerant each record is for, and clear your value."})
                 continue
             # One value for a whole blend cannot be split: where the blend holds an HCFC or a hydrocarbon it would count
             # them, so the components' own values count and the reviewer is told theirs is not used.
@@ -2685,7 +2685,7 @@ class EngagementRecalculationService:
                     continue
                 if entered[1] == fridge_set:
                     override = entered[0]
-                elif (ours := self._reference_gwp(gas, fridge_set)) is not None:
+                elif (ours := self._reference_gwp(gas, str(fridge_set))) is not None:
                     needs_input.append({
                         "kind": "refrigerant_gwp_not_used", "key": gas,
                         "message": f"The {gas} GWP you entered ({entered[0]:,g}, {entered[1]}) no longer applies: "
