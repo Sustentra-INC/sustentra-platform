@@ -132,6 +132,18 @@ export function label(eventType: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : "Unknown event";
 }
 
+/** A summary document's events name the file; its Accept is a sign-off of the preparer (PRO-62), said as the
+ *  Activity log says it. */
+function summaryDocument(event: AuditEvent): { label?: string; file?: string } {
+  const meta = event.metadata;
+  if (meta?.target_type !== "summary_document") return {};
+  const accept = meta.role === "preparer";
+  return {
+    label: !accept ? undefined : event.event_type === "signoff_signed" ? "Document accepted" : "Document Accept undone",
+    file: typeof meta.file_name === "string" ? meta.file_name : undefined,
+  };
+}
+
 function when(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
@@ -232,14 +244,17 @@ export function AuditLog({ orgId }: { orgId: string }) {
                 </td>
               </tr>
             ) : (
-              events.map((event) => (
-                <tr key={event.id}>
-                  <td className={styles.muted}>{when(event.created_at)}</td>
-                  <td>{label(event.event_type)}</td>
-                  <td>{event.actor ?? "—"}</td>
-                  <td className={styles.muted}>{event.target ?? "—"}</td>
-                </tr>
-              ))
+              events.map((event) => {
+                const summary = summaryDocument(event);
+                return (
+                  <tr key={event.id}>
+                    <td className={styles.muted}>{when(event.created_at)}</td>
+                    <td>{summary.label ?? label(event.event_type)}</td>
+                    <td>{event.actor ?? "—"}</td>
+                    <td className={styles.muted}>{event.target ?? summary.file ?? "—"}</td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

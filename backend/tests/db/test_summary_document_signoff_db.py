@@ -208,3 +208,6 @@ def test_the_activity_log_says_accept_and_sign_off_and_names_the_file(store: Fak
     assert [i["label"] for i in got] == ["Document accepted", "Signed off", "Sign-off cancelled", "Document Accept undone"]
     assert all(i["target"] == {"type": "summary_document", "id": SUMMARY, "name": "bill.pdf"} for i in got)
     assert len(call("GET", f"{url}&target_id={SUMMARY}", "a_member").json()["items"]) == 4
+    # the org audit log has no document listing: its events carry the file name
+    written = asyncio.run(_admin("SELECT metadata::text AS m FROM audit_logs WHERE target_type = 'engagement_signoff'"))
+    assert [json.loads(r["m"]).get("file_name") for r in written] == ["bill.pdf"] * 4

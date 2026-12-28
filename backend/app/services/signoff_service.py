@@ -583,6 +583,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         target_type="engagement_signoff", target_id=str(event["id"]),
         request_id=meta.get("request_id"), ip_address=meta.get("ip_address"), user_agent=meta.get("user_agent"),
         metadata={"engagement_id": str(locked["id"]), "target_type": kind, "target_key": key,
-                  "role": role})
+                  "role": role,
+                  # the org audit log has no document listing to name it from
+                  **({"file_name": document["file_name"]} if kind == SUMMARY_DOCUMENT and document else {})})
     # the others' signatures are read against what the target depends on now
     return _state([*before, event], basis or await basis_now(), user)
