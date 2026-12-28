@@ -11,6 +11,7 @@ import pytest
 
 from backend.app.services import reviewed_evidence as re_
 from backend.app.services.approved_evidence_service import ApprovedEvidenceService
+from backend.app.services.read_trail import with_read_trail
 from backend.app.repositories.evidence_repository import InMemoryApprovedEvidenceRepository
 from backend.app.services.reviewed_evidence import (
     REREAD_NOTE,
@@ -568,6 +569,13 @@ def _sheets(rows: list[tuple[str, int, float | None]], *, period: bool = False, 
     return items
 
 
+def _reread(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``after`` as the latest of two stored reads; ``_decide``'s decisions are made between them, on ``before``."""
+
+    return with_read_trail([{"items": before, "created_at": "2025-01-01T00:00:00+00:00"},
+                            {"items": after, "created_at": "2025-06-01T00:00:00+00:00"}])[-1]["items"]
+
+
 def _quantities(items: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> dict[int, tuple[str, Any]]:
     return {index: (f["activity_quantity"].status, f["activity_quantity"].value)
             for index, f in _fields(items, reviews).items()}
@@ -584,7 +592,7 @@ SOUTH = [("South", 2, 20.0), ("South", 3, 20.0)]
 @pytest.mark.parametrize("period", [False, True], ids=["no period", "same months on each sheet"])
 def test_a_decision_stays_on_its_sheet_and_cell_when_an_earlier_sheet_gains_a_row(period: bool) -> None:
     before = _sheets([NORTH[0], *SOUTH], period=period)  # North's second month was not read
-    after = _sheets([*NORTH, *SOUTH], period=period)
+    after = _reread(before, _sheets([*NORTH, *SOUTH], period=period))
     reviews = _edit(before, 2, 99.0) + _decide(before, record=3, fields=("activity_quantity",))  # South's two months
     assert _quantities(after, reviews) == {1: ("unreviewed", None), 2: ("unreviewed", None),
                                            3: ("edited", 99.0), 4: ("accepted", 20.0)}
@@ -596,20 +604,21 @@ def test_an_edit_on_the_only_row_read_stays_on_it_when_more_rows_are_read() -> N
                "source_reference": {k: v for k, v in i["source_reference"].items() if k != "record_key"}}
               for i in _sheets([("Gas", 2, 10.0)])]
     reviews = _decide(single, "edited", fields=("activity_quantity",), value=99.0, keyed=False)
-    after = _sheets([("Gas", 2, 10.0), ("Gas", 3, 11.0)], period=True)
+    after = _reread(single, _sheets([("Gas", 2, 10.0), ("Gas", 3, 11.0)], period=True))
     assert _quantities(after, reviews) == {1: ("edited", 99.0), 2: ("unreviewed", None)}
 
 
 def test_a_value_typed_on_an_empty_row_follows_its_records_other_values_or_goes_to_no_row() -> None:
     before = _sheets([("North", 2, 10.0), ("South", 2, None)])
-    after = _sheets([("North", 2, 10.0), ("North", 3, 10.0), ("South", 2, None)])
+    after = _reread(before, _sheets([("North", 2, 10.0), ("North", 3, 10.0), ("South", 2, None)]))
     typed = _edit(before, 2, 7.0)
     with_date = typed + _decide(before, record=2, fields=("service_period_start",))
     assert _quantities(after, with_date)[3] == ("edited", 7.0) and _quantities(after, with_date)[2] == ("unreviewed", None)
     # nothing says which row it was once the number holds a value that was found
-    shifted = _sheets([("North", 2, 10.0), ("North", 3, 10.0), ("South", 2, None)])
-    fields = _fields(shifted, typed)
-    assert [f["activity_quantity"].status for f in fields.values()] == ["unreviewed"] * 3
+    # a re-read that no longer reads South's row: what was typed on it is on no row
+    gone = _reread(before, _sheets([("North", 2, 10.0), ("North", 3, 10.0)]))
+    fields = _fields(gone, typed)
+    assert [f["activity_quantity"].status for f in fields.values()] == ["unreviewed"] * 2
     assert fields[2]["activity_quantity"].reread_changed
     assert _quantities(before, typed)[2] == ("edited", 7.0)  # an unchanged read keeps it
 
@@ -617,9 +626,9 @@ def test_a_value_typed_on_an_empty_row_follows_its_records_other_values_or_goes_
 def test_a_box_that_moved_a_little_is_the_same_row_and_never_the_next_one() -> None:
     before = _sheets([("pdf", 2, 10.0), ("pdf", 3, 10.0)])
     reviews = _edit(before, 2, 99.0)
-    moved = _sheets([("pdf", 1, 10.0), ("pdf", 2, 10.0), ("pdf", 3, 10.0)], box=0.004)
+    moved = _reread(before, _sheets([("pdf", 1, 10.0), ("pdf", 2, 10.0), ("pdf", 3, 10.0)], box=0.004))
     assert _quantities(moved, reviews) == {1: ("unreviewed", None), 2: ("unreviewed", None), 3: ("edited", 99.0)}
-    gone = _sheets([("pdf", 1, 10.0), ("pdf", 2, 10.0)])  # the row itself is no longer read
+    gone = _reread(before, _sheets([("pdf", 1, 10.0), ("pdf", 2, 10.0)]))  # the row itself is no longer read
     assert {status for status, _ in _quantities(gone, reviews).values()} == {"unreviewed"}
     assert _fields(gone, reviews)[2]["activity_quantity"].reread_changed
 
@@ -632,7 +641,7 @@ def test_a_value_added_to_one_of_two_records_with_the_same_months_stays_on_it() 
              "validation_flags": [re_.ADDED_BY_REVIEWER], "source_reference": {"document_id": DOC}}
     reviews = _decide([added], "edited", fields=("meter_number",), value="M-7") + _decide([south], fields=(south["field_name"],))
     reviews[0]["candidate_snapshot"].update(record_index=2, record_key=added["record_key"])  # as the server stores one
-    after = _sheets([("North", 2, 10.0), ("North", 3, 11.0), ("South", 2, 20.0)], period=True)
+    after = _reread(before, _sheets([("North", 2, 10.0), ("North", 3, 11.0), ("South", 2, 20.0)], period=True))
     fields = _fields(after, reviews)
     assert "meter_number" in fields[3] and "meter_number" not in fields[1]
 
@@ -660,14 +669,15 @@ def test_a_shared_sheet_header_decided_beside_a_value_shows_it_moved_to_another_
     blank = {**before[0], "candidate_id": f"candidate::EV-1::{DOC}::supplier_name::r2", "field_name": "supplier_name",
              "normalized_value": None, "unit": None, "source_reference": {"record_key": "r2"}, "record_index": 2,
              "record_key": "r2"}
-    reads = [*after, blank]
+    reads = _reread(before, [*after, blank])
     reviews = _decide(before, record=2, fields=("fuel_type",)) + _decide([blank], "edited", value="Acme")
     assert [r.decision for r in resolve_decisions(reads, reviews) if r.decision
             and r.decision["field_name"] == "supplier_name"] == []
 
 
 def test_a_value_added_by_hand_follows_the_record_its_sibling_stands_on() -> None:
-    before, after = _sheets(SOUTH), _sheets([*NORTH, *SOUTH])
+    before = _sheets(SOUTH)
+    after = _reread(before, _sheets([*NORTH, *SOUTH]))
     added = {**_decide(before, record=1, fields=("activity_quantity",))[0], "review_decision_id": "rd-add",
              "candidate_id": "added::meter", "field_name": "meter_number", "decision": "edited", "reviewed_value": "M-1"}
     added["candidate_snapshot"] = {"candidate_id": "added::meter", "document_id": DOC, "evidence_id": "EV-1",

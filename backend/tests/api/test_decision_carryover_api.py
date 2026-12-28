@@ -52,7 +52,7 @@ def env(tmp_path: Path, act_as) -> Iterator[dict]:
                                        document_role="source_evidence", uploaded_by="dev@example.com",
                                        org_id=str(ORG_A))
 
-    def read(items: list[dict], type_id: str | None = "CT-S1-FUELQTY", at: str = "2026-01-01T00:00:00+00:00") -> None:
+    def read(items: list[dict], type_id: str | None = "CT-S1-FUELQTY", at: str = "2025-01-01T00:00:00+00:00") -> None:
         results.save({"document_id": document["document_id"], "evidence_id": "EV-1",
                       "canonical_type_id": type_id, "org_id": str(ORG_A), "candidate_count": len(items),
                       "items": items, "created_at": at})
@@ -76,8 +76,9 @@ def _remap(items: list[dict], doc_id: str) -> list[dict]:
 
 def test_the_review_screen_reads_say_review_it_again(env: dict) -> None:
     doc = env["doc"]
+    env["read"](_remap(_read(JAN, MAR), doc))
     env["review"](_remap(_decide(_read(JAN, MAR)), doc))
-    env["read"](_remap(_read(MAR, FEB), doc))  # a re-read: March moved up, January became February
+    env["read"](_remap(_read(MAR, FEB), doc), at="2025-06-01T00:00:00+00:00")  # a re-read: March moved up, January became February
     client = env["client"]
     items = {i["candidate_id"]: i for i in client.get(f"/v1/documents/{doc}/extraction-result/latest").json()["items"]}
     assert items[f"{QTY}::r2"]["review_reread_changed"] is True  # February must be reviewed again
@@ -109,8 +110,9 @@ def test_reviews_of_a_document_with_no_read_are_returned_as_stored(env: dict) ->
 def test_methodology_persist_drops_fields_whose_decision_no_longer_applies(env: dict) -> None:
     doc = env["doc"]
     stored = _remap(_decide(_read(JAN, MAR)), doc)
+    env["read"](_remap(_read(JAN, MAR), doc))
     env["review"](stored)
-    env["read"](_remap(_read(MAR, FEB), doc))
+    env["read"](_remap(_read(MAR, FEB), doc), at="2025-06-01T00:00:00+00:00")
     january = next(d for d in stored if d["candidate_id"] == f"{QTY}::r1")
     march = next(d for d in stored if d["candidate_id"] == f"{QTY}::r2")
     approved = {"evidence_id": "EV-1", "fields": [

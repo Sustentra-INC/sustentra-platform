@@ -24,6 +24,7 @@ from backend.app.repositories import s1_stores
 from backend.app.repositories.extraction_result_repository import InMemoryExtractionResultRepository
 from backend.app.repositories.type_confirmation_repository import InMemoryTypeConfirmationRepository
 from backend.app.services.type_confirmation import hold_values, lift_confirmed
+from backend.app.services.read_trail import with_read_trail
 from backend.app.services import document_split as ds
 from backend.app.services.ai_extraction import AiExtraction, AssistOutcome
 from backend.app.services.ai_facility import AiFacility
@@ -1429,13 +1430,13 @@ class PipelineOrchestrationService:
 
     def list_extraction_results_by_document(self, document_id: str) -> list[dict]:
         """Every persisted extraction result for a document, oldest first."""
-        return lift_confirmed(self._extraction_result_repository.list_by_document(document_id),
-                              self._type_confirmation_store)
+        return with_read_trail(lift_confirmed(self._extraction_result_repository.list_by_document(document_id),
+                                              self._type_confirmation_store))
 
     def list_extraction_results_by_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
         """The same, for many documents in one read: oldest first, by document id (every id is a key)."""
         grouped = self._extraction_result_repository.list_by_documents(document_ids)
-        return {document_id: lift_confirmed(records, self._type_confirmation_store)
+        return {document_id: with_read_trail(lift_confirmed(records, self._type_confirmation_store))
                 for document_id, records in grouped.items()}
 
     def extraction_stamp(self, engagement_id: str) -> str:
@@ -1444,8 +1445,13 @@ class PipelineOrchestrationService:
 
     def list_extraction_results_by_evidence(self, evidence_id: str) -> list[dict]:
         """Every persisted extraction result for an evidence id, oldest first."""
-        return lift_confirmed(self._extraction_result_repository.list_by_evidence(evidence_id),
-                              self._type_confirmation_store)
+        results = lift_confirmed(self._extraction_result_repository.list_by_evidence(evidence_id),
+                                 self._type_confirmation_store)
+        by_document: dict[Any, list[dict]] = {}
+        for result in results:
+            by_document.setdefault(result.get("document_id"), []).append(result)
+        marked = {d: iter(with_read_trail(found)) for d, found in by_document.items()}
+        return [next(marked[r.get("document_id")]) for r in results]  # the same order, each document's own trail
 
     def _build_pipeline_run(
         self,
