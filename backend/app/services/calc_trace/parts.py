@@ -256,23 +256,38 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
     return whole
 
 
-def total_up(whole: dict[str, Any], co2e: float, share_pct: float, total: float) -> None:
-    """The Results boxes and the line's result after the parts' decisions."""
+def total_up(whole: dict[str, Any], results: Mapping[str, Any], share_pct: float) -> None:
+    """The Results boxes, per gas and in total, after the parts' decisions: ``results`` are the line's decided ones."""
 
     boxes = {b["id"]: b for s in whole["steps"] for b in s["blocks"]}
-    for block_id, values, result in (("results.sum", None, co2e), ("results.total", (co2e, share_pct / 100.0), total)):
-        operation = boxes[block_id].get("recomputed")
+    factor = share_pct / 100.0
+    adjusted = results.get("share_adjusted") or {}
+    for block_id, box in boxes.items():
+        operation = box.get("recomputed")
+        if operation is None or not block_id.startswith("results.gas.") or not adjusted:
+            continue
+        gas, kind = block_id.split(".")[2:4]
+        if kind == "biogenic":
+            values = (results.get("biogenic_co2_t") or 0.0, adjusted["biogenic_co2_t"])
+        else:
+            unit = "mass_t" if kind == "mass" else "co2e_t"
+            values = (results["mass_t" if kind == "mass" else "gas_co2e_t"][gas], adjusted[unit][gas])
+        operation["terms"][0]["operand"]["value"] = values[0]
+        operation["terms"][1]["operand"]["value"] = factor
+        _restated(operation["result"], values[1])
+    for block_id in ("results.gas_total", "results.sum", "results.total"):
+        operation = (boxes.get(block_id) or {}).get("recomputed")
         if operation is None:
             continue
         for at, term in enumerate(operation["terms"]):
             operand = term["operand"]
             found = boxes.get(str(operand.get("step_ref")))
-            if values is not None:
-                operand["value"] = values[at]
+            if block_id == "results.total":
+                operand["value"] = (results["sum_co2e_t"], factor)[at]
             elif found is not None and found.get("recomputed") is not None:
                 operand["value"] = found["recomputed"]["result"]["value"]
-        _restated(operation["result"], result)
-    ended = whole["result"]
+        _restated(operation["result"], results["sum_co2e_t" if block_id == "results.sum" else "total_co2e_t"])
+    ended, total = whole["result"], results["total_co2e_t"]
     ended["recomputed"] = total
     if ended.get("company") is not None:
         ended["difference"] = ops.difference(total, ended["company"], "t CO2e", "t CO2e")

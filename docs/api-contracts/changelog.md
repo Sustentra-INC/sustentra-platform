@@ -8,6 +8,7 @@ No migration, no new route. **No figure moves on deploy.** Details in `verificat
 - Those inputs read `decidable: true`, take `edit`, `accept`, `reject` and `revert`, and the preview route. Line, category and Scope 1 totals follow. While a part has no figure, the line and Scope 1 have none.
 - Each part has its own heat content. The messages no longer send a part's bills to their own calculation line, except where the part can take no heat content.
 - A decision stores its part and is never used for another one. Its part gone, it is in `decisions.not_applied`; back, it applies again.
+- The workpaper export says "CH4 and N2O are not calculated for some records" (was "vehicle data missing for CH4/N2O").
 - Decisions saved before give the figures they gave. One made on a one-part line stays on that part when another arrives (before: listed as not applied).
 
 ## A quantity in a unit the calculation cannot read is not accepted (28 Dec 2026)

@@ -45,7 +45,6 @@ from backend.app.services import calc_line_review as rules
 from backend.app.services import category_lock, comment_service, recalculation_lines
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
-from backend.app.services.ef_source import HHV_STREAM
 from backend.app.services.request_service import actor_of
 from backend.app.services.review_field import ReviewConflict, ReviewInvalid, status_of
 
@@ -465,7 +464,7 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
                   "reason": change.reason, "document_id": change.document_id}
         make = _mover(target=change.target, target_id=target_id, side=side, action=change.action, inputs=inputs,
                       record=record, actor=actor, now=now,
-                      switched=_switched(current.values(), line_key, target_id))
+                      switched=_switched(list(current.values()), line_key, target_id))
         proposal = rules.Proposal(line_key, stream, make, stored=stored["record"] if stored else None)
         others = [e for k, e in current.items() if k != (line_key, stream)]
         result = await recalculation_api.run_recalculation(db, engagement, user, line_decisions=others,

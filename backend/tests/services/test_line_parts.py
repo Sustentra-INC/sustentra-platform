@@ -123,3 +123,104 @@ def test_the_share_and_gwp_of_a_line_of_two_parts_are_open_to_a_change() -> None
     for name in ("share", "gwp.CO2", "gwp.CH4", "gwp.N2O"):
         assert inputs[name]["decidable"] is True, (name, inputs[name].get("why_not"))
         assert "why_not" not in inputs[name]
+
+
+def test_a_mobile_line_of_two_fuels_in_two_units_takes_each_fuels_factor() -> None:
+    def store(names: str) -> FakeStore:
+        s = FakeStore()
+        for name, fuel, quantity, unit in (("G", "Motor Gasoline", 1000, "gal"),
+                                           ("C", "Compressed Natural Gas (CNG)", 20000, "scf")):
+            if name in names:
+                record = _record("d", "kc", quantity, "Passenger Cars", 2018, 9000, "mi")
+                s.add_document(name, "CT-S1-MOBFUEL", [
+                    {**record, "fuel_type": (fuel, None), "activity_unit": (unit, None),
+                     "activity_quantity": (quantity, unit)}])
+        return s
+
+    def run(names: str, moved: dict | None = None, events: tuple = ()) -> dict:
+        return EngagementRecalculationService(*[store(names)] * 3).recalculate(
+            world._engagement({"facilities": world.FACILITIES}, None), _own, moved or {}, with_traces=True,
+            line_decisions=list(events))
+
+    gasoline = "s1:mobile:motor-gasoline:company"
+    gas = next(ln["key"] for ln in run("C")["calculation_lines"] if ln["step1"]["rows"])
+    moved = {"C": {"placements": [{"from": gas, "to": gasoline}]}}
+    mixed = line_of(run("GC", moved), gasoline)
+    ids = sorted(i for i in mixed["trace"]["inputs"] if i.startswith("ef.CO2#"))
+    assert ids == ["ef.CO2#compressed-natural-gas-cng.scf", "ef.CO2#motor-gasoline.gal"]
+
+    values = {ids[0]: (0.07, "kg/scf", "C", gas), ids[1]: (9.0, "kg/gal", "G", gasoline)}
+    worked = run("GC", moved, [event(gasoline, f"input|{i}|recomputed", "edited", v, u)
+                               for i, (v, u, _, _) in values.items()])
+    alone = sum(line_of(run(name, events=[event(key, "input|ef.CO2|recomputed", "edited", v, u)]), key)
+                ["results"]["total_co2e_t"] for v, u, name, key in values.values())
+    line = line_of(worked, gasoline)
+    assert line["results"]["total_co2e_t"] == pytest.approx(alone, rel=1e-12)
+    assert worked["rollup"]["nodes"]["scope1_total"]["co2e_t"] == pytest.approx(alone, rel=1e-12)
+    assert len(line["decisions"]["applied"]) == 2 and line["decisions"]["not_applied"] == []
+
+
+def test_an_unreadable_unit_and_a_single_date_on_a_line_of_two_units() -> None:
+    """PRO-139 on a mixed line: a record in a unit nothing reads counts in neither part and is said; one with a single
+    date counts in its unit's part. The parts are edited as without them."""
+
+    gas_line = "s1:stationary:natural-gas:company"
+
+    def bill(quantity: float, unit: str, date: str | None = None) -> dict[str, Any]:
+        record = {**_gas(quantity), "activity_quantity": (quantity, unit), "activity_unit": (unit, None)}
+        if date is not None:
+            del record["service_period_start"], record["service_period_end"]
+            record["transaction_date"] = (date, None)
+        return record
+
+    def run(*extra: dict[str, Any], factor: float | None = None) -> dict[str, Any]:
+        store = FakeStore()
+        for name, record in enumerate([bill(6500, "therm"), bill(100000, "scf"), *extra]):
+            store.add_document(f"D{name}", "CT-S1-FUELQTY", [record])
+        engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                      "settings": {"facilities": [KC, STL]}, "methodology_ef_sources": ef_accepted()}
+        events = [] if factor is None else [
+            event(gas_line, "input|ef.CO2#natural-gas.scf|recomputed", "edited", factor, "kg/scf")]
+        return EngagementRecalculationService(store, store, store).recalculate(
+            engagement, _own, {}, with_traces=True, line_decisions=events)
+
+    def total(response: dict[str, Any]) -> float:
+        value = line_of(response, gas_line)["results"]["total_co2e_t"]
+        assert scope1(response) == pytest.approx(value, rel=1e-12)
+        return value
+
+    for factor in (None, 0.06):
+        plain = total(run(factor=factor))
+        unread = run(bill(50, "widgets"), factor=factor)
+        assert total(unread) == pytest.approx(plain, rel=1e-12)
+        assert any("not a usable number" in item["message"] for item in unread["needs_input"])
+        dated = run(bill(1000, "therm", "2025-03-15"), factor=factor)
+        assert total(dated) == pytest.approx(plain + 100 * (53.06e-3 + 1e-6 * 28 + 0.1e-6 * 265), rel=1e-9)
+
+
+@pytest.mark.parametrize(("tag", "value"), [("MMBtu", 60.0), ("scf", 0.06)])
+def test_the_results_boxes_follow_a_parts_decision(tag: str, value: float) -> None:
+    """The panel's per-gas rows and its total are the line's decided figures, not the automatic ones."""
+
+    gas_line = "s1:stationary:natural-gas:company"
+    store = FakeStore()
+    for name, quantity, unit in (("T", 6500, "therm"), ("S", 100000, "scf")):
+        store.add_document(name, "CT-S1-FUELQTY",
+                           [{**_gas(quantity), "activity_quantity": (quantity, unit), "activity_unit": (unit, None)}])
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "settings": {"facilities": [KC, STL]}, "methodology_ef_sources": ef_accepted()}
+    line = line_of(EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, {}, with_traces=True, line_decisions=[event(
+            gas_line, f"input|ef.CO2#natural-gas.{tag}|recomputed", "edited", value,
+            "kg/MMBtu" if tag == "MMBtu" else "kg/scf")]), gas_line)
+    boxes = {b["id"]: b["recomputed"]["result"]["value"] for s in line["trace"]["steps"] for b in s["blocks"]
+             if s["id"] == "results"}
+    after = line["results"]["share_adjusted"]
+    for gas in ("CO2", "CH4", "N2O"):
+        assert boxes[f"results.gas.{gas}.mass"] == pytest.approx(after["mass_t"][gas], rel=1e-12)
+        assert boxes[f"results.gas.{gas}.co2e"] == pytest.approx(after["co2e_t"][gas], rel=1e-12)
+    total = line["results"]["total_co2e_t"]
+    assert boxes["results.gas_total"] == pytest.approx(total, rel=1e-12)
+    assert boxes["results.total"] == boxes["results.sum"] == pytest.approx(total, rel=1e-12)
+    terms = next(b["recomputed"]["terms"] for s in line["trace"]["steps"] for b in s["blocks"] if b["id"] == "results.total")
+    assert terms[0]["operand"]["value"] == pytest.approx(line["results"]["sum_co2e_t"], rel=1e-12)

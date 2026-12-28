@@ -31,7 +31,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 from collections.abc import Callable, Mapping
 
 from backend.app.domain import fuel_units
@@ -846,7 +846,7 @@ class _Builder:
         if self._plain is not None:
             self._plain.append((out, self._context(family, bucket, primary, out)))
             return out
-        records = self.line_decisions.get(line.key) if line is not None else None
+        records: Mapping[str, Any] | None = self.line_decisions.get(line.key) if line is not None else None
         if self.proposal is not None and line is not None and line.key == self.proposal.line_key:
             made = self.proposal.offer(line.key, self._offered(family, out, bucket, primary, records))
             if made is not None:  # the decision POST's move, worked in as if it were stored
@@ -870,18 +870,18 @@ class _Builder:
             records = parts.without_superseded(records or {}) or None
         new = {stream: r for stream, r in (records or {}).items() if parts.is_new(stream, r)}
         if subs:  # PRO-128: what was saved before is read as before; each part then takes its own
-            before = {stream: r for stream, r in (records or {}).items() if stream not in new}
+            unnamed = {stream: r for stream, r in (records or {}).items() if stream not in new}
             # the consolidated share is judged on the whole line, whose automatic share it replaced
             shared = {parts.SHARE: new[parts.SHARE]} if parts.SHARE in new else {}
-            self._decide(family, out, bucket, primary, sub, {**before, **shared})
+            self._decide(family, out, bucket, primary, sub, {**unnamed, **shared})
             if self.with_traces or new:
-                self._by_part(family, out, bucket, subs, before, new)
+                self._by_part(family, out, bucket, subs, unnamed, new)
             elif said := out.get("decisions"):
                 out["decisions"] = {**said, "not_applied": parts.enter_again(said["not_applied"])}
             return out
         others: dict[str, Any] = {}
         if new and bucket.contribs:  # one part: its own records only, under the line's plain names
-            mine = parts.records_of(records or {}, bucket.contribs[0].sub)
+            mine = parts.records_of(records or {}, (bucket.contribs[0].sub[0], bucket.contribs[0].sub[1]))
             others = {stream: r for stream, r in new.items() if not any(r is kept for kept in mine.values())}
             records = mine
         self._decide(family, out, bucket, primary, sub, records)
@@ -934,7 +934,7 @@ class _Builder:
 
         if family not in ("stationary", "mobile"):
             return []
-        subs = sorted({c.sub for c in bucket.contribs if len(c.sub) == 2}, key=run_order)
+        subs: list[tuple[str, ...]] = sorted({c.sub for c in bucket.contribs if len(c.sub) == 2}, key=run_order)
         return subs if len(subs) > 1 else []
 
     def _part(self, family: str, bucket: _Bucket, sub: tuple[str, ...], share_pct: float,
@@ -947,7 +947,7 @@ class _Builder:
         counted, asked = len(self.decided), len(self.needs_input)
         alone = replace(bucket, contribs=[c for c in bucket.contribs if c.sub == sub],
                         groups={k: v for k, v in bucket.groups.items() if k == sub})
-        self.line_decisions = {**held[0], bucket.line.key: dict(records)}
+        self.line_decisions = {**held[0], bucket.line.key: cast("dict[str, dict[str, Any]]", dict(records))}
         self.proposal, self._forced_records, self._plain = None, {}, []
         try:
             self._worked(alone, share_pct)
@@ -976,6 +976,7 @@ class _Builder:
                      ) -> list[parts.Piece]:
         """Each part's automatic working, as a decision on one of its inputs is made on it."""
 
+        assert bucket.line is not None
         share = float(out["consolidated_share_pct"])
         records = self.line_decisions.get(bucket.line.key) or {}  # as stored: not a move in the run that checks it
         made = []
@@ -1032,7 +1033,7 @@ class _Builder:
                 said = out["decisions"] = {"applied": said["applied"], "not_applied": earlier}
         worked: list[tuple[tuple[str, ...], dict[str, Any], Decided]] = []
         read: set[int] = set()
-        shown: list[dict[str, Any]] = []
+        shown: list[tuple[tuple[str, ...], dict[str, Any], dict[str, Any] | None]] = []
         for sub in subs:
             read.update(id(r) for r in parts.records_of(new, (sub[0], sub[1])).values())
             own = self._read_by(sub, new, old)
@@ -1058,6 +1059,10 @@ class _Builder:
         out["decisions"] = {"applied": applied, "not_applied": [
             *not_applied, *missed, *(e for e in earlier if (e["target"], str(e["id"])) not in redone)]}
         self._add_parts(family, out, bucket, subs, worked, applied)
+
+    def _total_up(self, out: dict[str, Any]) -> None:
+        if self.with_traces and out.get("trace") and (out.get("results") or {}).get("total_co2e_t") is not None:
+            parts.total_up(out["trace"], out["results"], float(out["consolidated_share_pct"]))
 
     def _add_parts(self, family: str, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]],
                    worked: list[tuple[tuple[str, ...], dict[str, Any], Decided]], applied: list[dict[str, Any]]) -> None:
@@ -1142,8 +1147,7 @@ class _Builder:
                     whole["method"]["equations"].update(line["method"]["equations"])
             whole["step2"]["factor"] = lines[0]["step2"]["factor"]
             whole["step3"]["gases"] = gases
-            if self.with_traces and whole.get("trace"):
-                parts.total_up(whole["trace"], sum_co2e, pct, total)
+            self._total_up(whole)
 
         self.decided[:] = [d for d in self.decided if d.line is not out]
         outcome = Decided(out.get("trace"), applied, out["decisions"]["not_applied"], figures, worked[0][2].default)
