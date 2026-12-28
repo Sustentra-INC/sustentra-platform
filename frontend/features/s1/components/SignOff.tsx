@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import { formatStampTime } from "../document-panel/stamp";
-import { currentOf, signoffCode, signoffKey, signoffMessage, type SignoffState, type SignoffTarget } from "../api/signoffs";
+import { currentOf, signaturesOf, signoffCode, signoffKey, signoffMessage, type Signature, type SignoffState, type SignoffTarget } from "../api/signoffs";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import { IconCheck, IconClose } from "./icons";
 import { StateIndicator } from "./StateIndicator";
@@ -11,7 +11,8 @@ import { StateIndicator } from "./StateIndicator";
 /**
  * The reviewer sign-off on Methodology review and the Verification scope boxes (W-10), on the server
  * (comments-and-signoff.md): "Review", then "Reviewed by MO · Nov 28, 9:30 PM" with a way to cancel it. A sign-off
- * that went stale keeps its pill and says "Needs review again"; "Sign again" cancels it and signs anew. The app gives
+ * that went stale keeps its pill and says "Needs review again"; "Sign again" cancels it and signs anew. Several
+ * reviewers can sign one thing (PRO-79): each is listed under Review in signing order, and cancels only their own. The app gives
  * the states (GET …/signoffs) and the route through SignOffContext; without it (a screen on its own, a test) nothing
  * shows.
  */
@@ -38,7 +39,7 @@ export interface SignOffContextValue {
 export const SignOffContext = createContext<SignOffContextValue | null>(null);
 
 /** Why a sign-off needs review again: the server's reason, and its parts when it lists them. */
-function staleText(state: SignoffState): string {
+function staleText(state: Pick<Signature, "stale_parts" | "stale_reason">): string {
   const parts = state.stale_parts?.length ? state.stale_parts.join(", ") : null;
   const reason = state.stale_reason && state.stale_reason !== parts ? state.stale_reason : null;
   return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
@@ -84,7 +85,8 @@ export function SignOffControl({
   });
   if (!ctx) return null;
   const state = ctx.states.get(signoffKey(target)) ?? null;
-  const signed = Boolean(state?.signed && state.by);
+  const signatures = signaturesOf(state);
+  const mine = signatures.find((s) => s.mine) ?? null;
 
   /** What every refusal does: say it, and follow the code (current state, re-read, read-only, back to the list). */
   const refused = (error: unknown) => {
@@ -92,7 +94,7 @@ export function SignOffControl({
     if (code === "already_signed") {
       const current = currentOf(error);
       if (current) ctx.onState(current);
-      setProblem("Someone signed this off first.");
+      setProblem("You already signed this off.");
       return;
     }
     if (code === "not_signed") {
@@ -124,7 +126,7 @@ export function SignOffControl({
     </span>
   ) : null;
 
-  if (!signed || !state?.by) {
+  if (!signatures.length) {
     if (!canSign) return null;
     if (ctx.readOnly === "archived") {
       return (
@@ -134,112 +136,119 @@ export function SignOffControl({
       );
     }
     if (ctx.readOnly) return null;
-    return (
-      <span ref={box} className="s1-signoff">
-        <button
-          type="button"
-          className="s1-button s1-signoff__review"
-          title="Sign off as reviewer"
-          aria-label={`Review ${name}: sign off as reviewer`}
-          disabled={busy}
-          onClick={() => void run(["sign"], ".s1-state")}
-        >
-          <IconCheck size={16} aria-hidden />
-          Review
-        </button>
-        {note}
-      </span>
-    );
   }
 
-  const by = state.by;
-  const who = by.initials || by.name;
-  const at = state.at ?? "";
-  const when = line ? formatStampTime(at) : formatSavedAt(at);
-  const day = new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const stale = state.stale;
-  const said = line ? "Accepted by" : "Reviewed by";
-  const explain = `${line ? "Accepted by" : "Signed off as reviewer by"} ${by.name} · ${when}${stale ? `. ${staleText(state)}` : ""}`;
   const canWrite = !ctx.readOnly && !statusOnly;
+  const review =
+    !mine && canSign && canWrite ? (
+      <button
+        type="button"
+        className="s1-button s1-signoff__review"
+        title="Sign off as reviewer"
+        aria-label={`Review ${name}: sign off as reviewer`}
+        disabled={busy}
+        onClick={() => void run(["sign"], ".s1-state")}
+      >
+        <IconCheck size={16} aria-hidden />
+        Review
+      </button>
+    ) : null;
+  const said = line ? "Accepted by" : "Reviewed by";
   const undo = line ? "Undo accept" : "Cancel sign-off";
-  return (
-    <span ref={box} className="s1-signoff">
-      {/* While confirming, the question takes the pill's place, so the header keeps its size. */}
-      {confirming ? null : (
-        <StateIndicator
-          dimension="review"
-          value="accepted"
-          label={
-            compact ? (
-              <>
-                {said} {who}
-                <span className="s1-signoff__date"> · {day}</span>
-              </>
-            ) : (
-              `${said} ${who} · ${when}`
-            )
-          }
-          explain={explain}
-        />
-      )}
-      {stale && !confirming ? (
-        <span className="s1-state s1-state--open" title={staleText(state)}>
-          Needs review again
-        </span>
-      ) : null}
-      {confirming ? (
-        <span
-          className="s1-signoff__confirm"
-          role="group"
-          aria-label={confirming === "cancel" ? (line ? `Undo accept on ${name}?` : `Cancel this sign-off on ${name}?`) : `Sign ${name} off again?`}
-        >
-          {/* A tight header shows the two buttons only; the group's label asks the question. */}
-          {compact ? null : <span>{confirming === "cancel" ? (line ? "Undo accept?" : "Cancel this sign-off?") : "Sign this off again?"}</span>}
-          <button
-            type="button"
-            className={`s1-button${compact ? " s1-button--compact" : ""}`}
-            disabled={busy}
-            onClick={() => void (confirming === "cancel" ? run(["cancel"], ".s1-signoff__review") : run(["cancel", "sign"], ".s1-state"))}
+
+  /** One reviewer's sign-off; only the caller's own can be changed. */
+  const row = (signature: Signature, index: number) => {
+    const who = signature.initials || signature.name;
+    const when = line ? formatStampTime(signature.at) : formatSavedAt(signature.at);
+    const stale = signature.stale;
+    const explain = `${line ? "Accepted by" : "Signed off as reviewer by"} ${signature.name} · ${when}${stale ? `. ${staleText(signature)}` : ""}`;
+    const asking = signature.mine ? confirming : null;
+    return (
+      <span key={signature.user_id ?? `${signature.name}|${index}`} className="s1-signoff__row">
+        {/* While confirming, the question takes the pill's place, so the header keeps its size. */}
+        {asking ? null : (
+          <StateIndicator
+            dimension="review"
+            value="accepted"
+            label={
+              compact ? (
+                <>
+                  {said} {who}
+                  <span className="s1-signoff__date"> · {when}</span>
+                </>
+              ) : (
+                `${said} ${who} · ${when}`
+              )
+            }
+            explain={explain}
+          />
+        )}
+        {stale && !asking ? (
+          <span className="s1-state s1-state--open" title={staleText(signature)}>
+            Needs review again
+          </span>
+        ) : null}
+        {asking ? (
+          <span
+            className="s1-signoff__confirm"
+            role="group"
+            aria-label={asking === "cancel" ? (line ? `Undo accept on ${name}?` : `Cancel this sign-off on ${name}?`) : `Sign ${name} off again?`}
           >
-            {confirming === "cancel" ? undo : "Sign again"}
-          </button>
-          <button
-            type="button"
-            className={`s1-button${compact ? " s1-button--compact" : ""}`}
-            autoFocus
-            onClick={() => {
-              focusNext.current = confirming === "cancel" ? ".s1-signoff__cancel" : ".s1-signoff__again";
-              setConfirming(null);
-            }}
-          >
-            Keep
-          </button>
-        </span>
-      ) : canWrite ? (
-        <>
-          {stale && canSign ? (
+            {/* A tight header shows the two buttons only; the group's label asks the question. */}
+            {compact ? null : <span>{asking === "cancel" ? (line ? "Undo accept?" : "Cancel this sign-off?") : "Sign this off again?"}</span>}
             <button
               type="button"
-              className={`s1-button s1-signoff__again${compact ? " s1-button--compact" : ""}`}
-              aria-label={line ? `Accept ${name}` : `Sign ${name} off again`}
+              className={`s1-button${compact ? " s1-button--compact" : ""}`}
               disabled={busy}
-              onClick={() => (line ? void run(["cancel", "sign"], ".s1-state") : setConfirming("again"))}
+              onClick={() => void (asking === "cancel" ? run(["cancel"], ".s1-signoff__review") : run(["cancel", "sign"], ".s1-state"))}
             >
-              {line ? "Accept" : "Sign again"}
+              {asking === "cancel" ? undo : "Sign again"}
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="s1-button s1-button--icon s1-signoff__cancel"
-            title={undo}
-            aria-label={`${undo} on ${name}`}
-            disabled={busy}
-            onClick={() => setConfirming("cancel")}
-          >
-            <IconClose size={16} aria-hidden />
-          </button>
-        </>
-      ) : null}
+            <button
+              type="button"
+              className={`s1-button${compact ? " s1-button--compact" : ""}`}
+              autoFocus
+              onClick={() => {
+                focusNext.current = asking === "cancel" ? ".s1-signoff__cancel" : ".s1-signoff__again";
+                setConfirming(null);
+              }}
+            >
+              Keep
+            </button>
+          </span>
+        ) : canWrite && signature.mine ? (
+          <>
+            {stale && canSign ? (
+              <button
+                type="button"
+                className={`s1-button s1-signoff__again${compact ? " s1-button--compact" : ""}`}
+                aria-label={line ? `Accept ${name}` : `Sign ${name} off again`}
+                disabled={busy}
+                onClick={() => (line ? void run(["cancel", "sign"], ".s1-state") : setConfirming("again"))}
+              >
+                {line ? "Accept" : "Sign again"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="s1-button s1-button--icon s1-signoff__cancel"
+              title={undo}
+              aria-label={`${undo} on ${name}`}
+              disabled={busy}
+              onClick={() => setConfirming("cancel")}
+            >
+              <IconClose size={16} aria-hidden />
+            </button>
+          </>
+        ) : null}
+      </span>
+    );
+  };
+
+  return (
+    <span ref={box} className={`s1-signoff${signatures.length + (review ? 1 : 0) > 1 ? " s1-signoff--many" : ""}`}>
+      {review}
+      {signatures.map(row)}
       {note}
     </span>
   );

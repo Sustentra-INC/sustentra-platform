@@ -1,5 +1,13 @@
 # Changelog
 
+## Several reviewers sign one thing (PRO-79, 28 Dec 2026)
+
+No migration, no new route, no stored row changes. **No figure or count moves.** Details in `comments-and-signoff.md`.
+
+- A second person's `sign` adds to the first; `409 already_signed` is only for the same person again. `cancel` takes back one's own only (`409 not_signed` otherwise; before, anyone could cancel).
+- Sign-off states gain `signatures`. The workpaper's Sign-offs sheet has one row per reviewer.
+- A cancel of someone else's sign-off saved before this still counts.
+
 ## Accept and sign-off on summary documents (PRO-62, 28 Dec 2026)
 
 **Migration `0064_summary_document_signoff`** (add-only: one more `target_type`; the downgrade is refused once such events exist). **No figure or count moves.**

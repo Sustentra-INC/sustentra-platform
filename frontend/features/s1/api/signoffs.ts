@@ -19,6 +19,19 @@ export interface SignoffTarget {
 
 export type StalePart = "methodology" | "values" | "lines" | "settings" | "documents" | "reading" | "accept";
 
+/** One person's standing sign-off (PRO-79). */
+export interface Signature {
+  name: string;
+  initials: string;
+  user_id: string | null;
+  at: string;
+  /** The signed-in person's own: the one they can cancel. */
+  mine: boolean;
+  stale: boolean;
+  stale_reason: string | null;
+  stale_parts: StalePart[];
+}
+
 export interface SignoffState {
   target_type: SignoffTargetType;
   target_key: string;
@@ -31,6 +44,14 @@ export interface SignoffState {
   /** "methodology", "values, documents". */
   stale_reason: string | null;
   stale_parts: StalePart[];
+  /** Every standing sign-off, in signing order; the fields above are the latest's. Absent on an older server. */
+  signatures?: Signature[];
+}
+
+/** The standing sign-offs; an older server's one signature is anyone's to cancel. */
+export function signaturesOf(state: SignoffState | null | undefined): Signature[] {
+  if (!state?.signed || !state.by) return [];
+  return state.signatures ?? [{ ...state.by, at: state.at ?? "", mine: true, stale: state.stale, stale_reason: state.stale_reason, stale_parts: state.stale_parts }];
 }
 
 export interface SignoffEvent {

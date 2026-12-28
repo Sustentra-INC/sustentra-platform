@@ -96,7 +96,7 @@ Every body the comment had.
 
 ## Sign-off
 
-The reviewer signs a **target**: a page (`methodology_review` or `verification`), a verification block, or a calculation line. Signing and cancelling are add-only events; the current state of a target is its latest event. Anyone with write access may sign or cancel (no role is assigned; the same person may be preparer and reviewer; the `role` is always `"reviewer"`).
+The reviewer signs a **target**: a page (`methodology_review` or `verification`), a verification block, or a calculation line. Signing and cancelling are add-only events. Anyone with write access may sign (no role is assigned; the same person may be preparer and reviewer). Several people may sign one target (PRO-79): each once, each cancelling only their own, and each signature reads stale or not on its own. The state lists the standing ones in `signatures` (signing order; `name`, `initials`, `user_id`, `at`, `mine`, `stale`, `stale_reason`, `stale_parts`); `by`, `at` and `stale` are the latest one's. The `role` is `"reviewer"`, except a summary document's Accept (`"preparer"`, PRO-62, see the changelog).
 
 A sign-off goes **stale** when anything it depends on changed after it was signed. It is never removed; the UI shows it as "signed, needs review again". Parts a target depends on (`stale_parts` codes): the Methodology page depends on `methodology` only; the Verification page, its blocks and the lines depend on `values`, `lines`, `methodology`, `settings` and `documents` (engagement-wide). Comments and requests do not count, nor do Setup contacts, team, regulation text and similar fields that cannot change a number.
 
@@ -127,8 +127,8 @@ State object:
 |---|---|---|
 | 404 | `line_not_found` | signing a `calc_line` or `evidence_line` the engagement does not have |
 | 409 | `line_not_reviewed` | signing an `evidence_line` with no values, or values left to review |
-| 409 | `already_signed` | already signed. The body also carries the current state: `{"detail": "already_signed", "current": <state>}` |
-| 409 | `not_signed` | cancelling something not signed |
+| 409 | `already_signed` | this person has already signed. The body also carries the current state: `{"detail": "already_signed", "current": <state>}` |
+| 409 | `not_signed` | cancelling with no sign-off of one's own standing |
 | 409 | `partly_read_documents` | C-1: `sign` (not `cancel`) on the Verification page, a block or a calculation line while a visible, not set-aside document was read only in part and nobody resolved it. The body also lists them: `{"detail": "partly_read_documents", "documents": [{document_id, file_name, reason}]}`. The Methodology page's sign-off is not held back |
 | 422 | `invalid_target_type`, `invalid_target_key`, `invalid_action`, `invalid_note` | |
 

@@ -9,9 +9,11 @@ reads the same as when it was accepted; a sign-off also goes stale when that Acc
 kept by document id: they survive moves between folders, a move out of the block and back, and a withdraw and restore.
 A replacement is another document and starts with neither.
 
-Add-only: signing and cancelling each INSERT an event into ``engagement_signoffs``; the current state of a target
-is its latest event for the role. Anyone with write access may sign or cancel (no role is assigned; the same person
-may be preparer and reviewer). Nothing is locked or versioned: the workpaper carries the latest sign-offs.
+Add-only: signing and cancelling each INSERT an event into ``engagement_signoffs``. Anyone with write access may
+sign (no role is assigned; the same person may be preparer and reviewer). Several reviewers may sign one target
+(PRO-79): each person once, each cancelling only their own, each signature stale or not on its own basis; the
+state's ``signatures`` lists those standing, in signing order, and its other fields are the latest of them
+(``standing``). Nothing is locked or versioned: the workpaper carries the standing sign-offs.
 
 Stale: a sign-off is ``stale`` when anything it depends on changed after it was signed. It is never removed.
 At sign time the service stores a ``basis``: a fingerprint per part (see ``_BASIS`` and ``compute_basis``), read
@@ -317,26 +319,77 @@ def _event(row: Any) -> dict[str, Any]:
             "initials": row["initials"], "note": row["note"], "at": row["at"], "basis": row.get("basis")}
 
 
-def _state(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, Any]:
-    """The target's state. Stale: the basis stored at sign time differs from the current one in a part the target
-    depends on. A sign-off with no stored basis (never the case for ones this code wrote) is not stale."""
+def _person(event: Mapping[str, Any]) -> str:
+    """Whose signature an event is. An erased user's id is gone from the row; the name stays."""
 
-    signed = event["action"] == "signed"
+    return str(event["user_id"]) if event["user_id"] is not None else f"erased:{event['name']}"
+
+
+def standing(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The signatures that stand on one target, in signing order, from its events in order. A person cancels their own.
+    A cancel by someone with none standing was written when a target had one signature that anyone could cancel
+    (before PRO-79): it takes that one back."""
+
+    held: dict[str, dict[str, Any]] = {}
+    for event in events:
+        person = _person(event)
+        if event["action"] == "signed":
+            held.pop(person, None)
+            held[person] = event
+        elif held.pop(person, None) is None:
+            held.clear()
+    return list(held.values())
+
+
+def _stale(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, Any]:
+    """Stale: the basis stored at sign time differs from the current one in a part the target depends on. A sign-off
+    with no stored basis (never the case for ones this code wrote) is not stale."""
+
     changed: list[str] = []
-    if signed and isinstance(event.get("basis"), dict):
+    if event["action"] == "signed" and isinstance(event.get("basis"), dict):
         stored = event["basis"]
         changed = [p for p in parts_of(event["target_type"], event["target_key"])
                    if (p in stored or p == "rules") and stored.get(p, "") != now_basis.get(p)]
+    return {"stale": bool(changed), "stale_reason": ", ".join(PART_NAMES[p] for p in changed) or None,
+            "stale_parts": changed}
+
+
+def _state(events: list[dict[str, Any]], now_basis: Mapping[str, str], user: CurrentUser) -> dict[str, Any]:
+    """The target's state from its events of one role, in order."""
+
+    signatures = standing(events)
+    latest = signatures[-1] if signatures else events[-1]
+
+    def signer(event: Mapping[str, Any]) -> dict[str, Any]:
+        return {"name": event["name"], "initials": event["initials"], "user_id": event["user_id"]}
+
     return {
-        "target_type": event["target_type"], "target_key": event["target_key"], "role": event["role"],
-        "signed": signed,
-        "by": {"name": event["name"], "initials": event["initials"], "user_id": event["user_id"]}
-        if signed else None,
-        "at": event["at"],
-        "stale": bool(changed),
-        "stale_reason": ", ".join(PART_NAMES[p] for p in changed) or None,
-        "stale_parts": changed,
+        "target_type": latest["target_type"], "target_key": latest["target_key"], "role": latest["role"],
+        "signed": bool(signatures),
+        "by": signer(latest) if signatures else None,
+        "at": latest["at"],
+        **_stale(latest, now_basis),
+        "signatures": [{**signer(e), "at": e["at"], "mine": _person(e) == str(user.id), **_stale(e, now_basis)}
+                       for e in signatures],
     }
+
+
+async def _events(db: AsyncSession, engagement_id: uuid.UUID, *, target_type: str | None = None,
+                  target_key: str | None = None) -> dict[tuple[str, str, str], list[dict[str, Any]]]:
+    """Every event of the engagement (or of one target), oldest first, by (type, key, role)."""
+
+    where = "engagement_id = :eid"
+    params: dict[str, Any] = {"eid": engagement_id}
+    if target_type is not None and target_key is not None:
+        where += " AND target_type = :tt AND target_key = :tk"
+        params |= {"tt": target_type, "tk": target_key}
+    rows = (await db.execute(
+        text(f"SELECT {_COLUMNS}, basis FROM engagement_signoffs "
+             f"WHERE {where} ORDER BY target_type, target_key, role, seq_no"), params)).mappings().all()
+    out: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        out.setdefault((row["target_type"], row["target_key"], row["role"]), []).append(_event(dict(row)))
+    return out
 
 
 async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_type: str | None = None,
@@ -353,29 +406,31 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
 
 
 async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[dict[str, Any]]:
-    latest = await _latest_events(db, engagement["id"])
-    events = [e for e in latest if e["role"] == DEFAULT_ROLE]  # a document's Accept is not a sign-off
-    if not events:
+    streams = await _events(db, engagement["id"])
+    # a document's Accept is not a sign-off
+    signoffs = {(kind, key): events for (kind, key, role), events in streams.items() if role == DEFAULT_ROLE}
+    if not signoffs:
         return []
+    held = {target: standing(events) for target, events in signoffs.items()}
     now_basis = await compute_basis(db, engagement)
     documents = (await summary_documents(db, engagement, user)
-                 if any(e["target_type"] == SUMMARY_DOCUMENT for e in events) else {})
-    accepts = {e["target_key"]: e for e in latest
-               if e["target_type"] == SUMMARY_DOCUMENT and e["role"] == ACCEPT_ROLE}
+                 if any(kind == SUMMARY_DOCUMENT for kind, _ in signoffs) else {})
+    accepts = {key: events[-1] for (kind, key, role), events in streams.items()
+               if kind == SUMMARY_DOCUMENT and role == ACCEPT_ROLE}
     lines = (await evidence_lines(db, engagement, user)
-             if any(e["target_type"] == EVIDENCE_LINE and e["action"] == "signed" for e in events) else {})
+             if any(kind == EVIDENCE_LINE and held[(kind, key)] for kind, key in signoffs) else {})
     gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
-    def basis_of(e: Mapping[str, Any]) -> dict[str, str]:
-        if e["target_type"] == EVIDENCE_LINE:
-            return lines.get(e["target_key"], {}).get("basis", gone)
-        if e["target_type"] == SUMMARY_DOCUMENT:
-            return _document_basis(documents.get(e["target_key"]), accepts.get(e["target_key"]))
+    def basis_of(kind: str, key: str) -> Mapping[str, str]:
+        if kind == EVIDENCE_LINE:
+            return lines.get(key, {}).get("basis", gone)
+        if kind == SUMMARY_DOCUMENT:
+            return _document_basis(documents.get(key), accepts.get(key))
         return now_basis
 
     # a summary document's state carries its file name, for the workbook's Sign-offs sheet
-    return [{**_state(e, basis_of(e)),
-             **({"label": documents.get(e["target_key"], {}).get("file_name")} if e["target_type"] == SUMMARY_DOCUMENT else {})}
-            for e in events]
+    return [{**_state(events, basis_of(kind, key), user),
+             **({"label": documents.get(key, {}).get("file_name")} if kind == SUMMARY_DOCUMENT else {})}
+            for (kind, key), events in signoffs.items()]
 
 
 async def history(db: AsyncSession, engagement: Mapping[str, Any], *, target_type: str | None,
@@ -463,20 +518,25 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         found = (await evidence_lines(db, locked, user)).get(key)
         return found["basis"] if found else {"values": evidence_cache.digest([])}
 
-    async def current_signed() -> dict[str, Any] | None:
-        latest = await _latest_events(db, locked["id"], target_type=kind, target_key=key)
-        found = next((e for e in latest if e["role"] == role), None)
-        if role == ACCEPT_ROLE and not _holding(found, document):
-            return None  # an Accept of an earlier reading has lapsed: the document can be accepted again
-        return found if found is not None and found["action"] == "signed" else None
+    async def stream() -> list[dict[str, Any]]:
+        found = await _events(db, locked["id"], target_type=kind, target_key=key)
+        return found.get((kind, key, role), [])
 
-    async def already_signed(current: dict[str, Any]) -> SignoffError:
-        return SignoffError(409, "already_signed", {"current": _state(current, await basis_now())})
+    def held(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """The signature this request is about: the person's own; an Accept is the document's, whoever gave it."""
 
-    current = await current_signed()
-    if verb == "sign" and current is not None:
-        raise await already_signed(current)
-    if verb == "cancel" and current is None:
+        if role == ACCEPT_ROLE:
+            # an Accept of an earlier reading has lapsed: the document can be accepted again
+            return events[-1] if events and (events[-1]["action"] == "signed") and _holding(events[-1], document) else None
+        return next((e for e in standing(events) if _person(e) == str(user.id)), None)
+
+    async def already_signed(events: list[dict[str, Any]]) -> SignoffError:
+        return SignoffError(409, "already_signed", {"current": _state(events, await basis_now(), user)})
+
+    before = await stream()
+    if verb == "sign" and held(before) is not None:
+        raise await already_signed(before)
+    if verb == "cancel" and held(before) is None:
         raise SignoffError(409, "not_signed")
 
     if line is not None and (line["values"] == 0 or line["to_review"] > 0):
@@ -504,9 +564,9 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                  "basis": json.dumps(basis) if basis is not None else None})).mappings().one()
     except IntegrityError:  # another writer got the same seq_no first (the lock should prevent it)
         if verb == "sign":
-            winner = await current_signed()
-            if winner is not None:
-                raise await already_signed(winner) from None
+            events = await stream()
+            if held(events) is not None:
+                raise await already_signed(events) from None
             raise SignoffError(409, "already_signed") from None
         raise SignoffError(409, "not_signed") from None
     event = _event(dict(row))
@@ -517,4 +577,5 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         request_id=meta.get("request_id"), ip_address=meta.get("ip_address"), user_agent=meta.get("user_agent"),
         metadata={"engagement_id": str(locked["id"]), "target_type": kind, "target_key": key,
                   "role": role})
-    return _state(event, basis or {})
+    # the others' signatures are read against what the target depends on now
+    return _state([*before, event], basis or await basis_now(), user)

@@ -1200,14 +1200,16 @@ def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[st
             where = str(state.get("label") or f"Document (no longer in Summary documents and workbook): {key}")
         else:
             where = f"Data point review, block: {key}"
-        by = state["by"]
         covered = ", ".join(PART_NAMES[p] for p in parts_of(kind, key))
-        stale = bool(state.get("stale"))
-        listed.append((order.get(kind, 5), where.lower(), [
-            where, _SIGNOFF_KIND.get(kind, _plain(kind)), by.get("name"), by.get("initials") or None,
-            _plain(state.get("role")) if state.get("role") else None, _when_utc(state.get("at")),
-            "Changed since signing" if stale else "Current",
-            state.get("stale_reason") if stale else None, covered], link))
+        # one row per reviewer, in signing order (PRO-79)
+        for by in state.get("signatures") or [{**state["by"], "at": state.get("at"), "stale": state.get("stale"),
+                                              "stale_reason": state.get("stale_reason")}]:
+            stale = bool(by.get("stale"))
+            listed.append((order.get(kind, 5), where.lower(), [
+                where, _SIGNOFF_KIND.get(kind, _plain(kind)), by.get("name"), by.get("initials") or None,
+                _plain(state.get("role")) if state.get("role") else None, _when_utc(by.get("at")),
+                "Changed since signing" if stale else "Current",
+                by.get("stale_reason") if stale else None, covered], link))
     listed.sort(key=lambda t: (t[0], t[1]))
     return [t[2] for t in listed], [t[3] for t in listed]
 

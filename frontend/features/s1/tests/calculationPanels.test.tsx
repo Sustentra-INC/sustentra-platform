@@ -1042,3 +1042,14 @@ describe("company workbook column on the stationary panel (placeholder controls)
     expect(within(step1).queryByRole("button", { name: "Read workbook" })).toBeNull();
   });
 });
+
+describe("PRO-79: a calculation line someone else accepted", () => {
+  it("shows who, offers Accept for one's own, and no Undo of theirs", async () => {
+    const theirs = { name: "Ana Reyes", initials: "AR", user_id: "a", at: "2026-12-28T15:49:00.000Z", mine: false, stale: false, stale_reason: null, stale_parts: [] };
+    const { post, foot } = await openFoot({ stale: false, signatures: [theirs] } as { stale: boolean }, () => Promise.resolve(SIGNED));
+    expect(foot().textContent).toContain("Accepted by AR · ");
+    expect(within(foot()).queryByRole("button", { name: /Undo accept/ })).toBeNull();
+    fireEvent.click(within(foot()).getByRole("button", { name: /^Accept / }));
+    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["sign"]));
+  });
+});

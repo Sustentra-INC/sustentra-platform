@@ -8,12 +8,14 @@ Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from openpyxl import load_workbook
 
 from backend.app.api import evidence_tree
 from backend.app.core.security_primitives import hash_token
@@ -164,7 +166,9 @@ def test_sign_cancel_sign_again_and_the_history_is_in_order() -> None:
     assert body["by"]["initials"] == "M" and body["stale_reason"] is None
     assert states(engagement)[("page", "verification")]["signed"] is True
 
-    cancelled = post(engagement, action="cancel", token="a_member_2")  # anyone on the team may cancel
+    refused = post(engagement, action="cancel", token="a_member_2")  # PRO-79: only one's own
+    assert (refused.status_code, refused.json()) == (409, {"detail": "not_signed"})
+    cancelled = post(engagement, action="cancel")
     assert cancelled.status_code == 201, cancelled.text
     assert cancelled.json()["signed"] is False and cancelled.json()["by"] is None
     assert states(engagement)[("page", "verification")]["signed"] is False
@@ -175,7 +179,7 @@ def test_sign_cancel_sign_again_and_the_history_is_in_order() -> None:
 
     log = events(engagement)
     assert [(e["action"], e["name"], e["role"]) for e in log] == [
-        ("signed", "member@acme.test", "reviewer"), ("cancelled", "Taylor Quinn", "reviewer"),
+        ("signed", "member@acme.test", "reviewer"), ("cancelled", "member@acme.test", "reviewer"),
         ("signed", "Taylor Quinn", "reviewer")]
     assert log[0]["note"] == "looks right" and log[1]["note"] is None
     assert log[0]["at"] <= log[1]["at"] <= log[2]["at"]
@@ -217,7 +221,7 @@ def test_already_signed_and_not_signed_are_409_with_codes() -> None:
     refused = post(engagement, action="cancel")
     assert refused.status_code == 409 and refused.json() == {"detail": "not_signed"}
     assert post(engagement).status_code == 201
-    dup = post(engagement, token="a_member_2")
+    dup = post(engagement)
     assert dup.status_code == 409
     assert dup.json()["detail"] == "already_signed"
     assert dup.json()["current"]["signed"] is True and dup.json()["current"]["by"]["user_id"] == str(A_MEMBER)
@@ -665,7 +669,7 @@ def test_sign_and_cancel_show_in_the_activity_feed() -> None:
 
     engagement = create()["id"]
     assert post(engagement).status_code == 201
-    assert post(engagement, action="cancel", token="a_member_2").status_code == 201
+    assert post(engagement, action="cancel").status_code == 201
     feed = call("GET", f"{BASE}/{engagement}/activity", "a_member")
     assert feed.status_code == 200, feed.text
     got = [i for i in feed.json()["items"] if i["event_type"].startswith("signoff_")]
@@ -681,7 +685,6 @@ def test_the_workpaper_export_has_a_sign_offs_sheet_with_the_latest_sign_offs(li
 
     import io
 
-    from openpyxl import load_workbook
 
     engagement = create()["id"]
     assert post(engagement, note="Reviewed with the client").status_code == 201
@@ -756,3 +759,94 @@ def test_a_line_evidence_sign_off_goes_stale_only_when_that_lines_values_change(
     del evidence[LINE]  # the line is gone: still stale, still cancellable
     assert stale_of(engagement, "evidence_line", LINE)["stale"] is True
     assert post(engagement, "evidence_line", LINE, "cancel").status_code == 201
+
+
+# --- several reviewers (PRO-79) --------------------------------------------------------------
+
+
+def signers(state: dict[str, Any]) -> list[tuple[str, bool, bool]]:
+    return [(s["name"], s["mine"], s["stale"]) for s in state["signatures"]]
+
+
+def test_a_second_reviewer_adds_to_the_first_and_each_signs_once() -> None:
+    engagement = create()["id"]
+    assert post(engagement).status_code == 201
+    second = post(engagement, token="a_member_2")
+    assert second.status_code == 201, second.text
+    assert signers(second.json()) == [("member@acme.test", False, False), ("Taylor Quinn", True, False)]
+    assert second.json()["by"]["name"] == "Taylor Quinn"  # the current fields are the latest signer's
+    mine = states(engagement)[("page", "verification")]
+    assert signers(mine) == [("member@acme.test", True, False), ("Taylor Quinn", False, False)]
+    assert mine["signatures"][0]["at"] <= mine["signatures"][1]["at"]
+
+    twice = post(engagement, token="a_member_2")
+    assert (twice.status_code, twice.json()["detail"]) == (409, "already_signed")
+    assert signers(twice.json()["current"]) == [("member@acme.test", False, False), ("Taylor Quinn", True, False)]
+    assert len(events(engagement)) == 2
+
+
+def test_two_people_signing_at_once_both_count() -> None:
+    engagement = create()["id"]
+
+    async def both() -> list[Any]:
+        return await asyncio.gather(asyncio.to_thread(post, engagement, token="a_member"),
+                                    asyncio.to_thread(post, engagement, token="a_member_2"))
+
+    assert [r.status_code for r in asyncio.run(both())] == [201, 201]
+    assert len(states(engagement)[("page", "verification")]["signatures"]) == 2
+
+
+def test_cancelling_takes_back_only_ones_own() -> None:
+    engagement = create()["id"]
+    post(engagement)
+    post(engagement, token="a_member_2")
+    left = post(engagement, action="cancel").json()
+    assert left["signed"] is True and signers(left) == [("Taylor Quinn", False, False)]
+    assert post(engagement, action="cancel").json() == {"detail": "not_signed"}
+    none = post(engagement, action="cancel", token="a_member_2").json()
+    assert none["signed"] is False and none["by"] is None and none["signatures"] == []
+    assert [(e["action"], e["name"]) for e in events(engagement)] == [
+        ("signed", "member@acme.test"), ("signed", "Taylor Quinn"), ("cancelled", "member@acme.test"),
+        ("cancelled", "Taylor Quinn")]
+
+
+def test_a_change_marks_the_signatures_made_before_it_and_not_the_later_ones() -> None:
+    engagement = create()["id"]
+    post(engagement)
+    add_value_decision(engagement, datetime.now(UTC))
+    after = post(engagement, token="a_member_2").json()
+    assert [s["stale"] for s in after["signatures"]] == [True, False] and after["stale"] is False
+    now = states(engagement)[("page", "verification")]
+    assert [s["stale_parts"] for s in now["signatures"]] == [["values"], []]
+    post(engagement, action="cancel")  # sign again: cancel one's own, then sign
+    again = post(engagement).json()
+    assert signers(again) == [("Taylor Quinn", False, False), ("member@acme.test", True, False)]
+
+
+def test_archived_and_another_organisation_take_no_second_signature() -> None:
+    engagement = create()["id"]
+    post(engagement)
+    assert post(engagement, token="b_member").status_code == 404
+    asyncio.run(_admin("UPDATE engagements SET status = 'archived' WHERE id = $1::uuid", engagement))
+    assert post(engagement, token="a_member_2").json() == {"detail": "engagement_archived"}
+    assert post(engagement, action="cancel").json() == {"detail": "engagement_archived"}
+    assert signers(states(engagement)[("page", "verification")]) == [("member@acme.test", True, False)]
+
+
+def test_a_cancel_of_someone_elses_sign_off_saved_before_several_reviewers_still_counts() -> None:
+    def event(action: str, user: str) -> dict[str, Any]:
+        return {"action": action, "user_id": user, "name": user}
+
+    old = [event("signed", "a"), event("cancelled", "b")]
+    assert signoff_service.standing(old) == []
+    assert [e["user_id"] for e in signoff_service.standing([*old, event("signed", "c"), event("signed", "a")])] == ["c", "a"]
+
+
+def test_the_workbook_lists_each_reviewer_in_signing_order() -> None:
+    engagement = create()["id"]
+    post(engagement)
+    post(engagement, token="a_member_2")
+    response = call("GET", f"{BASE}/{engagement}/export", "a_member")
+    assert response.status_code == 200, response.text
+    sheet = load_workbook(io.BytesIO(response.content))["Sign-offs"]
+    assert [r[2].value for r in sheet.iter_rows(min_row=3)] == ["member@acme.test", "Taylor Quinn"]

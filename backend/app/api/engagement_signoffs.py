@@ -50,6 +50,16 @@ class Signer(BaseModel):
     user_id: uuid.UUID | None
 
 
+class Signature(Signer):
+    """One person's standing sign-off (PRO-79)."""
+
+    at: datetime
+    mine: bool  # the caller's own: the one they can cancel
+    stale: bool
+    stale_reason: str | None
+    stale_parts: list[str]
+
+
 class SignoffState(BaseModel):
     target_type: str
     target_key: str
@@ -60,6 +70,7 @@ class SignoffState(BaseModel):
     stale: bool
     stale_reason: str | None  # e.g. "methodology" or "values, documents"; null when not stale
     stale_parts: list[str]  # codes: methodology, values, lines, settings, documents, rules
+    signatures: list[Signature] = []  # every standing sign-off, in signing order; by/at/stale above are the latest's
 
 
 class SignoffListResponse(BaseModel):

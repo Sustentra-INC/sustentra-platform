@@ -3780,6 +3780,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-lead > .s1-et-toggle { flex: 1 0 auto; max-width: calc(100% + var(--et-title-at)); margin-inline-start: calc(-1 * var(--et-title-at)); }
 /* Stale, it is two pills and two buttons: they wrap inside the cell rather than run into the count beside it. */
 .s1-et-lead > .s1-signoff { display: flex; flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.s1-et-lead > .s1-signoff--many { flex-wrap: nowrap; }
 .s1-et-lead > .s1-signoff:last-child:not(:only-child) { padding-bottom: var(--sp-1); }
 .s1-et-toggle:hover { background: var(--accent-softer); }
 .s1-et-toggle:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
@@ -4775,6 +4776,9 @@ th .s1-cp-unit { white-space: nowrap; }
 
 /* Reviewer sign-off (W-10): "Review", then the green "Reviewed by …" pill and its cancel. */
 .s1-signoff { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+/* Several reviewers (PRO-79): Review, then one line each, in signing order. */
+.s1-signoff__row { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.s1-signoff.s1-signoff--many { flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 .s1-signoff__confirm { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--text-sm); color: var(--ink-2); }
 @media (max-width: 64rem) { .s1-signoff__date { display: none; } }
 

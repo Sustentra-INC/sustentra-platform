@@ -5,7 +5,7 @@ import { Fragment, useContext, useRef, useState, type ReactNode } from "react";
 import { decideInput, type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceColumn, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation, type TraceOperator } from "../../api/calcTrace";
 import type { CalcLineFailedRun, CalcLineStep1Row } from "../../api/recalculation";
 import { NoteButton } from "../Notes";
-import { currentOf, signoffCode, signoffKey, signoffMessage } from "../../api/signoffs";
+import { currentOf, signaturesOf, signoffCode, signoffKey, signoffMessage } from "../../api/signoffs";
 import { isExamined } from "../../types/verification";
 import type { VerificationStore } from "../../verification/verificationStore";
 import { SignOffContext, SignOffControl, followSignoffRefusal } from "../SignOff";
@@ -826,10 +826,14 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   const sign = useContext(SignOffContext);
   const [problem, setProblem] = useState<string | null>(null);
   const examined = isExamined(accept.store.examinations[accept.key]);
-  const signed = Boolean(sign?.states.get(signoffKey(target))?.signed);
+  const signatures = signaturesOf(sign?.states.get(signoffKey(target)));
+  const signed = signatures.length > 0;
+  // Several reviewers can accept a line (PRO-79): Accept and Undo accept act for the signed-in person's own.
+  const mine = signatures.find((s) => s.mine) ?? null;
+  const others = signatures.some((s) => !s.mine);
   // Signed before something it depends on changed: it is accepted again.
-  const stale = signed && Boolean(sign?.states.get(signoffKey(target))?.stale);
-  const others = accept.rollup?.siblings.filter((k) => k !== accept.key) ?? [];
+  const stale = Boolean(mine?.stale);
+  const siblings = accept.rollup?.siblings.filter((k) => k !== accept.key) ?? [];
   const [saving, setSaving] = useState(false);
 
   /** One sign-off write at a time, so a double-click sends one request. */
@@ -863,8 +867,8 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   async function run() {
     setProblem(null);
     accept.store.recordExamination(accept.key);
-    if (accept.rollup && others.every((k) => isExamined(accept.store.examinations[k]))) accept.store.recordExamination(accept.rollup.key);
-    if (!sign || sign.readOnly || (signed && !stale)) return;
+    if (accept.rollup && siblings.every((k) => isExamined(accept.store.examinations[k]))) accept.store.recordExamination(accept.rollup.key);
+    if (!sign || sign.readOnly || (mine && !stale)) return;
     await save(
       async (ctx) => {
         if (stale) await cancel(ctx);
@@ -877,11 +881,14 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
       }
     );
   }
-  const canCancel = signed && Boolean(sign && !sign.readOnly);
+  const canCancel = Boolean(mine) && Boolean(sign && !sign.readOnly);
   async function undo() {
     setProblem(null);
-    accept.store.clearExamination(accept.key);
-    if (accept.rollup) accept.store.clearExamination(accept.rollup.key);
+    // Someone else's Accept keeps the line accepted.
+    if (!others) {
+      accept.store.clearExamination(accept.key);
+      if (accept.rollup) accept.store.clearExamination(accept.rollup.key);
+    }
     if (!canCancel) return;
     await save(async (ctx) => {
       if (!(await cancel(ctx))) ctx.refresh();
@@ -890,12 +897,12 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   return (
     <>
       {signed ? <SignOffControl target={target} name={name} statusOnly /> : null}
-      {accept.readOnly || (examined && signed && !stale) ? null : (
+      {accept.readOnly || (examined && mine && !stale) ? null : (
         <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} disabled={saving} onClick={() => void run()}>
           Accept
         </button>
       )}
-      {(examined || canCancel) && !accept.readOnly ? (
+      {((examined && !others) || canCancel) && !accept.readOnly ? (
         <button className="s1-linklike" type="button" disabled={saving} onClick={() => void undo()}>
           Undo accept
         </button>
