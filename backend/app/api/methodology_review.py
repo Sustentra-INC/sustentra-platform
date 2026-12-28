@@ -521,7 +521,7 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
     a facility list."""
 
     if loaded is None:  # not "the documents list nothing": nothing is suggested from what is left
-        return facility_list.suggest([], [], [])
+        return facility_list.suggest([], [])
     docs = list(loaded.docs)
     tables: list[dict[str, Any]] = []
     unread: list[dict[str, Any]] = []
@@ -536,7 +536,7 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
                                "is_list": is_list})
             tables += rows or []
     return facility_list.suggest(
-        facility_list.from_records(docs), tables, facility_list.from_entities(stored), unread_documents=unread,
+        facility_list.from_records(docs), tables, unread_documents=unread,
         exclusions=known.exclusions_of(stored.get(known.EXCLUSION_ID)), **facility_list.reviewer_of(engagement.get("settings")))
 
 
@@ -738,7 +738,7 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: 
     if "recalculation" in out:
         out["recalculation"] = facility_choices.keep_with_sites(out["recalculation"], settings.get("facilities") or [], facilities)
     out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
-                                       "names_only": suggestion["names_only"], "documents": suggestion["documents"],
+                                       "documents": suggestion["documents"],
                                        "removed": removed}
     return out
 
@@ -772,8 +772,9 @@ async def accept_facility_shares(
         settings = _take_over(settings, suggestion, body.signature if body else None, user)
     basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
     approach = (basis or {}).get("approach")
+    chosen = consolidation_basis.control_choices(approach, settings)
     for facility in settings.get("facilities") or [] if pending else []:
-        entered = consolidation_basis.share_pct(facility.get("sharePct"))
+        entered = chosen.get(calculation_lines.facility_anchor_id(facility))
         if entered is not None and not consolidation_basis.allowed(
                 approach, entered, consolidation_basis.share_pct(facility.get("jointVenturePct"))):
             raise HTTPException(status_code=409, detail={
@@ -784,6 +785,9 @@ async def accept_facility_shares(
     except consolidation_basis.AcceptRefused as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
     settings[consolidation_basis.ACCEPTED_KEY] = record
+    # A share chosen under another control approach ends here: back under it, the facility is at 100 until one is chosen again.
+    settings["facilities"] = [{k: v for k, v in f.items() if k != "controlShare" or (v or {}).get("approach") == approach}
+                              for f in settings.get("facilities") or []]
     row = await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
     await write_audit_event(
         db, "facility_shares_accepted", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,

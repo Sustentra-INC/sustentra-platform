@@ -145,8 +145,31 @@ describe("The company's facility list (PRO-121)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Share (Financial Control), Kent Cannery" }));
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["100%", "0%", "50% (joint venture)"]);
     fireEvent.click(screen.getByRole("option", { name: "50% (joint venture)" }));
-    expect(saved.mock.lastCall![0].facilityDraft.facilities[0].sharePct).toBe(50);
+    expect(saved.mock.lastCall![0].facilityDraft.facilities[0].controlShare).toEqual({ approach: "Financial Control", pct: 50 });
+    expect(saved.mock.lastCall![0].facilityDraft.facilities[0]).not.toHaveProperty("sharePct");
     expect(screen.getByLabelText("Joint venture %, Kent Cannery")).toBeTruthy();
+  });
+
+  it.each([
+    ["Operational Control", 0, undefined],
+    ["Financial Control", 0, undefined],
+    ["Financial Control", 40, 40],
+  ])("shows 100% under %s until another share is chosen under it (%s stored)", (approach, sharePct, jointVenturePct) => {
+    const saved = vi.fn();
+    const old: FacilityOption = { ...CANNERY, sharePct, jointVenturePct, controlShare: { approach: "Another approach", pct: 0 } };
+    render(
+      <FacilitiesEditor
+        engagement={{ ...engagementConfig, facilities: [old] }}
+        onChange={saved}
+        shares={{ approach, state: "pending", rows: [] }}
+        onAccept={() => {}}
+      />,
+    );
+    const share = screen.getByLabelText(`Share (${approach}), Kent Cannery`);
+    expect(share.textContent).toBe("100%");
+    fireEvent.click(share);
+    fireEvent.click(screen.getByRole("option", { name: "0%" }));
+    expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({ facilities: [{ ...old, controlShare: { approach, pct: 0 } }] }));
   });
 });
 

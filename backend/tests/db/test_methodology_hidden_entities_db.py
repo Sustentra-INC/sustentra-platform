@@ -20,6 +20,7 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     pytestmark,
     seeded,
 )
+from backend.tests.db.test_facility_list_db import documents_now
 from backend.tests.db.test_facility_shares_db import FACILITIES, approach, shares_of
 from backend.tests.db.test_methodology_box_actions_db import accept_box, sug
 from backend.tests.db.test_methodology_review import act, no_known_values, record, review, suggest  # noqa: F401 - autouse
@@ -39,8 +40,7 @@ def put(eid: str, field_id: str, payload: dict[str, Any]) -> None:
 
 
 def accept_shown(eid: str) -> Any:
-    """The list's Accept as the page sends it. A pending entity row's facility names can leave the list waiting
-    (PRO-121), and then the Accept must say which list was shown."""
+    """The list's Accept as the page sends it: a waiting company list must be named."""
 
     shown = review(eid).json()["facility_list"]
     facilities = [{k: v for k, v in f.items() if k != "source"} for f in shown["facilities"]]
@@ -149,9 +149,10 @@ def test_a_carried_share_neither_counts_nor_shows_under_a_control_approach(appro
     assert shares_of(eid)["carried"] == {} and rows(eid) == {"F1": 100.0, "F2": 100.0}
 
 
-def test_a_waiting_company_list_is_sent_with_the_shares_its_accept_will_record() -> None:
-    """No facility yet: the list waits (read from the entity row's names, PRO-121) and its box must show the 40 %."""
+def test_a_waiting_company_list_is_sent_with_the_shares_its_accept_will_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No facility yet: the company's list waits (PRO-121) and its box must show the 40 %."""
 
+    documents_now(monkeypatch, "Kent Cannery")
     eid = create()["id"]
     approach(eid, "Equity Share")
     old_entity(eid)

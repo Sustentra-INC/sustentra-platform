@@ -288,8 +288,9 @@ export interface FacilityShares {
   carried?: Record<string, number>;
 }
 
-/** One facility of the company's list, with where the documents name it. */
-export type SuggestedFacility = FacilityOption & { source: { documentId: string; fileName: string; quote: string } };
+/** One facility of the company's list, with where the documents name it. One a reviewer added or accepted, which no document
+ *  names, has no `source`. */
+export type SuggestedFacility = FacilityOption & { source?: { documentId: string; fileName: string; quote: string } };
 
 /** The company's facility list as its documents give it (PRO-121). "pending": it waits for the box's Accept. */
 export interface FacilityList {
@@ -386,12 +387,14 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
 }
 
 type WireSource = { document_id?: string | null; file_name?: string | null; quote?: string | null };
-type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities: (FacilityOption & { source: WireSource })[] };
+type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities?: (FacilityOption & { source?: WireSource | null })[] };
 
 function readFacilityList(wire: WireFacilityList): FacilityList {
   return {
     ...wire,
-    facilities: wire.facilities.map((f) => ({ ...f, source: { documentId: f.source.document_id ?? "", fileName: f.source.file_name ?? "", quote: f.source.quote ?? "" } })),
+    facilities: (wire.facilities ?? []).map(({ source, ...f }) =>
+      source?.document_id ? { ...f, source: { documentId: source.document_id, fileName: source.file_name ?? "", quote: source.quote ?? "" } } : f
+    ),
   };
 }
 

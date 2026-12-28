@@ -24,7 +24,7 @@ def tables(sheet: str, rows: list[list[str]]) -> list[dict[str, Any]]:
 
 
 def suggest(rows: list[dict[str, Any]], existing: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    return facility_list.suggest([], rows, [], existing or [])
+    return facility_list.suggest([], rows, existing or [])
 
 
 HEADER = ["Facility or site name", "Address", "Account number", "Meter number", "Status", "Ownership %"]
@@ -70,7 +70,7 @@ def test_facility_list_records_are_read_and_a_rejected_name_is_not() -> None:
                                    SimpleNamespace(fields={"facility_name": value("Wrong", "rejected")}),
                                    SimpleNamespace(fields={"facility_name": value("Reno Depot"),
                                                            "operating_status": value("Excluded")})])
-    found = facility_list.suggest(facility_list.from_records([doc]), [], [], [])
+    found = facility_list.suggest(facility_list.from_records([doc]), [], [])
     assert [(f["name"], f.get("address", "")) for f in found["facilities"]] == [("Kent Cannery", "Kent, WA"), ("Reno Depot", "")]
     assert found["excluded"] == []  # a record is a row without its table: it leaves nobody out
     # The same document's understood table does, unless its record was corrected to in scope, or another document names it.
@@ -78,7 +78,7 @@ def test_facility_list_records_are_read_and_a_rejected_name_is_not() -> None:
         "Sites", [STATUS, ["Kent Cannery", "a", "In scope"], ["Reno Depot", "b", "Out of scope"]])]
     def out(records: list[Any], document_id: str = "d1") -> list[str]:
         read = facility_list.from_records([SimpleNamespace(**{**vars(doc), "document_id": document_id, "records": records})])
-        return [e["name"] for e in facility_list.suggest(read, table, [])["excluded"]]
+        return [e["name"] for e in facility_list.suggest(read, table)["excluded"]]
     assert out(doc.records) == ["Reno Depot"] and out(doc.records, "d2") == []
     assert out([SimpleNamespace(fields={"facility_name": value("Reno Depot"), "operating_status": value("In scope")})]) == []
 
@@ -95,17 +95,14 @@ def test_an_existing_facility_keeps_its_id_and_the_signature_ignores_reviewer_va
     assert renamed["facilities"][0]["facilityId"] == "F1"
 
 
-def test_entity_facilities_are_used_only_when_no_document_lists_any() -> None:
-    entities = facility_list.from_entities({"entity:ab": {"suggestion": {
-        "value": {"name": "Acme", "facilities": ["Boston Office"], "included": "Yes"}, "quote": "q",
-        "document_id": "d", "file_name": "IMP.pdf", "source_reference": None}}})
-    assert [f["name"] for f in facility_list.suggest([], [], entities, [])["facilities"]] == ["Boston Office"]
-    rows = tables("Sites", [HEADER, ["Kent Cannery", "a", "", "", "", ""]])
-    assert [f["name"] for f in facility_list.suggest([], rows, entities, [])["facilities"]] == ["Kent Cannery"]
-
-
 def share(approach: str, entered: float | None, jv: float | None = None) -> float:
-    basis = {"approach": approach, "entities": [], "facility_shares": {"F1": entered}, "facility_jv": {"F1": jv}}
+    """What a share chosen under the approach and accepted counts at."""
+
+    chosen = {"sharePct": entered} if approach == cb.EQUITY else {"controlShare": {"approach": approach, "pct": entered}}
+    settings: dict[str, Any] = {"facilities": [{"facilityId": "F1", "name": "Kent", "jointVenturePct": jv, **chosen}]}
+    settings[cb.ACCEPTED_KEY] = cb.accept_record(approach, settings, "u1", "now")
+    basis = {"approach": approach, "entities": [], "facility_shares": cb.facility_shares(settings),
+             "control_shares": cb.control_shares(approach, settings)}
     return cb.resolve(basis, "Kent", "F1").pct
 
 
