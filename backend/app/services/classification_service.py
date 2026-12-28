@@ -69,6 +69,8 @@ GAS_WORD_RE = re.compile(r"\bgas\b")
 # Equipment a ticket log of gallons belongs to is the reviewer's call (diesel for an excavator is not stationary fuel).
 TICKET_EQUIPMENT_RE = re.compile(r"\bexcavators?\b|\bloaders?\b|\bequipment\b|\bdozers?\b|\bforklifts?\b")
 DELIVERY_TICKET_LOG_RE = re.compile(r"\bticket(?: (?:no|number|#))?[\s,|;]+(?:date[\s,|;]+)?gallons?\b")
+# A run log that also names a craft, a trailer unit, a welder or a refrigerant is left for the reviewer.
+NOT_A_GENERATOR_LOG_RE = re.compile(r"\b(?:welders?|boats?|vessels?|ships?|tugs?|trailers?|reefers?|bus(?:es)?|refrigerants?)\b")
 CUE_BONUS = 0.3
 # A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
 # (with or without the subscript) and a reporting year. Together they are a summary document (Block 1), whatever
@@ -500,7 +502,7 @@ class ClassificationService:
     def _reads_as_run_log(parser_output: dict[str, Any] | None, search_text: str) -> str | None:
         """A generator run log with its hours and the fuel of each run: the reader's own test of one."""
 
-        if parser_output is None or "run" not in search_text:
+        if parser_output is None or "run" not in search_text or NOT_A_GENERATOR_LOG_RE.search(search_text):
             return None
         from .stationary_combustion_extractor import StationaryCombustionExtractor
 
