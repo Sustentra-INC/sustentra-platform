@@ -456,6 +456,9 @@ export function ExtractionReview({
               // The machine's original stays visible beside the change.
               originalValue: x.originalValue ?? x.value,
               originalAs: x.originalAs ?? (x.originalValue ? undefined : shown(x)),
+              // A Correct over a highlight leaves nothing to take back: the highlight is no longer the last word. A value
+              // added by hand is taken back whole, its corrections with it.
+              addedDecisionId: x.addedByHand ? x.addedDecisionId : undefined,
               value: next.value,
               unit: next.unit,
               asPrinted: undefined,
@@ -1520,10 +1523,16 @@ function ValueCard({
                   </span>
                 )}
                 <span className="s1-xr-rec__act">
-                  {r.kind === "machine" ? `${v.ai?.suggested ? AI_VALUE.readBy : "System read"} · ${v.documentType}, page ${v.page}` : `${r.actor} · ${recordAction(r, askById)}`}
+                  {r.kind !== "machine"
+                    ? `${r.actor} · ${recordAction(r, askById)}`
+                    : v.addedByHand
+                      ? // Nothing read it: a page only where the reviewer placed it.
+                        `Entered by the reviewer · ${v.documentType}${v.span || v.anchor ? `, page ${v.page}` : ""}`
+                      : `${v.ai?.suggested ? AI_VALUE.readBy : "System read"} · ${v.documentType}, page ${v.page}`}
                 </span>
                 {r.reason ? <span className="s1-muted"> · {r.reason}</span> : null}
-                <span className="s1-muted s1-xr-rec__at">{formatTime(r.at)}</span>
+                {/* A hand-added value's first line has no time of its own: the one it carries is the document's. */}
+                {r.kind === "machine" && v.addedByHand ? null : <span className="s1-muted s1-xr-rec__at">{formatTime(r.at)}</span>}
               </div>
             ))}
           </div>
