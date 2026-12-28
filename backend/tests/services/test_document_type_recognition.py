@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 from openpyxl import Workbook
 
 from backend.app.services import facility_tables
@@ -147,3 +148,25 @@ def test_the_hours_log_of_a_machine_is_not_typed_as_a_generator_log(tmp_path: Pa
     _, typed, _ = _read(path)
 
     assert typed["primary_canonical_type_id"] != "CT-S1-FUELQTY" or typed["status"] != "classified"
+
+
+@pytest.mark.parametrize(("title", "left_out"), [
+    ("Reporting year January 1 to December 31, 2025. Operational Control approach.", True),
+    ("Reporting period: 2025; equity share", True),
+    ("Reporting year 2025. Site visits only.", False),  # limits what the list is about: read as before
+])
+def test_a_reporting_year_title_does_not_stop_an_out_of_scope_site_being_left_out(
+    tmp_path: Path, title: str, left_out: bool,
+) -> None:
+    path = _workbook(tmp_path / "sites.xlsx", {"Facility List": [
+        ["Example Foundry Inc. Facility List"], [title], [],
+        ["Facility name", "Address", "Status"],
+        ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+        ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"],
+    ]})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory)
+
+    assert {r["name"]: r["excluded"] for r in rows if not r.get("unread")} == {"Elm Works": False, "Birch Yard": left_out}
