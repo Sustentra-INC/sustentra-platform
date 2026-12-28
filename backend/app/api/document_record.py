@@ -518,11 +518,16 @@ def _tokens(loaded: Loaded, *, values: bool = True) -> dict[str, str]:
     return {k: _digest(sorted(v)) if values else ",".join(sorted(v)) for k, v in out.items()}
 
 
-def _version(loaded: Loaded) -> str:
-    """Changes whenever the values the record is built from do."""
+def _version(state: dict[str, Any], loaded: Loaded, *, with_accept: bool = True) -> str:
+    """Changes whenever the values the record is built from, the saved record or the Accept that stands do.
+    ``with_accept`` False: what it was before that Accept."""
 
     turned = [True] if loaded.turned else []  # the boxes changed places: an answer from before is out of date
-    return _digest([loaded.shape, _records(loaded), sorted(_tokens(loaded).items()), *turned])
+    # by its keys in order: the database hands a saved record back with them in its own
+    draft = [["draft", json.dumps(state["draft"], sort_keys=True)]] if isinstance(state.get("draft"), dict) else []
+    signed = loaded.counted.accept if with_accept else None
+    accept = [["accepted", *sorted(signed.ids)]] if signed is not None else []
+    return _digest([loaded.shape, _records(loaded), sorted(_tokens(loaded).items()), *turned, *draft, *accept])
 
 
 def _new_draft(loaded: Loaded, record: dict[str, Any]) -> dict[str, Any]:
@@ -627,7 +632,7 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "can_undo_accept": bool(_undoable(loaded, loaded.accepts)),
         # the read's records counted in the accepted total: their values cannot be decided on their own
         "counted_in_total": sorted(i for i in loaded.counted.in_total if i is not None),
-        "version": _version(loaded),
+        "version": _version(state, loaded),
         "other_records": _other_records(loaded),
         "quantity_gap": _quantity_gap(loaded),
         "fields": rec.fields_of(loaded.canonical),
@@ -961,7 +966,7 @@ async def save_record(
         raise _refuse(422, str(exc)) from None
     if record == shown:  # nothing changed: nothing is un-accepted, taken back or written
         return _shown(state, loaded)
-    if body.version is not None and body.version != _version(loaded):
+    if body.version is not None and body.version != _version(state, loaded):
         return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": []})
     await run_in_threadpool(_guard_writable, db, loaded, user)  # a locked document: its code, before any file is read
     record = await run_in_threadpool(_with_checked_places, record, shown, loaded.document, document_id, user)
@@ -992,11 +997,15 @@ async def accept_record(
     engagement = await _locked(db, engagement_id, document_id)
     loaded, payload = await _load_with(db, engagement, document_id, user, lock=True)
     state = _state(payload, loaded)
-    if loaded.counted.accept is not None:  # a second click changes nothing and is not logged twice
-        return _shown(state, loaded)
     _orient(state, loaded)
+    if loaded.counted.accept is not None:  # a second click changes nothing and is not logged twice
+        # but not of figures its page never showed: a colleague saved them and accepted
+        seen = {_version(state, loaded), _version(state, loaded, with_accept=False)}
+        if body is not None and body.version is not None and body.version not in seen:
+            return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": []})
+        return _shown(state, loaded)
     record, names = _current(state, loaded)
-    if not names and body is not None and body.version is not None and body.version != _version(loaded):
+    if not names and body is not None and body.version is not None and body.version != _version(state, loaded):
         return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": []})
     if names:  # what the record rests on changed: refuse, and keep the record with the document's values as they are now
         await _save(db, engagement, user, document_id, payload, _new_draft(loaded, record))

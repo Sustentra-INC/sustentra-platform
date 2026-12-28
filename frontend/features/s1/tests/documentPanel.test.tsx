@@ -581,6 +581,31 @@ describe("two people, one record", () => {
     expect(await screen.findByText("The document changed: Natural gas is now Propane.")).toBeInTheDocument();
   });
 
+  // PRO-134: the server refuses a save made on a version from before the Accept
+  it("a colleague's Accept lands between the page's last read and its save: refused, the text stays, and they choose", async () => {
+    await openPanel();
+    await ready();
+    let arrive = () => {};
+    server.hold = new Promise<void>((r) => (arrive = r));
+    type("Fuel quantity", "1,300");
+    await waitFor(() => expect(server.open).toBe(1), { timeout: 3000 });
+    await waitFor(() => expect(server.calls.filter((c) => c === "GET").length).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+    await wait(20); // the save is on its way
+    server.accepted = { by: "Jordan Dale", at: "2026-12-28T09:00:00" };
+    server.version = "2";
+    arrive();
+    server.hold = null;
+    expect(await screen.findByRole("button", { name: "Keep my changes" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText(/^The record changed before your changes were saved: accepted by/)).toBeInTheDocument();
+    expect(box("Fuel quantity")).toHaveValue("1,300");
+    expect(server.puts).toHaveLength(0);
+    expect(server.accepted).not.toBeNull();
+    press("Keep my changes");
+    await saved();
+    expect(server.puts[0]).toMatchObject({ version: "2", quantity: { number: "1,300" } });
+    expect(server.accepted).toBeNull();
+  });
+
   it("a colleague accepted while the reviewer typed: they choose, and the Accept is not overwritten unasked", async () => {
     await openPanel();
     await ready();

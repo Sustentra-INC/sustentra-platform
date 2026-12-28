@@ -1,5 +1,14 @@
 # Changelog
 
+## An autosave no longer takes back a colleague's Accept (28 Dec 2026, PRO-134)
+
+No migration, no new route, no new field. No counted figure changes.
+
+- `version` of `.../documents/{id}/record` now also changes when the saved record changes and when an Accept is made or undone (before: only when the values it is built from did).
+- `PUT .../record` with a `version` from before a colleague's Accept is refused (409 `record_out_of_date`, nothing saved). With the version of the accepted record it takes the Accept back, as before. After Undo accept the earlier version is current again.
+- `POST .../record/accept` with a `version` from before a colleague's save is refused the same way, also when that save has been accepted since. A repeated Accept of the same figures still answers 200.
+- A page open across the deploy sends the old form of `version`: where a saved record or an Accept exists, it is refused once and reads the record again. Nothing typed is lost.
+
 ## A bill's main quantity box holds the quantity that counts (28 Dec 2026, PRO-131)
 
 No migration, no new route. **No counted figure changes**, including records accepted earlier.
