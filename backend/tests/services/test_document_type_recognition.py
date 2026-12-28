@@ -350,3 +350,69 @@ def test_a_plain_explanation_under_the_table_does_not_stop_a_site_being_left_out
     found = {r["name"]: r["excluded"] for r in rows if not r.get("unread")}
     assert found["Birch Yard"] is left_out and found["Elm Works"] is False
     assert any(r.get("unread") for r in rows) is not left_out
+
+
+def _ghg_rows(tmp_path: Path, note: str, ghg_workbook: bool = True) -> list[dict[str, Any]]:
+    path = _workbook(tmp_path / "inventory.xlsx", {
+        "Facility List": [["Example Foundry Inc. Facility List"], [], ["Facility name", "Address", "Status"],
+                          ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+                          ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"]],
+        "Diesel": [["Diesel in stationary equipment, company-wide"], [note], [],
+                   ["Source", "Gallons", "CO2 factor", "CO2e (metric tons)"], ["Company-wide total", 285.1, 10.21, 2.9]],
+    })
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+    return facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=ghg_workbook)
+
+
+def _excluded(rows: list[dict[str, Any]]) -> list[str]:
+    return [r["name"] for r in rows if not r.get("unread") and r["excluded"]]
+
+
+@pytest.mark.parametrize("note", [
+    "Emergency generator fuel from site logs.", "CO2 only.", "These gases appear in the CO2e column only.",
+])
+def test_a_calculation_tab_of_the_ghg_workbook_does_not_limit_its_facility_list(tmp_path: Path, note: str) -> None:
+    assert _excluded(_ghg_rows(tmp_path, note)) == ["Birch Yard"]
+    assert _excluded(_ghg_rows(tmp_path, note, ghg_workbook=False)) == []
+
+
+@pytest.mark.parametrize("note", [
+    "Only sites above 5,000 t are listed.", "Elm only.", "Inside the boundary only.", "Status is for 2024",
+    "Draft for discussion", "Proposed", "Superseded list", "Fuel use in 2024", "Limited to the spring visit.",
+])
+def test_what_really_narrows_the_list_of_a_ghg_workbook_still_does(tmp_path: Path, note: str) -> None:
+    assert _excluded(_ghg_rows(tmp_path, note)) == []
+
+
+def test_a_whole_ghg_workbook_leaves_out_its_out_of_scope_site(tmp_path: Path) -> None:
+    factor = ["Source", "Gallons", "CO2 factor", "CO2 unit", "CO2e (metric tons)"]
+
+    def company_wide(title: str, note: str) -> list[list[Any]]:
+        return [[title], [note], [], factor, ["Company-wide total", 100, 10.2, "kg CO2 per gallon", 1.0]]
+
+    path = _workbook(tmp_path / "inventory.xlsx", {
+        "Facility List": [
+            ["Example Foundry Inc. Facility List"], ["Reporting year 2025. Operational Control approach."], [],
+            ["Facility name", "Address", "Status"],
+            ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+            ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"], [],
+            ["Birch Yard is leased to a tenant that runs it. The mailing address (office only, not a facility) is elsewhere."]],
+        "NG Elm": [["Natural gas, Elm Works"], ["Therms billed, from supplier records."], [],
+                   ["Supplier", "Account number", "Therms billed"], ["Example Gas", "A-1", 900]],
+        "Stationary Diesel": company_wide("Diesel in stationary equipment, company-wide", "Generator fuel from site logs."),
+        "Fleet": company_wide("Company vehicles, company-wide", "Gallons from fleet card records. CO2 only."),
+        "Refrigerants": [["Refrigerant losses"], ["Loss is pounds added less pounds recovered."], [],
+                         ["Facility", "Refrigerant", "Pounds added", "GWP"], ["Elm Works", "R-410A", 4, 1924]],
+        "Emission Factors": [["Emission factors and GWPs"], ["Source: a published factor hub, 2025."], [],
+                             ["Source", "Unit of activity", "CO2 factor"], ["Natural gas", "MMBtu", 53.06]],
+        "Summary": [["Example Foundry Inc. GHG inventory summary, 2025"], [],
+                    ["Source", "Scope", "CO2 (t)", "CO2e (t)"], ["Natural gas", "Scope 1", 5, 5], [],
+                    ["These blends appear in the CO2e column only."]],
+    })
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=True)
+
+    assert _excluded(rows) == ["Birch Yard"] and not any(r.get("unread") for r in rows)

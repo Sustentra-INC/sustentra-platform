@@ -445,27 +445,69 @@ def _explanation_rows(grid: Grid, sheet: str, inventory: Inventory | None) -> se
     return found if under_a_table else set()
 
 
-def _limited(grid: Grid, inventory: Inventory) -> bool:
+# In the company's GHG workbook, what a header of a calculation or factor tab names, and what an "only" must speak of
+# before it limits the list: elsewhere in such a file it says which gas or column a figure is in.
+_CALCULATION_COLUMN = re.compile(
+    r"\b(?:co2e?|ch4|n2o|factors?|quantity|qty|gallons?|therms?|[km]wh|mmbtu|pounds?|lit(?:re|er)s?|gwp)\b")
+_ABOUT_SITES = re.compile(
+    _PLACE_WORD.pattern + r"|\b(?:boundar(?:y|ies)|plants?|warehouses?|offices?|cent(?:er|re)s?|depots?|yards?|stores?|mills?)\b")
+_NOT_FINAL = re.compile(r"\b(?:draft|proposed|superseded?|preliminary|obsolete|outdated)\b")
+
+
+def _calculation_sheet(grid: Grid, sheet: str) -> bool:
+    """A sheet with a header row that names quantities, factors or CO2."""
+
+    return any(
+        len(row) > 2 and not any(_PLAIN_NUMBER.match(c.text) for c in row)
+        and any(_CALCULATION_COLUMN.search(key_of(c.text)) for c in row)
+        for row in (grid.row(sheet, n) for n in grid.rows(sheet)))
+
+
+def _site_words(grid: Grid, file_name: str, inventory: Inventory) -> set[str]:
+    """The words of the listed facilities' names, so that "Elm only" still limits the list."""
+
+    return {word for sheet in grid.sheets for table in _understood(grid, sheet, file_name, inventory) or []
+            for row in table.rows for c in table.of(row, "name") for word in re.findall(r"[a-z]{3,}", key_of(c.text))}
+
+
+def _limited(grid: Grid, inventory: Inventory, ghg_workbook: bool = False, file_name: str = "") -> bool:
     """Whether another sheet or a line anywhere says what the statuses mean or what the file is limited to."""
+
+    sites = _site_words(grid, file_name, inventory) if ghg_workbook else set()
+
+    def limits(line: str) -> bool:
+        said = key_of(line)
+        if ghg_workbook and not (_ABOUT_SITES.search(said) or sites & set(re.findall(r"[a-z]{3,}", said))):
+            said = re.sub(r"\bonly\b", " ", said)
+        return bool(_LIMITS.search(said))
 
     for sheet in grid.sheets:
         lines = [" ".join(c.text for c in grid.row(sheet, n)) for n in grid.rows(sheet)]
         explains = _explanation_rows(grid, sheet, inventory)
-        if any(n not in explains and len(grid.row(sheet, n)) <= 2 and _LIMITS.search(key_of(line))
+        if any(n not in explains and len(grid.row(sheet, n)) <= 2 and limits(line)
                for n, line in zip(grid.rows(sheet), lines)):
             return True
-        if _is_text_sheet(grid, sheet) and not all(_plain_line(line, inventory) for line in lines):
+        if not _is_text_sheet(grid, sheet):
+            continue
+        if ghg_workbook and _calculation_sheet(grid, sheet):
+            # its rows are figures; a short line that speaks of statuses, a draft or another year still counts
+            if any(len(grid.row(sheet, n)) <= 2 and (
+                    _ABOUT_STATUS.search(key_of(line)) or _NOT_FINAL.search(key_of(line))
+                    or set(_YEAR.findall(line)) - set(inventory.years))
+                    for n, line in zip(grid.rows(sheet), lines)):
+                return True
+        elif not all(_plain_line(line, inventory) for line in lines):
             return True
     return False
 
 
-def _left_out(grid: Grid, file_name: str, inventory: Inventory) -> tuple[dict[tuple[str, int], str], set[tuple[str, int]]]:
+def _left_out(grid: Grid, file_name: str, inventory: Inventory, ghg_workbook: bool = False) -> tuple[dict[tuple[str, int], str], set[tuple[str, int]]]:
     """The rows of the understood sheets that leave their facility out, (sheet, row) -> the company's reason, if any; and
     the rows of the headings that say so."""
 
     out: dict[tuple[str, int], str] = {}
     headings: set[tuple[str, int]] = set()
-    if _limited(grid, inventory):
+    if _limited(grid, inventory, ghg_workbook, file_name):
         return out, headings
     for sheet in grid.sheets:
         for table in _understood(grid, sheet, file_name, inventory) or []:
@@ -522,12 +564,12 @@ def grid_of(parser_output: Mapping[str, Any]) -> Grid:
 
 
 def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: Inventory = Inventory(),
-              is_list: bool = False) -> dict[tuple[str, int], str | list[dict[str, Any]]]:
+              is_list: bool = False, ghg_workbook: bool = False) -> dict[tuple[str, int], str | list[dict[str, Any]]]:
     """What every filled row is, by sheet and row: ``HEADER`` (a title too), ``TOTAL``, or what it holds (its facilities, or
     one ``unread_row``). Of the company's facility list (``is_list``) every sheet; of another workbook only the sheets with
     a facility table or a header that says address or street."""
 
-    left_out, headings = _left_out(grid, file_name or "", inventory)
+    left_out, headings = _left_out(grid, file_name or "", inventory, ghg_workbook)
     source = {"document_id": document_id, "file_name": file_name}
     out: dict[tuple[str, int], str | list[dict[str, Any]]] = {}
     unclear = False
@@ -577,10 +619,10 @@ def _lists_sites(rows: Iterable[Sequence[Cell]], sheet: str, is_list: bool = Fal
 
 
 def from_grid(grid: Grid, document_id: str, file_name: str | None, inventory: Inventory = Inventory(),
-              is_list: bool = False) -> list[dict[str, Any]]:
+              is_list: bool = False, ghg_workbook: bool = False) -> list[dict[str, Any]]:
     """The facilities of a workbook's rows, and an ``unread_row`` for each row that could not be read."""
 
-    return [entry for group in read_rows(grid, document_id, file_name, inventory, is_list).values()
+    return [entry for group in read_rows(grid, document_id, file_name, inventory, is_list, ghg_workbook).values()
             if not isinstance(group, str) for entry in group]
 
 
