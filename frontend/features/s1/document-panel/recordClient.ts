@@ -58,6 +58,8 @@ export interface DocumentRecord {
   other_values: RecordOtherValue[];
   description: string | null;
   reference: RecordReference[];
+  /** On a save: the answer's `second_in_main` of the boxes these figures were typed in. */
+  second_in_main?: boolean;
 }
 
 export interface AddValueOption {
@@ -79,6 +81,8 @@ export interface RecordFields {
 export interface RecordAnswer {
   document_id: string;
   record: DocumentRecord;
+  /** A bill with two quantities: the main box (`record.quantity`) holds the read's second one, the one that counts. */
+  second_in_main?: boolean;
   accepted: { by: string; at: string } | null;
   /** An Accept can be taken back: the record is accepted, or an earlier Accept that no longer holds is still kept. */
   can_undo_accept: boolean;

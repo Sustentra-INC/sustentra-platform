@@ -126,3 +126,33 @@ def find_alternate(rows: Sequence[Any], primary_value: float, primary_unit: str,
             canonical = fuel_units.canonical_unit(unit_text) or fuel_units.find_unit(unit_text)
             found.setdefault((number_text.replace(",", ""), str(canonical)), Alternate(number_text, unit_text, use, row))
     return next(iter(found.values())) if len(found) == 1 else None
+
+
+def printed_unit(item: dict[str, Any]) -> str | None:
+    """The unit word the bill prints for a second quantity that was converted ("therms" for "1,037" recorded as
+    103.7 MMBtu): of the unit words in the text it was read from, the one that gives the recorded figure. None when the
+    quantity was not converted or none does."""
+
+    if item.get("field_name") != ALTERNATE_FIELD or "unit_converted" not in (item.get("validation_flags") or []):
+        return None
+    try:
+        printed = float(str(item.get("raw_value")).replace(",", ""))
+        recorded = float(item.get("normalized_value"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    reference = item.get("source_reference")
+    text = str(reference.get("text_snippet") or "") if isinstance(reference, dict) else ""
+    for found in re.finditer(rf"\b(?:{_UNIT})\b", text, re.IGNORECASE):
+        try:
+            worked = fuel_units.normalize_quantity(printed, found.group(0))
+        except fuel_units.UnitError:
+            continue
+        if worked.unit == item.get("unit") and abs(worked.value - recorded) <= 1e-6 * max(abs(recorded), 1):
+            return found.group(0)
+    return None
+
+
+def with_printed_units(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The items as they are served: a converted second quantity with ``printed_unit``."""
+
+    return [{**item, "printed_unit": unit} if (unit := printed_unit(item)) else item for item in items]

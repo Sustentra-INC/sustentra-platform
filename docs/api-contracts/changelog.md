@@ -10,6 +10,30 @@ No migration, no new route, field or flag. **This changes numbers on purpose** f
 - A quantity cell such as "1,2 34" or "see note 3" in such a table was read as 1.2 or 3. It is now empty.
 - Fleet and refrigerant readers, and tables with no date or month on each row, read as before.
 - A document already read keeps what is stored. It changes only when someone reads it again.
+- Past such a row, reading goes on only to rows like the ones before it: date cells holding only a date, the same columns filled, no line about money, no period that site or meter already has, no earlier year. Anything else ends the table, as a blank did.
+- A read-again document keeps each decision on the value it was made on. Where the record key does not single out a record (two sites with the same months, rows with no period, one row before and more now), a decision follows its sheet and cell, or page and position, never the record number. One that cannot be placed applies to no value and the existing "Review it again" note shows. A unique key works as before.
+- Missing months: a month is covered only by a record with a quantity that counts, not by an empty, rejected or "needs more evidence" one. **This changes findings on stored engagements** at once: a month with only such a record is now reported missing.
+
+## An autosave no longer takes back a colleague's Accept (28 Dec 2026, PRO-134)
+
+No migration, no new route, no new field. No counted figure changes.
+
+- `version` of `.../documents/{id}/record` now also changes when the saved record changes and when an Accept is made or undone (before: only when the values it is built from did).
+- `PUT .../record` with a `version` from before a colleague's Accept is refused (409 `record_out_of_date`, nothing saved). With the version of the accepted record it takes the Accept back, as before. After Undo accept the earlier version is current again.
+- `POST .../record/accept` with a `version` from before a colleague's save is refused the same way, also when that save has been accepted since. A repeated Accept of the same figures still answers 200.
+- A page open across the deploy sends the old form of `version`: where a saved record or an Accept exists, it is refused once and reads the record again. Nothing typed is lost.
+
+## A bill's main quantity box holds the quantity that counts (28 Dec 2026, PRO-131)
+
+No migration, no new route. **No counted figure changes**, including records accepted earlier.
+
+- A quantity unit printed or typed as "Therms", "THERM", "mmbtu", "kwh", "Ccf" or "cu ft" is read as that unit when deciding which of the two quantities counts and which fuel a typed propane is. A review decision whose quantity unit is spelled other than the canonical name carries `unit_by_name: true`; a decision made before has no mark and keeps counting as it did while it stands.
+- `GET/PUT .../documents/{id}/record` (and accept, undo-accept): on a bill with two quantities, `record.quantity` is the one that counts and `record.quantity_second` the other; they were the read's first and second. An edit of `quantity` now changes what counts. New `second_in_main`.
+- Before a record is accepted, `quantity` holds the one that will count once it is (the two can change places after a save, an added second quantity or a company unit change).
+- `PUT .../record` takes `second_in_main`: the answer's value for the boxes being sent (absent: false). When it no longer matches, the save is refused with 409 `record_out_of_date` and nothing is saved.
+- While a quantity of the saved record has no number or unit that can be compared (half typed), the two stay in the boxes they were typed in. If Accept would then exchange them, it answers 409 `record_out_of_date` and accepts nothing; the next `GET` shows them that way.
+- A record accepted earlier shows the same way. Where a reviewer had edited the box that did not count, the value stays on that quantity, now in the second box.
+- `GET /documents/{id}/extraction-result/latest` (and the engagement's review-state batch): a converted `alternate_quantity` item has `printed_unit` ("Therms"), so the page shows "1,037 Therms" as printed, not "103.7 MMBtu".
 
 ## The heat content (HHV) is entered in Step 3 of a line that can't be calculated without it (27 Dec 2026, PRO-132)
 

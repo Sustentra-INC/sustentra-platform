@@ -197,3 +197,38 @@ def test_a_blank_month_of_one_meter_in_a_table_of_meters(tmp_path: Path, kind: s
     records = _records(kind, tmp_path, rows)
     assert len(records) == 12
     assert _total(records) == _expected(kind, {6})
+
+
+def _priced(kind: str, year: int = 2025, base: int = 100, blank: set[int] = frozenset()) -> list[list[object]]:
+    return [[f"{year}-{m:02d}-01", f"{year}-{m:02d}-28", "" if m in blank else base + m, "$50.00"] for m in range(1, 13)]
+
+
+PRICED_HEAD = {kind: ["Start date", "End date", f"Usage ({KINDS[kind][3]})", "Cost"] for kind in KINDS}
+PRIOR = _priced("gas", 2024, 50)
+ANNUAL = ["2025-01-01", "2025-12-31", 1278, "$600.00"]
+# what stands under a complete table of 2025 months: none of it is 2025 usage
+UNDER = {
+    "dates alone": [["2024-01-01", "2024-12-31", "", ""], *PRIOR],
+    "prior year": [["Prior year 2024-01-01 to 2024-12-31", "", "", ""], *PRIOR],
+    "previous year": [["Previous year: 01/01/2024 - 12/31/2024", "", "", ""], *PRIOR],
+    "as of": [["As of 12/31/2025", "", "", ""], *PRIOR],
+    "comparison": [["Comparison period", "2024-01-01 to 2024-12-31", "", ""], *PRIOR],
+    "one date": [["12/31/2024", "", "", ""], *PRIOR],
+    "rates": [["Rates changed on 07/01/2025", "", "", ""], *PRIOR],
+    "printed": [["Printed 01/15/2026", "", "", ""], *PRIOR],
+    "months": [["January 2024 - December 2024", "", "", ""], *PRIOR],
+    "meter note": [["Meter replaced 11/15/2025", "", "", ""], ANNUAL],
+    "next read": [["Next read date 01/31/2026", "", "", ""], ANNUAL],
+    "credit": [["Credit adjustment", "2025-12-15", "", ""], ["2025-12-20", "2025-12-20", 12, "$5.00"]],
+}
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("under", UNDER)
+@pytest.mark.parametrize("blank", [frozenset(), frozenset({6}), frozenset({12})], ids=["complete", "june", "december"])
+def test_nothing_under_the_table_is_read_as_its_usage(tmp_path: Path, fmt: str, kind: str, under: str,
+                                                      blank: frozenset[int]) -> None:
+    records = _records(kind, tmp_path, [PRICED_HEAD[kind], *_priced(kind, blank=blank), *UNDER[under]], fmt)
+    assert _total(records) == _expected(kind, set(blank))
+    assert len(records) == 12
