@@ -538,6 +538,35 @@ def test_a_blend_the_hub_lacks_is_counted_once_its_component_gwps_are_entered_th
     assert len(rows.events) == 2
 
 
+def test_two_lines_of_one_refrigerant_can_be_given_a_component_gwp_one_after_the_other(  # noqa: ANN001
+        act_as, rows: Rows, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """One line's value cannot count until the other has it too, and only one line is edited at a time: the first edit
+    is saved and waits (a 409 there would leave both lines unable to ever take it)."""
+
+    facilities = [{"facilityId": "fac-a", "name": "Facility A"}, {"facilityId": "fac-b", "name": "Facility B"}]
+    monkeypatch.setitem(ENGAGEMENT, "settings", {**ENGAGEMENT["settings"], "facilities": facilities})
+    wired.add_document("R402", "CT-S1-REFRSVC", [{
+        "refrigerant_type": ("R-402A", None), "service_date": ("2025-04-01", None), "service_type": ("service", None),
+        "refrigerant_added": (1000, "lb"), "facility_name": (f["name"], None)} for f in facilities], org_id=str(ORG_A))
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        lines = client.get("/v1/engagements/ENG-1/recalculation").json()["calculation_lines"]
+        keys = [ln["key"] for ln in lines if ln["counts_toward"] == "fugitive"]
+        assert len(keys) == 2
+
+        def total() -> float:
+            response = client.get("/v1/engagements/ENG-1/recalculation").json()
+            return response["categories"]["fugitive_refrigerants"]["total_co2e"]
+
+        t = 1000 * 0.45359237 / 1000
+        for key, expected in zip(keys, (2 * t * 0.60 * 3170, 2 * t * 0.60 * 4000), strict=True):
+            saved = client.post(f"{BASE}/{key}/inputs/component_gwp.HFC-125/recomputed",
+                                json={"action": "edit", "value": 4000, "unit": "t CO2e/t", "reason": "SDS"})
+            assert saved.status_code == 200, saved.text
+            assert total() == pytest.approx(expected, rel=1e-12)
+    assert len(rows.events) == 2
+
+
 def test_line_history_is_empty_for_a_line_never_decided(act_as, rows: Rows) -> None:  # noqa: ANN001
     act_as("org_member", ORG_A)
     with TestClient(app) as client:

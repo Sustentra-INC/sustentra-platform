@@ -71,14 +71,17 @@ def test_every_place_gives_one_scope1_total(gwp_set: str, share: float | None) -
              _cell(sheets["Final outputs"], "Scope 1 (Total)", 5), _cell(sheets["Roll-up"], "Scope 1 (Total)", 2)]
     assert shown == [pytest.approx(total, rel=1e-12)] * 3
     # what is excluded stays visible on its own, and is in none of them
-    excluded = rolled["categories"]["fugitive_refrigerants"]["excluded"]["co2e_t"]
-    assert excluded > 0
+    assert rolled["categories"]["fugitive_refrigerants"]["excluded"]["mass_t"] > 0
+    [left_out] = [e for e in response["excluded"] if e["reason"] == "outside_seven_gases"]
+    assert left_out["gas"] == "R-290 (propane)"
 
 
-def test_the_excluded_lines_keep_their_own_figure() -> None:
+def test_a_gas_outside_the_seven_is_listed_and_not_counted_whatever_was_entered() -> None:
     response = recalculate("AR5", None)
     split = response["rollup"]["categories"]["fugitive_refrigerants"]["gas_split"]
-    assert split["R-290 (propane)"]["excluded"]["co2e_t"] == pytest.approx(T * 3)
+    assert "R-290 (propane)" not in split
+    assert not any(n["kind"].startswith("refrigerant_gwp") and n["key"] == "R-290 (propane)"
+                   for n in response["needs_input"])
     counted = response["categories"]["fugitive_refrigerants"]["total_co2e"]
     hfc_448a = 0.26 * 677 + 0.26 * 3170 + 0.21 * 1300
     assert counted == pytest.approx(T * (1902 + 11607 + hfc_448a + 1300), rel=1e-12)

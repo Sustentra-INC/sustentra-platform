@@ -70,9 +70,21 @@ _SHORTHAND = re.compile(r"(?<![a-z0-9])(?:r|hfc|hcfc|cfc|hfo)[- ]?\d{2,4}[a-z]{0
 
 @dataclass(frozen=True)
 class Refrigerant:
-    name: str  # the EPA Hub's name when it has one ("R-410A", "HFC-134a", "SF6")
+    name: str  # the EPA Hub's name when it has one ("R-410A", "HFC-134a", "SF6"), else as written
     family: str  # hfc | pfc | sf6 | nf3 | co2 | blend | hcfc | cfc | halon | other | mixture
     raw: str  # the text it was read from
+    canonical: str | None = None  # the gas the reference knows it as, when ``name`` is only how it was written
+    barred: tuple[str, ...] = ()  # a mixture's parts that rule out one GWP for the whole beside its HFCs and PFCs
+
+    @property
+    def gas(self) -> str:
+        return self.canonical or self.name
+
+    @property
+    def outside(self) -> bool:
+        """Not one of the seven gases: listed as excluded and never counted."""
+
+        return self.family in ("cfc", "hcfc", "halon", "other")
 
     @property
     def montreal(self) -> bool:
@@ -122,60 +134,119 @@ def find_refrigerant(text: str) -> Refrigerant | None:
     return None
 
 
-def _outside_named(low: str) -> list[tuple[str, str]]:
-    """(name, matched text) of each HFO, HCFO, unsaturated R-1xxx, hydrocarbon or ammonia written in ``low``."""
+def _outside_named(low: str) -> list[tuple[int, str, str]]:
+    """(position, name, matched text) of each HFO, HCFO, unsaturated R-1xxx, hydrocarbon or ammonia in ``low``."""
 
-    found = [(f"{m.group(1).upper()}-{m.group(2)}{(m.group(3) or '').upper()}", m.group(0)) for m in _HFO.finditer(low)]
+    found = [(m.start(), f"{m.group(1).upper()}-{m.group(2)}{(m.group(3) or '').upper()}", m.group(0))
+             for m in _HFO.finditer(low)]
     for m in _R_NUMBER.finditer(low):
         if re.fullmatch(r"1[1-4]\d\d[a-z]{0,3}", m.group(1)) and not _HFO.search(m.group(0)):
-            found.append((_OTHER.get(m.group(1), f"R-{m.group(1)}"), m.group(0)))
+            found.append((m.start(), _OTHER.get(m.group(1), f"R-{m.group(1)}"), m.group(0)))
     for pattern, name in _OUTSIDE_WORDS:
-        found.extend((name, m.group(0)) for m in re.finditer(pattern, low))
-    return found
+        found.extend((m.start(), name, m.group(0)) for m in re.finditer(pattern, low))
+    return sorted(found)
 
 
-def _names_in(low: str) -> set[str]:
-    """Every different gas ``low`` names."""
+def _key(name: str) -> str:
+    """One key per substance: "R-1234yf" and "HFO-1234yf" are one gas, and an HFO's isomer may be left off."""
 
-    names = {name for name, _ in _outside_named(low)}
+    return re.sub(r"\([ez]\)$", "", re.sub(r"^(?:hfo|hcfo|r)-(?=1\d{3})", "", name.lower()))
+
+
+def _named(low: str) -> list[str]:
+    """Every different gas ``low`` names, in the order it first names them."""
+
+    found: list[tuple[int, str]] = [(start, name) for start, name, _ in _outside_named(low)]
     for pattern, name, family in _TRADE_NAMES:
-        names.update("Halon" if family == "halon" else name for _ in re.finditer(pattern, low))
-    names.update(name for pattern, name in _FAMILY_WORDS if re.search(pattern, low))
-    names.update(f"PFC-{(m.group(1) or m.group(2)).replace(' ', '-')}" for m in _PFC.finditer(low))
-    for m in _R_NUMBER.finditer(low):
-        prefix = re.match(r"[a-z]+", m.group(0))
-        found = _from_number(m.group(1), prefix.group(0) if prefix else "r", m.group(0))
-        if found is not None and found.name not in names and not (found.family == "halon"):
-            names.add(found.name)
-    if _CO2.search(low):
-        names.add("CO2")
-    return names
+        found.extend((m.start(), m.group(0).title() if family == "halon" else name) for m in re.finditer(pattern, low))
+    for pattern, name in _FAMILY_WORDS:
+        found.extend((m.start(), name) for m in re.finditer(pattern, low))
+    pfc = [(m.start(), m.end(), f"PFC-{(m.group(1) or m.group(2)).replace(' ', '-')}") for m in _PFC.finditer(low)]
+    found.extend((start, name) for start, _, name in pfc)
+    numbers = [(m.start(), m.group(1), re.match(r"[a-z]+", m.group(0)), m.group(0)) for m in _R_NUMBER.finditer(low)
+               if not any(m.start() < end and start < m.end() for start, end, _ in pfc)]
+    # a second number written onto the first ("R-32/125")
+    numbers += [(m.start(1), m.group(1), None, m.group(1)) for m in _SHORTHAND.finditer(low)
+                if m.group(1) in {*_HFC, *_HCFC, *_CFC, *_OTHER} or re.fullmatch(r"[45]\d\d[a-z]?", m.group(1))]
+    for start, number, prefix, raw in numbers:
+        gas = _from_number(number, prefix.group(0) if prefix else "r", raw)
+        if gas is not None:
+            found.append((start, gas.name))
+    found.extend((m.start(), "CO2") for m in _CO2.finditer(low))
+    out: dict[str, str] = {}
+    for _, name in sorted(found):
+        out.setdefault(_key(name), name)
+    return list(out.values())
 
 
-def is_mixture(value: str) -> bool:
-    """A written mixture: more than one gas named, or a gas with a percentage. Its make-up is not known."""
+def _family(name: str) -> str:
+    """The family of a gas by the name ``_named`` gives it."""
 
-    low = " ".join(str(value).lower().split())
-    names = _names_in(low)
-    if len(names) > 1 or ("%" in low and names):
-        return True
-    known = {*_HFC, *_HCFC, *_CFC, *_OTHER}
-    return any(m.group(1) in known or re.fullmatch(r"[45]\d\d[a-z]?", m.group(1)) for m in _SHORTHAND.finditer(low))
+    if name.startswith("Halon"):
+        return "halon"
+    for prefix, family in (("HCFC-", "hcfc"), ("CFC-", "cfc"), ("HFC-", "hfc"), ("PFC-", "pfc"), ("SF6", "sf6"),
+                           ("NF3", "nf3"), ("CO2", "co2")):
+        if name.startswith(prefix):
+            return family
+    if name in ("R-500", "R-502", "R-503"):
+        return "cfc"
+    return "blend" if re.fullmatch(r"R-[45]\d\d[A-Z]?", name) and name != "R-514A" else "other"
+
+
+_HYDROCARBONS = {_OTHER["290"], _OTHER["600"], _OTHER["600a"], _OTHER["1270"], "R-601a (isopentane)"}
+
+
+def _listed_blend(blend: str, others: list[str]) -> bool:
+    """True when ``blend`` is a blend whose make-up the reference holds and every one of ``others`` is a part of it."""
+
+    # here, not at the top: the reference reads refrigerant names with this module
+    from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+
+    parts = default_emission_factor_reference().blend_parts(blend) if _family(blend) == "blend" else None
+    if parts is None:
+        return False
+    components = {_key(name) for part, _ in parts for name in _named(part.lower())}
+    return all(_key(name) in components for name in others)
 
 
 def read_refrigerant(value: str) -> Refrigerant | None:
-    """What a record's refrigerant field names, the whole field: a written mixture is not its first gas, and HFOs,
-    hydrocarbons, ammonia and PFCs are known by their written names. Else as ``find_refrigerant``."""
+    """What a record's refrigerant field names, the whole field:
 
-    low = " ".join(str(value).lower().split())
-    if is_mixture(low):
-        return Refrigerant(" ".join(str(value).split()).upper(), "mixture", low)
-    for name, raw in _outside_named(low):
-        return Refrigerant(name, "other", raw)
-    match = _PFC.search(low)
-    if match:
-        return Refrigerant(f"PFC-{(match.group(1) or match.group(2)).replace(' ', '-')}", "pfc", match.group(0))
-    return find_refrigerant(value)
+    * one gas, with or without a "%" or a purity: that gas;
+    * a blend whose make-up the reference holds, followed only by its own parts: that blend;
+    * only gases outside the seven: excluded;
+    * any other list of gases: a mixture, whose make-up is not known.
+
+    ``name`` is the one ``find_refrigerant`` gives, else the text (line keys and saved GWPs are kept by it);
+    ``gas`` is the gas the reference knows it as."""
+
+    text = " ".join(str(value).split())
+    low = text.lower()
+    names = _named(low)
+    staged = find_refrigerant(text)
+    if not names:
+        return staged
+    if len(names) == 1:
+        gas = names[0]
+    elif _listed_blend(names[0], names[1:]):
+        gas = names[0]
+        staged = Refrigerant(gas, "blend", low)
+    else:
+        families = [_family(n) for n in names]
+        if all(f in ("cfc", "hcfc", "halon", "other") for f in families):
+            family = "other" if "other" in families else families[0]
+            return Refrigerant(text, family, low)
+        barred = tuple(n for n, f in zip(names, families) if f in ("cfc", "hcfc", "halon") or n in _HYDROCARBONS)
+        beside = any(f in ("hfc", "pfc", "blend") for f in families)
+        return Refrigerant(text.upper(), "mixture", low, barred=barred if beside else ())
+    return Refrigerant(staged.name if staged else text, _family(gas), low, gas)
+
+
+def is_mixture(value: str) -> bool:
+    """A written list of gases whose make-up is not known (``read_refrigerant``)."""
+
+    found = read_refrigerant(value)
+    return found is not None and found.family == "mixture"
 
 
 # =========================================================================================

@@ -284,9 +284,18 @@ class EmissionFactorReference:
             return self.methane_gwp(gwp_set, source)
         return self._set_gwp(gas, gwp_set)
 
+    def _known_as(self, gas: str) -> str:
+        """The name the reference holds a gas under: "R-116" is PFC-116."""
+
+        if _norm(gas) in self._gwp or _norm(gas) in _blend_component_values():
+            return gas
+        found = read_refrigerant(gas)
+        return found.gas if found is not None else gas
+
     def _set_gwp(self, gas: str, gwp_set: str | None) -> Factor:
         if gwp_set is None:  # no GWP set accepted: unknown, so no CO2e can come out of it
             return Factor(float("nan"), "kg CO2e per kg", "")
+        gas = self._known_as(gas)
         row = self._gwp.get(_norm(gas))
         # Hub Table 12 prints a blend's AR5 GWP; in every other case it is worked from the components.
         if gwp_set in GWP_SETS and not (gwp_set == "AR5" and row is not None) and self.blend_parts(gas):
@@ -321,6 +330,7 @@ class EmissionFactorReference:
         set's value is used. None when the gas's make-up is not known (its split is unknown).
         """
 
+        gas = self._known_as(gas)
         parts = self.blend_parts(gas)
         if parts is None:  # a single gas
             found = read_refrigerant(gas)

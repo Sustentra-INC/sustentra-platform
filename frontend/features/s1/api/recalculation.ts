@@ -29,14 +29,16 @@ export interface RecalcStep {
   label: string;
   formula: string;
   inputs: Record<string, RecalcInput>;
-  result: number;
+  /** null: a factor it needs is not available. */
+  result: number | null;
   result_unit: string;
 }
 
 export interface RecalcLine {
   key: string;
   equations: Record<string, string>;
-  mass_t: Record<string, number>;
+  /** null: no factor for that gas (market-based), so no figure. */
+  mass_t: Record<string, number | null>;
   steps: RecalcStep[];
   flags: string[];
   biogenic_co2_t: number;
@@ -55,9 +57,9 @@ export interface RecalcDocument {
 export interface RecalcCategory {
   category: string;
   lines: RecalcLine[];
-  total_mass_t: Record<string, number>;
-  total_co2e_t: Record<string, number>;
-  total_co2e: number;
+  total_mass_t: Record<string, number | null>;
+  total_co2e_t: Record<string, number | null>;
+  total_co2e: number | null;
   gwp: Record<string, { value: number; source: string }>;
   biogenic_co2_t: number;
   steps: RecalcStep[];
@@ -73,6 +75,8 @@ export interface RecalcCategory {
       grid_region_source?: string | null;
     }[];
     covered_mwh?: number;
+    /** Market-based: a residual mix source is accepted, so the uncovered MWh read its factors. */
+    residual_mix?: boolean;
     total_mwh?: number;
     coverage?: number;
     [key: string]: unknown;
@@ -134,6 +138,9 @@ export interface RecalcComparison {
   difference: number | null;
   difference_pct: number | null;
   status: ComparisonStatus;
+  /** Why there is no recalculated figure, when the server says. */
+  reason?: string;
+  message?: string;
   tolerance_pct?: number;
   inputs_incomplete: boolean;
 }
@@ -161,6 +168,8 @@ export interface RecalcNeedsInput {
   message?: string;
   /** A refrigerant_gwp item: the GWP is asked because the reference data has none. */
   not_in_reference?: boolean;
+  /** The record's document, on an item about one record. */
+  document_id?: string;
   /** possible_double_count: the finding's short label, id, trigger and documents (absent from an older backend). */
   title?: string;
   finding_id?: string;
@@ -186,6 +195,7 @@ export type ExcludedReason =
   | "duplicate"
   | "superseded"
   | "montreal_protocol_gas"
+  | "outside_seven_gases"
   | "purchased_cooling_not_calculated"
   | "not_on_a_calculation_line";
 
@@ -194,6 +204,7 @@ const EXCLUDED_LABEL: Record<ExcludedReason, string> = {
   duplicate: "marked as a duplicate",
   superseded: "superseded by a newer document",
   montreal_protocol_gas: "a CFC or HCFC, which Scope 1 leaves out",
+  outside_seven_gases: "not one of the seven gases",
   purchased_cooling_not_calculated: "purchased cooling, which is not calculated yet",
   not_on_a_calculation_line: "not on a calculation line",
 };
@@ -204,7 +215,7 @@ export interface ExcludedRecord {
   canonical_type_id: string;
   period: string;
   reason: ExcludedReason;
-  /** Refrigerant left out as a Montreal Protocol gas. */
+  /** The refrigerant left out as a Montreal Protocol gas, or as none of the seven gases. */
   gas?: string;
 }
 
@@ -220,6 +231,9 @@ export function leftOutMessage(item: { record: string; period: string; reason: E
   if (reason === "montreal_protocol_gas") {
     return `${item.record}: ${item.gas ?? "the refrigerant"} is a CFC or HCFC (a Montreal Protocol gas). The GHG ` +
       "Protocol reports these outside Scope 1, so it is not counted.";
+  }
+  if (reason === "outside_seven_gases") {
+    return `${item.record}: ${item.gas ?? "the refrigerant"} is not one of the seven gases, so it is not counted.`;
   }
   if (reason === "purchased_cooling_not_calculated") {
     return `${item.record}: purchased cooling (chilled water) is not calculated yet. The 2025 GHG Emission Factors Hub has no ` +
@@ -570,7 +584,7 @@ export interface Recalculation {
   categories: Record<Exclude<CategoryKey, LaterCategory>, RecalcCategory | null> &
     Partial<Record<LaterCategory, RecalcCategory | null>>;
   /** Null when everything in the scope is locked; `excludes_locked` when it leaves some category out. */
-  scope_totals: Record<"scope1" | "scope2_location" | "scope2_market", { total_co2e: number; excludes_locked?: string[] } | null>;
+  scope_totals: Record<"scope1" | "scope2_location" | "scope2_market", { total_co2e: number | null; excludes_locked?: string[] } | null>;
   /** The categories not in scope for this engagement (sorted); only when something is locked. */
   locked_categories?: string[];
   comparisons: RecalcComparison[];
@@ -707,7 +721,8 @@ export type MissingReason =
   | "awaiting_inputs"
   | "inputs_open"
   | "vehicle_groups_missing"
-  | "gas_split_unknown";
+  | "gas_split_unknown"
+  | "factor_not_available";
 
 /** The comparison statuses plus incomplete (a partial total: never within tolerance) and
  *  needs_unit (a per-gas row whose unit, t or t CO2e, is not set). */
@@ -735,6 +750,8 @@ export interface RollupCategory {
   locked?: boolean;
   /** `awaiting_methodology`: what the reviewer accepts on Methodology review to calculate it. */
   message?: string;
+  /** `factor_not_available` on a held category: the source is accepted and has no factor. */
+  reason?: string;
   /** Fugitive refrigerants: each line split into the 7 gases, and what falls outside them. */
   gas_split?: Record<
     string,
@@ -783,6 +800,8 @@ export interface RollupNode {
   missing: RollupMissing[];
   /** A partial value that can only grow (no negative contributions). */
   lower_bound: boolean;
+  /** Why the figure is held: `methodology_not_accepted` or `factor_not_available`. */
+  reason?: string;
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
   /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
@@ -1017,6 +1036,10 @@ const THERMAL_FORMULA =
   "Per facility: gas mass = MMBtu delivered × EF (2025 GHG Emission Factors Hub, Table 7: 66.33 kg CO₂, 1.25 g CH₄, 0.125 g N₂O per MMBtu; " +
   "steam by weight × its heat content). CO₂e = Σ gas mass × GWP.";
 
+const RESIDUAL_FORMULA =
+  "Certificate coverage = certificate MWh ÷ consumption (max 100%). Per facility: uncovered MWh × residual mix factor " +
+  "(lb/MWh) ÷ 2,204.62. CO₂e = Σ gas mass × GWP.";
+
 const FORMULA: Record<CategoryKey, string> = {
   stationary_combustion:
     "Per fuel: CO₂ = fuel × EF (Eq 1, heat content or carbon content where given); CH₄, N₂O = fuel × EF. " +
@@ -1040,6 +1063,11 @@ const FORMULA: Record<CategoryKey, string> = {
   purchased_heating_market_based: `${THERMAL_FORMULA} No supplier factor is read yet, so market-based equals location-based.`,
 };
 
+/** The reason a market-based figure with no residual mix factor carries. */
+export const FACTOR_NOT_AVAILABLE = "factor_not_available";
+export const NO_MARKET_FACTOR =
+  "No residual mix factor is available for part of the market-based figure, so there is no market-based total.";
+
 export const FLAG_NOTE: Record<string, string> = {
   no_supplier_factor_market_equals_location:
     "No supplier-specific steam or heat factor is read yet, so market-based uses the EPA factor (same as location-based).",
@@ -1057,6 +1085,7 @@ export const FLAG_NOTE: Record<string, string> = {
   model_year_older_than_table:
     "A vehicle older than the EPA table's first model year uses that first year's factor.",
   no_certificates_market_equals_location: "No certificates entered, so market-based equals location-based.",
+  no_residual_mix_factor: NO_MARKET_FACTOR,
   grid_region_from_zip: "A facility's eGRID subregion came from its ZIP code (eGRID2023).",
   certificates_exceed_consumption: "Certificates exceed consumption; coverage was capped at 100%.",
   unit_converted: "Quantities were converted to the EPA factor's unit.",
@@ -1107,6 +1136,9 @@ function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: Chec
   const tolerance = c.tolerance_pct ?? 5;
   if (c.status === "not_in_scope") {
     return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Engagement setup)." };
+  }
+  if (c.reason === FACTOR_NOT_AVAILABLE) {
+    return { outcome: "could_not_check", reason: c.message ?? NO_MARKET_FACTOR };
   }
   if (c.status === "not_recalculated") {
     return {
@@ -1232,7 +1264,9 @@ function workingFor(c: RecalcComparison, result: Recalculation): WorkingSpec | u
   }
 
   return {
-    formula: categories.map(([key]) => FORMULA[key]).join(" "),
+    formula: categories
+      .map(([key, category]) => (category.details.residual_mix ? RESIDUAL_FORMULA : FORMULA[key]))
+      .join(" "),
     inputs,
     factors: Array.from(factors.values()),
     result: resultText,
@@ -1259,7 +1293,9 @@ export function recalculationRows(result: Recalculation): VerificationRow[] {
       unit: unitLabel(c.unit),
       recomputed: c.recalculated !== null ? formatNumber(c.recalculated) : null,
       recomputeReason: c.recalculated === null
-        ? c.status === "not_in_scope"
+        ? c.reason === FACTOR_NOT_AVAILABLE
+          ? "not available"
+          : c.status === "not_in_scope"
           ? "not in scope"
           : c.status === "not_recalculated"
           ? "compared under fugitive sources"
@@ -1558,14 +1594,17 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
   const market = result.categories.purchased_electricity_market_based;
   if (market) {
     const noCerts = market.flags.includes("no_certificates_market_equals_location");
+    // at a 0% share the total is a true 0 and nothing is missing from it
+    const noFactor = market.total_co2e === null && market.flags.includes("no_residual_mix_factor");
     rules.push({
       ruleId: "COV-S2-MARKET",
       assertion: "Market-based Scope 2 applies renewable energy certificates pro rata to each facility",
       appliesTo: ["Scope 2 (Total), market-based"],
-      status: "inputs_present",
+      status: noFactor ? "inputs_missing" : "inputs_present",
       reason: noCerts
         ? "No certificates entered, so market-based equals location-based."
-        : `${formatQuantity(market.details.covered_mwh ?? 0)} of ${formatQuantity(market.details.total_mwh ?? 0)} MWh covered by certificates.`,
+        : `${formatQuantity(market.details.covered_mwh ?? 0)} of ${formatQuantity(market.details.total_mwh ?? 0)} MWh covered by certificates.` +
+          (noFactor ? ` ${NO_MARKET_FACTOR}` : ""),
     });
   }
 
@@ -1644,10 +1683,14 @@ function refrigerantRule(result: Recalculation): CoverageRule {
   const unlisted = gwps.filter((g) => g.not_in_reference);
   const otherGwps = gwps.filter((g) => !g.not_in_reference);
   const hcfcs = (result.excluded ?? []).filter((e) => e.reason === "montreal_protocol_gas");
-  const hcfcNote = hcfcs.length
+  const others = (result.excluded ?? []).filter((e) => e.reason === "outside_seven_gases");
+  const mixed = result.needs_input.filter((n) => n.kind === "refrigerant_record" && !n.document_id);
+  const hcfcNote = (hcfcs.length
     ? ` ${hcfcs.length} record(s) of CFCs or HCFCs (${listed(hcfcs.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
-    : "";
-  if (waiting.length || gwps.length || amounts.length || unusedGwps.length) {
+    : "") + (others.length
+    ? ` ${others.length} record(s) of gases outside the seven (${listed(others.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
+    : "");
+  if (waiting.length || gwps.length || amounts.length || unusedGwps.length || mixed.length) {
     return {
       ...base,
       status: "inputs_missing",
@@ -1659,7 +1702,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
         unlisted.length ? `GWP needed for ${listed(unlisted.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
         otherGwps.length ? `GWP needed for ${listed(otherGwps.map((g) => g.key ?? ""))}` : "",
         amounts.length ? amounts.map((a) => a.message).join(" ") : "",
-      ].filter(Boolean).join(". ") + "." + unusedGwps.map((n) => ` ${n.message}`).join("") + hcfcNote,
+      ].filter(Boolean).join(". ") + "." + [...mixed, ...unusedGwps].map((n) => ` ${n.message}`).join("") + hcfcNote,
     };
   }
   if (category) {
@@ -1671,7 +1714,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
     };
   }
   const leftOut = (result.excluded ?? []).filter(
-    (e) => e.canonical_type_id === "CT-S1-REFRSVC" && e.reason !== "montreal_protocol_gas"
+    (e) => e.canonical_type_id === "CT-S1-REFRSVC" && e.reason !== "montreal_protocol_gas" && e.reason !== "outside_seven_gases"
   );
   const nothing = nothingCounted(result, REFRIGERANT_SCOPE, "refrigerant", leftOut);
   return { ...base, ...nothing, reason: `${nothing.reason}${hcfcNote}` };

@@ -130,16 +130,16 @@ def test_the_retired_settings_input_never_chooses_the_set() -> None:
 
 
 # --- refrigerants under AR4 / AR6 -----------------------------------------------------------
-def _fridge_store() -> FakeStore:
+def _fridge_store(gas: str = "R-410A") -> FakeStore:
     store = FakeStore()
-    store.add_document("R410A", "CT-S1-REFRSVC", [_refrigerant("R-410A", "2025-03-01", added=10)])
+    store.add_document("R410A", "CT-S1-REFRSVC", [_refrigerant(gas, "2025-03-01", added=10)])
     return store
 
 
-def _fridge(choice: Any, **recalculation: Any) -> dict:
+def _fridge(choice: Any, gas: str = "R-410A", **recalculation: Any) -> dict:
     engagement = _plain_engagement(**({"recalculation": recalculation} if recalculation else {}))
     engagement["methodology_gwp"] = choice
-    return _plain_service(_fridge_store()).recalculate(engagement, _own)
+    return _plain_service(_fridge_store(gas)).recalculate(engagement, _own)
 
 
 def test_an_hfc_blend_takes_its_ar6_gwp_from_its_components() -> None:
@@ -155,8 +155,13 @@ def test_an_entered_gwp_applies_only_under_the_set_it_was_entered_under() -> Non
     used = _fridge(ar6, **tagged)["categories"]["fugitive_refrigerants"]
     assert used["gwp"]["R-410A"]["value"] == 2256
     other = _fridge(choice_from_record(_record("accepted", "AR4")), **tagged)
-    assert other["categories"]["fugitive_refrigerants"] is None
-    ask = next(n for n in other["needs_input"] if n["kind"] == "refrigerant_gwp")
+    # the accepted set has its own value: it counts, and the entered one is said to apply no longer
+    assert other["categories"]["fugitive_refrigerants"]["gwp"]["R-410A"]["value"] == 2087.5
+    said = next(n for n in other["needs_input"] if n["kind"] == "refrigerant_gwp_not_used")
+    assert "(2,256, AR6) no longer applies" in said["message"] and "chose AR4" in said["message"]
+    lacking = _fridge(choice_from_record(_record("accepted", "AR4")),
+                      refrigerant_gwps={"R-454B": {"value": 466, "gwp_set": "AR6"}}, gas="R-454B")
+    ask = next(n for n in lacking["needs_input"] if n["kind"] == "refrigerant_gwp")
     assert "AR6 value" in ask["message"] and "chose AR4" in ask["message"]
     legacy = {"refrigerant_gwps": {"R-410A": 2088}}  # saved without a set: none is assumed, under any set
     for choice in (ar6, no_choice()):

@@ -737,6 +737,7 @@ _NOT_COUNTED_WHY = {
     "held": "it is held until a reviewer decides",
     "no_figure": "its calculation line has no figure",
     "montreal_gas": "it is a CFC or HCFC (Montreal Protocol gas), reported outside Scope 1",
+    "outside_seven_gas": "it is not one of the seven gases, so it is not counted in Scope 1",
 }
 
 

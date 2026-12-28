@@ -9,7 +9,6 @@ import jsonschema
 import pytest
 from openpyxl import load_workbook
 
-from backend.app.domain.refrigerants import is_mixture
 from backend.app.reference.emission_factor_loader import EmissionFactorNotFoundError, default_emission_factor_reference
 from backend.app.services import emissions_calculator as calc
 
@@ -74,7 +73,7 @@ def test_each_blend_counts_one_gwp_in_each_set(gas: str) -> None:
 
 
 def test_the_rules_version_names_this_change() -> None:
-    assert CALCULATION_RULES_VERSION == "2026-12-27-blends-one-total"
+    assert CALCULATION_RULES_VERSION == "2026-12-27-blends-missing-factor"
 
 
 def run(*records: tuple[str, str], gwp_set: str = "AR6", line_decisions: list[dict] | None = None,
@@ -115,14 +114,16 @@ def key(gas: str, plant: str = "kc01") -> str:
 
 
 @pytest.mark.parametrize("name", ["HFO-1234yf", "HFO-1234ze(E)", "HCFO-1233zd", "R-1336mzz(Z)", "Propane", "Ammonia",
-                                  "NH3", "isobutane", "n-butane", "isopentane", "propylene"])
-def test_an_outside_gas_written_by_name_never_counts_and_leaves_the_hfc_row_alone(name: str) -> None:
-    response = run(("R-410A", KC_PLANT), (name, KC_PLANT))
+                                  "NH3", "isobutane", "n-butane", "isopentane", "propylene", "R-22/CFC-12",
+                                  "R-290/R-600a", "R-1234yf (HFO-1234yf)"])
+def test_a_gas_outside_the_seven_is_listed_as_excluded_and_asks_nothing(name: str) -> None:
+    response = run(("R-410A", KC_PLANT), (name, KC_PLANT), gwps={name: {"value": 500, "gwp_set": "AR6"}})
     assert scope1(response) == pytest.approx(T * 2255.5)
-    gases = response["rollup"]["categories"]["fugitive_refrigerants"]["gas_split"]
-    assert [k for k, v in gases.items() if v["groups"]] == ["R-410A"]
-    for gas, found in gases.items():  # one with a value in the document is reported as left out
-        assert gas == "R-410A" or found["flags"] == ["excluded_gas"]
+    assert list(response["rollup"]["categories"]["fugitive_refrigerants"]["gas_split"]) == ["R-410A"]
+    assert not response["needs_input"] or all(not n["kind"].startswith("refrigerant") for n in response["needs_input"])
+    [left_out] = [e for e in response["excluded"] if e["canonical_type_id"] == "CT-S1-REFRSVC"]
+    assert left_out["reason"] == ("montreal_protocol_gas" if name == "R-22/CFC-12" else "outside_seven_gases")
+    assert response["rollup"]["nodes"]["scope1_total"]["status"] == "complete"
 
 
 def test_co2_as_a_refrigerant_is_one_of_the_seven() -> None:
@@ -184,9 +185,9 @@ def test_an_excluded_components_value_is_reported_from_the_document() -> None:
     assert split(response, "R-448A")["excluded"]["co2e_t"] == pytest.approx(T * (0.20 * 0.501 + 0.07 * 1.37))
 
 
-@pytest.mark.parametrize("gas", ["R-290", "R-406A"])
+@pytest.mark.parametrize("gas", ["R-406A"])
 def test_a_gas_left_out_is_marked_on_its_line(gas: str) -> None:
-    response = run((gas, KC_PLANT), gwps={"R-290 (propane)": {"value": 3, "gwp_set": "AR6"}})
+    response = run((gas, KC_PLANT))
     [line] = [ln for ln in response["calculation_lines"] if ln["counts_toward"] == "fugitive"]
     labels = [b["label"] for s in line["trace"]["steps"] if s["id"] in ("gwp", "results") for b in s["blocks"]]
     assert "Line total (not counted)" in labels and any(x.endswith("(not counted)") for x in labels[:-1])
@@ -288,7 +289,7 @@ def test_a_blocked_line_keeps_the_component_gwp_typed_on_it() -> None:
 
 def test_only_a_gwp_the_reference_lacks_is_said_to_be_not_in_the_document() -> None:
     [lacking] = asks(run(("R-32/125", KC_PLANT)))
-    [other_set] = asks(run(("R-410A", KC_PLANT), gwps={"R-410A": {"value": 2000, "gwp_set": "AR5"}}))
+    [other_set] = asks(run(("R-454B", KC_PLANT), gwps={"R-454B": {"value": 2000, "gwp_set": "AR5"}}))
     assert lacking["not_in_reference"] is True and "not_in_reference" not in other_set
 
 
@@ -301,21 +302,62 @@ def test_a_composition_that_cannot_be_read_is_an_error() -> None:
 
 
 def test_the_workpaper_says_what_is_not_counted() -> None:
-    response = run(("R-290", KC_PLANT), ("R-402A", KC_PLANT), gwps={"R-290 (propane)": {"value": 3, "gwp_set": "AR6"},
-                                                                  "R-402A": {"value": 2989, "gwp_set": "AR6"}})
+    response = run(("R-406A", KC_PLANT), ("R-290", KC_PLANT), ("R-402A", KC_PLANT),
+                   gwps={"R-402A": {"value": 2989, "gwp_set": "AR6"}})
     book = load_workbook(io.BytesIO(build_workbook(engagement={"name": "Fictional Co FY2025"}, recalculation=response,
                                                    register={"documents": [], "values": []}, items=[],
                                                    exported_by="a@example.test")))
     summary = [str(v) for row in book["Summary"].iter_rows(values_only=True) for v in row if v]
     assert any("The R-402A GWP you entered (2,989) is not counted" in v for v in summary)
     lines = {row[1] for row in book["Working"].iter_rows(min_row=2, values_only=True)}
-    assert "R-290 (propane) (not counted)" in lines and "R-402A" in lines
+    assert "R-406A (not counted)" in lines and "R-402A" in lines
     cells = [str(v) for sheet in book for row in sheet.iter_rows(values_only=True) for v in row if v]
     assert not any("excluded_gas" in v for v in cells)
     assert any("Has a gas outside the seven, which is not counted." in v for v in cells)
+    assert "Not one of the seven gases, not counted in Scope 1" in cells
 
 
-@pytest.mark.parametrize("name,mixture", [("R-410A", False), ("HFC-227ea (FM-200)", False), ("R-410A, 25 lb", False),
-                                          ("R-410A 100%", True), ("R-404A+507A", True), ("R-32/R-125", True)])
-def test_what_counts_as_a_written_mixture(name: str, mixture: bool) -> None:
-    assert is_mixture(name) is mixture
+@pytest.mark.parametrize("added", [1000, -1000])
+def test_an_unknown_make_up_has_an_empty_roll_up_mass_and_keeps_its_negative_mark(added: float) -> None:
+    store = FakeStore()
+    store.add_document("LOG", "CT-S1-REFRSVC", [rec("R-32/125", "2025-04-01", added=added)])
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "settings": {"facilities": [KC, STL], "recalculation": {
+                      "refrigerant_gwps": {"R-32/125": {"value": 2000, "gwp_set": "AR6"}}}},
+                  "methodology_gwp": gwp_accepted("AR6"), "methodology_ef_sources": ef_accepted()}
+    response = EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
+    assert scope1(response) == pytest.approx(added * T_PER_LB * 2000)
+    for key in ("scope1_hfcs", "scope1_pfcs"):
+        node = response["rollup"]["nodes"][key]
+        assert node["mass_t"] is None and node["co2e_t"] is None
+        assert node["lower_bound"] is (added > 0)
+
+
+def test_hcfc_142b_in_a_blend_is_left_out_on_its_ar6_value() -> None:
+    response = run(("R-409A", KC_PLANT))
+    assert scope1(response) == 0
+    # HCFC-22 60% x 1,960, HCFC-124 25% x 597, HCFC-142b 15% x 2,300
+    assert split(response, "R-409A")["excluded"]["co2e_t"] == pytest.approx(T * (0.60 * 1960 + 0.25 * 597 + 0.15 * 2300))
+
+
+def test_the_panel_shows_an_excluded_component_with_its_value_outside_the_sum() -> None:
+    response = run(("R-402A", KC_PLANT))
+    trace = line_of(response, key("r-402a"))["trace"]
+    part = block(trace, "component.HCFC-22")
+    assert part["label"] == "HCFC-22 · 38% of the blend (not counted)"
+    assert part["recomputed"]["result"]["value"] == pytest.approx(T * 0.38 * 1960)
+    summed = block(trace, "components.sum")["recomputed"]
+    assert [t["operand"]["step_ref"] for t in summed["terms"]] == ["component.HFC-125"]
+    assert summed["result"]["value"] == pytest.approx(T * 0.60 * 3740)
+
+
+@pytest.mark.parametrize("name", ["R-116", "R-218"])
+def test_a_saved_decision_on_a_renamed_gas_still_finds_its_line(name: str) -> None:
+    # saved under staging's key, made from the name written; the gas the reference holds is PFC-116 or PFC-218
+    saved = event(key(name), "input|P_S|recomputed", "edited", 2000, "lb")
+    response = run((name, KC_PLANT), line_decisions=[saved])
+    line = line_of(response, key(name))
+    assert [r["id"] for r in line["decisions"]["applied"]] == ["P_S"]
+    assert not line["decisions"]["not_applied"]
+    value = REF.gwp(name.replace("R-", "PFC-"), "AR6").value
+    assert scope1(response) == pytest.approx(2 * T * value)

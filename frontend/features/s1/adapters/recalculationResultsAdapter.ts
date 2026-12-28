@@ -4,6 +4,8 @@ import {
   isLockedLine,
   type CategoryKey,
   type CountedAsZeroKey,
+  FACTOR_NOT_AVAILABLE,
+  NO_MARKET_FACTOR,
   type MissingReason,
   type NodeStatus,
   type OutputStatus,
@@ -88,6 +90,8 @@ interface NodeValue {
   status: NodeStatus;
   missing: RollupMissing[];
   countedAsZero: RollupMissing[];
+  /** Why the server holds this node's figure, when it does. */
+  reason?: string;
   locked: boolean;
   excludesLocked: string[];
 }
@@ -130,6 +134,20 @@ function categoryOf(result: Recalculation, key: CategoryKey): RecalcCategory | n
   return (result.categories as Partial<Record<CategoryKey, RecalcCategory | null>>)[key] ?? null;
 }
 
+/** The sum, or null when any part is not available: never a partial total. */
+function sumOrNull(values: (number | null)[]): number | null {
+  return values.reduce<number | null>((sum, v) => (sum === null || v === null ? null : sum + v), 0);
+}
+
+/** A market-based figure with no residual mix factor. */
+const NO_FACTOR_STATE: ResultState = { tone: "open", label: "Not available", detail: NO_MARKET_FACTOR };
+
+const METHODOLOGY_NOT_ACCEPTED = "methodology_not_accepted";
+
+function noFactor(node: NodeValue): boolean {
+  return node.co2e === null && node.missing.some((m) => m.reason === FACTOR_NOT_AVAILABLE);
+}
+
 function nodeOf(result: Recalculation, key: string, fallback: CategoryKey[]): NodeValue {
   const node = result.rollup?.nodes[key];
   if (node) {
@@ -138,13 +156,14 @@ function nodeOf(result: Recalculation, key: string, fallback: CategoryKey[]): No
       co2e: locked ? null : node.co2e_t,
       status: node.status,
       missing: node.missing ?? [],
+      reason: node.reason,
       countedAsZero: node.counted_as_zero ?? [],
       locked,
       excludesLocked: lockedCategoryNames(node.excludes_locked),
     };
   }
   const parts = fallback.map((k) => categoryOf(result, k)).filter((c): c is RecalcCategory => c !== null);
-  const co2e = outputOf(result, key)?.recalculated ?? (parts.length ? parts.reduce((s, c) => s + c.total_co2e, 0) : null);
+  const co2e = outputOf(result, key)?.recalculated ?? (parts.length ? sumOrNull(parts.map((c) => c.total_co2e)) : null);
   return { co2e, status: co2e === null ? "not_available" : "complete", missing: [], countedAsZero: [], locked: false, excludesLocked: [] };
 }
 
@@ -227,22 +246,58 @@ const AWAITING_METHODOLOGY_DETAIL = "Awaiting Accept on Methodology review: acce
  * The gate's message when these sources have evidence worked whose CO₂e waits for Accept on Methodology review
  * (the rollup says so with `awaiting_methodology`); null otherwise. Said once, by the category or scope it covers.
  */
-function awaitingMethodology(result: Recalculation, sources: RollupSourceKey[]): string | null {
+function awaitingMethodology(result: Recalculation, sources: RollupSourceKey[]): ResultState | null {
   const waiting = sources.map((s) => result.rollup?.categories[s]).filter((c): c is RollupCategory => c?.status === "awaiting_methodology");
   if (!waiting.length) return null;
-  return Array.from(new Set(waiting.map((c) => c.message).filter(Boolean))).join(" ") || AWAITING_METHODOLOGY_DETAIL;
+  const detail = Array.from(new Set(waiting.map((c) => c.message).filter(Boolean))).join(" ") || AWAITING_METHODOLOGY_DETAIL;
+  // The source is accepted and has no factor: nothing on Methodology review is waiting for an accept.
+  const lacking = waiting.every((c) => c.reason === FACTOR_NOT_AVAILABLE);
+  return { tone: "open", label: lacking ? "Not available" : "Awaiting Methodology accept", detail };
 }
 
-function awaitingState(detail: string): ResultState {
+/** The gate's sentences for these categories only, so a figure never gives another total's reason. */
+function gateMessages(result: Recalculation, categories: CategoryKey[], reason: string): string[] {
+  const held = categories.map((c) => result.methodology_gate?.categories[c]).filter((c) => c?.reason === reason);
+  return Array.from(new Set(held.map((c) => c!.message)));
+}
+
+/** A figure empty for a missing factor: why, from its own categories (the gate's, and market-based's own). */
+function missingFactorState(result: Recalculation, categories: CategoryKey[]): ResultState {
+  const reasons = gateMessages(result, categories, FACTOR_NOT_AVAILABLE);
+  const noResidual = categories.some((key) => {
+    const category = result.categories[key];
+    return category?.total_co2e === null && category.flags.includes("no_residual_mix_factor");
+  });
+  if (noResidual) reasons.push(NO_MARKET_FACTOR);
+  return reasons.length ? { ...NO_FACTOR_STATE, detail: reasons.join(" ") } : NO_FACTOR_STATE;
+}
+
+/** Some source of these has evidence: an empty figure beside it is held, never "no evidence". */
+function hasEvidence(result: Recalculation, sources: RollupSourceKey[]): boolean {
+  return sources.some((s) => ["calculated", "partial", "awaiting_inputs"].includes(result.rollup?.categories[s]?.status ?? ""));
+}
+
+/** An empty figure held for Methodology review by another category of its total: the gate says which. */
+function heldForMethodology(result: Recalculation, out: Output | null, node: NodeValue, sources: RollupSourceKey[], categories: CategoryKey[]): ResultState | null {
+  if (node.co2e !== null || (out?.reason ?? node.reason) !== METHODOLOGY_NOT_ACCEPTED || !hasEvidence(result, sources)) return null;
+  const detail = gateMessages(result, categories, METHODOLOGY_NOT_ACCEPTED).join(" ") || AWAITING_METHODOLOGY_DETAIL;
   return { tone: "open", label: "Awaiting Methodology accept", detail };
 }
 
 /** A line's state from its node and sources; none when its numbers say it all. */
-function lineState(result: Recalculation, out: Output | null, node: NodeValue, sources: RollupSourceKey[]): ResultState | undefined {
+function lineState(result: Recalculation, out: Output | null, node: NodeValue, spec: LineSpec): ResultState | undefined {
+  const { sources } = spec;
   if (out?.locked || node.locked) return LOCKED_STATE;
   if (out?.status === "not_in_scope") return NOT_IN_SCOPE;
   const awaiting = awaitingMethodology(result, sources);
-  if (awaiting) return awaitingState(awaiting);
+  if (awaiting) return awaiting;
+  const scope = boxCategories(spec.box);
+  if (noFactor(node) || (out?.reason ?? node.reason) === FACTOR_NOT_AVAILABLE) {
+    const own = spec.categories.some((c) => result.categories[c]?.total_co2e === null || result.methodology_gate?.categories[c]);
+    return missingFactorState(result, own ? spec.categories : scope);
+  }
+  const held = heldForMethodology(result, out, node, sources, scope);
+  if (held) return held;
   const words = listed(sources.map((s) => SOURCE_WORDS[s]));
   if (node.status === "not_available") {
     const reasons = new Set([...node.missing, ...node.countedAsZero].map((m) => m.reason));
@@ -297,10 +352,10 @@ function uniqueIds(names: string[]): string[] {
 }
 
 /** A line's CO₂e as the totals count it: the roll-up's split into the 7 gases, else mass × GWP. */
-function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number {
+function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number | null {
   const split = rollup?.gas_split?.[line.key];
   if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), split.unsplit_co2e_t ?? 0);
-  return Object.entries(line.mass_t).reduce((sum, [gas, mass]) => sum + mass * (category.gwp[gas]?.value ?? 0), 0);
+  return sumOrNull(Object.entries(line.mass_t).map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0))));
 }
 
 /**
@@ -518,21 +573,23 @@ function howCells(step: RecalcStep, line: RecalcLine, evidence: CategoryInput | 
 }
 
 /** The line's steps as the card's rows; the CO₂e total last, with each GWP underlined to its source. */
-function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryInput | undefined, co2e: number): CalcStep[] {
+function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryInput | undefined, co2e: number | null): CalcStep[] {
   const steps: CalcStep[] = line.steps.map((step) => ({
     step: chemistry(step.label),
     how: howCells(step, line, evidence),
     reported: null,
-    recomputed: { text: amount(step.result, step.result_unit) },
+    recomputed: { text: step.result === null ? "Not available" : amount(step.result, step.result_unit) },
   }));
   const last = line.steps[line.steps.length - 1];
-  if (last && last.result_unit === "t CO2e" && Math.abs(last.result - co2e) < 1e-6) {
+  if (co2e === null) return steps; // no total when a gas has no factor
+  if (last && last.result_unit === "t CO2e" && last.result !== null && Math.abs(last.result - co2e) < 1e-6) {
     steps[steps.length - 1] = { ...steps[steps.length - 1], total: true };
     return steps;
   }
   const order = (gas: string) => (GAS_ORDER.indexOf(gas) + 1 || GAS_ORDER.length + 1);
   const gases = Object.entries(line.mass_t).sort(([a], [b]) => order(a) - order(b));
   const how: CalcCell[] = gases.flatMap(([gas, mass], i) => {
+    if (mass === null) return []; // unreachable with a total: a missing gas leaves no total
     const gwp = category.gwp[gas];
     const term: CalcCell[] = [{ text: `${i ? " + " : ""}${chemistry(gas)} ${inputAmount(mass, "t")} × ` }];
     term.push(
@@ -638,12 +695,12 @@ const NO_FUEL: Partial<Record<Scope1Category, string>> = {
 function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
   const out = spec.output ? outputOf(result, spec.output) : null;
   const node = nodeOf(result, spec.node, spec.categories);
-  const state = lineState(result, out, node, spec.sources);
+  const state = lineState(result, out, node, spec);
   const [key] = spec.categories;
   const locked = Boolean(out?.locked || node.locked);
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
   const facilities = waiting
-    ? awaitingFacilities(result.calculation_lines ?? [], spec, waiting)
+    ? awaitingFacilities(result.calculation_lines ?? [], spec, waiting.detail ?? "")
     : key && !locked
       ? breakdown(result, key, spec.sources[0], spec.box === "scope1")
       : [];
@@ -694,6 +751,10 @@ const BOX_SPECS: { box: ResultBoxKey; output: string; categories: CategoryKey[];
   },
 ];
 
+function boxCategories(box: ResultBoxKey): CategoryKey[] {
+  return BOX_SPECS.find((s) => s.box === box)?.categories ?? [];
+}
+
 /** "Counted as 0 (not calculated yet): process sources, agricultural sources". */
 function countedAsZero(items: RollupMissing[]): string[] {
   const byReason = new Map<string, string[]>();
@@ -727,9 +788,12 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   const excludes = out?.excludesLocked.length ? out.excludesLocked : node.excludesLocked;
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
   let state: ResultState | undefined;
+  let held: ResultState | null;
   if (locked) state = LOCKED_STATE;
   else if (out?.status === "not_in_scope") state = NOT_IN_SCOPE;
-  else if (waiting) state = awaitingState(waiting);
+  else if (waiting) state = waiting;
+  else if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) state = missingFactorState(result, spec.categories);
+  else if ((held = heldForMethodology(result, out, node, spec.sources, spec.categories))) state = held;
   else if (node.co2e === null || (node.co2e === 0 && spec.sources.every((s) => node.countedAsZero.some((z) => z.source === s)))) {
     state = { tone: "unverifiable", label: "No reviewed evidence", detail: "Nothing in this box is recalculated from reviewed evidence yet." };
   } else if (out?.status === "incomplete") {
@@ -812,14 +876,18 @@ const GAS_GROUP: Record<string, string> = {
   scope2_market: "Scope 2, market-based",
 };
 
-function gasState(out: Output, tolerance: number, gwpSet: string | null): ResultState | undefined {
+function gasState(result: Recalculation, out: Output, box: ResultBoxKey): ResultState | undefined {
+  const { tolerance_pct: tolerance, gwp_set: gwpSet } = result;
   if (out.locked) return LOCKED_STATE;
+  if (out.reason === FACTOR_NOT_AVAILABLE) return missingFactorState(result, boxCategories(box));
   // With or without a reported value: the reason the recomputed cell is blank.
   if (out.reason === "gas_split_no_component_gwp")
     return {
       tone: "open",
       label: "No gas split",
-      detail: `Sustentra's reference data has no ${gwpSet} GWP for a component of this blend, so CO₂e is not split by gas. It still counts in the totals.`,
+      detail:
+        `Sustentra's reference data has no ${gwpSet} GWP for a component of this blend, so CO₂e is not split by gas.` +
+        (result.rollup?.nodes.scope1_total?.co2e_t === null ? "" : " It still counts in the totals."),
     };
   if (out.reason === "gas_split_unknown")
     return {
@@ -866,7 +934,7 @@ function gasRows(result: Recalculation): GasResultRow[] {
     const partial = rolled?.status === "partial" && !(rolled.excludes_locked?.length && !rolled.missing?.length);
     // A value with no reported figure to compare still says it is a lower bound while its sources are open.
     const state =
-      gasState(out, result.tolerance_pct, result.gwp_set) ??
+      gasState(result, out, match[1] === "scope1" ? "scope1" : match[1] === "scope2" ? "scope2_location" : "scope2_market") ??
       (partial ? { tone: "open" as const, label: "Partial", detail: "A source is still open, so this recalculated value is a lower bound." } : undefined);
     return [{
       key,
