@@ -99,14 +99,14 @@ const isKnownOrigin = (origin: string | undefined) => origin === "setup" || orig
 export const GWP_ASSUMED = "100-year (assumed — not stated)";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
-const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:scope1": "Add source", "factor:scope2": "Add source" };
+const ADD_ROW_TEXT: Record<string, string> = { "factor:scope1": "Add source", "factor:scope2": "Add source" };
 /** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box of each section. */
 const SECTION_OF: Record<string, string> = {
   boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
   scope2_market: "Inventory Boundary", biogenic: "Inventory Boundary", exclusions: "Inventory Boundary",
   factors_scope1: "Methods", factors_scope2: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
 };
-/** In the boundary box the entity rows come before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
+/** In the boundary box the facility list comes before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
 const BOUNDARY_TAIL_START = "exclusion:boundary";
 /** The one-sentence stand-in the server keeps where the facility list now sits. */
 const BOUNDARY_SENTENCE = "boundary:entities";
@@ -115,7 +115,6 @@ const YEAR_MIN = 1990;
 
 /** Button words for the row groups the API lists (it gives codes only); any other code gets a general label. */
 const ADD_ROW_LABEL: Record<string, string> = {
-  entities: "Add entity",
   "factor:scope1": "Add Scope 1 factor row",
   "factor:scope2": "Add Scope 2 factor row",
 };
@@ -588,6 +587,12 @@ export function sourceTarget(suggestion: MethodologySuggestion, fieldId: string)
   return hit ? { documentId: hit.documentId, fileName: hit.fileName, place: sourceLocation(hit.ref), at: { fieldId, entry: hit.entry, page: pageOf(hit.ref) } } : null;
 }
 
+/** An entity row added by hand and never named. Entity rows are not drawn (PRO-4), so nobody can fill or remove it. */
+function isBlankEntity(record: MethodologyRecord | undefined): boolean {
+  const value = record?.decision?.value;
+  return Boolean(record?.fieldId.startsWith("entity:")) && !record?.suggestion && typeof value === "object" && value !== null && "name" in value && !value.name;
+}
+
 export function FieldRow({
   engagementId,
   groupLabel,
@@ -605,8 +610,8 @@ export function FieldRow({
   maxYear = new Date().getFullYear(),
   skipReason,
 }: {
-  /** How the row is drawn: a list item (the document page's side panel), or a table body, or an entity, factor or GWP table. */
-  layout?: "list" | "table" | "entity" | "factor" | "gwp";
+  /** How the row is drawn: a list item (the document page's side panel), or a table body, or a factor or GWP table. */
+  layout?: "list" | "table" | "factor" | "gwp";
   /** The year a `year` field can go up to: the year the reporting period ends. */
   maxYear?: number;
   /** The server's sentence for why the last whole-box Accept left this row alone. */
@@ -961,96 +966,6 @@ export function FieldRow({
   const bodyProps = { className: "s1-mb-tbody", "data-issue": issue ? issue.code : undefined, "data-status": status, "data-field-id": def.fieldId, "data-selected": selected || undefined, onClick: onSelect };
   const editRow = (cols: number) => (mode !== "view" ? <tr className="s1-mr-editrow"><td colSpan={cols}>{editor}</td></tr> : null);
 
-  if (layout === "entity") {
-    const name = str(parts.name);
-    // The whole entity goes back as the editor sends it, with one part changed; control as quoted only when it was quoted.
-    const saveEntity = (change: { [key: string]: MethodologyValue }) =>
-      finish(() =>
-        editField(engagementId, def.fieldId, {
-          name,
-          facilities: Array.isArray(parts.facilities) ? parts.facilities : [],
-          equity_share_pct: typeof parts.equity_share_pct === "number" ? parts.equity_share_pct : null,
-          financial_control: typeof parts.financial_control === "number" ? parts.financial_control : null,
-          included: typeof parts.included === "string" && parts.included ? parts.included : null,
-          ...(parts.control_quoted !== undefined && parts.control_quoted !== null ? { control_quoted: parts.control_quoted } : {}),
-          ...change,
-        })
-      );
-    const saveName = (typed: string) => {
-      const next = typed.trim();
-      if (next && next !== name) saveEntity({ name: next });
-    };
-    const facilityNames = Array.isArray(parts.facilities) ? parts.facilities.filter((f): f is string => typeof f === "string") : [];
-    const equity = typeof parts.equity_share_pct === "number" ? `${parts.equity_share_pct}%` : "";
-    return (
-      <tbody {...bodyProps}>
-        <tr>
-          <th scope="row" className="s1-mb-item">
-            <span className="s1-sr-only">{def.label}</span>
-            <input
-              key={name}
-              className="s1-input s1-mb-nameinput"
-              aria-label={`Name: ${def.label}`}
-              placeholder={oldText ? `Recorded as: ${oldText}` : "New entity"}
-              maxLength={200}
-              disabled={busy}
-              defaultValue={name}
-              onBlur={(e) => saveName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-                if (e.key === "Escape") {
-                  e.currentTarget.value = name;
-                  e.currentTarget.blur();
-                }
-              }}
-            />
-            {skipNote}
-          </th>
-          <td className="s1-mb-valuecell">
-            <span className="s1-mb-select">
-              <Dropdown
-                ariaLabel={`Included: ${def.label}`}
-                disabled={busy || !name}
-                value={str(parts.included)}
-                onChange={(next) => saveEntity({ included: next === "" ? null : next })}
-                placeholder=""
-                options={[
-                  ...(str(parts.included) ? [{ value: "", label: "Not stated" }] : []),
-                  { value: "Yes", label: "Yes" },
-                  { value: "No", label: "No" },
-                ]}
-              />
-            </span>
-          </td>
-          <td className="s1-mb-valuecell">
-            <input
-              key={facilityNames.join(",")}
-              className="s1-input"
-              aria-label={`Facilities: ${def.label}`}
-              placeholder="Facilities"
-              maxLength={LIST_MAX_ITEMS * LIST_ITEM_MAX}
-              disabled={busy || !name}
-              defaultValue={facilityNames.join(", ")}
-              onBlur={(e) => {
-                const names = e.target.value.split(",").map((x) => x.trim()).filter(Boolean);
-                if (names.join(",") !== facilityNames.join(",") && names.length <= LIST_MAX_ITEMS && names.every((n) => n.length <= LIST_ITEM_MAX)) saveEntity({ facilities: names });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-            />
-          </td>
-          <td className="s1-mb-valuecell">{editable(equity || <span className="s1-mr-none">Share</span>)}</td>
-          <td className="s1-mb-actionscell">
-            {editedMark}
-            {actions}
-          </td>
-        </tr>
-        {editRow(5)}
-      </tbody>
-    );
-  }
-
   if (layout === "factor") {
     // The listed source's full name when the company's words name one, else the company's own words.
     const database = record.databaseName || str(parts.database);
@@ -1394,7 +1309,7 @@ export function BackendMethodologyReview({
     return Number.isInteger(year) && year >= 1990 ? year : new Date().getFullYear();
   })();
 
-  const rowFor = (def: CatalogField, layout: "table" | "entity" | "factor" | "gwp", skipped: Map<string, string>) => (
+  const rowFor = (def: CatalogField, layout: "table" | "factor" | "gwp", skipped: Map<string, string>) => (
     <FieldRow
       layout={layout}
       key={def.fieldId}
@@ -1455,19 +1370,16 @@ export function BackendMethodologyReview({
       {body}
     </div>
   );
-  /** One box's body: its rows as tables, with the entities, factor sources and GWP sets as tables of their own. */
+  /** One box's body: its rows as tables, with the factor sources and GWP sets as tables of their own. */
   function renderBody(box: string, defs: CatalogField[], skipped: Map<string, string>): ReactNode {
     const kind = (k: string) => defs.filter((d) => d.kind === k);
     const plain = defs.filter((d) => !["entity", "factor", "gwp"].includes(d.kind));
-    const review = false;
     if (box === "boundary") {
-      // The sheet's order: period, approach, the facility list, then the rest. The old entity rows and the one-sentence
-      // stand-in for the facility list are not drawn: the facility list replaces them.
+      // The sheet's order: period, approach, the facility list, then the rest. The old entity rows (PRO-4: stored and still
+      // read by the server, never drawn) and the one-sentence stand-in for the facility list are replaced by that list.
       const split = plain.findIndex((d) => d.fieldId === BOUNDARY_TAIL_START);
       const head = (split < 0 ? plain : plain.slice(0, split)).filter((d) => d.fieldId !== BOUNDARY_SENTENCE);
       const tail = split < 0 ? [] : plain.slice(split);
-      const entities = kind("entity");
-      const addEntity = addButton("entities");
       return (
         <>
           {genericTable(box, head, skipped)}
@@ -1485,17 +1397,6 @@ export function BackendMethodologyReview({
                   shares={data?.facilityShares}
                   onAcceptShares={() => void act(() => acceptFacilityShares(engagementId))}
                 />
-              )
-            : null}
-          {entities.length || (addEntity && !review)
-            ? block(
-                "Entities",
-                addEntity,
-                tableOf(
-                  ["Name", "Included", "Facilities", "Equity %", "Actions"],
-                  entities.map((d) => rowFor(d, "entity", skipped)),
-                  ["s1-mb-col-name", "s1-mb-col-value", "s1-mb-col-value", "s1-mb-col-pct", "s1-mb-col-actions"]
-                )
               )
             : null}
           {genericTable(box, tail, skipped)}
@@ -1587,9 +1488,9 @@ export function BackendMethodologyReview({
         const issueLines = defs.filter((d) => openIssue(records.get(d.fieldId)));
         const issueNote = issueLines.length ? `Resolve the issue on ${issueLines.map((d) => itemLabel(d)).join(", ")} first.` : undefined;
         // PRO-45: an accepted box says so; an edit (or anything else waiting) brings Accept back.
-        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)));
+        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)).filter((r) => !isBlankEntity(r)));
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
-        const sources = defs.flatMap((d) => {
+        const sources = defs.filter((d) => d.kind !== "entity").flatMap((d) => {
           const r = records.get(d.fieldId);
           const t = r?.suggestion ? sourceTarget(r.suggestion, d.fieldId) : null;
           return t ? [{ def: d, ...t }] : [];

@@ -1,0 +1,102 @@
+/* @vitest-environment jsdom */
+/** Methodology review against the 24 Dec sheet: rows, labels and the row buttons (PRO-4/21/83, 82, 85, 86, S4, S5, M3). */
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({ data: null as unknown }));
+vi.mock("../../../lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/api")>()),
+  api: vi.fn((_path: string, options?: { method?: string }) => Promise.resolve(options?.method ? {} : mock.data)),
+}));
+
+import { api } from "../../../lib/api";
+import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
+
+const by = { name: "M. Osei", login: "mosei" };
+const at = "2026-11-02T10:00:00Z";
+const def = { group_label: "x", user_added: false, required: true };
+const box = (id: string, label: string, field_ids: string[], row_groups: string[] = []) => ({
+  box: id, label, field_ids, row_groups, shown: true, notes_key: id, request_key: `box:${id}`,
+});
+const SOURCES = ["Utility invoices", "Meter readings", "Other"];
+const accepted = (value: unknown) => ({ status: "accepted", value, by, at });
+const suggestion = (value: unknown) => ({ value, quote: "The report says so.", document_id: "d9", file_name: "Entities.pdf", source_reference: { page_number: 2 }, origin: "ai", model: "m", request_id: "r", suggested_at: at });
+
+const entityDef = { ...def, field_id: "entity:aaaa1111", group: "boundary", box: "boundary", label: "Entity", kind: "entity", user_added: true, parts: [] };
+const blankEntity = { name: "", facilities: [], equity_share_pct: null, financial_control: null, included: null };
+
+function fixture(over: { entity?: Record<string, unknown> } = {}): Record<string, unknown> {
+  return {
+    ai: { enabled: true, reason_code: null, reason: null },
+    groups: [{ group: "boundary", label: "Organizational boundary" }],
+    row_groups: ["entities", "gwp"],
+    boxes: [
+      box("boundary", "Organizational boundary", ["consolidation_approach"], ["entities"]),
+      box("scope2_location", "Scope 2 location-based", ["category:location:electricity"]),
+      box("scope2_market", "Scope 2 market-based", ["category:market:electricity", "scope2:instruments"]),
+      box("gwp", "GWP source", ["gwp"], ["gwp"]),
+      box("calculation", "Calculation methodology", ["calculation:source_records"]),
+    ],
+    unplaced_notes: [],
+    catalog: [
+      { ...def, field_id: "consolidation_approach", group: "boundary", box: "boundary", label: "Organizational boundary approach", kind: "enum", allowed: ["Equity Share"] },
+      entityDef,
+      { ...def, field_id: "category:location:electricity", group: "scope2", box: "scope2_location", label: "Location-based Purchased Electricity", kind: "enum", allowed: ["Yes", "No"] },
+      { ...def, field_id: "category:market:electricity", group: "scope2", box: "scope2_market", label: "Market-based Purchased Electricity", kind: "enum", allowed: ["Yes", "No"] },
+      { ...def, field_id: "scope2:instruments", group: "scope2", box: "scope2_market", label: "Scope 2 instrument types (market-based)", kind: "text" },
+      { ...def, field_id: "gwp", group: "gwp", box: "gwp", label: "GWP source", kind: "gwp", allowed: { set: ["AR5"], horizon: ["100-year", "20-year"] } },
+      { ...def, field_id: "calculation:source_records", group: "calculation", box: "calculation", label: "Source records", kind: "multiselect", free: true, allowed: SOURCES },
+    ],
+    fields: [
+      { field_id: "consolidation_approach", suggestion: null, decision: accepted("Equity Share"), history: [] },
+      over.entity ?? { field_id: "entity:aaaa1111", user_added: true, suggestion: suggestion({ ...blankEntity, name: "Larkspur Ltd", equity_share_pct: 40 }), decision: null, history: [] },
+      { field_id: "category:location:electricity", suggestion: null, decision: accepted("Yes"), history: [] },
+      { field_id: "category:market:electricity", suggestion: null, decision: accepted("No"), history: [] },
+      { field_id: "scope2:instruments", suggestion: null, decision: null, history: [] },
+      {
+        field_id: "gwp",
+        suggestion: null,
+        decision: { status: "edited", value: { set: "AR5", horizon: "20-year" }, by, at },
+        history: [],
+        issues: [{ code: "not_100_year", message: "The time horizon is 20-year. Sustentra calculates with 100-year GWP values only." }],
+      },
+      {
+        field_id: "calculation:source_records",
+        suggestion: null,
+        decision: { status: "edited", value: [{ option: "Utility invoices", wording: "monthly PDF bills" }, { option: "Meter readings", wording: "" }, { option: "Other", wording: "Delivery slips" }], by, at },
+        history: [],
+      },
+    ],
+  };
+}
+
+const card = (label: string) => screen.getByRole("region", { name: label }) as HTMLElement;
+const row = (cardLabel: string, text: string) => within(card(cardLabel)).getByText(text).closest("tbody") as HTMLElement;
+
+async function open(data: unknown = fixture()) {
+  mock.data = data;
+  render(<BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} />);
+  await screen.findByRole("region", { name: "Organizational boundary" });
+}
+
+beforeEach(() => vi.mocked(api).mockClear());
+afterEach(cleanup);
+
+describe("Organizational boundary box without the entity table (PRO-4, PRO-21, PRO-83)", () => {
+  it("draws no Entities table, no Add entity and no entity row, and offers no entity as a source", async () => {
+    await open();
+    const boundary = card("Organizational boundary");
+    expect(within(boundary).queryByText("Entities")).toBeNull();
+    expect(within(boundary).queryByRole("button", { name: "Add entity" })).toBeNull();
+    expect(screen.queryByDisplayValue("Larkspur Ltd")).toBeNull();
+    expect(within(boundary).queryByRole("button", { name: "Source: Organizational boundary" })).toBeNull();
+    // the stored row still waits, so the box's Accept takes it as before
+    expect(within(boundary).getByRole("button", { name: "Accept: Organizational boundary" })).toBeEnabled();
+  });
+
+  it("is not held open by a blank entity row nobody can see or fill in", async () => {
+    await open(fixture({ entity: { field_id: "entity:aaaa1111", user_added: true, suggestion: null, decision: { status: "pending", value: blankEntity, by, at }, history: [] } }));
+    expect(within(card("Organizational boundary")).getByRole("button", { name: "Accepted: Organizational boundary" })).toBeDisabled();
+  });
+});

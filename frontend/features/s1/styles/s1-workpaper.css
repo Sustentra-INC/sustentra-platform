@@ -4173,8 +4173,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-groupbody { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); }
 .s1-mb-block { display: flex; flex-direction: column; border: var(--border-hairline); border-radius: var(--radius-card); overflow: hidden; }
 .s1-mb-subhead { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: var(--border-hairline); }
-.s1-mb-col-name { width: 20rem; }
-.s1-mb-col-pct { width: 7rem; }
 .s1-mb-item > .s1-mr-muted, .s1-mb-item > .s1-mr-chip { margin-left: var(--sp-1); }
 
 .s1-mb-expand { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 1.25rem; height: 1.25rem; padding: 0; color: var(--ink-3); background: none; border: 0; border-radius: var(--radius-input); cursor: pointer; }
@@ -4205,7 +4203,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 }
 
 .s1-mb-select { width: 100%; max-width: 12rem; }
-.s1-mb-nameinput { width: 100%; max-width: 100%; }
 
 /* Calculation trace panel (components/calc-trace) */
 .s1-cp-trace { display: flex; flex-direction: column; gap: var(--sp-3); width: 0; min-width: 100%; }
