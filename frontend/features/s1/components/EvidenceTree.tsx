@@ -40,6 +40,7 @@ import type { EngagementConfig } from "../types";
 import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod";
 import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
+import { SignOffControl } from "./SignOff";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { Dialog } from "./Dialog";
@@ -639,6 +640,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const { line } = node;
     const id = `line:${line.key}`;
     if (noneFor(node.counts) || noMatch(node.documents)) return null;
+    // Under a facility filter the counts are that facility's only, so a line isn't signed from that view.
+    const reviewed = !filtered && node.counts.values > 0 && node.counts.to_review === 0;
     return (
       <Fold
         key={line.key}
@@ -651,6 +654,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         tag={line.created_by_user ? addedByText(line.created_by_name, line.created_at) : undefined}
         // Under a locked category the category's own row says it: no count, bar or % here.
         counts={locked ? undefined : node.counts}
+        signOff={locked ? null : <SignOffControl target={{ type: "evidence_line", key: line.key }} name={lineTitle(line)} canSign={reviewed} compact />}
         actions={
           <>
             {/* A category not in scope has no calculation to review. */}
@@ -1367,6 +1371,7 @@ function Fold({
   countOnly,
   locked,
   actions,
+  signOff,
   className,
   icon,
   children,
@@ -1386,6 +1391,8 @@ function Fold({
   /** Not in scope for this engagement (a locked category): says so in place of the counts, never a 0 or a bar. */
   locked?: boolean;
   actions?: ReactNode;
+  /** A calculation line's reviewer sign-off, beside its title. */
+  signOff?: ReactNode;
   /** A look only (the demo's card frames): the fold works the same. */
   className?: string;
   /** A decorative icon tile before the title (aria-hidden). */
@@ -1395,16 +1402,19 @@ function Fold({
   return (
     <section className={`s1-et-node s1-et-node--d${depth}${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}>
       <div className={`s1-et-head${countOnly && counts && !locked ? " s1-et-head--count" : ""}`}>
-        <button className="s1-et-toggle" type="button" aria-expanded={open} onClick={() => onToggle(id)}>
-          <ChevronRight className="s1-et-caret" aria-hidden />
-          {icon ? <span className="s1-et-icon" aria-hidden>{icon}</span> : null}
-          <span className="s1-et-title">
-            {title}
-            {dot ? <NewDot /> : null}
-            {tag ? <span className="s1-chip">{tag}</span> : null}
-            {subtitle ? <span className="s1-et-sub">{subtitle}</span> : null}
-          </span>
-        </button>
+        <div className="s1-et-lead">
+          <button className="s1-et-toggle" type="button" aria-expanded={open} onClick={() => onToggle(id)}>
+            <ChevronRight className="s1-et-caret" aria-hidden />
+            {icon ? <span className="s1-et-icon" aria-hidden>{icon}</span> : null}
+            <span className="s1-et-title">
+              {title}
+              {dot ? <NewDot /> : null}
+              {tag ? <span className="s1-chip">{tag}</span> : null}
+              {subtitle ? <span className="s1-et-sub">{subtitle}</span> : null}
+            </span>
+          </button>
+          {signOff}
+        </div>
         {locked ? (
           <span className="s1-et-locked">
             <IconLock size={16} aria-hidden />

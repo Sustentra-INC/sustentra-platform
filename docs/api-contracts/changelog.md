@@ -1,5 +1,14 @@
 # Changelog
 
+## A sign-off on a calculation line's supporting documents (27 Dec 2026, PRO-77)
+
+**Migration 0063** (the sign-off target check admits `evidence_line`). No new route.
+
+- `POST/GET .../signoffs` take `target_type: "evidence_line"`, `target_key` a line key. It is separate from `calc_line`, which Accept on the calculation panel signs.
+- Signing needs the line to have values with none left to review: `409 line_not_reviewed`. An unknown line is `404 line_not_found`.
+- It goes stale when the line's accepted values change; `stale_parts` is `["values"]`.
+- The activity log and the workpaper's sign-off sheet ("Supporting evidence line") include it.
+
 ## A scope with nothing calculated has no figure; messages name where an input is (27 Dec 2026, PRO-130, V2)
 
 No migration, no new route.

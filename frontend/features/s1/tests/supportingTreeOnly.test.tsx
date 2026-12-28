@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-/* PRO-98: Supporting documents is the tree only. What the By document type view had is on the tree's rows,
+/* PRO-98 and PRO-77: Supporting documents is the tree only. What the By document type view had is on the tree's rows,
  * and a calculation line is signed off once its values are all reviewed. */
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -13,6 +13,8 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 }));
 
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
+import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
+import { signoffKey, type SignoffState } from "../api/signoffs";
 import type { CalculationLine, EvidenceTree, TreeDocRow } from "../api/evidenceTree";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
@@ -133,11 +135,26 @@ const TREE: EvidenceTree = {
 
 const ENGAGEMENT = { ...engagementConfig, engagementId: ENG, facilities: [{ facilityId: "F1", name: "Kent" }] };
 
+const post = vi.fn();
+function signOffs(states: SignoffState[] = []): SignOffContextValue {
+  return {
+    states: new Map(states.map((s) => [signoffKey(s), s])),
+    readOnly: null,
+    post,
+    onState: vi.fn(),
+    refresh: vi.fn(),
+    onArchived: vi.fn(),
+    onEngagementGone: vi.fn(),
+    onForbidden: vi.fn(),
+  };
+}
+
 const changes = vi.fn();
-function Page({ items, facility = null }: { items: EvidenceItem[]; facility?: string | null }) {
+function Page({ items, states, facility = null }: { items: EvidenceItem[]; states?: SignoffState[]; facility?: string | null }) {
   const [evidence, setEvidence] = useState(items);
   const [open, setOpen] = useState<string[] | null>(null);
   return (
+    <SignOffContext.Provider value={signOffs(states)}>
       <EvidenceWorkspace
         engagement={ENGAGEMENT}
         evidence={evidence}
@@ -164,12 +181,14 @@ function Page({ items, facility = null }: { items: EvidenceItem[]; facility?: st
           onDeleteLine: vi.fn(),
         }}
       />
+    </SignOffContext.Provider>
   );
 }
 
 beforeEach(() => {
   mocks.byPath = { [`/engagements/${ENG}/evidence-tree`]: TREE, [`/engagements/${ENG}/evidence-tree?facility_id=F1`]: TREE };
   changes.mockClear();
+  post.mockReset();
 });
 afterEach(cleanup);
 
@@ -179,6 +198,7 @@ const expandAll = async () => {
 };
 const openMenu = (name: string) => fireEvent.click(screen.getByRole("button", { name: `Actions for ${name}` }));
 const pick = async (label: string) => fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+const lineHead = (label: string) => screen.getByRole("button", { name: label }).closest(".s1-et-head") as HTMLElement;
 const items = () => [item("jan"), item("feb"), item("old", { disposition: "withdrawn" })];
 
 describe("PRO-98: the tree only", () => {
@@ -270,5 +290,50 @@ describe("PRO-98: the tree only", () => {
     render(<Page items={items()} />);
     await expandAll();
     expect(screen.getByRole("button", { name: "jan.pdf" })).toHaveAttribute("title", "jan.pdf");
+  });
+});
+
+describe("PRO-77: sign-off on a calculation line's evidence", () => {
+  const signed = (key: string, stale: boolean): SignoffState => ({
+    target_type: "evidence_line",
+    target_key: key,
+    role: "reviewer",
+    signed: true,
+    by: { name: "Mia Osei", initials: "MO", user_id: null },
+    at: "2026-12-27T12:00:00Z",
+    stale,
+    stale_reason: stale ? "values" : null,
+    stale_parts: stale ? ["values"] : [],
+  });
+
+  it("offers Review only on a line that has values with none left to review", async () => {
+    post.mockResolvedValue(signed(DONE.key, false));
+    render(<Page items={items()} />);
+    await expandAll();
+    expect(within(lineHead("Done line")).getByRole("button", { name: /sign off as reviewer/ })).toBeInTheDocument();
+    for (const label of ["Open line", "Empty line"]) expect(within(lineHead(label)).queryByRole("button", { name: /sign off/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /sign off as reviewer/ }));
+    expect(post).toHaveBeenCalledWith({ type: "evidence_line", key: DONE.key }, "sign");
+  });
+
+  it("does not read the calculation panel's sign-off as the evidence's", async () => {
+    render(<Page items={items()} states={[{ ...signed(DONE.key, false), target_type: "calc_line" }]} />);
+    await expandAll();
+    expect(within(lineHead("Done line")).queryByText(/Reviewed by/)).toBeNull();
+  });
+
+  it("keeps a stale sign-off on show, without Sign again while values wait", async () => {
+    render(<Page items={items()} states={[signed(OPEN.key, true), signed(DONE.key, true)]} />);
+    await expandAll();
+    expect(within(lineHead("Open line")).getByText(/Reviewed by MO/)).toBeInTheDocument();
+    expect(within(lineHead("Open line")).getByText("Needs review again")).toBeInTheDocument();
+    expect(within(lineHead("Open line")).queryByRole("button", { name: /off again/ })).toBeNull();
+    expect(within(lineHead("Done line")).getByRole("button", { name: /off again/ })).toBeInTheDocument();
+  });
+
+  it("offers no new sign-off under a facility filter, whose counts are part of the line's", async () => {
+    render(<Page items={items()} facility="F1" />);
+    await expandAll();
+    expect(screen.queryByRole("button", { name: /sign off as reviewer/ })).toBeNull();
   });
 });

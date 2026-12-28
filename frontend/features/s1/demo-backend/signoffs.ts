@@ -14,7 +14,7 @@ import { DEMO_USER_ID } from "./requestThreads";
 import { demoParts, setDemoParts, type DemoPart } from "./state";
 import type { DemoRoute } from "./types";
 
-const TYPES: SignoffTargetType[] = ["page", "verification_block", "calc_line"];
+const TYPES: SignoffTargetType[] = ["page", "verification_block", "calc_line", "evidence_line"];
 const KEY = /^[A-Za-z0-9_:.-]{1,200}$/;
 const PAGES = ["methodology_review", "verification"];
 const EVERY_PART: StalePart[] = ["values", "lines", "methodology", "settings", "documents"];
@@ -123,7 +123,7 @@ export const signoffRoutes: DemoRoute[] = [
       if (b.action === "sign") {
         // A stale sign-off is still the current one: cancel it first, then sign.
         if (current?.signed) throw new ApiError(409, "already_signed", { detail: "already_signed", current }, null);
-        if (type === "calc_line" && !buildTree(null).lines.some((l) => l.key === key)) demoError(404, "line_not_found");
+        if ((type === "calc_line" || type === "evidence_line") && !buildTree(null).lines.some((l) => l.key === key)) demoError(404, "line_not_found");
       } else if (!current?.signed) {
         demoError(409, "not_signed");
       }

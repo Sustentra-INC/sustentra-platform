@@ -1167,7 +1167,8 @@ _SIGNOFFS_NOTE = ("The latest sign-off on each page, block and calculation line 
                   "and its lines cover the engagement's values, calculation lines, methodology, settings and documents "
                   "as a whole; the methodology page covers the methodology answers. Display only: no number on any "
                   "other sheet comes from here.")
-_SIGNOFF_KIND = {"page": "Page", "verification_block": "Data point review block", "calc_line": "Calculation line"}
+_SIGNOFF_KIND = {"page": "Page", "verification_block": "Data point review block", "calc_line": "Calculation line",
+                 "evidence_line": "Supporting evidence line"}
 _SIGNOFF_PAGE = {"methodology_review": "Methodology review", "verification": "Data point review (verification)"}
 
 
@@ -1180,7 +1181,7 @@ def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[st
     from backend.app.services.signoff_service import PART_NAMES, parts_of
 
     lines, _boxes = _line_places(recalculation, source_entries, lambda key: key)
-    order = {"page": 0, "verification_block": 1, "calc_line": 2}
+    order = {"page": 0, "verification_block": 1, "calc_line": 2, "evidence_line": 3}
     listed = []
     for state in states:
         if not state.get("signed") or not isinstance(state.get("by"), Mapping):
@@ -1189,17 +1190,17 @@ def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[st
         link: str | None = None
         if kind == "page":
             where = _SIGNOFF_PAGE.get(key, key)
-        elif kind == "calc_line" and key in lines:
+        elif kind in ("calc_line", "evidence_line") and key in lines:
             where, row = lines[key]
             link = f"'Sources'!A{row}" if row is not None else None
-        elif kind == "calc_line":
+        elif kind in ("calc_line", "evidence_line"):
             where = f"Calculation line (no longer on the engagement): {key}"
         else:
             where = f"Data point review, block: {key}"
         by = state["by"]
         covered = ", ".join(PART_NAMES[p] for p in parts_of(kind, key))
         stale = bool(state.get("stale"))
-        listed.append((order.get(kind, 3), where.lower(), [
+        listed.append((order.get(kind, 4), where.lower(), [
             where, _SIGNOFF_KIND.get(kind, _plain(kind)), by.get("name"), by.get("initials") or None,
             _plain(state.get("role")) if state.get("role") else None, _when_utc(state.get("at")),
             "Changed since signing" if stale else "Current",

@@ -3764,6 +3764,9 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   padding: 0 var(--sp-3) 0 calc(var(--sp-3) + var(--et-depth, 0) * var(--et-step));
   border: 0; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer;
 }
+/* The title's cell: the fold button, and a line's sign-off beside it. */
+.s1-et-lead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; align-self: stretch; }
+.s1-et-lead > .s1-et-toggle { flex: 1 0 auto; max-width: 100%; }
 .s1-et-toggle:hover { background: var(--accent-softer); }
 .s1-et-toggle:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
 .s1-et-node--d0 { --et-depth: 0; }

@@ -2201,11 +2201,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
   }, [dataMode, engagement.engagementId, arrivalsKey, evidenceSignature]);
   // The banner: read when Supporting documents opens, and again after a save, replace, accept or finished read.
-  // Sign-offs: read when Methodology review or Verification opens, and again after anything that can make one stale
+  // Sign-offs: read when Methodology review, Verification or Supporting documents opens, and again after anything that can make one stale
   // (requests.md "Stale sign-off"): a Methodology decision or a line decision (their screens call refresh), a value
   // accepted or corrected and Accept all (arrivalsKey), a document moved or set aside (documentDecisions, the
   // documents), a Setup save (setupSave.savedAt).
-  const signoffScreen = shownView.name === "methodology" || shownView.name === "results";
+  const signoffScreen = shownView.name === "methodology" || shownView.name === "results" || shownView.name === "evidence";
   useEffect(() => {
     if (!signoffScreen || !engagement.engagementId) return;
     let live = true;
