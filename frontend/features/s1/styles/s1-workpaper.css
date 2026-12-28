@@ -3718,6 +3718,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-col-actions { width: 22rem; }
 .s1-mb-table th.s1-mb-item { font-size: var(--text-md); font-weight: var(--weight-regular); letter-spacing: normal; text-transform: none; color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .s1-mb-valuecell { min-width: 0; overflow-wrap: anywhere; }
+.s1-mb-line { display: block; }
 .s1-mb-actionscell .s1-mr-actions { justify-content: flex-end; }
 .s1-mb-tbody[data-selected] { background: var(--sf-card); box-shadow: inset 0.2rem 0 0 var(--state-active-line); }
 .s1-mb-table .s1-mr-editrow td { padding: var(--sp-3); }

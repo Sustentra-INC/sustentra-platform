@@ -100,3 +100,30 @@ describe("Organizational boundary box without the entity table (PRO-4, PRO-21, P
     expect(within(card("Organizational boundary")).getByRole("button", { name: "Accepted: Organizational boundary" })).toBeDisabled();
   });
 });
+
+describe("Chosen options (PRO-85)", () => {
+  it("shows one chosen option per line, with wording saved earlier", async () => {
+    await open();
+    const value = row("Calculation methodology", "Source records").querySelector(".s1-mb-valuecell") as HTMLElement;
+    expect(Array.from(value.querySelectorAll(".s1-mb-line")).map((n) => n.textContent)).toEqual([
+      "Utility invoices (monthly PDF bills)",
+      "Meter readings",
+      "Other (Delivery slips)",
+    ]);
+  });
+
+  it("opens a wording box for Other only, and keeps saved wording through a save and a re-tick", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Edit: Source records" }));
+    expect(screen.getAllByRole("textbox", { name: /Company's wording/ }).map((n) => n.getAttribute("aria-label"))).toEqual([
+      "Company's wording for Other: Source records",
+    ]);
+    const invoices = screen.getByRole("checkbox", { name: "Utility invoices: Source records" });
+    fireEvent.click(invoices);
+    fireEvent.click(invoices);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(vi.mocked(api).mock.calls.some(([, o]) => (o as { method?: string })?.method)).toBe(true));
+    const call = vi.mocked(api).mock.calls.find(([, o]) => (o as { method?: string })?.method)!;
+    expect(JSON.stringify(call[1])).toContain("monthly PDF bills");
+  });
+});

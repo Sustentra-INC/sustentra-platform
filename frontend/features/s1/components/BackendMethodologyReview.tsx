@@ -236,8 +236,19 @@ const ENTRY_METHOD_MAX = 300;
 
 /** A weblink is drawn as a link only when it is an http or https address (the server refuses any other). */
 const SAFE_LINK = /^https?:\/\//i;
-/** A link field's value: the text, then its link (opens in a new tab); anything else is the plain text it was. */
+/** The one option whose own words are typed beside it (sheet D24: "Other (Text)"). */
+const OTHER_OPTION = "Other";
+
+/** A link field's value: the text, then its link (opens in a new tab); a multiselect's options a line each; anything else is the plain text it was. */
 export function linkedValue(def: CatalogField, value: MethodologyValue | undefined, plain: string): ReactNode {
+  if (def.kind === "multiselect" && Array.isArray(value) && value.length) {
+    // One chosen option per line, each with the company's wording where it was saved.
+    return value.map((option, index) => (
+      <span key={index} className="s1-mb-line">
+        {valueText([option] as MethodologyValue)}
+      </span>
+    ));
+  }
   if (!def.link || value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return plain;
   const url = typeof value.url === "string" ? value.url : "";
   if (!url || !SAFE_LINK.test(url)) return plain;
@@ -301,11 +312,17 @@ function ValueEditor({
       : []
   );
   const [ownOption, setOwnOption] = useState("");
+  // Wording saved with an option comes back if the option is unticked and ticked again: only "Other" has a box to retype it in.
+  const savedWording = (option: string) => {
+    const hit = Array.isArray(start) ? start.find((e) => e !== null && typeof e === "object" && !Array.isArray(e) && e.option === option) : undefined;
+    return hit !== null && typeof hit === "object" && !Array.isArray(hit) ? valueText(hit.wording as MethodologyValue) : "";
+  };
   const toggle = (option: string) =>
     setPicks((all) => {
       if (all.some((p) => p.option === option)) return all.filter((p) => p.option !== option);
       // "None" and "Not stated" stand alone: choosing one clears the others, and choosing another clears it.
-      return isStandalone(option) ? [{ option, wording: "" }] : [...all.filter((p) => !isStandalone(p.option)), { option, wording: "" }];
+      const pick = { option, wording: savedWording(option) };
+      return isStandalone(option) ? [pick] : [...all.filter((p) => !isStandalone(p.option)), pick];
     });
   const addOwn = () => {
     const text = ownOption.trim();
@@ -406,7 +423,7 @@ function ValueEditor({
                     <input className="s1-checkbox" type="checkbox" aria-label={`${option}: ${def.label}`} checked={Boolean(pick)} onChange={() => toggle(option)} /> {option}
                   </span>
                 </label>
-                {pick && !isStandalone(option) ? (
+                {pick && option === OTHER_OPTION ? (
                   <input
                     className="s1-input"
                     aria-label={`Company's wording for ${option}: ${def.label}`}
@@ -1034,7 +1051,7 @@ export function FieldRow({
             {itemLabel(def)}
           </th>
           <td className="s1-mb-valuecell">
-            {selectNode ? valueCell : editable(<ClampText>{valueCell}</ClampText>)}
+            {selectNode ? valueCell : editable(def.kind === "multiselect" ? <span className="s1-mr-value">{valueCell}</span> : <ClampText>{valueCell}</ClampText>)}
             {skipNote}
           </td>
           <td className="s1-mb-actionscell">
