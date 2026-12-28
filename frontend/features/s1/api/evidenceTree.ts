@@ -10,7 +10,7 @@ import type { RecordQualityFlag } from "./recalculation";
  * GET /engagements/{id}/calculation-lines/{line_key}/schedule.
  */
 
-export type AnchorKind = "facility" | "vehicle_group" | "company";
+export type AnchorKind = "facility" | "vehicle_group" | "company" | "custom";
 
 export interface CalculationLine {
   key: string;
@@ -209,6 +209,8 @@ export interface EvidenceTree {
   vehicle_groups?: { anchor_id: string; label: string; fuel: string }[];
   /** The anchor id a contractual line uses (its anchor_kind is "company"). */
   anchors_for_contractual?: string;
+  /** Set when new summary documents arrived after a line suggestion ran (PRO-97). */
+  line_suggestion?: { state: "ask" } | null;
   facilities: { facility_id: string; name: string; address?: string; pendingFromRequests?: number }[];
   lines: CalculationLine[];
   /** Withdrawn, duplicate or superseded documents: filed nowhere. */
@@ -525,7 +527,19 @@ const lines = (engagementId: string) => `/engagements/${encodeURIComponent(engag
 export function createEvidenceLine(engagementId: string, entry: EvidenceLineSetting): Promise<LineAnswer> {
   const { key: _key, scope: _scope, level2: _level2, created_by: _by, created_at: _at, ...fields } = entry;
   void [_key, _scope, _level2, _by, _at];
-  return api<LineAnswer>(lines(engagementId), { method: "POST", body: fields });
+  // The server makes the id of a line the reviewer names, and refuses one sent with it.
+  const body = fields.anchor_kind === "custom" ? { ...fields, anchor_id: undefined } : fields;
+  return api<LineAnswer>(lines(engagementId), { method: "POST", body });
+}
+
+/** Asks Sustentra's AI to suggest the calculation lines again (PRO-97). The run is in the background. */
+export function suggestEvidenceLines(engagementId: string): Promise<{ state: "started" | "joined" }> {
+  return api(`${lines(engagementId)}/suggest`, { method: "POST" });
+}
+
+/** "Not now": the question is not asked again until another summary document arrives. */
+export function dismissLineSuggestion(engagementId: string): Promise<{ line_suggestion: null }> {
+  return api(`${lines(engagementId)}/suggest/dismiss`, { method: "POST" });
 }
 
 export function renameEvidenceLine(engagementId: string, lineKey: string, label: string): Promise<LineAnswer> {

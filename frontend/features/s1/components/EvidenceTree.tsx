@@ -20,6 +20,8 @@ import {
   type CalculationFamily,
   type CalculationLine,
   type EvidenceLineSetting,
+  dismissLineSuggestion,
+  suggestEvidenceLines,
   type EvidenceTab,
   type EvidenceTree as EvidenceTreeData,
   type Placement,
@@ -219,6 +221,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   const [problem, setProblem] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  // The tree whose "suggest the lines again?" question was already answered or closed here.
+  const [asked, setAsked] = useState<EvidenceTreeData | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
   const [placing, setPlacing] = useState<string | null>(null);
   const [placeProblem, setPlaceProblem] = useState<{ documentId: string; message: string } | null>(null);
@@ -393,7 +397,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const scope = pathLabels.scopes.get(line.scope);
     const category = pathLabels.categories.get(line.category);
     if (!scope || !category || !line.level2_label || !line.label) return treeLineTitle(line);
-    return [scope, category, line.level2_label, ...(line.anchor_kind === "company" ? [] : [line.label])].join(" › ");
+    return [scope, category, line.level2_label, ...(line.category === "contractual" && line.anchor_kind === "company" ? [] : [line.label])].join(" › ");
   }
 
   /** The folders of Block 1; empty on an older server. */
@@ -716,9 +720,11 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const manage = props.writesEnabled && !filtered && props.onRenameFuel && props.onDeleteFuel;
     // A company-wide (contractual instrument) line has no Level 3: its documents sit right under the instrument type,
     // which also carries its data point review button. The line itself (its key, its calculation) is unchanged. The
-    // rule is the server's (anchor_kind "company"): a contractual line on a facility keeps its own row.
-    const companyWide = l2.lines.filter((n) => n.line.anchor_kind === "company");
-    const rows = l2.lines.filter((n) => n.line.anchor_kind !== "company");
+    // rule is the server's (anchor_kind "company"): a contractual line on a facility keeps its own row, and so does
+    // the "Company-wide" line of any other category.
+    const flat = (n: (typeof l2.lines)[number]) => category.category === "contractual" && n.line.anchor_kind === "company";
+    const companyWide = l2.lines.filter(flat);
+    const rows = l2.lines.filter((n) => !flat(n));
     const companyDocs = companyWide.filter((n) => n.documents.length);
     return (
       <Fold
@@ -1144,6 +1150,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             done();
           }}
         />
+      ) : null}
+
+      {dialog === null && props.writesEnabled && tree.line_suggestion?.state === "ask" && asked !== tree ? (
+        <SuggestAgainDialog engagementId={engagementId} onError={onError} onDone={() => { setAsked(tree); setReload((n) => n + 1); }} onClose={() => setAsked(tree)} />
       ) : null}
 
       {dialog?.kind === "newLine" || dialog?.kind === "newFuel" ? (
@@ -1722,6 +1732,33 @@ function FolderMoveDialog({
   );
 }
 
+function SuggestAgainDialog({ engagementId, onError, onDone, onClose }: { engagementId: string; onError: OnError; onDone: () => void; onClose: () => void }) {
+  const { busy, error, run } = useSubmit(onError);
+  const answer = (send: (id: string) => Promise<unknown>) =>
+    void run(async () => {
+      await send(engagementId);
+      onDone();
+    });
+  return (
+    <Dialog title="Suggest calculation lines" onClose={onClose} closeDisabled={busy}>
+      <p className="s1-modal__note">New summary documents were added. Do you want Sustentra&apos;s AI to suggest the calculation lines again?</p>
+      {error ? (
+        <p className="s1-modal__note" role="alert">
+          Not saved. {error}
+        </p>
+      ) : null}
+      <div className="s1-modal__actions">
+        <button className="s1-button s1-button--pri" type="button" disabled={busy} onClick={() => answer(suggestEvidenceLines)}>
+          Yes
+        </button>
+        <button className="s1-button" type="button" disabled={busy} onClick={() => answer(dismissLineSuggestion)}>
+          Not now
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 function NewLineDialog({
   dialog,
   tree,
@@ -1746,20 +1783,23 @@ function NewLineDialog({
   const [anchor, setAnchor] = useState("");
   const [name, setName] = useState("");
   const company = category === "contractual";
-  const mobile = category === "mobile";
-  // Mobile lines sit on the vehicle groups from Setup (the server names their ids); the rest on facilities.
+  // The server's `split_by_documents`: these can also be Company-wide or carry a name the reviewer types. Biogenic,
+  // steam, heat and cooling stay per facility.
+  const anyLine = !company && category !== "biogenic" && (category !== "purchased_energy" || (!isFuel && dialog.level2.level2 === "electricity"));
+  const companyAnchor = { id: tree.anchors_for_contractual ?? "company", label: "Company-wide", kind: "company" as const };
+  const facilities = engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ id: f.facilityId, label: f.name, kind: "facility" as const }));
   const anchors = company
-    ? [{ id: tree.anchors_for_contractual ?? "company", label: "Company-wide" }]
-    : mobile
-      ? (tree.vehicle_groups ?? []).map((g) => ({ id: g.anchor_id, label: g.label }))
-      : engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ id: f.facilityId, label: f.name }));
-  const anchorKind = company ? "company" : mobile ? "vehicle_group" : "facility";
+    ? [companyAnchor]
+    : anyLine
+      ? [companyAnchor, ...facilities, { id: "custom", label: "Type a name", kind: "custom" as const }]
+      : facilities;
   const chosen = company ? anchors[0] : anchors.find((a) => a.id === anchor);
+  const typed = chosen?.kind === "custom";
   const level2Label = isFuel ? fuel.trim() : dialog.level2.label;
-  const ready = Boolean(chosen && level2Label);
+  const ready = Boolean(chosen && level2Label && (!typed || name.trim()));
   // A line this fuel already has at that anchor (a new fuel is checked by the server).
   const exists =
-    ready && !isFuel && tree.lines.some((l) => l.category === category && l.level2 === dialog.level2.level2 && l.anchor_id === chosen!.id);
+    ready && !isFuel && !typed && tree.lines.some((l) => l.category === category && l.level2 === dialog.level2.level2 && l.anchor_id === chosen!.id);
   const title = isFuel ? "New fuel" : `New calculation line in ${dialog.level2.label}`;
 
   const dialogIcon = isFuel ? <IconPlus size={18} /> : undefined;
@@ -1769,7 +1809,7 @@ function NewLineDialog({
     return (
       <Dialog title={title} icon={dialogIcon} context={dialogContext} onClose={onCancel} closeDisabled={busy}>
         <p className="s1-modal__note">
-          {mobile ? "Add a vehicle group in Engagement setup first. A line needs a vehicle group to sit on." : "Accept the company's facility list in Methodology review first, then add the line."}
+          Accept the company&apos;s facility list in Methodology review first, then add the line.
         </p>
         <div className="s1-modal__actions">
           {onOpenSetup ? (
@@ -1795,25 +1835,25 @@ function NewLineDialog({
       ) : null}
       {company ? null : (
         <label className="s1-modal__field">
-          <span>{mobile ? "Vehicle group" : "Facility"}</span>
+          <span>Facility</span>
           <Dropdown
-            ariaLabel={mobile ? "Vehicle group" : "Facility"}
+            ariaLabel="Facility"
             value={anchor}
             onChange={setAnchor}
             options={[{ value: "", label: "Choose one" }, ...anchors.map((a) => ({ value: a.id, label: a.label }))]}
           />
         </label>
       )}
-      {/* A contractual line has no row of its own on the page, so there is no name to give it. */}
-      {company ? null : (
+      {/* A Company-wide line is always called that, so there is no name to give it. */}
+      {company || chosen?.kind === "company" ? null : (
         <label className="s1-modal__field">
-          <span>Line name <span className="s1-optional">Optional</span></span>
-          <input className="s1-input" value={name} placeholder={chosen?.label ?? ""} onChange={(e) => setName(e.target.value)} />
+          <span>Line name {typed ? null : <span className="s1-optional">Optional</span>}</span>
+          <input className="s1-input" value={name} placeholder={typed ? "" : (chosen?.label ?? "")} onChange={(e) => setName(e.target.value)} />
         </label>
       )}
       {exists ? (
         <p className="s1-modal__note" role="alert">
-          That line already exists. Pick another {mobile ? "vehicle group" : "facility"}.
+          That line already exists. Pick another facility.
         </p>
       ) : null}
       {error ? (
@@ -1833,9 +1873,9 @@ function NewLineDialog({
                   scope: dialog.scope,
                   category,
                   level2_label: level2Label,
-                  anchor_kind: anchorKind,
-                  anchor_id: chosen!.id,
-                  label: name.trim() || chosen!.label,
+                  anchor_kind: chosen!.kind,
+                  anchor_id: typed ? "" : chosen!.id,
+                  label: chosen!.kind === "company" ? chosen!.label : name.trim() || chosen!.label,
                 },
                 isFuel
               )
