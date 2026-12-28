@@ -11,11 +11,13 @@ import pytest
 from backend.app.reference.emission_factor_loader import EmissionFactorNotFoundError, emission_factor_source
 from backend.app.services import ef_source
 from backend.app.services.calc_trace._line import reference_source
+from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.conftest import one_line_per_facility
-from backend.tests.methodology_gate_support import HUB
-from backend.tests.services.calc_trace.recalc_scenarios import REGIONS
+from backend.tests.methodology_gate_support import HUB, ef_accepted
+from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.test_calculation_lines import KC, STL
+from backend.tests.services.test_engagement_recalculation_service import _own
 from backend.tests.services.test_egrid_source import (EGRID, GREEN_E, LB_PER_T, LOCATION, MARKET, MWH, STEAM,
                                                       electricity, run)
 
@@ -135,3 +137,18 @@ def test_a_green_e_mention_beside_another_source_maps_as_before() -> None:
     assert ef_source.normalise("EPA Hub 2025 and Green-e residual mix") == HUB
     assert ef_source.normalise("Green-e and DESNZ") is None
     assert ef_source.normalise("Green-e residual mix") == GREEN_E
+
+
+@pytest.mark.parametrize("s1", [(GREEN_E,), (EGRID,), (GREEN_E, HUB), ("epa_40cfr98_subpart_c", GREEN_E)])
+def test_a_source_with_no_fuel_factors_accepted_for_scope_1_never_crashes_or_invents_one(s1: tuple[str, ...]) -> None:
+    store = mixed_store()
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "settings": {"facilities": [KC, STL], "recalculation": {"grid_regions": REGIONS,
+                                                                          "vehicle_groups": [GROUP_ROAD]}},
+                  "methodology_ef_sources": ef_accepted(s1=s1)}
+    response = EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, None, with_traces=True)
+    json.dumps(response, allow_nan=False)
+    scope_1 = response["scope_totals"]["scope1"]
+    if len(s1) == 1:
+        assert scope_1 is None or scope_1["total_co2e"] is None

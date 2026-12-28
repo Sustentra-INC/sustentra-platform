@@ -397,3 +397,17 @@ def test_gas_names_are_worded_as_the_gwp_file_words_them() -> None:
     for gas, name in (("PFC-318", "PFC-C-318 (PFC-318)"), ("PFC-31-10", "PFC-31-10 (n-C4F10)"),
                       ("PFC-41-12", "PFC-41-12 (n-C5F12)"), ("PFC-51-14", "PFC-51-14 (n-C6F14)")):
         assert ref.gwp(gas, source="stationary_combustion").source == f"{loader.GWP_DATABASE}, {name}, AR5"
+
+
+@pytest.mark.parametrize("database", [
+    "40 CFR 98 and eGRID2023", "40 CFR Part 98 Subpart C; eGRID2023", "EPA eGRID2023 / 40 CFR 98",
+    "40 CFR Part 98 (stationary), eGRID (electricity)", "EPA 40 CFR Part 98 Table C-1 and C-2, EPA eGRID 2023"])
+def test_naming_egrid_beside_40_cfr_98_still_reads_as_40_cfr_98(database: str) -> None:
+    """eGRID has no fuel factors: loading it must not empty a Scope 1 figure worked on 40 CFR 98."""
+
+    assert ef_source.normalise(database) == "epa_40cfr98_subpart_c"
+    assert not ef_source.names_several(database)
+
+
+def test_egrid_alone_reads_as_egrid() -> None:
+    assert ef_source.normalise("eGRID2023") == ef_source.EGRID

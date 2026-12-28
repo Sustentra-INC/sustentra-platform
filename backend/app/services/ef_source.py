@@ -96,8 +96,8 @@ def _families(text: str) -> set[str]:
     """Which families of source the text names, for the mapping: ``cfr``, ``hub``, ``egrid``, ``green_e``, ``uk``. Only a
     source whose values are loaded can make text ambiguous: a mention of a family that is not loaded yet beside a
     loaded one is ignored, so text that mapped before still maps the same, and so is a residual mix mention beside
-    another source. An eGRID mention beside the Hub or Green-e
-    is not another source (both describe themselves by it)."""
+    another source. An eGRID mention beside the Hub or Green-e is not another source (both describe themselves by it),
+    nor beside 40 CFR 98 (fuels; eGRID has electricity only)."""
 
     found = set()
     if _CFR.search(text):
@@ -108,7 +108,7 @@ def _families(text: str) -> set[str]:
         found.add("green_e")
     if _UK.search(text):
         found.add("uk")
-    if _EGRID.search(text) and not found & {"hub", "green_e"}:
+    if _EGRID.search(text) and not found & {"hub", "green_e", "cfr"}:
         found.add("egrid")
     loaded = {f for f in found if f not in _FAMILY_SOURCE or is_available(_FAMILY_SOURCE[f])}
     if len(found) > 1:

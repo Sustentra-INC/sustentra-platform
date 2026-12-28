@@ -1,5 +1,13 @@
 # Changelog
 
+## The 2025 Green-e residual mix is loaded (PRO-154, 28 Dec 2026)
+
+No migration, no new route, field or flag. **No figure moves for an engagement that has not accepted Green-e**, and no company wording names a different source than before.
+
+- `ef_sources` (`GET /reference/recalculation`): `green_e_residual_mix_2025` is `available: true` (`dataset`, `source_file`, `source_sha256`, `stationary_fuel_count` 0). It is the "Adjusted System Mix" rate of the 27 eGRID subregions, lb CO2 per MWh. A factor is cited "2025 Green-e Residual Mix Emissions Rates (2023 Data), page 2, row 4" (PDF page, row of that page's table).
+- With Green-e accepted for Scope 2, market-based electricity not covered by certificates reads it alone: CO2 has a figure; CH4, N2O and the CO2e total are `null` (never 0, never eGRID's), flag `no_residual_mix_factor`, and so are the Scope 2 market-based and market-based inventory totals. Certificates covering everything give 0. Location-based never reads it. A region picked on a line moves the residual rate with it. A region it has no rate for ("US Average") stays `null`.
+- It is never a calculation line's source: not in a line's `ef_source` choice or in `ef_sources.options`. Green-e accepted with no location source (Hub or eGRID2023) leaves electricity empty.
+
 ## eGRID2023 electricity factors are loaded (28 Dec 2026)
 
 No migration, no new route, field or flag. **No figure moves for an engagement that has not accepted eGRID2023.** One that already had it accepted for Scope 2 now gets figures where they were empty.

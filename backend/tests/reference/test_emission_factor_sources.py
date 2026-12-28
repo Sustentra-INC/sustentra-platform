@@ -127,8 +127,8 @@ def _cells_by_row(path: Path, wanted: set[int]) -> dict[int, list]:
 
 
 # --- sources by id ------------------------------------------------------------------------
-def test_four_sources_are_loadable_by_id() -> None:
-    assert emission_factor_source_ids() == ["epa_ghg_hub_2025", "egrid_2023", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"]
+def test_five_sources_are_loadable_by_id() -> None:
+    assert emission_factor_source_ids() == ["epa_ghg_hub_2025", "green_e_residual_mix_2025", "egrid_2023", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"]
     assert DEFAULT_SOURCE_ID == "epa_ghg_hub_2025"
     # PRO-7 A1: Hub 2024 and Subpart C are retired: they load by id but the list does not offer them.
     listed = {s["id"]: s for s in emission_factor_sources()}

@@ -142,7 +142,7 @@ def test_reference_lists_the_input_choices(act_as) -> None:
     # PRO-7 A1: Claire's four sources (retired ones are not offered); edition is deprecated (the Year column is dropped), the source's year
     assert not any("default" in s for s in body["ef_sources"])
     assert [(s["id"], s["available"]) for s in body["ef_sources"]] == [
-        ("epa_ghg_hub_2025", True), ("green_e_residual_mix_2025", False),
+        ("epa_ghg_hub_2025", True), ("green_e_residual_mix_2025", True),
         ("egrid_2023", True), ("desnz_ghg_conversion_2026", False)]
     assert [s["edition"] for s in body["ef_sources"]] == ["2025", "2025", "2023", "2026"]  # deprecated, never empty
     hub = body["ef_sources"][0]

@@ -136,8 +136,9 @@ def test_an_accepted_green_e_never_falls_back_to_egrid(s2: tuple[str, ...]) -> N
     response = run(s2)
     assert response["categories"][LOCATION]["total_co2e"] > 0
     market = response["categories"][MARKET]
-    if GREEN_E in s2:  # its values are not loaded: no figure, never eGRID's in its place
-        assert set(market["total_mass_t"].values()) == {None}
+    if GREEN_E in s2:  # Green-e gives CO2 only (its own, on NYUP and RFCE), never eGRID's CH4 or N2O in their place
+        assert market["total_mass_t"]["CO2"] == pytest.approx((1200 * 242.11 + 800 * 596.97) / LB_PER_T)
+        assert market["total_mass_t"]["CH4"] is None and market["total_mass_t"]["N2O"] is None
     else:
         assert market["total_mass_t"] == pytest.approx(response["categories"][LOCATION]["total_mass_t"])
 
