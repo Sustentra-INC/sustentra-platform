@@ -1030,7 +1030,8 @@ class _Builder:
                      before: Mapping[str, Mapping[str, Any]], applied: list[dict[str, Any]]
                      ) -> dict[tuple[str, str], dict[str, Mapping[str, Any]]]:
         heat = self._heat_context(bucket, out) if family == "stationary" else None
-        return parts.assigned(before, applied, subs, (heat["fuel"], heat["unit"]) if heat else None)
+        calculated = [(r["fuel"], r["base_unit"]) for r in out["step1"].get("runs") or [] if r.get("calculated")]
+        return parts.assigned(before, applied, subs, (heat["fuel"], heat["unit"]) if heat else None, calculated)
 
     @staticmethod
     def _read_by(sub: tuple[str, ...], new: Mapping[str, Mapping[str, Any]],

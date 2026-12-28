@@ -423,10 +423,10 @@ def is_heat_stream(stream: str) -> bool:
 
 
 def assigned(records: Mapping[str, Mapping[str, Any]], applied: list[dict[str, Any]], subs: list[tuple[str, ...]],
-             heat: Part | None) -> dict[Part, dict[str, Mapping[str, Any]]]:
+             heat: Part | None, calculated: list[Part]) -> dict[Part, dict[str, Mapping[str, Any]]]:
     """Each part's share of the decisions saved before parts were named that count now (``applied``, PRO-132), by the
-    part they count on: a heat content its own, the whole line's and a record's every part, any other the part
-    calculated before the heat content."""
+    part they count on: a heat content its own, the whole line's and a record's every part, any other the part it was
+    stored with while that is calculated, else the part calculated before the heat content."""
 
     every = [(s[0], s[1]) for s in subs]
     working = next((p for p in every if p != heat), every[0])
@@ -452,7 +452,9 @@ def assigned(records: Mapping[str, Mapping[str, Any]], applied: list[dict[str, A
         elif target_id.startswith("activity.total/") or (is_whole(target, target_id) and not target_id.startswith("gwp.")):
             held = every
         else:
-            held = [working]
+            stored = None if target_id.startswith("gwp.") else sources.part_of(record)
+            mine = [p for p in every if p == stored and (not calculated or p in calculated)]
+            held = mine or [working]
         for part in held:
             out[part][stream] = record
     return out
