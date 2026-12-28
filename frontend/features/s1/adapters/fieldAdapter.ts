@@ -10,6 +10,7 @@ export interface BackendExtractionCandidateLike {
   record_index?: number | null;
   display_label: string;
   raw_value?: string | number | boolean | null;
+  read_at?: string | null;
   /** A converted second quantity: the unit word the bill prints for it. */
   printed_unit?: string;
   normalized_value: string | number | boolean | null;
@@ -114,6 +115,8 @@ export function encodeReviewCandidateToken(candidate: BackendExtractionCandidate
     confidence: candidate.confidence ?? null,
     source_reference: candidate.source_reference ?? null,
     validation_flags: candidate.validation_flags ?? [],
+    // which read the page shows: the server keeps it with the decision (PRO-135)
+    ...(candidate.read_at ? { read_at: candidate.read_at } : {}),
   });
   return utf8ToBase64(payload);
 }

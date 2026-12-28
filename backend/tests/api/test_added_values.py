@@ -341,7 +341,8 @@ def test_the_candidate_is_the_reads_own_never_the_clients(env: Env, client: Test
     response = client.post(URL, json={"field_name": "activity_quantity", "value": "5", "candidate": {"candidate_id": "x"}})
     assert response.status_code == 422  # unknown key
     ok = add(client, location=None).json()
-    assert ok["candidate_snapshot"] == candidate_of(env.items[1])  # a single-record bill: no record index to carry
+    # a single-record bill: no record index to carry; the read it was added on is named
+    assert ok["candidate_snapshot"] == {**candidate_of(env.items[1]), "read_at": "2026-01-01T00:00:00+00:00"}
 
 
 # --- who may -----------------------------------------------------------------------------------------------------

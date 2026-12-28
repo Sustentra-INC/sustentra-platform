@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from backend.app.services.read_trail import with_read_trail
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
     materiality_tolerance,
@@ -56,7 +57,7 @@ class FakeStore:
         return [d for d in self.documents if d["engagement_id"] == engagement_id]
 
     def list_extraction_results_by_document(self, document_id: str) -> list[dict]:
-        return self.results.get(document_id, [])
+        return with_read_trail(self.results.get(document_id, []))  # as the pipeline service gives them
 
     def list_by_document(self, document_id: str) -> list[dict]:
         return self.reviews.get(document_id, [])

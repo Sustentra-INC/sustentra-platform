@@ -103,7 +103,7 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     await expect(boundary.getByLabel("Facility name")).toHaveCount(1);
     await expect(boundary.getByLabel("Facility name")).toHaveValue(FACILITY);
     await expect(boundary.getByRole("button", { name: WORKBOOK_NAME, exact: true })).toBeVisible();
-    await expect(boundary.getByRole("button", { name: "Add a facility", exact: true })).toBeVisible();
+    await expect(boundary.getByRole("button", { name: "Add facility", exact: true })).toBeVisible();
     // The grid region shows for every facility; the address is kept, not shown.
     await expect(boundary.getByRole("button", { name: /Grid region/ })).toHaveText("Not set");
     await expect(boundary.getByLabel("Street address")).toHaveCount(0);
