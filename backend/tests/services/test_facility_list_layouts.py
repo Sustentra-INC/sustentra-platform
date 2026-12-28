@@ -29,7 +29,7 @@ def read(sheets: dict[str, Rows], existing: list[dict[str, Any]] | None = None) 
             for c, text in enumerate(row, start=1):
                 if text:
                     grid.add(sheet, r, c, text)
-    return facility_list.suggest([], facility_tables.from_grid(grid, "doc-1", "Inventory.xlsx", OURS), [], existing or [])
+    return facility_list.suggest([], facility_tables.from_grid(grid, "doc-1", "Inventory.xlsx", OURS), existing or [])
 
 
 def check(sheets: dict[str, Rows], listed: list[str], excluded: list[str], unread: int = 0) -> None:
@@ -310,15 +310,12 @@ def test_500_facilities_with_several_numbers_fit_and_a_longer_list_is_never_cut(
 
 def test_an_accepted_list_stands_while_the_documents_are_gone() -> None:
     now = read({"Sites": [H, K]})
-    nothing = facility_list.suggest([], [], [], [])
-    names = facility_list.suggest([], [], facility_list.from_entities({"entity:a": {"suggestion": {
-        "value": {"facilities": ["Boston"], "included": "Yes"}}}}), [])
-    accepted = {"facilityList": {"signature": now["signature"], "names_only": False}}
-    changed = {"facilityList": {"signature": "older", "names_only": False}}
+    nothing = facility_list.suggest([], [], [])
+    accepted = {"facilityList": {"signature": now["signature"]}}
+    changed = {"facilityList": {"signature": "older"}}
     assert facility_list.state_of(now, {}) == "pending" and facility_list.state_of(nothing, {}) == "none"
     assert facility_list.state_of(now, accepted) == "accepted" and facility_list.state_of(now, changed) == "pending"
-    for left in (nothing, names):
-        assert facility_list.state_of(left, changed) == "accepted"
+    assert facility_list.state_of(nothing, changed) == "accepted"
 
 
 @pytest.mark.parametrize(("document_id", "is_list", "held"), [("gave", False, True), ("new", True, True), ("other", False, False)])
@@ -335,9 +332,11 @@ def test_only_a_facility_list_or_a_file_that_gave_facilities_holds_back_an_updat
 
 @pytest.mark.parametrize(("share", "expected"), [(50, 40.0), (0, 0), (100, 100), (None, None)])
 def test_a_share_that_was_the_joint_ventures_follows_a_change_in_the_document(share: Any, expected: Any) -> None:
-    old = {"facilityId": "F1", "name": KENT, "jointVenturePct": 50.0, **({} if share is None else {"sharePct": share})}
+    old = {"facilityId": "F1", "name": KENT, "jointVenturePct": 50.0, "sharePct": 50,
+           **({} if share is None else {"controlShare": {"approach": "Financial Control", "pct": share}})}
     found = read({"Sites": [[*H, "Ownership %"], [*K, "40%"]]}, [old])["facilities"][0]
-    assert found["jointVenturePct"] == 40.0 and found.get("sharePct") == expected
+    assert found["jointVenturePct"] == 40.0 and (found.get("controlShare") or {}).get("pct") == expected
+    assert found["sharePct"] == 50  # the Equity Share % is the reviewer's own
 
 
 # --- what the reviewer did stays ---------------------------------------------------------------------------------------
@@ -347,7 +346,7 @@ def after(settings: dict[str, Any], sheets: dict[str, Rows], **more: Any) -> dic
         for r, row in enumerate(rows, start=1):
             for c, text in enumerate(row, start=1):
                 grid.add(sheet, r, c, text)
-    return facility_list.suggest([], facility_tables.from_grid(grid, "doc-1", "Inventory.xlsx", OURS), [],
+    return facility_list.suggest([], facility_tables.from_grid(grid, "doc-1", "Inventory.xlsx", OURS),
                                  **facility_list.reviewer_of(settings), **more)
 
 

@@ -318,13 +318,13 @@ def test_a_joint_venture_share_changed_in_the_document_can_be_accepted(monkeypat
     eid = create()["id"]
     approach(eid, "Financial Control")
     signature, chosen = chosen_of(eid)
-    chosen[2]["sharePct"] = 50
+    chosen[2]["controlShare"] = {"approach": "Financial Control", "pct": 50}
     saved(patch(eid, facilityDraft={"signature": signature, "facilities": chosen}))
     assert send(eid, signature, chosen).status_code == 200
     monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: rows(40.0))
     signature, chosen = chosen_of(eid)
     assert send(eid, signature, chosen).status_code == 200
-    assert facilities_of(eid)[2]["sharePct"] == facilities_of(eid)[2]["jointVenturePct"] == 40
+    assert facilities_of(eid)[2]["controlShare"]["pct"] == facilities_of(eid)[2]["jointVenturePct"] == 40
 
 
 def test_a_new_engagement_cannot_claim_an_accepted_list() -> None:
@@ -387,7 +387,7 @@ def test_two_sites_with_one_name_are_accepted_and_a_row_that_is_unread_is_named(
     assert set(asked) == {True} and found["excluded"] == []  # typed as the facility list: every row of it is read or named
     assert (found["unread"], found["unread_rows"]) == (1, [{"file_name": "Sites.xlsx", "count": 1, "rows": ["As of Right Mall"]}])
     signature, chosen = chosen_of(eid)
-    chosen[-1]["sharePct"] = 0
+    chosen[-1]["controlShare"] = {"approach": "Operational Control", "pct": 0}
     names = [f["name"] for f in chosen]
     assert {"Warehouse (1 A St)", "Warehouse (2 B St)"} < set(names) and len({f["facilityId"] for f in chosen}) == len(chosen)
     saved(patch(eid, facilityDraft={"signature": signature, "facilities": chosen}))
@@ -446,7 +446,7 @@ def test_an_accept_with_a_stale_signature_or_a_share_the_approach_does_not_allow
     approach(eid, "Operational Control")
     signature, chosen = chosen_of(eid)
     assert send(eid, "stale", chosen).json()["detail"]["code"] == "facility_list_changed"
-    halved = [{**chosen[0], "sharePct": 50}, chosen[1]]
+    halved = [{**chosen[0], "controlShare": {"approach": "Operational Control", "pct": 50}}, chosen[1]]
     saved(patch(eid, facilityDraft={"signature": signature, "facilities": halved}))
     half = send(eid, signature, halved)
     assert half.status_code == 409 and half.json()["detail"]["code"] == "facility_share_not_allowed"
@@ -476,7 +476,7 @@ def accept_now(eid: str) -> dict[str, dict[str, Any]]:
 def with_region_and_share(eid: str) -> dict[str, Any]:
     """The one accepted facility, with a region and a share of the reviewer's, accepted again."""
 
-    saved(patch(eid, facilities=[{**facilities_of(eid)[0], "gridRegion": "NWPP", "sharePct": 0}]))
+    saved(patch(eid, facilities=[{**facilities_of(eid)[0], "gridRegion": "NWPP", "controlShare": {"approach": "Operational Control", "pct": 0}}]))
     assert send(eid, None, facilities_of(eid)).status_code == 200
     return facilities_of(eid)[0]
 
@@ -500,8 +500,8 @@ def test_a_new_list_never_gives_a_site_the_id_the_share_or_the_region_of_another
     workbook(monkeypatch, RENO_SITE, *([KENT_SITE] if both else []))
     now = accept_now(eid)
     assert set(now) == {AT_KENT, AT_RENO}  # the accepted site stays, whether the new list has it or not
-    assert {k: now[AT_KENT].get(k) for k in ("facilityId", "gridRegion", "sharePct")} == {k: kent[k] for k in ("facilityId", "gridRegion", "sharePct")}
-    assert now[AT_RENO]["facilityId"] != kent["facilityId"] and not {"gridRegion", "sharePct"} & set(now[AT_RENO])
+    assert {k: now[AT_KENT].get(k) for k in ("facilityId", "gridRegion", "controlShare")} == {k: kent[k] for k in ("facilityId", "gridRegion", "controlShare")}
+    assert now[AT_RENO]["facilityId"] != kent["facilityId"] and not {"gridRegion", "controlShare"} & set(now[AT_RENO])
 
 
 def test_a_removed_site_does_not_come_back_under_the_id_of_another(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -594,7 +594,7 @@ def test_a_page_opened_before_the_list_changed_never_gives_its_value_to_another_
     # renamed, and another site typed in under the old name
     saved(patch(eid, facilities=[{**facilities_of(eid)[0], "name": "Kent WH"}, new]))
     now = save_old_page()
-    kept = {"facility-warehouse"} if saved_by == "id" else set()  # by the old name it is asked again, for each site
+    kept = {"facility-warehouse"}  # what is stored for the site stays its own, and the new one is asked
     assert set(now["steam_heat_content"]) == set(now["grid_regions"]) == {*kept, "Truro"}
     assert set(figures(eid, ("facility-new", "CT-S2-THERMAL", steam(1000)), ("facility-warehouse", "CT-S2-THERMAL", steam(1000)))) == kept
     # the first removed: neither its name nor its id comes back
@@ -629,3 +629,84 @@ def test_a_list_with_a_line_that_could_be_a_site_says_so_and_can_be_accepted(mon
     approach(eid, "Operational Control")
     assert listing(eid)["unread_rows"] == [{"file_name": "Sites.xlsx", "count": 3, "rows": ["Total, 98032", "Warehouse", "Quillfern Packaging Troy"]}]
     assert list(accept_now(eid)) == ["Warehouse"]
+
+
+@pytest.mark.parametrize("gone", ["renamed", "removed"])
+def test_a_page_opened_before_the_list_changed_changes_no_saved_input_of_a_facility(monkeypatch: pytest.MonkeyPatch, gone: str) -> None:
+    """It holds a value under a name no facility has any more: that name's next site must be asked, not given the value."""
+
+    documents_now(monkeypatch)
+    kent, depot = ({"facilityId": f"facility-{n.lower()}", "name": n, "added": True} for n in ("Kent", "Depot"))
+    eid = create(settings={"facilities": [kent, depot], "recalculation": {
+        "steam_heat_content": {"Depot": 1100}, "grid_regions": {"Kent": "SRMW"}}})["id"]
+    page = call("GET", f"{BASE}/{eid}", "a_member").json()
+    assert page["settings"]["recalculation"]["steam_heat_content"] == {"Depot": 1100}
+    saved(patch(eid, facilities=[kent, *([{**depot, "name": "Depot North"}] if gone == "renamed" else [])]))
+    saved(patch(eid, recalculation={"steam_heat_content": {}, "grid_regions": {"facility-kent": "NWPP"}}))  # chosen since
+    for made_from in ({"facilities_rev": page["facilities_rev"]}, {}):  # and a page that names no version
+        sent = {**{k: v for k, v in page["settings"].items() if k != "facilities"}, "assuranceLevel": f"L{len(made_from)}"}
+        sent["recalculation"] = {**sent["recalculation"], "fuel_choices": {"diesel": "diesel"}}
+        now = saved(call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": sent, **made_from}))
+        assert now["recalculation"]["grid_regions"] == {"facility-kent": "NWPP"} and not now["recalculation"]["steam_heat_content"]
+        assert now["assuranceLevel"] == f"L{len(made_from)}" and now["recalculation"]["fuel_choices"] == {"diesel": "diesel"}
+    new = {"facilityId": "facility-new", "name": "Depot", "added": True}
+    saved(patch(eid, facilities=[*facilities_of(eid), new]))
+    assert figures(eid, ("facility-new", "CT-S2-THERMAL", steam(1000))) == {}
+
+
+@pytest.mark.parametrize("documents_say", ["entity rows", "only a facility that is out"])
+@pytest.mark.parametrize("before", ["never accepted", "accepted before the lists"])
+def test_a_facility_in_use_is_never_dropped_when_no_document_lists_facilities(
+        monkeypatch: pytest.MonkeyPatch, documents_say: str, before: str) -> None:
+    """The present facilities stay, editable, with one Accept, and so do their bills' figures."""
+
+    out = documents_say == "only a facility that is out"
+    documents_now(monkeypatch)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: [RENO] if out else [])
+    held = [{"facilityId": "F1", "name": "Kent Cannery", "gridRegion": "NWPP"}, {"facilityId": "F9", "name": "Hill Office", "gridRegion": "NWPP"},
+            {"facilityId": "F10", "name": "Troy", "gridRegion": "NYUP", "added": True}]
+    eid = create(settings={"facilities": held[:1] if before != "never accepted" else held})["id"]
+    approach(eid, "Operational Control")
+    if before != "never accepted":  # the later two typed in after the shares were accepted
+        assert accept(eid).status_code == 200
+        saved(patch(eid, facilities=held))
+    if not out:
+        suggest(eid, "entity:abcdef0123", {**SUGGESTION, "value": {"name": "Acme", "facilities": ["Kent Cannery", "Boston"], "included": "Yes"}})
+    bills = [(f["facilityId"], "CT-S2-ELEC", _elec(100, f["name"], "")) for f in held]
+    figure = figures(eid, *bills)
+    assert set(figure) == {"F1", "F9", "F10"} and all(figure.values())
+    found = listing(eid)
+    assert found["state"] == "none" and found["facilities"] == []
+    assert [e["name"] for e in found["excluded"]] == (["Reno Depot"] if out else [])
+    done = send(eid, found["signature"], facilities_of(eid))
+    assert done.status_code == 200 and done.json()["state"] == "accepted"
+    assert facilities_of(eid) == held and figures(eid, *bills) == figure
+    saved(patch(eid, facilities=[{**held[0], "name": "Kent"}, *held[1:]]))  # still editable
+    assert shares_state(eid) == "pending" and send(eid, "", facilities_of(eid)).status_code == 200
+    assert [f["facilityId"] for f in facilities_of(eid)] == ["F1", "F9", "F10"]
+
+
+def test_a_kept_facility_stays_when_edits_were_saved_and_the_documents_then_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its share was accepted before the lists and no document names it: it is served without a ``source``, as is one added."""
+
+    documents_now(monkeypatch, "Kent Cannery")
+    kept = {"facilityId": "F9", "name": "Salem Works", "gridRegion": "NWPP"}
+    eid = create(settings={"facilities": [{"facilityId": "F1", "name": "Kent Cannery"}]})["id"]
+    documents_now(monkeypatch)
+    approach(eid, "Operational Control")
+    saved(patch(eid, facilities=[*facilities_of(eid), kept]))
+    assert accept(eid).status_code == 200
+    documents_now(monkeypatch, "Kent Cannery")
+    signature, chosen = chosen_of(eid)
+    assert [f["name"] for f in chosen] == ["Kent Cannery", "Salem Works"]
+    added = {"facilityId": "new-1", "name": "Salem Annex", "added": True}
+    chosen[1]["gridRegion"] = "RFCE"
+    saved(patch(eid, facilityDraft={"signature": signature, "facilities": [*chosen, added]}))
+    served = {f["name"]: "source" in f for f in listing(eid)["facilities"]}
+    assert served == {"Kent Cannery": True, "Salem Annex": False, "Salem Works": False}
+    documents_now(monkeypatch, "Kent Cannery", "Kent Plant")
+    signature, chosen = chosen_of(eid)
+    assert send(eid, signature, chosen).status_code == 200
+    now = {f["name"]: f for f in facilities_of(eid)}
+    assert set(now) == {"Kent Cannery", "Kent Plant", "Salem Annex", "Salem Works"}
+    assert (now["Salem Works"]["facilityId"], now["Salem Works"]["gridRegion"]) == ("F9", "RFCE")

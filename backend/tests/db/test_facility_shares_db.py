@@ -11,9 +11,13 @@ import json
 import uuid
 from typing import Any
 
+import pytest
+
+from backend.app.api import recalculation as recalculation_api
 from backend.app.core.security_primitives import hash_token
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     BASE,
+    ORG_A,
     ORG_B,
     _admin,
     call,
@@ -22,6 +26,8 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     seeded,
 )
 from backend.tests.db.test_methodology_review import SUGGESTION, act, no_known_values, review, suggest  # noqa: F401 - no_known_values is an autouse fixture
+
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _service
 
 FACILITIES = [{"facilityId": "F1", "name": "Kent Cannery"}, {"facilityId": "F2", "name": "Kent Plant"}]
 
@@ -109,3 +115,95 @@ def test_the_header_reads_only_the_accepted_boundary_approach() -> None:
                        "VALUES ($1, $2, $3, now(), now() + interval '1 day', now())",
                        other_admin, ORG_B, hash_token(token)))
     assert read(token).status_code == 404
+
+
+OLD_ZERO = [{"facilityId": "facility-hill", "name": "Hill Office", "address": "12 Hill Rd, Kent, WA 98032", "gridRegion": "NWPP",
+             "sharePct": 0}]
+
+
+@pytest.fixture
+def total(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Scope 2 of the recalculation route, for one 827 MWh bill of Hill Office."""
+
+    def read(eid: str) -> float:
+        store = FakeStore()
+        store.add_document("D1", "CT-S2-ELEC", [_elec(827, "Hill Office", "12 Hill Rd, Kent, WA 98032")], eid, str(ORG_A))
+        monkeypatch.setattr(recalculation_api, "_service", lambda: _service(store))
+        answer = call("GET", f"{BASE}/{eid}/recalculation", "a_member")
+        assert answer.status_code == 200, answer.text
+        return float(answer.json()["scope_totals"]["scope2_location"]["total_co2e"])
+
+    return read
+
+
+def hill_office(**stored: float) -> str:
+    eid = create(settings={"facilities": [{**OLD_ZERO[0], **stored}]})["id"]
+    assert call("PATCH", f"{BASE}/{eid}", "a_member", {
+        "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31"}).status_code == 200
+    return str(eid)
+
+
+def choose(eid: str, **changes: Any) -> None:
+    """A change of the one facility, saved as the page saves it."""
+
+    now = call("GET", f"{BASE}/{eid}", "a_member").json()
+    sent = {**now["settings"], "facilities": [{**now["settings"]["facilities"][0], **changes}]}
+    assert call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": sent, "facilities_rev": now["facilities_rev"]}).status_code == 200
+
+
+def row(eid: str) -> tuple[Any, Any]:
+    view = shares_of(eid)
+    return view["rows"][0]["share_pct"], view["state"]
+
+
+def old_accept(eid: str, approach: str, shares: dict[str, float]) -> None:
+    """The record an Accept from before this release left."""
+
+    record = {"approach": approach, "shares": shares, "original": shares, "by": "u1", "at": "2026-12-20T10:00:00.000Z"}
+    asyncio.run(_admin("UPDATE engagements SET settings = jsonb_set(settings, '{facilityShares}', $2::jsonb) WHERE id = $1::uuid",
+                       eid, json.dumps(record)))
+
+
+@pytest.mark.parametrize(("value", "stored"), [("Operational Control", {"sharePct": 0}),
+                                               ("Financial Control", {"sharePct": 0}),
+                                               ("Financial Control", {"sharePct": 40, "jointVenturePct": 40})])
+@pytest.mark.parametrize("before", [None, "Equity Share", "the same approach"])
+def test_a_share_nobody_chose_under_a_control_approach_never_counts(total: Any, value: str, stored: dict[str, float], before: str | None) -> None:
+    eid = hill_office(**stored)
+    full = total(eid)
+    assert full > 0
+    approach(eid, value)
+    if before is not None:  # a list accepted before this release: under Equity Share with that share, or at 100
+        equity = before == "Equity Share"
+        old_accept(eid, before if equity else value, {"facility-hill": float(stored["sharePct"]) if equity else 100.0})
+    assert total(eid) == pytest.approx(full)
+    assert row(eid) == (100.0, "accepted" if before == "the same approach" else "pending")
+    assert accept(eid).status_code == 200  # records what the row shows
+    assert total(eid) == pytest.approx(full) and row(eid) == (100.0, "accepted")
+
+
+@pytest.mark.parametrize(("value", "pct"), [("Operational Control", 0), ("Financial Control", 0), ("Financial Control", 40)])
+def test_a_share_chosen_under_a_control_approach_counts_once_accepted_and_only_under_it(total: Any, value: str, pct: int) -> None:
+    eid = hill_office(sharePct=25, jointVenturePct=40)
+    full = total(eid)
+    approach(eid, value)
+    assert accept(eid).status_code == 200
+    choose(eid, controlShare={"approach": value, "pct": pct})
+    assert total(eid) == pytest.approx(full) and row(eid) == (100.0, "pending")
+    assert accept(eid).status_code == 200
+    assert total(eid) == pytest.approx(full * pct / 100) and row(eid) == (float(pct), "accepted")
+    approach(eid, "Equity Share")  # its own share, as entered, before and after the Accept
+    assert total(eid) == pytest.approx(full * 0.25)
+    assert accept(eid).status_code == 200 and total(eid) == pytest.approx(full * 0.25)
+    for back in ("Operational Control", "Financial Control"):  # and back: nobody chose it under the approach in force now
+        approach(eid, back)
+        assert total(eid) == pytest.approx(full) and row(eid) == (100.0, "pending")
+        assert accept(eid).status_code == 200 and total(eid) == pytest.approx(full)
+
+
+def test_a_share_under_a_control_approach_must_be_well_formed() -> None:
+    eid = create(settings={"facilities": OLD_ZERO})["id"]
+    now = call("GET", f"{BASE}/{eid}", "a_member").json()
+    for bad in (0, {"approach": "Equity Share", "pct": 0}, {"approach": "Operational Control", "pct": 101}, {"pct": 0}, {"approach": [], "pct": 0}):
+        sent = {**now["settings"], "facilities": [{**OLD_ZERO[0], "controlShare": bad}]}
+        assert call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": sent, "facilities_rev": now["facilities_rev"]}).status_code == 422

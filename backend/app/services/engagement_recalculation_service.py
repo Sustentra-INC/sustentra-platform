@@ -529,6 +529,12 @@ def validate_facilities(value: Any) -> None:
         if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
                                   or not math.isfinite(share) or not 0 <= share <= 100):
             raise ValueError(f"facility {facility.get('name')!r}: the share must be a number from 0 to 100")
+        chosen = facility.get("controlShare")  # PRO-121: chosen under a control approach, counts once accepted under it
+        if chosen is not None:
+            pct = chosen.get("pct") if isinstance(chosen, dict) else None
+            if not isinstance(chosen, dict) or set(chosen) != {"approach", "pct"} or (
+                    chosen["approach"] not in consolidation_basis.CONTROL or consolidation_basis.share_pct(pct) is None):
+                raise ValueError(f"facility {facility.get('name')!r}: the share under a control approach is not valid")
         jv = facility.get("jointVenturePct")  # PRO-121: read under Financial Control only
         if jv is not None and (isinstance(jv, bool) or not isinstance(jv, (int, float))
                                or not math.isfinite(jv) or not 0 <= jv <= 100):

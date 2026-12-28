@@ -58,7 +58,7 @@ def test_a_facility_list_is_recognised_by_its_columns(tmp_path: Path, name: str,
     path = write(tmp_path, name, {"Sheet1": rows})
     assert typed(path) == ("classified", LIST)
     grid = facility_tables.grid_of(ParserService().parse_document(path, "D", "R"))
-    found = facility_list.suggest([], facility_tables.from_grid(grid, "D", name), [], [])
+    found = facility_list.suggest([], facility_tables.from_grid(grid, "D", name), [])
     assert [f["name"] for f in found["facilities"]] == ["Dover Plant", "Salem Plant"]
 
 
@@ -110,7 +110,7 @@ def test_no_site_of_a_real_workbook_is_lost(tmp_path: Path) -> None:
                   ["Warehouse", "3 A St", None, None, "Warehouse", "4 A St"], ["Month", "kWh"], ["January", 100], ["Reno Depot", "5 A St"]],
         "More sites": [["Plant", "Address"], ["Troy", "6 A St"]]})
     grid = facility_tables.grid_of(ParserService().parse_document(path, "D", "R"))
-    found = facility_list.suggest([], facility_tables.from_grid(grid, "D", path.name, is_list=True), [])
+    found = facility_list.suggest([], facility_tables.from_grid(grid, "D", path.name, is_list=True))
     assert [f["name"] for f in found["facilities"]] == ["Kent JV", "* Kent plant", "As of Right Mall", "Source: Boise", "Warehouse (3 A St)", "Warehouse (4 A St)"]
     assert found["unread_rows"] == [{"file_name": "Sites.xlsx", "count": 6, "rows": ["Site, Address, Type, Site, Address", "Month, kWh", "January, 100"]}]
     assert [e["text"] for e in facility_tables.from_grid(grid, "D", path.name, is_list=True) if e.get("unread")][3:] == [
@@ -149,7 +149,7 @@ def test_a_hidden_sheet_of_a_real_workbook_is_said_when_it_looks_like_a_facility
     parsed = ParserService().parse_document(path, "D", "R")
     entries = facility_tables.from_grid(facility_tables.grid_of(parsed), "D", path.name, is_list=True)
     entries += facility_tables.hidden_lists(parsed, "D", path.name, True)
-    found = facility_list.suggest([], entries, [], [])
+    found = facility_list.suggest([], entries, [])
     assert [row for group in found["unread_rows"] for row in group["rows"]] == unread
     # the hidden sheet could change what is out of scope, so nobody is left out while it is not read
     assert [f["name"] for f in found["facilities"]] == (["Dover Plant", "Salem Plant"] if unread else ["Dover Plant"])
