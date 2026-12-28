@@ -22,6 +22,7 @@ e.g. a water bill that has meters, CCF and a billing period).
 
 from __future__ import annotations
 
+import bisect
 import copy
 import logging
 import math
@@ -785,6 +786,9 @@ class UsageRecord:
     start: Located | None = None
     end: Located | None = None
     fuel: Located | None = None
+    table_header: int | None = None  # table lines: the row index of the table's header
+    fuel_empty: bool = False  # the table's fuel column is empty on this line: no other line's fuel is taken
+    fuel_stated: Located | None = None  # ... unless the document states it (heading, caption, quantity header)
     extra: dict[str, Located] = field(default_factory=dict)  # subclass EXTRA_COLUMNS values
     energy: str | None = None  # thermal bills: the energy type told from this line (steam / hot_water / chilled_water)
     quantity_header: str | None = None  # table lines: the header of the quantity's own column (not the whole header row)
@@ -2432,6 +2436,7 @@ class StationaryCombustionExtractor:
         period, and one set of fields per usage record, numbered from ``first_index``."""
 
         record_list = with_blank_rows(record_list)
+        self._resolve_empty_fuel(rows, [r for r in record_list if r is not None])
         document_values: dict[str, Located | None] = {
             "facility_name": None,
             "service_address": None,
@@ -2479,8 +2484,10 @@ class StationaryCombustionExtractor:
                     candidate = self._record_candidate(
                         target, record_values, document_id, evidence_id, record_key, record_index, parser_output)
                     if (field_id == "fuel_type" and multi and record is not None and record.fuel is None
-                            and doc_fuel.cells and candidate.get("raw_value") is not None):
-                        self._mark_carried(candidate, doc_fuel, record)  # one fuel named once for the whole log
+                            and candidate.get("raw_value") is not None):
+                        stated = record.fuel_stated if record.fuel_empty else doc_fuel
+                        if stated is not None and stated.cells:
+                            self._mark_carried(candidate, stated, record)  # one fuel named once for the whole log
                     record_candidates.append(candidate)
                 else:
                     record_candidates.append(self._missing(target, document_id, evidence_id, record_key,
@@ -4228,6 +4235,8 @@ class StationaryCombustionExtractor:
         skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
         labels: dict[int, str] = {}  # a two-column table's period label, by record
+        first_header = header_row.index
+        fuel_header = (_norm(header_cells[columns["product"]].text).strip(" :#") if "product" in columns else "")
         document_year = self._document_year(rows) if "label_period" in columns else None
         last_top = header_row.top
         header_texts = [_norm(c.text) for c in header_cells]
@@ -4375,6 +4384,8 @@ class StationaryCombustionExtractor:
                 fuel = Located(product_cell.text, [product_cell], row, CONF_TABLE)
             hint_cell = assigned.get(columns["id"]) if "id" in columns else None
             record = UsageRecord(
+                table_header=first_header,
+                fuel_empty="product" in columns and (product_cell is None or not product_cell.text.strip()),
                 quantity=Located(number[1], qty_cells, row, CONF_TABLE, context=self._row_context(header_row, row)),
                 quantity_cell=True,
                 no_quantity=no_quantity,
@@ -4417,6 +4428,12 @@ class StationaryCombustionExtractor:
             records.append(record)
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
+        # the product column is a fuel column when its header says so, or another line's cell in it names a fuel
+        if fuel_header not in _FUEL_PRODUCT_HEADERS and not any(
+                r.fuel is not None and self._fuel(r.fuel.raw) is not None for r in records):
+            for record in (*records, *blank):
+                for line in (record, *record.blank_before):
+                    line.fuel_empty = False
         if (len(records) >= 2 and not _IDENTIFYING_COLUMNS & columns.keys()
                 and any(_CHARGE_HEADER.search(_norm(h)) for h in header_texts)):
             # A charges table (description, quantity, unit, rate, amount) with no date, period or id column prices one
@@ -5807,6 +5824,87 @@ class StationaryCombustionExtractor:
     # =================================================================================
     # Record assembly
     # =================================================================================
+    @staticmethod
+    def _table_spans(records: Sequence[UsageRecord]) -> dict[int, int]:
+        """Each table read, as {header row index: index of its last line read}."""
+
+        spans: dict[int, int] = {}
+        for record in records:
+            row = record.quantity.row
+            if record.table_header is not None and row is not None:
+                spans[record.table_header] = max(row.index, spans.get(record.table_header, row.index))
+        return spans
+
+    def _fuels_named(self, text: str) -> set[str]:
+        hit = self._fuel(text)
+        return {hit[0]} if hit else set()
+
+    def _resolve_empty_fuel(self, rows: Sequence[Row], records: Sequence[UsageRecord]) -> None:
+        """A line whose fuel cell is empty takes a fuel only where the document itself says it for that line: its
+        quantity column names one ("Diesel gallons"), a section heading above it, a "Fuel:" line outside the tables,
+        or one fuel named outside the tables that no line contradicts. A table whose filled fuel cells all name one
+        fuel, in a document that names no other, is a log of that fuel. Otherwise another line's cell is never used:
+        the line has no fuel and waits for the reviewer."""
+
+        empty = [r for r in records if r.fuel_empty]
+        if not empty:
+            return
+        spans = self._table_spans(records)
+        outside = [r for r in rows if not any(head <= r.index <= last for head, last in spans.items())]
+        own = {fuel for r in records if r.fuel is not None for fuel in self._fuels_named(r.fuel.raw)}
+        labeled = self._find_labeled(outside, self.FUEL_LABEL_GROUPS, accept=lambda v: self._fuel(v) is not None,
+                                     accept_bare=lambda v: self._fuel(v) is not None)
+        named: dict[str, Located] = {}
+        for row in outside:
+            for cell in row.cells:
+                for fuel in self._fuels_named(cell.text):
+                    named.setdefault(fuel, Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN))
+        if len(own) == 1 and set(named) <= own and all(
+                self._fuels_named(r.fuel.raw) for r in records if r.fuel is not None and r.fuel.raw.strip()):
+            for record in empty:  # a log of one fuel and no other anywhere: its empty cells keep that fuel
+                record.fuel_empty = False
+            return
+        by_index = {r.index: r for r in rows}
+        # looked up once each, however many lines leave the cell empty: the headings of each sheet, in row order, and
+        # the last line that names each fuel
+        headings: dict[str | None, list[Row]] = {}
+        for row in rows:
+            if self._is_fuel_heading(row):
+                headings.setdefault(row.sheet, []).append(row)
+        last_named: dict[str, int] = {}
+        for r in records:
+            if r.fuel is not None and r.quantity.row is not None:
+                for fuel in self._fuels_named(r.fuel.raw):
+                    last_named[fuel] = max(r.quantity.row.index, last_named.get(fuel, 0))
+        for record in empty:
+            line = record.quantity.row
+            if record.fuel_stated is not None or line is None:  # a layout read already took its column's fuel
+                continue
+            head = by_index.get(record.table_header) if record.table_header is not None else None
+            if head is not None and record.quantity_header:
+                column = next((c for c in head.cells if c.text == record.quantity_header), None)
+                if column is not None and len(self._fuels_named(column.text)) == 1:
+                    record.fuel_stated = Located(column.text, [column], head, CONF_DOCUMENT_SCAN)
+                    continue
+            above = headings.get(line.sheet, [])
+            at = bisect.bisect_left(above, line.index, key=lambda r: r.index) - 1
+            if at >= 0:
+                heading = above[at]
+                fuels = self._fuels_named(heading.cells[0].text)
+                if all(fuel in fuels for fuel, last in last_named.items() if last > heading.index):
+                    record.fuel_stated = Located(heading.cells[0].text, [heading.cells[0]], heading,
+                                                 CONF_DOCUMENT_SCAN)
+                    continue
+            if labeled is not None:
+                record.fuel_stated = labeled
+            elif len(named) == 1 and own <= set(named):
+                record.fuel_stated = next(iter(named.values()))
+
+    def _is_fuel_heading(self, row: Row) -> bool:
+        cells = [c.text for c in row.cells if c.text.strip()]
+        return (len(cells) == 1 and len(cells[0].split()) <= 6 and "total" not in _norm(cells[0])
+                and len(self._fuels_named(cells[0])) == 1)
+
     def _record_values(self, record: UsageRecord | None, period: tuple[Located | None, Located | None],
                        doc_fuel: Located, unit_hint: Located | None,
                        rows: Sequence[Row] | None = None) -> dict[str, Any]:
@@ -5818,6 +5916,8 @@ class StationaryCombustionExtractor:
         values["service_period_end"] = self._date_value(end_loc, first=False, inherited=inherited_period and record is not None)
 
         fuel_loc = record.fuel if record and record.fuel else doc_fuel
+        if record is not None and record.fuel_empty:
+            fuel_loc = record.fuel_stated or Located("", [], None, 0.0)
         detected = self._fuel(fuel_loc.raw)
         values["fuel_type"] = (fuel_loc, detected[0] if detected else None)
 

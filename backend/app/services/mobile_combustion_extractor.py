@@ -1415,6 +1415,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             })
         doc_fuel = self._document_fuel(rows)
         records, subtotal_notes = self._quantity_records_and_notes(rows)
+        self._resolve_empty_fuel(rows, records)
         records, skipped_cards, checked_cards = self._read_card_sections(rows, records)
         # On a statement whose lines carry dates, a line with none is never counted as a purchase (it is a total or a
         # stray line, not a fuelling): it is held with a note, as before the cycle dating.
@@ -1495,6 +1496,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             period = (cycle[0], cycle[1]) if from_cycle and cycle is not None else (doc_date, doc_date)
             values = self._record_values(record, period, doc_fuel, unit_hint, rows)
             fuel_loc = record.fuel if record and record.fuel else doc_fuel
+            if record is not None and record.fuel_empty:
+                fuel_loc = record.fuel_stated or Located("", [], None, 0.0)
             normalized_fuel = normalize_mobile_fuel(fuel_loc.raw)
             type_fuel = self._blend_named_fuel(normalized_fuel, fuel_loc, record, document)
             record_index = index if multi else None
@@ -1563,6 +1566,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
     # ---------------------------------------------------------------------------------
+    def _fuels_named(self, text: str) -> set[str]:
+        return set() if re.fullmatch(r"[be]\d{1,2}", _norm(text)) else self._cell_fuels(text)
+
     def _mobile_candidate(self, target: dict, field_id: str, record: UsageRecord | None, values: dict[str, Any],
                           document: dict[str, Located | None], normalized_fuel: tuple[str, int | float | None, str] | None,
                           fuel_loc: Located, document_id: str, evidence_id: str, record_key: str | None,
