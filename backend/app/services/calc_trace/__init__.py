@@ -19,7 +19,7 @@ from typing import Any
 
 from backend.app.services.calc_trace import cooling, electricity, fugitive, heat, mobile, purchased_gases
 from backend.app.services.calc_trace import decisions, panel_shape, stationary, stationary_heat, steam, two_parts
-from backend.app.services.calc_trace.model import PANELS, TRACE_VERSION, Blocking, LineTrace
+from backend.app.services.calc_trace.model import PANELS, TRACE_VERSION, Blocking, LineTrace, TraceResult
 
 log = logging.getLogger(__name__)
 
@@ -48,16 +48,20 @@ def _built(panel: str, line: dict[str, Any], context: dict[str, Any] | None) -> 
     builder = BUILDERS.get(panel)
     if builder is None:
         return None
+    pick = (context or {}).get("source_pick")  # panels other than stationary: the line's source choice
     try:
-        trace = builder(line, context)
+        trace = builder(line, context) if "step3" in line else None
     except Exception as exc:  # noqa: BLE001 - a trace must never take a recalculation down
         log.warning("calculation trace failed: %s", type(exc).__name__)
         return None
+    if trace is None and pick is not None and line.get("key"):
+        # no working to show (no figure, or a panel with none yet): the source is still the reviewer's to choose
+        trace = LineTrace(line_key=line["key"], panel=panel, state="blocked",
+                          result=TraceResult("t CO2e", None, None, None), flags=list(line.get("flags", [])))
     if trace is not None:
         for failed in line.get("failed_runs") or []:  # G2: a run that could not be calculated is named, in run order
             if all(str(failed.get("why", failed["message"])) != b.message for b in trace.blocking):
                 trace.blocking.append(Blocking("calculation.run", str(failed["message"])))
-        pick = (context or {}).get("source_pick")  # panels other than stationary: the line's source choice
         if pick is not None:
             trace.choices.append(copy.deepcopy(pick))
         decisions.mark_decidable(trace, context)

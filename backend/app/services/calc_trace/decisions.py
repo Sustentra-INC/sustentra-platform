@@ -645,6 +645,8 @@ def _thermal(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any],
             outcome.applied.append(_entry("choice", choice_id, None, status=status, uses="automatic value"))
         elif status not in DECIDED:
             continue
+        elif choice_id == sources.CHOICE_ID:  # the line was calculated on it already (``_ef_source``)
+            _ef_source(choice, decision, outcome, context)
         elif decision.get("value") not in {o.id for o in choice.options}:
             outcome.not_applied.append(_entry("choice", choice_id, None, status=status, reason="option_not_available",
                                               message="Not applied: that option is not available for this line."))
