@@ -10,6 +10,23 @@ No migration, no new route. **No counted figure changes**, including records acc
 - A record accepted earlier shows the same way. Where a reviewer had edited the box that did not count, the value stays on that quantity, now in the second box.
 - `GET /documents/{id}/extraction-result/latest` (and the engagement's review-state batch): a converted `alternate_quantity` item has `printed_unit` ("Therms"), so the page shows "1,037 Therms" as printed, not "103.7 MMBtu".
 
+## The heat content (HHV) is entered in Step 3 of a line that can't be calculated without it (27 Dec 2026, PRO-132)
+
+No migration, no new route. Details in `verification.md`, "A source with per-MMBtu factors only".
+
+- A line waiting for its heat content has its Step 3 and Step 4 blocks in the trace, with `hhv` empty, and its `equation:<gas>` choices. Before, `steps` was empty.
+- On a line that mixes units or fuels, the one part that needs a heat content has its own boxes, equation choices and the line's `hhv` input. Before, a saved value was used but listed in `decisions.not_applied`, and it could not be changed or taken back. The message for such a part now says to enter the heat content on the line, not to move the bills.
+- With a heat content entered, the working reads activity × heat content × factor (before: the heat content was shown as Step 2's conversion). No figure moves.
+- `eq_1` is no longer offered where the source has no per-unit factor.
+- Fixed: a heat content for a bill in ccf, Mcf or lb was refused in both units; it is per scf or short ton.
+- Fixed: a heat content for a unit EPA has none for was saved, did nothing, and left the line and Scope 1 with a figure that leaves those bills out. It is refused, and `hhv` is not offered there. The line's message there no longer says to enter a heat content or choose another source: "... Enter the quantity as energy (MMBtu).", or on a mixed line "..., or move the short ton bills of <fuel> to their own calculation line." A part's unit in these messages reads "short ton", was "short_ton". One saved before keeps its line as it was until it is reverted.
+- Saving a heat content on a mixed line keeps the changes already saved on the calculated part, with the same figures; reverting it gives the line back as it was. It is refused (`409 mixed_line`, nothing saved) when a change saved before this release can't be told to be that part's.
+- Each decision on a stationary line now stores the fuel and unit it is for. Nothing to migrate: decisions without it keep their old rules, so no figure moves on deploy. That includes a line with two fuels in the same unit and one heat content: both keep using it. A heat content entered from now on is one fuel's.
+- A heat content entered from now on is never used for another fuel that takes its fuel's place on the line; the line waits, and the old value is listed in `decisions.not_applied` (`stale`).
+- Fixed: on a line with another saved change (a factor, a GWP), changing an entered heat content, or choosing the bills' (`hhv_source`), was refused with "the decision could not be worked in".
+- **Can change a figure, after the deploy only:** a change made on a line with one part is no longer used for another part that arrives later in another unit, when the first part is then waiting for its heat content.
+- `CALCULATION_RULES_VERSION` is `2026-12-28-heat-content-after-sf6`: every verification sign-off reads "changed since signing" once.
+
 ## A sign-off on a calculation line's supporting documents (27 Dec 2026, PRO-77)
 
 **Migration 0063** (the sign-off target check admits `evidence_line`). No new route.

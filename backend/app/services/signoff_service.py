@@ -131,6 +131,9 @@ PART_NAMES = {
 # The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
 # input (a methodology decision), so sign-offs made under the old rules read "changed since signing". A sign-off
 # stored before this part existed has no "rules" and counts as the first version ("").
+# "heat-content-after-sf6": PRO-132, a heat content (HHV) entered on a line counts for the fuel it was entered for only, and
+# a change saved for one part of a line no longer counts for another that comes later. Values saved before keep their
+# figures. It comes after "sf6-after-carried-share".
 # "sf6-after-carried-share": PRO-133, "Sulfur hexafluoride" and "SF₆" count under every GWP set, "Nitrous oxide" under
 # AR4 and AR6, and methane named as a refrigerant counts. It comes after "carried-share".
 # "carried-share": PRO-4, two facilities of one name no longer take a carried share by name, and one with another bracket
@@ -142,7 +145,7 @@ PART_NAMES = {
 # the accepted GWP set and Scope 1 has one total; and PRO-124, a document's figures count as one total. No side's own
 # version, so sign-offs made between them read as changed as well. Before all of these, 2026-12-24-full-quantity: every
 # record counts in full, whatever the reporting period.
-CALCULATION_RULES_VERSION = "2026-12-28-sf6-after-carried-share"
+CALCULATION_RULES_VERSION = "2026-12-28-heat-content-after-sf6"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

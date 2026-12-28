@@ -619,8 +619,8 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: Line
       {noFactor && !gases.length ? NOT_AVAILABLE : null}
       {gases.map((gas) => {
         const runs = emissions(gas);
-        const block = runs[0];
-        const choice = block.choice_id ? (trace.choices ?? []).find((c) => c.id === block.choice_id) : undefined;
+        const equationOf = (b: TraceBlock) => (b.choice_id ? (trace.choices ?? []).find((c) => c.id === b.choice_id) : undefined);
+        const choice = equationOf(runs[0]);
         return (
           <div key={gas} className="s1-sp-gas">
             <div className="s1-sp-gas__head">
@@ -635,9 +635,21 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: Line
                 <BoxNotes key={b.id} box={b} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} onlyWithNotes />
               ))}
             </div>
-            {runs.map((b, i) => (
-              <EquationTable key={b.id} cols={gasCols(gas, b, gwpOf(b), ctx, converted[i])} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
-            ))}
+            {runs.map((b, i) => {
+              // A part of a mixed line that is worked on its own equation (it needs the heat content) has its own dropdown.
+              const own = i > 0 && b.choice_id !== runs[0].choice_id ? equationOf(b) : undefined;
+              return (
+              <Fragment key={b.id}>
+              {own ? (
+                <div className="s1-sp-gas__head">
+                  <span className="s1-sp-pick__label">Equation</span>
+                  <ChoicePills choice={equationChoice(own, gas)} compact as="select" onOpenDocument={ctx.onOpenDocument} />
+                </div>
+              ) : null}
+              <EquationTable cols={gasCols(gas, b, gwpOf(b), ctx, converted[i])} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
+              </Fragment>
+              );
+            })}
           </div>
         );
       })}
@@ -670,7 +682,9 @@ function Results({ blocks, ctx, notCounted, noFactor }: { blocks: TraceBlock[]; 
   const total = find("results.total");
   const gasTotal = find("results.gas_total");
   const sum = find("results.sum");
-  const gases = GAS_ORDER.filter((g) => find(`emissions.${g}`) || find(`results.gas.${g}.mass`));
+  // A gas that waits for the line's heat content has its Step 3 boxes and no result yet.
+  const waits = (block: TraceBlock | undefined) => Boolean(block?.recomputed) && !hasValue(block?.recomputed);
+  const gases = GAS_ORDER.filter((g) => (find(`emissions.${g}`) && !(noFactor && waits(find(`emissions.${g}`)))) || find(`results.gas.${g}.mass`));
 
   // A figure the line does not have is empty on either side, never 0. A difference goes on an output only.
   const cells = (figure: (side: Side) => Figure, output = false, repeated = false): Pick<Col, Side> => {

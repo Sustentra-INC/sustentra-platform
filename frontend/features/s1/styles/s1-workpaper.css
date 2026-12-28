@@ -1820,6 +1820,8 @@ html { font-size: 82%; }
 .s1-side__icon { display: inline-flex; flex: none; }
 .s1-side__icon svg { width: 1.125rem; height: 1.125rem; }
 .s1-side__label { flex: 1; }
+/* The longest name: a little tighter, so it ends inside its pill. */
+.s1-side__item[title="Findings and conclusions"] .s1-side__label { letter-spacing: -0.03em; }
 .s1-side--min .s1-side__item { justify-content: center; padding: var(--sp-2); width: auto; }
 .s1-side--min .s1-side__label { display: none; }
 
@@ -4188,6 +4190,7 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 .s1-cp-valuefield { display: inline-flex; align-items: center; gap: var(--sp-1); }
 /* A unit beside a typed value is one word: never broken ("MMB / tu"). */
 .s1-cp-valuefield .s1-muted { flex: none; white-space: nowrap; }
+.s1-cp-sourcehint { flex: 1 1 100%; min-width: 0; overflow-wrap: break-word; }
 .s1-cp-reason__error { flex: 1 1 100%; color: var(--state-blocking-fg); }
 .s1-cp-note { margin: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); overflow-wrap: anywhere; color: var(--state-open-fg); background: var(--state-open-bg); border-radius: var(--radius-input); }
 .s1-cp-error { margin: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); color: var(--state-blocking-fg); background: var(--state-blocking-bg); border-radius: var(--radius-input); }

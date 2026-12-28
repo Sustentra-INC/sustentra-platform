@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.services.calc_trace import cooling, electricity, fugitive, heat, mobile, purchased_gases
-from backend.app.services.calc_trace import decisions, panel_shape, stationary, steam
+from backend.app.services.calc_trace import decisions, panel_shape, stationary, stationary_heat, steam, two_parts
 from backend.app.services.calc_trace.model import PANELS, TRACE_VERSION, Blocking, LineTrace
 
 log = logging.getLogger(__name__)
@@ -64,11 +64,13 @@ def _built(panel: str, line: dict[str, Any], context: dict[str, Any] | None) -> 
     return trace
 
 
-def _shaped(trace: LineTrace, line: dict[str, Any]) -> None:
+def _shaped(trace: LineTrace, line: dict[str, Any], context: dict[str, Any] | None, *, decided: bool) -> None:
     """The stationary panel's shape (BE-11a). Only additions: whatever goes wrong here, the trace stands as built."""
 
     try:
+        stationary_heat.show_worked(trace, context or {}, decided)
         panel_shape.complete(trace, line)
+        stationary_heat.show_waiting(trace, context or {})
     except Exception as exc:  # noqa: BLE001 - a trace must never take a recalculation down
         log.warning("calculation panel shape failed: %s", type(exc).__name__)
 
@@ -76,7 +78,7 @@ def _shaped(trace: LineTrace, line: dict[str, Any]) -> None:
 def build_trace(panel: str, line: dict[str, Any], context: dict[str, Any] | None = None) -> dict[str, Any] | None:
     trace = _built(panel, line, context)
     if trace is not None and panel == "stationary":
-        _shaped(trace, line)
+        _shaped(trace, line, context, decided=False)
     return trace.to_dict() if trace is not None else None
 
 
@@ -92,13 +94,18 @@ def decided_trace(panel: str, line: dict[str, Any], context: dict[str, Any] | No
         return Decided(None, not_applied=_unread(records, "line_not_traceable",
                                                  "Not applied: this line's working could not be built."))
     try:
-        decided, outcome, figures = decisions.apply(trace, records, panel, context)
+        part = (context or {}).get("working_part")
+        before = _built(panel, part.line, part.context) if part is not None else None
+        if before is not None and context is not None:  # PRO-132: what is saved on the part calculated before keeps counting
+            decided, outcome, figures = two_parts.apply(trace, before, records, context)
+        else:
+            decided, outcome, figures = decisions.apply(trace, records, panel, context)
     except Exception as exc:  # noqa: BLE001 - the default working stands, every decision reported
         log.warning("calculation decisions failed: %s", type(exc).__name__)
         return Decided(default(line) if serialise else None, not_applied=_unread(
             records, "could_not_apply", "Not applied: the decision could not be worked in."))
     if panel == "stationary":
-        _shaped(decided, line)
+        _shaped(decided, line, context, decided=True)
     for item in decided.inputs.values():  # a default a reviewer has decided is no longer an assumption
         if item.recomputed is not None and item.recomputed.status in decisions.DECIDED:
             item.assumption = None

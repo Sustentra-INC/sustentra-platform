@@ -2059,14 +2059,16 @@ class EngagementRecalculationService:
         for (line_key, fuel, base, _src) in on_line:
             if line_key != "None":  # records on no line are not a mixed line
                 runs_on_line.setdefault(line_key, set()).add((fuel, base))
+        decisions = getattr(self, "_line_decisions", {}) or {}
         line_hhv: dict[tuple[str, str, str, str], float | None] = {}
         for record, fuel, base, source, quantity, unit, flag, flags, contribution in pending:
             hhv = None  # a heat content decided for the line opens Eq. 2 where the source has no per-unit factor
             if source != DEFAULT_SOURCE_ID:
                 group = (str(self._line_of(record)), fuel, base, source)
                 if group not in line_hhv:
-                    line_hhv[group] = stationary_trace.matching_hhv(
-                        (getattr(self, "_line_decisions", {}) or {}).get(group[0]), source, fuel, base, on_line[group],
+                    line_hhv[group] = None if ef_source.hhv_is_anothers(
+                        (fuel, base), decisions.get(group[0])) else stationary_trace.matching_hhv(
+                        decisions.get(group[0]), source, fuel, base, on_line[group],
                         method_source.company_method_of_line(group[0]))
                 hhv = line_hhv[group]
             entry = totals.setdefault((fuel, base, source, hhv), {"quantity": 0.0, "documents": [], "flags": set()})
@@ -2084,8 +2086,9 @@ class EngagementRecalculationService:
                 # gas or unit is never replaced by another one: the reviewer is asked to pick (a coded reason).
                 found = ef_source.availability(source, fuel, base, hhv=hhv)
                 if not found.available:
-                    mixed = any(len(runs_on_line.get(str(self._line_of(c.record)), ())) > 1
-                                for c in entry.get("ledger", []))
+                    mixed = any(len(runs := runs_on_line.get(key, set())) > 1
+                                and ef_source.heat_run(source, runs, decisions.get(key)) != (fuel, base)
+                                for key in {str(self._line_of(c.record)) for c in entry.get("ledger", [])})
                     question = self._source_question(source, fuel, base, found, entry, hhv, mixed)
                     needs_input.append(question)
                     # a heat content out of range is not a missing factor
@@ -2142,7 +2145,7 @@ class EngagementRecalculationService:
 
         lines = sorted({str(self._line_of(c.record)) for c in entry.get("ledger", [])} - {"None"})
         why = str(found.why)
-        if mixed:  # G2: a line that mixes units offers no HHV input: the bills move to their own line first
+        if mixed:  # G2: a line that has no HHV input for this part of it: the bills move to their own line first
             printed = ", ".join(sorted({str(d.get("unit")) for d in entry.get("documents", [])}))
             why = ef_source.mixed_line_why(why, source, fuel, printed)
         return {"kind": "ef_source_choice", "key": f"stationary:{fuel}:{base}:ef_source:{source}",
