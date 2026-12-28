@@ -412,3 +412,64 @@ def test_the_companys_figure_is_compared_only_with_figures_of_its_unit(case: str
     store = _gas_bills(*bills) if bills else _gasoline_and_diesel()
     key = "s1:stationary:natural-gas:company" if bills else "s1:mobile:motor-gasoline:company"
     assert _differences(store, key, quantity, unit, cfr=cfr) == STAGING_DIFFERENCES[case]
+
+
+def _natural_gas(store: FakeStore, company: tuple[float, str] | None, *events: dict[str, Any],
+                 cfr: bool = True) -> dict[str, Any]:
+    key = "s1:stationary:natural-gas:company"
+    settings: dict[str, Any] = {"facilities": world.FACILITIES}
+    if company:
+        settings["recalculation"] = {"reported_activity": {key: {"quantity": company[0], "unit": company[1]}}}
+    engagement = world._engagement(settings, None)
+    if cfr:  # per-MMBtu factors only: the scf bills wait for a heat content
+        engagement["methodology_ef_sources"] = ef_accepted(s1=("epa_40cfr98_subpart_c",))
+    return line_of(EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, {}, with_traces=True, line_decisions=list(events)), key)
+
+
+@pytest.mark.parametrize("basis", [None, '{"value": null, "unit": "MMBtu/scf", "source": null, "grid_region": null, '
+                                         '"part": ["Natural Gas", "scf"], "named": true}'])
+def test_a_heat_content_that_adds_a_second_part_ends_the_comparison_with_the_first(basis: str | None) -> None:
+    """Saved before parts were named, or saved for its part since: with two calculated, no part shows a difference
+    against the company's whole-line figure."""
+
+    stream = "input|hhv#natural-gas.scf|recomputed" if basis else "input|hhv|recomputed"
+    heat = event("s1:stationary:natural-gas:company", stream, "edited", 0.00103, "MMBtu/scf")
+    if basis:
+        heat["record"]["decision"]["basis"] = basis
+    store = _gas_bills((2500, "MMBtu"), (100000, "scf"))
+    before, after = _natural_gas(store, (2603, "MMBtu")), _natural_gas(store, (2603, "MMBtu"), heat)
+    assert before["trace"]["inputs"]["activity.total#natural-gas.MMBtu"]["difference"] == pytest.approx(-103)
+    assert sum(r["calculated"] for r in after["step1"]["runs"]) == 2
+    named = [item for i, item in after["trace"]["inputs"].items() if "#" in i]
+    boxes = [b for s in after["trace"]["steps"] if s["id"] != "results" for b in s["blocks"]]
+    assert named and all(item.get("difference") is None for item in named)
+    assert [p for p in _compared_with([b.get("recomputed") for b in boxes]) if ".difference" in p] == []
+
+
+@pytest.mark.parametrize("name, unit, at", [("activity.total", "scf", "#natural-gas.scf"),
+                                            ("ef.CO2", "kg/scf", "#natural-gas.scf"),
+                                            ("ef.CO2", "kg/MMBtu", "#natural-gas.MMBtu"),
+                                            ("ef.CO2", "kg/gal", "")])
+def test_a_saved_company_value_stays_with_its_units_part_or_with_none(name: str, unit: str, at: str) -> None:
+    """A company value saved while the line held one part: another arriving does not move it onto the first. One whose
+    unit is neither part's is kept under the name it was saved on."""
+
+    saved = event("s1:stationary:natural-gas:company", f"input|{name}|company", "edited", 777.25, unit)
+    line = _natural_gas(_gas_bills((2500, "MMBtu"), (100000, "scf")), None, saved, cfr=False)
+    held = [i for i, item in line["trace"]["inputs"].items()
+            if ((item.get("company") or {}).get("decision") or {}).get("value") == 777.25]
+    assert held == [f"{name}{at}"]
+
+
+def test_a_company_value_that_both_fuels_units_fit_is_tied_to_neither() -> None:
+    key = "s1:mobile:motor-gasoline:company"
+    saved = event(key, "input|ef.CO2|company", "edited", 7.5, "kg/gal")
+    moved = {"D": {"placements": [{"from": "s1:mobile:diesel-fuel:company", "to": key}]}}
+    store = _gasoline_and_diesel()
+    line = line_of(EngagementRecalculationService(store, store, store).recalculate(
+        world._engagement({"facilities": world.FACILITIES}, None), _own, moved, with_traces=True,
+        line_decisions=[saved]), key)
+    held = [i for i, item in line["trace"]["inputs"].items()
+            if ((item.get("company") or {}).get("decision") or {}).get("value") == 7.5]
+    assert held == ["ef.CO2"]

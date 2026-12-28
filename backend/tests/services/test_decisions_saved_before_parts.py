@@ -214,24 +214,49 @@ def moves(trace: dict[str, Any], same: bool = False) -> list[dict[str, Any]]:
     return found
 
 
+def refusals(trace: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every rejection of an open input or choice, and every choice picked as it stands."""
+
+    found = [{"target": "input", "id": i, "side": "recomputed", "value": None, "action": "reject"}
+             for i, item in (trace.get("inputs") or {}).items()
+             if i != "grid_region" and (item.get("decidable") or i == "share")]
+    for choice in trace.get("choices") or []:
+        picked = choice.get("chosen") or next((o["id"] for o in choice.get("options") or [] if o.get("available")), None)
+        common = {"target": "choice", "id": choice["id"], "side": None, "value": picked}
+        found.append({**common, "action": "reject"})
+        if picked is not None and not choice["id"].startswith("equation:"):
+            found.append(common)
+    return found
+
+
+def _again(found: list[dict[str, Any]], step: dict[str, Any]) -> dict[str, Any]:
+    """The same move on the line as it is now: under its own id, else the first of its name."""
+
+    same = [m for m in found if m["side"] == step["side"] and m.get("action") == step.get("action")]
+    return next((m for m in same if m["id"] == step["id"]),
+                next((m for m in same if m["id"].split("#")[0] == step["id"].split("#")[0]), step))
+
+
 def _write(path: str) -> None:
     cases = []
     for shape in SHAPES:
-        first = moves(Line(shape, later=False).trace())
+        start = Line(shape, later=False).trace()
+        first = [*moves(start), *refusals(start)]
         orders: list[tuple[dict[str, Any], ...]] = [(m,) for m in first]
-        for heat in (m for m in first if m["id"].split("#")[0] == "hhv"):
+        for heat in (m for m in moves(start) if m["id"].split("#")[0] == "hhv"):
             after = Line(shape, later=False)
             after.decide(heat)
-            orders += [(heat, m) for m in moves(after.trace()) if m["id"].split("#")[0] != "hhv"]
+            now = after.trace()
+            orders += [(heat, m) for m in [*moves(now), *refusals(now)] if m["id"].split("#")[0] != "hhv"]
             orders += [(m, heat) for m in first if m["id"].split("#")[0] != "hhv"]
         seen = set()
         for steps in orders:
             line = Line(shape, later=False)
             for step in steps:
-                again = next((m for m in moves(line.trace()) if (m["id"].split("#")[0], m["side"]) ==
-                              (step["id"].split("#")[0], step["side"])), step)
-                line.decide(again)
-            key = json.dumps([(e["stream"], e["record"]["decision"].get("value")) for e in line.events])
+                now = line.trace()
+                line.decide(_again([*moves(now), *refusals(now)], step), step.get("action", "edit"))
+            key = json.dumps([(e["stream"], e["record"]["decision"].get("status"),
+                               e["record"]["decision"].get("value")) for e in line.events])
             if not line.events or key in seen:
                 continue
             seen.add(key)

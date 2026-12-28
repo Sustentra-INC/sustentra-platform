@@ -1008,7 +1008,7 @@ class _Builder:
                 continue
             tag = run_tag(sub[0], sub[1]) if len(calculated) > 1 or sub not in calculated else ""
             first = calculated[0] == sub if calculated else not found
-            found.append(parts.Piece((sub[0], sub[1]), trace, tag, first))
+            found.append(parts.Piece((sub[0], sub[1]), trace, tag, first, alone=calculated == [sub]))
         return found
 
     def _part_traces(self, family: str, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]]
@@ -1101,6 +1101,7 @@ class _Builder:
                 shown.append((sub, found[0], with_decisions(decided.trace, own)))
         if self.with_traces and out.get("trace"):
             out["trace"] = parts.merge(out["trace"], self._pieces(out, shown))
+            self._keep_unplaced(out["trace"], parts.unplaced({**before, **new}, subs), shown)
         if not new:
             return
         applied, not_applied = parts.outcomes([((s[0], s[1]), d.applied, d.not_applied) for s, _, d in worked])
@@ -1112,6 +1113,23 @@ class _Builder:
         out["decisions"] = {"applied": applied, "not_applied": [
             *not_applied, *missed, *(e for e in earlier if (e["target"], str(e["id"])) not in redone)]}
         self._add_parts(family, out, bucket, subs, worked, applied)
+
+    @staticmethod
+    def _keep_unplaced(whole: dict[str, Any], records: Mapping[str, Mapping[str, Any]],
+                       shown: list[tuple[tuple[str, ...], dict[str, Any], dict[str, Any] | None]]) -> None:
+        """PRO-128: a company value tied to no part is still in the response, under the name it was saved on: nothing
+        of a part draws it, and nothing that was entered is lost."""
+
+        for stream, record in records.items():
+            name = parts.split(stream)[1]
+            for _, _, trace in shown:
+                if trace is None or name not in trace.get("inputs", {}):
+                    continue
+                item = with_decisions(trace, {stream: record})["inputs"][name]
+                if (item.get("company") or {}).get("decision"):
+                    whole["inputs"][name] = {**{k: item[k] for k in ("id", "label", "kind", "symbol", "company")
+                                                if k in item}, "required_for": [], "decidable": False}
+                    break
 
     def _total_up(self, out: dict[str, Any]) -> None:
         if self.with_traces and out.get("trace") and (out.get("results") or {}).get("total_co2e_t") is not None:
