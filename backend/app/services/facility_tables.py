@@ -436,7 +436,7 @@ def _explains_exclusion(said: str, sites: Iterable[str], inventory: Inventory) -
         return False
     site = f"(?:{named})"
     if re.fullmatch(
-            rf"{site} (?:is|was) leased to (?:a|the) tenant(?: (?:that|who) (?:controls|runs|operates) (?:it|its operations))?\."
+            rf"{site} is leased to (?:a|the) tenant(?: (?:that|who) (?:controls|runs|operates) (?:it|its operations))?\."
             rf"|{site} is (?:controlled|operated|run) by (?:a|the|its) (?:tenant|landlord)\."
             rf"|the (?:tenant|landlord) controls {site}\."
             rf"|{site} was (?:sold|closed) before the (?:reporting )?(?:year|period)\."
@@ -450,7 +450,7 @@ def _explained(text: str, sites: Iterable[str], inventory: Inventory) -> bool:
     """Every sentence of a line explains an exclusion, or says where the post goes."""
 
     sites = list(sites)
-    return all(_explains_exclusion(part, sites, inventory) or _ADDRESS_ASIDE.fullmatch(part)
+    return all(_explains_exclusion(part, sites, inventory) or (_ADDRESS_ASIDE.fullmatch(part) and not _SENTENCE.search(part))
                for part in re.split(r"(?<=\.) +(?=[a-z])", key_of(text)))
 
 
@@ -496,6 +496,17 @@ _SITE_KIND_WORDS = frozenset((
     "the and of").split())
 
 
+def _other_site(one: str, other: str) -> bool:
+    """Whether two addresses, both given, are two places: a part both give differs. Anything less may be one site."""
+
+    if not one or not other:
+        return False
+    a, b = place_of(one), place_of(other)
+    if not any(a) or not any(b):
+        return _label(one) != _label(other)
+    return any(x and y and x != y for x, y in zip(a[:-1], b[:-1]))
+
+
 def _calculation_doubts(grid: Grid, sheet: str, inventory: Inventory) -> list[int]:
     """The rows of a calculation tab that say, or may say, something about which sites count."""
 
@@ -512,17 +523,23 @@ def _calculation_doubts(grid: Grid, sheet: str, inventory: Inventory) -> list[in
     return found
 
 
-def _mentions(grid: Grid, name: str, marked_out: set[tuple[str, int]], inventory: Inventory) -> list[tuple[str, int]]:
+def _mentions(grid: Grid, name: str, marked_out: set[tuple[str, int]], sites: Mapping[tuple[str, int], str],
+              inventory: Inventory) -> list[tuple[str, int]]:
     """The rows, besides those marking it out and those explaining why, that name a site: activity for it, a scenario, a
     correction."""
 
     words = set(re.findall(r"[a-z]{3,}", key_of(name))) - _SITE_KIND_WORDS
+    words -= set(re.findall(r"[a-z]{3,}", key_of(inventory.company)))  # the company's name is no site's
     named = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(words) or [key_of(name)])) + r")\b")
     found = []
     for sheet in grid.sheets:
         for number in grid.rows(sheet):
             row = grid.row(sheet, number)
             if (sheet, number) in marked_out or (len(row) == 1 and _explained(row[0].text, [key_of(name)], inventory)):
+                continue
+            if (sheet, number) in sites:  # another facility's own row: only its notes can speak of this one
+                if named.search(key_of(sites[(sheet, number)])):
+                    found.append((sheet, number))
                 continue
             if any(named.search(key_of(c.text)) and not re.search(r"\d{5}", c.text) for c in row):
                 found.append((sheet, number))
@@ -583,7 +600,9 @@ def _left_out(
     out: dict[tuple[str, int], str] = {}
     headings: dict[tuple[str, int], tuple[str, int]] = {}
     names: dict[tuple[str, int], str] = {}
-    listed_in: set[str] = set()  # a site some table says is in
+    listed_in: list[tuple[str, str, tuple[str, int]]] = []  # (name, place, row) some table says is in
+    places: dict[tuple[str, int], str] = {}
+    sites: dict[tuple[str, int], str] = {}  # every facility's own row -> its notes
     marked: set[tuple[str, int]] = set()
     for sheet in grid.sheets:
         for table in _understood(grid, sheet, file_name, inventory) or []:
@@ -592,8 +611,10 @@ def _left_out(
                 notes = [clean(c.text) for c in table.of(row, "notes")]
                 says = {s for s, _ in said}
                 name = " ".join(_label(c.text) for c in table.of(row, "name"))
+                place = ", ".join(c.text for c in table.of(row, "address", "place"))
+                sites[(sheet, row[0].row)] = " ".join(notes)
                 if IN in says:
-                    listed_in.add(name)
+                    listed_in.append((name, place, (sheet, row[0].row)))
                 if IN in says or not (table.left_out or OUT in says):
                     continue
                 marked.add((sheet, row[0].row))
@@ -603,19 +624,24 @@ def _left_out(
                 out[(sheet, row[0].row)] = "; ".join(dict.fromkeys(reasons))
                 headings[(sheet, row[0].row)] = (sheet, table.heading)
                 names[(sheet, row[0].row)] = " ".join(c.text for c in table.of(row, "name"))
-    out = {at: why for at, why in out.items() if _label(names[at]) not in listed_in}
+                places[(sheet, row[0].row)] = place
     doubts: list[tuple[str, int]] = []
+    for at in list(out):  # the same name with another address of its own is another site
+        if said_in := [row for name, place, row in listed_in
+                       if name == _label(names[at]) and not _other_site(place, places[at])]:
+            doubts += said_in
+            del out[at]
     if not out:
         return out, set(), doubts
     if _limited(grid, inventory, ghg_workbook, file_name):
         if ghg_workbook:
-            doubts = [(sheet, n) for sheet in grid.sheets
+            doubts += [(sheet, n) for sheet in grid.sheets
                       if _is_text_sheet(grid, sheet) and _calculation_sheet(grid, sheet)
                       for n in _calculation_doubts(grid, sheet, inventory)]
         return {}, set(), doubts
     if ghg_workbook:
         for at in list(out):
-            if found := _mentions(grid, names[at], marked, inventory):
+            if found := _mentions(grid, names[at], marked, sites, inventory):
                 doubts += found
                 del out[at]
     return out, {headings[at] for at in out}, doubts
@@ -691,7 +717,10 @@ def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: In
                                  and not _is_note(rows[n][0].text, inventory)
                                  and not _plain_line(rows[n][0].text, inventory) for n, group in read.items())
     for sheet, number in doubts:
-        out[(sheet, number)] = [unread_row(", ".join(c.text for c in sheets[sheet][number]), source)]
+        flag = unread_row(", ".join(c.text for c in sheets[sheet][number]), source)
+        group = out.get((sheet, number))
+        kept = [] if isinstance(group, str) else [e for e in group or [] if not e.get("unread")]  # beside, never instead
+        out[(sheet, number)] = [*kept, flag]
     for group in out.values() if unclear else ():
         for entry in group if not isinstance(group, str) else ():
             entry.update({} if entry.get("unread") else {"excluded": False, "reason": ""})

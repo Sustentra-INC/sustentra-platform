@@ -480,3 +480,74 @@ def test_whatever_contradicts_an_exclusion_keeps_the_site(tmp_path: Path, extra:
     rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=True)
 
     assert "Birch Yard" not in _excluded(rows)
+
+
+def _listed(tmp_path: Path, *sheets: list[list[Any]], company: str = "Example Foundry Inc.",
+            extra: dict[str, list[list[Any]]] | None = None) -> list[dict[str, Any]]:
+    book = {f"Facility List{' ' + str(i + 1) if i else ''}": [["Facility name", "Address", "Status"], *rows]
+            for i, rows in enumerate(sheets)}
+    path = _workbook(tmp_path / "inventory.xlsx", {**book, **(extra or {})})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of(company, date(2025, 1, 1), date(2025, 12, 31))
+    return facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=True)
+
+
+def _kept(rows: list[dict[str, Any]]) -> list[str]:
+    return [r["name"] for r in rows if not r.get("unread") and not r["excluded"]]
+
+
+def test_two_sites_of_one_name_at_two_addresses_are_two_sites(tmp_path: Path) -> None:
+    rows = _listed(tmp_path, [["Warehouse", "1 A Street, Dayton, OH 45402", "In scope"],
+                              ["Warehouse", "2 B Street, Akron, OH 44308", "Out of scope"]])
+
+    assert [r["excluded"] for r in rows if not r.get("unread")] == [False, True]
+    assert not any(r.get("unread") for r in rows)
+
+
+@pytest.mark.parametrize("other", ["1 A Street, Dayton, OH 45402", "1 A Street", ""])
+def test_a_site_marked_out_in_one_list_and_in_scope_in_another_is_kept_and_flagged(tmp_path: Path, other: str) -> None:
+    rows = _listed(tmp_path, [["Elm Works", "1 A Street, Dayton, OH 45402", "Out of scope"]],
+                   [["Elm Works", other, "In scope"]])
+
+    assert _excluded(rows) == [] and len(_kept(rows)) == 2 and any(r.get("unread") for r in rows)
+
+
+@pytest.mark.parametrize(("company", "stays", "out"), [
+    ("Example Foundry", ["Dayton Works", "12 Elm Row, Dayton, OH 45402"], ["Dayton Annex", "40 Birch Lane, Dayton, OH 44308"]),
+    ("Example Foundry", ["Cedar Plant", "12 Elm Row, Springfield, OH 45502"], ["Springfield Depot", "9 Oak Road, Akron, OH 44308"]),
+    ("Example Foundry", ["Cedar Plant", "12 Quarry Road, Dayton, OH 45402"], ["Quarry Depot", "9 Oak Road, Akron, OH 44308"]),
+    ("Example Foundry", ["Example Foundry Works", "12 Elm Row, Dayton, OH 45402"],
+     ["Example Foundry Annex", "9 Oak Road, Akron, OH 44308"]),
+])
+def test_a_shared_word_never_takes_another_facility_off_the_list(
+    tmp_path: Path, company: str, stays: list[str], out: list[str],
+) -> None:
+    table = [[*stays, "In scope"], [*out, "Out of scope"]]
+
+    rows = _listed(tmp_path, table, company=company)
+
+    assert _kept(rows) == [stays[0]] and _excluded(rows) == [out[0]]
+    # and whatever names the excluded site elsewhere, no facility of the table is ever lost
+    noisy = _listed(tmp_path, table, company=company, extra={"Notes": [[f"{out[0]} now counted"], [f"{company} inventory"]]})
+    assert {r["name"] for r in noisy if not r.get("unread")} == {stays[0], out[0]}
+
+
+def test_a_lease_told_in_the_past_tense_keeps_the_site(tmp_path: Path) -> None:
+    rows = _listed_with(tmp_path, "Birch Yard was leased to a tenant that controls its operations.")
+
+    assert _excluded(rows) == [] and any(r.get("unread") for r in rows)
+
+
+def test_no_facility_row_is_lost_when_a_note_speaks_of_an_excluded_site(tmp_path: Path) -> None:
+    table = [["Facility name", "Address", "Status", "Notes"],
+             ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope", "Took over the Birch generator"],
+             ["Cedar Plant", "3 Cedar Way, Toledo, OH 43607", "In scope", ""],
+             ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope", ""]]
+    path = _workbook(tmp_path / "inventory.xlsx", {"Facility List": table})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    for ghg_workbook in (True, False):
+        rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=ghg_workbook)
+
+        assert [r["name"] for r in rows if not r.get("unread")] == [row[0] for row in table[1:]]
