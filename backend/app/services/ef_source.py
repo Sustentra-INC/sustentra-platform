@@ -380,6 +380,15 @@ def not_accepted_why(source_id: str) -> str:
     return f"{label_of(source_id)} isn't an accepted source on Methodology review."
 
 
+def unknown_message(names: list[str]) -> str:
+    """An accepted row whose words name no source Sustentra lists: said as that, never as something left to accept."""
+
+    said = ", ".join(f"“{n if len(n) <= 80 else n[:79].rstrip() + '…'}”" for n in dict.fromkeys(names))
+    if len(set(names)) == 1:
+        return f"The accepted source {said} isn't one Sustentra has."
+    return f"The accepted sources {said} aren't ones Sustentra has."
+
+
 def several_message(scope: str) -> str:
     return f"More than one emission factor source is accepted for {SCOPE_LABEL[scope]}. Choose one on the line."
 
@@ -444,6 +453,11 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
         out = no_scope(scope, AMBIGUOUS if ambiguous else UNMAPPED)
         out.update(row=rows[0][0], text=" ".join(unmapped[0].split()) or None, unmapped_text=unmapped,
                    not_taken=not_taken)
+        names = [n for words in unmapped if (n := " ".join(words.split()))]
+        if names and not ambiguous:  # accepted, so nothing is left to accept: the figures stay empty, saying why
+            out["origin"] = "methodology"
+            for table in out["tables"].values():
+                table.update(origin="methodology", message=unknown_message(names))
         return out
     accepted = list(dict.fromkeys(m[1] for m in mapped))
     tables = {t: _table_source(accepted, t, scope) for t in SCOPE_TABLES[scope]}
@@ -463,7 +477,8 @@ def table_source(choice: Mapping[str, Any], table: str, pin: str | None = None) 
 
     accepted = choice.get("accepted_source_ids") or []
     if choice.get("origin") != "methodology" or not accepted:
-        return NO_SOURCE, str(choice.get("flag") or NO_DECISION), None
+        found = (choice.get("tables") or {}).get(table) or {}
+        return NO_SOURCE, str(choice.get("flag") or NO_DECISION), found.get("message")
     if pin is not None:
         if pin not in accepted:
             return NO_SOURCE, NOT_ACCEPTED_FLAG, (f"{label_of(pin)} isn't an accepted source for "
