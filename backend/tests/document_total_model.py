@@ -28,7 +28,8 @@ BASIS = "basis"  # which of a meter's two quantities counts, when a person accep
 FIELD = {"quantity": "activity_quantity", "second": "alternate_quantity"}
 SPANS = (("2025-01-01", "2025-01-31"), ("2025-01-01", "2025-01-31"), ("2025-01-15", "2025-02-14"), ("2025-03-01", "2025-03-31"),
          ("2024-11-01", "2024-11-30"))
-IN_MMBTU = {"MMBtu": 1.0, "therms": 0.1}
+IN_MMBTU = {"MMBtu": 1.0, "therms": 0.1, "Therms": 0.1, "therm": 0.1, "THERM": 0.1, "mmbtu": 1.0, "MMBTU": 1.0}
+TYPED_UNITS = tuple(IN_MMBTU)  # as printed on a bill or typed by a person
 SETUPS: dict[str, list[dict[str, Any]]] = {
     # account 1 is always Kent's; account 2 is Kent's too, Boise's, or not listed yet
     "one": [{"facilityId": "F1", "name": KENT, "accountNumbers": ["11111111", "22222222"]}],
@@ -299,7 +300,7 @@ class Model:
 
         found = [f for m in self.meters if (f := self.figure(m)) is not None] if self.is_total() else [
             f for f in [self.value_of(self.meters[0], "quantity")] if f is not None]
-        if not found or len({u for _, u in found}) > 1:
+        if not found or len({IN_MMBTU[u] for _, u in found}) > 1:  # one unit, however it is spelled
             return None, None
         return round(sum(v for v, _ in found), 6), found[0][1]
 
@@ -440,10 +441,13 @@ class Model:
         self.owns[first.key] = by
         if value is None and unit == "None":  # no figure in the first quantity's box: its unit is still the read's
             unit = first.unit
-        same = (value, unit) == self.read(first, "quantity")
+        read = self.read(first, "quantity")
+        same = value == read[0] and str(unit).casefold() == str(read[1]).casefold()  # the same words, whatever their case
         if value is not None:  # turned down, with the second quantity counting: the rejection stands
             self.note(first, "quantity", "accepted" if same else "edited", value, unit, by)
-        self.note(first, "unit", "accepted" if unit == first.unit else "edited", unit, by=by)
+            said = self.log[(first.key, "quantity")]
+            said[-1] = replace(said[-1], unit=unit)  # the record keeps the unit as typed
+        self.note(first, "unit", "accepted" if str(unit).casefold() == first.unit.casefold() else "edited", unit, by=by)
         self.note(first, "fuel", "accepted", by=by)
         self.note(first, "rest", "accepted", by=by)
         if first.second is not None:
@@ -594,7 +598,7 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
         record = turned_over(record) if turned else record  # the model keeps each quantity where the read has it
         record["description"] = f"note {len(done)}"
         if move == "type":
-            value, unit = rng.choice([155, 12.5, 100.1, 150.3]), unit or "MMBtu"
+            value, unit = rng.choice([155, 12.5, 100.1, 150.3]), rng.choice([unit or "MMBtu", *TYPED_UNITS])
             record["quantity"] = {**record["quantity"], "number": value, "unit": unit}
         takes_back = model.total is not None or bool(model.replaceable())
         sent = {**(turned_over(record) if turned else record), "second_in_main": shown["second_in_main"]}

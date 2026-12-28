@@ -13,6 +13,7 @@ No migration, no new route, no new field. No counted figure changes.
 
 No migration, no new route. **No counted figure changes**, including records accepted earlier.
 
+- A quantity unit printed or typed as "Therms", "THERM", "mmbtu", "kwh", "Ccf" or "cu ft" is read as that unit when deciding which of the two quantities counts and which fuel a typed propane is. A review decision whose quantity unit is spelled other than the canonical name carries `unit_by_name: true`; a decision made before has no mark and keeps counting as it did while it stands.
 - `GET/PUT .../documents/{id}/record` (and accept, undo-accept): on a bill with two quantities, `record.quantity` is the one that counts and `record.quantity_second` the other; they were the read's first and second. An edit of `quantity` now changes what counts. New `second_in_main`.
 - Before a record is accepted, `quantity` holds the one that will count once it is (the two can change places after a save, an added second quantity or a company unit change).
 - `PUT .../record` takes `second_in_main`: the answer's value for the boxes being sent (absent: false). When it no longer matches, the save is refused with 409 `record_out_of_date` and nothing is saved.

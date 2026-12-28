@@ -251,7 +251,7 @@ def _fuel_name(loaded: Loaded, value: Any, unit: Any = None) -> str | None:
         return None
     kind = "stationary" if loaded.canonical == rec.STATIONARY else "mobile"
     return resolve_fuel_name(tree_api._service().reference, kind, str(value).strip(),
-                             str(unit) if unit else None, {})[0]
+                             fuel_units.unit_named(str(unit)) if unit else None, {})[0]
 
 
 def _level2(engagement: dict[str, Any], loaded: Loaded, payload: dict[str, Any]) -> tuple[str, str, str] | None:
@@ -372,7 +372,7 @@ def _half_typed(loaded: Loaded, record: dict[str, Any]) -> bool:
     (or the reviewer added it)."""
 
     def comparable(pair: dict[str, Any]) -> bool:
-        return pair["number"] is not None and fuel_units.canonical_unit(pair["unit"]) is not None
+        return pair["number"] is not None and fuel_units.unit_named(pair["unit"]) is not None
 
     read = rec.derived(loaded.canonical, loaded.shown_items, loaded.decisions, loaded.level2)
     return any(record[name] is not None and not comparable(record[name])
