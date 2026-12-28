@@ -1894,10 +1894,11 @@ def line_for(known: dict[str, cl.CalculationLine], slot_of: dict[int, cl.Slot], 
 
 def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], inputs: RecalculationInputs,
                  settings: dict[str, Any], decisions: dict[str, dict[str, Any]], facilities: list[dict[str, Any]],
-                 company: str | None = None) -> Filing:
-    """The line each record is filed on (default placement, then the reviewer's moves)."""
+                 company: str | None = None, plan: line_plan.LinePlan | None = None) -> Filing:
+    """The line each record is filed on (default placement, then the reviewer's moves). ``plan``: the settings' own,
+    where the caller has read it."""
 
-    plan = line_plan.read_plan(settings)
+    plan = line_plan.read_plan(settings) if plan is None else plan
     placements = {
         id(r): cl.place_record(r, ref=ref, facilities=facilities, decisions=decisions,
                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,

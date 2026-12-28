@@ -2447,7 +2447,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         field: { reviewToken: value.reviewToken },
         decision: "edited",
         reviewedValue: next.value,
-        reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
+        reviewedUnit: next.unit || null,
         reviewerNote: reason,
       }, { isOpen, left });
 

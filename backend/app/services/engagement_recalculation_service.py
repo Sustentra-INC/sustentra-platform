@@ -951,8 +951,10 @@ class EngagementRecalculationService:
             inputs.reported, inputs.reported_units, figures,
             reported_totals.period_years(period[0], period[1]))
         inputs.reported, inputs.reported_units = reported, reported_units
-        placed, set_aside = self._apply_decisions(self.reviewed_records(
-            engagement_id, can_see, reads, dt.Placing.of(engagement, decisions, lambda: self.reference)), decisions)
+        placing = dt.Placing.of(engagement, decisions, lambda: self.reference)
+        plan = placing.plan or line_plan.LinePlan()  # read once: every step of one calculation uses the same plan
+        placed, set_aside = self._apply_decisions(
+            self.reviewed_records(engagement_id, can_see, reads, placing), decisions)
         if not gwp_choice["supported"]:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
         self._facilities = setup_facilities(engagement.get("settings"))
@@ -972,7 +974,7 @@ class EngagementRecalculationService:
         held: list[ReviewedRecord] = []
         try:
             filing = recalculation_lines.file_records(self.reference, placed, inputs, settings, decisions,
-                                                      self._facilities, self._company)
+                                                      self._facilities, self._company, plan)
             if locked:
                 in_locked = [r for r in placed if category_lock.category_of_target(
                     getattr(filing.slot_of.get(id(r)), "target", None)) in locked]
@@ -1003,7 +1005,7 @@ class EngagementRecalculationService:
         overrides = {key: found for key, records_of in by_line.items()
                      if (found := ef_source.line_override(records_of)) is not None}
         self._filing = filing
-        self._kept_lines = line_plan.read_plan(settings).kept
+        self._kept_lines = plan.kept
         self._fuel_views: dict[int, tuple[ReviewedRecord, line_fuel.FuelType]] = {}  # B-11: each record's fuel type, worked out once (``_fuel_type``)
         self._fuel_choices = inputs.fuel_choices
         self._line_decisions = by_line

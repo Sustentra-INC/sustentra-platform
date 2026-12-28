@@ -1504,6 +1504,9 @@ def test_failure_1_a_total_edited_accepted_again_undone_then_accept_all_counts_e
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(155)
     undo(engagement_id)
+    assert accept_all(engagement_id)["accepted"] == 0  # the 155 is an edit nobody accepted: the document is left
+    assert co2(store, engagement_id) == pytest.approx(0)
+    edited_quantity(engagement_id, 150.3)
     accept_all(engagement_id)
     assert co2(store, engagement_id) == total_co2(150.3)  # was 205.2
 

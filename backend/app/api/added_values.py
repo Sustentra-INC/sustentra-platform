@@ -61,11 +61,12 @@ from backend.app.services.document_content_service import (
     document_content_at,
     parse_cell,
 )
+from backend.app.services.document_record import UNREADABLE_UNIT, unreadable_value
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.note_text import NoteInvalid, clean_note, has_forbidden_control
 from backend.app.services.parser_service import ParserService
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
-from backend.app.services.review_decision_service import AuditContext
+from backend.app.services.review_decision_service import UNIT_LEFT_OUT, AuditContext, unit_left_out
 from backend.app.services.reviewed_evidence import (
     added_candidates,
     ADDED_BY_REVIEWER,
@@ -652,6 +653,8 @@ def add_value(
             raise HTTPException(status_code=422, detail="note_invalid") from None
         if unit and has_forbidden_control(unit):
             raise HTTPException(status_code=422, detail="unit_invalid")
+        if unreadable_value(str(canonical), spec.field_name, value, unit or (item or {}).get("unit")):
+            raise HTTPException(status_code=422, detail=UNREADABLE_UNIT)
         if not note and _replaces_a_value(target, standing):
             raise HTTPException(status_code=422, detail="reason_required")  # a correction says why
         place = None
@@ -690,6 +693,8 @@ def add_value(
 
     def checked_entries(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
         reviews_api.refuse_counted_in_total(placing, document, results, visible(stored, user), [e["candidate"] for e in entries])
+        if unit_left_out(results, visible(stored, user), entries):
+            raise HTTPException(status_code=422, detail=UNIT_LEFT_OUT)
         return entries
 
     try:

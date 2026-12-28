@@ -10,6 +10,41 @@ No migration, no new route. **No figure moves on deploy.** Details in `verificat
 - A decision stores its part and is never used for another one. Its part gone, it is in `decisions.not_applied`; back, it applies again.
 - Decisions saved before give the figures they gave. One made on a one-part line stays on that part when another arrives (before: listed as not applied).
 
+## A quantity in a unit the calculation cannot read is not accepted (28 Dec 2026)
+
+No migration, no new field. No counted figure changes; values accepted earlier are left as they are.
+
+- `.../record/accept`: 422 `record_incomplete` naming `quantity.unit` / `quantity_second.unit` for a unit no unit is read in, and on electricity for anything but kWh or MWh.
+- The review `PUT` and `added-values`: 422 `The calculation can't read this unit. Correct the unit first.` for the same, on accept and on correction. Accept all leaves it, `invalid`.
+- The document panel says the same sentence for such a box (marked as before); an empty unit keeps "A required field is empty."
+
+## Undo accept does not take back an Accept the person has not seen (28 Dec 2026)
+
+No migration, no new route. No counted figure changes by itself.
+
+- `.../record/undo-accept` takes an optional body `{ "version" }`. With an older version it answers 409 `record_out_of_date` and takes nothing back; the page reads the record again and says the document changed. A page that sends none works as before.
+
+## An accepted single date is counted (28 Dec 2026)
+
+No migration, no new field. **A counted figure changes by itself on deploy.**
+
+- A stationary or electricity record accepted with a single date was accepted and counted nothing: the end date the reviewer had taken out of the record was still waited for, and no screen offered it. It is no longer waited for, and no date is taken from it. Records accepted that way earlier count from the deploy, dated by the single date.
+
+## An Accept of a single date on a split document takes hold (28 Dec 2026)
+
+No migration, no new field.
+
+- A record of a document split over two sites, switched from a period to a date: `.../record/accept` answered 200 and the record stayed not accepted. It is accepted now.
+- One rule changed for this: a decision with no record key is compared to the read by the sides of the period that were decided; a side nobody decided is no sign of a re-read. A decision made before this deploy that was wrongly set aside for that reason applies again.
+
+## Accept all leaves a document with a saved edit that isn't accepted (28 Dec 2026)
+
+No migration, no new route. No counted figure changes by itself.
+
+- `.../documents/{id}/accept-all` (preview and POST): when the document's record holds a saved edit that isn't accepted and gives another value than the document, nothing of the document is accepted. Each value that would have been is in `skipped` with the new reason `edit_not_accepted` ("with a saved edit that isn't accepted"). The edit stays.
+- A POST whose `expected_count` was taken before the save answers 409 `count_changed` with `current_count: 0`.
+- An edit equal to the document's values holds nothing.
+
 ## A fuel log accepted as its record keeps each record's vehicle data (PRO-97 with PRO-124, 28 Dec 2026)
 
 - While a document's accepted total is the sum of its records, CH4 and N2O take vehicle type, model year and distance from each record in it, the same result as accepting them one by one; a record lacking one is named in `vehicle_data` as before.
@@ -126,6 +161,22 @@ No migration, no new route. No figure and no existing line changes.
 - New server-owned setting `calculationLines` (its own 256 KB cap). Nothing writes it yet.
 - A line's `anchor_kind` may also be `country`, `entity`, `grid_region` or `custom`.
 - `POST .../evidence-lines` accepts `custom` lines, and `company` lines for stationary, mobile, fugitive, process and electricity.
+
+## A value is never saved without its unit (28 Dec 2026, PRO-138)
+
+No migration, no new route or field. No stored figure changes.
+
+- `PUT /evidence/{evidence_id}/fields/{field_name}/review` (`edited`) and `POST /documents/{id}/added-values` answer `422 {"detail": "This value was corrected with another unit. Reload the page, then enter it again with its unit."}` and store nothing when the value is sent with no unit (missing, empty or blank) and the correction standing on it has another unit than the read's. A unit left out means the read's, so 1,048 sent bare over "1,047 therms" counted as 1,048 MMBtu.
+- A first correction with no unit is still taken (pages opened before this release send that), as is one after a correction in the read's unit or after a rejection.
+- The page now sends the unit on screen with every correction, so `reviewed_unit` is stored where it was `null` before for a correction of the number alone. A later read in another unit can't change what the number means.
+
+## A file keeps its name in any script, and a long name opens (28 Dec 2026, PRO-136)
+
+No migration, no new route, no new field.
+
+- `file_name` of an upload keeps letters, digits and marks of every script (before: only A to Z and 0 to 9, so "Счёт.pdf" was stored as `_.pdf`). Spaces, brackets and other punctuation are still `_`; invisible formatting characters, those that turn the reading direction among them, are dropped. The same holds for e-mail attachments and the parts of a split file. **Names already stored as `_.pdf` stay so: the original was never kept.**
+- A download or preview of such a name carries it as `filename*=utf-8''…` (RFC 5987).
+- A name too long for the server's disk (over 255 bytes) no longer answers 500 on reading, preview, pages or download, including for files already stored.
 
 ## An autosave no longer takes back a colleague's Accept (28 Dec 2026, PRO-134)
 

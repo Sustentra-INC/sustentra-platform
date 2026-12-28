@@ -514,6 +514,7 @@ def test_part_file_names_are_plain_and_never_say_a_kind() -> None:
     assert ds.table_part_file_name("Brewery log 2025.xlsx", "part 1") == "Brewery_log_2025_part_1.xlsx"
     assert ds.table_part_file_name("energy;long.csv", "part 2") == "energy_long_part_2.xlsx"
     assert ds.table_part_file_name("", "part 1") == "document_part_1.xlsx"
+    assert ds.table_part_file_name("Расход 2025.xlsx", "part 1") == "Расход_2025_part_1.xlsx"
 
 
 def test_the_message_names_types_in_words_and_counts_readings() -> None:
