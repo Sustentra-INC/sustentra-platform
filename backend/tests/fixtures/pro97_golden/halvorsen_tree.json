@@ -1,0 +1,284 @@
+{
+ "general": {
+  "mobile:general": [
+   "FresnoDC_Propane_2025.csv"
+  ]
+ },
+ "lines": {
+  "s1:fugitive:hfc-134a:f-boise": {
+   "anchor_id": "F-BOISE",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [
+    "Refrigerant_Log_FY2025.xlsx"
+   ],
+   "facility_id": "F-BOISE",
+   "family": "fugitive",
+   "label": "Halvorsen Boise Depot",
+   "level2": "hfc-134a",
+   "level2_label": "HFC-134a",
+   "scope": "s1"
+  },
+  "s1:fugitive:hfc-134a:f-fresno": {
+   "anchor_id": "F-FRESNO",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "F-FRESNO",
+   "family": "fugitive",
+   "label": "Halvorsen Fresno DC",
+   "level2": "hfc-134a",
+   "level2_label": "HFC-134a",
+   "scope": "s1"
+  },
+  "s1:fugitive:hfc-134a:f-reno": {
+   "anchor_id": "F-RENO",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "F-RENO",
+   "family": "fugitive",
+   "label": "Halvorsen Reno Plant",
+   "level2": "hfc-134a",
+   "level2_label": "HFC-134a",
+   "scope": "s1"
+  },
+  "s1:fugitive:r-404a:f-boise": {
+   "anchor_id": "F-BOISE",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "F-BOISE",
+   "family": "fugitive",
+   "label": "Halvorsen Boise Depot",
+   "level2": "r-404a",
+   "level2_label": "R-404A",
+   "scope": "s1"
+  },
+  "s1:fugitive:r-404a:f-fresno": {
+   "anchor_id": "F-FRESNO",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [
+    "Refrigerant_Log_FY2025.xlsx",
+    "Refrigerant_WorkOrder_FresnoDC_RTU-3_2025-07-22.pdf"
+   ],
+   "facility_id": "F-FRESNO",
+   "family": "fugitive",
+   "label": "Halvorsen Fresno DC",
+   "level2": "r-404a",
+   "level2_label": "R-404A",
+   "scope": "s1"
+  },
+  "s1:fugitive:r-404a:f-reno": {
+   "anchor_id": "F-RENO",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [
+    "Refrigerant_Log_FY2025.xlsx"
+   ],
+   "facility_id": "F-RENO",
+   "family": "fugitive",
+   "label": "Halvorsen Reno Plant",
+   "level2": "r-404a",
+   "level2_label": "R-404A",
+   "scope": "s1"
+  },
+  "s1:fugitive:r-410a:f-boise": {
+   "anchor_id": "F-BOISE",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [
+    "Refrigerant_Log_FY2025.xlsx"
+   ],
+   "facility_id": "F-BOISE",
+   "family": "fugitive",
+   "label": "Halvorsen Boise Depot",
+   "level2": "r-410a",
+   "level2_label": "R-410A",
+   "scope": "s1"
+  },
+  "s1:fugitive:r-410a:f-fresno": {
+   "anchor_id": "F-FRESNO",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [
+    "Refrigerant_Log_FY2025.xlsx"
+   ],
+   "facility_id": "F-FRESNO",
+   "family": "fugitive",
+   "label": "Halvorsen Fresno DC",
+   "level2": "r-410a",
+   "level2_label": "R-410A",
+   "scope": "s1"
+  },
+  "s1:fugitive:r-410a:f-reno": {
+   "anchor_id": "F-RENO",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [
+    "Refrigerant_Log_FY2025.xlsx"
+   ],
+   "facility_id": "F-RENO",
+   "family": "fugitive",
+   "label": "Halvorsen Reno Plant",
+   "level2": "r-410a",
+   "level2_label": "R-410A",
+   "scope": "s1"
+  },
+  "s1:mobile:diesel-fuel:vgid-of-diesel-trucks": {
+   "anchor_id": "vgid-of-diesel-trucks",
+   "anchor_kind": "vehicle_group",
+   "category": "mobile",
+   "created_by_user": false,
+   "documents": [
+    "Fleet_Fuel_Log_FY2025.xlsx",
+    "FuelCard_Statement_2025-Q1.pdf"
+   ],
+   "facility_id": null,
+   "family": "mobile",
+   "label": "Diesel trucks",
+   "level2": "diesel-fuel",
+   "level2_label": "Diesel Fuel",
+   "scope": "s1"
+  },
+  "s1:mobile:motor-gasoline:vgid-of-gasoline-trucks": {
+   "anchor_id": "vgid-of-gasoline-trucks",
+   "anchor_kind": "vehicle_group",
+   "category": "mobile",
+   "created_by_user": false,
+   "documents": [
+    "Fleet_Fuel_Log_FY2025.xlsx",
+    "FuelCard_Statement_2025-Q1.pdf"
+   ],
+   "facility_id": null,
+   "family": "mobile",
+   "label": "Gasoline trucks",
+   "level2": "motor-gasoline",
+   "level2_label": "Motor Gasoline",
+   "scope": "s1"
+  },
+  "s1:stationary:natural-gas:f-boise": {
+   "anchor_id": "F-BOISE",
+   "anchor_kind": "facility",
+   "category": "stationary",
+   "created_by_user": false,
+   "documents": [
+    "BoiseDepot_Gas_2025-04_05_06_bundled.pdf",
+    "EDGE_no_service_period_BoiseDepot_Gas_2025-03.pdf",
+    "EDGE_usage_total_mismatch_BoiseDepot_Gas_2025-01.pdf"
+   ],
+   "facility_id": "F-BOISE",
+   "family": "stationary",
+   "label": "Halvorsen Boise Depot",
+   "level2": "natural-gas",
+   "level2_label": "Natural gas",
+   "scope": "s1"
+  },
+  "s1:stationary:natural-gas:f-fresno": {
+   "anchor_id": "F-FRESNO",
+   "anchor_kind": "facility",
+   "category": "stationary",
+   "created_by_user": false,
+   "documents": [
+    "EDGE_duplicate_Fresno_gas_bill_July_copy.pdf",
+    "EDGE_out_of_period_FresnoDC_Gas_2024-11.pdf",
+    "FresnoDC_Gas_2025-01.pdf",
+    "FresnoDC_Gas_2025-02.pdf",
+    "FresnoDC_Gas_2025-03.pdf",
+    "FresnoDC_Gas_2025-04.pdf",
+    "FresnoDC_Gas_2025-05.pdf",
+    "FresnoDC_Gas_2025-06.pdf",
+    "FresnoDC_Gas_2025-08.pdf",
+    "FresnoDC_Gas_2025-09.pdf",
+    "FresnoDC_Gas_2025-10.pdf",
+    "FresnoDC_Gas_2025-11.pdf",
+    "FresnoDC_Gas_2025-12.pdf"
+   ],
+   "facility_id": "F-FRESNO",
+   "family": "stationary",
+   "label": "Halvorsen Fresno DC",
+   "level2": "natural-gas",
+   "level2_label": "Natural gas",
+   "scope": "s1"
+  },
+  "s1:stationary:natural-gas:f-reno": {
+   "anchor_id": "F-RENO",
+   "anchor_kind": "facility",
+   "category": "stationary",
+   "created_by_user": false,
+   "documents": [
+    "RenoPlant_Gas_2025-Q1.pdf",
+    "RenoPlant_Gas_2025-Q2.pdf",
+    "RenoPlant_Gas_2025-Q3.pdf",
+    "RenoPlant_Gas_2025-Q4.pdf"
+   ],
+   "facility_id": "F-RENO",
+   "family": "stationary",
+   "label": "Halvorsen Reno Plant",
+   "level2": "natural-gas",
+   "level2_label": "Natural gas",
+   "scope": "s1"
+  },
+  "s2:purchased_energy:electricity:f-boise": {
+   "anchor_id": "F-BOISE",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [
+    "BoiseDepot_Electricity_kWh_2025.csv"
+   ],
+   "facility_id": "F-BOISE",
+   "family": "electricity",
+   "label": "Halvorsen Boise Depot",
+   "level2": "electricity",
+   "level2_label": "Electricity",
+   "scope": "s2"
+  },
+  "s2:purchased_energy:electricity:f-fresno": {
+   "anchor_id": "F-FRESNO",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [
+    "FresnoDC_Electric_2025-01.pdf",
+    "FresnoDC_Electric_2025-02.pdf",
+    "FresnoDC_Electric_2025-03.pdf",
+    "FresnoDC_Electric_2025-04.pdf",
+    "FresnoDC_Electric_2025-05.pdf",
+    "FresnoDC_Electric_2025-06.pdf"
+   ],
+   "facility_id": "F-FRESNO",
+   "family": "electricity",
+   "label": "Halvorsen Fresno DC",
+   "level2": "electricity",
+   "level2_label": "Electricity",
+   "scope": "s2"
+  },
+  "s2:purchased_energy:electricity:f-reno": {
+   "anchor_id": "F-RENO",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [
+    "EDGE_crosses_year_end_RenoPlant_Electric_2024-12-15_to_2025-01-14.pdf"
+   ],
+   "facility_id": "F-RENO",
+   "family": "electricity",
+   "label": "Halvorsen Reno Plant",
+   "level2": "electricity",
+   "level2_label": "Electricity",
+   "scope": "s2"
+  }
+ },
+ "unassigned": []
+}

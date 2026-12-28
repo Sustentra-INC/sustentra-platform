@@ -203,7 +203,12 @@ class AutoReader:
         async def run(org_id: str, engagement_id: str, names: list[str]) -> Any:
             from backend.app.api import methodology_review as review
 
-            return await review.run_automatic_prefill(org_id, engagement_id, names, self._sessionmaker())
+            result = await review.run_automatic_prefill(org_id, engagement_id, names, self._sessionmaker())
+            # PRO-97: then the calculation lines, the first time (it never raises, whatever the read came to)
+            from backend.app.api import line_suggest
+
+            await line_suggest.run_automatic(org_id, engagement_id, self._sessionmaker())
+            return result
 
         return run
 

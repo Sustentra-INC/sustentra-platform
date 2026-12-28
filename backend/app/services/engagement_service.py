@@ -17,8 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 _COLUMNS = (
     "id, org_id, name, client_name, reporting_period_start, reporting_period_end, status, settings, "
-    "created_by, created_at, updated_at"
+    "created_by, created_at, updated_at, lines_before_0062"
 )
+# PRO-97: the Level 2s an existing engagement keeps (migration 0062). A column of its own, so older code saving settings
+# neither refuses nor drops it; on a loaded engagement it is read as this setting, which is never stored or answered.
+LINES_BEFORE = "linesBefore0062"
 
 # Columns PATCH may change (settings is replaced as a whole).
 UPDATABLE = ("name", "client_name", "reporting_period_start", "reporting_period_end", "status", "settings")
@@ -28,7 +31,18 @@ def _row(mapping: Any) -> dict[str, Any]:
     row = dict(mapping)
     if isinstance(row.get("settings"), str):  # pragma: no cover - asyncpg returns JSONB as str without a codec
         row["settings"] = json.loads(row["settings"])
+    kept = row.pop("lines_before_0062", None)
+    if isinstance(kept, str):  # pragma: no cover - as above
+        kept = json.loads(kept)
+    if kept:
+        row["settings"] = {**(row.get("settings") or {}), LINES_BEFORE: kept}
     return row
+
+
+def _stored(settings: dict[str, Any] | None) -> str:
+    """Settings as written: without the kept lines a loaded engagement carries (their own column)."""
+
+    return json.dumps({k: v for k, v in (settings or {}).items() if k != LINES_BEFORE})
 
 
 def _as_uuid(value: str) -> uuid.UUID | None:
@@ -124,7 +138,7 @@ async def create_engagement(
                 "client_name": client_name,
                 "start": reporting_period_start,
                 "end": reporting_period_end,
-                "settings": json.dumps(settings),
+                "settings": _stored(settings),
                 "created_by": created_by,
             },
         )
@@ -139,7 +153,7 @@ async def set_settings_only(db: AsyncSession, engagement_id: uuid.UUID, settings
     row = (
         await db.execute(
             text(f"UPDATE engagements SET settings = CAST(:settings AS jsonb) WHERE id = :id RETURNING {_COLUMNS}"),
-            {"id": engagement_id, "settings": json.dumps(settings)},
+            {"id": engagement_id, "settings": _stored(settings)},
         )
     ).mappings().one()
     return _row(row)
@@ -153,7 +167,7 @@ async def update_engagement(db: AsyncSession, engagement_id: uuid.UUID, changes:
             continue
         if column == "settings":
             assignments.append("settings = CAST(:settings AS jsonb)")
-            params["settings"] = json.dumps(changes["settings"])
+            params["settings"] = _stored(changes["settings"])
         else:
             assignments.append(f"{column} = :{column}")
             params[column] = changes[column]

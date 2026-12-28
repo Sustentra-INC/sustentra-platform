@@ -15,6 +15,7 @@ Every other change stays not applied, as on any line of several parts, and so do
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
@@ -23,8 +24,10 @@ from backend.app.services import ef_source as sources
 from backend.app.services.calc_trace import decisions, ops
 from backend.app.services.calc_trace.decisions import Figures, Outcome
 from backend.app.services.calc_trace.model import LineTrace, Term, TraceResult
+from backend.app.services.calc_trace.panel_shape import share_adjusted
 
 GASES = ("CO2", "CH4", "N2O")
+SHARE_STREAM = "input|share|recomputed"
 
 
 @dataclass
@@ -34,6 +37,8 @@ class WorkingPart:
     tag: str  # what the part's boxes are named with on the whole line
     others: tuple[tuple[str, ...], ...]  # the line's other parts
     new: str | None = None  # the stream of a decision that is being made now, other than the heat content
+    share: float = 100.0  # PRO-97: the share this part's records count at, and the other part's
+    other_share: float = 100.0
 
 
 def _is_known(stream: str, record: Mapping[str, Any], part: WorkingPart, kept: list[str]) -> bool:
@@ -56,6 +61,7 @@ def apply(trace: LineTrace, before: LineTrace, records: Mapping[str, Mapping[str
     whole = {k: v for k, v in records.items() if k in (sources.HHV_STREAM, sources.STREAM)}
     known = {k: v for k, v in records.items() if k != sources.HHV_STREAM and _is_known(k, v, part, kept)}
     rest = {k: v for k, v in records.items() if k not in known}
+    _whole_share(trace, before, records.get(SHARE_STREAM))
     # the whole line takes the heat content and the source, and says why any change of unknown part is not used
     out, outcome, _ = decisions.apply(trace, {**rest, **whole}, "stationary", context)
     before, own, figures = decisions.apply(before, known, "stationary", part.context)
@@ -64,7 +70,19 @@ def apply(trace: LineTrace, before: LineTrace, records: Mapping[str, Mapping[str
     _show(out, before, part.tag)
     if figures is None:
         return out, outcome, None
-    return out, outcome, _add(out, figures, part.tag)
+    return out, outcome, _add(out, figures, part)
+
+
+def _whole_share(whole: LineTrace, before: LineTrace, record: Mapping[str, Any] | None) -> None:
+    """PRO-97: a share entered once both parts counted replaced the line's share, not the part's: it is not stale for
+    being worked on the part."""
+
+    line, part = whole.inputs.get("share"), before.inputs.get("share")
+    then = sources.basis_of_decision(record).get("value") if record is not None else None
+    if line is None or part is None or line.recomputed is None or part.recomputed is None:
+        return
+    if isinstance(then, (int, float)) and math.isclose(then, decisions._f(line.recomputed.value), rel_tol=1e-9):
+        part.recomputed = replace(part.recomputed, value=then)
 
 
 def _show(out: LineTrace, before: LineTrace, tag: str) -> None:
@@ -73,6 +91,8 @@ def _show(out: LineTrace, before: LineTrace, tag: str) -> None:
     for input_id, item in before.inputs.items():
         if input_id == "hhv" or "#" in input_id or input_id not in out.inputs:  # the other part's
             continue
+        if input_id == "share" and (item.recomputed is None or item.recomputed.status not in decisions.DECIDED):
+            continue  # not entered: the line shows its own, both parts' (PRO-97)
         shown = out.inputs[input_id]
         shown.recomputed, shown.rows, shown.assumption = item.recomputed, item.rows, item.assumption
         shown.difference, shown.differs = item.difference, item.differs
@@ -95,9 +115,11 @@ def _show(out: LineTrace, before: LineTrace, tag: str) -> None:
     out.flags = sorted({*out.flags, *(f for f in before.flags if f in (decisions.APPLIED_FLAG, decisions.REJECTED_FLAG))})
 
 
-def _add(out: LineTrace, own: Figures, tag: str) -> Figures:
-    """The line's figures: the part's as decided and the other's as calculated, with the Results worked again."""
+def _add(out: LineTrace, own: Figures, part: WorkingPart) -> Figures:
+    """The line's figures: the part's as decided and the other's as calculated, each at its own records' share (PRO-97),
+    with the Results worked again. A share entered on the line is both parts'."""
 
+    tag = part.tag
     blocks = {b.id: b for s in out.steps for b in s.blocks}
     mass, co2e, biogenic = dict.fromkeys(GASES, 0.0), dict.fromkeys(GASES, 0.0), 0.0
     for block_id, block in blocks.items():
@@ -117,13 +139,30 @@ def _add(out: LineTrace, own: Figures, tag: str) -> Figures:
     summed = decisions._redo(sum_block.recomputed, [
         boxes.get(str(t.operand.step_ref), t.operand.value) for t in sum_block.recomputed.terms])
     decisions._set(sum_block, summed)
-    share = total_block.recomputed.terms[1].operand.value if own.share_pct is None else own.share_pct / 100.0
-    scaled = decisions._redo(total_block.recomputed, [summed.result.value, share])
+    own_pct, other_pct = part.share, part.other_share
+    if own.share_pct is not None:
+        own_pct = other_pct = own.share_pct
+    elif own.row_share_pct is not None:  # the part's own records were changed
+        own_pct = own.row_share_pct
+    other_sum = sum(co2e.values())
+    pct = own_pct
+    if own_pct != other_pct and own.sum_co2e_t + other_sum:  # the line's share: its parts' weighted by their CO2e
+        pct = (own.sum_co2e_t * own_pct + other_sum * other_pct) / (own.sum_co2e_t + other_sum)
+    shown = out.inputs.get("share")
+    if shown is not None and shown.recomputed is not None and own.share_pct is None:
+        shown.recomputed = replace(shown.recomputed, value=pct)
+    scaled = decisions._redo(total_block.recomputed, [summed.result.value, pct / 100.0])
     decisions._set(total_block, scaled)
     total = decisions._f(scaled.result.value)
     out.result = TraceResult(out.result.unit, out.result.company, total,
                              ops.difference(total, out.result.company, "t CO2e", "t CO2e"))
+    mine = share_adjusted(own.mass_t, own.gas_co2e_t, own_pct, own.biogenic_co2_t)
+    theirs = share_adjusted(mass, co2e, other_pct, biogenic)
+    adjusted = {"mass_t": {g: mine["mass_t"].get(g, 0.0) + theirs["mass_t"][g] for g in GASES},
+                "co2e_t": {g: mine["co2e_t"].get(g, 0.0) + theirs["co2e_t"][g] for g in GASES},
+                "biogenic_co2_t": mine["biogenic_co2_t"] + theirs["biogenic_co2_t"]}
     return replace(own, mass_t={g: own.mass_t.get(g, 0.0) + mass[g] for g in GASES},
                    gas_co2e_t={g: own.gas_co2e_t.get(g, 0.0) + co2e[g] for g in GASES},
                    sum_co2e_t=decisions._f(summed.result.value), total_co2e_t=total,
-                   biogenic_co2_t=own.biogenic_co2_t + biogenic, part=own)
+                   biogenic_co2_t=own.biogenic_co2_t + biogenic, part=replace(own, row_share_pct=own_pct),
+                   row_share_pct=pct, other_share_pct=other_pct, share_adjusted=adjusted)

@@ -331,6 +331,7 @@ class _SourceState:
     # CO2e counted in the category and totals but in no gas group, and the groups whose CO2e is therefore empty.
     unsplit_co2e: float = 0.0
     unsplit_gases: set[str] = field(default_factory=set)
+    unworked: set[str] = field(default_factory=set)  # PRO-97: gases no record gave
     unknown_gases: set[str] = field(default_factory=set)  # a refrigerant of unknown make-up: their mass is empty too
     # What falls outside the 7 gases (Claire, Q7): kept out of every total, shown here.
     excluded: dict[str, float] = field(default_factory=lambda: {"mass_t": 0.0, "co2e_t": 0.0})
@@ -460,6 +461,13 @@ def _source_states(categories: Mapping[str, calc.CategoryResult | None], open_it
             if source.key == "mobile_combustion" and any(
                     "ch4_n2o_need_vehicle_groups" in line.flags for line in primary.lines):
                 state.gaps.append({"gap": "vehicle_groups_missing", "gases": ["CH4", "N2O"], "affects_total": True})
+            if source.key == "mobile_combustion" and any(
+                    "ch4_n2o_need_vehicle_data" in line.flags for line in primary.lines):  # PRO-97
+                state.gaps.append({"gap": "vehicle_data_missing", "gases": ["CH4", "N2O"], "affects_total": True})
+            if source.key == "mobile_combustion":  # PRO-97: a gas no record gave is empty, never 0
+                state.unworked = {gas for gas in ("CH4", "N2O") if not any(
+                    step.label.startswith(f"{gas} (") for line in primary.lines for step in line.steps)} \
+                    if primary.lines else set()
             state.biogenic = float(primary.biogenic_co2_t)
             state.status = "partial" if items or any(g["affects_total"] for g in state.gaps) else "calculated"
             if state.absent_reason is not None:
@@ -491,8 +499,16 @@ class _NodeValue:
     flags: list[str]
     gases: dict[str, dict[str, Any]] | None = None  # a gas's co2e_t is None when a blend cannot be split
     counted_as_zero: list[dict[str, str]] = field(default_factory=list)
+    unworked: bool = False  # a gas total no record gives: empty
     left_out: list[dict[str, str]] = field(default_factory=list)  # for a total with no figure: what its parent counts as 0
     split_reason: str | None = None  # why a gas row is empty
+
+
+def _unworked(states: Sequence[_SourceState], gas: str) -> bool:
+    """True when a source holds no figure for ``gas`` because nothing gave it, and no other source gives any."""
+
+    return any(gas in s.unworked for s in states) and not any(
+        s.backed and gas not in s.unworked and gas in s.source.gases for s in states)
 
 
 def _missing_for(state: _SourceState, node: Node) -> list[dict[str, str]]:
@@ -688,6 +704,10 @@ class _Evaluator:
             # One total per gas per scope with a figure: sources without a value add 0. Its CO2e is empty when a source
             # holds some of this gas in a blend the accepted set cannot split.
             split_missing = any(node.gas in state.unsplit_gases for state in states)
+            assert node.gas is not None
+            if _unworked(states, node.gas):
+                return _NodeValue(None, None, status, backed, terms, _dedupe(missing), lower_bound, flags,
+                                  counted_as_zero=_dedupe(zeroed), unworked=True)
             unknown = any(node.gas in state.unknown_gases for state in states)
             return _NodeValue(None if split_missing else sum(co2e_values), None if unknown else sum(mass_values), status,
                               backed, terms, _dedupe(missing), lower_bound, flags, counted_as_zero=_dedupe(zeroed),
@@ -715,6 +735,10 @@ class _Evaluator:
                         gases[g]["co2e_t"] = None
                     elif gases[g]["co2e_t"] is not None:
                         gases[g]["co2e_t"] += amounts["co2e_t"]
+            mine = [self.states[ref.split(":", 1)[1]] for ref in node.terms]
+            for g in ("CH4", "N2O"):
+                if _unworked(mine, g):
+                    gases[g] = dict[str, Any](mass_t=None, co2e_t=None)
         return _NodeValue(co2e_t, None, status, backed, terms, _dedupe(missing), lower_bound, flags, gases,
                           _dedupe(zeroed))
 
@@ -762,9 +786,11 @@ def _output(output: FinalOutput, value: _NodeValue, reported: float | None, unit
         else:
             item["status"] = "no_evidence"
             item["reason"] = "awaiting_inputs" if "awaiting_inputs" in reasons else "no_evidence"
+    elif value.unworked and reported is not None:  # nothing gave this gas: there is no figure to compare
+        item["status"], item["reason"] = "incomplete", "partial_total"
     elif reported is None:
         item["status"] = "not_reported"
-        if recalculated is None and value.split_reason:  # a blend's split is empty: say why the figure is blank
+        if recalculated is None and value.split_reason and not value.unworked:  # a blend's split is empty: say why
             item["reason"] = value.split_reason
     elif value.split_reason == "gas_split_unknown":  # no figure in either unit, so there is no unit to confirm
         item["status"], item["reason"] = "incomplete", value.split_reason

@@ -56,16 +56,16 @@ class FuelType:
 
 def single_fuel(line: CalculationLine | None, ref: EmissionFactorReference, kind: str) -> str | None:
     """The one EPA fuel a line holds, or None. ``kind`` is the record's calculation, ``"stationary"`` or ``"mobile"``:
-    a stationary record is on a facility line of a stationary or biogenic fuel, a mobile one on a vehicle group line."""
+    a stationary record is on a stationary line of a stationary or biogenic fuel, a mobile one on a mobile line."""
 
     if line is None:
         return None
     if kind == "stationary":
-        if line.anchor_kind != "facility" or line.category not in ("stationary", "biogenic"):
+        if line.family != "stationary":
             return None
         names = ref.stationary_fuel_types()
     else:
-        if line.anchor_kind != "vehicle_group" or line.category not in ("mobile", "biogenic"):
+        if line.family != "mobile" or line.category not in ("mobile", "biogenic"):
             return None
         names = [row["fuel_type"] for row in ref.data["mobile_co2"]]
     found = [name for name in names if slug(name) == line.level2]

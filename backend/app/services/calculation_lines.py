@@ -2,7 +2,8 @@
 
 A line is one row of the Evidence tree's last level: Scope > Category > fuel or energy type
 (level 2) > one facility (one vehicle group for mobile, the company for contractual
-instruments). Its key comes from ``line_key`` and nowhere else.
+instruments), or whatever group the company's documents show it calculates by (PRO-97, ``line_plan``).
+Its key comes from ``line_key`` and nowhere else.
 
 Pure functions, no I/O: the caller passes in reviewed records, Setup facilities, the
 engagement's settings and the reference tables. Placement reuses the recalculation
@@ -18,6 +19,7 @@ Where a document is filed
 
 from __future__ import annotations
 
+import hashlib
 import re
 from functools import lru_cache
 import unicodedata
@@ -25,12 +27,14 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import read_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
+from backend.app.services import facility_identifiers
+from backend.app.services.facility_tables import key_of
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
     MOBILE,
@@ -48,6 +52,9 @@ from backend.app.services.reviewed_evidence import (
 )
 from backend.app.services.refrigerant_extractor import DISPOSAL, service_type_of
 from backend.app.services.thermal_extractor import thermal_kind
+
+if TYPE_CHECKING:  # ``line_plan`` imports this module
+    from backend.app.services.line_plan import LinePlan, PlannedLine
 
 # --- fixed levels (Global Constraint 4) ---------------------------------------------------
 BLOCK_SUMMARY = "block:summary"  # Block 1: Summary documents and workbook
@@ -86,8 +93,15 @@ GENERAL_TARGETS = frozenset(general_target(key) for key, _, _ in CATEGORIES)
 FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED, CLIENT_UPLOADS}) | GENERAL_TARGETS
 CATEGORY_LABEL = {key: label for key, label, _ in CATEGORIES}
 CATEGORY_SCOPE = {key: scope for key, _, scope in CATEGORIES}
-ANCHOR_KINDS = ("facility", "vehicle_group", "company")
+ANCHOR_KINDS = ("facility", "company", "vehicle_group", "country", "entity", "grid_region", "custom")
+# The prefix of a named group's anchor id (``named_anchor_id``). A vehicle group the documents name is ``vgrp-``,
+# which no Setup vehicle group's id can be (``GROUP_ID``).
+ANCHOR_PREFIX = {"country": "country", "entity": "entity", "grid_region": "grid", "vehicle_group": "vgrp",
+                 "custom": "custom"}
+USER_PREFIX = "own"  # a line a reviewer names: never a key the plan's lines can take
+RETIRED_KEYS = "retiredLineKeys"  # settings: the keys of deleted named lines, never given out again
 COMPANY_ANCHOR = "company"
+COMPANY_LABEL = "Company-wide"
 MAX_EVIDENCE_LINES = 200
 MAX_LABEL = 120
 LINE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._\-]{0,199}$")  # the workpaper-item key rule
@@ -118,7 +132,7 @@ def line_type_id(line: CalculationLine) -> str | None:
     read again as this one; None when no extractor feeds that line (process, contractual)."""
 
     if line.category in ("stationary", "biogenic"):
-        return MOBILE if line.anchor_kind == "vehicle_group" else STATIONARY
+        return MOBILE if line.family == "mobile" else STATIONARY
     return {"mobile": MOBILE, "fugitive": REFRIGERANT,
             "purchased_energy": ELECTRICITY if line.level2 == "electricity" else THERMAL}.get(line.category)
 
@@ -150,9 +164,54 @@ def slug(text: Any) -> str:
     return _slug_str(str(text or ""))
 
 
+_KEPT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-.,_")
+_MINUS = re.compile(r"(?:^|[\s(])-[0-9]")
+
+
 @lru_cache(maxsize=32768)
 def _slug_str(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60].strip("-") or "none"
+
+
+def named_anchor_id(kind: str, name: str) -> str:
+    """The anchor id of a named group (``grid-camx``), fixed when the line is made. A short hash of the name is added
+    when the slug does not hold the whole of it (cut, or a character other than a space, hyphen, dot, comma or
+    underscore dropped, or a minus sign), so two printed names never share a key; names that differ only in case, spacing or those
+    marks may share one."""
+
+    return _named(ANCHOR_PREFIX[kind], name)
+
+
+def _named(prefix: str, name: str) -> str:
+    name = unicodedata.normalize("NFC", name)
+    short, lower = slug(name), name.lower()
+    body = re.sub(r"[^a-z0-9]+", "-", lower).strip("-")
+    whole = bool(body) and len(body) <= 60 and all(c.isspace() or c in _KEPT for c in lower) \
+        and not _MINUS.search(lower)  # "Region -1": that hyphen is a sign, so dropping it loses something
+    if whole and len(prefix) + 1 + len(short) <= 60:
+        return f"{prefix}-{short}"
+    same = " ".join(name.casefold().split())
+    return slug(f"{prefix}-{hashlib.sha256(same.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}-{short}")
+
+
+def user_anchor_id(label: str, number: int = 1) -> str:
+    """The anchor id of a line a reviewer names; ``number`` 2 and up when the key of the plain one is taken."""
+
+    base = _named(USER_PREFIX, label)
+    if number < 2:
+        return base
+    suffix = f"-{number}"
+    return base[:60 - len(suffix)].rstrip("-") + suffix
+
+
+def _is_user_anchor(anchor: str, label: str) -> bool:
+    numbered = re.search(r"-([1-9][0-9]{0,5})$", anchor)
+    return anchor == user_anchor_id(label) or (numbered is not None and anchor == user_anchor_id(label, int(numbered[1])))
+
+
+def retired_keys(settings: Any) -> list[str]:
+    raw = settings.get(RETIRED_KEYS) if isinstance(settings, dict) else None
+    return [key for key in raw if isinstance(key, str)] if isinstance(raw, list) else []
 
 
 def line_key(scope: str, category: str, level2: str, anchor_kind: str, anchor_id: str) -> str:
@@ -190,7 +249,9 @@ class CalculationLine:
             return {"electricity": "electricity", "steam": "steam"}.get(self.level2)
         if self.category == "mobile" or self.anchor_kind == "vehicle_group":
             return "mobile"
-        if self.category in ("stationary", "biogenic") and self.anchor_kind == "facility":
+        if self.category == "biogenic" and self.anchor_kind == "company":
+            return "mobile"  # biomass burned on site is listed per facility: the company-wide one is vehicle biofuel
+        if self.category in ("stationary", "biogenic"):
             return "stationary"
         return None
 
@@ -219,6 +280,17 @@ def make_line(category: str, level2: str, level2_label: str, anchor_kind: str, a
 
 def facility_anchor_id(facility: dict[str, Any]) -> str:
     return str(facility.get("facilityId") or f"name-{slug(facility.get('name'))}")
+
+
+def planned_facility_anchor(facility: dict[str, Any]) -> str:
+    """A facility's anchor in the plan: its id as a key holds it. A facility with no id and no Latin letter in its
+    name gets a hash of the name, so two of them never share one (the default lines' keys stay as they are)."""
+
+    name = unicodedata.normalize("NFC", str(facility.get("name") or ""))
+    if not facility.get("facilityId") and not re.search(r"[a-z]", name.lower()):
+        same = " ".join(name.casefold().split())
+        return f"name-{hashlib.sha256(same.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}"
+    return slug(facility_anchor_id(facility))
 
 
 def vehicle_group_label(group: dict[str, Any]) -> str:
@@ -378,7 +450,11 @@ def _normalize_entry(entry: Any) -> dict[str, Any]:
         raise ValueError(f"anchor_kind must be one of: {', '.join(ANCHOR_KINDS)}")
     if len(entry["label"]) > MAX_LABEL or len(entry["level2_label"]) > MAX_LABEL:
         raise ValueError(f"labels must be at most {MAX_LABEL} characters")
+    if any("\x00" in str(entry.get(name) or "") for name in ("label", "level2_label", "level2", "anchor_id")):
+        raise ValueError("A name can't hold a null character.")
     anchor_id = entry.get("anchor_id") or (COMPANY_ANCHOR if kind == "company" else None)
+    if anchor_id is None and kind == "custom":
+        anchor_id = user_anchor_id(entry["label"].strip())
     if not isinstance(anchor_id, str) or not anchor_id.strip():
         raise ValueError("each facility or vehicle group line needs anchor_id")
     level2 = entry.get("level2") or slug(entry["level2_label"])
@@ -390,7 +466,7 @@ def _normalize_entry(entry: Any) -> dict[str, Any]:
     normal = {"key": key, "scope": scope, "category": category, "level2": slug(level2),
               "level2_label": entry["level2_label"].strip(), "anchor_kind": kind,
               "anchor_id": COMPANY_ANCHOR if kind == "company" else anchor_id.strip(),
-              "label": entry["label"].strip()}
+              "label": COMPANY_LABEL if kind == "company" else entry["label"].strip()}
     for name in _STAMP_FIELDS:
         if isinstance(entry.get(name), str) and entry[name]:
             normal[name] = entry[name][:64]
@@ -443,9 +519,9 @@ def stamp_new_lines(lines: list[dict[str, Any]], stored: Any, *, user_id: str, n
 
 def check_new_lines(lines: list[dict[str, Any]], *, stored_keys: set[str], facilities: list[dict[str, Any]],
                     vehicle_groups: list[dict[str, Any]]) -> None:
-    """The lines a request adds (keys not already stored) must sit on something Setup has: a
-    facility, a vehicle group, or the company (contractual instruments only; they may also sit on a facility). ValueError with a
-    sentence for the user otherwise. Lines already stored are never re-checked, so saving other
+    """The lines a request adds (keys not already stored) must sit on a facility, a Setup vehicle group, the
+    company (not for biogenic, steam, heat or cooling, which are per facility) or a name the user typed
+    (``custom``). ValueError with a sentence for the user otherwise. Lines already stored are never re-checked, so saving other
     settings never fails over an old line whose facility was later removed from Setup.
 
     ``lines`` are normalized (``normalize_evidence_lines``). The read path (``user_lines``) does
@@ -461,8 +537,16 @@ def check_new_lines(lines: list[dict[str, Any]], *, stored_keys: set[str], facil
         if line["level2"] == "none" and not re.search(r"[A-Za-z0-9]", line["level2_label"]):
             raise ValueError("Use letters or numbers in the name of the fuel or energy type.")
         kind, anchor = line["anchor_kind"], line["anchor_id"]
-        if kind == "company" and line["category"] != "contractual":
-            raise ValueError("Only contractual instruments can apply to the whole company.")
+        if kind == "company" and line["category"] != "contractual" and not split_by_documents(
+                line["category"], line["level2"]):
+            raise ValueError("A biogenic, steam, heat or cooling line sits on a facility, not the whole company.")
+        if kind in ("country", "entity", "grid_region"):
+            raise ValueError("Pick the whole company or a facility, or type a name for the line.")
+        if kind == "custom" and not split_by_documents(line["category"], line["level2"]):
+            raise ValueError("Contractual instruments apply to the whole company." if line["category"] == "contractual"
+                             else "A biogenic, steam, heat or cooling line sits on a facility, not a name you type.")
+        if kind == "custom" and not _is_user_anchor(anchor, line["label"]):
+            raise ValueError("Leave out anchor_id for a line you name.")
         if kind == "facility" and not facilities:
             raise ValueError("Accept the company's facility list in Methodology review first, then add the line.")
         if kind == "facility" and anchor not in facility_ids:
@@ -634,15 +718,75 @@ class RecordPlacement:
 
 def place_record(record: ReviewedRecord, *, ref: EmissionFactorReference, facilities: list[dict[str, Any]],
                  decisions: dict[str, dict[str, Any]], vehicle_groups: list[dict[str, Any]],
-                 fuel_choices: dict[str, str], company: str | None = None) -> RecordPlacement:
+                 fuel_choices: dict[str, str], company: str | None = None,
+                 plan: LinePlan | None = None) -> RecordPlacement:
+    """The line a record belongs on by default (the reviewer's moves come after, ``file_documents``): its Level 2's
+    line of the plan, else the Company-wide line, else (biogenic burned on site, steam, heat, cooling) its facility's.
+    A vehicle fuel a Setup vehicle group uses still goes to that group's line, while Setup has vehicle groups."""
+
     placement = place_on_facility(facilities, decisions, record.document_id, record, company)
-    return replace(_place_record(record, ref, placement.facility, vehicle_groups, fuel_choices),
-                   facility_placement=placement)
+    read = _read_record(record, ref, placement.facility, vehicle_groups, fuel_choices)
+    return replace(_on_line(read, record, plan, facilities, vehicle_groups), facility_placement=placement)
 
 
-def _place_record(record: ReviewedRecord, ref: EmissionFactorReference, facility: dict[str, Any] | None,
-                  vehicle_groups: list[dict[str, Any]], fuel_choices: dict[str, str]) -> RecordPlacement:
-    """The line a record belongs on, from what the backend already knows of it.
+def _on_line(read: RecordPlacement, record: ReviewedRecord, plan: LinePlan | None, facilities: list[dict[str, Any]],
+             vehicle_groups: list[dict[str, Any]]) -> RecordPlacement:
+    """``read`` on its line. A facility line takes the records placed on its facility; another line of the plan those
+    naming one of its members. None, or several, is no line (``anchor_id`` None): never a guess."""
+
+    category, level2, label = read.category, read.level2, read.level2_label
+    if not (category and level2 and label and read.anchor_kind):
+        return read
+    split = planned_lines(category, level2, label, plan, facilities)
+    if not split:
+        if _has_group(label, read.anchor_kind, vehicle_groups) \
+                or not _company_wide(category, level2, read.anchor_kind, plan):
+            return read
+        return replace(read, anchor_kind="company", anchor_id=COMPANY_ANCHOR)
+    matches = [line for _, line in split if line.anchor_kind == "company"]
+    if not matches and read.facility is not None:
+        own = facility_anchor_id(read.facility)
+        # ("name-none" is shared by facilities with no id and no Latin letter: their planned anchor tells them apart)
+        matches = [line for _, line in split if line.facility_id == own
+                   and (own != "name-none" or line.anchor_id == planned_facility_anchor(read.facility))]
+    if not matches:
+        matches = [line for entry, line in split if (line.anchor_kind != "facility" or line.facility_id is None)
+                   and _is_member(record, read.facility, entry)]
+    if len(matches) == 1:
+        return replace(read, anchor_kind=matches[0].anchor_kind, anchor_id=matches[0].anchor_id)
+    by_facility = all(line.anchor_kind == "facility" for _, line in split)
+    return replace(read, anchor_kind="facility" if by_facility else "custom", anchor_id=None)
+
+
+def _is_member(record: ReviewedRecord, facility: dict[str, Any] | None, planned: PlannedLine) -> bool:
+    """Whether the record names one of a planned line's identifiers."""
+
+    from backend.app.services.ai_first_extraction import vehicle_code  # the reader imports this module
+
+    def words(value: Any) -> str:
+        return " ".join(re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", str(value or ""))).casefold().split())
+
+    def number(value: Any) -> str:
+        return facility_identifiers.normalise(facility_identifiers.clean_account(value))
+
+    names = {_same_name(record.for_placement("facility_name")), _same_name((facility or {}).get("name"))} - {""}
+    for member in planned.members:
+        if member.kind == "facility":
+            if _same_name(member.value) in names:
+                return True
+            continue
+        field_name, compared = {
+            "account": ("account_number", number), "meter": ("meter_number", number),
+            "address": ("service_address", words), "vehicle": ("vehicle_or_equipment_id", vehicle_code)}[member.kind]
+        value = record.for_placement(field_name)
+        if value is not None and compared(value) and compared(value) == compared(member.value):
+            return True
+    return False
+
+
+def _read_record(record: ReviewedRecord, ref: EmissionFactorReference, facility: dict[str, Any] | None,
+                 vehicle_groups: list[dict[str, Any]], fuel_choices: dict[str, str]) -> RecordPlacement:
+    """What the record itself says about its line: category, Level 2 and facility (a vehicle's: the group).
 
     The fuel is the EPA name the recalculation resolves (``fuel_choices`` included); a biomass
     fuel goes under Biogenic. The facility is the document decision's, else the name/address
@@ -699,25 +843,102 @@ def facility_line(category: str, level2: str, level2_label: str, facility: dict[
                      str(facility.get("name") or facility_anchor_id(facility)), created_by_user=False)
 
 
+def spans_facilities(line: CalculationLine) -> bool:
+    """Whether a line can hold several facilities' records: company-wide (never contractual instruments) or a group
+    the documents or the user named. A Setup vehicle group's line is not one."""
+
+    if line.category == "contractual":
+        return False
+    if line.anchor_kind == "vehicle_group":
+        return line.anchor_id.startswith(f"{ANCHOR_PREFIX['vehicle_group']}-")
+    return line.anchor_kind != "facility"
+
+
+def split_by_documents(category: str, level2: str) -> bool:
+    """Whether a Level 2's lines follow how the company's documents calculate it. Contractual instruments stay with
+    the company, biogenic and steam, heat or cooling stay per facility."""
+
+    return category not in ("biogenic", "contractual") and (category != "purchased_energy" or level2 == "electricity")
+
+
+def _same_name(name: Any) -> str:
+    return " ".join(unicodedata.normalize("NFKC", str(name or "")).split()).casefold()
+
+
+def planned_line(category: str, level2: str, level2_label: str, planned: PlannedLine,
+                 facilities: list[dict[str, Any]]) -> CalculationLine:
+    """The system line of one line of the plan. A facility line is linked to the facility with its id, else to the one
+    facility a document gave its name (``listKey``: it may have been renamed since), else to the one with exactly its
+    name; ``facility_id`` is None when none is there any more."""
+
+    line = make_line(category, level2, level2_label, planned.anchor_kind, planned.anchor_id, planned.label,
+                     created_by_user=False)
+    if planned.anchor_kind != "facility":
+        return line
+    found = [f for f in facilities
+             if planned.anchor_id in (facility_anchor_id(f), planned_facility_anchor(f))] \
+        or [f for f in facilities if f.get("listKey") and key_of(f["listKey"]) == key_of(planned.label)] \
+        or [f for f in facilities if _same_name(f.get("name")) == _same_name(planned.label)]
+    if len(found) != 1:
+        return replace(line, facility_id=None)
+    facility_id = facility_anchor_id(found[0])
+    return replace(line, facility_id=facility_id, label=str(found[0].get("name") or facility_id))
+
+
+def planned_lines(category: str, level2: str, level2_label: str, plan: LinePlan | None,
+                  facilities: list[dict[str, Any]]) -> list[tuple[PlannedLine, CalculationLine]]:
+    """The lines the plan splits a Level 2 into, each with its plan entry; none when the plan does not split it."""
+
+    if plan is None or not split_by_documents(category, level2):
+        return []
+    found = [(entry, planned_line(category, level2, level2_label, entry, facilities))
+             for entry in plan.lines_for(category, level2)]
+    # ("name-none" is what facilities with no id and no Latin letter share as an id: not one facility)
+    linked = [line.facility_id for _, line in found if line.facility_id not in (None, "name-none")]
+    # two lines of the plan that are one facility now: a split is taken whole or not at all
+    return found if len(set(linked)) == len(linked) else []
+
+
+def _company_wide(category: str, level2: str, anchor_kind: str, plan: LinePlan | None) -> bool:
+    """Whether a Level 2 the plan does not split has one Company-wide line: all but those listed per facility
+    (``split_by_documents``), plus vehicle biofuel, and never one that keeps the lines it had (``LinePlan.kept``)."""
+
+    if plan is not None and plan.keeps(level2_id(category, level2)):
+        return False
+    return split_by_documents(category, level2) or (
+        category == "biogenic" and anchor_kind in ("vehicle_group", "company"))
+
+
+def _has_group(fuel: str, anchor_kind: str, vehicle_groups: list[dict[str, Any]]) -> bool:
+    """Whether this is a vehicle fuel a Setup vehicle group uses (its lines stay the groups' until Setup has none)."""
+
+    return anchor_kind == "vehicle_group" and any(
+        str(group.get("fuel", "")).strip().lower() == fuel.lower() for group in vehicle_groups)
+
+
 def default_lines(placements: Iterable[RecordPlacement], facilities: list[dict[str, Any]],
-                  vehicle_groups: list[dict[str, Any]]) -> list[CalculationLine]:
-    """The system lines: for each level 2 that has at least one record, one line per Setup
-    facility (per vehicle group that uses the fuel, for mobile)."""
+                  vehicle_groups: list[dict[str, Any]], plan: LinePlan | None = None) -> list[CalculationLine]:
+    """The system lines: for each level 2 that has at least one record, the plan's lines, else one Company-wide line;
+    biogenic burned on site, steam, heat and cooling have one line per facility instead, and a vehicle fuel a Setup
+    vehicle group uses has one per such group."""
 
     groups = {(p.category, p.level2, p.level2_label, p.anchor_kind) for p in placements
               if p.category and p.level2 and p.level2_label and p.anchor_kind}
     lines: dict[str, CalculationLine] = {}
     for category, level2, level2_label, anchor_kind in sorted(groups, key=lambda g: tuple(str(x) for x in g)):
-        assert category and level2 and level2_label  # filtered above
-        if anchor_kind == "facility":
-            for facility in facilities:
-                line = facility_line(category, level2, level2_label, facility)
-                lines.setdefault(line.key, line)
-        elif anchor_kind == "vehicle_group":
-            for anchor_id, group in vehicle_group_anchors(vehicle_groups):
-                if str(group.get("fuel", "")).strip().lower() == level2_label.lower():
-                    line = vehicle_group_line(category, level2, level2_label, anchor_id, group)
-                    lines.setdefault(line.key, line)
+        assert category and level2 and level2_label and anchor_kind  # filtered above
+        found = [line for _, line in planned_lines(category, level2, level2_label, plan, facilities)]
+        if not found and _has_group(level2_label, anchor_kind, vehicle_groups):
+            found = [vehicle_group_line(category, level2, level2_label, anchor_id, group)
+                     for anchor_id, group in vehicle_group_anchors(vehicle_groups)
+                     if str(group.get("fuel", "")).strip().lower() == level2_label.lower()]
+        elif not found and _company_wide(category, level2, anchor_kind, plan):
+            found = [make_line(category, level2, level2_label, "company", COMPANY_ANCHOR, COMPANY_LABEL,
+                               created_by_user=False)]
+        elif not found:
+            found = [facility_line(category, level2, level2_label, facility) for facility in facilities]
+        for line in found:
+            lines.setdefault(line.key, line)
     return list(lines.values())
 
 

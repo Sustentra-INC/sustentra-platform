@@ -14492,7 +14492,176 @@
   ],
   "categories": {
    "fugitive_refrigerants": null,
-   "mobile_combustion": null,
+   "mobile_combustion": {
+    "biogenic_co2_t": 0.0,
+    "category": "mobile_combustion",
+    "details": {
+     "inputs": [
+      {
+       "documents": [
+        {
+         "document_id": "FLEET",
+         "quantity": 600.0,
+         "record": "FLEET.pdf (record 1)",
+         "unit": "gal"
+        },
+        {
+         "document_id": "FLEET",
+         "quantity": 400.0,
+         "record": "FLEET.pdf (record 2)",
+         "unit": "gal"
+        }
+       ],
+       "fuel": "Diesel Fuel",
+       "quantity": 1000.0,
+       "unit": "gal"
+      }
+     ]
+    },
+    "flags": [
+     "ch4_n2o_need_vehicle_data",
+     "fuel_auto_matched"
+    ],
+    "gwp": {
+     "CH4": {
+      "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5",
+      "value": 28.0
+     },
+     "CO2": {
+      "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5",
+      "value": 1.0
+     },
+     "N2O": {
+      "source": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5",
+      "value": 265.0
+     }
+    },
+    "gwp_set": "AR5",
+    "lines": [
+     {
+      "biogenic_co2_t": 0.0,
+      "equations": {
+       "CO2": "Eq 1",
+       "N2O": ""
+      },
+      "flags": [
+       "fuel_auto_matched",
+       "ch4_n2o_need_vehicle_data"
+      ],
+      "key": "Diesel Fuel",
+      "mass_t": {
+       "CH4": null,
+       "CO2": 10.21,
+       "N2O": null
+      },
+      "steps": [
+       {
+        "formula": "Fuel x EF1",
+        "inputs": {
+         "EF1": {
+          "source": "2025 GHG Emission Factors Hub, Table 2, row 107",
+          "unit": "kg CO2 per gallon",
+          "value": 10.21
+         },
+         "fuel": {
+          "source": "2 reviewed records",
+          "unit": "gallon",
+          "value": 1000.0
+         }
+        },
+        "label": "CO2 (Eq 1)",
+        "result": 10.21,
+        "result_unit": "t"
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "formula": "sum of all CO2 outputs",
+      "inputs": {
+       "Diesel Fuel": {
+        "source": null,
+        "unit": "t",
+        "value": 10.21
+       }
+      },
+      "label": "Total CO2 emissions, in mass",
+      "result": 10.21,
+      "result_unit": "t"
+     },
+     {
+      "formula": "total CO2 mass x GWP",
+      "inputs": {
+       "GWP": {
+        "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5",
+        "unit": "",
+        "value": 1.0
+       },
+       "mass": {
+        "source": null,
+        "unit": "t",
+        "value": 10.21
+       }
+      },
+      "label": "Total CO2 emissions, in CO2e",
+      "result": 10.21,
+      "result_unit": "t CO2e"
+     },
+     {
+      "formula": "sum of all CH4 outputs",
+      "inputs": {},
+      "label": "Total CH4 emissions, in mass",
+      "result": null,
+      "result_unit": "t"
+     },
+     {
+      "formula": "total CH4 mass x GWP",
+      "inputs": {},
+      "label": "Total CH4 emissions, in CO2e",
+      "result": null,
+      "result_unit": "t CO2e"
+     },
+     {
+      "formula": "sum of all N2O outputs",
+      "inputs": {},
+      "label": "Total N2O emissions, in mass",
+      "result": null,
+      "result_unit": "t"
+     },
+     {
+      "formula": "total N2O mass x GWP",
+      "inputs": {},
+      "label": "Total N2O emissions, in CO2e",
+      "result": null,
+      "result_unit": "t CO2e"
+     },
+     {
+      "formula": "CO2 in CO2e + CH4 in CO2e + N2O in CO2e",
+      "inputs": {
+       "CO2": {
+        "source": null,
+        "unit": "t CO2e",
+        "value": 10.21
+       }
+      },
+      "label": "Total mobile combustion emissions, in CO2e",
+      "result": 10.21,
+      "result_unit": "t CO2e"
+     }
+    ],
+    "total_co2e": 10.21,
+    "total_co2e_t": {
+     "CH4": null,
+     "CO2": 10.21,
+     "N2O": null
+    },
+    "total_mass_t": {
+     "CH4": null,
+     "CO2": 10.21,
+     "N2O": null
+    }
+   },
    "purchased_electricity_location_based": {
     "biogenic_co2_t": 0.0,
     "category": "purchased_electricity_location_based",
@@ -15658,11 +15827,11 @@
        }
       },
       "label": "Total stationary combustion emissions, in CO2e",
-      "result": 3478.9997499999995,
+      "result": 3478.99975,
       "result_unit": "t CO2e"
      }
     ],
-    "total_co2e": 3478.9997499999995,
+    "total_co2e": 3478.99975,
     "total_co2e_t": {
      "CH4": 1.834,
      "CO2": 3475.43,
@@ -15682,7 +15851,7 @@
     "difference_pct": null,
     "inputs_incomplete": true,
     "key": "scope1_total",
-    "recalculated": 3478.9997499999995,
+    "recalculated": 3489.20975,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -15694,7 +15863,7 @@
     "difference_pct": null,
     "inputs_incomplete": true,
     "key": "scope1_co2",
-    "recalculated": 3475.43,
+    "recalculated": 3485.64,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -15838,7 +16007,7 @@
     "difference_pct": null,
     "inputs_incomplete": true,
     "key": "stationary_combustion_total",
-    "recalculated": 3478.9997499999995,
+    "recalculated": 3478.99975,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -15850,9 +16019,9 @@
     "difference_pct": null,
     "inputs_incomplete": true,
     "key": "mobile_combustion_total",
-    "recalculated": null,
+    "recalculated": 10.21,
     "reported": null,
-    "status": "no_evidence",
+    "status": "not_reported",
     "unit": "t CO2e",
     "workbook_row": 44
    },
@@ -15909,19 +16078,20 @@
    "scope1": {
     "biogenic_co2_t": 0.0,
     "categories": [
-     "stationary_combustion"
+     "stationary_combustion",
+     "mobile_combustion"
     ],
     "co2e_t": {
      "CH4": 1.834,
-     "CO2": 3475.43,
+     "CO2": 3485.64,
      "N2O": 1.7357500000000001
     },
     "mass_t": {
      "CH4": 0.0655,
-     "CO2": 3475.43,
+     "CO2": 3485.64,
      "N2O": 0.00655
     },
-    "total_co2e": 3478.9997499999995
+    "total_co2e": 3489.20975
    },
    "scope2_location": {
     "biogenic_co2_t": 0.0,

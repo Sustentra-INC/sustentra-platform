@@ -20,6 +20,7 @@ from backend.app.services import accepted_values, ai_facility, ai_value_check
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
+from backend.app.services import line_plan
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.ai_read_progress import summary as ai_read_summary
@@ -217,7 +218,8 @@ class EvidenceTreeService:
                              dt.Placing.of(engagement, decisions, lambda: self.reference)).records
         placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
                                       vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                                      company=engagement.get("client_name")) for r in records]
+                                      company=engagement.get("client_name"),
+                                      plan=line_plan.read_plan(settings)) for r in records]
         not_evidence = False
         if not canonical:  # an untyped document the pipeline recognised as not evidence is filed as supporting evidence
             try:
@@ -295,13 +297,14 @@ class EvidenceTreeService:
             new_id = replaced_by.get(entry["document_id"])
             if entry["reason"] == "superseded" and new_id is not None:
                 entry["superseded_by"] = {"document_id": new_id, "file_name": names.get(new_id)}
+        plan = line_plan.read_plan(settings)
         placements = {
             id(record): cl.place_record(record, ref=self.reference, facilities=facilities, decisions=decisions,
                                         vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                                        company=engagement.get("client_name"))
+                                        company=engagement.get("client_name"), plan=plan)
             for doc in docs for record in doc.records
         }
-        system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups)
+        system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, plan)
         lines = cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))
         known = {line.key for line in lines}
         locked = category_lock.locked_set(settings)
@@ -312,7 +315,7 @@ class EvidenceTreeService:
         for doc in aside:  # never feeds the system lines: only where its records would go by default
             doc.default_slots = cl.document_slots(doc.canonical_type_id, [
                 cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
-                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices)
+                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices, plan=plan)
                 for r in doc.records], locked)
         for doc in docs:
             doc.slots = filed[doc.document_id]
@@ -411,7 +414,6 @@ class EvidenceTreeService:
         locked = category_lock.locked_set(engagement.get("settings"))
         loaded = loaded or self.load(engagement, can_see, decisions)
         by_key = {line.key: line for line in loaded.lines}
-        shown_lines = [ln for ln in loaded.lines if facility_id is None or ln.facility_id == facility_id]
         made_by: dict[tuple[str, str], list[cl.CalculationLine]] = {}  # every line of a Level 2, shown or not
         for ln in loaded.lines:
             made_by.setdefault((ln.category, ln.level2), []).append(ln)
@@ -429,6 +431,10 @@ class EvidenceTreeService:
                 row = self._row(doc, slot, by_key, facility_names, setup_names, decisions)
                 if facility_id is None or row["facility_id"] == facility_id:
                     rows.setdefault(slot.target, []).append((row, doc, slot))
+
+        # In one facility's view: its own lines, and a line of several facilities that holds its documents.
+        shown_lines = [ln for ln in loaded.lines if facility_id is None or ln.facility_id == facility_id
+                       or (cl.spans_facilities(ln) and ln.key in rows)]
 
         def documents(target: str) -> list[dict[str, Any]]:
             return sorted((r for r, _, _ in rows.get(target, [])),

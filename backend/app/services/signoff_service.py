@@ -145,7 +145,9 @@ PART_NAMES = {
 # the accepted GWP set and Scope 1 has one total; and PRO-124, a document's figures count as one total. No side's own
 # version, so sign-offs made between them read as changed as well. Before all of these, 2026-12-24-full-quantity: every
 # record counts in full, whatever the reporting period.
-CALCULATION_RULES_VERSION = "2026-12-28-heat-content-after-sf6"
+# "lines-company-wide": PRO-97, a company-wide vehicle line takes CH4 and N2O from each record's own data. It comes
+# after "heat-content-after-sf6".
+CALCULATION_RULES_VERSION = "2026-12-28-lines-company-wide"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)
@@ -160,6 +162,9 @@ SETTINGS_NOT_COUNTED = frozenset({
     "materialityThresholdPct",  # derived echo of materialityThreshold
     "regulation", "regulationJurisdiction", "conclusionType", "assuranceLevel", "assuranceStandard",
     "boundaryApproach", "scopeBoundaryStatement", "methodology", "verifierEmail", "dataScope",
+    "calculationLines",  # only its levels count (``compute_basis``): what was read or dismissed moves no number
+    "retiredLineKeys",
+    "linesBefore0062",  # which lines an engagement already had: the migration that writes it moves no figure
 })
 
 # One query. Comments and request items are NOT part of it. A methodology row counts only once a reviewer
@@ -200,6 +205,9 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
     row = (await db.execute(_BASIS, {"eid": engagement["id"], "meta": META_KEY})).mappings().one()
     settings = engagement.get("settings")
     counted = {k: v for k, v in settings.items() if k not in SETTINGS_NOT_COUNTED} if isinstance(settings, dict) else {}
+    plan = settings.get("calculationLines") if isinstance(settings, dict) else None
+    if isinstance(plan, dict) and plan.get("levels"):
+        counted["calculationLines"] = {"levels": plan["levels"]}
     return {"methodology": row["methodology"], "values": row["values"], "lines": row["lines"],
             "documents": row["documents"], "settings": evidence_cache.digest(counted),
             "rules": CALCULATION_RULES_VERSION}
