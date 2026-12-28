@@ -16,7 +16,7 @@ def labels(category: str) -> list[str]:
 
 def blank() -> dict:
     return {"fuel": "x", "period_start": "2025-01-01", "period_end": "2025-01-31",
-            "quantity": {"number": 1, "unit": "u"}}
+            "quantity": {"number": 1, "unit": "kWh"}}
 
 
 def test_stationary_combustion_row() -> None:

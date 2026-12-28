@@ -1,5 +1,40 @@
 # Changelog
 
+## A quantity in a unit the calculation cannot read is not accepted (28 Dec 2026)
+
+No migration, no new field. No counted figure changes; values accepted earlier are left as they are.
+
+- `.../record/accept`: 422 `record_incomplete` naming `quantity.unit` / `quantity_second.unit` for a unit no unit is read in, and on electricity for anything but kWh or MWh.
+- The review `PUT` and `added-values`: 422 `The calculation can't read this unit. Correct the unit first.` for the same, on accept and on correction. Accept all leaves it, `invalid`.
+- The document panel says the same sentence for such a box (marked as before); an empty unit keeps "A required field is empty."
+
+## Undo accept does not take back an Accept the person has not seen (28 Dec 2026)
+
+No migration, no new route. No counted figure changes by itself.
+
+- `.../record/undo-accept` takes an optional body `{ "version" }`. With an older version it answers 409 `record_out_of_date` and takes nothing back; the page reads the record again and says the document changed. A page that sends none works as before.
+
+## An accepted single date is counted (28 Dec 2026)
+
+No migration, no new field. **A counted figure changes by itself on deploy.**
+
+- A stationary or electricity record accepted with a single date was accepted and counted nothing: the end date the reviewer had taken out of the record was still waited for, and no screen offered it. It is no longer waited for, and no date is taken from it. Records accepted that way earlier count from the deploy, dated by the single date.
+
+## An Accept of a single date on a split document takes hold (28 Dec 2026)
+
+No migration, no new field.
+
+- A record of a document split over two sites, switched from a period to a date: `.../record/accept` answered 200 and the record stayed not accepted. It is accepted now.
+- One rule changed for this: a decision with no record key is compared to the read by the sides of the period that were decided; a side nobody decided is no sign of a re-read. A decision made before this deploy that was wrongly set aside for that reason applies again.
+
+## Accept all leaves a document with a saved edit that isn't accepted (28 Dec 2026)
+
+No migration, no new route. No counted figure changes by itself.
+
+- `.../documents/{id}/accept-all` (preview and POST): when the document's record holds a saved edit that isn't accepted and gives another value than the document, nothing of the document is accepted. Each value that would have been is in `skipped` with the new reason `edit_not_accepted` ("with a saved edit that isn't accepted"). The edit stays.
+- A POST whose `expected_count` was taken before the save answers 409 `count_changed` with `current_count: 0`.
+- An edit equal to the document's values holds nothing.
+
 ## A fuel log accepted as its record keeps each record's vehicle data (PRO-97 with PRO-124, 28 Dec 2026)
 
 - While a document's accepted total is the sum of its records, CH4 and N2O take vehicle type, model year and distance from each record in it, the same result as accepting them one by one; a record lacking one is named in `vehicle_data` as before.
