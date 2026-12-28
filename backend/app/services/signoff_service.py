@@ -164,7 +164,8 @@ PART_NAMES = {
 # either is worked where it was empty before. It comes after "lines-company-wide".
 # "several-sources": one accepted row naming several sources accepts each of them, so figures can move. It comes after
 # "egrid-and-green-e".
-CALCULATION_RULES_VERSION = "2026-12-28-several-sources"
+# "several-sources-and-plain-residual-mix": the several-sources reading and the residual mix's own name together.
+CALCULATION_RULES_VERSION = "2026-12-28-several-sources-and-plain-residual-mix"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

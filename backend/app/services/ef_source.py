@@ -98,7 +98,6 @@ _SOURCE_OF = {"cfr": "epa_40cfr98_subpart_c", "egrid": "egrid_2023", "green_e": 
 _GREEN_E_CERTIFIED = re.compile(r"\bgreen[\s-]*e\b[®™]?[\s-]*(?:energy\s+)?(?:certified|certification|certificates?|recs?\b)",
                                 re.I)
 _AIB = re.compile(r"\bAIB\b")
-_RESIDUAL_MIX = re.compile(r"\bresidual\s+mix\b", re.I)
 # A plain list of sources (``_plain_list``): [what it is for:] name [for ...] (mark name ...)*. ``own`` holds the years
 # of the source itself; a Hub may describe itself by its table and eGRID in parentheses after it.
 _EPA = r"(?:the\s+)?(?:u\.?s\.?\s+)?(?:epa(?:['’]s)?\s+)?"
@@ -126,6 +125,15 @@ _NO_PARTICULAR_SOURCE = re.compile(
     r"(?=.*\b(epa|environmental\s+protection\s+agency|emission\s+factors?)\b)"
     r"(?:\b(?:the|u\.?s\.?|united\s+states|epa(?:['’]s)?|environmental\s+protection\s+agency|ghg|greenhouse\s+gas|"
     r"emissions?|factors?|database|20\d\d)\b|[\s,.()\-])+", re.I)
+# Green-e is taken only from words that are the residual mix's own name: once the name and the words that describe it
+# (its rates, year, table, region) are taken out, nothing may be left. Certificates, tariffs, another market's residual
+# mix or "not available" name no source.
+_DASHES = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), "®": " ", "™": " ", "©": " "})
+_RESIDUAL_MIX = re.compile(r"\bresidual[\s-]*mix", re.I)
+_MIX_NAME = re.compile(r"\bgreen[\s-]*e(?:\s+energy(?=[\s-]+residual))?\b|\bresidual[\s-]*mix\b", re.I)
+_MIX_FILLER = re.compile(
+    r"\b(?:the|u\.?s\.?|emissions?|rates?|factors?|table|data|edition|published|by|for|market[\s-]*based|"
+    r"(?:egrid(?:20\d\d)?[\s-]*)?sub-?regions?|20\d\d)(?!\w)", re.I)
 
 # Sources with one edition: the id and the years the free text may carry for it.
 EGRID, GREEN_E, UK_GOV = "egrid_2023", "green_e_residual_mix_2025", "desnz_ghg_conversion_2026"
@@ -135,6 +143,26 @@ _ONE_EDITION = {EGRID: {"2023"}, GREEN_E: {"2025", "2023"}, UK_GOV: {"2026"}}
 _FAMILY_SOURCE = {"egrid": EGRID, "green_e": GREEN_E, "uk": UK_GOV}  # the families that have one source each
 
 
+def _is_the_residual_mix(text: str) -> bool:
+    rest, named = _MIX_NAME.subn(" ", text)
+    return bool(named) and not re.search(r"[^\W_]", _MIX_FILLER.sub(" ", rest))
+
+
+def _residual_unread(rows: list[dict[str, Any]]) -> str | None:
+    """Why there is no market-based figure: an accepted Scope 2 row mentions a residual mix and is not read as the one
+    Sustentra has. No other row's source stands in for it."""
+
+    words = [" ".join(" ".join(str(v.get(k) or "") for k in ("database", "edition")).split()) for v in rows
+             if v.get("source_id") not in KNOWN_SOURCE_IDS
+             and _RESIDUAL_MIX.search(f"{v.get('database') or ''} {v.get('edition') or ''}".translate(_DASHES))
+             and GREEN_E not in sources_named(v.get("database"), v.get("edition")).taken]
+    if not words:
+        return None
+    named = ", ".join(f"\u201c{w}\u201d" for w in dict.fromkeys(words))
+    return (f"No market-based figure: it isn't clear which residual mix the accepted {named} means. Sustentra has the "
+            f"2025 Green-e residual mix.")
+
+
 def _families(text: str) -> set[str]:
     """Which families of source the text names, for the mapping: ``cfr``, ``hub``, ``egrid``, ``green_e``, ``uk``. Only a
     source whose values are loaded can make text ambiguous: a mention of a family that is not loaded yet beside a
@@ -142,6 +170,7 @@ def _families(text: str) -> set[str]:
     another source. An eGRID mention beside the Hub or Green-e is not another source (both describe themselves by it),
     nor beside 40 CFR 98 (fuels; eGRID has electricity only)."""
 
+    text = text.translate(_DASHES)
     found = set()
     if _CFR.search(text):
         found.add("cfr")
@@ -172,6 +201,8 @@ def _one_source(families: set[str], years_of: str) -> str | None:
     if len(families) != 1:
         return None
     (family,) = families
+    if family == "green_e" and not _is_the_residual_mix(years_of.translate(_DASHES)):
+        return None
     if family == "cfr":
         return "epa_40cfr98_subpart_c"
     found = set(_YEAR.findall(years_of))
@@ -241,7 +272,7 @@ def sources_named(database: Any, edition: Any = None) -> Named:
     it did before (``_read_as_one``), or none: an unclear row never turns an empty figure into a number. A source that
     has a table of the one the text already read as is not added to it: that would empty a figure."""
 
-    raw = f"{database or ''} {edition or ''}"
+    raw = f"{database or ''} {edition or ''}".translate(_DASHES)
     before = _read_as_one(raw)
     listed = _plain_list(raw)
     if listed is None:
@@ -287,7 +318,7 @@ def normalise(database: Any, edition: Any = None) -> str | None:
     taken = sources_named(database, edition).taken
     if len(taken) < 2:
         return taken[0] if taken else None
-    before = _read_as_one(f"{database or ''} {edition or ''}")
+    before = _read_as_one(f"{database or ''} {edition or ''}".translate(_DASHES))
     if before is not None and before != GREEN_E:
         return before
     others = [s for s in taken if s != GREEN_E]
@@ -467,6 +498,8 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
     rows = [(k, v) for k, r in records.items() if k.startswith(f"{prefix}:") and (v := _confirmed(r)) is not None]
     if not rows:
         return no_scope(scope)
+    residual = _residual_unread([v for _, v in rows]) if scope == "s2" else None
+    unread_mix = {"residual_unread": residual} if residual else {}
     mapped: list[tuple[str, str, str]] = []  # (row id, source id, the row's own words)
     unmapped: list[str] = []
     ambiguous = False
@@ -485,12 +518,11 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
     if not mapped:
         out = no_scope(scope, AMBIGUOUS if ambiguous else UNMAPPED)
         out.update(row=rows[0][0], text=" ".join(unmapped[0].split()) or None, unmapped_text=unmapped,
-                   not_taken=not_taken)
+                   not_taken=not_taken, **unread_mix)
         names = [n for words in unmapped if (n := " ".join(words.split()))]
-        if names:  # accepted, so nothing is left to accept: the figures stay empty, saying why
-            out["origin"] = "methodology"
+        if names:  # accepted, but read as no source: the gate stays closed, saying why instead of asking for an accept
             for table in out["tables"].values():
-                table.update(origin="methodology", message=unknown_message(names))
+                table["message"] = unknown_message(names)
         return out
     accepted = list(dict.fromkeys(m[1] for m in mapped))
     tables = {t: _table_source(accepted, t, scope) for t in SCOPE_TABLES[scope]}
@@ -501,7 +533,8 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
             "label": label_of(source_id) if source_id else None, "text": words or None,
             "accepted_source_ids": accepted, "other_source_ids": [s for s in accepted if s != source_id],
             "unmapped_text": unmapped, "not_loaded": [s for s in accepted if not is_available(s)],
-            "not_taken": not_taken, "tables": tables}
+            "not_taken": not_taken, "tables": tables,
+            **unread_mix}
 
 
 def table_source(choice: Mapping[str, Any], table: str, pin: str | None = None) -> tuple[str, str | None, str | None]:

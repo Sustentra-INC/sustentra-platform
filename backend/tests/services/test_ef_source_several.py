@@ -178,6 +178,9 @@ def test_a_denied_or_replaced_source_reads_as_it_did_before(pair: str) -> None:
     first, second = pair.split("|")
     for wording, before in zip(DENIALS["wordings"], DENIALS["before"][pair], strict=True):
         text = wording.format(a=first, b=second)
+        # since green-e-names, Green-e is not read out of words that say more than its name (market-based stays empty)
+        if before == ef_source.GREEN_E and not ef_source._is_the_residual_mix(text):
+            before = None
         assert ef_source.sources_named(text).taken == ((before,) if before else ()), text
         assert ef_source.normalise(text) == before, text
 
@@ -185,7 +188,7 @@ def test_a_denied_or_replaced_source_reads_as_it_did_before(pair: str) -> None:
 def test_two_editions_of_the_hub_in_one_accepted_row_give_nothing_and_do_not_say_awaiting_accept() -> None:
     chosen = _choice("s1", {"database": "Hub 2024 and Hub 2025"})
     table = chosen["tables"]["stationary"]
-    assert chosen["accepted_source_ids"] == [] and chosen["origin"] == "methodology"
+    assert chosen["accepted_source_ids"] == [] and chosen["origin"] == "none"
     assert table["message"] == "The year of the accepted source “Hub 2024 and Hub 2025” is unclear."
 
 
