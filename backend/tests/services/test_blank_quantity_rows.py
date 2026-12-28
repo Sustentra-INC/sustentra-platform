@@ -68,9 +68,9 @@ def _expected(kind: str, months: set[int], base: int = 100) -> float:
     return round(sum(base + m for m in range(1, 13) if m not in months) * KINDS[kind][4], 6)
 
 
-def _assert_empty(record: dict[str, dict], month: int, site: str = "North Plant") -> None:
+def _assert_empty(record: dict[str, dict], month: int, site: str = "North Plant", printed: str | None = None) -> None:
     quantity = record["activity_quantity"]
-    assert quantity["normalized_value"] is None and quantity["raw_value"] is None
+    assert quantity["normalized_value"] is None and quantity["raw_value"] == printed  # what is printed stays
     assert "field_not_found" in quantity["validation_flags"]
     assert record["service_period_start"]["normalized_value"] == date(2025, month, 1).isoformat()
     assert record["facility_name"]["normalized_value"] == site
@@ -98,7 +98,7 @@ def test_an_unreadable_quantity_is_empty_and_never_guessed(tmp_path: Path, kind:
     records = _records(kind, tmp_path, [HEAD, *_year(kind, {month: mark})])
     assert len(records) == 12
     assert _total(records) == _expected(kind, {month})
-    _assert_empty(records[month - 1], month)
+    _assert_empty(records[month - 1], month, printed=mark)
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

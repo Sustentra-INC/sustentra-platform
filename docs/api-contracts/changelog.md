@@ -4,7 +4,10 @@
 
 No migration, no new route, field or flag. **This changes numbers on purpose** for a file read again.
 
-- Fixed: a quarter, half-year or year row beside its months was counted again (monthly table with a cost column, gas, electricity and steam). It is left out when two or more of its months are listed, and read when they are not. A dated line spanning months that are each listed is left out only when it adds up to them.
+- Fixed: a quarter, half-year or year row beside its months was counted again (monthly table with a cost column, gas, electricity and steam). It is left out when all its months are listed for the same year, or when it adds up to the months listed or just above it, for the same site, meter and fuel. Otherwise it is read; with only some of its months listed it is also flagged `possible_double_count` (bulk accept skips it). A dated line spanning months that are each listed is left out only when it adds up to them.
+- A second block under a Total or Subtotal is read, a site or meter printed once is carried down, and a gas table goes on under a repeated header after a Total. Money words in a site or meter name ("Late Street Depot", "Credit Union Tower") no longer drop its rows.
+- A "Degree days" line is not usage. A negative correction under a Total is an empty quantity with the printed figure as its raw value.
+- A file with a row that has no figure is also read as if that row were not listed; if the listing would lose a figure, that reading is used.
 - Under a passed-over Total, a dated line about money is no longer read as usage. A line that cannot be told apart (a credit, an adjustment, a negative figure, a date with nothing else) is a record with an empty quantity.
 - Tables with no dates ("Meter, Usage", "Site, kWh") read past a blank when a row of the same shape follows; that row is a record with an empty quantity.
 - A blank quarter in a table of quarters no longer ends it, and a blank month in a "Month, Usage" table is a record with an empty quantity.

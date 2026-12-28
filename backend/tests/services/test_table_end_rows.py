@@ -110,3 +110,83 @@ def test_a_blank_quarter_in_a_table_of_quarters_does_not_end_it(tmp_path: Path) 
 def test_a_dated_year_line_is_left_out_only_when_it_adds_up_the_months(tmp_path: Path, figure: int, kept: bool) -> None:
     rows = [_head("gas"), *[_month(q, 100 + q) for q in range(1, 13)], ["2025-01-01", "2025-12-31", figure]]
     assert (figure in _values("gas", tmp_path, rows)) is kept
+
+
+_SITE = ["Facility", "Start date", "End date", "Usage (therms)"]
+
+
+def _at(site: str, q: int, value: object, year: int = 2025) -> list[object]:
+    return [site, *_month(q, value, year)]
+
+
+def _block(site: str, value: int, year: int = 2025) -> list[list[object]]:
+    return [_at(site, q, value, year) for q in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("total", ["Subtotal", "Total", "North total"])
+@pytest.mark.parametrize("second", [
+    _block("South Yard", 200), _block("North Plant", 200), _block("Late Street Depot", 200),
+    _block("Credit Union Tower", 200), [_at("South Yard", 1, 200), _at("", 2, 200), _at("", 3, 200)],
+    _block("South Yard", 200, 2024), _block("North Plant", 200, 2026)])
+def test_a_second_block_under_a_total_is_read(tmp_path: Path, total: str, second: list[list[object]]) -> None:
+    rows = [_SITE, *_block("North Plant", 100), [total, "", "", 300], *second]
+    assert _values("gas", tmp_path, rows) == [100] * 3 + [200] * 3
+
+
+def test_a_second_block_of_months_under_its_own_header_is_read(tmp_path: Path) -> None:
+    head = ["Month", "Usage (therms)", "Cost"]
+    months = [[_named(q), 100, "$5"] for q in (1, 2, 3)]
+    rows = [head, *months, ["Subtotal", 300, ""], head, *months]
+    assert _values("gas", tmp_path, rows) == [100] * 6
+
+
+@pytest.mark.parametrize("first", ["H1", "M-1", "Main"])
+def test_a_building_named_like_a_half_year_is_a_building(tmp_path: Path, first: str) -> None:
+    rows = [["Building", "Start date", "End date", "Usage (therms)"], *_block("Annex", 100), *_block(first, 200)]
+    assert _values("gas", tmp_path, rows) == [100] * 3 + [200] * 3
+
+
+def test_a_quarter_is_compared_with_its_own_meter_only(tmp_path: Path) -> None:
+    head = ["Meter", "Month", "Usage (therms)"]
+    months = [["M-1", _named(q), 100] for q in (1, 2, 3)]
+    assert _values("gas", tmp_path, [head, *months, ["M-2", "Q1 2025", 900]]) == [100] * 3 + [900]
+    both = [head, *months, ["M-1", "Q1 2025", 300], *[["M-2", r[1], 100] for r in months], ["M-2", "Q1 2025", 300]]
+    assert _values("gas", tmp_path, both) == [100] * 6
+
+
+@pytest.mark.parametrize("figure, flagged", [(330, True), (200, False)])
+def test_a_quarter_with_only_some_months_listed(tmp_path: Path, figure: int, flagged: bool) -> None:
+    rows = [["Month", "Usage (therms)", "Cost"], [_named(1), 100, "$5"], [_named(2), 100, "$5"], ["Q1 2025", figure, "$1"]]
+    found = _records("gas", tmp_path, rows)
+    assert len(found) == (3 if flagged else 2)  # one that adds up to the months listed is their sum
+    if flagged:
+        assert "possible_double_count" in found[-1]["activity_quantity"]["validation_flags"]
+
+
+def test_a_year_alone_under_a_table_is_a_caption(tmp_path: Path) -> None:
+    head = ["Month", "Usage (therms)", "Cost"]
+    months = [[_named(q), 100, "$5"] for q in range(1, 13)]
+    rows = [head, *months, ["2024", "", ""], *[[_named(q).split()[0], 90, "$5"] for q in range(1, 4)]]
+    assert _values("gas", tmp_path, rows) == [100] * 12
+
+
+def test_a_correction_under_the_total_keeps_its_figure_as_text(tmp_path: Path) -> None:
+    rows = [_head("gas"), _month(1, 100), _month(2, 100), _month(3, 100), ["Total", "", 300], _month(3, -40)]
+    last = _records("gas", tmp_path, rows)[-1]["activity_quantity"]
+    assert (last["raw_value"], last["normalized_value"]) == ("-40", None)
+    assert not last["source_reference"]["source_reference_id"].startswith("missing::")
+
+
+def test_degree_days_are_not_usage(tmp_path: Path) -> None:
+    rows = [["Facility", "Usage (therms)"], ["North Plant", 100], ["South Yard", ""], ["East Barn", 300],
+            ["Degree days", 812]]
+    assert _values("gas", tmp_path, rows) == [100, None, 300]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_listing_a_blank_row_never_costs_a_row_that_was_read(tmp_path: Path, fmt: str) -> None:
+    head = _head("gas")
+    # the blank first row is read now, and the block under the second header must still be read
+    rows = [head, _month(3, ""), _month(4, 102), _month(5, 103), ["2025-12-20", "Payment received", 45], head,
+            _month(3, 106), _month(4, 107), _month(5, 108)]
+    assert {106, 107, 108} <= set(_values("gas", tmp_path, rows, fmt))
