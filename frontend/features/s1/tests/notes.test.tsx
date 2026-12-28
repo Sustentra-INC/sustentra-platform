@@ -143,6 +143,27 @@ describe("the note icon and its popover", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says Note beside the icon in a header or a foot, and is the icon alone in a table or on a calculation box", () => {
+    render(
+      <WithNotes>
+        <NoteButton target={{ type: "verification_block", key: "scope1" }} name="Scope 1" />
+        <NoteButton target={{ type: "calc_line", key: "a" }} name="Foot" />
+        <NoteButton target={{ type: "calc_box", key: "b" }} name="Step 1" />
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <NoteButton target={{ type: "calc_line", key: "c" }} name="Row" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </WithNotes>
+    );
+    const text = (name: string) => screen.getByRole("button", { name: `Add a note on ${name}` }).textContent;
+    expect(["Scope 1", "Foot", "Step 1", "Row"].map(text)).toEqual(["Note", "Note", "", ""]);
+  });
+
   it("adds a note with Cmd+Enter; the count comes from the summary; Escape closes and gives focus back", async () => {
     render(
       <WithNotes>
