@@ -5,7 +5,7 @@
 - A date an Accept left out of a record (the end of a period turned into one date, or the transaction date turned into a period) is gone for every reader: the Evidence tree, the line schedules, the request files, the data checks and the mobile period use only the dates that are left.
 - Records where the read found no transaction date are now dated by the accepted period.
 - After a re-read gives a left-out date another value, the record shows the dates the read has now, never the edited date beside the read's other one, and never an end before its start (a read whose own end is before its start shows the start alone).
-- No counted figure, accepted state or stored value changes, and which decision still holds after a re-read is as it was.
+- No stored value changes, no counted figure changes by itself, and which decision still holds after a re-read is as it was. One thing follows from the dates: "Accept all" now takes a mobile record whose accepted period dates it, where it was left out as having no date.
 
 ## A value added by hand stays hand-added after Correct, Accept or Reject (28 Dec 2026, PRO-138 follow-up)
 

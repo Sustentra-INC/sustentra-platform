@@ -100,6 +100,21 @@ def test_after_a_reread_ends_an_accept_the_dates_are_the_reads(
     assert shown_dates(engagement_id)[0] == [("2025-03-10", "2025-03-10")] and co2(store, engagement_id) == total_co2(100)
 
 
+@pytest.mark.parametrize("lost", [("service_period_end",), ("service_period_start", "service_period_end")])
+def test_a_reread_that_finds_no_date_leaves_the_accepted_date_shown(store: Any, lost: tuple[str, ...]) -> None:
+    """A date the read no longer gives has not come back: the record stays accepted, counted and dated as accepted."""
+
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    accept_date(engagement_id, "2025-03-10")
+    reread(store, **dict.fromkeys(lost))
+    assert co2(store, engagement_id) == total_co2(100)
+    rows, values = shown_dates(engagement_id)
+    assert rows == [("2025-03-10", "2025-03-10")] and values == rows
+    said = " ".join(n["message"] for n in recalculated(store, engagement_id)["needs_input"])
+    assert "no accepted service period" not in said, said
+
+
 def test_a_mobile_record_with_no_transaction_date_read_is_dated_by_the_accepted_period(store: Any) -> None:
     engagement_id = make_engagement()
     rows_of(store, engagement_id, [{"fuel_type": "diesel", "activity_quantity": (100, "gal"), "activity_unit": "gal",

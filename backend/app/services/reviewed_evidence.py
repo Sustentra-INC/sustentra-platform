@@ -1742,6 +1742,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         record.date_returned = any(
             _index_of(d) == record.record_index
             and any((f := record.fields.get(n)) is not None and not f.outside_record and f.status == "unreviewed"
+                    and to_date(f.extracted) is not None  # a date the read no longer gives has not come back
                     for n in names)
             for d, names in left)
         if record.has_alternate:
