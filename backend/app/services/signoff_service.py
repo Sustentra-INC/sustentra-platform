@@ -288,7 +288,7 @@ def _document_basis(document: Mapping[str, Any] | None, accept: Mapping[str, Any
     """What a summary document's sign-off depends on now."""
 
     return {"reading": document["reading"] if document else "",
-            "accept": str(accept["id"]) if _holding(accept, document) else ""}
+            "accept": str(accept["id"]) if accept is not None and _holding(accept, document) else ""}
 
 
 async def document_accepts(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
