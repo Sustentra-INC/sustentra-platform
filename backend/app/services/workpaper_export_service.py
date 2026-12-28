@@ -40,7 +40,6 @@ from backend.app.reference.vocabulary_loader import load_default_vocabulary_libr
 from backend.app.services import ef_source, methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
 from backend.app.services.document_total import COUNTED_IN_TOTAL_LABEL
-from backend.app.services.engagement_setup import initials_of_signer
 from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
 from backend.app.services.reviewed_evidence import add_exact_copies, exact_copies, inherit_for_parts, set_aside_reason, superseded_ids
 
@@ -1484,7 +1483,7 @@ def build_workbook_with_fingerprint(
         [[v.get("file_name"), v.get("record_index"), v.get("field"), v.get("extracted"), v.get("unit"),
           v.get("decision"), (_edited_number(v.get("reviewed_value"), v.get("extracted"))
            if v.get("decision") == "edited" else v.get("reviewed_value")), v.get("reviewed_unit"),
-          initials_of_signer(engagement.get("settings"), v.get("reviewer")) or None,
+          v.get("reviewer"),
           _when(v.get("reviewed_at")), v.get("page"), v.get("snippet")] for v in register.get("values") or []],
         [40, 8, 30, 18, 10, 14, 16, 12, 30, 20, 6, 60],
     )

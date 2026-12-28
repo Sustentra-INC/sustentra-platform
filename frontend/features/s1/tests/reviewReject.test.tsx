@@ -49,17 +49,19 @@ function Harness(props: {
   onPersistCorrect?: (v: ReviewValue, next: { value: string; unit: string }) => Promise<void>;
   onState?: (values: ReviewValue[]) => void;
   acceptAll?: ReturnType<typeof demoAcceptAllServer>["api"];
+  engagement?: typeof engagementConfig;
+  reviewerName?: string;
 }) {
   const [values, setValues] = useState(props.initial);
   props.onState?.(values);
   return (
     <ExtractionReview
-      engagement={engagementConfig}
+      engagement={props.engagement ?? engagementConfig}
       values={values}
       onValuesChange={(update) => setValues(update)}
       initialDocumentId="DOC-1"
       onSaveAsk={vi.fn()}
-      reviewerName="Rae Reviewer"
+      reviewerName={props.reviewerName ?? "Rae Reviewer"}
       onPersistReject={props.onPersistReject}
       onPersistAccept={props.onPersistAccept}
       onPersistCorrect={props.onPersistCorrect}
@@ -93,8 +95,20 @@ describe("Reject on a value card", () => {
     expect(screen.getAllByText("Rejected").length).toBeGreaterThan(0);
     expect(screen.getByText("Not used in the calculation.")).toBeInTheDocument();
     // the record says who and why
-    expect(screen.getByText(/RR · rejected/)).toBeInTheDocument();
+    expect(screen.getByText(/MO · rejected/)).toBeInTheDocument();
     expect(screen.getByText(/Wrong supplier/)).toBeInTheDocument();
+  });
+
+  // PRO-76: before a reload as after it, by the signed-in person's login, never by their first name
+  it.each([
+    ["on the team", "mary@acme.test", "Mary Ann", /^MS · rejected/],
+    ["not on the team", "taylor.hall@acme.test", "Taylor", /^TH · rejected/],
+  ])("signs a decision just made by the login of a person %s", async (_, login, firstName, line) => {
+    const engagement = { ...engagementConfig, signedInLogin: login, engagementTeam: [{ name: "Mary Ann Smith", login: "mary@acme.test", initials: "MS" }] };
+    render(<Harness initial={valuesOf([candidate("supplier_name", "Meridian")])} onPersistReject={ok()} engagement={engagement} reviewerName={firstName} />);
+    openReject("Wrong");
+    fireEvent.click(screen.getByRole("button", { name: "Reject value" }));
+    expect(await screen.findByText(line)).toBeInTheDocument();
   });
 
   it("counts it beside the other states, and not as still to review", () => {
