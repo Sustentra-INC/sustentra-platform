@@ -153,6 +153,64 @@ def test_a_generator_log_that_names_no_fuel_leaves_it_for_the_reviewer(tmp_path:
     assert {c["normalized_value"] for c in read["items"] if c["field_name"] == "fuel_type"} == {None}
 
 
+GAS = ["Source", "Scope", "CO2 (t)", "CH4 (t)", "CO2e (t)"]
+
+
+@pytest.mark.parametrize("name", ["Combustion", "Elm Works", "Prior year"])
+def test_the_totals_of_a_detail_site_or_prior_year_tab_never_replace_the_summary(tmp_path: Path, name: str) -> None:
+    summary = [["Example Foundry GHG inventory summary, 2025"], ["Metric tons CO2e"], ["Category", "CO2", "CH4", "Total CO2e"],
+               ["Scope 1", 37.0, 0.0007, 61.5], ["Scope 2 (location-based)", 80.2, 0.006, 80.6]]
+    detail = [[f"{name} 2025"], GAS, ["Natural gas", "Scope 1", 20, 0, 20], ["Total Scope 1", None, 20, 0, 20]]
+
+    _, _, read = _read(_workbook(tmp_path / "example.xlsx", {
+        "Summary": summary, "Sites": _inventory_sheets()["Sites"], name: detail}))
+
+    values = _values(read)
+    assert values["scope1_total"][0] == 61.5 and values["scope2_location_total"][0] == 80.6
+
+
+@pytest.mark.parametrize("above", [["Prior year"], [None, None, None, None, "Prior year"], ["Elm Works only"]])
+def test_a_summary_table_about_another_year_or_one_site_is_not_read(tmp_path: Path, above: list[Any]) -> None:
+    sheets = _inventory_sheets()
+    sheets["Totals"][2] = above
+
+    _, _, read = _read(_workbook(tmp_path / "example.xlsx", sheets))
+
+    assert "scope1_total" not in _values(read)
+
+
+def test_a_subtotal_row_is_not_counted_as_a_part(tmp_path: Path) -> None:
+    sheets = _inventory_sheets()
+    sheets["Totals"].insert(5, ["Combustion subtotal", "Scope 1", 37.0, 0.0007, 37.1])
+
+    _, _, read = _read(_workbook(tmp_path / "example.xlsx", sheets))
+
+    assert _values(read)["scope1_total"][0] == 61.5
+
+
+BILLS = [["Example Gas Company natural gas usage"], ["Service month", "Meter", "Therms used", "Amount"],
+         ["January 2025", "M-1", 100, "$90.00"], ["February 2025", "M-1", 110, "$91.00"]]
+LOG = [["Refrigerant service log 2025"], ["Service date", "Unit ID", "Refrigerant", "Charge (lb)", "Added (lb)"],
+       [datetime(2025, 3, 4), "AC-9", "R-410A", 20, 3]]
+
+
+@pytest.mark.parametrize("data", [BILLS, LOG])
+@pytest.mark.parametrize("last", [
+    [["Emissions summary 2025"], ["Metric", "CO2e (t)"], ["Scope 1", 3.4], ["Scope 2", 0]],
+    [["Supports the GHG report 2025"], ["Scope 1 and Scope 2 are reported elsewhere, in tonnes CO2e."]],
+])
+def test_bills_or_a_log_keep_their_type_beside_factors_and_a_summary(
+    tmp_path: Path, data: list[list[Any]], last: list[list[Any]],
+) -> None:
+    path = _workbook(tmp_path / "activity.xlsx", {
+        "Data": data, "Emission factors": [["Emission factors used", "Value"], ["Natural gas", "5.3 kg CO2e per therm"]],
+        "Summary": last})
+
+    _, typed, _ = _read(path)
+
+    assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
+
+
 def test_the_hours_log_of_a_machine_is_not_typed_as_a_generator_log(tmp_path: Path) -> None:
     path = _lines(tmp_path / "ex2_2025.csv", [
         "Date,Excavator,Run hours,Diesel used (gal)", "2025-02-03,EX-2,6.0,21.0", "2025-02-04,EX-2,5.5,19.0"])

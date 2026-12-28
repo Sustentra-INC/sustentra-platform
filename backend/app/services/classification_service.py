@@ -93,6 +93,10 @@ GHG_BILL_LABEL_RE = re.compile(
 GHG_TONNES_COLUMN_RE = re.compile(r"\bco[2\u2082]\s?-?\s?e(?:q)?\s*\(\s*(?:m?t|tonnes?|(?:metric\s+)?tons?)\s*\)")
 WORKBOOK_MIN_SHEETS = 3
 EMISSION_FACTOR_RE = re.compile(r"\b(?:co2e?|ch4|n2o|emissions?)\s+factors?\b")
+_MONTH_NAMES = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+DATE_CELL_RE = re.compile(
+    rf"\b(?:19|20)\d\d-\d\d\b|\b\d{{1,2}}[/.-]\d{{1,2}}[/.-]\d{{2,4}}\b|\bq[1-4][ -]?20\d\d\b"
+    rf"|\b{_MONTH_NAMES}[ -](?:\d{{1,2}},? )?(?:19|20)?\d\d\b|^{_MONTH_NAMES}$")
 SUMMARY_TITLE_ROWS = 3  # where a later sheet names itself as the inventory summary
 # A fuel bill, delivery ticket or fuel log that happens to carry emissions columns is still activity data: bill
 # rows, or a quantity of fuel with its unit, keep the summary cue from outranking the fuel type.
@@ -113,6 +117,26 @@ MOBILE_TYPE = "CT-S1-MOBFUEL"
 REFRIGERANT_TYPE = "CT-S1-REFRSVC"
 ELECTRICITY_TYPE = "CT-S2-ELEC"
 DISTANCE_TYPE = "CT-S1-TRANSACT"
+
+
+def _holds_scope_totals(rows: list[list[Any]], sheet_name: str) -> bool:
+    """A table of totals the reported-totals reader reads for Scope 1 and for Scope 2, not a note that names them."""
+
+    from .reported_totals import read_summary_total_rows, read_tables
+
+    keys = {key for read in (*read_tables(rows, sheet_name), *read_summary_total_rows(rows, sheet_name))
+            for key, _column, _raw in read.cells}
+    return "s1" in keys and any(k.startswith("s2") for k in keys)
+
+
+def _holds_activity(rows: list[list[Any]]) -> bool:
+    """Dated bill or service rows with no emissions beside them: evidence. Dated rows that carry CO2 columns are the
+    company's calculation."""
+
+    if any("co2" in str(c).lower() for row in rows for c in row if c is not None):
+        return False
+    return any(len(filled := [str(c) for c in row if c not in (None, "")]) >= 3
+               and any(DATE_CELL_RE.search(c.strip().lower()) for c in filled) for row in rows)
 
 
 class ClassificationService:
@@ -461,6 +485,7 @@ class ClassificationService:
             return False
         hidden = {str(name) for name in parser_output.get("hidden_sheets") or []}
         sheets: dict[str, list[str]] = {}
+        cells: dict[str, list[list[Any]]] = {}
         for table in parser_output.get("tables") or []:
             if not isinstance(table, dict) or not table.get("sheet_name") or str(table["sheet_name"]) in hidden:
                 continue
@@ -468,12 +493,14 @@ class ClassificationService:
             for row in table.get("rows") or []:
                 if isinstance(row, list):
                     parts.append(" ".join(str(cell) for cell in row if cell is not None))
+                    cells.setdefault(str(table["sheet_name"]), []).append(row)
         if len(sheets) < WORKBOOK_MIN_SHEETS:
             return False
         states_factors = bool(EMISSION_FACTOR_RE.search(" ".join(" ".join(r) for r in sheets.values()).lower()))
-        for position, rows in enumerate(sheets.values()):
-            if position and not states_factors:
-                break
+        for position, (name, rows) in enumerate(sheets.items()):
+            if position and not (states_factors and _holds_scope_totals(cells.get(name, []), name)
+                                 and not any(_holds_activity(cells.get(n, [])) for n in sheets if n != name)):
+                continue
             text = " ".join(" ".join(rows).lower().split())
             title_at = text if position == 0 else " ".join(" ".join(rows[:SUMMARY_TITLE_ROWS]).lower().split())
             if (GHG_SUMMARY_TITLE_RE.search(title_at) and GHG_SCOPE_1_RE.search(text) and GHG_SCOPE_2_RE.search(text)
