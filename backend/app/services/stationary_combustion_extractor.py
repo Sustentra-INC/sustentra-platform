@@ -573,6 +573,22 @@ _FUEL_ADDED_RE = re.compile(
     r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|fuel)\s*(?:added|refilled|filled|put in)\b"
     r"|\b(?:added|refill(?:ed)?)\s*\(?(?:gal(?:lon)?s?|lit(?:re|er)s?)\b"
 )
+# A "used" column counts only when its whole header is a plain one, with nothing but a unit beside the words.
+_UNITS = r"(?:gal(?:lon)?s?|l|lit(?:re|er)s?|ccf|mcf|scf|therms?|mmbtu)"
+_FUEL_USED_RE = re.compile(
+    rf"(?:(?:fuel|diesel|propane|gasoline|natural gas|gas|fuel oil|heating oil)|(?:gal(?:lon)?s?|lit(?:re|er)s?))"
+    rf" (?:used|consumed|burned)(?: ?\({_UNITS}\)|,? {_UNITS})?")
+# Another column that could be the quantity.
+_OTHER_QUANTITY_RE = re.compile(
+    r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|l|ccf|mcf|scf|therms?|mmbtu|dth|m3|kg|lbs?|quantity|qty|usage|volume|amount|"
+    r"consumption)\b"
+    r"|\b(?:fuel|diesel|propane)\s+(?:metered|delivered)\b|\btotal\s+(?:fuel|diesel|propane)\b|\brefill|\bdeliver"
+    r"|\brefrigerant")
+# Beside a Unit column any column of numbers could be one, so only these may stand beside the used column there.
+_UNIT_HEADER_RE = re.compile(r"(?:unit|units|uom|unit of measure)")
+_NO_QUANTITY_HEADER_RE = re.compile(
+    r"date|time|run (?:hours|time)|runtime.*|hour meter.*|fuel|fuel type|generator(?: id)?|equipment(?: id)?|location|"
+    r"site|reason.*|notes?|comments?|operator|type|id")
 # A level, a before/after reading or a stock figure is not fuel added.
 _NOT_ADDED_RE = re.compile(r"\b(?:level|before|after|on hand|remaining|balance|capacity|start|end|opening|closing)\b")
 # What a run log is about, and what rules it out: a vehicle, a machine or a fleet is not a standby generator.
@@ -1647,7 +1663,18 @@ class StationaryCombustionExtractor:
             plain = re.sub(r"\b(?:added|refill(?:ed)?|filled)\s+(?:after|following|at the end of|at end of)\b", " ", text)
             if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(plain):
                 return index
-        return None
+        # no column of fuel added: the fuel each run used is the log's quantity, but only under a plain header and when
+        # no other column could be the quantity. Anything else is read as before.
+        used = [i for i, t in enumerate(keyed) if _FUEL_USED_RE.fullmatch(t)]
+        if len(used) != 1:
+            return None
+        others = [t for i, t in enumerate(keyed) if i != used[0]]
+        if any(_OTHER_QUANTITY_RE.search(t) and not _NOT_ADDED_RE.search(t) for t in others):
+            return None
+        if any(_UNIT_HEADER_RE.fullmatch(t) for t in others) and any(
+                t and not (_UNIT_HEADER_RE.fullmatch(t) or _NO_QUANTITY_HEADER_RE.fullmatch(t)) for t in others):
+            return None
+        return used[0]
 
     def _is_run_log(self, rows: Sequence[Row]) -> bool:
         """A header row with a run-hours column and a fuel-added column: a generator (or pump, or boiler)
@@ -1674,6 +1701,11 @@ class StationaryCombustionExtractor:
             for c in r.cells).lower().replace("_", " ")
         return (bool(_RUN_LOG_STATIONARY_RE.search(text)) and not _RUN_LOG_MOBILE_RE.search(text)
                 and not re.search(r"\bdrivers?\b", headings))
+
+    def reads_as_generator_log(self, parser_output: dict) -> bool:
+        """True for a run log of stationary equipment (run hours and fuel per run), whether or not it names the fuel."""
+
+        return self._is_fuelless_run_log(self._rows(parser_output))
 
     def reads_as_fuelless_run_log(self, parser_output: dict) -> bool:
         """True when the document is a run log that names no fuel (so the reviewer must pick it)."""

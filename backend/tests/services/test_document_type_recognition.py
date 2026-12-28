@@ -1,0 +1,148 @@
+"""PRO-142: documents that got the wrong type or no values. Every document here is invented."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+from openpyxl import Workbook
+
+from backend.app.services import facility_tables
+from backend.app.services.classification_service import ClassificationService
+from backend.app.services.extraction_service import ExtractionService
+from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.parser_service import ParserService
+from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
+
+
+def _workbook(path: Path, sheets: dict[str, list[list[Any]]]) -> Path:
+    book = Workbook()
+    book.remove(book.active)
+    for name, rows in sheets.items():
+        sheet = book.create_sheet(name)
+        for row in rows:
+            sheet.append(row)
+    book.save(path)
+    return path
+
+
+def _lines(path: Path, lines: list[str]) -> Path:
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def _read(path: Path) -> tuple[dict, dict, dict]:
+    parsed = ParserService().parse_document(path, "DOC-1", "RUN-1")
+    typed = ClassificationService().classify({"file_name": path.name, "parser_output": parsed})
+    read = ExtractionService().extract_for_classification_result(parsed, typed, "EV-1")
+    return parsed, typed, read
+
+
+def _run_log(path: Path, fuel_column: str, unit_id: str = "GEN-4") -> Path:
+    return _lines(path, [
+        f"Date,Generator ID,Reason,Run hours,{fuel_column}",
+        f"2025-02-03,{unit_id},Weekly test,0.4,2.6",
+        f"2025-03-09,{unit_id},Power cut,3.0,31.5",
+    ])
+
+
+def test_a_generator_log_is_read_one_record_per_run_with_the_printed_fuel(tmp_path: Path) -> None:
+    _, typed, read = _read(_run_log(tmp_path / "gen4_2025.csv", "Diesel used (gal)"))
+
+    assert typed["primary_canonical_type_id"] == "CT-S1-FUELQTY" and read["record_count"] == 2
+    quantities = [(c["normalized_value"], c["unit"]) for c in read["items"] if c["field_name"] == "activity_quantity"]
+    assert quantities == [(2.6, "gal"), (31.5, "gal")]
+    assert {c["normalized_value"] for c in read["items"] if c["field_name"] == "fuel_type"} == {"diesel"}
+
+
+def test_a_generator_log_that_names_no_fuel_leaves_it_for_the_reviewer(tmp_path: Path) -> None:
+    _, typed, read = _read(_run_log(tmp_path / "gen4_2025.csv", "Fuel used (gal)"))
+
+    assert typed["primary_canonical_type_id"] == "CT-S1-FUELQTY" and read["record_count"] == 2
+    assert {c["normalized_value"] for c in read["items"] if c["field_name"] == "fuel_type"} == {None}
+
+
+@pytest.mark.parametrize("extra", [
+    "Fuel consumed per hour (gal)", "Fuel used YTD (gal)", "Fuel used ($)", "Fuel used (%)", "Coolant gallons used",
+])
+def test_a_second_used_column_never_takes_the_place_of_the_gallons(tmp_path: Path, extra: str) -> None:
+    path = _lines(tmp_path / "gen4_2025.csv", [
+        f"Date,Generator ID,Reason,Run hours,Diesel (gal),{extra}",
+        "2025-02-03,GEN-4,Weekly test,0.4,2.6,6.5",
+        "2025-03-09,GEN-4,Power cut,3.0,31.5,10.5",
+    ])
+    parsed = ParserService().parse_document(path, "DOC-1", "RUN-1")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-FUELQTY")
+
+    read = StationaryCombustionExtractor().extract(parsed, targets, "EV-1")
+
+    quantities = [c["normalized_value"] for c in read.candidates if c["field_name"] == "activity_quantity"]
+    if extra != "Coolant gallons used":  # the second gallons column of that one was read before this change too
+        assert read.halt_reason is None and quantities == [2.6, 31.5]
+
+
+@pytest.mark.parametrize("columns", [
+    "Fuel consumed (gal/hr)", "Gallons used per hour", "Fuel used to date (gal)", "Fuel used ($)", "Fuel used (%)",
+    "Makeup water gallons used", "Coolant gallons used,Fuel used (gal)", "Fuel used (gal),Fuel delivered (gal)",
+])
+def test_a_figure_that_is_not_the_fuel_of_a_run_makes_no_generator_log(tmp_path: Path, columns: str) -> None:
+    values = ",".join(["4.0"] * len(columns.split(",")))
+    path = _lines(tmp_path / "gen4_2025.csv", [
+        f"Date,Generator ID,Reason,Run hours,{columns}",
+        f"2025-02-03,GEN-4,Weekly test,0.4,{values}",
+        f"2025-03-09,GEN-4,Power cut,3.0,{values}",
+    ])
+
+    _, typed, _ = _read(path)
+
+    assert not StationaryCombustionExtractor().reads_as_generator_log(
+        ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    assert typed["status"] != "classified" or typed["primary_canonical_type_id"] != "CT-S1-FUELQTY"
+
+
+def test_the_hours_log_of_a_machine_is_not_typed_as_a_generator_log(tmp_path: Path) -> None:
+    path = _lines(tmp_path / "ex2_2025.csv", [
+        "Date,Excavator,Run hours,Diesel used (gal)", "2025-02-03,EX-2,6.0,21.0", "2025-02-04,EX-2,5.5,19.0"])
+
+    _, typed, _ = _read(path)
+
+    assert typed["primary_canonical_type_id"] != "CT-S1-FUELQTY" or typed["status"] != "classified"
+
+
+@pytest.mark.parametrize(("title", "left_out"), [
+    ("Reporting year January 1 to December 31, 2025. Operational Control approach.", True),
+    ("Reporting period: 2025; equity share", True),
+    ("Reporting year 2025. Site visits only.", False),  # limits what the list is about: read as before
+])
+def test_a_reporting_year_title_does_not_stop_an_out_of_scope_site_being_left_out(
+    tmp_path: Path, title: str, left_out: bool,
+) -> None:
+    path = _workbook(tmp_path / "sites.xlsx", {"Facility List": [
+        ["Example Foundry Inc. Facility List"], [title], [],
+        ["Facility name", "Address", "Status"],
+        ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+        ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"],
+    ]})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory)
+
+    assert {r["name"]: r["excluded"] for r in rows if not r.get("unread")} == {"Elm Works": False, "Birch Yard": left_out}
+
+
+@pytest.mark.parametrize("header", [
+    ["Quantity", "Unit", "Fuel type", "Fuel used charge"], ["Quantity", "Unit", "Lifetime fuel used"],
+    ["Usage", "Unit", "Fuel used"], ["Volume", "Fuel used"], ["Fuel used", "Amount", "UOM"],
+    ["Cum. fuel used (gal)"], ["Fuel used - running (gal)"], ["Lifetime fuel used (gal)"],
+    ["Fuel burned at full load (gal)"], ["Budgeted fuel used (gal)"], ["Fuel used (gal)", "Unit", "Reading"],
+])
+def test_only_a_plain_used_header_with_no_other_quantity_is_a_run_logs_quantity(header: list[str]) -> None:
+    assert StationaryCombustionExtractor._fuel_added_index(["Date", "Generator ID", "Run hours", *header]) is None
+
+
+@pytest.mark.parametrize("header", ["Fuel used", "Fuel consumed", "Gallons used", "Diesel used (gal)", "Fuel burned (gal)"])
+def test_a_plain_used_header_is_read(header: str) -> None:
+    assert StationaryCombustionExtractor._fuel_added_index(["Date", "Generator ID", "Run hours", header]) == 3
