@@ -1007,7 +1007,7 @@ class ReviewedRecord:
         for the Step 1 rows, the Evidence flag and accept-all)."""
 
         item = self.fields.get(name)
-        if item is None:
+        if item is None or item.outside_record:  # taken out of the accepted record: an end date turned into a date
             return False
         if item.status in REVIEWED:
             return to_date(item.value) is not None
@@ -1050,7 +1050,7 @@ class ReviewedRecord:
         waiting = []
         for name in PERIOD_FIELDS:
             item = self.fields.get(name)
-            if item is None or item.status in REVIEWED or item.status == "rejected":
+            if item is None or item.outside_record or item.status in REVIEWED or item.status == "rejected":
                 continue
             if to_date(item.extracted) is not None:  # an AI suggestion is hidden (``extracted`` None): date_missing
                 waiting.append(name)

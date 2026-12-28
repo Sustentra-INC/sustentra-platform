@@ -1,5 +1,11 @@
 # Changelog
 
+## An accepted single date is counted (28 Dec 2026)
+
+No migration, no new field. **A counted figure changes by itself on deploy.**
+
+- A stationary or electricity record accepted with a single date was accepted and counted nothing: the end date the reviewer had taken out of the record was still waited for, and no screen offered it. It is no longer waited for, and no date is taken from it. Records accepted that way earlier count from the deploy, dated by the single date.
+
 ## An Accept of a single date on a split document takes hold (28 Dec 2026)
 
 No migration, no new field.

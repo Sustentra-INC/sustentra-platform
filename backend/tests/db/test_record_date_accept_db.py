@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from backend.tests.db.test_document_record_db import (  # noqa: F401
-    DOC, put, record_of, seeded, split_document, store, url,
+    DOC, add_document, co2, make_engagement, put, record_of, seeded, split_document, store, total_co2, url,
 )
 from backend.tests.db.test_engagements import call, pytestmark  # noqa: F401
 
@@ -29,3 +29,20 @@ def test_a_record_switched_to_a_date_on_a_split_document_is_accepted(store: Any,
     assert answer.json()["accepted"] is not None
     now = record_of(engagement_id)
     assert now["accepted"] == answer.json()["accepted"] and now["record"]["date"] == "2025-01-15"
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_an_accepted_single_date_is_counted(store: Any, split: bool) -> None:
+    """The period's end the reviewer took out of the record is waited for by nothing."""
+
+    if split:
+        engagement_id = split_document(store)
+    else:
+        engagement_id = make_engagement()
+        add_document(store, engagement_id)
+    page = record_of(engagement_id)
+    saved = put(engagement_id, {**page["record"], "date_kind": "date", "date": "2025-01-15", "period_start": None,
+                                "period_end": None, "version": page["version"]})
+    assert saved.status_code == 200, saved.text
+    assert call("POST", url(engagement_id, "/accept"), "a_member", {"version": saved.json()["version"]}).status_code == 200
+    assert co2(store, engagement_id) == total_co2(100)
