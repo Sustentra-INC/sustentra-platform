@@ -1004,7 +1004,8 @@ def _read_total_scope_rows_block(table: _Table) -> list[TableRead]:
             number = key[1]  # "s1", "s2_location": the scope the rows above name
             # a part we cannot read as a number (a tiny one printed as 2.3e-05) leaves the total unchecked, not refused
             parts = [table.cell(r, j) for r in body if r < i and table.cell(r, scope_at).casefold() == f"scope {number}"
-                     and table.cell(r, j)]
+                     and table.cell(r, j)
+                     and not any(re.search(r"(?i)sub-?\s?total", c) for c in grid[r])]
             if parts and sum(1 for _, k in totals if k[1] == number) == 1 and not _adds_up(parts, cell):
                 refused = True
                 continue
@@ -1015,6 +1016,39 @@ def _read_total_scope_rows_block(table: _Table) -> list[TableRead]:
     if refused:
         reads.append(_refuse("A Total here does not add up to its rows, so it was not read."))
     return reads
+
+
+_SUMMARY_SHEET = re.compile(r"(?i)\b(?:ghg|greenhouse gas|emissions?|carbon)\s+(?:inventory|summary)\b|\binventory\s+summary\b")
+_NOT_THIS_YEARS_SUMMARY = re.compile(r"(?i)\b(?:prior|previous|last\s+year|details?|drafts?)\b")
+
+
+def read_summary_total_rows(rows: Sequence[Sequence[Any]], sheet_name: str | None = None) -> list[TableRead]:
+    """The "Total Scope N" rows of the sheet that is the inventory summary, when it has one such table and nothing
+    about it speaks of another year, another basis or a part of the company. Anything less sure is left unread."""
+
+    grid = [[_text(c) for c in row] for row in rows]
+    lines = [[c for c in row if c] for row in grid]
+    titles = [sheet_name or "", *(line[0] for line in [x for x in lines if x][:3] if len(line) == 1)]
+    if not any(_SUMMARY_SHEET.search(t) for t in titles):
+        return []
+    if any(_NOT_THIS_YEARS_SUMMARY.search(t) for t in [sheet_name or "", *(x[0] for x in lines if len(x) == 1)]):
+        return []
+    found: list[list[TableRead]] = []
+    for block in _blocks(grid):
+        table = _Table(grid, block)
+        reads = _read_total_scope_rows_block(table)
+        if not reads:
+            continue
+        above = [c for _, c in table.captions]
+        headers = [c for i in block.header for c in grid[i] if c]
+        short = [c for c in above if len(c.split()) <= 3]
+        if (years_in(headers) or any(_NOT_THIS_YEARS_SUMMARY.search(c) for c in headers)
+                or any(re.search(r"(?i)\bcurrent\b|market", c) for c in [*headers, *short])
+                or any(re.search(r"(?i)\bonly\b", c) for c in above)
+                or any(_NOT_AN_INVENTORY.search(t) for t in [sheet_name or "", *above, *headers])):
+            return []
+        found.append(reads)
+    return found[0] if len(found) == 1 else []
 
 
 def read_tables(rows: Sequence[Sequence[Any]], sheet_name: str | None = None) -> list[TableRead]:
@@ -1038,10 +1072,7 @@ def read_tables(rows: Sequence[Sequence[Any]], sheet_name: str | None = None) ->
             reads.append(read)
             continue
         start = min([*block.captions, *block.header, *block.body])
-        older = _read_scope_rows_tables(rows[start:block.body[-1] + 1])
-        if not any(r.cells for r in older):
-            older = _read_total_scope_rows_block(table) or older
-        reads.extend(older)
+        reads.extend(_read_scope_rows_tables(rows[start:block.body[-1] + 1]))
     return reads
 
 
@@ -1119,6 +1150,7 @@ class ReportedTotalsExtractor:
     def _hits(self, parser_output: dict, document_id: str) -> tuple[list[Hit], list[str]]:
         hits: list[Hit] = []
         notes: list[str] = []
+        summaries: list[list[Hit]] = []  # the "Total Scope N" rows of each sheet that is an inventory summary
         for _page, cells in _cells(parser_output).items():
             found, more = read_page_cells(cells)
             for hit in found:
@@ -1134,21 +1166,34 @@ class ReportedTotalsExtractor:
             exact = _CellIndex(parser_output, table)
             for read in read_tables(rows, table.get("sheet_name")):
                 notes.extend(read.notes)
-                for n, (row, column, raw) in enumerate(read.cells):
-                    number = number_of(raw)
-                    # a cell the reader pointed at is outlined as that very cell; else the cell is looked for by its text
-                    located = (exact.reference(read.at[n], raw) if n < len(read.at) else None) \
-                        or self._service._with_position(parser_output, reference, raw, {"row_text": raw})
-                    unit_text = read.unit_texts[n] if n < len(read.unit_texts) else read.unit_text
-                    hits.append(Hit(field_for(row, column), raw, number, read.unit if number is not None else None,
-                                    unit_text if number is not None else None, located,
-                                    {"page_number": table.get("page_number")}, read.year if number is not None else None,
-                                    read.problem if number is not None else None))
-                if read.cells and read.year is not None:
-                    year_ref = (exact.reference(read.year_at, None) if read.year_at else None) or reference
-                    hits.append(Hit("reporting_year", str(read.year), float(read.year), None, None, year_ref,
-                                    {"page_number": table.get("page_number")}, read.year))
+                hits.extend(self._table_hits(parser_output, table, reference, exact, read))
+            summary = read_summary_total_rows(rows, table.get("sheet_name"))
+            if summary:
+                notes.extend(n for read in summary for n in read.notes)
+                summaries.append([h for read in summary for h in self._table_hits(parser_output, table, reference, exact, read)])
+        # read only when no other reader found a total anywhere, and one sheet alone is the summary
+        if len(summaries) == 1 and not any(h.field_id != "reporting_year" for h in hits):
+            hits.extend(summaries[0])
         return hits, list(dict.fromkeys(notes))
+
+    def _table_hits(self, parser_output: dict, table: Mapping[str, Any], reference: dict[str, Any],
+                    exact: _CellIndex, read: TableRead) -> list[Hit]:
+        hits: list[Hit] = []
+        for n, (row, column, raw) in enumerate(read.cells):
+            number = number_of(raw)
+            # a cell the reader pointed at is outlined as that very cell; else the cell is looked for by its text
+            located = (exact.reference(read.at[n], raw) if n < len(read.at) else None) \
+                or self._service._with_position(parser_output, reference, raw, {"row_text": raw})
+            unit_text = read.unit_texts[n] if n < len(read.unit_texts) else read.unit_text
+            hits.append(Hit(field_for(row, column), raw, number, read.unit if number is not None else None,
+                            unit_text if number is not None else None, located,
+                            {"page_number": table.get("page_number")}, read.year if number is not None else None,
+                            read.problem if number is not None else None))
+        if read.cells and read.year is not None:
+            year_ref = (exact.reference(read.year_at, None) if read.year_at else None) or reference
+            hits.append(Hit("reporting_year", str(read.year), float(read.year), None, None, year_ref,
+                            {"page_number": table.get("page_number")}, read.year))
+        return hits
 
     # --- candidates ----------------------------------------------------------------------------
     def _candidate(self, target: dict, hit: Hit | None, evidence_id: str, document_id: str,
