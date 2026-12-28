@@ -12,6 +12,7 @@ import pytest
 
 from backend.app.api import evidence_tree as tree_api
 from backend.app.api import review_bulk
+from backend.app.api import reviews as reviews_api
 from backend.app.services import engagement_service
 from backend.app.services.calculation_lines import BLOCK_SUMMARY, BLOCK_UNASSIGNED, CLIENT_UPLOADS
 from backend.tests.api.conftest import ORG_A
@@ -114,11 +115,7 @@ def test_only_the_record_in_the_summary_documents_is_reference(
 def test_a_value_can_be_added_to_the_record_on_a_line_and_not_to_the_one_in_the_summary_documents(
         env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     _split(env, monkeypatch)
-
-    async def engagement(*_: Any) -> dict[str, Any]:
-        return {"id": ENG, "org_id": ORG_A, "status": "active", "settings": {"facilities": [FACILITY]}}
-
-    monkeypatch.setattr(engagement_service, "get_engagement", engagement)
+    _engagement_of_the_split(env, monkeypatch)
 
     def add(record: int) -> Any:
         return env["client"].post("/v1/documents/MIXED/added-values", json={
@@ -142,11 +139,15 @@ def test_the_summary_row_of_a_split_document_names_its_records_and_a_named_value
     assert preview["values"] == preview["would_accept"] + len(preview["skipped"])
 
 
-def _engagement_of_the_split(monkeypatch: pytest.MonkeyPatch) -> None:
+def _engagement_of_the_split(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     async def engagement(*_: Any) -> dict[str, Any]:
         return {"id": ENG, "org_id": ORG_A, "status": "active", "settings": {"facilities": [FACILITY]}}
 
+    async def saved(_db: Any, _engagement: Any, document: dict[str, Any]) -> dict[str, Any]:
+        return env["decisions"].get(document["document_id"]) or {}
+
     monkeypatch.setattr(engagement_service, "get_engagement", engagement)
+    monkeypatch.setattr(reviews_api, "_saved_decision", saved)
 
 
 def _new_record(env: dict[str, Any], *more: tuple[str, str]) -> Any:
@@ -158,7 +159,7 @@ def _new_record(env: dict[str, Any], *more: tuple[str, str]) -> Any:
 def test_a_new_record_that_would_be_filed_in_the_summary_documents_is_refused(
         env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     _split(env, monkeypatch)  # the unassigned folder of the category was moved to the Summary documents
-    _engagement_of_the_split(monkeypatch)
+    _engagement_of_the_split(env, monkeypatch)
     response = _new_record(env)  # names no facility: it would go to that folder
     assert (response.status_code, response.json()) == (409, {"detail": "reference_document"}), response.text
     assert env["repository"].list_all() == []
@@ -169,7 +170,7 @@ def test_a_new_record_that_would_be_filed_in_the_summary_documents_is_refused(
 def test_a_value_added_to_a_record_now_in_the_summary_documents_cannot_be_taken_back(
         env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     _split(env, monkeypatch)
-    _engagement_of_the_split(monkeypatch)
+    _engagement_of_the_split(env, monkeypatch)
     moved = env["decisions"].pop("MIXED")
     added = env["client"].post("/v1/documents/MIXED/added-values", json={
         "field_name": "activity_quantity", "record_index": 2, "value": "12", "unit": "MMBtu", "note": "page 1"})

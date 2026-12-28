@@ -199,7 +199,7 @@ def _value_type(canonical_type_id: Any, field_name: str) -> str | None:
     return None
 
 
-def _checked_value(value: str | int | float, value_type: str | None) -> str | int | float:
+def _checked_value(value: str | int | float, value_type: str | None, field_name: str | None = None) -> str | int | float:
     """The value to store. Text is trimmed and must not be blank (422 ``value_required``). On a numeric field it must be
     a finite number and is stored as one, and on a date field a date (422 ``value_invalid``): never a guess."""
 
@@ -216,6 +216,11 @@ def _checked_value(value: str | int | float, value_type: str | None) -> str | in
             finite = False
         if not finite:
             raise _refuse(422, "value_invalid")
+    if field_name == "model_year":  # a four-digit year
+        year = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+        if not re.fullmatch(r"[1-9]\d{3}", year):
+            raise _refuse(422, "value_invalid")
+        return int(year)
     if value_type in NUMERIC_VALUE_TYPES:
         if isinstance(value, str) and "_" in value:  # Python reads "1_000" as 1000: a person typed something else
             raise _refuse(422, "value_invalid")
@@ -638,7 +643,7 @@ def add_value(
             evidence_id = str(item.get("evidence_id") or document.get("evidence_id") or "")
             if not evidence_id or not is_acceptable_candidate(item, document_id, evidence_id):
                 raise _refuse(409, "candidate_unusable")
-        value = _checked_value(spec.value, _value_type(canonical, spec.field_name))
+        value = _checked_value(spec.value, _value_type(canonical, spec.field_name), spec.field_name)
         unit = spec.unit.strip() if spec.unit else None
         try:
             note = clean_note(spec.note)  # None when it shows nothing: an invisible note is no reason
@@ -680,8 +685,14 @@ def add_value(
         require_evidence(str(entry["candidate"]["evidence_id"]), user)
     _refuse_if_filed_in_summary_block(standing_at, document, results, decisions, entries)
     audit = _audit(request, user, document, evidence_id, run_id or reviews_api._latest_run_id(evidence_id, document_id))
+    placing = reviews_api.placing_of(db, document)
+
+    def checked_entries(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        reviews_api.refuse_counted_in_total(placing, document, results, visible(stored, user), [e["candidate"] for e in entries])
+        return entries
+
     try:
-        saved = service.submit_decisions(entries, audit)
+        saved = service.submit_locked(document_id, checked_entries, audit)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except DBAPIError as exc:
@@ -726,6 +737,8 @@ def remove_value(
         raise _refuse(409, "reference_document")
     evidence_id = str(first.get("evidence_id") or "")
     require_evidence(evidence_id, user)
+    results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
+    placing = reviews_api.placing_of(db, document)
 
     def plan(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # worked out from the decisions as read under the document's lock: a request that comes second sees the first's
@@ -739,6 +752,7 @@ def remove_value(
         members = [d for d in decisions if d.get("reviewer_entered") and d.get("decision") == "edited"
                    and str(d.get("review_decision_id")) not in gone
                    and (d is target or (group and d.get("entered_group") == group))]
+        reviews_api.refuse_counted_in_total(placing, document, results, decisions, [d["candidate_snapshot"] for d in members])
         return [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email,
                  "org_id": org_of(user), "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
                 for d in members]

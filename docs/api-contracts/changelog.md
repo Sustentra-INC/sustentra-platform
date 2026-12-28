@@ -10,9 +10,42 @@ No migration, no new route. No calculated figure moves. For a document split bet
 - Its row in `blocks.summary` adds `summary_record_indexes`.
 - Requests are unchanged: such a document still cannot be replaced by a supporting file.
 
+## GWPs from the GWP Values document; gases named in words; written mixtures (PRO-126/127 review, 27 Dec 2026)
+
+No migration, no new route. **This changes numbers on purpose.**
+
+- Every HFC, PFC, SF6 and NF3 the GWP Values document gives a plain number for now has that AR4 and AR6 value (AR5 stays the Hub's; a gas the Hub lacks takes the document's AR5). They count without a GWP being entered. Blank, `<` and `>` cells still ask.
+- One rule for a written name. One gas named, with or without a percentage or purity, is that gas. A listed blend, alone or followed by its own components or a percentage, is that blend. A blend with no make-up held, followed in brackets only by HFCs, PFCs or HFOs, stays that blend. A gas named only as the one replaced ("replaces R-22", "replacement for R-22", "R-22 replacement", "retrofit from R-12", "formerly R-22") is left out. Gases all outside the seven are listed and not counted. Anything else naming several gases is a mixture that asks for a GWP; if it names a CFC, HCFC, halon or hydrocarbon beside a gas that is not one of those or an HFO, an entered GWP is not counted (`refrigerant_gwp_not_used`) and the item says so. One of those latter with no GWP entered is a `refrigerant_record` item.
+- HFOs, HCFOs, hydrocarbons and ammonia are not asked about and no longer leave Scope 1 incomplete: like HCFCs they have no line and are listed in `excluded_records` (reason `outside_seven_gases`; data-quality reason `outside_seven_gas`). CO2 and R-744 as a refrigerant stay in the CO2 row.
+- A GWP entered under another set gives way to the value held for the accepted set, single gases and blends alike; `refrigerant_gwp_not_used` says the entered one no longer applies. Where no value is held, it asks again.
+- Line keys and saved GWP keys are the ones staging made from the written name ("R-116" stays `r-116` while counting as PFC-116), so saved decisions, documents and sign-offs keep their line. Written mixtures are the exception: their key and name are the whole text ("R-404A+507A", "R-32/125 (50/50)").
+- `needs_input` items of kind `refrigerant_gwp` carry `not_in_reference: true` when the reference has no value. `refrigerant_gwp_not_used` is built after the lines' decisions, only for a refrigerant that counts, and is in the workpaper's Summary.
+- Component GWPs: a value equal to the set's own keeps a Hub blend's GWP. The stored decision basis records `gwp_set`; one typed while the set had no value, under another or no recorded set, is not applied (`gwp_set_changed`).
+- A component GWP waiting for the refrigerant's other lines is **saved** and returned in `decisions.not_applied` with `gwp_waits_for_other_lines` (no `409`). A refused component GWP leaves the line's other decisions counted, and a blocked line keeps the typed values in its trace.
+- The company side of a fugitive line is worked on the line's GWP whenever one was worked.
+- Trace blocks of a gas that is not counted end "(not counted)", as does its line on the workpaper's Working sheet.
+
+## One Scope 1 total (PRO-127, 27 Dec 2026)
+
+No migration, no new route or field. **This changes numbers on purpose**: a gas outside the 7 with an entered GWP (ammonia, a hydrocarbon, a single HFO) is no longer counted or given a line, so it is out of `categories.fugitive_refrigerants.total_co2e`, `scope_totals`, `comparisons` and the workpaper's Summary. It is listed in `excluded_records`.
+- A refrigerant whose make-up is unknown, with an entered GWP, now counts in the roll-up too (`gas_split.<gas>.unsplit_co2e_t`). Its HFCs and PFCs are `null` in both `mass_t` and `co2e_t` (gas split, gas nodes, category `gases`, final outputs), and the gas rows carry `reason: "gas_split_unknown"`. The `gas_split_unknown` gap is gone: the totals are no longer open because of it.
+- A blend's component GWPs decided on one line now apply only when every line of that refrigerant gives the same component GWPs, the ones outside the total included; otherwise each is returned in `decisions.not_applied` (`gwp_differs_between_lines`).
+- `CALCULATION_RULES_VERSION` is raised to `2026-12-27-blends-after-pro-112` (it replaces the values named in the PRO-112 and PRO-117 entries): every verification sign-off reads "changed since signing" once (PRO-117, PRO-124, PRO-126, PRO-127).
+
+## A blend counts its HFCs and PFCs in the accepted GWP set (PRO-126, 27 Dec 2026)
+
+No migration, no new route. **This changes numbers on purpose** (AR4 and AR6 refrigerant blends, and blends holding an HCFC or hydrocarbon that had an entered GWP).
+
+- AR4 and AR6 values of every blend component are loaded (`reference-data/emission-factors/gwp_blend_components.json`, with the document page). A blend's GWP is Σ mass share × GWP of its HFCs and PFCs; HCFCs, hydrocarbons and HFOs never count. AR5 keeps the 2025 Hub's Table 12 value. R-448A (not in the Hub) now counts without HFO GWPs.
+- Single HFCs and PFCs that are blend components now have AR4 and AR6 GWPs too.
+- A GWP entered for a whole blend holding an HCFC or hydrocarbon is not counted: `needs_input` kind `refrigerant_gwp_not_used` (`key`: the refrigerant) says so. For other refrigerants an entered GWP counts as before.
+- `component_gwp.<name>` inputs exist for every component under AR4 and AR6 (and under AR5 for blends holding an HCFC or hydrocarbon), with the set's value; a decided one is used. A refrigerant with several lines takes one only when every line gives the same GWP (`gwp_differs_between_lines`).
+- `categories.fugitive_refrigerants.gwp.<gas>` may carry `excluded_per_t` and `components` (additive). `excluded.co2e_t` is the HCFC (and HFO) part of the blends and is in no total.
+- Flag `kyoto_share_uses_ar5_blend_gwp` is removed. `gas_split_no_component_gwp` stays, but no blend in today's reference data can raise it.
+
 ## Stationary panel, after its review: company share, lines at 0 or less, share of 0, conversions per unit (27 Dec 2026, PRO-112)
 
-No migration, no new route. Totals do not change, except in a stationary category that has a line at 0 or less. There, the other lines' consolidated shares and saved decisions now count.
+No migration, no new route. Totals do not change, except in a stationary, electricity or steam category that has a line at 0 or less. There, the other lines' consolidated shares and saved decisions now count.
 
 - With a share entered on a line that has a company figure, the share-adjusted blocks (`results.gas.*`, `results.gas_total`) are served again. The company side is multiplied by the company's own share. Before, all of them were missing.
 - A line at 0 or less (`negative_activity_total`) keeps the company's `reported_total_co2e_t` (was `null`), and `step1.total` has the decisions worked in.
@@ -29,7 +62,7 @@ No migration, no new route. Totals do not change, except in a stationary categor
 
 ## Stationary panel: every field editable, credits on any record, notes per box (27 Dec 2026, PRO-112, PRO-114, PRO-109)
 
-No migration, no new route. Totals do not change, except in a stationary category that has a line at 0 or less. There, the other lines' consolidated shares and saved decisions now count.
+No migration, no new route. Totals do not change, except in a stationary, electricity or steam category that has a line at 0 or less. There, the other lines' consolidated shares and saved decisions now count.
 
 - `gwp.<gas>` and `share` of a stationary line are `decidable: true` and take the input decision route. An entered GWP wins over the engagement's set for that line. `why_not` stays where the facility has no share, is outside the boundary, or the line mixes fuels or units.
 - A stationary line whose accepted records add up to 0 or less now carries its `trace` and `decisions` (before: neither), so a record can be marked a credit and switched back. `results` stays `null` and no total counts it. Fixed with it: such a line no longer stops the consolidated share, or the decisions, of the other lines of the category.
@@ -93,6 +126,23 @@ No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `docu
 ## Supporting documents: row buttons and small fixes (27 Dec 2026, PRO-57, 60, 61, 65, 66, 67, 81, 89, 106, 110)
 
 Frontend only: no route, field or number changes. The data point review's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey` (see `requests.md`); **Assign to…** is gone from that header only; document menus keep it. The tree's "Set aside" fold is called "Excluded documents".
+
+## One record per document: the document's total (27 Dec 2026, PRO-124)
+
+No migration, no AI call. **This changes numbers on purpose**: a document with several usage figures for one facility and one fuel is one record holding their total, once its record is accepted.
+
+- `GET`, `PUT .../record` and `POST .../record/accept`, `/undo-accept`: the record of such a document holds the total and the whole period; records on several facilities or fuels are never added up. New in the answer: `can_undo_accept`, `counted_in_total` (the read's records counted in the accepted total), `version`; `fields.level2`. The `PUT` takes an optional `version`, and Accept an optional body `{ "version" }`: `409 record_out_of_date` with `fields: []` when the document's values changed since.
+- `fuel` is the document's Level 2 (Scope 1 only, `null` for electricity); one shared Reference information list; `distance` is read; a model year is four digits (`422 value_invalid`).
+- Accept is one transaction. The total is saved as decisions of its own (`document_total`), never on a read value, so Undo accept leaves the read's values as they were. A re-read, an added record or a Setup change that alters what was added up ends the accepted total at once; Accept answers `409 record_out_of_date` once with the figures refreshed.
+- A decision on a value counted in an accepted total: `409 {"detail": {"code": "counted_in_total", "message"}}` from the review `PUT` and added values `POST` and `DELETE`; accept-all lists it as `counted_in_total` when `field_keys` names it.
+- Every decision carries `accept_id` and `document_total` (`contracts/review_decision.schema.json`, which also has `accept`, never served). New activity event `review_values_counted_in_total`.
+- The data quality checks and the schedule's months read the records a total counts: no warning goes away because of an Accept. A record on no facility or with no fuel is not added to one that has one.
+- With records on several calculation lines, an Accept replaces only an Accept of the same record, and each line's `accepted_values` holds only the values accepted on it (one row per Accept that holds).
+- A record whose quantity was rejected is in no total. While its second quantity is not rejected too it stays a record of its own beside the total, waiting for review, and the workpaper never calls its values counted in the total.
+- A fuel typed on the record is dropped when a re-read makes it another record's; the refused Accept names `fuel` in `fields`.
+- `rows[].record_key` of an accepted total in a line's schedule is `<document id>:total`.
+- The workpaper keeps "rejected" and "needs more evidence" for the values of a total's records. The `PUT` takes a negative number for a value that is one already (a credit).
+- Records accepted before this release stay accepted while the document has one read record; with several, the accepted first record keeps counting on its own until the total is accepted.
 
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 
