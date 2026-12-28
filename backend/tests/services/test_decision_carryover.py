@@ -635,3 +635,44 @@ def test_a_value_added_to_one_of_two_records_with_the_same_months_stays_on_it() 
     after = _sheets([("North", 2, 10.0), ("North", 3, 11.0), ("South", 2, 20.0)], period=True)
     fields = _fields(after, reviews)
     assert "meter_number" in fields[3] and "meter_number" not in fields[1]
+
+
+def _headed(rows: list[tuple[str, int, float | None]]) -> list[dict[str, Any]]:
+    """``_sheets`` with a fuel read from each sheet's header cell, which all its records share."""
+
+    items = _sheets(rows)
+    for index, (sheet, _, _) in enumerate(rows, start=1):
+        items.append({**items[2 * index - 2], "candidate_id": f"candidate::EV-1::{DOC}::fuel_type::r{index}",
+                      "field_name": "fuel_type", "normalized_value": "natural_gas", "unit": None,
+                      "source_reference": {"sheet_name": sheet, "cell_or_range": "B1", "record_key": f"r{index}"}})
+    return items
+
+
+def test_an_edit_of_a_value_shared_by_records_stays_on_an_unchanged_read() -> None:
+    items = _headed([*NORTH, *SOUTH])
+    reviews = _decide(items, "edited", record=2, fields=("fuel_type",), value="diesel")
+    assert [f["fuel_type"].value for f in _fields(items, reviews).values()] == [None, "diesel", None, None]
+
+
+def test_a_shared_sheet_header_decided_beside_a_value_shows_it_moved_to_another_sheet() -> None:
+    before = _headed([NORTH[0], *SOUTH])  # record 2 is South's
+    after = _headed([*NORTH, *SOUTH])     # record 2 is now North's
+    blank = {**before[0], "candidate_id": f"candidate::EV-1::{DOC}::supplier_name::r2", "field_name": "supplier_name",
+             "normalized_value": None, "unit": None, "source_reference": {"record_key": "r2"}, "record_index": 2,
+             "record_key": "r2"}
+    reads = [*after, blank]
+    reviews = _decide(before, record=2, fields=("fuel_type",)) + _decide([blank], "edited", value="Acme")
+    assert [r.decision for r in resolve_decisions(reads, reviews) if r.decision
+            and r.decision["field_name"] == "supplier_name"] == []
+
+
+def test_a_value_added_by_hand_follows_the_record_its_sibling_stands_on() -> None:
+    before, after = _sheets(SOUTH), _sheets([*NORTH, *SOUTH])
+    added = {**_decide(before, record=1, fields=("activity_quantity",))[0], "review_decision_id": "rd-add",
+             "candidate_id": "added::meter", "field_name": "meter_number", "decision": "edited", "reviewed_value": "M-1"}
+    added["candidate_snapshot"] = {"candidate_id": "added::meter", "document_id": DOC, "evidence_id": "EV-1",
+                                   "field_name": "meter_number", "normalized_value": None, "record_index": 1,
+                                   "record_key": "r1", "validation_flags": [re_.ADDED_BY_REVIEWER]}
+    reviews = [*_decide(before, record=1, fields=("activity_quantity",)), added]
+    found = re_.items_with_added(after, reviews)
+    assert [i["record_index"] for i in found if i["field_name"] == "meter_number"] == [3]

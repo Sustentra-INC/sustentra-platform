@@ -1431,25 +1431,33 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
             # a value added to a record the read made: it goes on the record that has the same identity in THIS read, not
             # on whichever record sits at the old index (a re-read renumbers); no such record: it applies to nothing
             found = read_records.get(str(record_identity(record_key_of(item))), {})
-            index = next(iter(found)) if len(found) == 1 else _twin_of(item, found, items, reviews)
+            index = next(iter(found)) if len(found) == 1 else _twin_of(item, set(found), items, reviews)
             if index not in found:
                 continue
             item["record_index"], item["record_key"] = index, found[index]
+        else:  # no identity to find the record by: the places decided beside it still do
+            records = {i.get("record_index"): record_key_of(i) for i in items if _doc_of(i) == _doc_of(item)}
+            index = _twin_of(item, set(records), items, reviews)
+            if index != item.get("record_index"):
+                item["record_index"], item["record_key"] = index, records[index]
         placed.append(item)
     return [*items, *placed]
 
 
-def _twin_of(added: dict[str, Any], records: Mapping[Any, str], items: list[dict[str, Any]],
+def _twin_of(added: dict[str, Any], records: set[Any], items: list[dict[str, Any]],
              reviews: list[dict[str, Any]]) -> Any:
-    """Which of several records with one identity a value was added to: the one holding a place decided on the record it
-    was added to, else the one still at its number."""
+    """Which of ``records`` a value was added to: the one holding a place decided on the record it was added to (a place
+    no other record shares), else the one still at its number."""
 
     identity, index = record_identity(record_key_of(added)), added.get("record_index")
     places = {_place_of(d.get("candidate_snapshot")) for d in reviews
               if _doc_of(d) == _doc_of(added) and _index_of(d) == index
               and record_identity(record_key_of(d.get("candidate_snapshot"))) == identity} - {None}
-    held = {i.get("record_index") for i in items if _doc_of(i) == _doc_of(added) and _place_of(i) in places}
-    held &= set(records)
+    holders: dict[tuple[Any, ...], set[Any]] = {}
+    for item in items:
+        if _doc_of(item) == _doc_of(added) and (place := _place_of(item)) is not None and place in places:
+            holders.setdefault(place, set()).add(item.get("record_index"))
+    held = {next(iter(found)) for found in holders.values() if len(found) == 1} & records
     return next(iter(held)) if len(held) == 1 else index
 
 
@@ -1534,6 +1542,8 @@ def _placed_by_position(items: list[dict[str, Any]], decisions: list[dict], deci
         document, name = _doc_of(decision), str(snapshot.get("field_name") or decision.get("field_name"))
         identity = record_identity(decided_keys[i])
         pool = of_field.get((document, name), []) if identity is None else of_identity.get((document, name, identity), [])
+        if _index_of(decision) is None and all(items[at].get("record_index") is None for at in pool):
+            continue  # one record when decided and one now: nothing to mistake it for
         if identity is not None and len(pool) <= 1:
             if pool and items[pool[0]].get("record_index") != _index_of(decision):
                 moved.add(document)
@@ -1565,6 +1575,7 @@ def _placed_by_position(items: list[dict[str, Any]], decisions: list[dict], deci
         if len({items[at].get("record_index") for at in hits}) != 1:
             places = beside.get((document, index, identity), set())
             hits = [at for at in pool if places & own.get((document, items[at].get("record_index")), set())]
+        hits = [at for at in hits if str(items[at].get("candidate_id")) == str(decision.get("candidate_id"))] or hits
         hits = [at for at in hits if _is_alternative(items[at].get("candidate_id"))
                 == _is_alternative(decision.get("candidate_id"))] or hits
         records = {items[at].get("record_index") for at in hits}
@@ -1574,10 +1585,24 @@ def _placed_by_position(items: list[dict[str, Any]], decisions: list[dict], deci
                 moved.add(document)
         else:
             unplaced.append((i, document, pool))
+    left: list[tuple[int, str, list[int], list[int], bool]] = []
     for i, document, pool in unplaced:
         decision = decisions[i]
-        snapshot = decision["candidate_snapshot"]
         same = [at for at in pool if str(items[at].get("candidate_id")) == str(decision.get("candidate_id"))]
+        # A value decided beside it that now stands only on other records (another sheet's header, say) shows the move.
+        places = beside.get((document, _index_of(decision), record_identity(decided_keys[i])), set())
+        elsewhere = any(items[at].get("record_index") not in owners[(document, place)]
+                        for at in same for place in places if (document, place) in owners)
+        if elsewhere:
+            moved.add(document)  # before any of the others is judged
+        left.append((i, document, pool, same, elsewhere))
+    for i, document, pool, same, elsewhere in left:
+        decision = decisions[i]
+        snapshot = decision["candidate_snapshot"]
+        if document not in moved and any(
+                _place_of(items[at]) == _place_of(snapshot) and _same_unit(snapshot.get("unit"), items[at].get("unit"))
+                and same_value(snapshot.get("normalized_value"), items[at].get("normalized_value")) for at in same):
+            continue  # its own value, still where it stood (or still with no place): matched as usual
         # By its number only on a read that shows no sign of renumbering, and onto a value that is still not found.
         if (_index_of(decision) is None or _place_of(snapshot) is not None or document in moved
                 or any(_blank(snapshot.get("normalized_value")) and not _blank(items[at].get("normalized_value"))
