@@ -3,13 +3,17 @@ with nothing accepted is empty, never 0 (16 Dec)."""
 
 from __future__ import annotations
 
+import io
+import json
 from typing import Any
 
 import pytest
+from openpyxl import load_workbook
 
 from backend.app.services import ef_source, methodology_gate, methodology_gwp
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.app.services.methodology_gwp import choice_from_records, no_choice
+from backend.app.services.workpaper_export_service import build_workbook
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own, _refrigerant
 from backend.tests.services.test_engagement_recalculation_service import _engagement as _plain_engagement
 from backend.tests.services.test_engagement_recalculation_service import _service as _plain_service
@@ -336,3 +340,34 @@ def test_a_line_the_panel_skips_does_not_make_a_category_read_has_records() -> N
         assert _awaiting_status([_record_line(**skipped)]) == "no_evidence", skipped
     # a skipped line next to a listed one: the listed one still counts
     assert _awaiting_status([_record_line("a", locked=True), _record_line("b")]) == "awaiting_methodology"
+
+
+@pytest.mark.parametrize("name", ["Acme Carbon Factors 2031", "EPA GHG Emission Factors Hub 2023"])
+def test_an_accepted_source_sustentra_does_not_have_says_so_and_calculates_nothing(name: str) -> None:
+    rows = {f"{ef_source.ROW_PREFIX[s]}:x": {"decision": {"status": "accepted", "value": {"database": name}}}
+            for s in ("s1", "s2")}
+    engagement = _engagement(recalculation={})
+    engagement["methodology_gwp"] = choice_from_records({"gwp": _gwp_row()})
+    engagement["methodology_ef_sources"] = ef_source.choice_from_records(rows)
+    result = _service(_gas_store()).recalculate(engagement, _own, with_traces=True)
+    kc = _by_key(result)[GAS_KC]
+    said = f"The accepted source “{name}” isn't one Sustentra has."
+    assert kc["ef_source"]["id"] is None and kc["ef_source"]["message"] == said
+    assert kc["recomputed_awaiting"]["message"] == said
+    assert result["methodology_gate"]["categories"]["stationary_combustion"]["message"] == said
+    assert result["methodology_gate"]["awaiting"] == []  # it is accepted: nothing waits for an Accept
+    assert "Awaiting Accept" not in json.dumps(result, default=str)
+    assert result["categories"]["stationary_combustion"] is None and result["scope_totals"]["scope1"] is None
+    assert kc["results"]["total_co2e_t"] is None and set(kc["results"]["mass_t"].values()) == {None}
+    assert kc["trace"]["result"]["recomputed"] is None
+    assert all(n["co2e_t"] is None for n in result["rollup"]["nodes"].values())
+    book = load_workbook(io.BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=result,
+                                                   register={}, items=[], exported_by="x")))
+    cells = " ".join(str(c.value) for sheet in book for row in sheet.iter_rows() for c in row if c.value)
+    assert "Awaiting Accept" not in cells
+
+
+def test_an_accepted_row_that_names_nothing_still_waits() -> None:
+    rows = {f"{ef_source.ROW_PREFIX['s1']}:x": {"decision": {"status": "accepted", "value": {"database": "  "}}}}
+    found = ef_source.scope_choice(rows, "s1")
+    assert found["origin"] == "none" and found["tables"]["stationary"].get("message") is None
