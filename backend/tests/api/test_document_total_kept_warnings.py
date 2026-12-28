@@ -61,7 +61,7 @@ def read(page: MemoryDriver, *rows: Row, canonical: str = STATIONARY, document_i
     return items
 
 
-def quantity(page: MemoryDriver, record: int, name: str = "activity_quantity") -> dict[str, Any]:
+def quantity(page: MemoryDriver, record: int | None, name: str = "activity_quantity") -> dict[str, Any]:
     return next(i for i in page.store.results[DOC][-1]["items"] if i["field_name"] == name and i["record_index"] == record)
 
 
@@ -223,6 +223,62 @@ def test_the_workpaper_says_a_rejected_value_is_rejected_and_not_counted(page: M
     assert listed[(0, "Activity quantity")] == listed[(1, "Alternate quantity")] == "Counted in the document's total"
 
 
+def first_turned_down(page: MemoryDriver, numbered: bool = True) -> None:
+    """The second bill's first quantity is rejected and nobody has decided its second."""
+
+    other = gas(40, "M2", unit="ccf", alternate_quantity=(41, "MMBtu"), quantity_basis="primary")
+    if numbered:
+        read(page, gas(100), other)
+    else:  # a bill of one record, which the read gives no number, and a record a person added
+        read(page, other, numbered=False)
+        assert page.add([{"field_name": "activity_quantity", "value": 100, "unit": "MMBtu"}, *(
+            {"field_name": k, "value": v} for k, v in gas(100).items() if k not in ("activity_quantity", "activity_unit"))])[0] == 200
+    assert page.decide(quantity(page, 1 if numbered else None, "activity_quantity"), "rejected", None, None)[0] == 200
+
+
+@pytest.mark.parametrize("numbered", [True, False])
+def test_a_second_quantity_nobody_decided_waits_beside_the_total(page: MemoryDriver, numbered: bool) -> None:
+    first_turned_down(page, numbered)
+    index = 1 if numbered else None
+    body = accept(page)
+    assert body["record"]["quantity"]["number"] == 100 and index not in body["counted_in_total"]
+    assert page.lines() == {("F1", "natural-gas"): 100}
+    waiting = [a for a in page.recalculated()["awaiting_review"]]
+    assert len(waiting) == 1 and "alternate_quantity" in waiting[0]["fields"]
+    tree = page.tree()
+    assert tree["records"] == 2 and tree["to_review"] > 0
+    said = {v["field"]: v["decision"] for v in page.register() if v["record_index"] == index and "total-" not in v["candidate_id"]}
+    assert said["Activity quantity"] == "rejected" and said["Alternate quantity"] == "not reviewed"
+    assert "Counted in the document's total" not in said.values()
+    ((_, schedule),) = page.schedules(page.recalculated())
+    assert len({r["record_key"] for r in schedule["rows"]}) == len(schedule["rows"]) == 2
+    assert [v["decision"] for v in schedule["values"]] == ["accepted", "rejected"]
+
+    second = quantity(page, index, "alternate_quantity")
+    assert page.decide(second, "rejected", None, None)[0] == 200  # turned down too: the total stands and nothing waits
+    assert page.lines() == {("F1", "natural-gas"): 100}
+    assert page.show()["accepted"] and page.tree()["to_review"] == 0
+
+
+def test_a_second_quantity_accepted_with_the_documents_word_that_the_first_counts_stays_in_sight(page: MemoryDriver) -> None:
+    first_turned_down(page)
+    accept(page)
+    assert page.accept_all()[0] == 200  # it accepts which of the two counts as well: the one that was turned down
+    assert page.lines() == {("F1", "natural-gas"): 100}
+    assert page.tree()["records"] == 2 and page.show()["counted_in_total"] == [0]
+    assert [a["fields"] for a in page.recalculated()["awaiting_review"]] == [["activity_quantity"]]
+
+
+def test_a_second_quantity_accepted_beside_the_total_is_added_when_the_total_is_accepted_again(page: MemoryDriver) -> None:
+    first_turned_down(page)
+    accept(page)
+    assert page.decide(quantity(page, 1, "alternate_quantity"), "accepted", None, None)[0] == 200
+    assert page.show()["accepted"] is None and page.lines() == {}  # the document has another figure now: all of it waits
+    assert page.accept()[0] == 409
+    assert accept(page)["record"]["quantity"]["number"] == 141
+    assert page.lines() == {("F1", "natural-gas"): 141}
+
+
 # --- a record that is not known to be on the other's line ------------------------------------------------------------------
 @pytest.mark.parametrize("second", [
     gas(50, "M2", account="99999999"),  # an account Setup does not list
@@ -258,6 +314,38 @@ def test_a_saved_record_does_not_give_its_fuel_to_another_one(page: MemoryDriver
     read(page, no_fuel, first)
     record = page.show()["record"]
     assert (record["quantity"]["number"], record["fuel"], record["description"]) == (50, None, "checked")
+
+
+@pytest.mark.parametrize("fuel", ["kerosene", None])
+def test_a_fuel_typed_for_one_record_is_not_another_ones(page: MemoryDriver, fuel: str | None) -> None:
+    """"propane" was typed while M1 came first; read again, M2 does."""
+
+    first, other = gas(100), {**gas(50, "M2"), "fuel_type": fuel}
+    if fuel is None:
+        del other["fuel_type"]
+    read(page, first, other)
+    shown = page.show()
+    assert page.save({**shown["record"], "fuel": "propane"}, shown["version"])[0] == 200
+    read(page, other, first)
+    record = page.show()["record"]
+    assert (record["quantity"]["number"], record["fuel"]) == (50, fuel and "Kerosene")
+    status, body = page.accept()
+    assert status == 409 and "fuel" in body["fields"]
+    status, body = page.accept()
+    assert (status, body.get("missing")) == ((200, None) if fuel else (422, ["fuel"]))
+    assert page.lines() == ({("F1", "kerosene"): 50} if fuel else {})
+
+
+def test_a_fuel_typed_for_one_record_is_not_the_totals(page: MemoryDriver) -> None:
+    read(page, gas(100))
+    shown = page.show()
+    assert page.save({**shown["record"], "fuel": "propane"}, shown["version"])[0] == 200
+    read(page, gas(100), gas(50, "M2"))
+    assert page.show()["record"]["fuel"] == "Natural gas"
+    status, body = page.accept()
+    assert status == 409 and "fuel" in body["fields"]
+    accept(page)
+    assert page.lines() == {("F1", "natural-gas"): 150}
 
 
 # --- each line keeps its own Accept -----------------------------------------------------------------------------------------

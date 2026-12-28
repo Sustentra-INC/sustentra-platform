@@ -404,12 +404,9 @@ def _current(state: dict[str, Any], loaded: Loaded) -> tuple[dict[str, Any], lis
         return now, rec.differences(_following(loaded, stale.record, stale.level2), now)
     before_124 = "shape" not in state
     filled = state["level2"] if "level2" in state else rec.standing_fuel(loaded.canonical, loaded.shown_items, loaded.decisions)
-    typed_fuel = draft.get("fuel") != (None if filled is None else str(filled))
     draft = _following(loaded, draft, filled)
     if not _same_records(state, loaded):  # one record's own values, now the total of several, or of other records
         record = rec.refreshed(draft, now)
-        if not typed_fuel:  # nobody chose it: it was the other records' fuel, never one for a record that has none
-            record = {**record, "fuel": now["fuel"], "fuel_location": now["fuel_location"]}
         return record, rec.differences(draft, record)
     basis = state.get("basis")
     if not isinstance(basis, dict):

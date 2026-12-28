@@ -40,6 +40,7 @@ from backend.app.services.reviewed_evidence import (
     REVIEWED,
     STATIONARY,
     Resolution,
+    ReviewedRecord,
     group_reviewed_records,
     resolve_decisions,
     to_date,
@@ -296,15 +297,23 @@ def counting_quantities(canonical_type_id: str, items: list[dict[str, Any]],
     (``group_reviewed_records``): a bill whose first quantity was rejected and whose second was accepted counts. Of a
     figure read twice, one reading left standing is enough."""
 
-    swapped: set[Any] = set()
-    turned_down: set[Any] = set()
-    for record in group_reviewed_records({}, canonical_type_id, items, decisions):
-        if record.swapped:
-            swapped.add(record.record_index)
-        quantity = record.fields.get("activity_quantity")
-        if quantity is not None and all(f.status == "rejected" for f in (quantity, *quantity.siblings)):
-            turned_down.add(record.record_index)
-    return swapped, turned_down
+    records = group_reviewed_records({}, canonical_type_id, items, decisions)
+    return {r.record_index for r in records if r.swapped}, {r.record_index for r in records if is_turned_down(r)}
+
+
+def is_turned_down(record: ReviewedRecord) -> bool:
+    """Whether the quantity of the record that counts was rejected (``counting_quantities``): no total holds its figures."""
+
+    quantity = record.fields.get("activity_quantity")
+    return quantity is not None and all(f.status == "rejected" for f in (quantity, *quantity.siblings))
+
+
+def has_another_figure(record: ReviewedRecord) -> bool:
+    """Whether the record has a second quantity or a distance that nobody rejected."""
+
+    return any(f.counts_as_value and f.status != "rejected"
+               for name in (ALTERNATE_FIELD, FIELD_OF_OTHER[DISTANCE]) if name in record.fields
+               for f in record.fields[name].each())
 
 
 def added_up(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> int:
@@ -949,12 +958,13 @@ def differences(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
 
 
 def refreshed(before: dict[str, Any], now: dict[str, Any]) -> dict[str, Any]:
-    """``before`` with every value the read gives taken from ``now`` (the figures, the dates, the other values and
-    Reference pairs that have a read field). What only the reviewer wrote is kept: the Level 2, the description, carbon
-    content, the generic values and their own Reference pairs."""
+    """``before``, made of other records of the document, with every value the read gives taken from ``now`` (the figures,
+    the dates, the other values and Reference pairs that have a read field) and the fuel: one the reviewer typed was for
+    those records. What only the reviewer wrote is kept: the description, carbon content, the generic values and their own
+    Reference pairs."""
 
     return {
-        **before, **{k: now[k] for k in FIGURES},
+        **before, **{k: now[k] for k in (*FIGURES, "fuel", "fuel_location")},
         "other_values": [o for o in now["other_values"] if o["type"] in FIELD_OF_OTHER]
         + [o for o in before.get("other_values") or [] if o["type"] not in FIELD_OF_OTHER],
         "reference": [*now["reference"], *(p for p in before.get("reference") or []

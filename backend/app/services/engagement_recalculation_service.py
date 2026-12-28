@@ -631,8 +631,11 @@ def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None, str
 
 
 def record_key_of(record: ReviewedRecord) -> str:
-    """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index."""
+    """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index; of a
+    document's accepted total, which can be beside a record of the document that still waits, ``total`` for the index."""
 
+    if record.holds_total:
+        return f"{record.document_id}:total"
     return f"{record.document_id}:{0 if record.record_index is None else record.record_index}"
 
 
@@ -715,8 +718,8 @@ class EngagementRecalculationService:
             pairs = [*zip(read_items, resolve_decisions(read_items, reviews)), *found.total_items]
             for number, (item, resolved) in enumerate(pairs):
                 review = resolved.decision or {}
-                if number < len(read_items) and item.get("record_index") in found.in_total and found.accept is not None \
-                        and review.get("decision") not in NOT_FOR_PLACEMENT:  # a value turned down counts nowhere
+                if number < len(read_items) and item.get("record_index") in found.in_total - found.turned_down \
+                        and found.accept is not None and review.get("decision") not in NOT_FOR_PLACEMENT:  # turned down: counts nowhere
                     review = {"decision": dt.COUNTED_IN_TOTAL_LABEL, "reviewer_id": found.accept.values[0]["reviewer_id"],
                               "reviewed_at": found.accept.values[0]["reviewed_at"]}
                 values.append({
@@ -2729,7 +2732,8 @@ class EngagementRecalculationService:
         by_label: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for record in placed:
             key = quality.flags_of(flags, [record_key_of(p) for p in record.parts or [record]])
-            by_label[(record.document_id, record.label)] = key
+            if record.holds_total or (record.document_id, record.label) not in by_label:
+                by_label[(record.document_id, record.label)] = key  # a record with no number is labelled as the total is
             for name in ("activity_quantity", "refrigerant_added"):
                 field_ = record.fields.get(name)
                 if field_ is not None and field_.candidate_id is not None:

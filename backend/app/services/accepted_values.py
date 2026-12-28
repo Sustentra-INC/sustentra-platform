@@ -118,7 +118,7 @@ def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], source_of: 
     seen: set[tuple[str, Any]] = set()
     for doc, records in on_line:
         for accept in doc.accepts:
-            mine = next((r for r in records if r.record_index == accept.record_index), None)
+            mine = next((r for r in records if (r.record_index, r.holds_total) == (accept.record_index, accept.total)), None)
             if mine is None or (doc.document_id, accept.record_index) in seen:
                 continue
             seen.add((doc.document_id, accept.record_index))

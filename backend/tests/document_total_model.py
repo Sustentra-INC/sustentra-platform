@@ -248,8 +248,14 @@ class Model:
         return len(self.meters) > 1 and len({self.site(m) for m in self.meters}) == 1 and len({m.fuel for m in self.meters}) == 1
 
     def built(self) -> list[Any]:
-        return sorted(((m.key, self.figure(m), self.value_of(m, "quantity"), self.value_of(m, "second"), m.fuel, m.account)
+        return sorted(((m.key, self.figure(m), *(self.value_of(m, n) if self.figure(m) is not None else None
+                                                 for n in ("quantity", "second")), m.fuel, m.account)
                        for m in self.meters), key=repr)
+
+    def waits_beside(self, m: Meter) -> bool:
+        """A meter whose figure was turned down and whose other quantity was not: no total holds that one."""
+
+        return m.second is not None and self.figure(m) is None and self.value_of(m, "second") is not None
 
     def total_stands(self) -> bool:
         return self.total is not None and self.is_total() and self.total["built"] == self.built()
@@ -457,7 +463,9 @@ def check(model: Model, driver: Driver, where: str) -> None:
     assert (shown["accepted"] is not None) == (model.total_stands() or model.own_holds()), f"{where}: accepted"
     assert shown["can_undo_accept"] == model.undoable(), f"{where}: can undo"
     numbered = len(model.meters) - model.first_is_none()
-    assert len(shown["counted_in_total"]) == (numbered if model.total_stands() else 0), where
+    beside = [m for m in model.meters if model.waits_beside(m)] if model.total_stands() else []
+    unnumbered = model.first_is_none() and model.meters[0] in beside
+    assert len(shown["counted_in_total"]) == (numbered - len(beside) + unnumbered if model.total_stands() else 0), where
     rows, wanted = driver.accepted_rows(), model.accepted_rows()
     assert {k: sorted(v) for k, v in rows.items() if v} == {k: sorted(v) for k, v in wanted.items()}, \
         f"{where}: the Accepted values show {rows}, not {wanted}"
@@ -471,10 +479,13 @@ def check(model: Model, driver: Driver, where: str) -> None:
     # (a meter with no fuel waits for one: the open question says so)
     alone = sum(model.counts_alone(m) or model.figure(m) is None or not m.fuel for m in model.meters)
     if model.total_stands():
-        assert tree["records"] == 1 and tree["to_review"] == 0, f"{where}: {tree}"
+        assert tree["records"] == 1 + len(beside), f"{where}: {tree}"
+        to_decide = any(model.has(m, n) and model.now(m, n) is None for m in beside for n in (*VALUES, BASIS))
+        assert (tree["to_review"] > 0) == to_decide, f"{where}: {tree}"
     else:
         assert tree["records"] == len(model.meters) and (tree["to_review"] > 0 or alone == len(model.meters)), f"{where}: {tree}"
-    listed = [v for v in driver.register() if v["field"] == "Activity quantity"]
+    register = driver.register()
+    listed = [v for v in register if v["field"] == "Activity quantity"]
     inside = [v for v in listed if v["decision"] == "Counted in the document's total"]
     decided = [v for v in listed if v["decision"] in ("accepted", "edited")]
     if model.total_stands():
@@ -482,6 +493,10 @@ def check(model: Model, driver: Driver, where: str) -> None:
         assert len(decided) == 1 and close(float(decided[0]["reviewed_value"]), value), where
         assert len(turned_down) == sum(model.value_of(m, "quantity") is None for m in model.meters), where
         assert len(inside) == len(model.meters) - len(turned_down), where
+        # no value of a meter that was turned down is said to be in the total
+        said = [v for v in register if v["field"] == "Alternate quantity" and v["decision"] == "Counted in the document's total"]
+        assert len(said) == sum(m.second is not None and model.figure(m) is not None and model.value_of(m, "second") is not None
+                                for m in model.meters), where
     else:
         assert not inside and len(decided) == sum(
             (e := model.now(m, "quantity")) is not None and e.kind != "rejected" for m in model.meters), where
@@ -494,6 +509,7 @@ def run_sequence(driver: Driver, seed: int, steps: int, faults: bool = True) -> 
     numbers = iter(range(1, 10_000))
 
     made: list[Meter] = []
+    twice = rng.random() < 0.3  # bills that print the usage in two units, and a reviewer who turns the first one down
 
     def new_meter(plain: bool = False) -> Meter:
         printed_again = [m for m in made if "-" in m.key and m.key.replace("-", "") not in {x.key for x in made}]
@@ -514,10 +530,10 @@ def run_sequence(driver: Driver, seed: int, steps: int, faults: bool = True) -> 
             meter, fuel="" if rng.random() < 0.06 else "natural_gas", kind=None if rng.random() < 0.4 else "meter",
             quantity=100.1 if rng.random() < 0.3 else meter.quantity,
             **({"unit": "MMBtu", "second": rng.choice([410, 1001.5]), "basis": rng.choice(["primary", "alternate"])}
-               if rng.random() < 0.25 else {}),
+               if rng.random() < (0.8 if twice else 0.25) else {}),
             **({"name": KENT, "account": ""} if rng.random() < 0.1 else {}))
 
-    model = Model([new_meter() for _ in range(rng.choice([1, 2, 2, 3]))], rng.choice(["one", "one", "two", "unlisted"]),
+    model = Model([new_meter() for _ in range(rng.choice([1, 2, 2, 3]))], "one" if twice else rng.choice(["one", "one", "two", "unlisted"]),
                   numbered=rng.random() < 0.7)
     gone: list[Meter] = []
     driver.setup(SETUPS[model.setup])
@@ -525,6 +541,8 @@ def run_sequence(driver: Driver, seed: int, steps: int, faults: bool = True) -> 
     moves = ["accept"] * 6 + ["save", "type", "type", "undo", "undo", "undo", "accept_all", "accept_meter", "edit_meter", "reject_meter",
                               "accept_second", "reject_second", "add_by_hand", "remove_added",
                               "read_adds", "read_changes", "read_removes", "read_fuel", "read_unit", "read_order", "setup", "setup"]
+    if twice:
+        moves += [*["reject_meter"] * 3, *["accept"] * 6, "accept_second", "reject_second", "accept_all"]
     done: list[str] = []
     check(model, driver, f"seed {seed} at the start")
     for step in range(steps):
@@ -623,8 +641,8 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
         assert status == 200, (where, body)
     elif move == "accept_all":
         status, body = driver.accept_all()
-        waiting = [] if model.total_stands() else [
-            (m, n) for m in model.meters for n in (*VALUES, BASIS) if model.has(m, n) and model.now(m, n) is None]
+        waiting = [
+            (m, n) for m in model.meters if not model.total_stands() or model.waits_beside(m) for n in (*VALUES, BASIS) if model.has(m, n) and model.now(m, n) is None]
         if lost:
             assert status == 503, (where, body)
         else:
@@ -644,7 +662,7 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
         quantity = next(i for i in items if i["field_name"] == FIELD[name])
         kind = {"accept": "accepted", "edit": "edited", "reject": "rejected"}[move.split("_")[0]]
         typed = rng.choice([155, 61.5]) if kind == "edited" else None
-        inside = model.total_stands()
+        inside = model.total_stands() and not model.waits_beside(m)
         status, body = driver.decide(quantity, kind, typed, m.unit if typed else None)
         if inside and not (fault == "before" and status == 503):  # a value inside an accepted total is not decided on its own
             assert status == 409 and body["detail"]["code"] == "counted_in_total", (where, body)
@@ -681,7 +699,7 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
         at = rng.randrange(len(model.added))
         inside = model.total_stands()
         driver.break_write(None)  # one request for each of its values: all of them here
-        for decision_id in model.added[at][1]:
+        for decision_id in model.added[at][1]:  # (one a person added has one quantity: never beside a total)
             status, body = driver.remove(decision_id)
             if inside:
                 assert status == 409 and body["detail"]["code"] == "counted_in_total", (where, body)

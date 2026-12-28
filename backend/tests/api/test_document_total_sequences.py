@@ -92,7 +92,7 @@ class MemoryDriver:
 
         for module, name, value in (
                 (record_api, "_locked", engagement), (record_api, "_visible", engagement), (record_api, "_stored", stored),
-                (record_api, "_save", save), (added_values, "_guard_writable", lambda *a: None),
+                (record_api, "_save", save), (added_values, "_guard_writable", lambda *a, **k: None),
                 (tree_api, "_service", lambda: EvidenceTreeService(store, store, store)),
                 (documents_api, "current_pipeline_service", lambda: store),
                 (documents_api, "current_upload_service", lambda: uploads),

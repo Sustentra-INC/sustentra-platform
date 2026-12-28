@@ -75,6 +75,9 @@ No migration, no AI call. **This changes numbers on purpose**: a document with s
 - Every decision carries `accept_id` and `document_total` (`contracts/review_decision.schema.json`, which also has `accept`, never served). New activity event `review_values_counted_in_total`.
 - The data quality checks and the schedule's months read the records a total counts: no warning goes away because of an Accept. A record on no facility or with no fuel is not added to one that has one.
 - With records on several calculation lines, an Accept replaces only an Accept of the same record, and each line's `accepted_values` holds only the values accepted on it (one row per Accept that holds).
+- A record whose quantity was rejected is in no total. While its second quantity is not rejected too it stays a record of its own beside the total, waiting for review, and the workpaper never calls its values counted in the total.
+- A fuel typed on the record is dropped when a re-read makes it another record's; the refused Accept names `fuel` in `fields`.
+- `rows[].record_key` of an accepted total in a line's schedule is `<document id>:total`.
 - The workpaper keeps "rejected" and "needs more evidence" for the values of a total's records. The `PUT` takes a negative number for a value that is one already (a credit).
 - Records accepted before this release stay accepted while the document has one read record; with several, the accepted first record keeps counting on its own until the total is accepted.
 

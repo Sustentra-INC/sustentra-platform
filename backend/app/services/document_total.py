@@ -6,7 +6,8 @@ record: its values are decisions (``document_total``) on candidates of its own, 
 back never changes a decision on a value the read made. ``counted`` is the one answer to "which records count":
 
 * the accepted total stands: it is the document's one record, and the read's (and the reviewers' added) records are
-  counted in it, not on their own;
+  counted in it, not on their own. A record whose quantity was rejected is not in it: while it has another figure (a
+  second quantity, a distance) that was not rejected too, it stays a record of its own beside the total;
 * it does not stand, or there is none: every record the read made (or a reviewer added) counts on its own once accepted.
 
 The total stands only while the document still is what was accepted: its values as they stand are the ones the total was
@@ -113,6 +114,8 @@ class Counted:
     accept: Accept | None = None  # the Accept that holds: the document's record is accepted
     # the records counted in the accepted total (their ``record_index``); empty without one
     in_total: frozenset[Any] = frozenset()
+    # the records whose quantity was rejected, so an accepted total holds none of their figures; empty without one
+    turned_down: frozenset[Any] = frozenset()
     # the accepted total's own values, as items with the decision on each; empty without one
     total_items: list[tuple[dict[str, Any], Resolution]] = field(default_factory=list)
     # every Accept that holds, each on its record (``Accept.record_index``): the total alone, or with records on several
@@ -231,13 +234,15 @@ def record_name(group: list[dict[str, Any]]) -> str:
 
 def built_from(canonical_type_id: str, items: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> str:
     """A digest of the figures a total is built from: for each record, every value of it that the document's record can
-    hold, with its unit, as it stands (the reviewer's, else the read's), and which of its two quantities counts. Accepting
-    a value as it was read changes nothing here, unless another quantity then counts; a re-read or a decision that
-    changes, adds or removes a value does. ``items``: the read's."""
+    hold, with its unit, as it stands (the reviewer's, else the read's), and which of its two quantities counts. Of a
+    record whose quantity was rejected, only what the total still takes from it (its fuel and Reference information).
+    Accepting a value as it was read changes nothing here, unless another quantity then counts; a re-read or a decision
+    that changes, adds or removes a value does. ``items``: the read's."""
 
     merged = items_with_added(items, reviews)
     resolved_of = {id(i): r for i, r in zip(merged, resolve_decisions(merged, reviews))}
     names = rec.record_fields(canonical_type_id) | {BASIS_FIELD}
+    of_the_figure = rec.usage_fields(canonical_type_id) | {"activity_quantity", BASIS_FIELD}
     rows = []
     groups, loose = rec.records_of(merged)
     swapped, turned_down = rec.counting_quantities(canonical_type_id, merged, reviews)
@@ -247,8 +252,10 @@ def built_from(canonical_type_id: str, items: list[dict[str, Any]], reviews: lis
         rejected = bool(index & turned_down)
         second = bool(index & swapped) and not rejected  # the same two quantities, and the other one counts
         figure, unit = stand.get("activity_quantity", (None, None))
-        if rejected or not _plain(figure) or _plain(unit):
-            stand.pop("activity_unit", None)  # the unit of a figure turned down, or beside one that has its own: no matter
+        if not _plain(figure) or _plain(unit):
+            stand.pop("activity_unit", None)  # the unit beside a figure that has its own: no matter
+        if rejected:
+            stand = {n: held for n, held in stand.items() if n not in of_the_figure}
         rows.append([record_name(group) if group else "", rejected, second,
                      sorted([n, _plain(v), _plain(u)] for n, (v, u) in stand.items() if n in names and _plain(v))])
     text = json.dumps(sorted(rows, key=repr), ensure_ascii=False)
@@ -323,10 +330,14 @@ def accepts_on(accepts: Iterable[Accept], items: list[dict[str, Any]], reviews: 
 
 def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[ReviewedRecord],
                 parts: list[ReviewedRecord], total: Accept, with_history: bool) -> Counted:
+    waiting = [r for r in records if rec.is_turned_down(r) and rec.has_another_figure(r)]
+    apart = {r.record_index for r in waiting}
+    parts = [p for p in parts if p.record_index not in apart]
     pairs = [(dict(d["candidate_snapshot"]), Resolution(d, history=[d])) for d in total.values]
     fields = {f.name: f for f in (reviewed_field(item, resolved, with_history) for item, resolved in pairs)}
     record = ReviewedRecord(str(document.get("document_id")), document.get("file_name"), canonical_type_id, None, fields,
                             basis_decided=total.basis_decided, holds_total=True, parts=parts)
     named = (record.for_placement("facility_name"), record.for_placement("service_address"))
     record.document_places = DocumentPlaces((named,) if any(named) else (), mobile=canonical_type_id == MOBILE)
-    return Counted([record], total, frozenset(r.record_index for r in records), pairs, [total])
+    return Counted([record, *waiting], total, frozenset(r.record_index for r in records) - apart,
+                   frozenset(r.record_index for r in records if rec.is_turned_down(r)), pairs, [total])

@@ -523,7 +523,8 @@ class EvidenceTreeService:
             if cl.in_summary_block(doc.slots) and not cl.wholly_in_summary_block(doc.slots):
                 for row in summary:
                     if row["document_id"] == doc.document_id:
-                        row["summary_record_indexes"] = [r.record_index for r in cl.reference_records(doc.slots, doc.records)]
+                        row["summary_record_indexes"] = [p.record_index for r in cl.reference_records(doc.slots, doc.records)
+                                                         for p in r.parts or [r]]
         for row in summary_superseded:
             row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
         supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED,
@@ -842,7 +843,9 @@ class EvidenceTreeService:
                 name = cl.quantity_field(record)
                 item = record.fields.get(name) if name else None
                 start, end = cl.record_period(record)
-                open_fields = [f for f in waiting_by_record.get((doc.document_id, record.label), []) if f != name]
+                # (nothing of an accepted total waits; a record with no number that does is labelled as the total is)
+                open_fields = [] if record.holds_total else [
+                    f for f in waiting_by_record.get((doc.document_id, record.label), []) if f != name]
 
                 def label_of(f: str) -> str:
                     return FIELD_LABELS.get(f, f.replace("_", " ").capitalize())

@@ -1814,3 +1814,41 @@ def test_a_fuel_the_reviewer_typed_is_kept_when_the_accepted_record_is_edited(st
     with scoped(S1Scope.tenant(ORG_A)):
         (only,) = _service(store).reviewed_records(engagement_id, lambda record: True)
     assert only.reviewed("fuel_type") == "Kerosene" and only.reviewed("activity_quantity") == [100, 150][meters - 1]
+
+
+def test_a_split_document_with_a_total_keeps_both_rules(store: FakeStore) -> None:
+    """The second bill's first quantity is turned down, so its second waits beside the total; only Sustentra's AI read
+    where it is, so it is filed under General, and that folder is moved to the Summary documents."""
+
+    engagement_id = make_engagement()
+    second = {**meter(40, "GM-2", unit="ccf"), ALTERNATE_FIELD: (41, "MMBtu"), "quantity_basis": "primary"}
+    rows_of(store, engagement_id, [meter(100, "GM-1"), second])
+    next(i for i in items_of(store, 1) if i["field_name"] == "facility_name")["validation_flags"] = ["ai_suggested"]
+    ids = {(n, i["field_name"]): i["candidate_id"] for n in (0, 1) for i in items_of(store, n)}
+    turned_down = next(i for i in items_of(store, 1) if i["field_name"] == "activity_quantity")
+    assert review(engagement_id, turned_down, None, None, "rejected").status_code == 200
+    accept(engagement_id)
+
+    def preview(*named: str) -> dict:
+        response = call("GET", f"{BASE}/{engagement_id}/documents/{DOC}/accept-all/preview"
+                               + "".join(f"{'&' if n else '?'}field_keys={k}" for n, k in enumerate(named)), "a_member")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    offered = preview()["fields"]
+    assert ids[(1, ALTERNATE_FIELD)] in offered and not {k for (n, _), k in ids.items() if n == 0} & set(offered)
+    tree = call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()
+    accepted = tree["value_totals"]["accepted"]
+    assert tree["value_totals"]["to_review"] > 0
+
+    moved = call("POST", f"{BASE}/{engagement_id}/documents/{DOC}/placements", "a_member",
+                 {"from": "stationary:general", "to": "block:summary"})
+    assert moved.status_code == 200, moved.text
+    named = (ids[(0, "activity_quantity")], ids[(1, ALTERNATE_FIELD)])
+    assert preview()["fields"] == preview(*named)["fields"] == []
+    reasons = {s["field"]: s["reason"] for s in preview(*named)["skipped"]}
+    assert (reasons[named[0]], reasons[named[1]]) == ("counted_in_total", "reference_document")
+    tree = call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()
+    assert tree["value_totals"] == {"accepted": accepted, "to_review": 0}
+    assert [row["summary_record_indexes"] for row in tree["blocks"]["summary"]] == [[1]]
+    assert co2(store, engagement_id) == total_co2(100)
