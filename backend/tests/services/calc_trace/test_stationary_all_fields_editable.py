@@ -43,8 +43,8 @@ def test_the_panels_inputs_are_marked_editable_and_other_panels_keep_their_rules
     trace = trace_of(worked(coal_store(), COAL, []))
     editable = {i for i, item in trace["inputs"].items() if item["decidable"]}
     assert {"activity.total", "ef.CO2", "ef.CH4", "ef.N2O", "hhv", "cc", "unit_conversion",
-            "ef2.CO2", "ef2.CH4", "ef2.N2O"} <= editable
-    for fixed in ("gwp.CO2", "share", "fuel_to_kg", "co2_per_c"):  # set for the whole engagement, or a constant
+            "ef2.CO2", "ef2.CH4", "ef2.N2O", "gwp.CO2", "gwp.CH4", "gwp.N2O", "share"} <= editable
+    for fixed in ("fuel_to_kg", "co2_per_c"):  # a constant
         assert trace["inputs"][fixed]["decidable"] is False and trace["inputs"][fixed]["why_not"]
     assert decisions.not_decidable("unit_conversion", "mobile") is not None
     assert decisions.not_decidable("ef2.CO2", "stationary") is None and decisions.not_decidable("ef2.CO2") is not None
@@ -110,17 +110,60 @@ def test_a_conversion_factor_that_is_not_above_zero_is_never_used() -> None:
     assert reasons(wrong)["unit_conversion"] == "unit_mismatch"
 
 
-# --- the consolidated share stays Methodology review's ---------------------------------------------------------------
-def test_the_share_stays_not_editable_on_every_panel_and_a_stored_decision_is_not_used() -> None:
+# --- the consolidated share and the GWPs ("All fields stay editable") ---------------------------------------------------
+def test_a_share_typed_on_the_line_moves_the_line_and_its_category_and_reverting_gives_it_back() -> None:
     store = coal_store()
-    trace = trace_of(worked(store, COAL, []))
-    assert trace["inputs"]["share"]["decidable"] is False and "Methodology" in trace["inputs"]["share"]["why_not"]
-    for panel in (None, "stationary", "mobile", "steam"):
-        assert decisions.not_decidable("share", panel) is not None
     default = run(store, **COAL_KW)
+    before = line_of(default, COAL)["results"]["total_co2e_t"]
     after = worked(store, COAL, [event(COAL, SHARE, "edited", 60, "%")])
-    assert line_of(after, COAL)["consolidated_share_pct"] == 100.0 and reasons(after)["share"] == "set_elsewhere"
-    assert after["categories"][CAT]["total_co2e"] == default["categories"][CAT]["total_co2e"]
+    line = line_of(after, COAL)
+    assert line["consolidated_share_pct"] == 60.0
+    assert line["consolidated_share_source"] == {"kind": "entered", "field": "share"}
+    assert line["results"]["sum_co2e_t"] == pytest.approx(before, rel=1e-12)  # before its share, as it was
+    assert line["results"]["total_co2e_t"] == pytest.approx(before * 0.6, rel=1e-12)
+    assert after["categories"][CAT]["total_co2e"] == pytest.approx(before * 0.6, rel=1e-12)
+    assert after["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(before * 0.6, rel=1e-12)
+    jsonschema.validate(trace_of(after), SCHEMA)
+    reverted = worked(store, COAL, [event(COAL, SHARE, "pending", None)])
+    assert reverted["categories"] == default["categories"]
+
+
+def test_a_share_above_100_is_refused_and_the_other_panels_keep_the_engagements() -> None:
+    after = worked(coal_store(), COAL, [event(COAL, SHARE, "edited", 120, "%")])
+    assert line_of(after, COAL)["consolidated_share_pct"] == 100.0 and reasons(after)["share"] == "invalid_value"
+    for panel in (None, "mobile", "steam", "electricity_location", "fugitive"):
+        assert decisions.not_decidable("share", panel) is not None
+        assert decisions.not_decidable("gwp.CH4", panel) is not None
+    assert decisions.not_decidable("share", "stationary") is None
+
+
+def test_a_gwp_typed_on_the_line_moves_that_gas_the_line_and_the_category_only() -> None:
+    store = coal_store()
+    default = run(store, **COAL_KW)
+    after = worked(store, COAL, [event(COAL, "input|gwp.CH4|recomputed", "edited", 50, "t CO2e/t")])
+    old, new = line_of(default, COAL)["results"], line_of(after, COAL)["results"]
+    ch4 = old["mass_t"]["CH4"]
+    assert new["mass_t"] == pytest.approx(old["mass_t"], rel=1e-12)
+    assert new["gas_co2e_t"]["CH4"] == pytest.approx(ch4 * 50, rel=1e-12)
+    moved = ch4 * 50 - old["gas_co2e_t"]["CH4"]
+    assert new["total_co2e_t"] - old["total_co2e_t"] == pytest.approx(moved, rel=1e-9)
+    assert after["categories"][CAT]["total_co2e"] - default["categories"][CAT]["total_co2e"] == pytest.approx(
+        moved, rel=1e-9)
+    assert after["categories"][CAT]["total_mass_t"] == pytest.approx(default["categories"][CAT]["total_mass_t"], rel=1e-12)
+    row = next(r for r in line_of(after, COAL)["step3"]["gases"] if r["gas"] == "CH4")
+    assert row["gwp"]["value"] == 50
+    side = trace_of(after)["inputs"]["gwp.CH4"]["recomputed"]
+    assert side["value"] == 50 and side["status"] == "edited" and side["source"]["by"] == "Rev Iewer"
+    jsonschema.validate(trace_of(after), SCHEMA)
+
+
+def test_a_typed_gwp_and_a_typed_share_work_together() -> None:
+    store = coal_store()
+    after = worked(store, COAL, [event(COAL, "input|gwp.CO2|recomputed", "edited", 2, "t CO2e/t"),
+                                 event(COAL, SHARE, "edited", 50, "%")])
+    line = line_of(after, COAL)
+    assert line["results"]["gas_co2e_t"]["CO2"] == pytest.approx(2325.0 * 2, rel=1e-12)
+    assert after["categories"][CAT]["total_co2e"] == pytest.approx(line["results"]["sum_co2e_t"] / 2, rel=1e-12)
 
 
 # --- Eq. 2's per-energy emission factors -----------------------------------------------------------------------------
@@ -172,3 +215,22 @@ def test_the_per_energy_factor_is_stale_when_the_source_moves() -> None:
     after = worked(coal_store(), COAL, [hhv(), pick("CO2", "eq_2"), made])
     assert mass(trace_of(after), "CO2") == pytest.approx(2378.64, rel=1e-12)
     assert reasons(after)["ef2.CO2"] == "stale"
+
+
+# --- the Notes icon of the boxes that are no block of the trace -------------------------------------------------------
+def test_the_calculation_method_and_step_3_boxes_have_their_own_notes_thread() -> None:
+    """Spec A8: "Every box has a Notes icon at the top right". Neither box is a block of the trace."""
+
+    from backend.app.services import comment_service as notes
+
+    trace = trace_of(worked(coal_store(), COAL, []))
+    method, step3 = notes.box_key(COAL, "box:method"), notes.box_key(COAL, "box:step3")
+    shown = notes.with_note_counts(trace, COAL, {method: 2})
+    assert shown["box_notes"] == {"method": {"notes_key": method, "notes_count": 2},
+                                  "step3": {"notes_key": step3, "notes_count": 0}}
+    assert shown["unplaced_notes"] == []
+    jsonschema.validate(shown, SCHEMA)
+    [(_, keys)] = notes._index_of({"calculation_lines": [{"key": COAL, "trace": trace}]}).values()
+    assert {method, step3} <= keys  # a note can be posted on them
+    other = notes.with_note_counts({"panel": "mobile", "steps": []}, "s1:mobile:x", {})
+    assert "box_notes" not in other

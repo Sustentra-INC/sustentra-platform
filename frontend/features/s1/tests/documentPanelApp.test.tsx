@@ -8,6 +8,8 @@ vi.mock("../document-panel/pdfText", () => ({ pageWords: async () => [] }));
 import type { TreeDocRow } from "../api/evidenceTree";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
+import calcLines from "./fixtures/calculationLines.json";
+import recalculation from "./fixtures/recalculationLive.json";
 
 /** What is typed in an open document and not saved, on every way out of it: another document, the side menu, another
  *  engagement, signing out, and a session that ends. */
@@ -557,5 +559,78 @@ describe("a session that ends", () => {
     await openDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument());
     expect(screen.queryByText("Your last change wasn't saved.")).toBeNull();
+  });
+});
+
+describe("a document opened from a calculation panel", () => {
+  const ACCEPTED = { document_id: "jan", record: RECORD, accepted: { by: "Casey Quinn", at: "2026-12-27T14:41:00" }, can_undo_accept: true, counted_in_total: [], other_records: [], quantity_gap: null, version: "2", fields: FIELDS };
+  const panel = () => document.querySelector(".s1-vw-panel");
+  async function openOverPanel() {
+    const lines = JSON.parse(JSON.stringify(calcLines).replace(/"document_id": ?"[^"]+"/g, '"document_id":"jan"'));
+    let reads = 0;
+    server.hook = (path) => {
+      if (path === "/engagements/ENG-1/recalculation") {
+        reads += 1;
+        return Promise.resolve(json(200, { ...recalculation, engagement_id: "ENG-1", calculation_lines: lines }));
+      }
+      if (path === "/reference/recalculation") return Promise.resolve(json(200, { dataset: "Hub", gwp_sets: ["AR5"], egrid_subregions: [], stationary_fuels: [], mobile_fuels: [], reported_data_points: [] }));
+      return null;
+    };
+    window.history.replaceState(null, "", "/?view=results&e=ENG-1");
+    render(<S1WorkpaperApp user={USER} />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: "Diesel Fuel" }));
+    await settle();
+    expect(panel()).toBeTruthy();
+    fireEvent.click(within(panel() as HTMLElement).getByRole("button", { name: "2025-01-01 to 2025-12-31" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open in Supporting documents →" }));
+    await settle();
+    await quantity();
+    return () => reads;
+  }
+
+  it("Escape closes the document only, and the calculation panel is as it was", async () => {
+    await openOverPanel();
+    expect(panel()).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await settle();
+    expect(document.querySelector(".s1-dp")).toBeNull();
+    expect(panel()).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await settle();
+    expect(panel()).toBeNull();
+  });
+
+  it("asks before it closes with something unsaved, and Go back keeps both panels", async () => {
+    await openOverPanel();
+    fireEvent.change(await quantity(), { target: { value: "lots" } });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await answer("Go back");
+    expect(await quantity()).toHaveValue("lots");
+    expect(panel()).toBeTruthy();
+  });
+
+  it("an Accept in the document reads the figures under it again", async () => {
+    const reads = await openOverPanel();
+    server.slow = { until: Promise.resolve(), status: 200, body: ACCEPTED };
+    const before = reads();
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(panel()).toBeTruthy();
+  });
+
+  it("an Accept answered after the document was closed reads them again too", async () => {
+    const reads = await openOverPanel();
+    let go = () => {};
+    server.slow = { until: new Promise<void>((r) => (go = r)), status: 200, body: ACCEPTED };
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await settle();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await settle();
+    expect(document.querySelector(".s1-dp")).toBeNull();
+    const before = reads();
+    go();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(panel()).toBeTruthy();
   });
 });

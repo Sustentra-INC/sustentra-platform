@@ -28,7 +28,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from backend.app.domain import fuel_units
-from backend.app.domain.refrigerants import find_refrigerant
+from backend.app.domain.refrigerants import read_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.reviewed_evidence import (
@@ -675,7 +675,7 @@ def _place_record(record: ReviewedRecord, ref: EmissionFactorReference, facility
         return RecordPlacement("purchased_energy", level2, label, "facility", facility_anchor, facility)
     if kind == REFRIGERANT:
         text = str(record.best("refrigerant_type") or "").strip()
-        found_gas = find_refrigerant(text) if text else None
+        found_gas = read_refrigerant(text) if text else None
         gas = found_gas.name if found_gas is not None else text
         return RecordPlacement("fugitive", slug(gas) if gas else None, gas or None, "facility", facility_anchor,
                                facility)

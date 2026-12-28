@@ -52,6 +52,7 @@ export function DocumentPanel({ title, documentId, onClose, children }: { title:
     const onKey = (e: KeyboardEvent) => {
       // A menu, a list or a window that is open takes Escape first.
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"], .s1-dd__panel, .s1-menu__panel--float')) return;
+      e.preventDefault(); // the panel under this one stays
       close.current();
     };
     window.addEventListener("keydown", onKey);

@@ -59,7 +59,16 @@ function useCompanyRequest() {
   return { actions, error, run };
 }
 
-type Workbook = { document_id: string; file_name: string };
+type Workbook = { document_id: string; file_name: string; excluded?: boolean };
+
+/**
+ * What Read workbook starts on: the engagement's inventory workbook, never another spreadsheet (a refrigerant log). Of
+ * several, the one read last; "" when there is none, or no telling which.
+ */
+export function startWorkbook(list: Workbook[], inventory: string[], last: string | null): string {
+  const own = list.filter((d) => inventory.includes(d.document_id) && !d.excluded).map((d) => d.document_id);
+  return last && own.includes(last) ? last : own.length === 1 ? own[0] : "";
+}
 
 /** The one plain line that says what Read workbook found, with a warning when the read was weaker than usual. */
 export function locateSummary(result: CompanyWorkbookLocated): string {
@@ -89,10 +98,10 @@ export function useWorkbookReader() {
     (async () => {
       try {
         const list = await listWorkbookDocuments(engagementId);
-        const last = await getCompanyWorkbook(engagementId).then((w) => w?.document_id ?? null, () => null);
+        const known = await getCompanyWorkbook(engagementId).catch(() => null);
         if (cancelled) return;
         setWorkbooks(list);
-        setDocumentId((current) => current || (last && list.some((d) => d.document_id === last) ? last : list.length === 1 ? list[0].document_id : ""));
+        setDocumentId((current) => current || startWorkbook(list, known?.inventory_workbooks ?? [], known?.document_id ?? null));
       } catch {
         if (!cancelled) {
           setListError(true);
@@ -126,7 +135,7 @@ export function WorkbookReader({ reader }: { reader: ReturnType<typeof useWorkbo
   if (!reader.canAct) return null;
   const none = reader.workbooks !== null && reader.workbooks.length === 0;
   return (
-    <span>
+    <span className="s1-sp-addrow">
       <Dropdown
         ariaLabel="Company workbook"
         value={reader.documentId}

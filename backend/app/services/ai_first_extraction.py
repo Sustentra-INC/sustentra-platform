@@ -66,7 +66,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.app.core.config import Settings
 from backend.app.domain import fuel_units
-from backend.app.domain.refrigerants import find_refrigerant
+from backend.app.domain.refrigerants import find_refrigerant, is_mixture
 from backend.app.services import document_parts as dp
 from backend.app.services import ai_read_cache, ai_read_progress
 from backend.app.services import printed_numbers as pn
@@ -727,7 +727,7 @@ def refrigerant_of(text: str) -> str | None:
     "HFC-227ea", a trade name its gas). A name it does not know is None: kept as printed, outside the allowed gases."""
 
     found = find_refrigerant(" ".join(str(text).split()))
-    return found.name if found is not None else None
+    return found.name if found is not None and not is_mixture(text) else None
 
 
 def refrigerant_allowed(value: str) -> bool:
@@ -735,7 +735,7 @@ def refrigerant_allowed(value: str) -> bool:
     refrigerants, fire-suppression gases). A name it gives back unchanged is one of them; a kept-as-printed word is not."""
 
     found = find_refrigerant(value)
-    return found is not None and found.name == value
+    return found is not None and found.name == value and not is_mixture(value)
 
 
 def quantity_as_refrigerant(number: float, unit: str, record: Mapping[str, Any]) -> tuple[int | float, str, bool]:

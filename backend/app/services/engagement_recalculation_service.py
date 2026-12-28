@@ -32,7 +32,7 @@ from datetime import date
 from typing import Any
 
 from backend.app.domain import fuel_units
-from backend.app.domain.refrigerants import find_refrigerant, mass_unit
+from backend.app.domain.refrigerants import mass_unit, read_refrigerant
 from backend.app.reference import egrid_zip
 from backend.app.reference.emission_factor_loader import (
     DEFAULT_SOURCE_ID,
@@ -42,6 +42,7 @@ from backend.app.reference.emission_factor_loader import (
     Factor,
     default_emission_factor_reference,
     emission_factor_source,
+    outside_scope,
     source_supplies,
 )
 from backend.app.services import calculation_lines as cl
@@ -1042,9 +1043,10 @@ class EngagementRecalculationService:
                 reasons[record_key_of(r)] = "off_line"
             elif filing is not None and getattr(filing.slot_of.get(id(r)), "target", None) in no_figure:
                 reasons[record_key_of(r)] = "no_figure"
-            if r.canonical_type_id == REFRIGERANT and (gas := find_refrigerant(str(r.reviewed("refrigerant_type") or ""))) \
-                    is not None and gas.montreal:
-                reasons[record_key_of(r)] = "montreal_gas"  # a CFC or HCFC: reported outside Scope 1, never counted
+            if r.canonical_type_id == REFRIGERANT and (gas := read_refrigerant(str(r.reviewed("refrigerant_type") or ""))) \
+                    is not None and gas.outside:
+                # reported outside Scope 1, never counted
+                reasons[record_key_of(r)] = "montreal_gas" if gas.montreal else "outside_seven_gas"
         for r in placed:
             e = self._evidence_record(r)
             if e is None:
@@ -1185,6 +1187,14 @@ class EngagementRecalculationService:
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
+        # A GWP entered for a whole blend and not counted is said once the lines' decisions are in: what the blend
+        # counts is what they left it with.
+        if unused := self._unused_gwp_items(categories.get("fugitive_refrigerants")):
+            needs_input.extend(unused)
+            open_items = count_open()
+            for ln in built.lines:
+                if ln.get("counts_toward") == "fugitive":
+                    ln["inputs_incomplete"] = True
         # A line that could not be built leaves its category incomplete: counted with the open items before the totals,
         # the comparisons and the roll-up are made.
         failed = [n for n in built.needs_input if n.get("kind") == "calculation_line"]
@@ -2545,6 +2555,27 @@ class EngagementRecalculationService:
     # =================================================================================
     # Scope 1 fugitive: refrigerants and fire suppression
     # =================================================================================
+    def _unused_gwp_items(self, category: calc.CategoryResult | None) -> list[dict[str, Any]]:
+        """One open item per refrigerant that counts, on a GWP other than the one entered for it."""
+
+        items: list[dict[str, Any]] = []
+        for gas, (entered, outside) in self._ledger.refrigerant_unused.items():
+            record = category.gwp.get(gas) if category is not None else None
+            counted = record.get("value") if record else None
+            if counted is None or not math.isfinite(float(counted)):
+                continue  # not counted at all: it has its own item, or waits for Methodology review
+            listed = outside[0] if len(outside) == 1 else f"{', '.join(outside[:-1])} and {outside[-1]}"
+            message = (f"The {gas} GWP you entered ({entered:,g}) is not counted: it is one value for the whole blend, "
+                       f"and its {listed} {'is' if len(outside) == 1 else 'are'} outside Scope 1. ")
+            if any(not outside_scope(name) for name, _ in self.reference.blend_parts(gas) or []):
+                message += (f"{gas} counts {float(counted):,.6g}, from its HFCs and PFCs. To change it, enter a "
+                            f"component's GWP on the {gas} calculation line, or clear your value.")
+            else:
+                message += f"{gas} has no HFC or PFC, so it counts nothing. Clear your value."
+            items.append({"kind": "refrigerant_gwp_not_used", "key": gas, "category": "fugitive_refrigerants",
+                          "message": message})
+        return items
+
     def _refrigerants(self, records: list[ReviewedRecord], inputs: RecalculationInputs,
                       period: tuple[date | None, date | None], needs_input: list[dict[str, Any]],
                       awaiting: list[dict[str, Any]], not_counted: list[dict[str, Any]]
@@ -2575,12 +2606,13 @@ class EngagementRecalculationService:
                                     "message": f"{record.label}: the refrigerant is blank. Enter it in Extraction "
                                                "Review to include this record."})
                 continue
-            found = find_refrigerant(text)
+            found = read_refrigerant(text)
             gas = found.name if found is not None else text
-            if found is not None and found.montreal:
+            if found is not None and found.outside:
                 not_counted.append({"document_id": record.document_id, "record": record.label,
                                     "canonical_type_id": REFRIGERANT, "period": str(day or ""),
-                                    "reason": "montreal_protocol_gas", "gas": gas})
+                                    "reason": "montreal_protocol_gas" if found.montreal else "outside_seven_gases",
+                                    "gas": gas})
                 continue
             amounts: dict[str, float] = {}
             unit = None
@@ -2651,7 +2683,24 @@ class EngagementRecalculationService:
         for gas, entry in totals.items():
             entered = next((e for k, e in inputs.refrigerant_gwps.items() if k.strip().lower() == gas.lower()), None)
             override: float | None = None
-            if entered is not None:
+            # A written mixture holding a gas outside Scope 1 beside an HFC or PFC: one GWP for the whole would count it.
+            found = read_refrigerant(gas)
+            if found is not None and found.barred:
+                named = f"{gas} names {' and '.join(found.barred)}, outside Scope 1, beside gases that count"
+                needs_input.append(
+                    {"kind": "refrigerant_record", "key": gas,
+                     "message": f"{named}, so one GWP for the whole cannot be counted. In Supporting documents, give the "
+                                "refrigerant each record is for."} if entered is None else
+                    {"kind": "refrigerant_gwp_not_used", "key": gas,
+                     "message": f"The {gas} GWP you entered ({entered[0]:,g}) is not counted: {named}. In Supporting "
+                                "documents, give the refrigerant each record is for, and clear your value."})
+                continue
+            # One value for a whole blend cannot be split: where the blend holds an HCFC or a hydrocarbon it would count
+            # them, so the components' own values count and the reviewer is told theirs is not used.
+            outside = self.reference.hcfc_or_hydrocarbon_parts(gas)
+            if entered is not None and outside:
+                self._ledger.refrigerant_unused[gas] = (entered[0], outside)
+            if entered is not None and not outside and (fridge_set is not None or entered[1] is None):
                 # An entered GWP belongs to the set it was entered under and applies only under it. A plain number
                 # (saved before sets were recorded) says no set, and none is assumed.
                 if entered[1] is None:  # saved without a set: which one it is cannot be assumed
@@ -2663,6 +2712,11 @@ class EngagementRecalculationService:
                     continue
                 if entered[1] == fridge_set:
                     override = entered[0]
+                elif (ours := self._reference_gwp(gas, str(fridge_set))) is not None:
+                    needs_input.append({
+                        "kind": "refrigerant_gwp_not_used", "key": gas,
+                        "message": f"The {gas} GWP you entered ({entered[0]:,g}, {entered[1]}) no longer applies: "
+                                   f"Methodology review chose {fridge_set}. {gas} counts {ours:,.6g}."})
                 else:
                     needs_input.append({
                         "kind": "refrigerant_gwp", "key": gas,
@@ -2672,11 +2726,12 @@ class EngagementRecalculationService:
             if override is None:
                 try:
                     self.reference.gwp(gas, fridge_set, source="fugitive_refrigerants")
-                except EmissionFactorNotFoundError:
+                except EmissionFactorNotFoundError as exc:
                     needs_input.append({
-                        "kind": "refrigerant_gwp", "key": gas,
-                        "message": f"No {fridge_set} GWP for {gas} in Sustentra's reference data. Enter the "
-                                   f"{fridge_set} 100-year GWP from the refrigerant's safety data sheet.",
+                        "kind": "refrigerant_gwp", "key": gas, "not_in_reference": True,
+                        "message": (str(exc) + f" Enter it on the {gas} calculation line." if outside else
+                                    f"No {fridge_set} GWP for {gas} in Sustentra's reference data. Enter the "
+                                    f"{fridge_set} 100-year GWP from the refrigerant's safety data sheet."),
                     })
                     continue
             terms = entry["terms"]
@@ -2695,6 +2750,12 @@ class EngagementRecalculationService:
         ]
         self._ledger.refrigerant_gwp.update({gas: dict(gwp) for gas, gwp in result.gwp.items()})
         return result
+
+    def _reference_gwp(self, gas: str, gwp_set: str) -> float | None:
+        try:
+            return float(self.reference.gwp(gas, gwp_set, source="fugitive_refrigerants").value)
+        except EmissionFactorNotFoundError:
+            return None
 
     @staticmethod
     def _mass(record: ReviewedRecord, name: str) -> tuple[float, str] | None:

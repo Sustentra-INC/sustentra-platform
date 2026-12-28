@@ -45,13 +45,13 @@ def decide(trace: dict, option: str, status: str = "edited") -> dict:
 
 # (fuel, quantity, unit, option id, label, converted quantity (hand), result unit, factor)
 CASES = [
-    ("natural_gas", 1000, "MMBtu", "none", "No conversion × 1", 1000, "MMBtu", 1),
-    ("natural_gas", 650000, "therm", "therm_to_mmbtu", "therms → mmBtu × 0.1", 65000, "MMBtu", 0.1),
-    ("natural_gas", 1000, "Dth", "dth_to_mmbtu", "dekatherms → mmBtu × 1", 1000, "MMBtu", 1),
-    ("natural_gas", 1000, "ccf", "ccf_to_scf", "CCF → scf × 100", 100000, "scf", 100),
-    ("natural_gas", 100, "Mcf", "mcf_to_scf", "Mcf → scf × 1,000", 100000, "scf", 1000),
-    ("coal", 2_000_000, "lb", "lb_to_short_ton", "pounds → short tons × 0.0005", 1000, "short_ton", 0.0005),
-    ("coal", 1000, "metric_ton", "metric_ton_to_short_ton", "metric tons → short tons × 1.10231",
+    ("natural_gas", 1000, "MMBtu", "none", "No conversion · × 1", 1000, "MMBtu", 1),
+    ("natural_gas", 650000, "therm", "therm_to_mmbtu", "therms → mmBtu · × 0.1", 65000, "MMBtu", 0.1),
+    ("natural_gas", 1000, "Dth", "dth_to_mmbtu", "dekatherms → mmBtu · × 1", 1000, "MMBtu", 1),
+    ("natural_gas", 1000, "ccf", "ccf_to_scf", "CCF → scf · × 100", 100000, "scf", 100),
+    ("natural_gas", 100, "Mcf", "mcf_to_scf", "Mcf → scf · × 1,000", 100000, "scf", 1000),
+    ("coal", 2_000_000, "lb", "lb_to_short_ton", "pounds → short tons · × 0.0005", 1000, "short_ton", 0.0005),
+    ("coal", 1000, "metric_ton", "metric_ton_to_short_ton", "metric tons → short tons · × 1.10231",
      1000 * 1000 / 907.18474, "short_ton", 1000 / 907.18474),
 ]
 

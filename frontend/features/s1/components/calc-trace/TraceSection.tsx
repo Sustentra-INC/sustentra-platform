@@ -32,6 +32,7 @@ export function TraceSection({
   engagementId,
   lineKey,
   version,
+  revision = 0,
   fallback,
   onOpenDocument,
   onDecided,
@@ -46,6 +47,8 @@ export function TraceSection({
   lineKey: string;
   /** Changes when the line's figures change, so the trace is fetched again. */
   version: string;
+  /** Goes up when a record behind the line may have changed with the same figures (its date, say): fetched again too. */
+  revision?: number;
   fallback: ReactNode;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   /** Called after a decision is saved (or refused as out of date): the caller fetches the recalculation again. */
@@ -57,7 +60,7 @@ export function TraceSection({
     setReload((n) => n + 1);
     onDecided?.();
   });
-  const state = useLineTrace(engagementId, lineKey, version, reload);
+  const state = useLineTrace(engagementId, lineKey, version, reload + revision);
   const failed = (
     <>
       <p className="s1-cp-error" role="alert">

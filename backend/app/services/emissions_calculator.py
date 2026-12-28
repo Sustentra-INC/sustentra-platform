@@ -211,6 +211,11 @@ def _to_metric_tons(value: float, unit: str) -> float:
 # =========================================================================================
 # Shared: totals + GWP
 # =========================================================================================
+# ``CategoryResult.details``: [{line_key, gas, gwp, co2e_t}], what a GWP entered on a calculation line adds to (or takes
+# from) the gas's CO2e over the engagement's set. Only there when a line has one (``line_totals``).
+LINE_GWP = "line_gwp"
+
+
 def _category(category: str, lines: list[LineResult], ref: EmissionFactorReference, gases: tuple[str, ...] = GASES,
               flags: list[str] | None = None, details: dict[str, Any] | None = None,
               gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
@@ -228,6 +233,16 @@ def _category(category: str, lines: list[LineResult], ref: EmissionFactorReferen
         steps.append(Step(f"Total {gas} emissions, in CO2e", f"total {gas} mass x GWP",
                           {"mass": _inp(total_mass[gas], "t"), "GWP": _inp(factor.value, "", factor.source)},
                           total_co2e[gas], "t CO2e"))
+        entered = [e for e in (details or {}).get(LINE_GWP, []) if e["gas"] == gas]
+        if entered:  # PRO-114: lines whose GWP a reviewer entered take theirs, not the set's
+            before = total_co2e[gas]
+            total_co2e[gas] = before + sum(float(e["co2e_t"]) for e in entered)
+            steps.append(Step(f"Total {gas} emissions, in CO2e, with the GWPs entered on calculation lines",
+                              "total + Σ (line mass x (entered GWP - GWP of the set))",
+                              {"total": _inp(before, "t CO2e"),
+                               **{str(e["line_key"]): _inp(float(e["co2e_t"]), "t CO2e", f"GWP {e['gwp']:g} entered on "
+                                                                                       "the line") for e in entered}},
+                              total_co2e[gas], "t CO2e"))
     total = sum(total_co2e.values())
     steps.append(Step(f"Total {category.replace('_', ' ')} emissions, in CO2e",
                       " + ".join(f"{g} in CO2e" for g in gases),
@@ -684,12 +699,19 @@ def refrigerants(uses: list[RefrigerantUse], ref: EmissionFactorReference | None
             "P_S (added when servicing)": _inp(0.0, use.unit, use.source)}
         mass = (use.new_charged - use.new_capacity) + use.serviced + (use.retired_capacity - use.recovered)
         mass_t = _to_metric_tons(mass, use.unit)
-        if use.gwp_override is not None:
-            gwp_value, gwp_source = use.gwp_override, use.gwp_override_source or "entered by the reviewer"
+        override = use.gwp_override
+        if override is not None and ref.hcfc_or_hydrocarbon_parts(use.gas):
+            override = None  # one value for the whole blend would count them: the components' values count
+        if override is not None:
+            gwp_value, gwp_source = override, use.gwp_override_source or "entered by the reviewer"
         else:
             factor = ref.gwp(use.gas, gwp_set, source="fugitive_refrigerants")
             gwp_value, gwp_source = factor.value, factor.source
         gwp_used[use.gas] = {"value": gwp_value, "source": gwp_source}
+        # A blend's components outside Scope 1: their GWP per tonne of blend, shown as the excluded part, never counted.
+        if override is None and gwp_set is not None and ref.blend_parts(use.gas):
+            if excluded := ref.blend_gwp(use.gas, gwp_set).excluded:
+                gwp_used[use.gas]["excluded_per_t"] = excluded
         co2e = mass_t * gwp_value
         line_flags = ["negative_refrigerant_emissions"] if mass < 0 else []
         flags.extend(f for f in line_flags if f not in flags)

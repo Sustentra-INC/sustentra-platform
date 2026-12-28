@@ -32,8 +32,9 @@ import { isExamined } from "../types/verification";
 import { differs, examinationKey, formatGasTonnes, formatInputQuantity, formatPercent, formatSignedGasTonnes } from "../utils/verificationTable";
 import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
+import { shareText } from "./calc-trace/format";
 import { StationaryFallback } from "./calc-trace/StationaryFallback";
-import type { StationaryExtras } from "./calc-trace/StationaryTrace";
+import { NOT_AVAILABLE, type StationaryExtras } from "./calc-trace/StationaryTrace";
 import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
@@ -299,7 +300,22 @@ function SourceNote({
   );
 }
 
-const NOT_AVAILABLE = <span className="s1-muted">Not available</span>;
+/** The parts of a stationary line the accepted source has no factor for, while the line has no total for it. */
+const noFactorOf = (line: CalculationLine) =>
+  line.counts_toward === "stationary" && (line.results?.total_co2e_t ?? null) === null ? (line.failed_runs ?? []).filter((f) => f.no_factor) : [];
+
+/** Step 1's records of the parts that could not be calculated, each with how many of the working's own first records come before it. */
+function leftOutOf(line: CalculationLine): StationaryExtras["leftOut"] {
+  if (!line.failed_runs?.length) return [];
+  const worked = (line.step1.runs ?? []).filter((r) => r.calculated).map((r) => r.run);
+  const left: NonNullable<StationaryExtras["leftOut"]> = [];
+  let before = 0;
+  for (const row of line.step1.rows) {
+    if (row.run === worked[0]) before += 1;
+    else if (!worked.some((run) => run === row.run)) left.push({ row, before });
+  }
+  return left;
+}
 
 /** "(+344.9)": the backend's own difference, shown beside the recomputed figure. Nothing when it gives none. */
 function Paren({ value }: { value: number | null | undefined }) {
@@ -375,7 +391,7 @@ function Step1Block({
 }) {
   const total = line.step1.total;
   // Months counted in another unit than the total show their amount in the total's unit too.
-  const mixed = line.step1.rows.some((r) => r.unit !== total.unit);
+  const mixed = total.unit !== null && line.step1.rows.some((r) => r.unit !== total.unit);
   return (
     <StepBlock title="Step 1 · Activity data">
       <div className="s1-vw-scroll">
@@ -430,7 +446,7 @@ function Step1Block({
                 )}
               </td>
               <td className="s1-vw-num s1-cp-rec">
-                {qty(total.quantity)} {total.unit}
+                {total.quantity === null ? "—" : `${qty(total.quantity)} ${total.unit}`}
               </td>
               {mixed ? <td /> : null}
             </tr>
@@ -624,7 +640,7 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
             <tr>
               <td>× Consolidated share</td>
               <td className="s1-vw-num s1-cp-rec" colSpan={2}>
-                {line.consolidated_share_pct}%
+                {shareText(line.consolidated_share_pct)}
               </td>
             </tr>
             {row("Total CO₂e (t)", (r) => r.total_co2e_t, <Paren value={line.results.difference_to_company_t} />, true)}
@@ -715,12 +731,13 @@ function CompanyForm({
   onCancel: () => void;
 }) {
   const current = settings.reported_activity?.[line.key];
+  const lineUnit = line.step1.total.unit ?? line.step1.rows[0]?.unit ?? "";
   const [total, setTotal] = useState(settings.reported_lines?.[line.key]?.toString() ?? "");
   const [activity, setActivity] = useState(current?.quantity.toString() ?? "");
-  const [unit, setUnit] = useState(current?.unit ?? line.step1.total.unit);
+  const [unit, setUnit] = useState(current?.unit ?? lineUnit);
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
-  const units = unitsFor(line.step1.total.unit);
+  const units = unitsFor(lineUnit);
   const options = units.includes(unit) ? units : [unit, ...units];
 
   const number = (text: string) => (text.trim() === "" ? null : Number(text.replace(/,/g, "")));
@@ -749,7 +766,7 @@ function CompanyForm({
       <div className="s1-vw-label">Company figures · {line.label}</div>
       <div className="s1-cp-fields">
         <label className="s1-vw-field">
-          <span>Company total (t CO₂e)</span>
+          <span>Company total ({line.counts_toward === "stationary" ? "mtCO₂e" : "t CO₂e"})</span>
           <input className="s1-input" inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
         </label>
         <label className="s1-vw-field">
@@ -789,17 +806,21 @@ function LineDetail({
   siblings,
   settings,
   gwpSet,
+  gwpSetName,
   onSave,
   store,
   onOpenDocument,
   onOpenEvidence,
   onRegisterFinding,
+  onAddToRequest,
   inputs,
   engagementId,
   onDecided,
   canDecide,
+  revision,
 }: {
   engagementId?: string;
+  revision?: number;
   canDecide?: boolean;
   /** A reviewer decision was saved: fetch the recalculation again so the totals move. */
   onDecided?: () => void;
@@ -810,11 +831,13 @@ function LineDetail({
   settings: RecalculationSettings;
   /** The backend's GWP wording (Methodology review's choice), shown as given. */
   gwpSet: string;
+  gwpSetName: string | null;
   onSave: (next: RecalculationSettings) => Promise<string | null>;
   store: VerificationStore;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   onOpenEvidence?: (lineKey: string) => void;
   onRegisterFinding?: (line: CalculationLine) => void;
+  onAddToRequest?: (line: CalculationLine) => void;
 }) {
   const [box, setBox] = useState<"examination" | "company" | null>(null);
   const stationary = line.counts_toward === "stationary";
@@ -839,7 +862,10 @@ function LineDetail({
   // Stationary: Accept examines this line alone; the Results box's fuel row follows once every line of the fuel is accepted.
   const extras: StationaryExtras = {
     name: title,
-    gwpSet,
+    gwpSet: gwpSetName,
+    notCounted: line.status === "negative_activity_total",
+    noFactor: noFactorOf(line),
+    leftOut: leftOutOf(line),
     accept: {
       key,
       rollup: { key: examinationKey("s1-stationary", fuelSlug(line.level2)), siblings: siblings.filter((l) => l.level2 === line.level2 && l.category !== "biogenic").map((l) => examinationKey("calc", l.key)) },
@@ -856,6 +882,8 @@ function LineDetail({
     },
     companySource: line.company_source,
     registerFinding: onRegisterFinding ? () => onRegisterFinding(line) : undefined,
+    addToRequest: onAddToRequest ? () => onAddToRequest(line) : undefined,
+    openRecords: onOpenEvidence ? () => onOpenEvidence(line.key) : undefined,
   };
 
   return (
@@ -864,7 +892,8 @@ function LineDetail({
       <TraceSection
         engagementId={engagementId}
         lineKey={line.key}
-        version={`${line.results.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${gwpSet}`}
+        revision={revision}
+        version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${gwpSet}`}
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
         canDecide={canDecide}
@@ -876,16 +905,17 @@ function LineDetail({
             <>
               <NotAppliedNote entries={line.decisions?.not_applied ?? []} />
               <Step1Block line={line} onOpenDocument={onOpenDocument} />
-              <FugitiveResultsBlock line={line} />
+              {line.results ? <FugitiveResultsBlock line={line} /> : null}
             </>
           ) : (
             <>
               <NotAppliedNote entries={line.decisions?.not_applied ?? []} />
-              <MethodBlock line={line} />
+              {/* A line whose records add up to 0 or less has its records and nothing after them. */}
+              {line.method && line.step3 ? <MethodBlock line={line} /> : null}
               <Step1Block line={line} onOpenDocument={onOpenDocument} />
-              <Step2Block line={line} />
-              <Step3Block line={line} gwpLabel={gwpSet} />
-              <ResultsBlock line={line} />
+              {line.step2 ? <Step2Block line={line} /> : null}
+              {line.method && line.step3 ? <Step3Block line={line} gwpLabel={gwpSet} /> : null}
+              {line.results ? <ResultsBlock line={line} /> : null}
             </>
           )
         }
@@ -955,6 +985,7 @@ export function CalculationPanels({
   lines,
   comparisons,
   gwpSet,
+  gwpSetName = null,
   settings,
   onSave,
   store,
@@ -969,7 +1000,13 @@ export function CalculationPanels({
   onDecided,
   canDecide,
   onRegisterFinding,
+  onAddToRequest,
+  revision,
 }: {
+  /** Goes up when a document open over the page saved something: an open line's working is fetched again. */
+  revision?: number;
+  /** Opens the Add to requests window about a stationary line (PRO-109). */
+  onAddToRequest?: (line: CalculationLine) => void;
   /** Register a finding on a line (Verification's finding dialog). */
   onRegisterFinding?: (line: CalculationLine) => void;
   /** False for a read-only role: the trace shows decisions but offers no action. */
@@ -993,6 +1030,8 @@ export function CalculationPanels({
   /** The recalculation's comparisons: each panel's Reported, Recomputed, Difference and status. */
   comparisons: RecalcComparison[];
   gwpSet: string;
+  /** The set alone as Claire's sheet writes it ("IPCC AR6"), for the stationary panel; null while none is accepted. */
+  gwpSetName?: string | null;
   settings: RecalculationSettings;
   /** Saves settings.recalculation through the existing save path (which refetches); resolves to an error message or null. */
   onSave: (next: RecalculationSettings) => Promise<string | null>;
@@ -1102,8 +1141,8 @@ export function CalculationPanels({
                         <th>{panel.firstColumn}</th>
                         <th>{panel.anchor} · unit</th>
                         {claire ? null : <th className="s1-vw-num">Consolidated share</th>}
-                        <th className="s1-vw-num">Reported (t CO₂e)</th>
-                        <th className="s1-vw-num">Recomputed (t CO₂e)</th>
+                        <th className="s1-vw-num">Reported ({claire ? "mtCO₂e" : "t CO₂e"})</th>
+                        <th className="s1-vw-num">Recomputed ({claire ? "mtCO₂e" : "t CO₂e"})</th>
                         <th className="s1-vw-num">Difference</th>
                         {claire ? null : <th>Examined</th>}
                         {claire ? null : <th className="s1-cp-notes-col" aria-label="Notes" />}
@@ -1125,18 +1164,18 @@ export function CalculationPanels({
                               <td>{line.level2}</td>
                               <td>
                                 <button className="s1-vw-rowbtn" type="button" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.key)}>
-                                  {line.label} · {line.step1.total.unit}
+                                  {line.step1.total.unit ? `${line.label} · ${line.step1.total.unit}` : line.label}
                                 </button>
                               </td>
-                              {claire ? null : <td className="s1-vw-num">{line.consolidated_share_pct}%</td>}
+                              {claire ? null : <td className="s1-vw-num">{shareText(line.consolidated_share_pct)}</td>}
                               <td className="s1-vw-num">
                                 {line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t)}
                               </td>
                               <td className="s1-vw-num">
-                                {line.smb?.mixed ? <span className="s1-muted">Mixed refrigerants</span> : formatGasTonnes(line.results.total_co2e_t)}
+                                {line.smb?.mixed ? <span className="s1-muted">Mixed refrigerants</span> : noFactorOf(line).length ? NOT_AVAILABLE : formatGasTonnes(line.results?.total_co2e_t)}
                               </td>
                               <td className="s1-vw-num">
-                                <DiffChip value={line.difference_t} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />
+                                <DiffChip value={line.difference_t ?? null} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />
                               </td>
                               {claire ? null : (
                                 <>
@@ -1164,16 +1203,19 @@ export function CalculationPanels({
                                     line={line}
                                     settings={settings}
                                     gwpSet={gwpSet}
+                                    gwpSetName={gwpSetName}
                                     onSave={onSave}
                                     store={store}
                                     onOpenDocument={onOpenDocument}
                                     onOpenEvidence={onOpenEvidence}
                                     onRegisterFinding={onRegisterFinding}
+                                    onAddToRequest={onAddToRequest}
                                     siblings={panelLines}
                                     inputs={inputs}
                                     engagementId={engagementId}
                                     onDecided={onDecided}
                                     canDecide={canDecide}
+                                    revision={revision}
                                   />
                                 </td>
                               </tr>
@@ -1230,7 +1272,7 @@ export function CalculationPanels({
                         <td />
                       </tr>
                       )}
-                      {!claire && panelLines.some((l) => l.consolidated_share_pct < 100) ? (
+                      {!claire && panelLines.some((l) => l.consolidated_share_pct !== null && l.consolidated_share_pct < 100) ? (
                         <tr>
                           <td colSpan={8} className="s1-muted">
                             Totals shown after consolidated share; the category total reconciles before share.

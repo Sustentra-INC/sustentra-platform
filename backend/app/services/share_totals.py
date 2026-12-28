@@ -30,6 +30,7 @@ from __future__ import annotations
 import copy
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from backend.app.reference.emission_factor_loader import DEFAULT_SOURCE_ID, EmissionFactorReference
@@ -112,6 +113,8 @@ def _source_text(line: Mapping[str, Any]) -> str:
     if source.get("kind") == "methodology":
         return (f"Methodology review, {source.get('approach')}: "
                 + ("every facility counts in full" if source.get("basis") == "control" else "the facility's entered share"))
+    if source.get("kind") == "entered":
+        return "entered by a reviewer for this line"
     if source.get("kind") == "none":
         return "no facility on this line, counted in full"
     if source.get("kind") == "unmapped":
@@ -131,7 +134,7 @@ def apply(categories: dict[str, calc.CategoryResult | None], built: Built, *, re
     by_family: dict[str, list[dict[str, Any]]] = {}
     for line in lines:
         family = FAMILY_OF.get(str(line.get("counts_toward")))
-        if family is not None and "results" in line:
+        if family is not None and line.get("results") is not None:  # a line with no figure is in no total
             by_family.setdefault(family, []).append(line)
     open_items: list[dict[str, Any]] = []
     for family, members in by_family.items():
@@ -232,6 +235,11 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
             return False
     if from_zero:
         return False  # it cannot be carried to market-based by a ratio
+    if category.details.get(calc.LINE_GWP):  # PRO-114: what a GWP entered on a line changes follows the line's share
+        by_key = {str(line.get("key")): line for line in members}
+        category = replace(category, details={**category.details, calc.LINE_GWP: [
+            {**e, "co2e_t": scaled(float(e["co2e_t"]), by_key[e["line_key"]])}
+            for e in category.details[calc.LINE_GWP]]})
     result = calc.retotal(category, new_lines, ref, [FLAG])
     result.details = {**result.details, "consolidated_share": _lines_note(touched)}
     categories[name] = result
@@ -366,6 +374,9 @@ def null_unmapped(built: Built) -> None:
             for key in ("company_total_co2e_t", "difference_to_company_t"):
                 if key in results:
                     results[key] = None
+        company = (line.get("company") or {}).get("results")  # the company's own total takes the same share
+        if isinstance(company, dict) and "total_co2e_t" in company:
+            company["total_co2e_t"] = None
         line["difference_t"] = line["difference_pct_of_base"] = None
         line["status"] = "not_reported" if line.get("status") != "not_reported" else line["status"]
         if "trace" in line:

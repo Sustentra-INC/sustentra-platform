@@ -842,8 +842,8 @@ anchor. The downgrade removes the ids again only when that moves nothing: if any
 older code would give it (a group was deleted or reordered, or added, since the upgrade) it refuses with an error
 naming the engagement, and rewrites nothing.
 
-AR4 (IPCC AR4 WG1 Table 2.14: CO2 1, CH4 25, N2O 298) has no HFC, PFC, SF6 or NF3 values, like AR6:
-a refrigerant gas needs `refrigerant_gwps` under AR4 (an open `needs_input` item says so).
+AR4 (IPCC AR4 WG1 Table 2.14: CO2 1, CH4 25, N2O 298) and AR6 also hold the HFCs and PFCs that are refrigerant
+blend components; SF6, NF3 and any other gas need `refrigerant_gwps` (an open `needs_input` item says so).
 
 The recalculation response carries no traces (Results, the dashboard and the Evidence tree all fetch it).
 `GET /v1/engagements/{engagement_id}/recalculation/lines/{line_key}/trace` returns
