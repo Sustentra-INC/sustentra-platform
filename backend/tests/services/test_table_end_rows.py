@@ -31,10 +31,10 @@ def test_a_dated_line_about_money_under_the_total_is_not_usage(tmp_path: Path, l
 
 
 @pytest.mark.parametrize("figure", [120, -40])
-def test_a_dated_number_under_the_total_that_cannot_be_told_apart_is_never_counted(tmp_path: Path, figure: int) -> None:
+def test_a_line_under_the_total_that_does_not_say_it_is_money_is_read(tmp_path: Path, figure: int) -> None:
     rows = [_head("gas"), _month(1, 100), _month(2, 110), _month(3, 120), ["Total", "", 330],
             ["2025-09-17", "", figure]]
-    assert sum(v or 0 for v in _values("gas", tmp_path, rows)) == 330
+    assert _values("gas", tmp_path, rows) == [100, 110, 120, figure]
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -170,11 +170,49 @@ def test_a_year_alone_under_a_table_is_a_caption(tmp_path: Path) -> None:
     assert _values("gas", tmp_path, rows) == [100] * 12
 
 
-def test_a_correction_under_the_total_keeps_its_figure_as_text(tmp_path: Path) -> None:
-    rows = [_head("gas"), _month(1, 100), _month(2, 100), _month(3, 100), ["Total", "", 300], _month(3, -40)]
-    last = _records("gas", tmp_path, rows)[-1]["activity_quantity"]
-    assert (last["raw_value"], last["normalized_value"]) == ("-40", None)
-    assert not last["source_reference"]["source_reference_id"].startswith("missing::")
+def test_a_correction_under_the_total_is_counted(tmp_path: Path) -> None:
+    rows = [_head("gas"), _month(1, 100), _month(2, 100), _month(3, 100), ["Total", "", 300], _month(3, -30)]
+    assert _values("gas", tmp_path, rows) == [100, 100, 100, -30]
+
+
+@pytest.mark.parametrize("word", ["Paid", "Late read", "Due", "Tax exempt", "Corrected", "Adjusted", "Rebilled",
+                                  "Service charges billed", "Credit applied", "Includes late fee", "Payment received"])
+@pytest.mark.parametrize("above", ["Posted", ""])
+def test_a_status_or_note_under_the_total_never_costs_the_row(tmp_path: Path, word: str, above: str) -> None:
+    if word == "Payment received" and not above:
+        return  # a payment's words in a column the rows above leave empty: that is the payment line
+    rows = [[*_head("gas"), "Status"], *[[*_month(q, 100), above] for q in (1, 2, 3)], ["Total", "", 300, ""],
+            [*_month(4, 130), word], [*_month(5, 140), above]]
+    assert _values("gas", tmp_path, rows) == [100, 100, 100, 130, 140]
+
+
+@pytest.mark.parametrize("header, value", [("Supplier", "Balance Energy"), ("Tenant", "New Balance"),
+                                           ("Location", "County Tax Building"), ("Service address", "9 Credit Union Way")])
+def test_a_money_word_inside_a_name_never_costs_the_row(tmp_path: Path, header: str, value: str) -> None:
+    rows = [[*_head("gas"), header], *[[*_month(q, 100), "Mill"] for q in (1, 2, 3)], ["Total", "", 300, ""],
+            [*_month(4, 130), value], [*_month(5, 140), value]]
+    assert _values("gas", tmp_path, rows) == [100, 100, 100, 130, 140]
+
+
+def test_a_second_block_with_only_end_dates_is_read(tmp_path: Path) -> None:
+    rows = [_head("gas"), _month(1, 100), _month(2, 110), ["Total", "", 210], ["", "2025-03-28", 130],
+            ["", "2025-04-28", 140]]
+    assert _values("gas", tmp_path, rows) == [100, 110, 130, 140]
+
+
+@pytest.mark.parametrize("header", ["Invoice", "Invoice number"])
+def test_quarters_beside_months_with_invoice_numbers_and_a_blank_month(tmp_path: Path, header: str) -> None:
+    rows: list[list[object]] = [["Month", "Usage (therms)", header]]
+    for month in range(1, 13):
+        rows.append([_named(month), "" if month == 5 else 100, f"INV-{month}"])
+        if month % 3 == 0:
+            rows.append([f"Q{month // 3} 2025", 200 if month == 6 else 300, ""])
+    assert _values("gas", tmp_path, rows) == [100] * 4 + [None] + [100] * 7
+
+
+def test_a_site_named_like_the_weather_is_a_site(tmp_path: Path) -> None:
+    rows = [["Site", "Usage (therms)"], ["North", 100], ["Degree Day Cafe", 200], ["South", 300]]
+    assert _values("gas", tmp_path, rows) == [100, 200, 300]
 
 
 def test_degree_days_are_not_usage(tmp_path: Path) -> None:

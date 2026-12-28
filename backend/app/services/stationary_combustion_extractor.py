@@ -856,17 +856,18 @@ _POINTER_RE = re.compile(r"\s*(?:see|refer)\b", re.IGNORECASE)
 _MONEY_LINE_RE = re.compile(r"\b(?:payments?|paid|balance|amount due|total due|credits?|adjust\w*|fees?|late|"
                             r"refunds?|deposits?|interest|tax(?:es)?)\b", re.IGNORECASE)
 _NEXT_PERIOD_DAYS = 100  # a last row with no quantity is the table's own when it is no more than a quarter on
-# Under a Total: a line about money is no usage; a credit or an adjustment may or may not be, so it is named, not read.
-_NOT_USAGE_LINE_RE = re.compile(r"\b(?:payments?|paid|balance|amount due|total due|due|fees?|late|deposits?|refunds?|"
-                                r"interest|tax(?:es)?)\b", re.IGNORECASE)
-_ADJUSTMENT_LINE_RE = re.compile(r"\b(?:credits?|adj|adjust\w*|correct\w*|revers\w*|rebill\w*|charges?)\b", re.IGNORECASE)
+# Under a Total only a payment, a fee or a balance is left out, when that is all a cell says ("Balance forward"): a word
+# of one in a name, a status or a note ("New Balance", "Paid", "Corrected") proves nothing about the line.
+_PAYMENT_NOUN_RE = re.compile(r"\b(?:payments?|fees?|balance|amount due|total due|deposits?|refunds?|interest|tax(?:es)?)\b",
+                              re.IGNORECASE)
+_DOCUMENT_NUMBER_HEADER_RE = re.compile(r"\b(?:invoice|reference|bill|statement)\b")  # a paper's number, not a meter's
 # In a table with no dates, a name cell that says the line is a heading of rates or a summary, not a meter or a site.
 # A site or meter cell is about money only when that is all it says ("Meter adjustment"), never for a word in a name
 # ("Late Street Depot", "Credit Union Tower", "EV Charges Bay").
 _MONEY_PHRASE_RE = re.compile(
     r"\W*(?:(?:payments?|paid|received|late|fees?|credits?|adj|adjust\w*|correct\w*|revers\w*|rebill\w*|balance|deposits?|"
     r"refunds?|interest|tax(?:es)?|charges?|amount|due|total|meter|billing|service|account|previous|prior|forward|"
-    r"applied|thank|you|for|a|the|of|on)\W+)*")
+    r"applied|thank|you|for|a|the|of|on|sales)\W+)*")
 
 
 def _money_says(pattern: re.Pattern[str], cell: str, names_the_row: bool) -> bool:
@@ -877,6 +878,7 @@ def _money_says(pattern: re.Pattern[str], cell: str, names_the_row: bool) -> boo
 _NOT_A_NAME_RE = re.compile(r"\b(?:degree\s*days?|rates?|tariffs?|tiers?|summary|history|totals?|subtotals?|charges?|payments?|balance|"
                             r"schedule|notes?|amount|due|price|cost|factors?|average|budget|previous|prior|ytd)\b",
                             re.IGNORECASE)
+_DEGREE_DAYS_RE = re.compile(r"(?:(?:heating|cooling)\s+)?degree[\s-]*days?(?:\s*\(.*\))?\s*:?")
 _DATE_KEYS = ("start", "end", "date", "range", "label_period")
 _SERIES_SLACK_DAYS = 7  # months are not all one length
 
@@ -4345,26 +4347,21 @@ class StationaryCombustionExtractor:
             found.extend(span)
         return (min(found), max(found)) if found else None
 
-    def _after_total(self, assigned: dict[int, Cell], columns: dict[str, int], day: str | None, value: float,
-                     filled: set[int] | None, texts_read: set[str]) -> str:
-        """What a line with a number under a Total is: "read" (usage), "drop" (money) or "name" (a correction, or it
-        cannot be told: its quantity is left empty for a person, with what is printed). Usage is a line whose date cells
-        are filled as they were in the rows read before; a site or meter printed once may be left out."""
+    def _after_total(self, assigned: dict[int, Cell], columns: dict[str, int], shape: _TableShape) -> bool:
+        """Whether a line with a number under a Total is a payment, a fee or a balance, and so no usage. Anything less
+        clear is read. A line filled like the rows above, with those words only in a column they all fill (a payment
+        status), is one of them."""
 
         quantity = columns["quantity"]
-        names = self._name_columns(columns)
-        words = [(c.text, i in names) for i, c in assigned.items() if i != quantity and _norm(c.text) not in texts_read]
-        figure = assigned[quantity].text if quantity in assigned else ""
-        if re.search(r"[$€£]", figure) or any(_money_says(_NOT_USAGE_LINE_RE, *w) for w in words):
-            return "drop"
-        if value < 0 or any(_money_says(_ADJUSTMENT_LINE_RE, *w) for w in words):
-            return "name"
-        if filled is None:
-            return "read"
-        dates = {columns[k] for k in _DATE_KEYS if k in columns} & filled
-        if day is None or any(i not in assigned or not assigned[i].text.strip() for i in dates):
-            return "name"
-        return "read"
+        if quantity in assigned and re.search(r"[$€£]", assigned[quantity].text):
+            return True
+        money = [i for i, c in assigned.items() if i != quantity and _norm(c.text) not in shape.words
+                 and _PAYMENT_NOUN_RE.search(c.text) and _MONEY_PHRASE_RE.fullmatch(c.text.strip().lower() + " ")]
+        if not money:
+            return False
+        above = shape.cells or {}
+        alike = all(i in assigned and _kind(assigned[i].text) == kind for i, kind in above.items())
+        return not (alike and all(i in above for i in money))
 
     @staticmethod
     def _name_columns(columns: dict[str, int]) -> set[int]:
@@ -4579,6 +4576,8 @@ class StationaryCombustionExtractor:
         document_year = self._document_year(rows) if "label_period" in columns else None
         last_top = header_row.top
         header_texts = [_norm(c.text) for c in header_cells]
+        grouped_by = {k: i for k, i in columns.items()  # which rows a quarter row sums: never one invoice's
+                      if not (k == "id" and i < len(header_texts) and _DOCUMENT_NUMBER_HEADER_RE.search(header_texts[i]))}
         current_page = header_row.page
         position = header_row.index + 1
         while position < len(rows):
@@ -4627,7 +4626,7 @@ class StationaryCombustionExtractor:
                 continue
             if words_first is not None:
                 break
-            if not dated and first.startswith(("degree day", "degree-day")):
+            if not dated and _DEGREE_DAYS_RE.fullmatch(first):
                 continue  # the weather beside the usage ("Degree days  812"), never a reading of its own
             if skip_undated:
                 if not dated:
@@ -4687,7 +4686,6 @@ class StationaryCombustionExtractor:
                            or (_BROKEN_FIGURE_RE.fullmatch(qty_cell.text) is not None
                                and _SPACE_GROUPED_RE.fullmatch(qty_cell.text) is None)))
             no_quantity = False
-            uncounted = False  # a line under a Total whose figure is not taken: it says nothing about the rows that follow
             period_sum = self._sum_of(self._period_text(assigned, columns))
             if records and (qty_cell is None or number is None) and period_sum is not None:
                 for earlier in shape.unseen:
@@ -4704,13 +4702,8 @@ class StationaryCombustionExtractor:
                 for earlier in shape.unseen:
                     self._add_to_shape(shape, earlier, columns, document_year)
                 shape.unseen.clear()
-                span = self._row_span(assigned, columns, document_year)
-                day = span[0] if span else None
-                verdict = self._after_total(assigned, columns, day, number[0],
-                                            None if shape.cells is None else set(shape.cells), shape.words)
-                if verdict == "drop" or (verdict == "name" and day is None):
+                if self._after_total(assigned, columns, shape):
                     continue
-                no_quantity = uncounted = verdict == "name"
             if no_quantity:
                 # no figure is taken, never 0: what is printed stays as text, on its cell (or the row's first one)
                 printed = qty_cell.text if qty_cell is not None else ""
@@ -4788,14 +4781,13 @@ class StationaryCombustionExtractor:
                 record.extra["meter"] = Located(meter, [meter_cell], row, CONF_TABLE,
                                                 context=self._row_context(header_row, row))
             self._row_dates(record, row, assigned, columns, header_row, document_year)
-            record.group = self._row_identity(assigned, columns, named)
+            record.group = self._row_identity(assigned, grouped_by, named)
             self._carry_names(named, assigned, columns)
             record.period_label = self._period_text(assigned, columns)
-            if not uncounted:
-                shape.unseen.append(assigned)
-                shape.last = row
+            shape.unseen.append(assigned)
+            shape.last = row
             if no_quantity:
-                passed_blank = passed_blank or bool(records) and not uncounted  # (one above every read row says nothing)
+                passed_blank = passed_blank or bool(records)  # (one above every read row says nothing)
                 blank.append(record)
                 continue
             record.blank_before, blank = tuple(blank), []
