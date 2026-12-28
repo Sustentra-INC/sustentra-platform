@@ -1,0 +1,91 @@
+"""PRO-4: entity rows are no longer drawn, so the box Accept never accepts one and nothing lists one as waiting. A
+row accepted before that keeps carrying its equity % to a facility with no share entered, exactly as before."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from backend.app.services import methodology_review as rules
+from backend.app.services.request_service import Actor
+from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
+    _admin,
+    create,
+    pytestmark,
+    seeded,
+)
+from backend.tests.db.test_facility_shares_db import FACILITIES, accept, approach, shares_of
+from backend.tests.db.test_methodology_box_actions_db import accept_box, sug
+from backend.tests.db.test_methodology_review import act, no_known_values, record, review, suggest  # noqa: F401 - autouse
+
+ROW = "entity:abcd1234ef56"
+ENTITY = {"name": "Acme Foods Kent LLC", "facilities": ["Kent Cannery"], "equity_share_pct": 40,
+          "financial_control": None, "included": "Yes"}
+
+
+def put(eid: str, field_id: str, payload: dict[str, Any]) -> None:
+    """A record as it was stored before the change: no route can accept an entity row now."""
+
+    asyncio.run(_admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
+        "SELECT org_id, id, 'methodology', $2, $3::jsonb FROM engagements WHERE id = $1::uuid",
+        eid, field_id, json.dumps(payload)))
+
+
+def kent(eid: str) -> Any:
+    return next(r for r in shares_of(eid)["rows"] if r["facility_id"] == "F1")
+
+
+def test_an_ai_suggested_equity_share_is_not_accepted_with_the_box_and_the_facility_still_asks() -> None:
+    eid = create(settings={"facilities": FACILITIES})["id"]
+    suggest(eid, "consolidation_approach", sug("Equity Share"))
+    suggest(eid, ROW, sug(ENTITY))
+    done = accept_box(eid, "boundary")
+    assert done.status_code == 200, done.text
+    assert kent(eid)["share_pct"] is None  # missing, never 40, 0 or 100
+    assert done.json()["accepted"] == ["consolidation_approach"]
+    assert ROW not in {s["field_id"] for s in done.json()["skipped"]}
+    assert record(eid, ROW)["decision"] is None
+    refused = accept(eid)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "facility_share_missing"
+
+
+def test_a_box_with_only_an_entity_row_waiting_has_nothing_to_accept() -> None:
+    eid = create()["id"]
+    suggest(eid, ROW, sug(ENTITY))
+    refused = accept_box(eid, "boundary")
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "nothing_to_accept"
+    assert refused.json()["detail"]["skipped"] is not None
+    assert ROW not in {s["field_id"] for s in refused.json()["detail"]["skipped"]}
+
+
+@pytest.mark.parametrize("approach_value", ["Equity Share", "Operational Control"])
+def test_an_entity_row_accepted_before_keeps_its_figures_through_a_box_accept(approach_value: str) -> None:
+    eid = create(settings={"facilities": FACILITIES})["id"]
+    approach(eid, approach_value)
+    old = rules.accept({"field_id": ROW, "suggestion": sug(ENTITY), "decision": None, "history": []},
+                       rules.row_field(ROW), Actor(user_id="u1", login="old@example.test", name="Old Accept"),
+                       datetime(2026, 12, 1, tzinfo=UTC))
+    put(eid, ROW, old)
+    before = shares_of(eid)
+    assert kent(eid)["share_pct"] == (40.0 if approach_value == "Equity Share" else 100.0)
+    suggest(eid, "exclusion:boundary", sug("A joint venture is left out."))
+    assert accept_box(eid, "boundary").json()["accepted"] == ["exclusion:boundary"]
+    assert shares_of(eid) == before
+    assert record(eid, ROW)["decision"]["status"] == "accepted"
+    assert review(eid).status_code == 200
+
+
+def test_an_edited_entity_row_is_not_accepted_with_the_box_either() -> None:
+    eid = create(settings={"facilities": FACILITIES})["id"]
+    approach(eid, "Equity Share")
+    suggest(eid, ROW, sug(ENTITY))
+    assert act(eid, ROW, "edit", {"value": {**ENTITY, "equity_share_pct": 70}}).status_code == 200
+    suggest(eid, "exclusion:boundary", sug("A joint venture is left out."))
+    assert accept_box(eid, "boundary").json()["accepted"] == ["exclusion:boundary"]
+    assert record(eid, ROW)["decision"]["status"] == "edited"
+    assert kent(eid)["share_pct"] is None

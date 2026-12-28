@@ -230,8 +230,9 @@ def test_rows_can_be_added_edited_and_removed_when_the_reviewer_added_them() -> 
     assert listed["fields"][-1]["field_id"] == field_id and listed["catalog"][-1]["kind"] == "entity"
     assert len(listed["fields"]) == 40  # 34 fixed + scopes:covered + boundary:entities + 3 base year + 1 row
 
-    blank = act(eid, field_id, "accept")
-    assert blank.status_code == 422 and "name" in blank.json()["detail"]
+    refused = act(eid, field_id, "accept")  # PRO-4: an entity row is not on the page, so nothing accepts it
+    assert refused.status_code == 409
+    assert record(eid, field_id)["decision"]["status"] == "pending"
     entity = {"name": "Stockton JV", "facilities": ["Cold storage"], "equity_share_pct": 50,
               "financial_control": 50, "included": "No"}
     assert act(eid, field_id, "edit", {"value": entity}).json()["decision"]["value"] == entity

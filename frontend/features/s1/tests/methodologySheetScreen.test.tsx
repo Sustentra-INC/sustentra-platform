@@ -13,7 +13,10 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 }));
 
 import { api } from "../../../lib/api";
+import type { MethodologyReviewData } from "../api/methodologyReview";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
+import { waitingForReview } from "../components/MethodologySummary";
+import { factsReadByDocument } from "../utils/methodologyFacts";
 
 const by = { name: "M. Osei", login: "mosei" };
 const at = "2026-11-02T10:00:00Z";
@@ -28,7 +31,7 @@ const suggestion = (value: unknown) => ({ value, quote: "The report says so.", d
 const entityDef = { ...def, field_id: "entity:aaaa1111", group: "boundary", box: "boundary", label: "Entity", kind: "entity", user_added: true, parts: [] };
 const blankEntity = { name: "", facilities: [], equity_share_pct: null, financial_control: null, included: null };
 
-function fixture(over: { entity?: Record<string, unknown> } = {}): Record<string, unknown> {
+function fixture(): Record<string, unknown> {
   return {
     ai: { enabled: true, reason_code: null, reason: null },
     groups: [{ group: "boundary", label: "Organizational boundary" }],
@@ -52,7 +55,7 @@ function fixture(over: { entity?: Record<string, unknown> } = {}): Record<string
     ],
     fields: [
       { field_id: "consolidation_approach", suggestion: null, decision: accepted("Equity Share"), history: [] },
-      over.entity ?? { field_id: "entity:aaaa1111", user_added: true, suggestion: suggestion({ ...blankEntity, name: "Larkspur Ltd", equity_share_pct: 40 }), decision: null, history: [] },
+      { field_id: "entity:aaaa1111", user_added: true, suggestion: suggestion({ ...blankEntity, name: "Larkspur Ltd", equity_share_pct: 40 }), decision: null, history: [] },
       { field_id: "category:location:electricity", suggestion: null, decision: accepted("Yes"), history: [] },
       { field_id: "category:market:electricity", suggestion: null, decision: accepted("No"), history: [] },
       { field_id: "scope2:instruments", suggestion: null, decision: null, history: [] },
@@ -93,13 +96,14 @@ describe("Organizational boundary box without the entity table (PRO-4, PRO-21, P
     expect(within(boundary).queryByRole("button", { name: "Add entity" })).toBeNull();
     expect(screen.queryByDisplayValue("Larkspur Ltd")).toBeNull();
     expect(within(boundary).queryByRole("button", { name: "Source: Organizational boundary" })).toBeNull();
-    // the stored row still waits, so the box's Accept takes it as before
-    expect(within(boundary).getByRole("button", { name: "Accept: Organizational boundary" })).toBeEnabled();
+    // the stored row's suggestion is still pending: nobody can see it, so it does not hold the box open
+    expect(within(boundary).getByRole("button", { name: "Accepted: Organizational boundary" })).toBeDisabled();
   });
 
-  it("is not held open by a blank entity row nobody can see or fill in", async () => {
-    await open(fixture({ entity: { field_id: "entity:aaaa1111", user_added: true, suggestion: null, decision: { status: "pending", value: blankEntity, by, at }, history: [] } }));
-    expect(within(card("Organizational boundary")).getByRole("button", { name: "Accepted: Organizational boundary" })).toBeDisabled();
+  it("counts no entity row as waiting, for the header or a document's facts", () => {
+    const data = { fields: [{ fieldId: "entity:aaaa1111", suggestion: suggestion({ name: "Larkspur Ltd" }), decision: null }] } as unknown as MethodologyReviewData;
+    expect(waitingForReview(data)).toBe(0);
+    expect(factsReadByDocument(data).size).toBe(0);
   });
 });
 

@@ -186,16 +186,20 @@ export interface MethodologyRecord {
   }[];
 }
 
+/** An entity row. PRO-4: no screen draws one, so none counts as waiting; the server accepts none. */
+export const isEntityRow = (fieldId: string): boolean => fieldId.startsWith("entity:");
+
 /**
  * A box is accepted when at least one of its lines is accepted and none waits: no edit, no open suggestion, no open issue.
- * A line with no value does not count either way (the server has nothing to accept on it).
+ * A line with no value does not count either way (the server has nothing to accept on it), nor does an entity row.
  */
 export function boxAccepted(records: (MethodologyRecord | undefined)[]): boolean {
   const waits = (r: MethodologyRecord | undefined) => {
     const status = r?.decision?.status ?? "pending";
     return status === "edited" || (status === "pending" && (r?.suggestion != null || r?.decision?.value != null)) || openIssue(r) !== null;
   };
-  return records.some((r) => r?.decision?.status === "accepted") && !records.some(waits);
+  const drawn = records.filter((r) => !r || !isEntityRow(r.fieldId));
+  return drawn.some((r) => r?.decision?.status === "accepted") && !drawn.some(waits);
 }
 
 export type AiReasonCode = "off" | "not_configured" | "cap_reached" | "no_documents";

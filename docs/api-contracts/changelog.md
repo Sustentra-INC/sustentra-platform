@@ -9,7 +9,9 @@ No migration, no new route. Only `label` words change; field ids, group ids, box
 - `exclusion:materiality`: "Sources excluded based on the materiality threshold".
 - `calculation:process`: "Process-specific calculations, including tools or models used".
 - Field `gwp` and group `gwp`: "GWP source". The `set` part of a GWP row: "Assessment report".
-- `entity` rows are still served and accepted with their box; the page no longer draws them.
+- `entity` rows are still served and stored, and no screen draws them. `POST .../boxes/boundary/accept` no longer accepts them, pending or edited: they are in neither `accepted` nor `skipped`, and a box with only such rows waiting answers `409 nothing_to_accept`.
+- A waiting entity row is left out of Sustentra's AI's methodology summary and explanations, and of the workpaper.
+- An entity row accepted before this change still carries its equity % as before. No saved figure moves.
 
 ## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
 

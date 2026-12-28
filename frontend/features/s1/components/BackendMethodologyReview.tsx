@@ -604,12 +604,6 @@ export function sourceTarget(suggestion: MethodologySuggestion, fieldId: string)
   return hit ? { documentId: hit.documentId, fileName: hit.fileName, place: sourceLocation(hit.ref), at: { fieldId, entry: hit.entry, page: pageOf(hit.ref) } } : null;
 }
 
-/** An entity row added by hand and never named. Entity rows are not drawn (PRO-4), so nobody can fill or remove it. */
-function isBlankEntity(record: MethodologyRecord | undefined): boolean {
-  const value = record?.decision?.value;
-  return Boolean(record?.fieldId.startsWith("entity:")) && !record?.suggestion && typeof value === "object" && value !== null && "name" in value && !value.name;
-}
-
 export function FieldRow({
   engagementId,
   groupLabel,
@@ -1509,7 +1503,7 @@ export function BackendMethodologyReview({
         const issueLines = defs.filter((d) => openIssue(records.get(d.fieldId)));
         const issueNote = issueLines.length ? `Resolve the issue on ${issueLines.map((d) => itemLabel(d)).join(", ")} first.` : undefined;
         // PRO-45: an accepted box says so; an edit (or anything else waiting) brings Accept back.
-        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)).filter((r) => !isBlankEntity(r)));
+        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)));
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
         const sources = defs.filter((d) => d.kind !== "entity").flatMap((d) => {
           const r = records.get(d.fieldId);

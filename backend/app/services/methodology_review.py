@@ -837,6 +837,19 @@ def new_row(field_id: str, actor: Actor, now: datetime) -> dict[str, Any]:
 status_of = review_field.status_of
 
 
+def is_entity_row(field_id: str) -> bool:
+    """An entity row. PRO-4: the page draws none, so no route may accept one (nobody would see the percentage). A row
+    accepted before still carries its equity % (``consolidation_basis.carried_share``)."""
+
+    return field_id.startswith("entity:")
+
+
+def is_hidden_waiting(field_id: str, record: Mapping[str, Any]) -> bool:
+    """An entity row not decided yet (or edited): it can never be accepted now, so nothing lists it as waiting."""
+
+    return is_entity_row(field_id) and status_of(record) in (PENDING, EDITED)
+
+
 def _validator(field: Mapping[str, Any], max_year: int | None = None, restoring: bool = False) -> Any:
     return lambda value: validate_value(field, value, restoring=restoring, max_year=max_year)
 
