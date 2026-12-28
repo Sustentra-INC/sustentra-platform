@@ -839,6 +839,15 @@ class _TableShape:
         self.spans: dict[tuple[str, ...], list[tuple[str, str]]] = {}  # the periods each site or meter already has
         self.starts: list[str] = []  # the first day of each row, in file order
         self.fuel_named = True  # every row's fuel cell names a fuel
+        self.unseen: list[dict[int, Cell]] = []  # rows read and not yet added: a table with no blank never needs them
+        self.ahead = (0, False)  # the last look ahead: where it stopped, and whether a quantity was found there
+
+    def copy(self) -> _TableShape:
+        other = _TableShape()
+        other.__dict__.update(self.__dict__)
+        other.words, other.starts = set(self.words), list(self.starts)
+        other.spans = {k: list(v) for k, v in self.spans.items()}
+        return other
 
     def descending(self) -> bool:
         return len(self.starts) > 1 and self.starts[1] < self.starts[0]
@@ -4123,6 +4132,9 @@ class StationaryCombustionExtractor:
         what the others fill, it is no line about money, and it repeats no period and goes back no year. A quarter's
         subtotal among months passes too, with no days of its own."""
 
+        for earlier in shape.unseen:
+            self._add_to_shape(shape, earlier, columns, document_year)
+        shape.unseen.clear()
         if shape.cells is not None and self._quarter_row(assigned, columns):
             return "", ""
         span = self._row_span(assigned, columns, document_year)
@@ -4165,19 +4177,28 @@ class StationaryCombustionExtractor:
         unit = assigned.get(columns["unit"]) if "unit" in columns else None
         if unit is not None and unit.text.strip() and self._canonical_unit(unit.text) is None:
             return False
-        ahead = copy.deepcopy(shape)
-        self._add_to_shape(ahead, assigned, columns, document_year)
-        header = [_norm(c.text) for c in header_cells]
-        for later in rows[position:]:
-            cells = self._assign_columns(later, header_cells)
-            if [_norm(c.text) for c in later.cells] == header or self._total_label_at(later, list(cells.values())) is not None:
-                continue
-            if self._same_shape(ahead, cells, columns, document_year) is None:
-                break
-            figure = cells.get(columns["quantity"])
-            if "tou_sum" in columns or (figure is not None and parse_number(figure.text, quantity=True) is not None):
-                return True
-            self._add_to_shape(ahead, cells, columns, document_year)
+        until, found = shape.ahead
+        if position > until:  # rows with no quantity one after another share one look ahead
+            ahead = shape.copy()
+            self._add_to_shape(ahead, assigned, columns, document_year)
+            header = [_norm(c.text) for c in header_cells]
+            until, found = len(rows), False
+            for at in range(position, len(rows)):
+                cells = self._assign_columns(rows[at], header_cells)
+                if ([_norm(c.text) for c in rows[at].cells] == header
+                        or self._total_label_at(rows[at], list(cells.values())) is not None):
+                    continue
+                if self._same_shape(ahead, cells, columns, document_year) is None:
+                    until = at
+                    break
+                figure = cells.get(columns["quantity"])
+                if "tou_sum" in columns or (figure is not None and parse_number(figure.text, quantity=True) is not None):
+                    until, found = at, True
+                    break
+                self._add_to_shape(ahead, cells, columns, document_year)
+            shape.ahead = (until, found)
+        if found:
+            return True
         same = shape.spans.get(self._row_identity(assigned, columns))
         if not same:
             return False
@@ -4387,7 +4408,7 @@ class StationaryCombustionExtractor:
                 record.extra["meter"] = Located(meter, [meter_cell], row, CONF_TABLE,
                                                 context=self._row_context(header_row, row))
             self._row_dates(record, row, assigned, columns, header_row, document_year)
-            self._add_to_shape(shape, assigned, columns, document_year)
+            shape.unseen.append(assigned)
             if no_quantity:
                 passed_blank = True
                 blank.append(record)
