@@ -2,9 +2,11 @@
 
 ## Pages stored rotated are boxed and read as shown (27 Dec 2026, PRO-129)
 
-No migration, no new route or field. For a PDF page with text that is stored rotated (90, 180 or 270 degrees), the `bounding_box` of each line is now on the page as shown, and columns are split across the shown page. Pages with no rotation give the same lines and boxes as before.
+No migration, no new route or field. A PDF page can be stored rotated (90, 180 or 270 degrees). Where at least half of such a page's characters read left to right once shown, the `bounding_box` of each line is now on the page as shown, and columns are split across the shown page. Pages with no rotation give the same lines and boxes as before.
 
-- **New reads of rotated pages can give different values**: the rules group rows and columns by these boxes.
+A rotated page that does not show upright (the rotate flag is wrong, so the writing shows sideways or upside down) is read as before: same lines, same boxes, same values. Its highlight stays where it was, which is not on the text.
+
+- **New reads of rotated pages that show upright can give different values**: the rules group rows and columns by these boxes.
 - A document already read keeps what is stored. It changes only when someone reads it again.
 
 ## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)

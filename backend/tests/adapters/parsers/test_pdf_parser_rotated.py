@@ -167,18 +167,110 @@ def test_a_file_mixing_rotated_and_upright_pages(upright: dict[str, dict], tmp_p
         _assert_same_lines(_lines(output, number), _lines(upright[kind]))
 
 
-@pytest.mark.parametrize("stored,drawn", [(90, 0), (180, 0), (270, 0), (0, 90), (0, 270)])
-def test_text_that_shows_sideways_or_upside_down_keeps_its_cells_and_is_boxed_on_its_ink(
-        stored: int, drawn: int, tmp_path: Path) -> None:
-    """The page is shown with its text not upright: cells stay apart (the gap is measured along the writing) and each
-    box is on the ink."""
+# --- a rotate flag that leaves the writing sideways or upside down -----------------------------------------------------
+
+_ENERGY_HEAD = [("Fictional Energy Co", 50, 40), ("Account number: 00077", 50, 60),
+                ("Service address: 9 Sample Road, Sampletown", 50, 76),
+                ("Service period: 01/01/2025 to 01/31/2025", 50, 92)]
+_METER = (50, 150, 250, 350, 450)
+_METER_HEAD = ("Meter", "Previous", "Current", "Usage", "Unit")
+
+
+def _rows_at(columns: tuple[int, ...], *rows: tuple[int, tuple[str, ...]]) -> list[tuple[str, int, int]]:
+    return [(cell, x, y) for y, row in rows for x, cell in zip(columns, row)]
+
+
+# (document type, rows on a 612 x 792 page as stored, upright when the page has no rotate flag)
+WRONG_FLAG: dict[str, tuple[str, list[tuple[str, int, int]]]] = {
+    "dense fuel card": ("CT-S1-MOBFUEL", [
+        ("Fictional Fleet statement", 50, 40),
+        *_rows_at((50, 104, 148, 200, 246, 300), (80, ("Date", "Vehicle", "Fuel", "Quantity", "Unit", "Amount")),
+                  *[(91 + 11 * n, (f"03/{n + 1:02d}/2025", f"TRK-{n + 1}", "Diesel", f"{31.5 + n}", "gallons",
+                                   f"${91.10 + n:.2f}")) for n in range(19)])]),
+    "gas bill": ("CT-S1-FUELQTY", [
+        *_ENERGY_HEAD, *_rows_at(_METER, (130, _METER_HEAD), (148, ("M-1", "1,000", "1,500", "500", "therms"))),
+        ("Total amount due", 50, 200), ("$612.40", 350, 200)]),
+    "electricity bill": ("CT-S2-ELEC", [
+        *_ENERGY_HEAD, *_rows_at(_METER, (130, _METER_HEAD), (148, ("E-7", "20,000", "24,200", "4,200", "kWh")),
+                                 (166, ("E-8", "100", "400", "300", "kWh"))),
+        ("Total electricity used", 50, 200), ("4,500 kWh", 350, 200)]),
+    "two tables side by side": ("CT-S1-MOBFUEL", _rows_at(
+        (30, 90, 140, 190, 240, 330, 390, 440, 490, 540),
+        (80, ("Date", "Vehicle", "Fuel", "Quantity", "Unit") * 2),
+        (98, ("03/01/2025", "T-1", "Diesel", "40.5", "gallons", "03/05/2025", "V-1", "Gasoline", "10.5", "gallons")),
+        (116, ("03/02/2025", "T-2", "Diesel", "41.5", "gallons", "03/06/2025", "V-2", "Gasoline", "11.5", "gallons")))),
+}
+
+
+def _flagged(path: Path, rows: list[tuple[str, int, int]], flag: int) -> Path:
+    """Text written across the stored page, and a rotate flag on it: shown sideways or upside down."""
 
     document = fitz.open()
+    page = document.new_page(width=612, height=792)
+    for text, x, y in rows:
+        page.insert_text(fitz.Point(x, y), text, fontsize=9)
+    page.set_rotation(flag)
+    document.save(path)
+    document.close()
+    return path
+
+
+def _stored_boxes(path: Path, output: dict) -> None:
+    """The boxes are where they have always been on such a page: the stored positions over the shown page's size."""
+
+    with fitz.open(path) as document:
+        page = document[0]
+        words = page.get_text("words")
+        width, height = page.rect.width, page.rect.height
+    for text, (left, top, _, _) in _lines(output):
+        first = text.split()[0]
+        assert any(w[4] == first and w[0] / width == pytest.approx(left, abs=0.002)
+                   and w[1] / height == pytest.approx(top, abs=0.002) for w in words), text
+
+
+@pytest.mark.parametrize("flag", ROTATIONS)
+@pytest.mark.parametrize("name", WRONG_FLAG)
+def test_a_page_whose_writing_does_not_show_upright_is_read_as_the_upright_one(name: str, flag: int,
+                                                                               tmp_path: Path) -> None:
+    kind, rows = WRONG_FLAG[name]
+    upright_output = _read(_flagged(tmp_path / "upright.pdf", rows, 0))
+    path = _flagged(tmp_path / "flagged.pdf", rows, flag)
+    output = _read(path)
+    assert _values(kind, output) == _values(kind, upright_output)
+    assert [text for text, _ in _lines(output)] != []
+    assert sorted(b["text"] for b in output["text_blocks"]) == sorted(b["text"] for b in upright_output["text_blocks"])
+    _stored_boxes(path, output)
+
+
+def test_every_fill_of_the_dense_card_is_read(tmp_path: Path) -> None:
+    kind, rows = WRONG_FLAG["dense fuel card"]
+    values = _values(kind, _read(_flagged(tmp_path / "a.pdf", rows, 90)))
+    assert [float(v) for _, name, v, _ in values if name == "activity_quantity"] != []
+    assert sorted(float(v) for _, name, v, _ in values if name == "activity_quantity") == [31.5 + n for n in range(19)]
+
+
+@pytest.mark.parametrize("sideways,turned", [(1, True), (30, False)])
+def test_one_way_is_chosen_for_the_whole_page_by_most_of_its_characters(sideways: int, turned: bool,
+                                                                        tmp_path: Path) -> None:
+    document = fitz.open()
+    _draw(document, DOCUMENTS["CT-S1-FUELQTY"], 90)
+    page = document[0]
+    for n in range(sideways):  # written across the stored page, so shown running down it
+        page.insert_text(fitz.Point(40, 30 + 20 * n), "a note written the other way", fontsize=8)
+    path = tmp_path / "mixed.pdf"
+    document.save(path)
+    document.close()
+    boxes = dict(_lines(_read(path)))
+    assert (boxes["Meter"][0] == pytest.approx(60 / WIDE, abs=0.002)) is turned
+
+
+@pytest.mark.parametrize("drawn", [90, 270])
+def test_sideways_writing_on_a_page_with_no_rotation_is_as_before(drawn: int, tmp_path: Path) -> None:
+    document = fitz.open()
     page = document.new_page(width=600, height=600)
-    page.set_rotation(stored)
-    step = {0: (1, 0), 90: (0, -1), 270: (0, 1)}[drawn]
+    step = {90: -1, 270: 1}[drawn]
     for n, word in enumerate(("Usage", "500", "therms")):
-        page.insert_text(fitz.Point(300 + 80 * n * step[0], 300 + 80 * n * step[1]), word, fontsize=11, rotate=drawn)
+        page.insert_text(fitz.Point(300, 300 + 80 * n * step), word, fontsize=11, rotate=drawn)
     path = tmp_path / "sideways.pdf"
     document.save(path)
     document.close()
