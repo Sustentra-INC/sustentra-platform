@@ -1292,8 +1292,8 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
         ``item_key`` / ``decided_key`` are the keys of the record the item / decision sits in (given by
         ``resolve_decisions``; they default to the ones the item and the snapshot carry). When either
         side has no key the service periods are compared instead (``item_period`` and ``decided_period``:
-        ``(start, end)`` as the read and the review saw them), and the decision must sit under the item's
-        own candidate id. A decision with no period evidence at all cannot be told apart from its record:
+        ``(start, end)`` as the read and the review saw them; a side the review never decided is not compared), and
+        the decision must sit under the item's own candidate id. A decision with no period evidence at all cannot be told apart from its record:
         it is kept (the value rule below still protects an accept);
       * an accept also needs the accepted value to be unchanged (value and unit, numbers numerically);
       * an edit, a reject or "needs more evidence" carries over when the record is the same, even
@@ -1325,8 +1325,9 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
     elif not decided_key and not item_key and _index_of(decision) is None and item.get("record_index") is None:
         same_record = True  # a single-record document before and after
     else:
-        no_evidence = decided_period in (None, (None, None))
-        same_record = same_id and (no_evidence or (item_period or (None, None)) == decided_period)
+        # a side the reviewer never decided is no evidence: a date accepted alone does not say the other one changed
+        same_record = same_id and all(decided is None or decided == read for decided, read
+                                      in zip(decided_period or (None, None), item_period or (None, None)))
     if not same_record:
         return none
     unchanged = same_value(snapshot.get("normalized_value"), item.get("normalized_value")) \

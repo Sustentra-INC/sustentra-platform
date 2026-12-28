@@ -1,5 +1,12 @@
 # Changelog
 
+## An Accept of a single date on a split document takes hold (28 Dec 2026)
+
+No migration, no new field.
+
+- A record of a document split over two sites, switched from a period to a date: `.../record/accept` answered 200 and the record stayed not accepted. It is accepted now.
+- One rule changed for this: a decision with no record key is compared to the read by the sides of the period that were decided; a side nobody decided is no sign of a re-read. A decision made before this deploy that was wrongly set aside for that reason applies again.
+
 ## Accept all leaves a document with a saved edit that isn't accepted (28 Dec 2026)
 
 No migration, no new route. No counted figure changes by itself.
