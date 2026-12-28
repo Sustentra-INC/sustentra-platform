@@ -5031,7 +5031,9 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-boxhead { padding-block: var(--sp-3); }
 .s1-mb-table th.s1-mb-item { width: 22%; }
 .s1-mb-subhead--end { justify-content: flex-end; border-bottom: 0; }
-.s1-mb-section { margin: var(--sp-3) 0 0; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); }
+.s1-mb-section { margin: var(--sp-3) 0 0; font-size: var(--text-lg); font-weight: var(--weight-strong); color: var(--ink); }
+/* PRO-86: section, box and row read as three levels. */
+.s1-mb .s1-mr-card__head .s1-mr-card__title { font-size: var(--text-title); }
 
 /* Engagement picker: the right column stacks the picker row and the new-engagement form. */
 .s1-setup-card__stack { display: flex; flex-direction: column; gap: var(--sp-3); }

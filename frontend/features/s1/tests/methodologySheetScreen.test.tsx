@@ -1,6 +1,8 @@
 /* @vitest-environment jsdom */
 /** Methodology review against the 24 Dec sheet: rows, labels and the row buttons (PRO-4/21/83, 82, 85, 86, S4, S5, M3). */
 import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -134,5 +136,13 @@ describe("Row buttons (PRO-82)", () => {
     const groups = Array.from(document.querySelectorAll(".s1-mb-table .s1-mb-actions"));
     expect(groups.length).toBeGreaterThan(4);
     for (const g of groups) expect(g.lastElementChild?.getAttribute("aria-label")).toMatch(/^Revert: /);
+  });
+});
+
+describe("Title sizes (PRO-86)", () => {
+  const css = readFileSync(resolve(__dirname, "../styles/s1-workpaper.css"), "utf8");
+  it("uses the section and card title tokens", () => {
+    expect(css).toMatch(/^\.s1-mb-section \{[^}]*font-size: var\(--text-lg\)/m);
+    expect(css).toMatch(/^\.s1-mb \.s1-mr-card__head \.s1-mr-card__title \{ font-size: var\(--text-title\); \}/m);
   });
 });
