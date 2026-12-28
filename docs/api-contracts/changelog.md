@@ -1,5 +1,13 @@
 # Changelog
 
+## Accept all leaves a document with a saved edit that isn't accepted (28 Dec 2026)
+
+No migration, no new route. No counted figure changes by itself.
+
+- `.../documents/{id}/accept-all` (preview and POST): when the document's record holds a saved edit that isn't accepted and gives another value than the document, nothing of the document is accepted. Each value that would have been is in `skipped` with the new reason `edit_not_accepted` ("with a saved edit that isn't accepted"). The edit stays.
+- A POST whose `expected_count` was taken before the save answers 409 `count_changed` with `current_count: 0`.
+- An edit equal to the document's values holds nothing.
+
 ## An autosave no longer takes back a colleague's Accept (28 Dec 2026, PRO-134)
 
 No migration, no new route, no new field. No counted figure changes.

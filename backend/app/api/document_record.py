@@ -671,6 +671,27 @@ async def _save(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
         payload=_with_state(document_id, payload, state), user_id=user.id)
 
 
+async def unaccepted_edit(db: AsyncSession, engagement: dict[str, Any], document_id: str, user: CurrentUser,
+                          saved: dict[str, Any] | None, *, lock: bool) -> bool:
+    """Whether the document's record holds a saved edit, not accepted, that gives another value than the document.
+    ``saved``: the document's saved decision as the caller read it, so a document nobody typed on reads nothing more."""
+
+    state = (saved or {}).get(rec.KEY)
+    if not isinstance(state, dict) or not isinstance(state.get("draft"), dict):
+        return False
+    try:
+        loaded, payload = await _load_with(db, engagement, document_id, user, lock=lock)
+    except HTTPException as exc:
+        if exc.detail in ("document_not_read", "no_record_for_type"):  # no record to hold an edit
+            return False
+        raise
+    state = _state(payload, loaded)
+    if loaded.counted.accept is not None or not isinstance(state.get("draft"), dict):
+        return False
+    now = rec.derived(loaded.canonical, loaded.shown_items, loaded.decisions, loaded.level2)
+    return bool(rec.differences(now, _current(state, loaded)[0]))
+
+
 def _own_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser,
                  decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The decisions Accept writes: for each value of the record the read has a field for, ``accepted`` when it is what
