@@ -196,7 +196,7 @@ export function steamTrace(line: CalculationLine): LineTrace | null {
       { id: `gwp.${g}`, label: `${GAS_LABEL[g]} in CO₂e`, columns: [col("mass", "Mass", "t"), col("gwp", "GWP"), col("co2e", "CO₂e", "t CO2e", true, { dp: 2 })], recomputed: withDifference(c, cc), ...(cc ? { company: cc } : {}) },
     );
   }
-  const share = line.consolidated_share_pct;
+  const share = line.consolidated_share_pct!;
   inputs.share = { id: "share", label: "Consolidated share", symbol: "share", kind: "methodology", required_for: [], recomputed: { value: share, unit: "%", status: share !== 100 ? "accepted" : "derived", source: { kind: "methodology", field: "consolidated_share", label: "Consolidated share" } }, decidable: false, why_not: "the consolidated share is set under Recalculation inputs" };
   const summed = operation(sum, "sum", "t CO2e");
   const theirSummed = theirSumTerms.length === 3 ? operation(theirSumTerms, "sum", "t CO2e") : undefined;

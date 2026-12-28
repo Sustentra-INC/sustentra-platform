@@ -78,9 +78,9 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
     trace.result.display_unit = CO2E_UNIT
     for step in trace.steps:  # BE-11g: Step 2's result is the activity data in the unit the factors are in
         for block in step.blocks:
-            if block.id == "conversion":
+            if block.id.split("#", 1)[0] == "conversion":  # one per calculation on a line that mixes units or fuels
                 block.display_name = unit_source.BLOCK_NAME
-                if any(c.id == unit_source.CHOICE_ID for c in trace.choices):
+                if block.id == "conversion" and any(c.id == unit_source.CHOICE_ID for c in trace.choices):
                     block.choice_id = unit_source.CHOICE_ID
     # E9: a factor and the factor-source choice always follow the Methodology decision, also while the scope's
     # source is the default (nothing confirmed or mapped yet): the contract says so, and the panel draws them purple.
@@ -148,12 +148,14 @@ def _step1_records(trace: LineTrace, line: dict[str, Any]) -> None:
     """Step 1's records, each with its Period / Date and its operator (PRO-112): ``+`` unless the record is
     subtracted (a negative accepted value, or the reviewer's switch)."""
 
-    item = trace.inputs.get("activity.total")
-    if item is None or not item.rows:
+    # a line that mixes fuels or units has the records of its other calculations in inputs of their own
+    rows = [r for i, item in trace.inputs.items() if i.split("#", 1)[0] == "activity.total" for r in item.rows or []]
+    if not rows:
         return
-    parts = [r for r in line["step1"]["rows"] if r.get("counted_in_base") is not None]
-    ids = {f"{r['document_id']}/{r['candidate_id'] or i}": r for i, r in enumerate(parts)}
-    for row in item.rows:
+    counted = [r for r in line["step1"]["rows"] if r.get("counted_in_base") is not None]
+    ids = {f"{r['document_id']}/{r['candidate_id']}": r for r in line["step1"]["rows"] if r.get("candidate_id")}
+    ids.update({f"{r['document_id']}/{r['candidate_id'] or i}": r for i, r in enumerate(counted)})
+    for row in rows:
         row.operator = "−" if row.operator == "−" else "+"
         source = ids.get(row.id)
         row.period = None if source is None or row.date_missing else period_text(
@@ -189,15 +191,27 @@ def _output(column: str, value: float, unit: str, **kw: Any) -> Operand:
     return Operand(column=column, value=value, unit=unit, **kw)
 
 
+def _company_share(trace: LineTrace) -> float | None:
+    """The share the company's own total is worked with (the company side of ``results.total``), or None when the
+    line has no company total. A share a reviewer types on the line is Sustentra's side only: the company's stays."""
+
+    for step in trace.steps:
+        for block in step.blocks:
+            if block.id == "results.total" and block.company is not None:
+                return next((_f(t.operand.value) for t in block.company.terms if t.operand.column == "share"), None)
+    return None
+
+
 def _scaled(label: str, quantity: float | None, unit: str, share: float | None, step_ref: str | None,
-            ) -> Operation | None:
-    """``quantity × share``, or None when the quantity or the share is not there."""
+            *, share_input: str | None = "share") -> Operation | None:
+    """``quantity × share``, or None when the quantity or the share is not there. ``share_input``: the input the
+    share is read from (None for a company share that is not the line's own one any more)."""
 
     if quantity is None or share is None:
         return None
     return ops.make_operation([
         Term(None, _output(label, quantity, unit, step_ref=step_ref)),
-        Term("×", Operand(column="share", value=share, unit=None, input_id="share"))], f"{label}_share", unit)
+        Term("×", Operand(column="share", value=share, unit=None, input_id=share_input))], f"{label}_share", unit)
 
 
 def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
@@ -205,11 +219,16 @@ def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
     if share_side is None or isinstance(share_side.value, bool) or not isinstance(share_side.value, (int, float)):
         return []
     share = float(share_side.value) / 100.0  # the operand the Results step's own total uses
+    company_share = _company_share(trace)
+    company_input = "share" if company_share == share else None
     runs = _runs(trace)
     gases = [g for g in GAS_ORDER if g in runs and runs[g][0]]
     if not gases:
         return []
     out: list[TraceBlock] = []
+    # a gas with no fossil run counts 0 for the company too, but only where the company gave figures: never a made-up 0
+    has_company = any(b.company is not None for pair in runs.values() for part in pair for b in part)
+    none_theirs = 0.0 if has_company else None
     totals_mine: list[Term] = []
     totals_company: list[Term] = []
     for gas in gases:
@@ -220,10 +239,10 @@ def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
         fossil = [b for b in emissions if b.id.partition(".")[2] in counted]
         biogenic = [b for b in emissions if b.id.partition(".")[2] not in counted]
         mass = _sum([_value(b.recomputed) for b in fossil]) if fossil else 0.0
-        mass_company = _sum([_value(b.company) for b in fossil]) if fossil else 0.0
+        mass_company = _sum([_value(b.company) for b in fossil]) if fossil else none_theirs
         # a biogenic CO2 run has no Step 4 block: its CO2e is 0 and is reported apart
         co2e = _sum([_value(b.recomputed) for b in gwps]) if gwps else 0.0
-        co2e_company = (_sum([_value(b.company) for b in gwps]) if gwps else 0.0)
+        co2e_company = _sum([_value(b.company) for b in gwps]) if gwps else none_theirs
         label = GAS_LABEL[gas]
         gas_blocks = (
             ("mass", "t", "Mass (mt) (share-adjusted)", mass, mass_company,
@@ -231,16 +250,17 @@ def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
             ("co2e", "t CO2e", "mtCO₂e (share-adjusted)", co2e, co2e_company,
              f"gwp.{gas}" if single and gwps else None))
         for kind, unit, name, mine, theirs, ref in gas_blocks:
+            display = {"sig": 6} if kind == "mass" else {"dp": 2}  # a mass, and an mtCO2e, reads the same in every box
             op = _scaled(kind, mine, unit, share, ref)
-            their_op = _scaled(kind, theirs, unit, share, ref)
+            their_op = _scaled(kind, theirs, unit, company_share, ref, share_input=company_input)
             if op is None:
                 raise ops.TraceError(f"no {kind} for {gas}")
             if their_op is not None:
                 _annotate_result(op, their_op)
             out.append(TraceBlock(
                 f"{BLOCK_PREFIX}{gas}.{kind}", label,
-                [Column(kind, "Mass" if kind == "mass" else "CO₂e", unit), Column("share", "Share"),
-                 Column(f"{kind}_share", name, unit, True, {"sig": 6} if kind == "mass" else {"dp": 2})],
+                [Column(kind, "Mass" if kind == "mass" else "CO₂e", unit, False, dict(display)), Column("share", "Share"),
+                 Column(f"{kind}_share", name, unit, True, dict(display))],
                 recomputed=op, company=their_op, display_name=name))
             if kind == "co2e":
                 totals_mine.append(Term("+" if totals_mine else None,
@@ -254,15 +274,15 @@ def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
             name = f"Biogenic {label} (mt) (share-adjusted)"
             b_mass = _sum([_value(b.recomputed) for b in biogenic])
             b_op = _scaled("biogenic", b_mass, "t", share, f"emissions.{gas}" if single else None)
-            b_theirs = _scaled("biogenic", _sum([_value(b.company) for b in biogenic]), "t", share,
-                               f"emissions.{gas}" if single else None)
+            b_theirs = _scaled("biogenic", _sum([_value(b.company) for b in biogenic]), "t", company_share,
+                               f"emissions.{gas}" if single else None, share_input=company_input)
             if b_op is None:
                 raise ops.TraceError(f"no biogenic mass for {gas}")
             if b_theirs is not None:
                 _annotate_result(b_op, b_theirs)
             out.append(TraceBlock(
                 f"{BLOCK_PREFIX}{gas}.biogenic", f"{label} (biogenic)",
-                [Column("biogenic", "Biogenic mass", "t"), Column("share", "Share"),
+                [Column("biogenic", "Biogenic mass", "t", False, {"sig": 6}), Column("share", "Share"),
                  Column("biogenic_share", name, "t", True, {"sig": 6})],
                 recomputed=b_op, company=b_theirs, display_name=name))
     total = ops.make_operation(totals_mine, "total", "t CO2e")
@@ -276,7 +296,7 @@ def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
     name = total_name(line)
     out.append(TraceBlock(
         TOTAL_BLOCK, name,
-        [Column("co2e_share", "mtCO₂e (share-adjusted)", "t CO2e"), Column("total", "Total (mtCO₂e)", "t CO2e", True,
+        [Column("co2e_share", "mtCO₂e (share-adjusted)", "t CO2e", False, {"dp": 2}), Column("total", "Total (mtCO₂e)", "t CO2e", True,
                                                                            {"dp": 2})],
         recomputed=total, company=their_total, display_name=name))
     return out

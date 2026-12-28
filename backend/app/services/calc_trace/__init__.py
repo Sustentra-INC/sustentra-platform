@@ -60,7 +60,7 @@ def _built(panel: str, line: dict[str, Any], context: dict[str, Any] | None) -> 
         pick = (context or {}).get("source_pick")  # panels other than stationary: the line's source choice
         if pick is not None:
             trace.choices.append(copy.deepcopy(pick))
-        decisions.mark_decidable(trace)
+        decisions.mark_decidable(trace, context)
     return trace
 
 

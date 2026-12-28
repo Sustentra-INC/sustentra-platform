@@ -273,6 +273,8 @@ export interface CalcQuantity {
 }
 
 export interface CalcLineStep2 {
+  /** A stationary line that mixes units or fuels: one conversion each, the first being this one. */
+  runs?: { activity: { quantity: number; unit: string }; from_unit: string; to_unit: string; factor: number; result: { quantity: number; unit: string } }[];
   from_unit: string;
   to_unit: string;
   /** 1 when the unit needs no conversion. */
@@ -288,7 +290,7 @@ export interface CalcLineStep2 {
 
 /** The backend's verdict on a line's difference against the tolerance. */
 /** `awaiting_review`: no recomputed total yet (nothing accepted on the line, or a Methodology choice awaits Accept). */
-export type CalcLineStatus = "within" | "above" | "not_reported" | "awaiting_review";
+export type CalcLineStatus = "within" | "above" | "not_reported" | "awaiting_review" | "negative_activity_total" | "no_factor_in_source";
 
 export interface CalcLineGas {
   gas: CalcGas;
@@ -314,6 +316,8 @@ export interface CalcLineResults {
   /** Sum times the consolidated share. Null as `sum_co2e_t`. */
   total_co2e_t: number | null;
   biogenic_co2_t: number;
+  /** A stationary line only: each gas after the consolidated share. Null while the figures wait. */
+  share_adjusted?: { mass_t: Record<CalcGas, number | null>; co2e_t: Record<CalcGas, number | null>; biogenic_co2_t: number | null } | null;
   company_total_co2e_t?: number | null;
   company_gas_co2e_t?: Record<CalcGas, number | null> | null;
   difference_to_company_t?: number | null;
@@ -339,6 +343,10 @@ export interface CalcLineStep1Row {
   quality?: RecordQualityFlag[];
   /** True when the record has no accepted service period. The server decides; the page never works it out. */
   date_missing?: boolean;
+  /** Whether the record is added or subtracted at its size. */
+  operator?: "+" | "−";
+  /** The calculation of the line the record is in (`step1.runs[].run`); null when it is in none. */
+  run?: number | null;
 }
 
 /** The company's side of a line: its annual activity run through the same steps and factors. */
@@ -363,9 +371,15 @@ export interface CalculationLine {
   /** The facility or vehicle group. */
   label: string;
   facility_id: string | null;
-  consolidated_share_pct: number;
+  /** Null for a facility with no share entered yet: its share-adjusted figures are null too. */
+  consolidated_share_pct: number | null;
+  /** Where the share comes from; "entered" when a reviewer typed it on this line (it is then not the company's share). */
+  consolidated_share_source?: { kind: string };
+  /** A line whose records add up to 0 or less is served without `method`, `step2` and `step3`, with `results` null and a
+   *  Step 1 total that can have no quantity: check them before reading a line that may be one. */
   method: { route: string; equations: Partial<Record<CalcGas, string>> };
-  step1: { rows: CalcLineStep1Row[]; total: CalcQuantity };
+  /** `runs`: the line's calculations, one per fuel or unit; `calculated` is false for one that could not be worked. */
+  step1: { rows: CalcLineStep1Row[]; total: CalcQuantity; runs?: { run: number; calculated: boolean }[] };
   step2: CalcLineStep2;
   step3: { gases: CalcLineGas[] };
   results: CalcLineResults;
@@ -385,6 +399,8 @@ export interface CalculationLine {
   share_unmapped?: boolean;
   recomputed_awaiting?: { reason: string; awaiting: string[]; message: string };
   flags: string[];
+  /** The parts of the line that could not be calculated. `no_factor`: the accepted source has no factor for it. */
+  failed_runs?: CalcLineFailedRun[];
   /** Reviewer decisions on this line's working that were applied or not (only when it has decisions). */
   decisions?: LineDecisions;
   /**
@@ -398,6 +414,13 @@ export interface CalculationLine {
    *  steps, and `records` (how many records it holds). Use `isLockedLine` before reading anything else. */
   locked?: boolean;
   records?: number;
+}
+
+export interface CalcLineFailedRun {
+  /** The reason alone, and the reason with the fuel and unit it is about in front. */
+  why: string;
+  message: string;
+  no_factor?: boolean;
 }
 
 /** A calculation line whose category is not in scope for this engagement: a stub with no numbers to read. */
@@ -877,6 +900,11 @@ export function efSourceRows(result: Pick<Recalculation, "ef_sources_used">): { 
     label: `Emission factors, ${names[key]}`,
     value: (scopes[key] ?? []).map((s) => s.label).join("; ") || "Not calculated",
   }));
+}
+
+/** The GWP set in Claire's words ("IPCC AR6"); null while none is accepted. */
+export function gwpSetName(result: Pick<Recalculation, "gwp_set">): string | null {
+  return result.gwp_set ? `IPCC ${result.gwp_set}` : null;
 }
 
 export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): string {

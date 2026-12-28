@@ -213,7 +213,7 @@
     }
    },
    "decidable": false,
-   "why_not": "the GWP is chosen for the whole engagement on the Methodology page"
+   "why_not": "the GWP is chosen for the whole engagement on Methodology review"
   },
   "ef.CH4": {
    "id": "ef.CH4",
@@ -254,7 +254,7 @@
     }
    },
    "decidable": false,
-   "why_not": "the GWP is chosen for the whole engagement on the Methodology page"
+   "why_not": "the GWP is chosen for the whole engagement on Methodology review"
   },
   "ef.N2O": {
    "id": "ef.N2O",
@@ -295,7 +295,7 @@
     }
    },
    "decidable": false,
-   "why_not": "the GWP is chosen for the whole engagement on the Methodology page"
+   "why_not": "the GWP is chosen for the whole engagement on Methodology review"
   },
   "share": {
    "id": "share",

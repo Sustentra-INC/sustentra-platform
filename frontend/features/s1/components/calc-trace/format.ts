@@ -26,15 +26,45 @@ export function formatNumber(value: number, display?: Display, digits?: number):
   const places = digits ?? decimalsFor(value, display);
   const fixed = display?.dp !== undefined;
   const rounded = Number(value.toFixed(places));
-  return (Object.is(rounded, -0) ? 0 : rounded).toLocaleString("en-US", {
+  const text = Math.abs(rounded).toLocaleString("en-US", {
     minimumFractionDigits: fixed ? places : 0,
     maximumFractionDigits: places,
   });
+  return rounded < 0 ? `−${text}` : text; // the minus sign the operators and the differences are written with
+}
+
+/**
+ * The display of a column whose two cells are read against each other: both with the decimals the longer one needs
+ * ("2,440.76" over "1,857.10"). A column with its own fixed decimals keeps them.
+ */
+export function alignedDisplay(display: Display, ...values: unknown[]): Display {
+  if (display?.dp !== undefined) return display;
+  const numbers = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (numbers.length < 2) return display;
+  return { dp: Math.max(...numbers.map((v) => (formatNumber(v, display).split(".")[1] ?? "").length)) };
+}
+
+/** A consolidated share as the panel writes it: "60%", or "—" for a facility with none entered yet. */
+export function shareText(pct: number | null | undefined): string {
+  return pct === null || pct === undefined ? "—" : `${formatNumber(pct, { sig: 6 })}%`;
 }
 
 /** "t CO2e" reads "t CO₂e"; the wire carries plain ASCII. */
 export function prettyUnit(unit: string | undefined): string {
-  return (unit ?? "").replace(/CO2/g, "CO₂").replace(/CH4/g, "CH₄").replace(/N2O/g, "N₂O");
+  return (unit ?? "").replace(/CO2/g, "CO₂").replace(/CH4/g, "CH₄").replace(/N2O/g, "N₂O").replace(/_/g, " ");
+}
+
+/** "2025-01-31" as "01/31/25"; null when it is not a date. */
+function shortDate(iso: string | null | undefined): string | null {
+  const part = /^\d{2}(\d{2})-(\d{2})-(\d{2})/.exec(iso ?? "");
+  return part ? `${part[2]}/${part[3]}/${part[1]}` : null;
+}
+
+/** A record's Period / Date as the trace writes it: "MM/DD/YY", or "MM/DD/YY – MM/DD/YY"; null when it has no date. */
+export function periodText(start: string | null | undefined, end: string | null | undefined): string | null {
+  const [from, to] = start && end && start > end ? [end, start] : [start, end];
+  const [first, last] = [shortDate(from), shortDate(to)];
+  return first && last && first !== last ? `${first} – ${last}` : (first ?? last);
 }
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);

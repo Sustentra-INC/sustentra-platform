@@ -67,7 +67,7 @@ def line_sums(lines: Iterable[Mapping[str, Any]], counts_toward: str,
 
     out = {gas: 0.0 for gas in calc.GASES} | {"biogenic": 0.0}
     for line in lines:
-        if line.get("counts_toward") != counts_toward:
+        if line.get("counts_toward") != counts_toward or line.get("results") is None:  # a line with no figure: in no total
             continue
         results = (results_of or {}).get(id(line)) or line["results"]
         for gas in calc.GASES:
@@ -211,6 +211,9 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
                 continue
             if market is not None:
                 categories[MARKET] = market
+        entered = _line_gwps([item for item, _ in usable], category)
+        if entered:
+            category = replace(category, details={**category.details, calc.LINE_GWP: entered})
         result = calc.retotal(category, new_lines, ref, [FLAG])
         result.flags = sorted(set(result.flags))
         categories[name] = result
@@ -218,6 +221,20 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
             item.write(tolerance)
             applied.append(item)
     return applied
+
+
+def _line_gwps(items: list[DecidedLine], category: calc.CategoryResult) -> list[dict[str, Any]]:
+    """PRO-114: per line and gas with a GWP a reviewer entered, what it changes in the category's CO2e (before the
+    consolidated share), as the category itself multiplies every line's mass by the GWP of the engagement's set."""
+
+    out: list[dict[str, Any]] = []
+    for item in items:
+        for gas, row in item.figures.rows.items():
+            if "gwp" in row and gas in category.gwp and item.family == "stationary":
+                mass = item.figures.mass_t.get(gas, 0.0)
+                out.append({"line_key": str(item.line["key"]), "gas": gas, "gwp": float(row["gwp"]),
+                            "co2e_t": mass * (float(row["gwp"]) - float(category.gwp[gas]["value"]))})
+    return out
 
 
 def _shift(line: calc.LineResult, item: DecidedLine) -> None:
@@ -243,7 +260,7 @@ def _shift(line: calc.LineResult, item: DecidedLine) -> None:
 
 _LABELS = {"activity.total": "Activity", "distance": "Distance", "fuel_economy": "Fuel economy",
            "hhv": "Site heat content (HHV)", "unit_conversion": "Unit conversion", "cc": "Carbon content", "mass": "Steam by weight",
-           "energy": "Steam as energy", "net_enthalpy": "Net steam enthalpy", "pressure_psig": "Steam pressure",
+           "energy": "Steam as energy", "share": "Consolidated share", "net_enthalpy": "Net steam enthalpy", "pressure_psig": "Steam pressure",
            "condensate_f": "Condensate return temperature", "efficiency": "Boiler thermal efficiency"}
 
 
@@ -252,6 +269,8 @@ def _label(input_id: str) -> str:
         return f"{input_id[3:]} emission factor"
     if input_id.startswith("ef2."):
         return f"{input_id[4:]} emission factor per MMBtu"
+    if input_id.startswith("gwp."):
+        return f"{input_id[4:]} GWP"
     if input_id.startswith("activity.total/"):
         return "Activity (one record)"
     if input_id.startswith("component_gwp."):

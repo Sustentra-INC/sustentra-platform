@@ -50,6 +50,9 @@ export type TraceInputKind =
 /** "×", "÷", "+", "−" (U+2212). */
 export type TraceOpSymbol = "×" | "÷" | "+" | "−";
 
+/** The sign a Step 1 record counts with. */
+export type TraceOperator = Extract<TraceOpSymbol, "+" | "−">;
+
 export type TraceSourceKind =
   | "document"
   | "workbook_cell"
@@ -135,6 +138,14 @@ export interface TraceInputRow {
   company?: TraceSide;
   recomputed?: TraceSide;
   difference?: number;
+  /** A stationary Step 1 record's Period / Date, "MM/DD/YY" or "MM/DD/YY – MM/DD/YY"; absent when the record has no date. */
+  period?: string;
+  /** The record has no accepted date; it still counts. */
+  date_missing?: boolean;
+  /** Whether the record is added or subtracted at its size: always set on a stationary line. */
+  operator?: TraceOperator;
+  /** Who switched `operator`, when and why; present only once a reviewer has. */
+  operator_decision?: TraceDecision;
 }
 
 export interface TraceInput {
@@ -152,7 +163,7 @@ export interface TraceInput {
   rows?: TraceInputRow[];
   /** Whether a reviewer can accept or edit the recomputed value for this line (the POST answers 409 otherwise). */
   decidable?: boolean;
-  /** Why not, when `decidable` is false (e.g. "the GWP is chosen for the whole engagement on the Methodology page"). */
+  /** Why not, when `decidable` is false (e.g. "the GWP is chosen for the whole engagement on Methodology review"). */
   why_not?: string | null;
   /** A default the line uses where nothing is stated yet, until a reviewer decides the input:
    *  "Default: <value> (<source>) · not confirmed". */
@@ -229,6 +240,10 @@ export interface TraceColumn {
   display_unit?: string;
 }
 
+/**
+ * One box of a step. A stationary line's Results holds, per gas, `results.gas.<gas>.mass` and `.co2e` (the gas's figure
+ * × share = its share-adjusted figure), and `results.gas_total`, which adds the share-adjusted CO₂e of the three gases.
+ */
 export interface TraceBlock {
   id: string;
   label: string;
@@ -304,6 +319,8 @@ export interface LineTrace {
   result: TraceResult;
   method_mismatch: boolean;
   flags: string[];
+  /** Stationary lines only: the notes threads of the boxes that are no block of the trace. */
+  box_notes?: Record<"method" | "step3", { notes_key: string | null; notes_count: number }>;
   /** Stationary lines only: the company workbook's values for the line. */
   company_values?: CompanyValue[];
 }
@@ -323,8 +340,10 @@ export type AutomaticFigure = string | { value?: number | string | null; unit?: 
 export interface DecisionEntry {
   target: "choice" | "input";
   id: string;
-  side: "company" | "recomputed" | null;
+  side: "company" | "recomputed" | "operator" | null;
   status: string;
+  /** The value an applied input or operator decision uses. */
+  value?: number | string;
   reason?: string;
   message?: string;
   /** On an applied entry the working does not use as it stands: what counts instead ("held: …", or a fugitive line's
@@ -378,8 +397,11 @@ export function decideChoice(engagementId: string, lineKey: string, choiceId: st
   return api(`${lineBase(engagementId, lineKey)}/choices/${encodeURIComponent(choiceId)}`, { method: "POST", body });
 }
 
-/** POST .../inputs/{input_id}/{side}. An input's row is "<input>/<row id>": its slash stays a path separator. */
-export function decideInput(engagementId: string, lineKey: string, inputId: string, side: "company" | "recomputed", body: InputDecisionBody): Promise<unknown> {
+/**
+ * POST .../inputs/{input_id}/{side}. An input's row is "<input>/<row id>": its slash stays a path separator.
+ * Side "operator" switches a stationary Step 1 record between + and −: an edit with the operator as `value` and a reason.
+ */
+export function decideInput(engagementId: string, lineKey: string, inputId: string, side: "company" | "recomputed" | "operator", body: InputDecisionBody): Promise<unknown> {
   const id = inputId.split("/").map(encodeURIComponent).join("/");
   return api(`${lineBase(engagementId, lineKey)}/inputs/${id}/${side}`, { method: "POST", body });
 }
@@ -401,6 +423,8 @@ export interface CompanyWorkbookLocated {
 
 /** GET .../company-workbook answer: every company value, per line and engagement-wide. */
 export interface CompanyWorkbook {
+  /** The documents read as the company's inventory workbook: what Read workbook starts on. */
+  inventory_workbooks?: string[];
   document_id: string | null;
   located_at: string | null;
   lines: Record<string, CompanyValue[]>;
@@ -448,11 +472,11 @@ export function isWorkbookFile(fileName: string | null | undefined, mimeType?: s
 }
 
 /** The engagement's Excel workbooks (.xlsx, .xlsm, .xls, or a spreadsheet MIME type), from GET /engagements/{id}/documents: what Read workbook can be pointed at. */
-export async function listWorkbookDocuments(engagementId: string): Promise<{ document_id: string; file_name: string }[]> {
-  const res = await api<{ items?: { document_id: string; file_name: string; mime_type?: string | null }[] }>(`/engagements/${encodeURIComponent(engagementId)}/documents`);
+export async function listWorkbookDocuments(engagementId: string): Promise<{ document_id: string; file_name: string; excluded?: boolean }[]> {
+  const res = await api<{ items?: { document_id: string; file_name: string; mime_type?: string | null; set_aside?: string | null }[] }>(`/engagements/${encodeURIComponent(engagementId)}/documents`);
   return (res?.items ?? [])
     .filter((d) => isWorkbookFile(d.file_name, d.mime_type))
-    .map((d) => ({ document_id: d.document_id, file_name: d.file_name }));
+    .map((d) => ({ document_id: d.document_id, file_name: d.file_name, ...(d.set_aside ? { excluded: true } : {}) }));
 }
 
 /** POST .../company-workbook/locate. 404/422: not a workbook of this engagement; 409: no stationary lines or category locked. */
@@ -479,7 +503,7 @@ export interface LineHistoryEntry {
   by: string;
   target: "choice" | "input" | "company";
   id: string;
-  side: "company" | "recomputed" | null;
+  side: "company" | "recomputed" | "operator" | null;
   /** Counts up from 1 per decided box. */
   seq: number;
   /** "accept" | "edit" | "reject" | "revert" (choosing an option is saved as an "edit"). */
