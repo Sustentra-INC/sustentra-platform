@@ -1,5 +1,16 @@
 # Changelog
 
+## Methodology review: row names as the sheet words them (27 Dec 2026, PRO-4, PRO-84)
+
+No migration, no new route. Only `label` words change; field ids, group ids, box ids and stored values do not.
+
+- `consolidation_approach`: "Organizational boundary approach".
+- `exclusion:inventory`: "Facilities, operations and/or emissions sources excluded from this inventory".
+- `exclusion:materiality`: "Sources excluded based on the materiality threshold".
+- `calculation:process`: "Process-specific calculations, including tools or models used".
+- Field `gwp` and group `gwp`: "GWP source". The `set` part of a GWP row: "Assessment report".
+- `entity` rows are still served and accepted with their box; the page no longer draws them.
+
 ## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
 
 No migration, no new route. No calculated figure moves. For a document split between Summary documents and elsewhere, the records elsewhere are now treated as any supporting record:
