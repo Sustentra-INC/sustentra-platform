@@ -626,6 +626,30 @@ function useSignedBy() {
   };
 }
 
+/**
+ * The entries of a box's "Source" list: the line, then its document and page. Two lines that would read the same (one
+ * document, one page) also name what each read, and are numbered if that is the same too.
+ */
+export function sourceOptions(
+  sources: { def: CatalogField; fileName: string; place: string }[],
+  records: Map<string, MethodologyRecord>
+): { value: string; label: string }[] {
+  const named = sources.map((x) => ({ def: x.def, line: itemLabel(x.def), where: `${x.fileName}, ${x.place}` }));
+  const text = (x: (typeof named)[number]) => `${x.line} · ${x.where}`;
+  const repeated = (all: string[], one: string) => all.indexOf(one) !== all.lastIndexOf(one);
+  const plain = named.map(text);
+  const full = named.map((x, i) => {
+    if (!repeated(plain, plain[i])) return plain[i];
+    const value = records.get(x.def.fieldId)?.suggestion?.value;
+    const read = value === undefined ? "" : valueText(value);
+    return read ? `${x.line} · ${read} · ${x.where}` : plain[i];
+  });
+  return full.map((label, i) => ({
+    value: named[i].def.fieldId,
+    label: repeated(full, label) ? `${label} (${full.slice(0, i + 1).filter((l) => l === label).length})` : label,
+  }));
+}
+
 export function FieldRow({
   engagementId,
   groupLabel,
@@ -1624,7 +1648,7 @@ export function BackendMethodologyReview({
                       const hit = sources.find((x) => x.def.fieldId === fieldId);
                       if (hit) onOpenDocument(hit.documentId, hit.at);
                     }}
-                    options={sources.map((x) => ({ value: x.def.fieldId, label: `${itemLabel(x.def)} · ${x.place}` }))}
+                    options={sourceOptions(sources, records)}
                   />
                 ) : null}
                 {followUp ? (
