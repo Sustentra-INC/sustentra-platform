@@ -154,11 +154,13 @@ def test_a_value_in_another_unit_is_refused_not_converted() -> None:
     assert [n["reason"] for n in line["decisions"]["not_applied"]] == ["unit_mismatch"]
 
 
-@pytest.mark.parametrize("input_id", ["gwp.CH4"])  # share and unit_conversion: decidable on a stationary line (PRO-114)
+@pytest.mark.parametrize("input_id", ["gwp.CH4", "share"])
 def test_engagement_wide_inputs_are_not_decided_per_line(input_id: str) -> None:
-    before = line_of(run(gas_store()), GAS_KC)["trace"]
-    line = line_of(run(gas_store(), line_decisions=[
-        event(GAS_KC, f"input|{input_id}|recomputed", "edited", 50.0)]), GAS_KC)
+    """Every panel but the stationary one, where all fields are editable (PRO-114)."""
+
+    before = line_of(run(mixed_store(), grid_regions=REGIONS, vehicle_groups=[GROUP_ROAD]), DIESEL)["trace"]
+    line = line_of(run(mixed_store(), grid_regions=REGIONS, vehicle_groups=[GROUP_ROAD], line_decisions=[
+        event(DIESEL, f"input|{input_id}|recomputed", "edited", 50.0)]), DIESEL)
     assert line["trace"]["result"] == before["result"]
     assert [n["reason"] for n in line["decisions"]["not_applied"]] == ["set_elsewhere"]
 

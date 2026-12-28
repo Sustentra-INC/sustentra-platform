@@ -86,7 +86,7 @@ function traceWithChoices() {
   const opt = (id: string, label: string) => ({ id, label, available: true, required_inputs: [] as string[] });
   t.choices = [
     ...t.choices.map((c) => (c.id === "equation:CH4" ? { ...c, options: (c.options ?? []).map((o) => (o.id === "eq_2" ? { ...o, available: true, why_unavailable: undefined } : o)) } : c)),
-    { id: "unit_conversion", label: "Unit conversion", options: [opt("therm_to_mmbtu", "therms → mmBtu × 0.1"), opt("none", "No conversion × 1")], chosen: "therm_to_mmbtu", chosen_by: "default" },
+    { id: "unit_conversion", label: "Unit conversion", options: [opt("therm_to_mmbtu", "therms → mmBtu · × 0.1"), opt("none", "No conversion · × 1")], chosen: "therm_to_mmbtu", chosen_by: "default" },
     { id: "ef_source", label: "Emission factor source", options: [opt("epa_2025", "2025 GHG Emission Factors Hub"), opt("epa_2024", "EPA GHG Emission Factors Hub 2024")], chosen: "epa_2025", chosen_by: "default" },
     { id: "hhv_source", label: "Heat content source", options: [opt("bill", "Heat content on the bills"), opt("default", "Typical heat content of the emission factor source")], chosen: "default", chosen_by: "default" },
   ];
@@ -95,8 +95,10 @@ function traceWithChoices() {
 }
 const choicePath = (id: string) => `/engagements/ENG-1/calculation-lines/${encodeURIComponent(STATIONARY)}/choices/${encodeURIComponent(id)}`;
 
-async function openStationaryTrace() {
-  responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceWithChoices() };
+async function openStationaryTrace(change: (t: ReturnType<typeof traceWithChoices>) => void = () => {}) {
+  const t = traceWithChoices();
+  change(t);
+  responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: t };
   renderScreen();
   await panel(/Scope 1 › Stationary combustion/);
   fireEvent.click(lineButton());
@@ -110,6 +112,16 @@ async function pick(label: string, value: string, optionLabel: string, reason: s
 }
 
 describe("calculation panels in Verification results", () => {
+  it("widens the drawer for the two step-by-step panels only", async () => {
+    renderScreen();
+    for (const [row, wide] of [[/Natural Gas/, true], [/Diesel Fuel/, true], [/R-410A/, false]] as const) {
+      fireEvent.click((await screen.findAllByRole("button", { name: row }))[0]!);
+      await waitFor(() => expect(document.querySelector(".s1-vw-panel")?.textContent).toMatch(row));
+      expect(document.querySelector(".s1-vw-panel")!.classList.contains("s1-vw-panel--wide")).toBe(wide);
+      fireEvent.click(within(document.querySelector(".s1-vw-panel") as HTMLElement).getByRole("button", { name: /^Close/ }));
+    }
+  });
+
   it("lays the stationary panel out as Claire drew it: figures only, one line per facility", async () => {
     renderScreen();
     const head = await panel(/Scope 1 › Stationary combustion/);
@@ -126,7 +138,7 @@ describe("calculation panels in Verification results", () => {
     expect(row.textContent).toContain("+152.4");
     expect(row.textContent).not.toMatch(/tolerance|Examined/);
     const headers = within(region).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(headers.slice(0, 5)).toEqual(["Fuel", "Facility · unit", "Reported (t CO₂e)", "Recomputed (t CO₂e)", "Difference"]);
+    expect(headers.slice(0, 5)).toEqual(["Fuel", "Facility · unit", "Reported (mtCO₂e)", "Recomputed (mtCO₂e)", "Difference"]);
     expect(headers).not.toContain("Consolidated share");
     expect(headers).not.toContain("Examined");
     expect(within(region).queryByText("Total")).toBeNull();
@@ -187,12 +199,12 @@ describe("calculation panels in Verification results", () => {
     fireEvent.click(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const method = screen.getByRole("region", { name: "Calculation method" });
-    expect(within(method).getByText(/2025 GHG Emission Factors Hub/)).toBeTruthy();
-    expect(within(method).getByText(/equation chosen per gas/)).toBeTruthy();
+    expect(within(method).getByText("EPA stationary combustion guidance (2023)")).toBeTruthy();
+    expect(within(method).getByText("Emissions (mtCO₂e) = Σ per gas [ Fuel × emission factor × GWP ], equation chosen per gas")).toBeTruthy();
 
     const step1 = block("Step 1 · Activity data");
     const headers = within(step1).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(headers).toEqual(["Record", "Company values", "Recomputed (accepted values)"]);
+    expect(headers).toEqual(["Period / Date", "Company values", "Operator", "Recomputed (accepted values)"]);
     expect(headers).not.toContain("Evidence");
     expect(headers).not.toContain("Review");
     // Reading the workbook is one button in the header, not a "+" on every record.
@@ -205,7 +217,7 @@ describe("calculation panels in Verification results", () => {
     const step3 = block("Step 3 · Emissions by gas");
     expect(step3.textContent).toContain("Emission factor source");
     expect(step3.textContent).toContain("GWP set");
-    // CH₄, N₂O and CO₂, each on one row from activity to CO₂e, with its Equation.
+    // CO₂, CH₄ and N₂O, each on one row from activity to CO₂e, with its Equation.
     expect(within(step3).getAllByText("Equation")).toHaveLength(3);
     const ch4 = within(step3).getByRole("table", { name: "Step 3 · CH₄" });
     expect(within(ch4).getAllByRole("columnheader").map((h) => h.textContent)).toContain("CH₄ (mtCO₂e)");
@@ -217,18 +229,20 @@ describe("calculation panels in Verification results", () => {
 
   it("posts the Step 2 unit conversion choice, asking for a reason", async () => {
     await openStationaryTrace();
-    await pick("Unit conversion", "none", "No conversion × 1", "The bills are already in MMBtu.");
+    await pick("Unit conversion", "none", "No conversion · × 1", "The bills are already in MMBtu.");
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(choicePath("unit_conversion"), { method: "POST", body: { action: "choose", option_id: "none", reason: "The bills are already in MMBtu." } })
     );
   });
 
   it("posts a Step 3 Equation choice, and the Emission factor source and Heat content source choices", async () => {
-    await openStationaryTrace();
+    await openStationaryTrace((t) => {
+      t.choices.find((c) => c.id === "equation:CO2")!.chosen = "eq_2"; // a line that uses a heat content, on the typical one
+    });
     const step3 = block("Step 3 · Emissions by gas");
     expect(within(step3).getByText("Emission factor source")).toBeTruthy();
     expect(within(step3).getByText("Heat content source")).toBeTruthy();
-    await pick("CH4 equation", "eq_2", "Eq. 2", "The company used the heat content.");
+    await pick("CH4 equation", "eq_2", "Eq2 · Fuel × HHV × EF", "The company used the heat content.");
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("equation:CH4"), { method: "POST", body: { action: "choose", option_id: "eq_2", reason: "The company used the heat content." } }));
     await pick("Emission factor source", "epa_2024", "EPA GHG Emission Factors Hub 2024", "Last year's edition.");
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("ef_source"), { method: "POST", body: { action: "choose", option_id: "epa_2024", reason: "Last year's edition." } }));
@@ -236,9 +250,88 @@ describe("calculation panels in Verification results", () => {
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("hhv_source"), { method: "POST", body: { action: "choose", option_id: "bill", reason: "The bills print it." } }));
   });
 
-  it("method pill names the backend's method and edition", async () => {
-    await openStationaryTrace();
-    expect(within(block("Calculation method")).getByText(/Energy content × per-MMBtu factor \(Eq\. 1\) · 2025 GHG Emission Factors Hub/)).toBeTruthy();
+  it("asks for the heat content source only where there is one to choose", async () => {
+    type T = ReturnType<typeof traceWithChoices> & { state?: string };
+    const hhv = (t: T) => t.choices.find((c) => c.id === "hhv_source")!;
+    const eq2 = (t: T) => void (t.choices.find((c) => c.id === "equation:CO2")!.chosen = "eq_2");
+    const shown = async (change: (t: T) => void) => {
+      cleanup();
+      await openStationaryTrace(change);
+      return within(block("Step 3 · Emissions by gas")).queryByText("Heat content source") !== null;
+    };
+    expect(await shown(() => {})).toBe(false); // no gas uses a heat content
+    expect(await shown(eq2)).toBe(true); // Eq2 on the typical value while some bills print one
+    expect(await shown((t) => (eq2(t), void (hhv(t).chosen = "bill")))).toBe(false); // it only repeats the value shown
+    expect(await shown((t) => (eq2(t), void (hhv(t).company = "default")))).toBe(false); // the company's own method decides it
+    expect(await shown((t) => void (hhv(t).decision = { status: "accepted", by: "Dana", at: "2026-12-20T10:00:00Z" }))).toBe(true); // saved: it can be reverted
+  });
+
+  it("adds a request about the line from its foot, after Accept (PRO-109)", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    const onSaveAsk = vi.fn();
+    const { view } = renderScreen({ onSaveAsk });
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    const foot = Array.from(document.querySelector(".s1-sp-foot")!.querySelectorAll("button")).map((b) => b.textContent);
+    expect(foot.slice(0, 2)).toEqual(["Accept", "Add to request"]);
+    fireEvent.click(screen.getByRole("button", { name: "Add to request" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("Natural gas");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests?$/ }));
+    await waitFor(() => expect(onSaveAsk).toHaveBeenCalledTimes(1));
+    expect(onSaveAsk.mock.calls[0][0]).toMatchObject({ origin: "calculation_line", lineKey: STATIONARY });
+    expect(await screen.findByText("Added to requests · not yet sent")).toBeTruthy();
+    view.unmount();
+    // A role that can only read has no button.
+    renderScreen({ onSaveAsk, canDecide: false });
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Add to request" })).toBeNull();
+  });
+
+  it("opens the line's data point review from the source of a Step 1 record", async () => {
+    const opened: string[] = [];
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    renderScreen({ onOpenEvidence: (key) => opened.push(key) });
+    await panel(/Scope 1 › Stationary combustion/);
+    fireEvent.click(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    const step1 = block("Step 1 · Activity data");
+    fireEvent.click(within(step1).getAllByRole("button", { name: "650,000.00 therm" })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: /Open in Supporting documents/ }));
+    expect(opened).toEqual([STATIONARY]);
+  });
+
+  it("opens a line whose records add up to 0 or less on every panel, without taking the page down", async () => {
+    const stub = (l: CalculationLine) => {
+      const kept: Record<string, unknown> = { ...l };
+      for (const absent of ["method", "step2", "step3"]) delete kept[absent];
+      return { ...kept, results: null, status: "not_calculated", reason: "negative_activity_total", flags: ["negative_activity_total"], step1: { ...l.step1, total: { quantity: null, unit: null } } };
+    };
+    const lines = LINES.filter((l) => l.counts_toward !== "stationary").map(stub);
+    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: lines };
+    responses.byPath["/reference/recalculation"] = REFERENCE;
+    for (const line of lines as unknown as CalculationLine[]) responses.byPath[traceUrl(line.key)] = { line_key: line.key, trace: null };
+    const store = renderHook(() => useVerificationStore()).result;
+    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
+    const region = await screen.findByRole("region", { name: "Calculation by line" });
+    const heads = within(region).getAllByRole("button", { name: /^Scope \d ›/ });
+    expect(heads.length).toBeGreaterThan(1);
+    let opened = 0;
+    for (const head of heads) {
+      if (head.getAttribute("aria-expanded") !== "true") fireEvent.click(head);
+      const labels = (lines as unknown as CalculationLine[]).map((l) => l.label);
+      for (const row of within(region).getAllByRole("button").filter((b) => labels.includes(b.textContent!.trim()) && b.getAttribute("aria-expanded") === "false")) {
+        fireEvent.click(row);
+        expect(row.getAttribute("aria-expanded")).toBe("true");
+        await waitFor(() => expect(screen.getAllByRole("region", { name: /^Step 1/ }).length).toBeGreaterThan(0));
+        fireEvent.click(row);
+        opened += 1;
+      }
+    }
+    expect(opened).toBeGreaterThanOrEqual(lines.filter((l) => (l as unknown as CalculationLine).scope !== "biogenic").length);
   });
 
   it("keeps Edit company figures on a stationary line, in the Step 1 header", async () => {
@@ -248,7 +341,7 @@ describe("calculation panels in Verification results", () => {
     fireEvent.click(lineButton());
     fireEvent.click(within(block("Step 1 · Activity data")).getByRole("button", { name: "Edit company figures" }));
     const form = screen.getByRole("group", { name: "Company figures · Kent Cannery" });
-    fireEvent.change(within(form).getByLabelText("Company total (t CO₂e)"), { target: { value: "3300" } });
+    fireEvent.change(within(form).getByLabelText("Company total (mtCO₂e)"), { target: { value: "3300" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save company figures" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toMatchObject({ reported_lines: { [STATIONARY]: 3300 } });
@@ -497,7 +590,7 @@ describe("calculation panels in Verification results", () => {
     fireEvent.click(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const step3 = block("Step 3 · Emissions by gas");
-    expect(step3.textContent).toMatch(/GWP set\s*AR5/);
+    expect(step3.textContent).toMatch(/GWP set\s*IPCC AR5/);
     expect(within(step3).queryByRole("button", { name: /GWP set/ })).toBeNull();
   });
 
@@ -580,9 +673,9 @@ describe("company workbook column on the stationary panel (placeholder controls)
   const PDF = { document_id: "DOC-PDF", file_name: "bill.pdf" };
   const located = (extra: Record<string, unknown> = {}) => ({ document_id: "DOC-WB", file_name: "company.xlsx", ai: "used", read_in_part: false, lines: [{ line_key: STATIONARY, found: ["a", "b"], not_found: ["c"], ambiguous: [] }], engagement: { found: ["d"], not_found: [], ambiguous: ["e"] }, ...extra });
 
-  async function open(companyValues: unknown[] | null = values, canDecide = true, source: string | null = "workbook", documents: unknown[] = [WB, PDF], lastDocument: string | null = null) {
+  async function open(companyValues: unknown[] | null = values, canDecide = true, source: string | null = "workbook", documents: unknown[] = [WB, PDF], lastDocument: string | null = null, inventory: string[] = ["DOC-WB"]) {
     responses.byPath[docsPath] = { items: documents };
-    responses.byPath[base] = { document_id: lastDocument, located_at: null, lines: {}, engagement: [] };
+    responses.byPath[base] = { document_id: lastDocument, located_at: null, lines: {}, engagement: [], inventory_workbooks: inventory };
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: { ...traceFixture, company_values: companyValues } };
     const lines = LINES.map((l) => (l.key === STATIONARY ? { ...l, company_source: source } : l));
     responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: lines };
@@ -598,21 +691,28 @@ describe("company workbook column on the stationary panel (placeholder controls)
   const select = (step1: HTMLElement) => within(step1).getAllByLabelText("Company workbook").find((e) => e.tagName === "BUTTON")!;
   const read = (step1: HTMLElement) => within(step1).getByRole("button", { name: "Read workbook" }) as HTMLButtonElement;
 
-  it("lists only the engagement's Excel workbooks by file name, and preselects the only one", async () => {
+  it("lists only the engagement's Excel workbooks by file name, and starts on the inventory workbook", async () => {
     const step1 = await open();
     await waitFor(() => expect(valueOf(select(step1))).toBe("DOC-WB"));
     expect(optionsOf(select(step1)).map((o) => o.label)).toEqual(["company.xlsx"]);
   });
 
-  it("preselects the last read workbook when there are several, and none when it is unknown", async () => {
+  it("starts on the inventory workbook read last, and on nothing when there is none or no telling which", async () => {
     const other = { document_id: "DOC-WB2", file_name: "older.xls" };
-    const step1 = await open(values, true, "workbook", [WB, other], "DOC-WB2");
+    const LOG = { document_id: "DOC-LOG", file_name: "Refrigerant_Log_FY2025.xlsx" };
+    const step1 = await open(values, true, "workbook", [WB, other], "DOC-WB2", ["DOC-WB", "DOC-WB2"]);
     await waitFor(() => expect(valueOf(select(step1))).toBe("DOC-WB2"));
+    // Several never read; only a refrigerant log; a log someone read by mistake.
+    for (const [documents, last, inventory] of [[[WB, other], null, ["DOC-WB", "DOC-WB2"]], [[LOG], null, []], [[LOG], "DOC-LOG", []]] as const) {
+      cleanup();
+      const again = await open(values, true, "workbook", [...documents], last, [...inventory]);
+      await waitFor(() => expect(optionsOf(select(again))).toHaveLength(documents.length));
+      expect(valueOf(select(again))).toBe("");
+      expect(read(again).disabled).toBe(true);
+    }
     cleanup();
-    const again = await open(values, true, "workbook", [WB, other], null);
-    await waitFor(() => expect(optionsOf(select(again))).toHaveLength(2));
-    expect(valueOf(select(again))).toBe("");
-    expect(read(again).disabled).toBe(true);
+    const both = await open(values, true, "workbook", [LOG, WB], "DOC-LOG");
+    await waitFor(() => expect(valueOf(select(both))).toBe("DOC-WB"));
   });
 
   it("says No workbook uploaded, and keeps the picker and Read workbook disabled", async () => {

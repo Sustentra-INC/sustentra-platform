@@ -126,9 +126,11 @@ PART_NAMES = {
 # The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
 # input (a methodology decision), so sign-offs made under the old rules read "changed since signing". A sign-off
 # stored before this part existed has no "rules" and counts as the first version ("").
-# PRO-117: a missing factor leaves the figure and its totals empty; before it, a total left the part out.
-# Before that, 2026-12-24-full-quantity: every record counts in full, whatever the reporting period.
-CALCULATION_RULES_VERSION = "2026-12-27-pro-117-missing-factor"
+# "pro-112-after-117": PRO-112, a stationary line whose accepted records net to 0 or less counts in no total, and a line
+# takes its own GWP, share and conversion; and PRO-117, a missing factor leaves the figure and its totals empty (before it,
+# a total left the part out). Neither side's own version, so sign-offs made between the two read as changed as well.
+# Before both, 2026-12-24-full-quantity: every record counts in full, whatever the reporting period.
+CALCULATION_RULES_VERSION = "2026-12-27-pro-112-after-117"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

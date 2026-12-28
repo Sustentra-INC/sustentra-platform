@@ -21,7 +21,7 @@ from backend.tests.services.calc_trace.test_calc_trace_decisions import line_of
 from backend.tests.services.calc_trace.test_stationary_equations import (
     COAL, COAL_KW, PROPANE, SCHEMA, cc, coal_store, hhv, pick, propane_store, solid_store, worked,
 )
-from backend.tests.services.test_calculation_lines import KC, STL
+from backend.tests.services.test_calculation_lines import KC, STL, FakeStore, _gas
 from backend.tests.services.test_engagement_recalculation_service import _own
 
 # Written from the engine before BE-11a. BE-11b changed only the entries whose facility is below 100%
@@ -260,6 +260,8 @@ def test_a_biogenic_co2_term_stays_zero() -> None:
     assert bio["display_name"] == "Biogenic CO₂ (mt) (share-adjusted)"
     assert _value(bio) == pytest.approx(820.0, rel=1e-12)  # 1,640 t at 50%
     assert _value(bio) == line["results"]["share_adjusted"]["biogenic_co2_t"]
+    # the company gave no figure for the line: its cells are empty, never 0
+    assert [i for i, b in blocks.items() if i.startswith("results.gas") and b.get("company")] == []
     assert bio["columns"][-1]["is_result"] and bio["columns"][-1]["display_unit"] == "mt"
     assert [b for b in blocks if b.startswith("results.gas.CO2")] == [
         "results.gas.CO2.mass", "results.gas.CO2.co2e", "results.gas.CO2.biogenic"]
@@ -267,6 +269,18 @@ def test_a_biogenic_co2_term_stays_zero() -> None:
     assert shaped["mass_t"]["CO2"] == 0.0 and shaped["co2e_t"]["CO2"] == 0.0
     assert shaped["biogenic_co2_t"] == pytest.approx(1640.0 / 2, rel=1e-12)  # reported apart, after the share
     jsonschema.validate(line["trace"], SCHEMA)
+
+
+def test_every_record_of_a_mixed_line_has_its_period_and_operator() -> None:
+    store = FakeStore()
+    store.add_document("A", "CT-S1-FUELQTY", [_gas(750, "2025-01-01", "2025-01-31")])
+    ccf = {**_gas(-1000, "2025-02-01", "2025-02-28"), "activity_quantity": (-1000, "ccf"), "activity_unit": ("ccf", None)}
+    more = {**_gas(3000, "2025-03-01", "2025-03-31"), "activity_quantity": (3000, "ccf"), "activity_unit": ("ccf", None)}
+    store.add_document("B", "CT-S1-FUELQTY", [ccf])
+    store.add_document("C", "CT-S1-FUELQTY", [more])
+    inputs = next(ln for ln in run(store)["calculation_lines"] if ln.get("trace"))["trace"]["inputs"]
+    rows = [(r["period"], r["operator"]) for i, v in inputs.items() if i.startswith("activity.total") for r in v["rows"]]
+    assert sorted(rows) == [("01/01/25 – 01/31/25", "+"), ("02/01/25 – 02/28/25", "−"), ("03/01/25 – 03/31/25", "+")]
 
 
 def _assert_same(got: object, want: object, path: str) -> None:

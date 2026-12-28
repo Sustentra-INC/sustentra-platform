@@ -17,7 +17,8 @@ A decision is shown on the trace here (``with_decisions``) and read into the lin
 ``calc_trace/decisions`` (F3b): an accepted or edited value on the recomputed side is an operand, a pending AI
 suggestion never is. So a value that would reach the arithmetic is checked here first: a number above 0, in the
 input's own unit, on an input a line can decide (the activity, an emission factor, a distance). The GWP, the
-consolidated share, the unit conversion and the grid region are set for the whole engagement: 409.
+consolidated share, the unit conversion and the grid region are set for the whole engagement: 409, except on a
+stationary line, where every field of the panel can be changed for that line (PRO-114).
 
 A decision on a line that no longer exists (deleted or renamed) is kept and listed as orphaned, never applied to
 another line (``split_orphans``).
@@ -464,9 +465,12 @@ def _with_basis(record: dict[str, Any], basis: str | None) -> dict[str, Any]:
 
 def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mapping[str, Any] | None, side: str,
                  action: str, *, value: Any = None, unit: Any = None, reason: Any = None, document_id: Any = None,
-                 actor: Actor, now: datetime, basis: str | None = None, panel: str | None = None) -> dict[str, Any]:
+                 actor: Actor, now: datetime, basis: str | None = None, panel: str | None = None,
+                 switched: bool = False) -> dict[str, Any]:
     """accept (the AI's suggestion) | edit | reject | revert, on one side of an input (or of one of its rows).
-    ``basis`` (``basis_of``): what a recomputed decision replaces, stored with it to tell later when it is stale."""
+    ``basis`` (``basis_of``): what a recomputed decision replaces, stored with it to tell later when it is stale.
+    ``switched`` (``is_switched``): a reviewer's + or − is on this Step 1 record. That switch gives the sign, so an
+    edit keeps the sign the record has without it, and reverting the switch gives that sign back."""
 
     if side == OPERATOR:
         return decide_operator(record, item, row, action, value=value, reason=reason, actor=actor, now=now,
@@ -487,7 +491,9 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
 
     # a refrigerant balance term (P_N ... R_D, or one record of it) may be 0; every other operand is above 0
     # and steam at 0 psig (atmospheric pressure)
-    zero_ok = fugitive.zero_allowed(str(item.get("id") or "")) or steam.zero_allowed(str(item.get("id") or ""))
+    # and a stationary line's consolidated share (Claire: 0% is a valid share under Operational and Financial Control)
+    zero_ok = fugitive.zero_allowed(str(item.get("id") or "")) or steam.zero_allowed(str(item.get("id") or "")) \
+        or (panel == "stationary" and str(item.get("id") or "") == "share")
 
     # One record of Step 1 may be negative (a credit, a correction, a stock change: its operator is "−"), never 0
     step1_record = operand and row is not None and str(item.get("id") or "") == "activity.total"
@@ -521,6 +527,10 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
         return _with_basis(accepted, basis)
     if action == "edit":
         entered = validate(value)
+        if switched and step1_record and not isinstance(entered, str):
+            before = [(record.get("decision") or {}).get("value"), own.get("value") if isinstance(own, Mapping) else None]
+            unswitched = next((v for v in before if isinstance(v, (int, float)) and not isinstance(v, bool)), entered)
+            entered = -abs(entered) if unswitched < 0 else abs(entered)
         numeric_entry = numeric is not False and not isinstance(entered, str)
         own_unit = _unit(label, unit, expected_unit, numeric_entry)
         if side == "recomputed":
@@ -546,6 +556,14 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
     if action == "revert":
         return review_field.revert(record, label, validate, lambda: None, actor, now, extras=EXTRAS)
     raise ReviewInvalid(f"'{action}' is not an action on an input.")
+
+
+def is_switched(events: Iterable[Mapping[str, Any]], line_key: str, target_id: str) -> bool:
+    """Whether a reviewer's + or − is on this Step 1 record (``activity.total/<record>``) of the line."""
+
+    stream = stream_of(INPUT, target_id, OPERATOR)
+    return any(e.get("line_key") == line_key and e.get("stream") == stream and review_field.status_of(e["record"]) == "edited"
+               for e in events)
 
 
 def decide_operator(record: Mapping[str, Any], item: Mapping[str, Any], row: Mapping[str, Any] | None, action: str, *,

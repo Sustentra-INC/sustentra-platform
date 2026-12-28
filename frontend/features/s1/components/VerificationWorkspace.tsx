@@ -204,7 +204,7 @@ export function VerificationWorkspace({
       {selected ? (
         <aside
           ref={panelRef}
-          className={`s1-vw-panel${panelSize.maximized ? " is-maximized" : ""}`}
+          className={`s1-vw-panel${WIDE_ROWS.has(selected.id) ? " s1-vw-panel--wide" : ""}${panelSize.maximized ? " is-maximized" : ""}`}
           aria-label={`${BOX_CRUMB[selected.box]} · ${selected.activity}`}
           style={panelSize.width === null ? undefined : ({ "--vw-panel-w": `${panelSize.width}px` } as CSSProperties)}
         >
@@ -250,6 +250,9 @@ export function VerificationWorkspace({
     </div>
   );
 }
+
+/** V3: Stationary and Mobile combustion open wider, with Source under the calculation until both fit side by side. */
+const WIDE_ROWS: ReadonlySet<string> = new Set(["s1-stationary", "s1-mobile"]);
 
 /* ============================== the panel's width ============================== */
 

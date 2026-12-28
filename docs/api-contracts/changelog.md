@@ -10,6 +10,36 @@ No migration, no new route. No calculated figure moves. For a document split bet
 - Its row in `blocks.summary` adds `summary_record_indexes`.
 - Requests are unchanged: such a document still cannot be replaced by a supporting file.
 
+## Stationary panel, after its review: company share, lines at 0 or less, share of 0, conversions per unit (27 Dec 2026, PRO-112)
+
+No migration, no new route. Totals do not change, except in a stationary category that has a line at 0 or less. There, the other lines' consolidated shares and saved decisions now count.
+
+- With a share entered on a line that has a company figure, the share-adjusted blocks (`results.gas.*`, `results.gas_total`) are served again. The company side is multiplied by the company's own share. Before, all of them were missing.
+- A line at 0 or less (`negative_activity_total`) keeps the company's `reported_total_co2e_t` (was `null`), and `step1.total` has the decisions worked in.
+- Such a line, of any type, at a facility with no share serves `consolidated_share_pct: null` (was 0) and no `trace`. Its `status` stays `negative_activity_total`, and its `decisions` and `step1.total` stay.
+- `share` on a stationary line takes 0. The line then counts 0.
+- `gwp.<gas>` is `decidable: false` with a `why_not` until a GWP set is accepted. Its `stale` message names the two sets.
+- A facility with no share: `company.results.total_co2e_t` is `null` (was 0).
+- An edit of a Step 1 record whose operator was switched keeps the sign the record has without the switch, so reverting the switch gives that sign back.
+- The stationary panel reads `failed_runs[].no_factor` (`why`, `message`): it shows "Not available" with that reason, never a 0 or a filled-in formula (PRO-117's rule).
+- While only the GWP set waits, `results.share_adjusted.mass_t` and the trace's share-adjusted mass blocks are served.
+- A line that mixes fuels or units: one `conversion` block per calculation, and `step2.runs[]` (additive).
+- The masses in `results.gas.*` and `results.gas_total` state their `display`; the numbers are not rounded.
+- `CALCULATION_RULES_VERSION` is `2026-12-27-pro-112-after-117` (it replaces PRO-117's value below): a sign-off made before asks to be looked at again, because a line at 0 or less left the totals without a decision.
+
+## Stationary panel: every field editable, credits on any record, notes per box (27 Dec 2026, PRO-112, PRO-114, PRO-109)
+
+No migration, no new route. Totals do not change, except in a stationary category that has a line at 0 or less. There, the other lines' consolidated shares and saved decisions now count.
+
+- `gwp.<gas>` and `share` of a stationary line are `decidable: true` and take the input decision route. An entered GWP wins over the engagement's set for that line. `why_not` stays where the facility has no share, is outside the boundary, or the line mixes fuels or units.
+- A stationary line whose accepted records add up to 0 or less now carries its `trace` and `decisions` (before: neither), so a record can be marked a credit and switched back. `results` stays `null` and no total counts it. Fixed with it: such a line no longer stops the consolidated share, or the decisions, of the other lines of the category.
+- A biogenic CO2 has no company figure (`company` absent) when the company gave none; it was 0.
+- Every record of a line that mixes fuels or units has its `period` and `operator` (before: only the first calculation's).
+- Trace: `box_notes.method` and `box_notes.step3` (see verification.md).
+- `GET .../company-workbook` gains `inventory_workbooks`.
+- The labels of the `unit_conversion` options read as Claire's sheet writes them: "therms → mmBtu · × 0.1", "No conversion · × 1". Ids and factors are unchanged.
+- The line's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey`.
+
 ## One server count of values, and the accepted boundary approach (27 Dec 2026, PRO-125)
 
 No migration. Additive only.

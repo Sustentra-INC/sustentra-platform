@@ -211,6 +211,11 @@ def _to_metric_tons(value: float, unit: str) -> float:
 # =========================================================================================
 # Shared: totals + GWP
 # =========================================================================================
+# ``CategoryResult.details``: [{line_key, gas, gwp, co2e_t}], what a GWP entered on a calculation line adds to (or takes
+# from) the gas's CO2e over the engagement's set. Only there when a line has one (``line_totals``).
+LINE_GWP = "line_gwp"
+
+
 def _category(category: str, lines: list[LineResult], ref: EmissionFactorReference, gases: tuple[str, ...] = GASES,
               flags: list[str] | None = None, details: dict[str, Any] | None = None,
               gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
@@ -228,6 +233,16 @@ def _category(category: str, lines: list[LineResult], ref: EmissionFactorReferen
         steps.append(Step(f"Total {gas} emissions, in CO2e", f"total {gas} mass x GWP",
                           {"mass": _inp(total_mass[gas], "t"), "GWP": _inp(factor.value, "", factor.source)},
                           total_co2e[gas], "t CO2e"))
+        entered = [e for e in (details or {}).get(LINE_GWP, []) if e["gas"] == gas]
+        if entered:  # PRO-114: lines whose GWP a reviewer entered take theirs, not the set's
+            before = total_co2e[gas]
+            total_co2e[gas] = before + sum(float(e["co2e_t"]) for e in entered)
+            steps.append(Step(f"Total {gas} emissions, in CO2e, with the GWPs entered on calculation lines",
+                              "total + Σ (line mass x (entered GWP - GWP of the set))",
+                              {"total": _inp(before, "t CO2e"),
+                               **{str(e["line_key"]): _inp(float(e["co2e_t"]), "t CO2e", f"GWP {e['gwp']:g} entered on "
+                                                                                       "the line") for e in entered}},
+                              total_co2e[gas], "t CO2e"))
     total = sum(total_co2e.values())
     steps.append(Step(f"Total {category.replace('_', ' ')} emissions, in CO2e",
                       " + ".join(f"{g} in CO2e" for g in gases),

@@ -173,6 +173,16 @@
             }
           }
         },
+        "box_notes": {
+          "type": "object",
+          "description": "Stationary lines only (PRO-112): the Notes thread of each box of the panel that is no block of the trace (Calculation method, Step 3). Added by the trace endpoint and the decision preview only. Counts only, never note text.",
+          "additionalProperties": false,
+          "required": ["method", "step3"],
+          "properties": {
+            "method": {"$ref": "#/$defs/BoxNotes"},
+            "step3": {"$ref": "#/$defs/BoxNotes"}
+          }
+        },
         "unplaced_notes": {
           "type": "array",
           "description": "G2: box notes whose key is not a box of the trace now (a line that goes from one calculation to two, or back). Added by the trace endpoint and the decision preview only. Counts only, never note text.",
@@ -187,6 +197,15 @@
             }
           }
         }
+      }
+    },
+    "BoxNotes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["notes_key", "notes_count"],
+      "properties": {
+        "notes_key": {"type": ["string", "null"]},
+        "notes_count": {"type": "integer", "minimum": 0}
       }
     },
     "EquationBox": {
