@@ -159,8 +159,8 @@ def test_rows_after_a_blank_or_an_unknown_title_on_a_sheet_of_excluded_sites_lea
 def test_a_status_beside_something_that_changes_its_meaning_keeps_the_facility(header: str, value: str) -> None:
     rows = [[*H, "Status", header], [*K, "Included", ""], [*R, "Excluded", value]]
     for name in ("Sites", "Sheet1"):
-        assert names(read({name: rows})) == ([KENT] if header == "Site manager" else [KENT, RENO], [])
-    assert names(read({"Excluded sites": [[*H, header], [*R, value]]})) == ([] if header == "Site manager" else [RENO], [])
+        assert names(read({name: rows})) == ([KENT, RENO], [])
+    assert names(read({"Excluded sites": [[*H, header], [*R, value]]})) == ([RENO], [])
 
 
 @pytest.mark.parametrize("line", [
@@ -236,19 +236,22 @@ def seen(sheets: dict[str, Rows], is_list: bool = True) -> tuple[list[str], list
 
 PLANTED = [KENT, RENO, "Kent JV", "* Kent plant", "As of Right Mall", "Source: Boise", "Warehouse", "Warehouse", "Warehouse", "Office building",
            "Total Wine", "Operating Company Depot", "Building", "Region", "Status", "Included", "1042", "Note: Troy", "End of the Road Depot",
-           "Site 4", "Boise ID", "Quillfern Packaging Troy", "12 Dock Road"]
+           "Prepared by Kent Warehouse", "Page 1 Depot", "Site 4", "Boise ID", "Quillfern Packaging Troy", "12 Dock Road"]
 LINES = [["Note: estimated"], ["As of December 2025"], ["Facility list 2025"], ["Excluded sites"], ["2023 facility list"], ["* leased"],
          ["Prepared by", "J. Smith"], ["Total"], ["Subtotal", "", "3"], ["Total", "", "98032"], ["Total sites: 12"], ["N/A", "1 A St"],
-         ["", "9 Port Way"], ["Quillfern Packaging, Inc."], [], []]
+         ["", "9 Port Way"], ["Quillfern Packaging, Inc."], ["Last updated: 12/31/2025"], ["Reporting period: January 1 - December 31, 2025"],
+         ["Reporting year 2023"], ["Prepared by J. Smith"], ["Approved by: Mary Ann O'Neil"], ["Prepared by Kent"], ["Page 1 of 2"], ["Version 2.1"], [], []]
 HEADERS = [["Site", "Address"], ["Site", "Status"], ["Site name"], ["Facility", "Address", "Joint venture %", "Site manager"], ["Plant", "Address"],
            ["Month", "kWh"], ["Address", "Site"], ["Site", "Address", "", "Site", "Address"], ["Site", "Address", "", "Plant"], ["Site", "Building", "Address"],
            ["Fuel", "Site", "Quantity", "Unit"], ["Contact", "Email", "Phone"], ["Site", "City", "State"], ["Site", "ZIP"], ["Site", "Address", "City", "ZIP"],
            ["Facility", "Address", "Plant", "Plant address"], ["Site", "Address", "City", "Building", "Address", "City"], ["Site", "Address", "Plant name"],
-           ["Site", "Address", "Meter number", "Account number"]]
+           ["Site", "Address", "Meter number", "Account number"], ["Site", "Site manager", "Address", "Facility phone"], ["Site", "Address", "Plant size", "Status"],
+           ["Site", "Address", "Site visit status", "Plant"], ["Site", "Address", "Site manager, Plant"]]
 CELLS = {"Address": ["", "1 A St", "Boise", "2 B Rd", "1 A St, Reno"], "Plant address": ["", "1 A St", "2 B Rd"], "Status": ["", "Active", "Excluded", "Joint venture"],
          "Joint venture %": ["", "50%", "Joint venture"], "City": ["", "Kent", "Reno"], "State": ["", "WA", "Nevada"], "ZIP": ["", "98032", "89501"],
+         "Site manager": ["", "J. Smith", "Kent"], "Facility phone": ["", "555-0100"], "Plant size": ["", "1200"], "Site visit status": ["", "Done"],
          "Meter number": ["", "M-1", "M-2"], "Account number": ["", "4417-1"]}
-NAMES, WHERE = ("Site", "Site name", "Facility", "Plant", "Plant name", "Building"), ("Address", "Plant address", "City", "State", "ZIP")
+NAMES, WHERE = ("Site", "Site name", "Facility", "Plant", "Plant name", "Building", "Site manager, Plant"), ("Address", "Plant address", "City", "State", "ZIP")
 
 
 def planted_in(header: list[str], row: list[str]) -> list[tuple[str, str]]:
@@ -303,6 +306,9 @@ def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int, monkeypatch: p
                 cells = [c for c in sheets[sheet][n - 1] if c]
                 title = len(cells) == 1 and not any(map(any, sheets[sheet][:n - 1]))
                 assert group in (ft.HEADER, ft.TOTAL) and (title and group == ft.HEADER) or cells in [[c for c in known if c] for known in [*HEADERS, *LINES]], sheets
+        named = [f["name"] for g in read_as.values() if not isinstance(g, str) for f in g if "name" in f]
+        assert not any("Kent" in n.split() for n in named) or not any(
+            g == ft.HEADER and sheets[sheet][n - 1] == ["Prepared by Kent"] and any(map(any, sheets[sheet][:n - 1])) for (sheet, n), g in read_as.items()), sheets
         found = facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", "Sites.xlsx", OURS, True), [])
         kinds = [g if isinstance(g, str) else "unread" if g[0].get("unread") else len(g) for g in read_as.values()]
         unclear = found["unread"] - kinds.count("unread")  # a name with no address, for more than one site of another sheet
@@ -352,6 +358,40 @@ def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int, monkeypatch: p
 ])
 def test_the_rows_that_were_lost_are_seen(rows: Rows, listed: list[str], unread: list[str]) -> None:
     assert seen({"Sites": rows}) == (listed, unread)
+
+
+@pytest.mark.parametrize("header", ["Site manager", "Site visit status", "Facility phone", "Plant size", "Plant sq. ft.", "Site type", "Facility ID", "Warehouse supervisor",
+                                    "Location code", "Site lead email", "Building owner"])
+def test_a_column_about_the_site_is_not_a_second_name(header: str) -> None:
+    assert seen({"Sites": [[*H, header], [*K, "Reno"], R]}) == ([KENT, RENO], [])
+
+
+@pytest.mark.parametrize("header", ["Plant", "Plant name", "Location name", "Site manager, Plant", "Site manager name", "Site owner site", "Manager plant", "Former site", "Site partner"])
+def test_a_column_that_may_name_another_site_is_still_unread(header: str) -> None:
+    assert seen({"Sites": [[*H, header], [*K, "Reno"], R]}) == ([RENO], [", ".join([*K, "Reno"])])
+
+
+@pytest.mark.parametrize("line", [
+    "As of December 2025", "As of: 12/31/2025", "Last updated December 1, 2025", "Updated 2025-12-01", "Date: 1 Dec 2025", "Revised 1/5/26", "Reporting year 2025",
+    "Reporting year: FY2025", "Reporting period: January 1, 2025 to December 31, 2025", "Reporting period January - December 2025", "Reporting period 1/1/25 - 12/31/25",
+    "Prepared by J. Smith", "Reviewed by: Mary Ann O'Neil", "Approved by José Smith-Jones", "Version 2.1", "Page 3", "Page 1 of 2"])
+def test_a_note_above_or_between_tables_is_no_gap_and_leaves_the_exclusions_on(line: str) -> None:
+    head, out = [*H, "Status"], [*R, "Out of scope"]
+    for rows in ([["Facility list 2025"], [line], head, [*K, "In scope"], out], [[line], head, [*K, "In scope"], out], [head, [*K, "In scope"], [line], head, out],
+                 [head, [*K, "In scope"], [], ["Excluded sites"], [line], H, R]):
+        found = read({"Sites": rows})
+        assert (names(found), found["unread"]) == (([KENT], [RENO]), 0), rows
+
+
+@pytest.mark.parametrize("line", [
+    "Prepared by Kent Warehouse", "Prepared by Kent", "Prepared by Kent Cannery", "As of Right Mall", "As of December 2025 Troy", "Prepared by the EHS team", "Prepared by Troy Foods LLC",
+    "Prepared by Mary Ann Lee Smith", "Prepared by J. Smith, Troy", "Prepared by", "Reporting year 2023", "Reporting period 1/1/23 - 12/31/23", "Reporting period Troy",
+    "Updated Troy 2025", "Version Troy", "Page 1 Depot", "Date"])
+def test_a_line_that_is_not_wholly_a_note_is_unread_and_leaves_nobody_out(line: str) -> None:
+    head, out = [*H, "Status"], [*R, "Out of scope"]
+    for rows in ([["Facility list 2025"], [line], head, [*K, "In scope"], out], [head, [*K, "In scope"], [line], head, out]):
+        found = read({"Sites": rows})
+        assert (names(found), found["unread_rows"][0]["rows"]) == (([KENT, RENO], []), [line]), rows
 
 
 def test_a_second_sheet_with_a_header_we_do_not_know_is_unread() -> None:

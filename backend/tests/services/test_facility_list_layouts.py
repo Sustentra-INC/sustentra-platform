@@ -90,8 +90,7 @@ def test_a_clear_status_leaves_the_facility_out(header: str, kent: str, reno: st
     ("Included or Excluded?", "E"), ("Excluded?", "No"), ("Excluded?", "FALSE"), ("Excluded?", "Yes, for now"),
 ])
 def test_a_status_about_something_else_or_unclear_keeps_the_facility(header: str, reno: str) -> None:
-    own = "site" in header.lower()  # a header we do not know with "site" in it: the cell may name another one
-    check({"Sites": [[*H, header], [*K, ""], [*R, reno]]}, [KENT] if own else [KENT, RENO], [], int(own))
+    check({"Sites": [[*H, header], [*K, ""], [*R, reno]]}, [KENT, RENO], [])
 
 
 @pytest.mark.parametrize(("headers", "values"), [
@@ -192,7 +191,8 @@ def test_nobody_is_left_out_while_a_row_is_unread() -> None:
 
 
 def test_a_table_not_directly_under_the_heading_is_not_its_table() -> None:
-    check({"Sites": [["Excluded sites"], ["As of December 2025"], H, K]}, [KENT], [], 1)
+    check({"Sites": [["Excluded sites"], ["As of December 2025"], H, K]}, [], [KENT])  # a note between them changes nothing
+    check({"Sites": [["Excluded sites"], ["As of Right Mall"], H, K]}, [KENT], [], 1)
     check({"Sites": [["Excluded sites"], [], H, K]}, [KENT], [])
     check({"Sites": [H, K, ["Excluded sites"], ["North America"], R]}, [KENT, "North America", RENO], [], 1)
 

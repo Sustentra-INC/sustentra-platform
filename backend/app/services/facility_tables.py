@@ -120,6 +120,15 @@ _LEGAL_FORM = frozenset("inc incorporated llc ltd limited corp corporation co pl
 _HARMLESS_NOTE = re.compile(
     rf"^(?:(?:prepared|reviewed|approved|updated|last updated|compiled) (?:by|on)\b.{{0,60}}|source: company records|"
     rf"(?:as of|date:?) (?:{_MONTH} )?(?:\d{{1,2}},? )?(?:19|20)\d{{2}}|page \d+(?: of \d+)?)\.?$")
+# A line around the tables that is wholly a note about the document: a date, the reporting year, who wrote it, a page.
+_DAY = (rf"(?:(?:{_MONTH} (?:\d{{1,2}},? )?|\d{{1,2}} {_MONTH} )?(?:19|20)\d{{2}}|(?:19|20)\d{{2}}-\d{{2}}(?:-\d{{2}})?|"
+        r"\d{1,2}/\d{1,2}/(?:\d{2}){1,2})")
+_DATED_NOTE = re.compile(rf"^(?:(?:as of|last updated|updated|date|revised)\s*:? {_DAY}|(?:version|page)\s*:? \d+(?:\.\d+)*|"
+                         r"page \d+ of \d+)\.?$")
+_PERIOD_NOTE = re.compile(rf"^reporting (?:year|period)\s*:? (?:fy ?)?(?:(?:{_DAY}|{_MONTH}(?: \d{{1,2}})?)\s*(?:-|–|—|to|through)\s*)?"
+                          rf"{_DAY}\.?$")
+_BY_NOTE = re.compile(r"^(?i:prepared|reviewed|approved) (?i:by)\s*:? ((?:[^\W\d_a-z][^\W\d_]*(?:[.'’-][^\W\d_]+)*\.?)"
+                      r"(?: [^\W\d_a-z][^\W\d_]*(?:[.'’-][^\W\d_]+)*\.?){0,2})$")
 _ABOUT_STATUS = re.compile(r"\bstatus|\bscope\b|\bboundary\b|\bexclu|\binclu|\blegend\b|=")
 # A register of something else by site. Its columns are usually unknown too; this is for one whose columns are not.
 _OTHER_SUBJECT = re.compile(
@@ -144,6 +153,10 @@ _WIDE: tuple[tuple[str, re.Pattern[str]], ...] = (
 _PLACES = ("city", "state", "zip", "country")  # the parts of an address in columns of their own, in the order they are written
 # A header with one of these can name another site ("Plant", "Name of depot"), so a cell under one we do not know counts.
 _SITE_WORD = re.compile(_PLACE_WORD.pattern + r"|\b(?:plants?|warehouses?|offices?|stores?|branch(?:es)?|depots?|names?)\b")
+# ... unless it is one place word and what is said about that place: a person, a status or a measure ("Site manager").
+_ABOUT_A_SITE = re.compile(
+    r"^(?:plant|warehouse|office|store|branch|depot|facility|site|location|building|property)(?: (?:manager|supervisor|lead|"
+    r"owner|operator|contact|phone|email|visit|status|type|size|area|sq ft|headcount|employees|code|id|number|notes|comments))+$")
 _ADDRESS_HEADER = re.compile(r"\baddress\b|^street(?: name)?$")
 _PERCENT = re.compile(r"^(\d{1,3}(?:\.\d+)?)\s*(%?)$")
 # What a facility's name does not have in a table the strict check understands: a mark, a colon, a word of an explanation.
@@ -261,6 +274,26 @@ def _known_title(text: str, inventory: Inventory | None) -> bool:
     return all(w in known for w in label.split())
 
 
+def _signed_by(text: str) -> str:
+    """The person of a line that is only "Prepared by J. Smith", as compared; "" for any other line, or for a name with a
+    word for a place or a company in it."""
+
+    found = _BY_NOTE.match(clean(text))
+    name = _label(found.group(1)) if found else ""
+    return "" if _SITE_WORD.search(name) or (_TITLE_WORDS | _LEGAL_FORM) & set(name.split()) else name
+
+
+def _is_note(text: str, inventory: Inventory | None) -> bool:
+    """Whether a line is wholly a note about the document. The reporting year of another inventory is not: the list may be
+    of that year."""
+
+    said = key_of(text)
+    if _PERIOD_NOTE.match(said):
+        years = {*_YEAR.findall(said), *(f"20{y}" for y in re.findall(r"/(\d\d)(?![\d/])", said))}
+        return not inventory or not inventory.years or years <= set(inventory.years)
+    return bool(_DATED_NOTE.match(said) or _signed_by(text))
+
+
 def _known_file(file_name: str, inventory: Inventory | None) -> bool:
     """Whether a file is not named after something else or another year, whatever its sheets are called."""
 
@@ -281,7 +314,8 @@ def _understood(grid: Grid, sheet: str, file_name: str, inventory: Inventory | N
     tables: list[_Table] = []
     table: _Table | None = None  # the one the next row belongs to: a blank row, a line of text or a header ends it
     columns: dict[int, tuple[str, str]] | None = None  # of the last header: a heading may be followed by rows alone
-    heading: str | None = None  # the line directly above
+    heading: str | None = None  # the line directly above, notes aside
+    at = 0  # its row
     last = 0
     for number in grid.rows(sheet):
         row = grid.row(sheet, number)
@@ -290,11 +324,14 @@ def _understood(grid: Grid, sheet: str, file_name: str, inventory: Inventory | N
         last = number
         if header := _strict_columns(row):
             out = heading is not None and bool(_OUT_HEADING.match(key_of(heading)))
-            table, columns, heading = _Table(header, out or (sheet_out and not tables), number - 1 if out else 0), header, None
+            table, columns, heading = _Table(header, out or (sheet_out and not tables), at if out else 0), header, None
             tables.append(table)
         elif len(row) == 1 and not (table and len(table.columns) == 1 and not _is_heading(row[0].text)):
             text = key_of(row[0].text)
-            table, heading = None, None
+            table = None
+            if _is_note(row[0].text, inventory):
+                continue
+            heading = None
             if _HARMLESS_NOTE.match(text) and not _ABOUT_STATUS.search(text):
                 continue
             title_of = Inventory() if inventory is None and tables else inventory  # below a table, only a known title
@@ -303,13 +340,13 @@ def _understood(grid: Grid, sheet: str, file_name: str, inventory: Inventory | N
                     return None
                 if _PLACE_WORD.search(text):
                     sheet_out = False  # a title about sites of its own: the sheet's name does not speak for what follows
-            heading = text
+            heading, at = text, number
         else:
             if table is None:
                 if heading is None or columns is None:  # rows with neither a header nor a heading above them
                     return None
                 out = bool(_OUT_HEADING.match(heading))
-                table, heading = _Table(columns, out, number - 1 if out else 0), None
+                table, heading = _Table(columns, out, at if out else 0), None
                 tables.append(table)
             if _heads_columns(row) or not _strict_row(table, row):
                 return None
@@ -440,14 +477,21 @@ def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: In
     source = {"document_id": document_id, "file_name": file_name}
     out: dict[tuple[str, int], str | list[dict[str, Any]]] = {}
     unclear = False
-    for sheet in grid.sheets:
-        rows = {number: grid.row(sheet, number) for number in grid.rows(sheet)}
-        read = _read_sheet(rows, sheet, source, left_out, headings, inventory, is_list)
+    sheets = {sheet: {number: grid.row(sheet, number) for number in grid.rows(sheet)} for sheet in grid.sheets}
+    reads = {sheet: _read_sheet(rows, sheet, source, left_out, headings, inventory, is_list) for sheet, rows in sheets.items()}
+    names = {f" {_label(f['name'])} " for read in reads.values() for group in read.values() if not isinstance(group, str) for f in group}
+    for sheet, rows in sheets.items():
+        read = reads[sheet]
+        for number in list(rows)[1:]:  # "Prepared by Kent" on a list with a Kent Cannery may name the site
+            by = f" {_signed_by(rows[number][0].text)} " if len(rows[number]) == 1 and read.get(number) == HEADER else " "
+            if by.strip() and any(by in name or name in by for name in names):
+                del read[number]
         if is_list or read or any(len(row) > 1 and any(_ADDRESS_HEADER.search(_label(c.text)) for c in row) for row in rows.values()):
             for number, row in rows.items():
                 out[(sheet, number)] = read.get(number) or [unread_row(", ".join(c.text for c in row), source)]
         # A title that says something we do not know can limit what the statuses are about: then they leave nobody out.
         unclear = unclear or any(group == HEADER and len(rows[n]) == 1 and not _strict_columns(rows[n])
+                                 and not _is_note(rows[n][0].text, inventory)
                                  and not _plain_line(rows[n][0].text, inventory) for n, group in read.items())
     for group in out.values() if unclear else ():
         for entry in group if not isinstance(group, str) else ():
@@ -523,11 +567,11 @@ def _is_column_name(text: str) -> bool:
 
 
 def _may_name_a_site(cell: Cell) -> bool:
-    """A header we do not know with a word for a site or "name" in it. "Site contact" is known: a contact."""
+    """A header we do not know with a word for a site or "name" in it. "Site contact" is known: a contact, not a site."""
 
     label = _label(cell.text)
     other = " ".join(_SITE_WORD.sub(" ", label).split())
-    return bool(_SITE_WORD.search(label)) and not (_wide_kind(cell) or other in _OTHER_HEADERS or any(
+    return bool(_SITE_WORD.search(label)) and not (_wide_kind(cell) or _ABOUT_A_SITE.match(label) or other in _OTHER_HEADERS or any(
         p.match(label) for _, p in _COLUMNS) or re.search(r"\b(?:id|no|number|type|code)$", label))
 
 
@@ -593,12 +637,12 @@ def _read_sheet(rows: dict[int, list[Cell]], sheet: str, source: Mapping[str, An
     """The rows of a sheet that are understood. A row that is not in the answer is unread."""
 
     heads: set[int] = set()  # rows that can be a facility table's header
-    titles: set[int] = set()  # lines with such a header below them
+    titles: set[int] = set()  # titles and notes with such a header below them
     below = False
     for number, row in reversed(rows.items()):
         if _wide_columns(row, sheet, is_list):
             heads.add(number)
-        elif below and _is_title(row, inventory):
+        elif below and (_is_title(row, inventory) or (len(row) == 1 and _is_note(row[0].text, inventory))):
             titles.add(number)
         below = number in heads or (below and len(row) == 1)
     titles |= {n for n in list(rows)[:1] if heads and len(rows[n]) == 1 and n not in heads}  # the sheet's own title
