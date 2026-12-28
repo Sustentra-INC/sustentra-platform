@@ -1529,8 +1529,8 @@ def _read_of(decision: dict[str, Any], trail: dict[str, Any] | None) -> dict[str
     """The earlier read a decision was made on. None when that is the latest read; ``{}`` when it cannot be told.
 
     The decision names the read its page showed (``READ_AT``, taken only when it is a read of this document). One
-    saved without it was made on the last read stored before it, if that read has its value where the page showed it,
-    and else on the newest read that does."""
+    saved without it was made on the last read stored before it, if that read has its value where the page showed it and
+    on the same record, and else on the newest read that does."""
 
     if trail is None:
         return None
@@ -1544,14 +1544,15 @@ def _read_of(decision: dict[str, Any], trail: dict[str, Any] | None) -> dict[str
         if not trail["earlier"] or made is None:
             return None  # one stored read: the decision was made on it, also if it is older
         timed = next((r for r in reversed(reads) if (at := _when(r["at"])) is not None and at <= made), None)
-        place = place_of_value(snapshot)
+        place, key = place_of_value(snapshot), record_key_of(snapshot)
 
         def shows(read: dict[str, Any]) -> bool:
             return any(isinstance(i, dict) and str(i.get("candidate_id")) == str(decision.get("candidate_id"))
-                       and place_of_value(i) == place for i in read["items"])
+                       and place_of_value(i) == place and record_key_of(i) == key for i in read["items"])
 
-        # nothing to look for: no place, or one the reviewer marked for a value the read did not find
-        if place is None or ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or []):
+        # a fuel or unit read from a column header has the same place on every record: its record's key tells them apart
+        # nothing to look for: neither, or a place the reviewer marked for a value the read did not find
+        if (place is None and key is None) or ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or []):
             found = timed
         elif timed is not None and shows(timed):
             found = timed
