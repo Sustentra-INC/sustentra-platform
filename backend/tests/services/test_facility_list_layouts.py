@@ -458,6 +458,23 @@ def test_an_exclusion_with_a_reason_we_do_not_know_keeps_the_facility_and_is_unr
         assert names_of(after({}, sheets, exclusions=f"Reno Depot ({reason})")) == ([KENT, BOSTON], [RENO])
 
 
+def test_exclusions_written_as_sentences_leave_out_the_facility_they_explain() -> None:
+    """Sustentra's AI writes the item as the company's own sentence (PRO-142)."""
+
+    sheets = {"Sites": [[*H, "Status"], ["Kent", "a", "Excluded"], ["Kent Plant", "b", "Excluded"], [*B, "Included"]]}
+    def out(text: str) -> list[str]:
+        return [e["name"] for e in after({}, sheets, exclusions=text)["excluded"]]
+    leased = "Kent Plant is leased to a tenant that controls its operations"
+    for text in (leased, f"{leased}.", f"The {leased} and is excluded.", f"{leased} and is out of scope.",
+                 "Kent Plant is outside the organizational boundary and is not included.", f"Troy (sold); {leased}"):
+        assert out(text) == ["Kent Plant"], text
+    assert out(f"{leased}. Kent was closed before the reporting year.") == out(f"Kent (sold); {leased}") == ["Kent", "Kent Plant"]
+    for text in (f"{leased}, but its boiler is included.", f"{leased}. Its boiler is included.", f"{leased} from June 2025.",
+                 "Kent Plant is leased to a tenant, and we run it.", "Kent Plant is not leased to a tenant.",
+                 "Kent Plant is leased to a tenant that controls its operations and is included.", f"Half of {leased}."):
+        assert out(text) == [], text
+
+
 def test_exclusions_that_do_not_name_a_facility_leave_it_in() -> None:
     sheets = {"Sites": [[*H, "Status"], ["Kent", "a", "Excluded"], ["Kent Plant", "b", "Excluded"], [*B, "Included"]]}
     listed = after({}, sheets, exclusions="None")

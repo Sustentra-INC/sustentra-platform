@@ -35,7 +35,7 @@ from backend.app.services import facility_choices
 from backend.app.services import facility_identifiers as ids
 from backend.app.services.calc_trace.electricity import facility_region
 from backend.app.services.calculation_lines import facility_anchor_id, slug
-from backend.app.services.facility_tables import KNOWN_REASONS, clean, differing_repeats, key_of, row_of, says_in, unread_row
+from backend.app.services.facility_tables import KNOWN_REASONS, clean, differing_repeats, key_of, row_of, says_in, says_why_out, unread_row
 from backend.app.services.reviewed_evidence import place_of, same_address, with_address, without_address
 
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
@@ -225,8 +225,8 @@ def excluded_text(excluded: Iterable[Mapping[str, Any]]) -> str:
 def _said_excluded(rows: Sequence[Mapping[str, Any]], exclusions: str | None) -> tuple[set[str], list[dict[str, Any]]]:
     """Of the facilities the company leaves out, those the exclusions item names or will name: a facility is never both
     out of the list and unnamed there. ``exclusions``: the item's text when it is not this list's to write. It names a
-    facility only as a whole entry between semicolons, ``Name`` or ``Name (reason)`` with a reason we know: "Reno (still
-    counted)" could not be read, and is the second answer."""
+    facility only as a whole entry between semicolons, ``Name``, ``Name (reason)`` with a reason we know, or the sentences
+    ``says_why_out`` knows, as the AI writes them: "Reno (still counted)" could not be read, and is the second answer."""
 
     if exclusions is None:
         taken: list[Mapping[str, Any]] = []
@@ -244,6 +244,8 @@ def _said_excluded(rows: Sequence[Mapping[str, Any]], exclusions: str | None) ->
                 said.add(key_of(named[1]))
             else:
                 unread.append(unread_row(entry, {}))
+        else:
+            said |= says_why_out(entry, names)
     return said, unread
 
 
