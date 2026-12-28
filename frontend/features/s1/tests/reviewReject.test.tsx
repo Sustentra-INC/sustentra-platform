@@ -381,3 +381,11 @@ describe("a value the document's record leaves out (PRO-101)", () => {
     expect(screen.getAllByText(/2024/).length).toBeGreaterThan(0);
   });
 });
+
+describe("PRO-51: an open card says who read the value once", () => {
+  it("has the record's line, and not the grey label above it too", () => {
+    render(<Harness initial={valuesOf([candidate("supplier_name", "Meridian")])} />);
+    expect(screen.getByText(/^System read · /)).toBeInTheDocument();
+    expect(screen.queryByText("Read by system rules")).toBeNull();
+  });
+});

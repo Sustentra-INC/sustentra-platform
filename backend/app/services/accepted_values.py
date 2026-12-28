@@ -16,6 +16,7 @@ from backend.app.services import document_record as rec
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.calc_trace.panel_shape import period_text
 from backend.app.services.document_total import Accept
+from backend.app.services.engagement_setup import initials_of_signer
 from backend.app.services.reviewed_evidence import ReviewedRecord
 
 COLUMNS = ("period_date", "activity_quantity", "other_values", "description", "source", "accepted_by")
@@ -52,7 +53,7 @@ def _with_source(pair: dict[str, Any] | None, field_name: str | None, place_of: 
 
 
 def row_of(document_id: str, file_name: str | None, source: Any, accept: Accept,
-           place_of: Any = lambda _field: None) -> dict[str, Any]:
+           place_of: Any = lambda _field: None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     draft = accept.record
     if draft["date_kind"] == rec.DATE:
         period = period_text(draft.get("date"), draft.get("date"))
@@ -81,7 +82,7 @@ def row_of(document_id: str, file_name: str | None, source: Any, accept: Accept,
         "other_values": others,
         "description": draft.get("description") or None,
         "source": {"document_id": document_id, "file_name": file_name, **source},
-        "accepted_by": {"name": accept.by, "at": accept.at},
+        "accepted_by": {"name": accept.by, "initials": initials_of_signer(settings, accept.by, accept.initials), "at": accept.at},
     }
 
 
@@ -107,7 +108,8 @@ def columns_of(rows: list[dict[str, Any]]) -> list[str]:
     return out
 
 
-def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], source_of: Any, place_of: Any = None) -> dict[str, Any]:
+def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], source_of: Any, place_of: Any = None,
+                    settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """``on_line``: (document, the records of it on the line). One row for each Accept that holds on a record of the line:
     a document's accepted total, or its record's own values. A document whose accepted record is on another line has no
     row here: each line shows only its own values (sheet, Supporting Documents). ``source_of(record)``: where the
@@ -123,6 +125,6 @@ def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], source_of: 
                 continue
             seen.add((doc.document_id, accept.record_index))
             rows.append(row_of(doc.document_id, doc.document.get("file_name"), source_of(mine), accept,
-                               (lambda name, rec_=mine, d=doc: place_of(d, rec_, name)) if place_of else (lambda _n: None)))
+                               (lambda name, rec_=mine, d=doc: place_of(d, rec_, name)) if place_of else (lambda _n: None), settings))
     rows.sort(key=sort_key)
     return {"columns": columns_of(rows), "rows": rows}

@@ -63,7 +63,7 @@ def test_one_row_per_accepted_record_sorted_by_period_with_the_sheets_columns() 
     assert second["description"] == "Winter bill"
     assert first["source"] == {"document_id": "BILL-A", "file_name": "BILL-A.pdf",
                                "candidate_id": "BILL-A:1:activity_quantity", "page": 1, "sheet": None, "cell": None}
-    assert first["accepted_by"] == {"name": "Ana Reyes", "at": "2025-04-02T10:00:00Z"}
+    assert first["accepted_by"] == {"name": "Ana Reyes", "initials": "AR", "at": "2025-04-02T10:00:00Z"}
     assert "days" not in first and set(first) == {"period_date", "activity_quantity", "other_values", "description",
                                                   "source", "accepted_by"}
 
@@ -176,3 +176,26 @@ def test_the_line_history_lists_a_value_the_reviewer_added_with_who_and_when() -
     assert schedule is not None
     added = [h for h in schedule["history"] if h["action"] == "added"]
     assert len(added) == 1 and added[0]["actor_name"] and added[0]["at"] == "2025-04-02T10:00:10Z"
+
+
+def test_pro_76_initials_are_the_ones_from_setup() -> None:
+    """By the signer's e-mail or name in the Setup team, else worked from the name."""
+
+    store = _store(("BILL-A", _gas(310, "2025-01-16", "2025-02-15")), ("BILL-B", _gas(280, "2025-02-16", "2025-03-15")))
+    decisions = {
+        "BILL-A": _signed(store, "BILL-A", _draft(store, "BILL-A", "2025-01-16", "2025-02-15", 310), by="Ana Reyes"),
+        "BILL-B": _signed(store, "BILL-B", _draft(store, "BILL-B", "2025-02-16", "2025-03-15", 280),
+                          by="casey.quinn@acme.test"),
+    }
+    for rows in store.reviews.values():
+        for row in rows:
+            row["reviewer_id"], row["reviewed_at"] = "ana@acme.test", "2025-04-02T10:00:00Z"
+    team = [{"name": "Ana Reyes", "email": "ana@acme.test", "initials": "AMR"}, {"name": "C. Q.", "email": "casey.quinn@acme.test", "initials": "KQ"}]
+    schedule = _tree_service(store).schedule(_engagement(engagementTeam=team), _own, GAS_KC, decisions,
+                                             name_of=lambda _login: "Ana Reyes")
+    assert schedule is not None
+    assert [r["accepted_by"]["initials"] for r in schedule["accepted_values"]["rows"]] == ["AMR", "KQ"]
+    saved = [r["saved_by"] for r in schedule["rows"] if r["saved_by"]]
+    assert saved and all(set(s) == {"name", "initials", "at"} for s in saved)
+    people = [h for h in schedule["history"] if h["actor_name"] == "Ana Reyes"]
+    assert people and {h["actor_initials"] for h in people} == {"AMR"}

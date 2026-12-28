@@ -509,8 +509,8 @@ export interface UncountedValues {
 export const UNCOUNTED_REASON: Record<UncountedReason, string> = {
   not_on_a_line: "not on a calculation line yet",
   awaiting_reread: "moved onto a line of another type and not read as that type yet",
-  no_vehicle_group: "no vehicle group set up",
-  fuel_shared_by_vehicle_groups: "more than one vehicle group uses the fuel, so none was chosen",
+  no_vehicle_group: "not on a calculation line yet",
+  fuel_shared_by_vehicle_groups: "not on a calculation line yet",
   facility_not_in_setup: "facility not in Methodology review",
   identifier_on_several_facilities: "the account or meter number is listed on more than one listed facility",
   facility_ambiguous: "more than one listed facility matches the name or address",
@@ -527,8 +527,8 @@ export function uncountedHint(reason: UncountedReason, records: number): string 
     not_on_a_line: `Place ${it} in Supporting documents.`,
     awaiting_reread: "Re-read in Supporting documents.",
     no_calculation_line: "Answer the fuel or energy type question in Supporting documents.",
-    no_vehicle_group: `Add ${it} in Engagement setup.`,
-    fuel_shared_by_vehicle_groups: "Choose the vehicle group in Supporting documents.",
+    no_vehicle_group: `Place ${it} in Supporting documents.`,
+    fuel_shared_by_vehicle_groups: `Place ${it} in Supporting documents.`,
     facility_not_in_setup: `Add ${it} in Methodology review.`,
     identifier_on_several_facilities: `Choose the facility in Supporting documents (${one ? "its" : "their"} account or meter number is on more than one facility in Methodology review).`,
     facility_ambiguous: "Choose the facility in Supporting documents.",
@@ -1113,7 +1113,7 @@ export const FLAG_NOTE: Record<string, string> = {
   service_period_reversed: "A bill's service period ends before it starts; all of it was counted.",
   biogenic_co2_reported_separately: "Biomass CO₂ is reported separately as biogenic, not in the total.",
   ch4_n2o_need_vehicle_groups:
-    "No usable vehicle group, so CH₄ and N₂O are not calculated.",
+    "CH₄ and N₂O are not calculated.",
   ch4_n2o_need_vehicle_data:
     "CH₄ and N₂O are not calculated for some records.",
   model_year_newer_than_table:
@@ -1558,7 +1558,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
     } else if (category) {
       const docs = (category.details.inputs ?? []).reduce((n, i) => n + i.documents.length, 0);
       const vehicles = category.flags.includes("ch4_n2o_need_vehicle_groups")
-        ? " CH4 and N2O are not included for every fuel: no usable vehicle group."
+        ? " CH4 and N2O are not included for every fuel."
         : category.flags.includes("ch4_n2o_need_vehicle_data")
           ? " CH4 and N2O are not calculated for some records."
           : "";

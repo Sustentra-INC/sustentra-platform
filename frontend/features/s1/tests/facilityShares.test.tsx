@@ -132,7 +132,7 @@ describe("The company's facility list (PRO-121)", () => {
   it("a facility can be added before the Accept, with no name yet and the cursor in it", () => {
     const saved = vi.fn();
     render(<Pending onAccept={() => {}} onSaved={saved} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add a facility" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add facility" }));
     const names = screen.getAllByLabelText("Facility name") as HTMLInputElement[];
     expect(names.map((n) => n.value)).toEqual(["Kent Cannery", "Kent Plant", ""]);
     expect(document.activeElement).toBe(names[2]);
@@ -191,7 +191,7 @@ describe("An accepted company list (PRO-121)", () => {
     expect((screen.getByLabelText("Facility name") as HTMLInputElement).readOnly).toBe(false);
     expect((screen.getByLabelText("Share (Equity Share), Kent Cannery") as HTMLInputElement).readOnly).toBe(false);
     expect(screen.getByRole("button", { name: "Remove Kent Cannery" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add a facility" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add facility" })).toBeTruthy();
   });
 
   it("does not show the address, account or meter numbers", () => {

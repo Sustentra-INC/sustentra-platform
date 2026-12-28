@@ -1,6 +1,6 @@
 /** The sign-off stamp's words: "Accepted by CQ · 12/27/26, 2:41 PM" (sheet, Accept). */
 
-/** A person's initials. A person with no name is known by an email, which is never shown: its first letter stands. */
+/** Initials worked from the name, only for a server that sends none (the stamp shows Setup's). A person with no name is known by an email, which is never shown: its first letter stands. */
 export function stampInitials(name: string): string {
   const words = name.split("@")[0].split(/[\s._-]+/).filter(Boolean);
   const first = words[0]?.[0] ?? "";
