@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,8 +34,17 @@ def _served(client: TestClient, fuel: str = "distillate") -> tuple[dict[str, Any
     return line, client.get(f"{LINES}/lines/{line['key']}/trace").json(), scope1
 
 
+def _id(client: TestClient, key: str, name: str, unit: str = "") -> str:
+    """The input's id on the line: on a line of several parts (PRO-128) it names its part (``hhv#<fuel>.gal``)."""
+
+    inputs = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]["inputs"]
+    found = name if name in inputs else next(
+        (i for i in inputs if i.startswith(f"{name}#") and i.endswith(unit)), name)
+    return quote(found, safe="")  # "#" would end the URL
+
+
 def _enter(client: TestClient, key: str, value: Any, unit: str = "MMBtu/gal") -> Any:
-    return client.post(f"{BASE}/{key}/inputs/hhv/recomputed", json={
+    return client.post(f"{BASE}/{key}/inputs/{_id(client, key, 'hhv', '.gal')}/recomputed", json={
         "action": "edit", "value": value, "unit": unit, "reason": "supplier's certificate"})
 
 

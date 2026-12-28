@@ -39,6 +39,7 @@ from typing import Any
 from backend.app.reference.emission_factor_loader import (
     DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference,
 )
+from backend.app.services.calc_trace.parts import plain
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.recalculation_lines import DecidedLine
 from backend.app.services.share_totals import scaled
@@ -231,9 +232,14 @@ def _per_run(item: DecidedLine) -> list[DecidedLine]:
 
     if not item.figures.runs:
         return [item]
+    # (PRO-128: a part of a line, with its own biogenic CO2, GWPs entered and decisions)
     return [replace(item, sub=sub, activity=mwh, line={"key": item.line["key"],
-                                                       "results": {"mass_t": mass, "biogenic_co2_t": 0.0}},
-                    figures=replace(item.figures, mass_t=run["mass_t"], activity=run["mwh"], biogenic_co2_t=0.0))
+                                                       "results": {"mass_t": mass,
+                                                                   "biogenic_co2_t": run.get("biogenic_before", 0.0)}},
+                    figures=replace(item.figures, mass_t=run["mass_t"], activity=run["mwh"],
+                                    biogenic_co2_t=run.get("biogenic_co2_t", 0.0), runs=[run],
+                                    rows=run.get("rows", item.figures.rows)),
+                    decided=replace(item.decided, applied=run["applied"]) if "applied" in run else item.decided)
             for (sub, mass, mwh), run in zip(item.runs, item.figures.runs, strict=True)]
 
 
@@ -250,6 +256,8 @@ def _line_gwps(items: list[DecidedLine], category: calc.CategoryResult) -> list[
                          "co2e_t": mass * (float(row["gwp"]) - float(category.gwp[gas]["value"]))}
                 if item.figures.part is not None:  # PRO-97: of two parts, at the decided one's share
                     entry["share_pct"] = item.figures.part.row_share_pct
+                elif item.figures.runs:  # PRO-128: one part of the line, at its share
+                    entry["share_pct"] = item.figures.runs[0]["share"]
                 out.append(entry)
     return out
 
@@ -282,6 +290,7 @@ _LABELS = {"activity.total": "Activity", "distance": "Distance", "fuel_economy":
 
 
 def _label(input_id: str) -> str:
+    input_id = plain(input_id)[0]  # PRO-128: an input of one part of a line names its part
     if input_id.startswith("ef."):
         return f"{input_id[3:]} emission factor"
     if input_id.startswith("ef2."):

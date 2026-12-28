@@ -59,6 +59,7 @@ from backend.app.services import document_total as dt
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import electricity as electricity_trace
+from backend.app.services.calc_trace import parts as calc_parts
 from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source, ef_sources_used, scope2_source
@@ -2089,9 +2090,10 @@ class EngagementRecalculationService:
             if source != DEFAULT_SOURCE_ID:
                 group = (str(self._line_of(record)), fuel, base, source)
                 if group not in line_hhv:
+                    mine = calc_parts.view(decisions.get(group[0]), (fuel, base))  # PRO-128: the part's own
                     line_hhv[group] = None if ef_source.hhv_is_anothers(
-                        (fuel, base), decisions.get(group[0])) else stationary_trace.matching_hhv(
-                        decisions.get(group[0]), source, fuel, base, on_line[group],
+                        (fuel, base), mine) else stationary_trace.matching_hhv(
+                        mine, source, fuel, base, on_line[group],
                         method_source.company_method_of_line(group[0]))
                 hhv = line_hhv[group]
             entry = totals.setdefault((fuel, base, source, hhv), {"quantity": 0.0, "documents": [], "flags": set()})

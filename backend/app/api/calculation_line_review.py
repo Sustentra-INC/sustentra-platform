@@ -40,6 +40,7 @@ from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.core.rate_limit import charge_preview
+from backend.app.services.calc_trace import parts as calc_parts
 from backend.app.services import calc_line_review as rules
 from backend.app.services import category_lock, comment_service, recalculation_lines
 from backend.app.services.audit_log import write_audit_event
@@ -142,10 +143,21 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
     decision POSTs and the preview (BE-11n), so both make exactly the same record."""
 
     def make(trace: dict[str, Any], record: dict[str, Any] = record) -> dict[str, Any]:
+        # PRO-128: on a line of several parts the id names its part, and the move is made on that part's own input
+        name, tag = calc_parts.plain(target_id)
+        part = (trace.get("parts") or {}).get(tag) if tag else None
+        if part is not None:
+            trace = {**trace, "part": part, "heat_part": part}
+            stream = rules.stream_of(target, target_id, side)
+            held = (trace.get("held") or {}).get(stream)
+            if held is not None and record.get("decision") is None and not record.get("history"):
+                record = {**held, "field_id": stream}
         if target == rules.CHOICE:
             choice = rules.find_choice(trace, target_id)
             if choice is None:
                 raise HTTPException(status_code=404, detail="That choice is not on this line. Reload the page.")
+            if part is not None:
+                choice = {**choice, "id": name}
             return rules.decide_choice(record, choice, action, option_id=inputs.get("option_id"),
                                        reason=inputs.get("reason"), actor=actor, now=now,
                                        basis=rules.basis_of(trace, choice=choice))
@@ -154,8 +166,10 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
             raise HTTPException(status_code=404, detail="That input is not on this line. Reload the page.")
         assert side is not None
         item, row = found
+        if part is not None:
+            item = {**item, "id": name.split("/", 1)[0]}
         kept = (rules.kept_changes(record, trace.get("saved_changes") or {})
-                if target_id == "hhv" and side == "recomputed" and action in ("accept", "edit") else None)
+                if name == "hhv" and side == "recomputed" and action in ("accept", "edit") else None)
         return rules.decide_input(record, item, row, side, action, value=inputs.get("value"),
                                   unit=inputs.get("unit"), reason=inputs.get("reason"),
                                   document_id=inputs.get("document_id"), actor=actor, now=now,
@@ -177,10 +191,16 @@ async def _refused(db: AsyncSession, user: CurrentUser, engagement: dict[str, An
                      == event["target"] and n.get("id") == event["target_id"] and n.get("side") == event["side"]), None)
 
     refused = found(result)
-    if refused is not None and event["stream"] in (HHV_STREAM, recalculation_lines.HHV_SOURCE_STREAM) and refused.get("reason") in (
+    if refused is not None and calc_parts.is_heat_stream(event["stream"]) and refused.get("reason") in (
             "category_does_not_add_up", "could_not_apply"):
         refused = found(await recalculation_api.run_recalculation(db, engagement, user, line_decisions=[*others, event]))
     return refused
+
+
+def _switched(events: list[dict[str, Any]], line_key: str, target_id: str) -> bool:
+    """``rules.is_switched``, under the record's own name or the one it was saved under before its part had one."""
+
+    return any(rules.is_switched(events, line_key, name) for name in {target_id, calc_parts.plain(target_id)[0]})
 
 
 async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], db: AsyncSession, *, line_key: str,
@@ -201,7 +221,7 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
     record = stored["record"] if stored else rules.new_record(stream)
     now, actor = datetime.now(UTC), actor_of(user)
     make = _mover(target=target, target_id=target_id, side=side, action=action, inputs=inputs, record=record,
-                  actor=actor, now=now, switched=rules.is_switched(events, line_key, target_id))
+                  actor=actor, now=now, switched=_switched(events, line_key, target_id))
 
     proposal = rules.Proposal(line_key, stream, make, stored=stored["record"] if stored else None)
     others = [e for e in events if not (e.get("line_key") == line_key and e.get("stream") == stream)]
@@ -444,7 +464,7 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
                   "reason": change.reason, "document_id": change.document_id}
         make = _mover(target=change.target, target_id=target_id, side=side, action=change.action, inputs=inputs,
                       record=record, actor=actor, now=now,
-                      switched=rules.is_switched(current.values(), line_key, target_id))
+                      switched=_switched(current.values(), line_key, target_id))
         proposal = rules.Proposal(line_key, stream, make, stored=stored["record"] if stored else None)
         others = [e for k, e in current.items() if k != (line_key, stream)]
         result = await recalculation_api.run_recalculation(db, engagement, user, line_decisions=others,

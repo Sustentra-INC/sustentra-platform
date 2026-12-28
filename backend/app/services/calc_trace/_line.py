@@ -151,7 +151,9 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
 
     # --- Step 1: the activity data, summed over the evidence ------------------------------------------
     total, total_unit = step1["total"]["quantity"], normalise_unit(step1["total"]["unit"])
-    parts = [r for r in step1["rows"] if r.get("counted_in_base") is not None]
+    parts = [r for r in step1["rows"] if r.get("counted_in_base") is not None
+             # two fuels in one unit: each has its own box, this one the first calculation's records only
+             and (tags is None or r.get("run") in (None, calculated[0]["run"]))]
     input_rows = [InputRow(
         id=f"{r['document_id']}/{r['candidate_id'] or i}", label=r.get("file_name") or r["document_id"],
         recomputed=Side(r["counted_in_base"], total_unit,

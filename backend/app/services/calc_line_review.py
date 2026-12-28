@@ -132,6 +132,8 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
         found: dict[str, Any] = {"chosen": default_option(choice), **part}
         if str(choice.get("id", "")).startswith("equation:"):  # made once Eq. 2 could take the typical heat content
             found["eq2_typical_hhv"] = True
+        if trace.get("named"):  # PRO-128: it counts for this part and no other
+            found["named"] = True
         return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
     side = (holder or {}).get("recomputed") or {}
     source: Mapping[str, Any] = side["source"] if isinstance(side.get("source"), Mapping) else {}
@@ -144,6 +146,10 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
     found |= {"part": trace["heat_part"]} if (holder or {}).get("id") == "hhv" and trace.get("heat_part") else part
     if kept:
         found["kept"] = kept
+    if trace.get("named"):
+        found["named"] = True
+        if (holder or {}).get("id") == "share" and trace.get("shares") is not None:
+            found["shares"] = trace["shares"]  # PRO-128: the facility shares it replaced, whatever is calculated
     return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
 
 
