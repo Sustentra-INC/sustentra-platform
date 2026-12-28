@@ -63,7 +63,7 @@ def test_mobile_is_empty_when_the_accepted_source_has_no_mobile_factor() -> None
 
 @pytest.mark.parametrize(("family", "category", "s1", "s2"), [
     ("mobile", "mobile_combustion", ("desnz_ghg_conversion_2026",), (HUB,)),
-    ("purchased_energy", "purchased_electricity_location_based", (HUB,), (EGRID,)),
+    ("purchased_energy", "purchased_electricity_location_based", (HUB,), ("desnz_ghg_conversion_2026",)),
 ])
 def test_an_accepted_source_that_is_not_loaded_leaves_the_figures_empty_with_why(
         family: str, category: str, s1: tuple[str, ...], s2: tuple[str, ...]) -> None:
@@ -141,8 +141,8 @@ def test_the_options_list_the_accepted_loaded_sources_only() -> None:
         return [o["id"] for o in response["ef_sources"]["options"]]
 
     assert ids(run((), ())) == []
-    assert ids(run(("desnz_ghg_conversion_2026",), (EGRID,))) == []
-    assert ids(run((HUB, HUB24), (EGRID,))) == [HUB, HUB24]
+    assert ids(run(("desnz_ghg_conversion_2026",), ("desnz_ghg_conversion_2026",))) == []
+    assert ids(run((HUB, HUB24), ("desnz_ghg_conversion_2026",))) == [HUB, HUB24]
 
 
 def test_a_facility_whose_lines_pick_different_sources_says_why() -> None:

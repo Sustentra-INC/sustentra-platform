@@ -11,7 +11,7 @@ Mobile combustion
     CH4, N2O per vehicle group: Eq 4 on-road  Distance x EF4 (g per vehicle-mile, Tables 3-4)
                                 Eq 5 non-road Fuel x EF5 (g per gallon, Table 5)
 Purchased electricity (once per facility, per gas)
-    location-based  Emissions = MWh x EF (lb/MWh, eGRID Table 6), then lb / 2,204.62 = metric tons
+    location-based  Emissions = MWh x EF (lb/MWh: Hub Table 6, or eGRID2023 sheet SRL23), then lb / 2,204.62 = metric tons
     market-based    the same on the remainder: MWh x (1 - certificate coverage %). With a residual mix source
                     accepted, the remainder reads its factors only: a gas it does not give is unknown (NaN, served
                     as null), and so is every total that includes it
