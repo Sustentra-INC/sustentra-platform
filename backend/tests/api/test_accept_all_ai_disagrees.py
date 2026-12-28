@@ -14,12 +14,18 @@ Hand-worked, fictional gas bill (Hub 2025 natural gas, 53.06 kg CO2/MMBtu, HHV 1
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from typing import Any
 
 from backend.app.services.review_bulk_service import AI_DISAGREES_REASON, plan_accept_all
 from backend.tests.api.test_accept_all_date_missing import _single
 from backend.tests.api.test_review_bulk import URL, _item, _post, env  # noqa: F401 - the fixture
+
+
+def without_ids(audit_rows: object) -> str:
+    """The rows as text without their random ids, which can hold any digits."""
+    return re.sub(r"[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}", "", repr(audit_rows))
 
 ALT = {"value": 6939.6, "unit": "therm", "source_reference": {"document_id": "D", "page_number": 1, "text_snippet": "6,939.6 therms"}}
 QTY = "candidate::EV-1::D::activity_quantity::r1"
@@ -70,7 +76,7 @@ def test_preview_and_post_hold_the_value_with_and_without_include_flagged(env: d
     counted = [r for r in env["client"].get("/v1/documents/D/reviews").json() if r["candidate_id"] == QTY]
     assert counted == []
     audit = [e for e in env["audit"].events if e["event_type"] == "review_values_bulk_accepted"]
-    assert audit[0]["metadata"]["held_ai_disagrees"] == 1 and "6939" not in repr(audit)
+    assert audit[0]["metadata"]["held_ai_disagrees"] == 1 and "6939" not in without_ids(audit)
 
 
 def test_field_keys_naming_the_value_still_skip_it(env: dict[str, Any]) -> None:
