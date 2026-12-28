@@ -493,6 +493,40 @@ describe("one compare rule on Verification results and Output", () => {
   });
 });
 
+describe("the box header's count of recomputed lines", () => {
+  const calc = (key: string, counts_toward: string, level2: string, total: number | null, extra: object = {}) => ({
+    key, counts_toward, level2, level2_key: level2.toLowerCase(), category: counts_toward, scope: "s1", label: "Facility A",
+    results: { total_co2e_t: total }, ...extra,
+  });
+  const header = (calculation_lines: unknown[], name: RegExp) => {
+    const { lines, boxTotals } = liveResultsFromRecalculation({ ...LIVE, calculation_lines } as unknown as Recalculation);
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={boxTotals} materiality={0.05} />);
+    return screen.getByRole("button", { name }).textContent;
+  };
+
+  it("counts each calculation line with a figure, two of them in one category", () => {
+    const text = header(
+      [
+        calc("gas", "stationary", "Natural Gas", 10),
+        calc("gas-b", "stationary", "Natural Gas", 4),
+        calc("propane", "stationary", "Propane", 2),
+        calc("open", "stationary", "Kerosene", null),
+        calc("outside", "stationary", "Butane", 3, { excluded_from_boundary: true }),
+        calc("locked", "mobile", "Diesel Fuel", null, { locked: true, status: "locked" }),
+      ],
+      /^Scope 1/
+    );
+    // Three stationary lines, and the mobile and refrigerant rows, for which this answer lists no open line.
+    expect(text).toContain("5 recomputed lines");
+  });
+
+  it("counts Scope 2 by its lines too", () => {
+    const lines = [calc("a", "purchased_energy", "Electricity", 5), calc("b", "purchased_energy", "Electricity", 6), calc("s", "steam", "Steam", 1)];
+    expect(header(lines, /^Scope 2, location-based/)).toContain("3 recomputed lines");
+  });
+});
+
 describe("live % material colours", () => {
   const facility = (id: string, recomputed: number) => ({ facilityId: id, facility: id, reported: null, recomputed, steps: [], cause: "" });
   const lines: ResultLine[] = [

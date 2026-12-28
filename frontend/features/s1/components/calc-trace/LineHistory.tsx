@@ -2,17 +2,51 @@
 
 import { useEffect, useState } from "react";
 
-import { getLineHistory, type LineHistoryEntry } from "../../api/calcTrace";
+import { getLineHistory, type LineHistoryEntry, type LineTrace } from "../../api/calcTrace";
+import { formatSavedAt } from "../../utils/formatSavedAt";
+import { prettyUnit } from "./format";
 
 // PLACEHOLDER — Debo replaces with Claire's design. It only wires GET .../calculation-lines/{line_key}/history:
 // a plain list of who did what and when, newest first. No design decisions here.
 
 type State = { status: "loading" } | { status: "error" } | { status: "ready"; entries: LineHistoryEntry[] };
 
-const shown = (value: number | string | null, unit: string | null) => (value === null || value === undefined ? "none" : `${value}${unit ? ` ${unit}` : ""}`);
+const ACTION_WORD: Record<string, string> = { accept: "Accepted", edit: "Edited", reject: "Rejected", revert: "Reverted" };
+/** An input the line no longer has is called by its kind; its id is never shown. */
+const KIND: Record<string, string> = {
+  "activity.total": "Activity data",
+  ef: "Emission factor",
+  ef2: "Emission factor",
+  gwp: "Global warming potential",
+  share: "Consolidated share",
+  unit_conversion: "Unit conversion",
+};
+
+/** What the panel calls what was decided. */
+function nameOf(e: LineHistoryEntry, trace: LineTrace): string {
+  const company = e.target === "company" || e.side === "company" ? " (company)" : "";
+  if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.label ?? "Calculation choice";
+  if (e.target === "company") return `${trace.company_values?.find((v) => v.id === e.id)?.label ?? "Company figure"}${company}`;
+  const [head, ...rest] = e.id.split("/");
+  const rowId = rest.join("/");
+  const base = head.split("#")[0];
+  const inputs = Object.values(trace.inputs ?? {});
+  const holder = rowId ? inputs.find((i) => i.id.split("#")[0] === base && i.rows?.some((r) => r.id === rowId)) : undefined;
+  const row = holder?.rows?.find((r) => r.id === rowId);
+  const label = (holder ?? trace.inputs?.[head] ?? trace.inputs?.[base])?.label ?? KIND[base] ?? KIND[base.split(".")[0]] ?? "Input";
+  if (e.side === "operator") return row ? `Operator of ${[row.period, row.label].filter(Boolean).join(" · ")}` : `Operator of ${label}`;
+  return row ? `${label} · ${row.label}` : `${label}${company}`;
+}
+
+/** A value as the panel prints it: a chosen option by its name, a GWP with no unit. */
+function shown(e: LineHistoryEntry, value: number | string | null, unit: string | null, trace: LineTrace): string {
+  if (value === null || value === undefined) return "none";
+  if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.options.find((o) => o.id === value)?.label ?? "—";
+  return `${value}${unit && !e.id.startsWith("gwp.") ? ` ${prettyUnit(unit)}` : ""}`;
+}
 
 /** `version` changes when a decision is saved (the trace is fetched again), so an open list stays current. */
-export function LineHistory({ engagementId, lineKey, version }: { engagementId: string; lineKey: string; version: unknown }) {
+export function LineHistory({ engagementId, lineKey, version, trace }: { engagementId: string; lineKey: string; version: unknown; trace: LineTrace }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<State>({ status: "loading" });
 
@@ -47,8 +81,7 @@ export function LineHistory({ engagementId, lineKey, version }: { engagementId: 
           <ul aria-label="History">
             {state.entries.map((e) => (
               <li key={`${e.target}|${e.id}|${e.side ?? ""}|${e.seq}`}>
-                {e.at} · {e.by} · {e.action} · {e.id}
-                {e.side ? ` (${e.side})` : ""}: {shown(e.old_value, e.old_unit)} → {shown(e.new_value, e.new_unit)}
+                {formatSavedAt(e.at)} · {e.by} · {ACTION_WORD[e.action] ?? e.action} · {nameOf(e, trace)}: {shown(e, e.old_value, e.old_unit, trace)} → {shown(e, e.new_value, e.new_unit, trace)}
                 {e.reason ? ` · ${e.reason}` : ""}
               </li>
             ))}

@@ -754,7 +754,24 @@ function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
     ...(locked || out?.status === "incomplete" || out?.status === "not_in_scope" ? { inconclusive: true } : {}),
     // The backend applies no boundary share: no consolidation is shown, not an assumed 100%.
     noBoundaryShare: true,
+    calculatedLines: locked ? 0 : calculatedLines(result, spec.id, facilities),
   };
+}
+
+/** The calculation lines with a figure behind a row: the row's own calculation lines (a stationary row holds one per
+ *  facility and fuel); where the server lists none for it (market-based, an older answer), its figures by fuel or facility. */
+function calculatedLines(result: Recalculation, row: string, facilities: FacilityResult[]): number {
+  const own = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l) && l.category !== "biogenic" && rowOfLine(l) === row);
+  if (!own.length) return facilities.filter((f) => f.recomputed !== null).length;
+  return own.filter((l) => !l.excluded_from_boundary && (l.results?.total_co2e_t ?? null) !== null).length;
+}
+
+/** The Results row whose total counts a calculation line. An electricity bill on a Heating or Cooling line counts in
+ *  purchased electricity; steam is the only other energy with calculation lines. */
+export function rowOfLine(line: Pick<CalculationLine, "counts_toward">): string {
+  if (line.counts_toward === "steam") return "s2l-steam";
+  if (line.counts_toward !== "purchased_energy") return `s1-${line.counts_toward}`;
+  return "s2l-electricity";
 }
 
 /* ------------------------------------ the boxes ------------------------------------ */

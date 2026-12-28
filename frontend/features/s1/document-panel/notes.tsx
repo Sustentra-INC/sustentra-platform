@@ -84,10 +84,18 @@ interface Note {
 }
 
 /** The second value of its field, or one of its two dates: the field's label does not say which is meant. */
-const ONE_OF_TWO = ["service_period_start", "service_period_end", "activity_unit"];
+const ONE_OF_TWO = ["service_period_start", "service_period_end"];
 
-/** One reading's notes, or null. `key` is the same for two that say the same, so it is said once. */
-function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings: ReviewValue[], accepted: boolean): Note | null {
+/** One reading's notes, or null. `key` is the same for two that say the same, so it is said once. `said`: what is already
+ *  under the box (a warning's words, or a whole line), for the unit of a quantity: the two share a box and no label tells
+ *  them apart, so the unit adds only what the quantity has not said. What this reading says is added to it. */
+function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings: ReviewValue[], accepted: boolean, said: Set<string>): Note | null {
+  const before = v.methodologyFieldId === "activity_unit" && field !== null ? new Set(said) : new Set<string>();
+  /** Whether it is new under the box. */
+  const unsaid = (what: string) => {
+    said.add(what);
+    return !before.has(what);
+  };
   // The reviewer took it out of the record: what was said of it is about nothing on the screen.
   if (v.outsideRecord === "taken_out") return null;
   if (field === null && !v.outsideRecord && !v.missing && v.reviewState !== "rejected") return null;
@@ -99,20 +107,20 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
   const held = holds(v, field, form, readings);
   const parts: [string, () => ReactNode][] = [];
   if (v.missing) {
-    if (waiting && !box?.trim()) parts.push(["missing", () => <div key="missing">Not found on the document</div>]);
+    if (waiting && !box?.trim() && unsaid("missing")) parts.push(["missing", () => <div key="missing">Not found on the document</div>]);
   } else {
-    const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")) : [];
+    const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")).filter(unsaid) : [];
     if (v.asPrinted?.converted && held && v.methodologyFieldId !== "activity_unit" && !onSeveral(v, readings)) parts.push([`${v.value} ${v.unit}`, () => <div key="converted">{`= ${v.value}${v.unit ? ` ${v.unit}` : ""}, used in the calculation`}</div>]);
     if (v.reviewState === "corrected") {
       const was = v.originalValue ? showDate(v.originalValue) || v.originalValue : null;
       parts.push([`was ${was}`, () => <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
     }
     if (v.reviewState === "rejected") parts.push(["rejected", () => <div key="rejected">{REJECT.notUsed}</div>]);
-    if (v.estimatedRead && held) parts.push(["estimated", () => <EstimatedReadNote key="estimated" value={v} />]);
+    if (v.estimatedRead && held && unsaid("estimated")) parts.push(["estimated", () => <EstimatedReadNote key="estimated" value={v} />]);
     if (v.rereadChanged || v.valueChangedSinceReview) parts.push([`reread ${v.rereadChanged} ${waiting}`, () => <RereadNote key="reread" value={v} />]);
     // The AI's own reading is no news once the box holds it; two readings that differ stay in question until decided.
     const ai = v.ai && {
-      ...(v.ai.suggested && held ? { suggested: true } : {}),
+      ...(v.ai.suggested && held && unsaid("suggested") ? { suggested: true } : {}),
       ...(v.ai.conflict ? { conflict: true } : {}),
       ...(v.ai.disagrees && !(box !== null && sameText(v, v.ai.disagrees.value, box)) ? { disagrees: v.ai.disagrees } : {}),
     };
@@ -139,6 +147,9 @@ export function FieldNotes({ field }: { field: string }) {
 }
 
 const TOP = "top";
+/** Other data read from the document that the record has no box for, shown under Reference information. */
+const REFERENCE = "reference";
+const UNDER_REFERENCE: ReadonlySet<string> = new Set(["statement_date"]);
 
 function NoteList({ notes }: { notes: Note[] }) {
   if (!notes.length) return null;
@@ -186,13 +197,19 @@ export function RecordNotes({
 } & NoteSources) {
   const byField = useMemo(() => {
     const out = new Map<string, Map<string, Note>>();
-    for (const v of readings) {
+    const said = new Map<string, Set<string>>();
+    // A quantity's unit last: it says only what the quantity has not.
+    const unitLast = [...readings].sort((a, b) => Number(a.methodologyFieldId === "activity_unit") - Number(b.methodologyFieldId === "activity_unit"));
+    for (const v of unitLast) {
       if (v.withdrawn || v.methodologyFieldId === "quantity_basis" || !hasNote(v)) continue;
       const field = fieldOfReading(v, form, fields, readings);
-      const note = noteOf(v, field, form, readings, accepted);
+      const under = field ?? (v.outsideRecord && UNDER_REFERENCE.has(v.methodologyFieldId ?? "") ? REFERENCE : TOP);
+      const heard = said.get(under) ?? new Set<string>();
+      said.set(under, heard);
+      const note = noteOf(v, field, form, readings, accepted, heard);
       if (!note) continue;
-      const list = out.get(field ?? TOP) ?? new Map<string, Note>();
-      out.set(field ?? TOP, list);
+      const list = out.get(under) ?? new Map<string, Note>();
+      out.set(under, list);
       const same = list.get(note.key);
       if (!same) list.set(note.key, note);
       else if (same.of !== note.of) same.of = undefined;
@@ -221,6 +238,11 @@ export function RecordNotes({
     );
   };
   return <Notes.Provider value={of}>{children}</Notes.Provider>;
+}
+
+/** The other data with no box of its own, at the end of the Reference information box. */
+export function ReferenceNotes() {
+  return <FieldNotes field={REFERENCE} />;
 }
 
 /** What is said of the whole document or of a value with no box, at the top of the Record box. */

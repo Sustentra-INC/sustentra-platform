@@ -5,7 +5,7 @@ import { Fragment, useContext, useRef, useState, type ReactNode } from "react";
 import { decideInput, type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceColumn, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation, type TraceOperator } from "../../api/calcTrace";
 import type { CalcLineFailedRun, CalcLineStep1Row } from "../../api/recalculation";
 import { NoteButton } from "../Notes";
-import { signoffKey } from "../../api/signoffs";
+import { signoffKey, signoffMessage } from "../../api/signoffs";
 import { isExamined } from "../../types/verification";
 import type { VerificationStore } from "../../verification/verificationStore";
 import { SignOffContext, SignOffControl } from "../SignOff";
@@ -827,37 +827,45 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   const [problem, setProblem] = useState<string | null>(null);
   const examined = isExamined(accept.store.examinations[accept.key]);
   const signed = Boolean(sign?.states.get(signoffKey(target))?.signed);
+  // Signed before something it depends on changed: it is accepted again.
+  const stale = signed && Boolean(sign?.states.get(signoffKey(target))?.stale);
   const others = accept.rollup?.siblings.filter((k) => k !== accept.key) ?? [];
   async function run() {
     setProblem(null);
     accept.store.recordExamination(accept.key);
     if (accept.rollup && others.every((k) => isExamined(accept.store.examinations[k]))) accept.store.recordExamination(accept.rollup.key);
-    if (sign && !sign.readOnly && !signed) {
+    if (sign && !sign.readOnly && (!signed || stale)) {
       try {
+        if (stale) sign.onState(await sign.post(target, "cancel"));
         sign.onState(await sign.post(target, "sign"));
       } catch {
         setProblem("The examination is recorded, but the sign-off was not saved. Try Accept again.");
       }
     }
   }
+  const canCancel = signed && Boolean(sign && !sign.readOnly);
+  async function undo() {
+    setProblem(null);
+    accept.store.clearExamination(accept.key);
+    if (accept.rollup) accept.store.clearExamination(accept.rollup.key);
+    if (!sign || !canCancel) return;
+    try {
+      sign.onState(await sign.post(target, "cancel"));
+    } catch (error) {
+      setProblem(signoffMessage(error));
+    }
+  }
   return (
     <>
-      {signed ? <SignOffControl target={target} name={name} /> : null}
-      {accept.readOnly || (examined && signed) ? null : (
+      {signed ? <SignOffControl target={target} name={name} statusOnly /> : null}
+      {accept.readOnly || (examined && signed && !stale) ? null : (
         <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} onClick={() => void run()}>
           Accept
         </button>
       )}
-      {examined && !accept.readOnly ? (
-        <button
-          className="s1-linklike"
-          type="button"
-          onClick={() => {
-            accept.store.clearExamination(accept.key);
-            if (accept.rollup) accept.store.clearExamination(accept.rollup.key);
-          }}
-        >
-          Undo examination
+      {(examined || canCancel) && !accept.readOnly ? (
+        <button className="s1-linklike" type="button" onClick={() => void undo()}>
+          Undo accept
         </button>
       ) : null}
       {problem ? (
@@ -941,7 +949,7 @@ export function StationaryTrace({
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} noFactor={noFactor.length > 0} />
         <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} />
 
-        {engagementId ? <LineHistory engagementId={engagementId} lineKey={lineKey} version={trace} /> : null}
+        {engagementId ? <LineHistory engagementId={engagementId} lineKey={lineKey} version={trace} trace={trace} /> : null}
         <StationaryFoot extras={extras} lineKey={lineKey} />
       </div>
     </NotAppliedProvider>
