@@ -1,5 +1,13 @@
 # Changelog
 
+## A printed subtotal is no record of its own (PRO-142, 28 Dec 2026)
+
+No migration, no new route, field or flag. A document already read keeps what is stored until it is read again.
+
+- A record only Sustentra's AI found, with no meter of its own, whose quantity is exactly the sum of two or more records of its site (or of the whole account) with the same end date, is the document's printed total: it is not a record. The records it adds up carry no `possible_double_count` for sharing its days.
+- It stays when a reviewer has decided on it, and when the sum is not exact or neither the site nor one account is known: then the records it may repeat are flagged `possible_double_count`.
+- A record missing its start or its end overlaps a period its one date falls in.
+
 ## A gas table in CCF and therms is one quantity a row (PRO-144, 28 Dec 2026)
 
 No migration, no new route, field or flag. A document already read keeps what is stored.
