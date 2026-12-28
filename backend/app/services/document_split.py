@@ -30,6 +30,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from backend.app.services.local_storage_service import name_characters
+
 HALT_SPLIT = "split_into_documents"
 MAX_CHILDREN = 50
 MAX_SPLIT_PAGES = 400
@@ -258,7 +260,7 @@ def child_file_name(parent_name: str, first: int, last: int) -> str:
     any earlier suffix, in the characters the file store keeps as they are (it turns spaces and brackets into ``_``)."""
 
     stem = re.sub(r"\.pdf$", "", str(parent_name or "document"), flags=re.IGNORECASE)
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._ ")
+    stem = name_characters(stem).strip("._ ")
     stem = _PAGES_SUFFIX.sub("", stem).strip("._ ") or "document"
     label = f"{first}" if first == last else f"{first}-{last}"
     return f"{stem}_{'page' if first == last else 'pages'}_{label}.pdf"
@@ -371,7 +373,7 @@ def table_part_file_name(parent_name: str, label: str) -> str:
     store keeps as they are."""
 
     stem = re.sub(r"\.(?:xlsx|xlsm|xls|csv|tsv|tab|txt|docx|doc)$", "", str(parent_name or "document"), flags=re.IGNORECASE)
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._ ") or "document"
+    stem = name_characters(stem).strip("._ ") or "document"
     word = re.sub(r"[^A-Za-z0-9]+", "_", label).strip("_").lower() or "part"
     return f"{stem}_{word}.xlsx"
 

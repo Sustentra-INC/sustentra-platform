@@ -1,5 +1,13 @@
 # Changelog
 
+## A file keeps its name in any script, and a long name opens (28 Dec 2026, PRO-136)
+
+No migration, no new route, no new field.
+
+- `file_name` of an upload keeps letters, digits and marks of every script (before: only A to Z and 0 to 9, so "Счёт.pdf" was stored as `_.pdf`). Spaces, brackets and other punctuation are still `_`; invisible formatting characters, those that turn the reading direction among them, are dropped. The same holds for e-mail attachments and the parts of a split file. **Names already stored as `_.pdf` stay so: the original was never kept.**
+- A download or preview of such a name carries it as `filename*=utf-8''…` (RFC 5987).
+- A name too long for the server's disk (over 255 bytes) no longer answers 500 on reading, preview, pages or download, including for files already stored.
+
 ## The heat content (HHV) is entered in Step 3 of a line that can't be calculated without it (27 Dec 2026, PRO-132)
 
 No migration, no new route. Details in `verification.md`, "A source with per-MMBtu factors only".

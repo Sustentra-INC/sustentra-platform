@@ -66,6 +66,8 @@ Upload one file and register it as a document.
 | 422 | `client_upload_id must be a UUID.` | |
 | 400 | sentence | the upload service refused the input |
 
+`file_name` is the name the client gave: letters, digits and marks of any script, `.`, `_` and `-`; any other run of characters is one `_`, folders are removed and invisible formatting characters dropped (PRO-136).
+
 - Side effects: file stored, document row created, first read queued (when queued mode); audit `document_uploaded` and `document_read_requested` `[live on staging]` (until then none).
 - Idempotency: **idempotent with `client_upload_id`** (same id returns the same document with `200`, also while the first attempt is still storing). Without it every call is a new document. Never retry an upload without the id.
 - UI notes: Supporting documents upload area. For many files, make a batch first (below), upload each with the same `batch_id` and its own `client_upload_id`, then poll the batch.
