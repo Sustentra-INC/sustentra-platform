@@ -1,5 +1,13 @@
 # Changelog
 
+## SF6 spellings count under every GWP set; methane as a refrigerant no longer fails the recalculation (27 Dec 2026)
+
+No migration, no new route or field. **This changes numbers on purpose** (AR4 and AR6 for "Sulfur hexafluoride"; every set for "SF₆").
+
+- A refrigerant written "Sulfur hexafluoride" or "SF₆" is read as SF6 and counts its held GWP. Its line key and any GWP entered under the written name are kept.
+- A refrigerant record written "Methane" or "CH4" no longer fails the recalculation. It counts at the set's non-fossil methane GWP, in the CH4 row.
+- `CALCULATION_RULES_VERSION` is `2026-12-27-sf6-spelling`: every verification sign-off reads "changed since signing" once.
+
 ## Pages stored rotated are boxed and read as shown (27 Dec 2026, PRO-129)
 
 No migration, no new route or field. A PDF page can be stored rotated (90, 180 or 270 degrees). Where at least half of such a page's characters read left to right once shown, the `bounding_box` of each line is now on the page as shown, and columns are split across the shown page. Pages with no rotation give the same lines and boxes as before.
