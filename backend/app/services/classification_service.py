@@ -88,6 +88,12 @@ GHG_BILL_LABEL_RE = re.compile(
 # A workbook's column headers put the unit after the gas: "CO2e (MT)", "CO2 (tonnes)".
 GHG_TONNES_COLUMN_RE = re.compile(r"\bco[2\u2082]\s?-?\s?e(?:q)?\s*\(\s*(?:m?t|tonnes?|(?:metric\s+)?tons?)\s*\)")
 WORKBOOK_MIN_SHEETS = 3
+EMISSION_FACTOR_RE = re.compile(r"\b(?:co2e?|ch4|n2o|emissions?)\s+factors?\b")
+_MONTH_NAMES = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+DATE_CELL_RE = re.compile(
+    rf"\b(?:19|20)\d\d-\d\d\b|\b\d{{1,2}}[/.-]\d{{1,2}}[/.-]\d{{2,4}}\b|\bq[1-4][ -]?20\d\d\b"
+    rf"|\b{_MONTH_NAMES}[ -](?:\d{{1,2}},? )?(?:19|20)?\d\d\b|^{_MONTH_NAMES}$")
+SUMMARY_TITLE_ROWS = 3  # where a later sheet names itself as the inventory summary
 # A fuel bill, delivery ticket or fuel log that happens to carry emissions columns is still activity data: bill
 # rows, or a quantity of fuel with its unit, keep the summary cue from outranking the fuel type.
 GHG_ACTIVITY_RE = re.compile(
@@ -107,6 +113,49 @@ MOBILE_TYPE = "CT-S1-MOBFUEL"
 REFRIGERANT_TYPE = "CT-S1-REFRSVC"
 ELECTRICITY_TYPE = "CT-S2-ELEC"
 DISTANCE_TYPE = "CT-S1-TRANSACT"
+
+
+def _holds_scope_totals(rows: list[list[Any]], sheet_name: str) -> bool:
+    """A table of totals the reported-totals reader reads for Scope 1 and for Scope 2, not a note that names them."""
+
+    from .reported_totals import read_summary_total_rows, read_tables
+
+    keys = {key for read in (*read_tables(rows, sheet_name), *read_summary_total_rows(rows, sheet_name))
+            for key, _column, _raw in read.cells}
+    return "s1" in keys and any(k.startswith("s2") for k in keys)
+
+
+def _holds_activity(rows: list[list[Any]]) -> bool:
+    """Dated bill or service rows with no emissions beside them: evidence. Dated rows that carry CO2 columns are the
+    company's calculation."""
+
+    if any("co2" in str(c).lower() for row in rows for c in row if c is not None):
+        return False
+    return any(len(filled := [str(c) for c in row if c not in (None, "")]) >= 3
+               and any(DATE_CELL_RE.search(c.strip().lower()) for c in filled) for row in rows)
+
+
+# What a sheet of activity records, the first that its name or headings speak of.
+_SOURCES = tuple((name, re.compile(pattern)) for name, pattern in (
+    ("refrigerant", r"refrigerant|\br-\d{3}"), ("fleet", r"\bfleet\b|\bvehicles?\b|odometer|\btrucks?\b"),
+    ("steam", r"\bsteam\b"), ("electricity", r"\b[km]wh\b|electric"),
+    ("gas", r"natural gas|\btherms?\b|\b[cm]cf\b|\bmmbtu\b"),
+    ("fuel", r"\bdiesel\b|gasoline|propane|generator|fuel oil|\bgal(?:lon)?s?\b")))
+
+
+def _activity_sources(sheets: dict[str, list[list[Any]]], summary: str) -> set[str]:
+    """The different sources the sheets beside the summary hold rows for. Factor sheets and totals are not activity."""
+
+    found: set[str] = set()
+    for name, rows in sheets.items():
+        heading = " ".join([name, *(str(c) for row in rows[:4] for c in row if c is not None)]).lower()
+        if name == summary or "factor" in heading or "scope 1" in heading:
+            continue
+        if not any("co2" in str(c).lower() for row in rows for c in row if c is not None):
+            continue  # a meter, boiler, unit or price list beside one activity sheet is no second source
+        if any(re.fullmatch(r"\$?\d[\d,]*(?:\.\d+)?", str(c).strip()) for row in rows for c in row if c is not None):
+            found.update([source for source, pattern in _SOURCES if pattern.search(heading)][:1])
+    return found - {"fuel"} if "fleet" in found else found  # a fleet log's totals by fuel are the fleet again
 
 
 class ClassificationService:
@@ -418,14 +467,17 @@ class ClassificationService:
 
     @staticmethod
     def _reads_as_inventory_workbook(parser_output: dict[str, Any] | None) -> bool:
-        """A company's own GHG calculation workbook: three or more visible sheets, the first of which is the
-        inventory summary (title naming it, Scope 1 and 2, tonnes CO2e, a year) with no bill labels. Its other
+        """A company's own GHG calculation workbook: three or more visible sheets, one of which is the inventory
+        summary (title naming it, Scope 1 and 2, tonnes CO2e, a year) with no bill labels. A summary that is not
+        the first sheet (after a facility list and a sheet per source) has its title in its top rows, and counts only
+        in a workbook that also states emission factors: a fuel log with a summary tab is not one. The other
         tabs hold fuel, vehicle and refrigerant rows that are the company's calculation, not evidence."""
 
         if not isinstance(parser_output, dict):
             return False
         hidden = {str(name) for name in parser_output.get("hidden_sheets") or []}
         sheets: dict[str, list[str]] = {}
+        cells: dict[str, list[list[Any]]] = {}
         for table in parser_output.get("tables") or []:
             if not isinstance(table, dict) or not table.get("sheet_name") or str(table["sheet_name"]) in hidden:
                 continue
@@ -433,13 +485,22 @@ class ClassificationService:
             for row in table.get("rows") or []:
                 if isinstance(row, list):
                     parts.append(" ".join(str(cell) for cell in row if cell is not None))
+                    cells.setdefault(str(table["sheet_name"]), []).append(row)
         if len(sheets) < WORKBOOK_MIN_SHEETS:
             return False
-        first = " ".join(" ".join(next(iter(sheets.values()))).lower().split())
-        return bool(
-            GHG_SUMMARY_TITLE_RE.search(first) and GHG_SCOPE_1_RE.search(first) and GHG_SCOPE_2_RE.search(first)
-            and (GHG_TONNES_RE.search(first) or GHG_TONNES_COLUMN_RE.search(first))
-            and GHG_YEAR_RE.search(first) and not GHG_BILL_LABEL_RE.search(first))
+        states_factors = bool(EMISSION_FACTOR_RE.search(" ".join(" ".join(r) for r in sheets.values()).lower()))
+        for position, (name, rows) in enumerate(sheets.items()):
+            if position and not (states_factors and _holds_scope_totals(cells.get(name, []), name)
+                                 and len(_activity_sources(cells, name)) >= 2
+                                 and not any(_holds_activity(cells.get(n, [])) for n in sheets if n != name)):
+                continue
+            text = " ".join(" ".join(rows).lower().split())
+            title_at = text if position == 0 else " ".join(" ".join(rows[:SUMMARY_TITLE_ROWS]).lower().split())
+            if (GHG_SUMMARY_TITLE_RE.search(title_at) and GHG_SCOPE_1_RE.search(text) and GHG_SCOPE_2_RE.search(text)
+                    and (GHG_TONNES_RE.search(text) or GHG_TONNES_COLUMN_RE.search(text))
+                    and GHG_YEAR_RE.search(text) and not GHG_BILL_LABEL_RE.search(text)):
+                return True
+        return False
 
     @staticmethod
     def _reads_as_facility_list(parser_output: dict[str, Any] | None, file_name: str = "") -> bool:
