@@ -122,7 +122,9 @@ describe("demo backend: evidence tree, schedule and recalculation", () => {
       // The line's gases sum to its total, and the facility result is the sum of its gases.
       // (A fugitive line has one refrigerant, not three gases: its CO₂e is by refrigerant.)
       const gases = line.smb ? Object.values(line.results.gas_co2e_t as Record<string, number>) : line.step3.gases.map((g) => g.co2e_t);
-      expect(line.results.sum_co2e_t).toBeCloseTo(gases.reduce((s, v) => s + v, 0), 6);
+      // Steam has no total on the seeded eGRID, which holds no steam factors.
+      if (line.counts_toward === "steam") expect(line.results.sum_co2e_t).toBeNull();
+      else expect(line.results.sum_co2e_t).toBeCloseTo(gases.reduce((s, v) => s + v, 0), 6);
     }
     // Quality checks and awaiting-review items point at real documents.
     const real = new Set(manufacturerEvidence.map((d) => d.documentId));

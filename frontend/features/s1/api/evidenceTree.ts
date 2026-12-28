@@ -87,6 +87,8 @@ export interface TreeDocRow {
   reread?: { canonical_type_id: string; type_name: string; status: "pending" | "failed"; error: string | null } | null;
   /** Block 1 rows only: the folder the document is in, or null at the top of Block 1. Absent on an older server. */
   folder_id?: string | null;
+  /** A Block 1 row of a split document only: the record indexes that sit in Block 1. Its other records are reviewed. */
+  summary_record_indexes?: (number | null)[];
   /** Values on this document not decided yet (requests.md, evidence-tree additions). */
   valuesToAccept?: number;
   /** Saved or replaced from a request's reply (requests.md, evidence-tree additions); null otherwise. */
@@ -402,7 +404,8 @@ export const SUPPORTING_UNASSIGNED = "supporting:unassigned";
 export type EvidenceTab = "summary" | "supporting";
 
 /** Where each document sits in the tree: Block 1 ("summary"), Block 2 ("unassigned") or Block 3 ("supporting").
- *  One helper for "is this document in Block 1": placement decides it, never the document's type. */
+ *  One helper for "is this document in Block 1": placement decides it, never the document's type. "summary" only when
+ *  all of it is there: a split document is where its other records are. */
 export function placementOfDocuments(tree: EvidenceTree): Map<string, "summary" | "unassigned" | "supporting"> {
   const where = new Map<string, "summary" | "unassigned" | "supporting">();
   for (const d of tree.blocks.supporting.unassigned) where.set(d.document_id, "supporting");
@@ -410,21 +413,25 @@ export function placementOfDocuments(tree: EvidenceTree): Map<string, "summary" 
     for (const c of s.categories)
       for (const l2 of c.level2s) for (const n of l2.lines) for (const d of n.documents) where.set(d.document_id, "supporting");
   for (const d of tree.blocks.unassigned) where.set(d.document_id, "unassigned");
-  for (const d of tree.blocks.summary) where.set(d.document_id, "summary"); // Block 1 wins when a document is in several places
+  for (const d of tree.blocks.summary) {
+    if (!d.summary_record_indexes) where.set(d.document_id, "summary");
+    else if (!where.has(d.document_id)) where.set(d.document_id, "supporting"); // the rest is in a General or client uploads
+  }
   return where;
 }
-/** The documents split between Block 1 and other places, with how many values wait outside it: only the records in
- *  Block 1 are reference only. */
-export function splitDocuments(tree: EvidenceTree): Map<string, number> {
-  const { summary, unassigned, supporting } = tree.blocks;
-  const outside = [
-    ...unassigned,
-    ...supporting.unassigned,
-    ...supporting.scopes.flatMap((s) => s.categories.flatMap((c) => [...c.level2s.flatMap((l2) => l2.lines.flatMap((n) => n.documents)), ...(c.general?.documents ?? [])])),
-  ];
-  const waiting = new Map<string, number>();
-  for (const d of outside) waiting.set(d.document_id, (waiting.get(d.document_id) ?? 0) + (d.valuesToAccept ?? 0));
-  return new Map(summary.flatMap((d) => (waiting.has(d.document_id) ? [[d.document_id, waiting.get(d.document_id)!] as const] : [])));
+
+/** The split documents' records that sit in Block 1, by document id. */
+export function summaryRecordsOfDocuments(tree: EvidenceTree): Map<string, ReadonlySet<number | null>> {
+  return new Map(tree.blocks.summary.flatMap((d) => (d.summary_record_indexes ? [[d.document_id, new Set(d.summary_record_indexes)] as const] : [])));
+}
+
+/** Block 1 is reference only, record by record: whether this value is one the server neither counts nor accepts. */
+export function isReferenceValue(
+  value: { documentId: string; recordIndex?: number | null },
+  where: ReturnType<typeof placementOfDocuments> | null,
+  records: ReturnType<typeof summaryRecordsOfDocuments> | null
+): boolean {
+  return where?.get(value.documentId) === "summary" || Boolean(records?.get(value.documentId)?.has(value.recordIndex ?? null));
 }
 
 /** Every row of the tree (each document once), and every superseded row. */

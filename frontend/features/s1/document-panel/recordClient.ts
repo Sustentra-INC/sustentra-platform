@@ -85,8 +85,6 @@ export interface RecordAnswer {
   counted_in_total: number[];
   /** The document's records this record does not hold: it is then the first one's own values, and these are reviewed one by one. */
   other_records: number[];
-  /** Its records that sit in Block 1 when it is split between places: reference only, so none of their values show here. */
-  reference_records: number[];
   /** Why the quantity is empty, when the records it is made of say so. */
   quantity_gap: "units_differ" | "unit_missing" | "number_missing" | null;
   /** Sent with every save and Accept: the server refuses when the document's values changed since. */

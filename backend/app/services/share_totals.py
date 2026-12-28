@@ -241,14 +241,21 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
         for line in moved:
             for gas, ratio in (ratios.get(line.key) or {}).items():
                 if ratio != 1.0:
-                    line.mass_t[gas] = line.mass_t.get(gas, 0.0) * ratio
+                    # a share of nothing is 0 even where the factor is unknown
+                    line.mass_t[gas] = 0.0 if ratio == 0.0 else line.mass_t.get(gas, 0.0) * ratio
+                    if math.isnan(line.mass_t[gas]):
+                        continue
                     line.steps.append(calc.Step(
                         f"{gas} after the consolidated share", "market-based remainder x (share-adjusted / "
                         "calculated location-based mass)", {"ratio": {"value": ratio, "unit": "", "source": None}},
                         line.mass_t[gas], "t"))
             if line.key in ratios:
                 line.flags = sorted({*line.flags, FLAG})
+                if not any(math.isnan(mass) for mass in line.mass_t.values()):  # a 0% share: nothing is missing
+                    line.flags = [f for f in line.flags if f != calc.NO_RESIDUAL_FLAG]
         moved_result = calc.retotal(market, moved, ref, [FLAG])
+        if not any(calc.NO_RESIDUAL_FLAG in line.flags for line in moved_result.lines):
+            moved_result.flags = [f for f in moved_result.flags if f != calc.NO_RESIDUAL_FLAG]
         moved_result.details = {**moved_result.details, "consolidated_share": _lines_note(touched)}
         categories[MARKET[family]] = moved_result
     return True

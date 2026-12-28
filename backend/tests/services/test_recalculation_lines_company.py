@@ -172,7 +172,7 @@ def test_a_failed_run_keeps_the_line_flagged(monkeypatch: pytest.MonkeyPatch) ->
     store.add_document("A", "CT-S1-FUELQTY", [_gas_record(10)])
     monkeypatch.setattr(calc, "stationary_combustion", flaky)
     line = _by_key(_run(store))[GAS_KC]
-    assert "calculation_failed" in line["flags"] and line["results"]["total_co2e_t"] == 0
+    assert "calculation_failed" in line["flags"] and line["results"]["total_co2e_t"] is None
 
 
 def test_the_existing_response_is_unchanged_by_the_lines(monkeypatch: pytest.MonkeyPatch) -> None:

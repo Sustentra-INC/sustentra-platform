@@ -50,8 +50,8 @@ function amountsOf(cat: ReturnType<typeof buildCategories>[keyof ReturnType<type
   if (!cat) return null;
   const out = zero();
   if (cat.category === "fugitive_refrigerants") {
-    const mass = Object.values(cat.total_mass_t).reduce((a, b) => a + b, 0);
-    out.HFCs = { mass_t: mass, co2e_t: cat.total_co2e };
+    const mass = Object.values(cat.total_mass_t).reduce<number>((a, b) => a + b!, 0);
+    out.HFCs = { mass_t: mass, co2e_t: cat.total_co2e! };
     return out;
   }
   for (const gas of ["CO2", "CH4", "N2O"] as const) out[gas] = { mass_t: cat.total_mass_t[gas] ?? 0, co2e_t: cat.total_co2e_t[gas] ?? 0 };
@@ -77,11 +77,13 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
   for (const lc of LAYOUT_CATEGORIES) {
     const loc = amountsOf(cats[lc.backend_categories.location as keyof typeof cats]);
     const mkt = lc.backend_categories.market ? amountsOf(cats[lc.backend_categories.market as keyof typeof cats]) : loc;
-    const open = awaitingBy(lc.key);
+    const unsourced = lc.key === "purchased_steam" && c.noSteamSource === true && c.lines.some((l) => l.line.counts_toward === "steam");
+    const open = awaitingBy(lc.key) + (unsourced ? 1 : 0);
     let status: SourceStatus;
     if (lockedSource(lc.key)) status = "locked";
     else if (absent[lc.key]) status = "confirmed_absent";
     else if (!lc.built) status = "not_built";
+    else if (unsourced) status = "awaiting_inputs";
     else if (!loc) status = lc.key === "purchased_steam" || lc.key === "purchased_heating" || lc.key === "fugitive_refrigerants" ? "no_evidence" : "no_evidence";
     else status = open ? "partial" : "calculated";
     results[lc.key] = { status, open, location: status === "confirmed_absent" ? zero() : loc, market: status === "confirmed_absent" ? zero() : mkt };
@@ -155,6 +157,7 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
           co2e += term.co2e_t ?? 0;
         }
         if (r.status === "partial") { partial = true; missing.push({ source: name as RollupSourceKey, reason: "inputs_open" }); }
+        if (r.status === "awaiting_inputs") { partial = true; missing.push({ source: name as RollupSourceKey, reason: "awaiting_inputs" }); }
         terms.push(term);
       } else {
         const child = evaluate(name);
@@ -357,6 +360,16 @@ function uncountedValues(c: Calculated): NonNullable<Recalculation["uncounted_va
   return { accepted_records: documents.reduce((n, d) => n + d.accepted_records, 0), documents };
 }
 
+/** The server's words for a Scope 2 source with no steam table (scope2_source.missing_message). */
+const NO_STEAM_FACTORS = {
+  kind: "scope2_ef_source" as const,
+  key: "scope2_ef_source:purchased_steam",
+  category: "purchased_steam" as const,
+  message:
+    "eGRID2023 has no steam and heat factors, so purchased steam and heat is not calculated on it and not on another source in its place. " +
+    "Choose 2025 GHG Emission Factors Hub for Scope 2 under Factors on the Methodology review.",
+};
+
 /** No GWP set, or no factor source for a scope, accepted: nothing that needs it is served (services/methodology_gate.py).
  *  Refrigerants need no factor source. Electricity with two sources accepted waits for a pick (`electricity`); steam,
  *  which only one of them supplies, does not, but the Scope 2 totals that hold electricity do. */
@@ -392,6 +405,8 @@ export function buildRecalculation(engagementId: string): Recalculation {
   const gwpChoice = demoGwpChoice(engagementId);
   const scope1 = demoEfSources(engagementId, "factor:scope1");
   const scope2 = demoEfSources(engagementId, "factor:scope2");
+  // eGRID holds no steam factors, and nothing is taken from another source in its place.
+  c.noSteamSource = scope2.length > 0 && !scope2.some((s) => s.id === "epa_ghg_hub_2025");
   const categories = buildCategories(c);
   const reported = defaultReported(c);
   const rollup = buildRollup(c, reported);
@@ -419,14 +434,17 @@ export function buildRecalculation(engagementId: string): Recalculation {
       purchased_steam_location_based: fill("purchased_steam_location_based"), purchased_steam_market_based: fill("purchased_steam_market_based"), purchased_heating_location_based: null, purchased_heating_market_based: null,
     },
     scope_totals: { scope1: total("scope1_total"), scope2_location: total("scope2_location_total"), scope2_market: total("scope2_market_total") },
-    comparisons, needs_input: [], awaiting_review: c.awaiting, excluded: c.excluded,
+    comparisons, needs_input: c.noSteamSource && c.lines.some((l) => l.line.counts_toward === "steam") ? [NO_STEAM_FACTORS] : [], awaiting_review: c.awaiting, excluded: c.excluded,
     not_recalculated: ["Scope 1 fugitive sources other than refrigerants and fire suppression", "Scope 1 process sources", "Scope 2 cooling"],
     uncounted_values: uncountedValues(c),
     documents_considered: considered.size, documents_reviewed: [...considered].filter((d) => !open.has(d)).length,
     quality_checks: qualityChecks(c), rollup,
     ...(DEMO_LOCKED_CATEGORIES.length ? { locked_categories: [...DEMO_LOCKED_CATEGORIES].sort() } : {}),
     // Every line says whether its category is locked (the demo locks none that has lines).
-    calculation_lines: c.lines.map((l) => ({ ...withChosenMethod(l.line, demoDecided(engagementId, l.line.key)), locked: false })), calculation_unplaced: [],
+    calculation_lines: c.lines.map((l) => {
+      const line = { ...withChosenMethod(l.line, demoDecided(engagementId, l.line.key)), locked: false };
+      return c.noSteamSource && line.counts_toward === "steam" ? { ...line, results: { ...line.results, sum_co2e_t: null, total_co2e_t: null } } : line;
+    }), calculation_unplaced: [],
     calculation_line_inputs: { consolidated_shares: c.inputs.shares, unknown_line_keys: [], unknown_facility_ids: [] },
   };
   return emptyCo2e(out, { gwp: !gwpChoice.set, scope1: !scope1.length, scope2: !scope2.length, electricity: scope2.length > 1 });

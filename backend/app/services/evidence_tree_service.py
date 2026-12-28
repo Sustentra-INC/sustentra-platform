@@ -174,6 +174,19 @@ class EvidenceTreeService:
         that document alone, not the whole tree. A move onto a line this document alone cannot vouch for is kept as
         it is (never sent to Unassigned), so a lock errs towards refusing."""
 
+        return [slot.target for slot in self._filed_alone(engagement, document, results, reviews, decision)[1]]
+
+    def summary_block_records(self, engagement: dict[str, Any], document: dict[str, Any], results: list[dict[str, Any]],
+                              reviews: list[dict[str, Any]], decision: dict[str, Any] | None) -> list[ReviewedRecord]:
+        """The records of ONE document that would sit in Block 1 with these decisions, filed as ``document_targets``
+        files it: a value about to be saved is asked about before it is."""
+
+        records, slots = self._filed_alone(engagement, document, results, reviews, decision)
+        return cl.reference_records(slots, records)
+
+    def _filed_alone(self, engagement: dict[str, Any], document: dict[str, Any], results: list[dict[str, Any]],
+                     reviews: list[dict[str, Any]],
+                     decision: dict[str, Any] | None) -> tuple[list[ReviewedRecord], list[cl.Slot]]:
         settings = engagement.get("settings") or {}
         inputs = parse_inputs(settings)
         facilities = setup_facilities(settings)
@@ -198,7 +211,7 @@ class EvidenceTreeService:
         moves = moves if isinstance(moves, list) else []
         known = {s.target for s in default} | {
             str(m[k]) for m in moves if isinstance(m, dict) for k in ("from", "to") if isinstance(m.get(k), str)}
-        return [slot.target for slot in cl.apply_placements(default, moves, known)]
+        return records, cl.apply_placements(default, moves, known)
 
     # ------------------------------------------------------------------------------------
     def load(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
@@ -500,6 +513,11 @@ class EvidenceTreeService:
             return sum(cl.tally([by_id[d].records[i]])["to_review"] for d, i in seen)
 
         summary_superseded = superseded_rows.get(cl.BLOCK_SUMMARY, [])
+        for doc in loaded.docs:  # a split document: which of its records are the Block 1 ones (the screen hides those)
+            if cl.in_summary_block(doc.slots) and not cl.wholly_in_summary_block(doc.slots):
+                for row in summary:
+                    if row["document_id"] == doc.document_id:
+                        row["summary_record_indexes"] = [r.record_index for r in cl.reference_records(doc.slots, doc.records)]
         for row in summary_superseded:
             row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
         supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED,

@@ -78,7 +78,7 @@ const together = (earlier: RecordNotice | null, changes: RecordChange[]): Record
 const inOrder = (_key: string, value: unknown) =>
   value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value;
 const sameAnswer = (a: RecordAnswer, b: RecordAnswer) =>
-  a.version === b.version && JSON.stringify([a.record, a.accepted, a.other_records, a.reference_records, a.quantity_gap], inOrder) === JSON.stringify([b.record, b.accepted, b.other_records, b.reference_records, b.quantity_gap], inOrder);
+  a.version === b.version && JSON.stringify([a.record, a.accepted, a.other_records, a.quantity_gap], inOrder) === JSON.stringify([b.record, b.accepted, b.other_records, b.quantity_gap], inOrder);
 
 const isDirty = ({ form, base }: Model) => Boolean(form && base && !sameForm(form, base));
 

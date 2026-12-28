@@ -1760,11 +1760,13 @@ describe("row actions on documents and the data point review", () => {
   });
 
   it("has the button on a document row of the document-type view, and Assign to in its menu but no Open", async () => {
+    // a few documents: all 160 make every query by role walk 5,000 elements, several seconds on a CI runner
+    const few = manufacturerEvidence.filter((item) => item.disposition !== "withdrawn").slice(0, 4);
     const view = render(
       inAssign(
         <EvidenceWorkspace
           engagement={{ ...engagementConfig, engagementId: ENG }}
-          evidence={manufacturerEvidence}
+          evidence={few}
           asks={[]}
           onSaveAsk={vi.fn()}
           onEvidenceChange={vi.fn()}
@@ -1773,7 +1775,7 @@ describe("row actions on documents and the data point review", () => {
       ),
     );
     for (const head of view.container.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(head);
-    const first = manufacturerEvidence.find((item) => item.disposition !== "withdrawn")!;
+    const first = few[0];
     fireEvent.click(screen.getAllByRole("button", { name: `Actions for ${first.filename}` })[0]);
     await screen.findByRole("menuitem", { name: "Assign to…" });
     expect(screen.queryByRole("menuitem", { name: /^Open|Add to request/ })).toBeNull();

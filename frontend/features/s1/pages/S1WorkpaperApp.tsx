@@ -157,7 +157,8 @@ import {
   getEvidenceActivity,
   getEvidenceTree,
   placementOfDocuments,
-  splitDocuments,
+  summaryRecordsOfDocuments,
+  isReferenceValue,
   requestRowsOf,
   type RequestRows,
   type EvidenceTab,
@@ -282,7 +283,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [placements, setPlacements] = useState<ReturnType<typeof placementOfDocuments> | null>(null);
   // The calculation lines each document is on, from the same read of the tree.
   const [documentLines, setDocumentLines] = useState<Map<string, DocumentLine[]>>(() => new Map());
-  const [split, setSplit] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [summaryRecords, setSummaryRecords] = useState<ReturnType<typeof summaryRecordsOfDocuments> | null>(null);
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   // The server's value counts from the same tree read, for the engagement they belong to (PRO-125).
   const [valueTotals, setValueTotals] = useState<{ id: string; totals: ValueTotals | null } | null>(null);
@@ -1342,7 +1343,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   /** A company summary document, or one opened from a methodology source, that has no extracted values: it opens with its methodology facts. */
   function isSummaryView(documentId: string, field?: string): boolean {
-    if (openableValues.some((v) => v.documentId === documentId)) return false;
+    if (reviewValuesView.some((v) => v.documentId === documentId)) return false;
     return Boolean(field) || inSummaryBlock(documentId);
   }
 
@@ -1470,10 +1471,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   /** The dashboard's "values waiting for review": the review, at the first such value (Evidence if none are loaded). */
   function openFirstReview(documentIds?: string[]) {
     const next = firstValueToReview(reviewValuesView, documentIds);
-    // A split document has values waiting on its line; the panel opens at that record.
-    const halfWaiting = [...split].find(([id, waiting]) => waiting > 0 && (!documentIds || documentIds.includes(id)))?.[0];
     if (next) openExtraction(next.documentId, next.valueId);
-    else if (halfWaiting) openExtraction(halfWaiting);
     else setActiveView({ name: "evidence" });
   }
 
@@ -1927,7 +1925,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       .then((tree) => {
         if (!live) return;
         setPlacements(placementOfDocuments(tree));
-        setSplit(splitDocuments(tree));
+        setSummaryRecords(summaryRecordsOfDocuments(tree));
         setDocumentLines(linesOfDocuments(tree));
         setValueTotals({ id: engagement.engagementId, totals: serverValueTotals(tree) });
         setRequestRows(requestRowsOf(tree));
@@ -1949,7 +1947,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. One
    *  with records elsewhere too is opened for those. */
   function inSummaryBlock(documentId: string): boolean {
-    return placements?.get(documentId) === "summary" && !split.has(documentId);
+    return placements?.get(documentId) === "summary";
   }
 
   // A document opened from a link, a dashboard or after a reload lands on the tab that holds it.
@@ -1965,15 +1963,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (where === "summary" || where === "supporting") setEvidenceTab(where); // Block 2 shows on both tabs: stay
   }, [activeView, placements]);
 
-  // The values a document opens with: a document split between Block 1 and a line has some too.
-  const openableValues = useMemo(() => {
+  const reviewValuesView = useMemo(() => {
     // A card's latest request decides whether it is requested, in the session and after a reload.
-    // Block 1 documents are reference only: none of their values is offered for review or counted.
+    // What sits in Block 1 is reference only: none of its values is offered for review or counted.
     // A document replaced from Requests stays on record and opens read-only: the tree's superseded rows say which.
     const supersededBy = new Map((requestRows?.superseded ?? []).map((r) => [r.document_id, r.supersededBy?.file_name ?? "a newer document"]));
     const settled = withRequestsFromAsks(reviewValues, requests.asks)
       .map((v) => (supersededBy.has(v.documentId) ? { ...v, withdrawn: true, withdrawnReason: `Superseded by ${supersededBy.get(v.documentId)}. Kept on record.` } : v))
-      .filter((v) => placements?.get(v.documentId) !== "summary" || split.has(v.documentId));
+      .filter((v) => !isReferenceValue(v, placements, summaryRecords));
     if (dataMode !== "backend") return settled;
     const byId = new Map(evidenceView.map((item) => [item.documentId, item]));
     return settled.map((value) => {
@@ -1988,9 +1985,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : value.withdrawnReason,
       };
     });
-  }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements, split]);
-  // The app's own lists and counts leave a split document out: which of its values count, the server says.
-  const reviewValuesView = useMemo(() => openableValues.filter((v) => !split.has(v.documentId)), [openableValues, split]);
+  }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements, summaryRecords]);
   // Demo: the demo backend's Accept all reads the values as the document view shows them. Set while rendering.
   if (dataMode === "fixture") setDemoReviewView(reviewValuesView);
   // Demo: the demo backend answers the plain workspace reads (documents, runs, workpaper items) from the app's own
@@ -2261,7 +2256,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const { documentId } = activeView;
     const item = evidenceView.find((e) => e.documentId === documentId);
     const format = evidenceItems.find((e) => e.documentId === documentId)?.format ?? "";
-    const documentValues = openableValues.filter((v) => v.documentId === documentId);
+    const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
     const lost = (message: string) => setLostEdit({ title: `Your changes to ${item?.filename ?? "the document"} weren't saved`, message });
 
@@ -2868,7 +2863,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               history.replaceView({ name: "evidence" });
               setBackendError({ title: "Couldn't open that data point review", message: "That data point review is no longer in this engagement." });
             }}
-            readings={openableValues}
+            readings={reviewValuesView}
             revision={treeNudge}
             onOpenDocument={(documentId, valueId) => openExtraction(documentId, valueId, undefined, shownView.lineKey)}
             onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}

@@ -25,6 +25,12 @@ const read = (id: string) => ({
     items: [{ candidate_id: `${id}-q`, evidence_id: `EV-${id}`, document_id: id, field_name: "activity_quantity", display_label: "Fuel quantity", normalized_value: "1284", unit: "therm", validation_flags: [], source_reference: { text_snippet: "1,284 therms", page_number: 1 } }],
   },
 });
+/** The same, with a second record. */
+const split = (id: string) => {
+  const one = read(id);
+  const [item] = one.extraction_result.items;
+  return { ...one, extraction_result: { ...one.extraction_result, items: [{ ...item, record_index: 1 }, { ...item, candidate_id: `${id}-q2`, record_index: 2, normalized_value: "999" }] } };
+};
 const counts = { documents: 0, values: 0, accepted: 0, to_review: 0, issues: 0, pct_accepted: 0 };
 const row = (id: string): TreeDocRow => ({
   document_id: id, file_name: `${id}.pdf`, period_start: null, period_end: null, facility_id: null, facility_name: null, processing_status: "completed",
@@ -56,14 +62,14 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
     if (server.signedOut) return json(401, { detail: "Not authenticated" });
     if (!server.record) return json(409, { detail: "no_record_for_type" });
     if (method === "PUT") server.puts += 1;
-    return json(200, { document_id: record[1], record: RECORD, accepted: null, can_undo_accept: false, counted_in_total: [], other_records: [], reference_records: [], quantity_gap: null, version: "1", fields: FIELDS });
+    return json(200, { document_id: record[1], record: RECORD, accepted: null, can_undo_accept: false, counted_in_total: [], other_records: [], quantity_gap: null, version: "1", fields: FIELDS });
   }
   const m = /^\/engagements\/(ENG-[12])(.*)$/.exec(path);
   if (m) {
     if (m[2] === "") return json(200, engagement(m[1], "Acme"));
     if (m[2] === "/documents") return json(200, { items: m[1] === "ENG-1" ? [doc("jan"), doc("feb")] : [] });
-    if (m[2] === "/documents/review-state") return json(200, { engagement_id: m[1], items: m[1] === "ENG-1" ? (server.alone ? [read("jan")] : [read("jan"), read("feb")]) : [] });
-    if (m[2].startsWith("/evidence-tree")) return json(200, { ...TREE, value_totals: { accepted: 0, to_review: 1 }, blocks: { ...TREE.blocks, summary: server.summary.map(row), unassigned: server.whole ? [row("feb")] : TREE.blocks.unassigned } });
+    if (m[2] === "/documents/review-state") return json(200, { engagement_id: m[1], items: m[1] === "ENG-1" ? (server.summary.length ? [split("jan"), ...(server.alone ? [] : [read("feb")])] : [read("jan"), read("feb")]) : [] });
+    if (m[2].startsWith("/evidence-tree")) return json(200, { ...TREE, value_totals: { accepted: 0, to_review: 1 }, blocks: { ...TREE.blocks, summary: server.summary.map((id) => ({ ...row(id), ...(server.whole ? {} : { summary_record_indexes: [2] }) })), unassigned: server.whole ? [row("feb")] : TREE.blocks.unassigned } });
     if (m[2].startsWith("/workpaper-items")) return json(200, { items: [] });
   }
   if (/\/pages$/.test(path)) return json(200, { pages: 1 });
@@ -168,6 +174,7 @@ describe("a document split between Block 1 and a line", () => {
     server.summary = ["jan"];
     await openDocument();
     expect(await quantity()).toHaveValue("1284");
+    expect(screen.queryByRole("group", { name: "Records on this document" })).toBeNull(); // the one in Block 1 shows nowhere
     cleanup();
     server.whole = true;
     await openDocument();

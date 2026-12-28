@@ -132,8 +132,8 @@ const SLOT_OF_FIELD: Record<string, string> = {
 };
 
 /** The readings of the records the document's record holds. */
-export function readingsOfRecord(readings: ReviewValue[], answer: Pick<RecordAnswer, "other_records" | "reference_records"> | null): ReviewValue[] {
-  const others = new Set([...(answer?.other_records ?? []), ...(answer?.reference_records ?? [])]);
+export function readingsOfRecord(readings: ReviewValue[], answer: Pick<RecordAnswer, "other_records"> | null): ReviewValue[] {
+  const others = new Set(answer?.other_records ?? []);
   return others.size ? readings.filter((v) => v.recordIndex == null || !others.has(v.recordIndex)) : readings;
 }
 

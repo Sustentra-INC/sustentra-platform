@@ -41,7 +41,6 @@ const server = {
   version: "1",
   fields: FIELDS,
   others: [] as number[],
-  reference: [] as number[],
   gap: null as RecordAnswer["quantity_gap"],
   /** Answers the next call of a kind with this instead. */
   refuse: {} as Partial<Record<"GET" | "PUT" | "accept", { status: number; body: unknown } | "offline">>,
@@ -53,7 +52,7 @@ const server = {
   most: 0,
 };
 const answer = (): RecordAnswer => ({
-  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, reference_records: server.reference, quantity_gap: server.gap, version: server.version, fields: server.fields,
+  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, quantity_gap: server.gap, version: server.version, fields: server.fields,
 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -150,7 +149,7 @@ const ready = () => screen.findByRole("textbox", { name: "Fuel quantity" });
 const saved = (n = 1) => waitFor(() => expect(server.puts.length).toBeGreaterThanOrEqual(n), { timeout: 3000 });
 
 beforeEach(() => {
-  Object.assign(server, { record: RECORD, accepted: null, version: "1", fields: FIELDS, others: [], reference: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
+  Object.assign(server, { record: RECORD, accepted: null, version: "1", fields: FIELDS, others: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
   guard.current = null;
   clearKeptEdits();
   vi.stubGlobal("fetch", vi.fn(serve));
@@ -770,20 +769,6 @@ describe("a document with records of several fuels", () => {
     const picks = await screen.findByRole("group", { name: "Records on this document" });
     fireEvent.click(within(picks).getByRole("button", { name: "Record 2" }));
     expect(await screen.findByText("Values one by one: 2")).toBeInTheDocument();
-  });
-
-  it("the records of it that sit in Block 1 show nowhere, and their readings are not this record's", async () => {
-    server.reference = [1];
-    server.others = [3];
-    await openPanel({
-      readings: [1, 2, 3].flatMap((n) => [
-        reading({ id: `candidate:q${n}`, recordIndex: n, methodologyFieldId: "activity_quantity", value: String(100 * n), span: { page: 1, x: 0.1, y: 0.1 * n, w: 0.1, h: 0.02 } }),
-      ]),
-    });
-    await ready();
-    const picks = await screen.findByRole("group", { name: "Records on this document" });
-    expect(within(picks).getAllByRole("button").map((b) => b.textContent)).toEqual(["Record 2", "Record 3"]);
-    expect(await screen.findAllByRole("button", { name: /^Select Fuel quantity/ })).toHaveLength(1);
   });
 
   it("records that are one total show no choice, whatever their fuels are called", async () => {

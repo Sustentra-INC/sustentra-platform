@@ -40,7 +40,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - A field that blocks the save is named — `frontend/features/s1/tests/documentPanel.test.tsx` › "a credit read from the document saves, and a field that blocks the save is named"
 - Why the quantity of several records is empty — `frontend/features/s1/tests/documentPanel.test.tsx` › "says why the quantity of several records is empty, until it is filled in"
 - The selection menu stays on the screen — `frontend/features/s1/tests/documentRecordForm.test.ts` › "stays on the screen: it flips, and scrolls when it is taller than the room"
-- A document split between Block 1 and a line opens with the record on the line only — `frontend/features/s1/tests/documentPanel.test.tsx` › "the records of it that sit in Block 1 show nowhere, and their readings are not this record's"
+- A document split between Block 1 and a line opens with the record on the line only — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "opens with its record; one that is in Block 1 whole does not"
 
 ## Value by value review and the page view
 

@@ -126,11 +126,12 @@ def _refuse(status: int, code: str) -> HTTPException:
 
 
 class Loaded:
-    def __init__(self, document: dict[str, Any], latest: dict[str, Any], items: list[dict[str, Any]],
+    def __init__(self, document: dict[str, Any], results: list[dict[str, Any]], items: list[dict[str, Any]],
                  record_items: list[dict[str, Any]], decisions: list[dict[str, Any]],
                  reference: frozenset[Any] = frozenset()) -> None:
-        self.document, self.latest, self.items, self.record_items, self.decisions = document, latest, items, record_items, decisions
-        self.canonical = str(latest.get("canonical_type_id") or "")
+        self.document, self.results, self.latest, self.items = document, results, results[-1], items
+        self.record_items, self.decisions = record_items, decisions
+        self.canonical = str(self.latest.get("canonical_type_id") or "")
         self.reference = reference  # the records (``record_index``) that sit in Block 1 of a document split between places
         self.index = _first_outside(items, reference)
 
@@ -147,29 +148,28 @@ def _first_outside(items: list[dict[str, Any]], reference: frozenset[Any]) -> in
     return rec.record_index_of([i for i in items if i.get("record_index") not in reference])
 
 
-async def _reference_records(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, document_id: str,
-                             payload: dict[str, Any]) -> frozenset[Any]:
-    """The records of a document split between Block 1 (reference only) and other places that sit in Block 1: they are
-    never shown, accepted or taken back here. Empty for a document that is not split; one that is in Block 1 whole is
-    refused by the writes (``added_values._guard_writable``)."""
+def _load_as_filed(engagement: dict[str, Any], document_id: str, user: CurrentUser, payload: dict[str, Any]) -> Loaded:
+    """The document without its records that sit in Block 1, when it is split between Block 1 (reference only) and other
+    places: they are never shown, accepted or taken back here. One that is wholly there is answered as it is; the writes
+    refuse it (``added_values._guard_writable``)."""
 
+    loaded = _load(str(engagement["id"]), document_id, user)
     moves = payload.get("placements")
     if not any(isinstance(m, dict) and m.get("to") == cl.BLOCK_SUMMARY for m in (moves if isinstance(moves, list) else [])):
-        return frozenset()  # only a reviewer's move puts part of a document there
-    service = tree_api._service()
-    loaded, _decisions = await tree_api.loaded_for(db, engagement, user, service, await service.cache_stamp(db, engagement))
-    state = next((d for d in loaded.docs if d.document_id == document_id), None)
-    if state is None or cl.wholly_in_summary_block(state.slots):
-        return frozenset()
-    return frozenset(r.record_index for r in cl.reference_records(state.slots, state.records))
+        return loaded  # only a reviewer's move puts part of a document there
+    reference = frozenset(r.record_index for r in tree_api._service().summary_block_records(
+        engagement, loaded.document, loaded.results, loaded.decisions, payload))
+    every = {i.get("record_index") for i in items_with_added(loaded.items, loaded.decisions)}
+    return loaded if not reference or every <= reference else _load(str(engagement["id"]), document_id, user, reference)
 
 
-def _guard_writable(db: AsyncSession, loaded: Loaded, user: CurrentUser) -> None:
+def _guard_writable(db: AsyncSession, loaded: Loaded, user: CurrentUser) -> "added.Place | None":
     """The refusals of a value added by hand, for the record shown: the document wholly in Block 1, or this record."""
 
-    reference = added._guard_writable(db, loaded.document, user, per_record=True)
-    if loaded.index in {r.record_index for r in reference}:
+    place = added._guard_writable(db, loaded.document, user, per_record=True)
+    if place is not None and loaded.index in {r.record_index for r in place.reference}:
         raise _refuse(409, "reference_document")
+    return place
 
 
 def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: frozenset[Any] = frozenset()) -> Loaded:
@@ -187,7 +187,7 @@ def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: fr
     index = _first_outside(items, reference)
     record_items = [i for i in items_with_added(items, decisions)
                     if i.get("record_index") == index or (index is None and i.get("record_index") is None)]
-    return Loaded(document, latest, items, record_items, decisions, reference)
+    return Loaded(document, results, items, record_items, decisions, reference)
 
 
 RECORD_INDEX = "record_index"
@@ -306,7 +306,6 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "record": _current(state, loaded),
         "accepted": {"by": signed["by"], "at": signed["at"]} if signed else None,
         "other_records": _other_records(loaded),
-        "reference_records": sorted(i for i in loaded.reference if isinstance(i, int)),
         "quantity_gap": _quantity_gap(loaded),
         "fields": rec.fields_of(loaded.canonical),
     }
@@ -440,6 +439,19 @@ def _take_back_entries(ids: list[str], removed: list[str], decisions: list[dict[
     return out
 
 
+def _entries_outside_summary(place: "added.Place | None", loaded: Loaded, record: dict[str, Any], user: CurrentUser,
+                             decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What Accept writes, refused when the record would then be filed in Block 1 (its fuel or facility was changed to
+    that of a line the reviewer moved there): it could not be reviewed or taken back there."""
+
+    entries = _acceptance_entries(loaded, record, user, decisions)
+    added._refuse_if_filed_in_summary_block(
+        place, loaded.document, loaded.results, decisions,
+        [{"reviewed_value": e["candidate"].get("normalized_value"), "reviewed_unit": e["candidate"].get("unit"),
+          "extra": {}, **e} for e in entries])
+    return entries
+
+
 def _write(document: dict[str, Any], request: Request, user: CurrentUser, plan: Any, evidence_id: str) -> list[dict[str, Any]]:
     run_id = reviews_api._latest_run_id(evidence_id, str(document["document_id"])) if evidence_id else None
     audit = added._audit(request, user, document, evidence_id, run_id)
@@ -483,8 +495,7 @@ async def _load_with(db: AsyncSession, engagement: dict[str, Any], document_id: 
     """The document, its saved decisions (``payload``) and what is saved for its record."""
 
     payload = await _stored(db, engagement, document_id, lock=lock)
-    reference = await _reference_records(db, engagement, user, document_id, payload)
-    loaded = await run_in_threadpool(_load, str(engagement["id"]), document_id, user, reference)
+    loaded = await run_in_threadpool(_load_as_filed, engagement, document_id, user, payload)
     return loaded, payload, _state(payload, loaded)
 
 
@@ -575,12 +586,12 @@ async def accept_record(
     missing = rec.missing_fields(record)
     if missing:
         return JSONResponse(status_code=422, content={"detail": "record_incomplete", "missing": missing})
-    await run_in_threadpool(_guard_writable, db, loaded, user)
+    place = await run_in_threadpool(_guard_writable, db, loaded, user)
     evidence_id = str(next((i.get("evidence_id") for i in loaded.items if i.get("evidence_id")), None)
                       or loaded.document.get("evidence_id") or "")
     saved = await run_in_threadpool(
         _write, loaded.document, request, user,
-        lambda stored: _acceptance_entries(loaded, record, user, visible(stored, user)), evidence_id)
+        lambda stored: _entries_outside_summary(place, loaded, record, user, visible(stored, user)), evidence_id)
     written = [str(d["review_decision_id"]) for d in saved if d.get("decision") != "retracted"]
     removed = [str(d["retracts_review_decision_id"]) for d in saved if d.get("decision") == "retracted"]
     try:

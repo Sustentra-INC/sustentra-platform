@@ -140,14 +140,13 @@ export function DocumentReview({
 
   // The document's records its record does not hold, as the server says: they are reviewed one by one beside it.
   // Those in Block 1, of a document split between places, show nowhere here.
-  const [rest, setRest] = useState<{ revision: string; others: number[]; reference: number[] } | null>(null);
+  const [rest, setRest] = useState<{ revision: string; others: number[] } | null>(null);
   const onOthers = useCallback(
-    ({ other_records: others, reference_records: reference }: RecordAnswer) =>
-      setRest((cur) => (cur?.revision === revision && cur.others.join() === others.join() && cur.reference.join() === reference.join() ? cur : { revision, others, reference })),
+    ({ other_records: others }: RecordAnswer) =>
+      setRest((cur) => (cur?.revision === revision && cur.others.join() === others.join() ? cur : { revision, others })),
     [revision]
   );
-  const reference = hasRecord ? rest?.reference : undefined;
-  const records = useMemo(() => recordNumbers(readings).filter((n) => !reference?.includes(n)), [readings, reference]);
+  const records = useMemo(() => recordNumbers(readings), [readings]);
   const others = useMemo(() => (hasRecord ? rest?.others ?? [] : records), [hasRecord, rest, records]);
   const asking = hasRecord && records.length > 1 && !rest;
   const several = lines.length > 1 && records.length > 1 && others.length > 0;

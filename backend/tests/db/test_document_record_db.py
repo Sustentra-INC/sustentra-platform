@@ -989,10 +989,10 @@ def move(engagement_id: str, source: str, target: str) -> None:
 def test_a_split_documents_record_is_the_one_outside_block_1_and_only_that_is_accepted(
         store: FakeStore, inside: str, outside: int, quantity: int) -> None:
     engagement_id = split_document(store)
-    assert record_of(engagement_id)["other_records"] == [2] and record_of(engagement_id)["reference_records"] == []
+    assert record_of(engagement_id)["other_records"] == [2]
     move(engagement_id, lines_of(engagement_id)[inside], "block:summary")
     shown = record_of(engagement_id)
-    assert (shown["other_records"], shown["reference_records"]) == ([], [3 - outside])
+    assert shown["other_records"] == []
     assert shown["record"]["quantity"]["number"] == quantity
     waiting = value_totals(engagement_id)["to_review"]
     edited = put(engagement_id, {**shown["record"], "description": "One site", "quantity": {"number": 77, "unit": "MMBtu"}})
@@ -1029,3 +1029,16 @@ def test_a_draft_of_the_record_moved_to_block_1_is_never_accepted_on_the_other(s
     assert record_of(engagement_id)["record"]["quantity"]["number"] == 250
     assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
     assert {(d["candidate_snapshot"]["record_index"], d["decision"]) for d in decisions()} == {(2, "accepted")}
+
+
+def test_a_record_whose_new_facility_is_on_a_line_in_block_1_is_not_accepted(store: FakeStore) -> None:
+    engagement_id = split_document(store)
+    lines = lines_of(engagement_id)
+    move(engagement_id, lines["F1"], "block:summary")
+    shown = record_of(engagement_id)["record"]
+    site = next(r for r in shown["reference"] if r["id"] == "ref-facility_name")
+    moved = {**shown, "reference": [{**r, "value": "Kent Cannery"} if r is site else r for r in shown["reference"]]}
+    assert put(engagement_id, moved).status_code == 200
+    refused = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert (refused.status_code, refused.json()["detail"]) == (409, "reference_document")
+    assert decisions() == []
