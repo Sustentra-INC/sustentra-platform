@@ -75,7 +75,10 @@ function byValue(read: ReviewValue[]): Map<string, ReviewValue[]> {
 
 /** What a reading is on the page, in its own words: a total is read in many places, and each says what is printed there. */
 function printed(v: ReviewValue): string {
-  const { value, unit } = v.asPrinted ?? { value: v.rawText ?? v.value, unit: v.unit };
+  const raw = v.rawText ?? v.value;
+  // The printed number of a converted value is not in the unit it was converted to.
+  const converted = Boolean(v.unit) && Number(raw.replace(/,/g, "")) !== Number(v.value);
+  const { value, unit } = v.asPrinted ?? { value: converted ? v.value : raw, unit: v.unit };
   return [value, unit].filter(Boolean).join(" ");
 }
 

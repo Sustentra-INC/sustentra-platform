@@ -27,6 +27,7 @@ import { Dropdown } from "./Dropdown";
 import type { AddedValueLocation } from "../api/addedValues";
 import type { MethodologyFacts } from "./SummaryDocumentReview";
 import { useToast } from "./Toast";
+import { useTyped } from "../document-panel/leave";
 
 /**
  * A document's values reviewed one by one: its source with the values highlighted, and the values as cards. It is what
@@ -219,6 +220,7 @@ export function ExtractionReview({
   const [adding, setAdding] = useState(false);
   // The forms holding something typed that is not saved: a value's id, or "add". Such a card stays whatever is filtered.
   const [typing, setTyping] = useState<ReadonlySet<string>>(() => new Set());
+  const factTyped = Boolean(facts?.typed);
   const reportTyped = useCallback((id: string, typed: boolean) => {
     setTyping((cur) => {
       if (cur.has(id) === typed) return cur;
@@ -229,8 +231,8 @@ export function ExtractionReview({
     });
   }, []);
   useEffect(() => {
-    onTyped?.(typing.size > 0);
-  }, [typing, onTyped]);
+    onTyped?.(typing.size > 0 || factTyped);
+  }, [typing, factTyped, onTyped]);
   // A summary document with both: its reported figures to review come first; otherwise (or from a Methodology
   // source link) the Methodology facts. The default follows the values as they load; a tab the reviewer picked stays.
   const [picked, setTab] = useState<"values" | "facts" | null>(null);
@@ -639,6 +641,7 @@ export function ExtractionReview({
       itemLabel: `${v.whatItIs} · ${v.filename}`,
       facilityName,
       period: v.period,
+      scope,
       sourcePage: v.page,
       headerLine: `${v.filename} · page ${v.page} · ${v.whatItIs} · ${scope} · ${facLabel} · ${readablePeriod(v.period)}`,
       defaultType: v.requestPreselect ?? "clarify",
@@ -873,8 +876,9 @@ export function ExtractionReview({
               ))}
             </div>
           ) : null}
-          {facts && tab === "facts" ? (
-            <div className="s1-xr-facts" role="tabpanel" aria-labelledby="s1-xr-tab-facts">
+          {facts && (tab === "facts" || factTyped) ? (
+            // Behind the other tab only while something typed in it is not saved.
+            <div className="s1-xr-facts" role="tabpanel" aria-labelledby="s1-xr-tab-facts" style={tab === "facts" ? undefined : { display: "none" }}>
               {facts.panel}
             </div>
           ) : null}
@@ -1136,15 +1140,6 @@ export function ExtractionReview({
       {toast}
     </section>
   );
-}
-
-/** Tells the review whether a form holds something typed that is not saved. */
-function useTyped(id: string, typed: boolean, report: (id: string, typed: boolean) => void) {
-  useEffect(() => {
-    if (!typed) return;
-    report(id, true);
-    return () => report(id, false);
-  }, [id, typed, report]);
 }
 
 /* ============================ add a missed value ============================ */

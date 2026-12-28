@@ -31,7 +31,7 @@ const pct = (n: number) => `${Number(n.toFixed(4))}%`;
 /** The facility's key as the server keys its share (`calculation_lines.facility_anchor_id`): its id, else `name-<slug>`. */
 export function facilityAnchor(f: Pick<FacilityOption, "facilityId" | "name">): string {
   if (f.facilityId) return f.facilityId;
-  const slug = f.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
+  const slug = (f.name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
   return `name-${slug || "none"}`;
 }
 
@@ -48,14 +48,16 @@ function unreadNote({ file_name, count, rows }: NonNullable<FacilityList["unread
 const OPERATIONAL = "Operational Control";
 const FINANCIAL = "Financial Control";
 
-/** The share under a control approach (Claire, row 6): 0 or 100, or under Financial Control the joint venture's %. A
- *  share the approach does not allow is not read: 100 (the server's `consolidation_basis.effective`). */
+/** The share under a control approach (Claire, row 6): 0 or 100, or under Financial Control the joint venture's %. It is
+ *  100 until another is chosen under this approach (`controlShare`): the Equity Share % is not read. */
 function ControlShare({ facility, approach, label, onChange }: { facility: FacilityOption; approach: string; label: string; onChange: (patch: Partial<FacilityOption>) => void }) {
   const financial = approach === FINANCIAL;
   const venture = facility.jointVenturePct;
   const [marking, setMarking] = useState(false);
-  const isVenture = financial && venture != null && facility.sharePct === venture;
-  const value = marking || (isVenture && venture !== 0 && venture !== 100) ? "jv" : facility.sharePct === 0 ? "0" : "100";
+  const chosen = facility.controlShare?.approach === approach ? facility.controlShare.pct : undefined;
+  const pick = (share: number | undefined) => ({ controlShare: share === undefined || share === 100 ? undefined : { approach, pct: share } });
+  const isVenture = financial && venture != null && chosen === venture;
+  const value = marking || (isVenture && venture !== 0 && venture !== 100) ? "jv" : chosen === 0 ? "0" : "100";
   return (
     <>
       <Dropdown
@@ -63,8 +65,8 @@ function ControlShare({ facility, approach, label, onChange }: { facility: Facil
         value={value}
         onChange={(v) => {
           setMarking(v === "jv");
-          if (v !== "jv") onChange({ sharePct: Number(v) });
-          else if (venture != null) onChange({ sharePct: venture });
+          if (v !== "jv") onChange(pick(Number(v)));
+          else if (venture != null) onChange(pick(venture));
         }}
         options={[
           { value: "100", label: "100%" },
@@ -85,7 +87,7 @@ function ControlShare({ facility, approach, label, onChange }: { facility: Facil
             const n = e.target.value === "" ? undefined : Number(e.target.value);
             const next = n !== undefined && Number.isFinite(n) ? n : undefined;
             setMarking(true);
-            onChange({ jointVenturePct: next, sharePct: next });
+            onChange({ jointVenturePct: next, ...pick(next) });
           }}
         />
       ) : null}
@@ -151,7 +153,7 @@ export function FacilitiesEditor({
    *  one facility can be meant (the server's `facility_choices.of`). */
   const chosenRegion = (f: FacilityOption) => {
     const saved = engagement.recalculation?.grid_regions ?? {};
-    const tidy = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+    const tidy = (text?: string | null) => (text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
     const stored = engagement.facilities;
     const alone = stored.filter((o) => tidy(o.name) === tidy(f.name) || tidy(o.name).startsWith(`${tidy(f.name)} (`)).length <= 1 && !stored.some((o) => o.facilityId === f.name);
     const code = saved[f.facilityId] ?? (alone ? saved[f.name] : undefined);

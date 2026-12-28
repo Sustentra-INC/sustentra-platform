@@ -81,7 +81,7 @@ function energyPanel(word: string, level2: string): PanelDef {
     id: `purchased_energy:${word}`,
     noteKey: `purchased_energy:${name}`,
     title: `Scope 2 › Purchased ${name}`,
-    comparisonKey: `purchased_${word}_total`,
+    comparisonKey: "purchased_electricity_total", // whatever the energy type, these lines count there
     category: "purchased_energy",
     energy: word,
     anchor: "Facility",
@@ -289,6 +289,7 @@ function SourceNote({
                   type="button"
                   onClick={() => {
                     setAt(null);
+                    button.current?.focus(); // where the keyboard goes back to when the document closes
                     onOpen();
                   }}
                 >

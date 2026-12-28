@@ -3715,7 +3715,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-cp-src { padding: 0; font: inherit; color: inherit; background: none; border: 0; border-bottom: var(--hairline-width) dotted var(--ink-3); cursor: pointer; font-variant-numeric: tabular-nums; }
 .s1-cp-src:hover { color: var(--accent); border-bottom-color: var(--accent); }
 .s1-cp-src:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-cp-pop { position: absolute; z-index: 2; min-width: 14rem; max-width: 22rem; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); text-align: left; white-space: normal; color: var(--ink); background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-input); }
+.s1-cp-pop { position: absolute; z-index: 65; min-width: 14rem; max-width: 22rem; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); text-align: left; white-space: normal; color: var(--ink); background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-input); }
 .s1-cp-line-title { margin: 0; font-size: var(--text-md); font-weight: var(--weight-strong); }
 .s1-cp-flags { margin: 0; }
 .s1-cp-step { background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-input); }

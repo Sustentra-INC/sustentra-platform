@@ -42,6 +42,7 @@ const factMark: PageMark = { id: "gas:co2#1#0", span: { page: 5, x: 0.1, y: 0.2,
 function makeFacts(over: Partial<MethodologyFacts> = {}): MethodologyFacts {
   return {
     ready: true,
+    typed: false,
     loadError: null,
     count: 2,
     marks: [factMark],

@@ -68,6 +68,8 @@ export interface MethodologyFacts {
   viewerKey: string;
   /** Selects the fact a highlight belongs to (its row scrolls into view). */
   pick: (mark: PageMark) => void;
+  /** A fact's editor holds something typed that is not saved. */
+  typed: boolean;
   /** The rows (or the "Read with Sustentra's AI" offer when nothing was read). */
   panel: ReactNode;
 }
@@ -98,6 +100,16 @@ export function useMethodologyFacts({
     at?.fieldId ? { fieldId: at.fieldId, entry: at.entry ?? null } : null
   );
   const [citedPage, setCitedPage] = useState<number | null>(at?.page ?? null);
+  const [typing, setTyping] = useState<ReadonlySet<string>>(() => new Set());
+  const onTyped = useCallback((id: string, typed: boolean) => {
+    setTyping((cur) => {
+      if (cur.has(id) === typed) return cur;
+      const next = new Set(cur);
+      if (typed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   const prefillRunning = useRef(false);
   const shown = useRef(false);
   useEffect(() => {
@@ -237,6 +249,7 @@ export function useMethodologyFacts({
                     def={def}
                     record={records.get(def.fieldId)!}
                     busy={busy}
+                    onTyped={onTyped}
                     entitiesNamed={false}
                     onAct={(run) => void act(onSave ? () => onSave(run, () => shown.current) : run)}
                     onOpenDocument={(_id, source: SourceAt | undefined) => select(def.fieldId, source?.entry ?? first?.entry ?? null, source?.page)}
@@ -260,6 +273,7 @@ export function useMethodologyFacts({
   return {
     ready,
     loadError,
+    typed: typing.size > 0,
     count: fieldIds.size,
     marks,
     selectedMarkIds,
@@ -285,6 +299,7 @@ export function SummaryDocumentReview({
   at,
   onError,
   onSave,
+  onTyped,
   renderViewer,
 }: {
   engagementId: string;
@@ -292,9 +307,14 @@ export function SummaryDocumentReview({
   at?: { fieldId?: string; entry?: number; page?: number };
   onError?: (error: unknown) => boolean;
   onSave?: SaveFact;
+  /** Told whether a fact holds something typed that is not saved. */
+  onTyped?: (typed: boolean) => void;
   renderViewer: (props: SummaryViewerProps) => ReactNode;
 }) {
   const facts = useMethodologyFacts({ engagementId, documentId, at, onError, onSave });
+  useEffect(() => {
+    onTyped?.(facts.typed);
+  }, [facts.typed, onTyped]);
   if (!facts.ready) {
     return (
       <section className="s1-content s1-xr s1-xr--plain">

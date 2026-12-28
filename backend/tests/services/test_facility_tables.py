@@ -32,7 +32,7 @@ def grid(sheets: dict[str, Rows]) -> Grid:
 
 
 def read(sheets: dict[str, Rows], file_name: str = "Inventory.xlsx") -> dict[str, Any]:
-    return facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", file_name, OURS), [])
+    return facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", file_name, OURS))
 
 
 def names(found: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -324,7 +324,7 @@ def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int, monkeypatch: p
         named = [f["name"] for g in read_as.values() if not isinstance(g, str) for f in g if "name" in f]
         assert not any("Kent" in n.split() for n in named) or not any(
             g == ft.HEADER and sheets[sheet][n - 1] == ["Prepared by Kent"] and any(map(any, sheets[sheet][:n - 1])) for (sheet, n), g in read_as.items()), sheets
-        found = facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", "Sites.xlsx", OURS, True), [])
+        found = facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", "Sites.xlsx", OURS, True))
         kinds = [g if isinstance(g, str) else "unread" if g[0].get("unread") else len(g) for g in read_as.values()]
         unclear = found["unread"] - kinds.count("unread")  # a name with no address, for more than one site of another sheet
         assert unclear >= 0 and len(found["facilities"]) + len(found["excluded"]) + found["repeated"] + unclear == sum(
@@ -396,11 +396,11 @@ def test_a_column_about_the_site_is_not_a_second_name(header: str) -> None:
 def test_a_date_before_the_inventory_leaves_nobody_out_wherever_it_is(line: str) -> None:
     head, out = [*H, "Status"], [*R, "Out of scope"]
     for sheets in ({"Sites": [[line], head, [*K, "In scope"], out]}, {"Sites": [H, K, [], ["Excluded sites"], [line], H, R]}, {"Sites": [head, [*K, "In scope"], out], "Cover": [[line]]}):
-        found = facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", "Sites.xlsx", OURS, True), [])
+        found = facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", "Sites.xlsx", OURS, True))
         assert names(found) == ([KENT, RENO], []) and line in str(found["unread_rows"]), sheets
         later = {sheet: [[cell.replace("2019", "2026").replace("/19", "/26").replace("2023", "2025") for cell in row] for row in rows] for sheet, rows in sheets.items()}
         if "Cover" not in sheets and "Prepared" not in line:
-            assert names(facility_list.suggest([], ft.from_grid(grid(later), "doc-1", "Sites.xlsx", OURS, True), [])) == ([KENT], [RENO]), later
+            assert names(facility_list.suggest([], ft.from_grid(grid(later), "doc-1", "Sites.xlsx", OURS, True))) == ([KENT], [RENO]), later
 
 
 @pytest.mark.parametrize(("header", "address"), [
@@ -434,7 +434,7 @@ def test_one_name_on_two_tabs_or_documents_with_other_cells_that_differ_is_unrea
 
     def read_all(*books: dict[str, Rows]) -> tuple[list[str], list[str]]:
         rows = [e for i, book in enumerate(books) for e in ft.from_grid(grid(book), f"doc-{i}", f"{i}.xlsx", OURS, True)]
-        found = facility_list.suggest([], rows, [])
+        found = facility_list.suggest([], rows)
         return names(found)[0], [t for f in found["unread_rows"] for t in f["rows"]]
 
     us, canada = tab("500", "Open"), tab("900", "Leased")
@@ -504,7 +504,7 @@ def test_a_second_sheet_with_a_header_we_do_not_know_is_unread() -> None:
 
 def test_one_name_at_two_addresses_is_two_facilities() -> None:
     def listed(*rows: list[str], existing: Any = (), removed: Any = ()) -> list[dict[str, Any]]:
-        found = facility_list.suggest([], ft.from_grid(grid({"Sites": [H, *rows]}), "doc-1", "Sites.xlsx", OURS), [], existing, removed=removed)
+        found = facility_list.suggest([], ft.from_grid(grid({"Sites": [H, *rows]}), "doc-1", "Sites.xlsx", OURS), existing, removed=removed)
         assert found["unread"] == 0 and len(found["facilities"]) + found["repeated"] + len(removed) == len(rows)
         return found["facilities"]
 
@@ -555,7 +555,7 @@ def test_only_a_header_that_says_address_or_street_makes_a_tab_of_a_workbook_cou
 def test_the_first_rows_that_could_not_be_read_are_named_by_file() -> None:
     lines = [["As of Right Mall"], ["Source: Boise"], ["* Kent plant"], ["Troy"]]
     a, b = (ft.from_grid(grid({"Sites": [H, K, *more]}), name, f"{name}.xlsx", OURS) for name, more in (("a", lines), ("b", lines[:1])))
-    assert facility_list.suggest([], [*a, *b], [])["unread_rows"] == [
+    assert facility_list.suggest([], [*a, *b])["unread_rows"] == [
         {"file_name": "a.xlsx", "count": 4, "rows": ["As of Right Mall", "Source: Boise", "* Kent plant"]},
         {"file_name": "b.xlsx", "count": 1, "rows": ["As of Right Mall"]}]
 
@@ -594,9 +594,9 @@ def test_a_name_alone_matches_only_when_each_side_has_one() -> None:
     held = [{"facilityId": "F1", "name": "Warehouse", "address": "12 Dock Rd, Kent, WA", "gridRegion": "NWPP"}, {"facilityId": "F2", "name": "Warehouse", "gridRegion": "SRMW"}]
     row = ft.row_of("Warehouse", {"document_id": "d", "file_name": "a.xlsx"}, address="12 Dock Rd, Reno, NV")
     for existing in (held, held[:1]):  # which of the two it is, or that it is another site, is for a person to say
-        new = facility_list.suggest([], [row], [], existing, accepted=existing)["facilities"][0]
+        new = facility_list.suggest([], [row], existing, accepted=existing)["facilities"][0]
         assert new["name"] == "Warehouse (12 Dock Rd, Reno, NV)" and new["facilityId"] not in ("F1", "F2") and "gridRegion" not in new
-    assert facility_list.suggest([], [row], [], held[1:])["facilities"][0]["facilityId"] == "F2"  # one each, and no address to differ
+    assert facility_list.suggest([], [row], held[1:])["facilities"][0]["facilityId"] == "F2"  # one each, and no address to differ
 
 
 def test_a_bill_finds_its_site_by_the_name_the_company_writes() -> None:
@@ -619,8 +619,8 @@ def test_a_hidden_sheet_with_a_facility_table_is_one_unread_line() -> None:
 
 def test_a_workbook_that_could_not_be_opened_leaves_nobody_out() -> None:
     rows = ft.from_grid(grid({"Sites": [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]}), "doc-1", "Sites.xlsx", OURS)
-    assert names(facility_list.suggest([], rows, [])) == ([KENT], [RENO])
-    assert names(facility_list.suggest([], rows, [], unread_documents=[{"document_id": "d2", "file_name": "Old.xlsx", "is_list": False}])) == ([KENT, RENO], [])
+    assert names(facility_list.suggest([], rows)) == ([KENT], [RENO])
+    assert names(facility_list.suggest([], rows, unread_documents=[{"document_id": "d2", "file_name": "Old.xlsx", "is_list": False}])) == ([KENT, RENO], [])
 
 
 Site = tuple[str, str]
@@ -640,7 +640,7 @@ def test_no_accept_moves_an_id_a_share_or_a_region_to_another_site(seed: int) ->
                 for name, address in pick.sample(SITES, pick.randint(1, 5))]
         before = {f["facilityId"]: f for f in settings.get("facilities") or []}
         stored = settings.get(facility_list.ACCEPTED_KEY)
-        found = facility_list.suggest([], rows, [], **facility_list.reviewer_of(settings))
+        found = facility_list.suggest([], rows, **facility_list.reviewer_of(settings))
         if not found["facilities"]:  # nothing waits for an Accept
             continue
         chosen, removed = facility_list.waiting(found, settings)
@@ -650,12 +650,13 @@ def test_no_accept_moves_an_id_a_share_or_a_region_to_another_site(seed: int) ->
             assert first[0] == name and (not first[1] or not address or same_address(first[1], address)), (turn, f, first)
             owner[f["facilityId"]] = (name, address or first[1])
             if old := before.get(f["facilityId"]):
-                assert (f.get("sharePct"), f.get("gridRegion")) == (old.get("sharePct"), old.get("gridRegion"))
+                assert [f.get(k) for k in ("sharePct", "controlShare", "gridRegion")] == [old.get(k) for k in ("sharePct", "controlShare", "gridRegion")]
         for f in before.values():  # an accepted site stays, under its own id
             assert any(c["facilityId"] == f["facilityId"] for c in chosen), (turn, f)
         assert not [(turn, r, f, before, stored) for r in removed for f in chosen if f.get("address") and facility_list._parts(r)[1] and facility_list._may_be(r, f["listKey"])]
         for n, f in enumerate(chosen):
             f.setdefault("sharePct", turn * 10 % 100 + n / 10)
+            f.setdefault("controlShare", {"approach": "Financial Control", "pct": turn * 10 % 100 + n / 10})
             f.setdefault("gridRegion", pick.choice(["NWPP", "SRMW", "NYUP"]))
         settings = {"facilities": chosen, facility_list.ACCEPTED_KEY: {"signature": found["signature"], "removed": removed}}
         left = [f for f in chosen if pick.random() > 0.3]

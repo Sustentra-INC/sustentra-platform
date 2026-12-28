@@ -16,6 +16,15 @@ export interface LeaveGuard {
 /** `isOpen`: whether the review is still on the screen, for the answer to something sent from it. */
 type TypedChildren = (onTyped: (typed: boolean) => void, isOpen: () => boolean) => ReactNode;
 
+/** Tells the review whether a form holds something typed that is not saved. */
+export function useTyped(id: string, typed: boolean, report?: (id: string, typed: boolean) => void) {
+  useEffect(() => {
+    if (!typed || !report) return;
+    report(id, true);
+    return () => report(id, false);
+  }, [id, typed, report]);
+}
+
 /** Asks the reviewer whether to leave with something typed that is not saved. */
 export function UnsavedDialog({ why, onAnswer }: { why: string; onAnswer: (leave: boolean) => void }) {
   return (

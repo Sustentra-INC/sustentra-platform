@@ -148,6 +148,7 @@ export function TraceSourceNote({
                   type="button"
                   onClick={() => {
                     setAt(null);
+                    button.current?.focus(); // where the keyboard goes back to when the document closes
                     onOpenDocument(source.document_id, source.candidate_id);
                   }}
                 >
