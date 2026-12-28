@@ -586,6 +586,8 @@ def _diesel_rows(tmp_path: Path, site: str, activity: str) -> list[dict[str, Any
     ("Example Foundry Annex", "Annex generator, 120 gallons"),
     ("Plant 2", "Plant No. 2 generator"), ("Plant No. 2", "Plant 2 generator"), ("Plant 2", "Plant #2 generator"),
     ("Plant 1", "Plants 1 and 2 generators"), ("Plant 2", "Plants 1 and 2 generators"),
+    ("Plant 2", "Plant-2 generator"), ("Plant 2", "Plant2 generator"), ("Plant 2", "Plant 02 generator"),
+    ("Plant 2", "Plants 1-3 generators"), ("Plant 2", "Plant 1 and 2 generators"), ("Facility 2", "Facilities 1 and 2"),
 ])
 def test_a_site_named_for_the_company_or_a_number_is_still_found(tmp_path: Path, site: str, activity: str) -> None:
     rows = _diesel_rows(tmp_path, site, activity)

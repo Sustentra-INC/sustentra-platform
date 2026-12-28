@@ -537,9 +537,12 @@ def _full_names(name: str, inventory: Inventory) -> list[str]:
     for form in sorted(forms):
         words = [re.escape(w) for w in form]
         if form[-1].isdigit():
-            if len(words) > 1:
-                words[-2] += "s?"
-            words[-1] = rf"(?:{_NUMBER_WORD}\d+\s*(?:,|and|&)\s*)*{_NUMBER_WORD}{words[-1]}"
+            number = rf"{_NUMBER_WORD}0*{words.pop()}"
+            if words:  # "Plant-2", "Plant2"; several ("Plants 1-3", "Facilities 1 and 2") may include this one
+                kind = words.pop()
+                many = kind[:-1] + "ies" if kind.endswith("y") else kind + "s"
+                number = rf"(?:{kind}[\s-]*(?:{_NUMBER_WORD}\d+\s*(?:,|and|&)\s*)*{number}|{many}[\s-]*{_NUMBER_WORD}\d+)"
+            words.append(number)
         patterns.append(r"\s+".join(words))
     return patterns
 
