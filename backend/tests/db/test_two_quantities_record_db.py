@@ -57,8 +57,15 @@ def boxes(engagement_id: str) -> list[tuple[Any, Any] | None]:
     return [None if p is None else (p["number"], p["unit"]) for p in (record["quantity"], record["quantity_second"])]
 
 
+def page(engagement_id: str) -> dict[str, Any]:
+    """The record as the page holds it: what a save sends back, with which quantity each box holds."""
+
+    shown = record_of(engagement_id)
+    return {**shown["record"], "second_in_main": shown["second_in_main"], "version": shown["version"]}
+
+
 def typed(engagement_id: str, number: str, unit: str = "therms") -> None:
-    record = record_of(engagement_id)["record"]
+    record = page(engagement_id)
     record["quantity"] = {**record["quantity"], "number": number, "unit": unit}
     saved = put(engagement_id, record)
     assert saved.status_code == 200, saved.text
@@ -87,7 +94,7 @@ def test_the_main_box_holds_the_therms_and_an_edit_of_it_counts(store: Any) -> N
     engagement_id = bill(store)
     shown = record_of(engagement_id)
     assert boxes(engagement_id) == [(103.7, "MMBtu"), (1000, "ccf")] and shown["second_in_main"] is True
-    first = record_of(engagement_id)["record"]
+    first = page(engagement_id)
     typed(engagement_id, "1100")
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(110)
@@ -97,7 +104,8 @@ def test_the_main_box_holds_the_therms_and_an_edit_of_it_counts(store: Any) -> N
     assert co2(store, engagement_id) == 0 and boxes(engagement_id) == [(1100, "therms"), (1000, "ccf")]
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(110)
-    assert put(engagement_id, first).status_code == 200  # the page's Undo: it sends the earlier record
+    earlier = {**first, "version": record_of(engagement_id)["version"]}
+    assert put(engagement_id, earlier).status_code == 200  # the page's Undo: it sends the earlier record
     assert boxes(engagement_id) == [(103.7, "MMBtu"), (1000, "ccf")]
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(103.7)
@@ -154,11 +162,11 @@ def test_a_line_counted_in_ccf_has_the_ccf_in_the_main_box(store: Any, meters: i
 def test_the_boxes_follow_the_reviewers_choice_and_a_saved_edit_stays_with_its_quantity(store: Any) -> None:
     engagement_id = bill(store)
     typed(engagement_id, "1100")
-    before = record_of(engagement_id)
+    before = page(engagement_id)
     decide(store, "quantity_basis", "primary")
     assert boxes(engagement_id) == [(1000, "ccf"), (1100, "therms")]
     assert record_of(engagement_id)["version"] != before["version"]
-    assert put(engagement_id, {**before["record"], "version": before["version"]}).status_code == 409
+    assert put(engagement_id, before).status_code == 409
     accept(engagement_id)
     assert co2(store, engagement_id) == pytest.approx(CCF_T, rel=1e-6)
     assert stored("alternate_quantity") == [1100] and stored("activity_quantity") == [1000]
@@ -181,7 +189,7 @@ def test_values_accepted_earlier_keep_counting_the_therms(store: Any, how: str) 
 
 def test_removing_the_volume_leaves_the_therms_counting(store: Any) -> None:
     engagement_id = bill(store)
-    record = record_of(engagement_id)["record"]
+    record = page(engagement_id)
     record["quantity_second"] = None
     assert put(engagement_id, record).status_code == 200
     assert boxes(engagement_id) == [(103.7, "MMBtu"), None]
@@ -191,7 +199,7 @@ def test_removing_the_volume_leaves_the_therms_counting(store: Any) -> None:
 
 def test_a_change_from_outside_is_named_by_the_box_it_is_in(store: Any) -> None:
     engagement_id = bill(store)
-    record = record_of(engagement_id)["record"]
+    record = page(engagement_id)
     record["description"] = "January"
     assert put(engagement_id, record).status_code == 200
     decide(store, "alternate_quantity", 110.0)
@@ -199,3 +207,76 @@ def test_a_change_from_outside_is_named_by_the_box_it_is_in(store: Any) -> None:
     assert boxes(engagement_id) == [(110, "MMBtu"), (1000, "ccf")]
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(110)
+
+
+# --- the two quantities change places while a page is open (the review of d65fa01a) -------------------------------
+
+CCF_1100_T = 1100 * CCF_T / 1000
+
+
+def volume_only() -> list[dict[str, Any]]:
+    """A bill that prints 1,000 CCF only: the reader has no second quantity and no default."""
+
+    return [i for i in two_quantity_items() if i["field_name"] not in ("alternate_quantity", "quantity_basis")]
+
+
+def count_in(engagement_id: str, unit: str | None) -> None:
+    key = lines_of(engagement_id)["F1"]
+    current = call("GET", f"{BASE}/{engagement_id}", "a_member").json()["settings"]
+    units = {} if unit is None else {"company_units": {key: unit}}
+    saved = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {**current, "recalculation": units}})
+    assert saved.status_code == 200, saved.text
+
+
+def save(engagement_id: str, record: dict[str, Any]) -> Any:
+    record = {k: v for k, v in record.items() if k != "version"}
+    return put(engagement_id, record)
+
+
+def test_a_second_quantity_added_by_hand_is_in_the_main_box_when_it_will_count(store: Any) -> None:
+    engagement_id = bill(store, volume_only())
+    count_in(engagement_id, "MMBtu")
+    old = page(engagement_id)
+    added = {**old, "quantity_second": {"number": "103.7", "unit": "MMBtu"}}
+    assert save(engagement_id, added).status_code == 200
+    assert boxes(engagement_id) == [(103.7, "MMBtu"), (1000, "ccf")]  # before Accept: what will count
+    # the page that did not turn its boxes: the CCF corrected where it was
+    crossed = {**added, "quantity": {**added["quantity"], "number": "1100"}}
+    assert save(engagement_id, crossed).status_code == 409
+    record = page(engagement_id)
+    record["quantity_second"] = {**record["quantity_second"], "number": "1100"}
+    assert save(engagement_id, record).status_code == 200
+    count_in(engagement_id, None)
+    assert boxes(engagement_id) == [(1100, "ccf"), (103.7, "MMBtu")]
+    accept(engagement_id)
+    assert co2(store, engagement_id) == pytest.approx(CCF_1100_T, rel=1e-6)
+
+
+def test_the_main_box_before_accept_is_what_counts_after_it_when_the_ccf_was_accepted_alone(store: Any) -> None:
+    engagement_id = bill(store)
+    old = page(engagement_id)
+    decide(store, "activity_quantity")
+    assert boxes(engagement_id) == [(103.7, "MMBtu"), (1000, "ccf")]
+    accept(engagement_id)
+    assert co2(store, engagement_id) == total_co2(103.7) and boxes(engagement_id)[0] == (103.7, "MMBtu")
+    stale = {**old, "second_in_main": False, "quantity": {"number": "1100", "unit": "ccf"},
+             "quantity_second": {"number": 103.7, "unit": "MMBtu"}}
+    assert save(engagement_id, stale).status_code == 409
+    assert co2(store, engagement_id) == total_co2(103.7) and boxes(engagement_id)[1] == (1000, "ccf")
+
+
+def test_a_volume_added_back_is_shown_in_the_main_box_when_it_will_count(store: Any) -> None:
+    engagement_id = bill(store, two_quantity_items(basis="primary"))
+    one = next(i for i in store.results[DOC][0]["items"] if i["field_name"] == "activity_quantity")
+    with scoped(S1Scope.tenant(ORG_A)):
+        reviews_api.current_service().submit_decision(candidate_of(one), "rejected", "member@acme.test", None, None,
+                                                      "not the usage", str(ORG_A))
+    decide(store, "alternate_quantity")
+    record = page(engagement_id)
+    assert boxes(engagement_id) == [(103.7, "MMBtu"), None]
+    record["quantity_second"] = {"number": "1000", "unit": "ccf"}
+    assert save(engagement_id, record).status_code == 200
+    main = boxes(engagement_id)[0]
+    accept(engagement_id)
+    assert main == (1000, "ccf") and co2(store, engagement_id) == pytest.approx(CCF_T, rel=1e-6)
+    assert boxes(engagement_id) == [(1000, "ccf"), (103.7, "MMBtu")]

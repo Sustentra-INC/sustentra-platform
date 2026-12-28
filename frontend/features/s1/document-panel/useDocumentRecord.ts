@@ -8,7 +8,7 @@ import {
   acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord,
   type RecordAnswer,
 } from "./recordClient";
-import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, withoutBox, type RecordForm } from "./recordForm";
+import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, turnedLike, withoutBox, type RecordForm } from "./recordForm";
 
 /**
  * One document's record while it is open: the boxes, undo and redo, saving, and Accept.
@@ -72,6 +72,23 @@ const START: Model = {
 /** Edits a failed save left behind when the panel closed, by document: put back when it opens again. */
 const kept = new Map<string, { answer: RecordAnswer; form: RecordForm }>();
 export const clearKeptEdits = () => kept.clear();
+
+/** Every form held (the boxes, what was saved, the Undo and Redo steps) in the answer's order of the two quantities. The
+ *  server can swap them on any answer (what counts changed), and a figure must stay with the quantity it was typed on. */
+function inTheAnswersOrder(model: Model): Model {
+  if (!model.answer) return model;
+  const order = { secondInMain: model.answer.second_in_main };
+  const turn = (form: RecordForm) => turnedLike(form, order);
+  return {
+    ...model,
+    // the box last typed in can hold the other quantity now: the next keystroke is its own Undo step
+    ...(model.form && Boolean(model.form.secondInMain) !== Boolean(order.secondInMain) ? { lastEdit: null } : {}),
+    base: model.base && turn(model.base),
+    form: model.form && turn(model.form),
+    past: model.past.map(turn),
+    future: model.future.map(turn),
+  };
+}
 
 /** What a colleague changed, with what they changed before that the reviewer has not dismissed: the latest of each field. */
 const together = (earlier: RecordNotice | null, changes: RecordChange[]): RecordChange[] =>
@@ -179,7 +196,7 @@ export function useDocumentRecord({
   const keptKey = `${engagementId}|${documentId}`;
 
   const set = useCallback((next: Partial<Model>) => {
-    model.current = { ...model.current, ...next };
+    model.current = inTheAnswersOrder({ ...model.current, ...next });
     if (live.current) setM(model.current);
   }, []);
   const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer), answer.second_in_main), []);
@@ -198,6 +215,7 @@ export function useDocumentRecord({
     (saw: RecordForm, now: RecordAnswer): boolean => {
       if (!now.accepted) return false;
       const read = readingsOfRecord(outside.current.readings, now);
+      saw = turnedLike(saw, { secondInMain: now.second_in_main });
       // Both written the server's way: "1,300" typed is the 1300 it keeps.
       return sameForm(toForm(toRecord(saw, now.fields, read), read, now.second_in_main), toForm(now.record, read, now.second_in_main));
     },

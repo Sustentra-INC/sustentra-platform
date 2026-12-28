@@ -135,6 +135,9 @@ class RecordIn(BaseModel):
     # The ``version`` of the answer the record was edited from. Sent, the save is refused (409 ``record_out_of_date``) when
     # the document's values changed since, so a figure the reviewer never saw is not saved over.
     version: StrictStr | None = Field(default=None, max_length=64)
+    # The answer's ``second_in_main``: which quantity each box holds. A save that no longer matches is refused (409
+    # ``record_out_of_date``), so a number never lands on the other quantity. Absent: the order the read has them in.
+    second_in_main: bool = False
 
 
 class AcceptIn(BaseModel):
@@ -165,6 +168,10 @@ class Loaded:
         # for that the record as it is kept is shown ``rec.turned_over`` (``turned``; a total is kept counting first)
         self.turned = self.second_in_main = False
         self.other_turned_down = False  # a person rejected the quantity that changed places: it has no box
+        # what the boxes are worked out from (``_orient``), set with the filing
+        self.engagement: dict[str, Any] = {}
+        self.payload: dict[str, Any] = {}
+        self.user: CurrentUser
 
     def as_shown(self, record: dict[str, Any]) -> dict[str, Any]:
         """A record as it is kept, as the answer shows it; and back (the turn is its own inverse)."""
@@ -304,7 +311,7 @@ def _place_in_tree(engagement: dict[str, Any], loaded: Loaded, payload: dict[str
     if loaded.reference and loaded.shape != dt.TOTAL:  # the record shown can be another than the document's first
         loaded.counted.accept = next((a for a in loaded.counted.accepts if a.record_index == loaded.index), None)
     loaded.accepts = dt.accepts_of(loaded.decisions, state, loaded.canonical)
-    loaded.turned, loaded.second_in_main = _which_quantity_is_main(engagement, loaded, payload)
+    loaded.engagement, loaded.payload = engagement, payload
     if rec.TYPES[loaded.canonical]["level2"]:
         found = _level2(engagement, loaded, payload)
         if found is not None:
@@ -312,29 +319,79 @@ def _place_in_tree(engagement: dict[str, Any], loaded: Loaded, payload: dict[str
     return loaded
 
 
-def _which_quantity_is_main(engagement: dict[str, Any], loaded: Loaded, payload: dict[str, Any]) -> tuple[bool, bool]:
-    """(``Loaded.turned``, ``Loaded.second_in_main``), by what the recalculation counts: a person's choice, else the
+def _orient(state: dict[str, Any], loaded: Loaded) -> None:
+    """Which quantity of a bill with two is in the main box (``Loaded.turned``, ``Loaded.second_in_main``): the one the
+    recalculation will count once this record is accepted, so what the main box shows is what counts after Accept. The
+    decisions Accept would write are laid over the document's and counted as any are: a person's choice, else the
     reader's default and the line's company unit (``ReviewedRecord``)."""
 
-    if not any(i.get("field_name") == rec.ALTERNATE_FIELD for i in loaded.shown_items):
-        return False, False
-    counted = tree_api._service().counted_on_their_lines(engagement, loaded.document, loaded.results, loaded.decisions,
-                                                         payload)
+    loaded.turned = loaded.second_in_main = loaded.other_turned_down = False
+    decisions = loaded.decisions
+    if loaded.counted.accept is None:
+        record = _current(state, loaded)[0]
+        if record["quantity_second"] is None and not _reads_two(loaded):
+            return
+        try:
+            decisions = _as_if_accepted(loaded, record)
+        except (HTTPException, ValueError):  # it cannot be accepted as it is: the boxes are as the document stands
+            pass
+    elif not _reads_two(loaded):
+        return
+    counted = tree_api._service().counted_on_their_lines(loaded.engagement, loaded.document, loaded.results, decisions,
+                                                         loaded.payload)
     total = next((r for r in counted if r.holds_total), None) if loaded.shape == dt.TOTAL else None
     if len(rec.records_of(loaded.shown_items)[0]) <= 1:  # one record's own values, kept as the read has them
         mine = total or next((r for r in counted if r.record_index == loaded.index), None)
-        swapped = mine is not None and mine.swapped
-        if mine is not None and swapped:
-            first = mine.fields["alternate_quantity"]  # the read's first one, swapped out
-            loaded.other_turned_down = all(f.status == "rejected" for f in (first, *first.siblings))
-        return swapped, swapped
+        if mine is None or not mine.swapped:
+            return
+        loaded.turned = loaded.second_in_main = True
+        first = mine.fields["alternate_quantity"]  # the read's first one, swapped out
+        loaded.other_turned_down = all(f.status == "rejected" for f in (first, *first.siblings))
+        return
     # several: already added up with the counting quantity first (``rec.derived``); a company unit can turn the total
     by_choice = rec.counting_quantities(loaded.canonical, loaded.shown_items, loaded.decisions)[0]
     if total is not None:
-        return total.swapped, total.swapped != bool(by_choice)
-    parts = [r for r in counted if r.has_alternate and not rec.is_turned_down(r)]
-    turned = bool(parts) and all(r.swapped != (r.record_index in by_choice) for r in parts)
-    return turned, turned != bool(by_choice)
+        loaded.turned = total.swapped
+    else:
+        parts = [r for r in counted if r.has_alternate and not rec.is_turned_down(r)]
+        loaded.turned = bool(parts) and all(r.swapped != (r.record_index in by_choice) for r in parts)
+    loaded.second_in_main = loaded.turned != bool(by_choice)
+
+
+def _reads_two(loaded: Loaded) -> bool:
+    return any(i.get("field_name") == rec.ALTERNATE_FIELD for i in loaded.shown_items)
+
+
+def _as_if_accepted(loaded: Loaded, record: dict[str, Any]) -> list[dict[str, Any]]:
+    """The document's decisions as Accept of ``record`` would leave them. Nothing is saved."""
+
+    kept = dt.without_accepts(loaded.decisions, _replaced(loaded, loaded.accepts))
+    entries = _accept_entries(loaded, record, loaded.user, "planned", kept)
+    planned = reviews_api.current_service().preview_decisions(entries)
+    return [*kept, *planned]
+
+
+def _accept_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser, accept_id: str,
+                    decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The decisions Accept of ``record`` writes on ``decisions`` (those left once the Accept it replaces is taken back),
+    each with the Accept's id, the first with its sign-off."""
+
+    total = loaded.shape == dt.TOTAL
+    actor = request_service.actor_of(user)
+    signed: dict[str, Any] = {"by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
+                              "record": record, "level2": loaded.level2}
+    if total:
+        signed["built_from"] = dt.built_from(loaded.canonical, loaded.items, loaded.decisions)
+        signed["basis_decided"] = any(r.basis_decided for r in loaded.counted.records)
+    entries = _total_entries(loaded, record, user, accept_id) if total else _own_entries(loaded, record, user, decisions)
+    for entry in entries:
+        entry["extra"] = {**entry.get("extra", {}), "accept_id": accept_id}
+    first = next((e for e in entries if e["decision"] != "retracted"), None)
+    if first is not None:
+        first["extra"]["accept"] = signed
+        if left_out := {} if total else _left_out(loaded, record):
+            first["extra"][LEFT_OUT] = left_out
+    return entries
 
 
 def _fuel_value(loaded: Loaded, record: dict[str, Any]) -> Any:
@@ -536,6 +593,7 @@ def _quantity_gap(loaded: Loaded) -> str | None:
 
 
 def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
+    _orient(state, loaded)
     signed = loaded.counted.accept
     return {
         "document_id": str(loaded.document["document_id"]),
@@ -790,25 +848,12 @@ def _accept(loaded: Loaded, record: dict[str, Any], state: dict[str, Any], reque
     with the new Accept's id, the first with its sign-off."""
 
     accept_id, total = uuid4().hex[:12], loaded.shape == dt.TOTAL
-    actor = request_service.actor_of(user)
-    signed: dict[str, Any] = {"by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
-                              "record": record, "level2": loaded.level2}
-    if total:
-        signed["built_from"] = dt.built_from(loaded.canonical, loaded.items, loaded.decisions)
-        signed["basis_decided"] = any(r.basis_decided for r in loaded.counted.records)
 
     def plan(decisions: list[dict[str, Any]], accepts: list[dt.Accept]) -> list[dict[str, Any]]:
         if [d["review_decision_id"] for d in decisions] != [d["review_decision_id"] for d in loaded.decisions]:
             raise _refuse(409, "busy_try_again")  # a value was decided after the record was worked out and before the lock
         replaced = _replaced(loaded, accepts)
-        entries = _total_entries(loaded, record, user, accept_id) if total \
-            else _own_entries(loaded, record, user, dt.without_accepts(decisions, replaced))
-        for entry in entries:
-            entry["extra"] = {**entry.get("extra", {}), "accept_id": accept_id}
-        first = next(e for e in entries if e["decision"] != "retracted")
-        first["extra"]["accept"] = signed
-        if left_out := {} if total else _left_out(loaded, record):
-            first["extra"][LEFT_OUT] = left_out
+        entries = _accept_entries(loaded, record, user, accept_id, dt.without_accepts(decisions, replaced))
         written = [*_take_back_entries(replaced, user), *entries]
         # its fuel or facility was changed to that of a line the reviewer moved to Block 1: it could not be reviewed or
         # taken back there
@@ -832,6 +877,7 @@ def _take_back(loaded: Loaded, which: Callable[[list[dt.Accept]], list[dt.Accept
 
 def _reload(loaded: Loaded, engagement: dict[str, Any], payload: dict[str, Any], user: CurrentUser) -> Loaded:
     again = _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user, loaded.reference)
+    again.user = user
     return _place_in_tree(engagement, again, payload)
 
 
@@ -841,6 +887,7 @@ async def _load_with(db: AsyncSession, engagement: dict[str, Any], document_id: 
 
     payload = await _stored(db, engagement, document_id, lock=lock)
     loaded = await run_in_threadpool(_load_as_filed, engagement, document_id, user, payload)
+    loaded.user = user
     return await run_in_threadpool(_place_in_tree, engagement, loaded, payload), payload
 
 
@@ -882,6 +929,10 @@ async def save_record(
         held = state.get("draft")
         kept = {str(o.get("type")) for o in (held.get("other_values") or [] if isinstance(held, dict) else [])
                 if isinstance(o, dict)}
+        _orient(state, loaded)
+        # The boxes as the page was given them: a record sent with each quantity in the other box would be saved crossed
+        if body.second_in_main != loaded.second_in_main:
+            return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": []})
         shown = loaded.as_shown(_shown_record(state, loaded))
         record = rec.checked(body.model_dump(), loaded.canonical, kept, _credits(loaded, shown))
     except rec.RecordInvalid as exc:
@@ -921,6 +972,7 @@ async def accept_record(
     state = _state(payload, loaded)
     if loaded.counted.accept is not None:  # a second click changes nothing and is not logged twice
         return _shown(state, loaded)
+    _orient(state, loaded)
     record, names = _current(state, loaded)
     if not names and body is not None and body.version is not None and body.version != _version(loaded):
         return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": []})

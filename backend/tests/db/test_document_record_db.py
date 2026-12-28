@@ -2059,7 +2059,8 @@ def test_each_quantity_of_a_bill_with_two_counts_as_it_is_shown(
     assert [(record[n]["number"], record[n]["unit"]) for n in ("quantity", "quantity_second")] \
         == (shown[::-1] if counts == "alternate" else shown)
     if edit:
-        assert put(engagement_id, {**record, **edit}).status_code == 200
+        boxes = {"second_in_main": counts == "alternate"}
+        assert put(engagement_id, {**record, **boxes, **edit}).status_code == 200
     accept(engagement_id)
     tonnes = co2(store, engagement_id)
     if mmbtu is not None:

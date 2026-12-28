@@ -265,6 +265,13 @@ class ReviewDecisionService:
             self._write_audit_after({}, written[-1])
         return records, skipped
 
+    def preview_decisions(self, entries: list[dict[str, Any]]) -> list[dict]:
+        """The records ``submit_decisions`` would save for ``entries``. Nothing is saved."""
+
+        return [self._decision_record(e["candidate"], e["decision"], e["reviewer_id"], e.get("reviewed_value"),
+                                      e.get("reviewed_unit"), e.get("reviewer_note"), e.get("org_id"), e.get("extra"))
+                for e in entries]
+
     def _decision_record(
         self,
         candidate: dict,

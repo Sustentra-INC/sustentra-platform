@@ -58,6 +58,8 @@ export interface DocumentRecord {
   other_values: RecordOtherValue[];
   description: string | null;
   reference: RecordReference[];
+  /** On a save: the answer's `second_in_main` of the boxes these figures were typed in. */
+  second_in_main?: boolean;
 }
 
 export interface AddValueOption {

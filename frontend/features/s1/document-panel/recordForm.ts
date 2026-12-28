@@ -246,6 +246,7 @@ export function toRecord(form: RecordForm, fields: RecordFields, readings: Revie
     date_location: period ? null : form.dateLocation,
     quantity: sendPair("quantity", form.quantity, printed),
     quantity_second: form.second ? sendPair("second", form.second, printed) : null,
+    ...(form.secondInMain ? { second_in_main: true } : {}),
     other_values: form.others.map((o) => {
       const pair = HAS_UNIT.has(o.type);
       return {
@@ -370,7 +371,8 @@ export function changedParts(a: RecordForm, b: RecordForm): string[] {
 
 export const sameForm = (a: RecordForm, b: RecordForm) => changedParts(a, b).length === 0;
 
-function turnedLike(form: RecordForm, other: RecordForm): RecordForm {
+/** The form with its two quantity boxes in the order of `other`'s (`secondInMain`): each figure stays with its quantity. */
+export function turnedLike(form: RecordForm, other: Pick<RecordForm, "secondInMain">): RecordForm {
   if (Boolean(form.secondInMain) === Boolean(other.secondInMain)) return form;
   const { secondInMain: _, ...rest } = form;
   const first = form.quantity;
