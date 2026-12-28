@@ -20,6 +20,7 @@ from typing import Any, Iterable, NamedTuple
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
+from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.facility_identifiers import clean_account, chosen_sentence, match_by_identifier, matches_sentence, name_matches_sentence
 
 STATIONARY = "CT-S1-FUELQTY"
@@ -1644,6 +1645,14 @@ def mark_review_targets(items: list[dict[str, Any]], reviews: Iterable[dict[str,
     return out
 
 
+@lru_cache(maxsize=1)
+def unit_fields() -> frozenset[str]:
+    """The fields whose value is a number in a unit (the page's ``UNIT_FIELDS``; a test keeps the two equal)."""
+
+    return frozenset({c.field_id for c in ExtractionTargetService().configs
+                      if c.value_type == "quantity" and c.expected_units} | {"alternate_quantity"})
+
+
 def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: bool = False) -> ReviewedField:
     """One extracted value with the review decision that applies to it."""
 
@@ -1655,6 +1664,9 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
     ai_value: Any = None
     extracted = item.get("normalized_value")
     unit = item.get("unit")
+    # A value added by hand holds the unit it was first added with; on a field that has none, clearing it sticks.
+    if ADDED_BY_REVIEWER in (item.get("validation_flags") or []) and str(item.get("field_name")) not in unit_fields():
+        unit = None
     if review and status in REVIEWED:
         value = review.get("reviewed_value")
         unit = review.get("reviewed_unit") or unit

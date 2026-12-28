@@ -1,13 +1,14 @@
 /* @vitest-environment jsdom */
 // PRO-138: a value sent with no unit counts in the read's unit, so the three forms that save a value start the Unit box
 // with the field's unit and don't save without one. The read keeps a bill's 1,037 therms as 103.7 MMBtu.
+import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { mapBackendCandidateToExtractedField, type BackendExtractionCandidateLike } from "../adapters/fieldAdapter";
 import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
-import { fieldsFromExtraction, type BackendReviewDecision } from "../api/s1Backend";
+import { fieldsFromExtraction, handAddedFields, type BackendReviewDecision } from "../api/s1Backend";
 import { BackendPageView } from "../components/BackendPageView";
 import { addableFields, ExtractionReview } from "../components/ExtractionReview";
 import { engagementConfig } from "../fixtures/engagementConfig";
@@ -42,6 +43,8 @@ const QUANTITY = candidate("activity_quantity", "103.7", "MMBtu");
 const BILL = [QUANTITY, candidate("fuel_type", "natural_gas"), candidate("refrigerant_added", "12", "lb"), candidate("alternate_quantity", null)];
 const edited = (unit: string | null): BackendReviewDecision =>
   ({ candidate_id: "activity_quantity", decision: "edited", reviewed_value: 1047, reviewed_unit: unit }) as unknown as BackendReviewDecision;
+
+const leftover = { candidate_id: "fuel_type", decision: "edited", reviewed_value: "natural_gas", reviewed_unit: "therms" } as unknown as BackendReviewDecision;
 
 const values = (reviews: BackendReviewDecision[] = [], items = BILL) =>
   reviewValuesFromFields(
@@ -128,6 +131,22 @@ describe.each(Object.entries(FORMS))("the Unit box of %s", (_name, open) => {
     expect(form.submit()).toBeDisabled();
   });
 
+  it("drops a typed unit when the field picked has none", async () => {
+    const form = await open(values());
+    type("Unit", "therms");
+    pick("fuel_type");
+    expect(unitBox()).toHaveValue("");
+    pick("activity_quantity");
+    expect(unitBox()).toHaveValue("MMBtu");
+  });
+
+  it("does not carry a stored unit on a field that has none", async () => {
+    const form = await open(values([leftover], [candidate("fuel_type", "natural_gas")]));
+    expect(unitBox()).toHaveValue("");
+    type("Value", "diesel");
+    expect(await send(form)).toMatchObject({ unit: "" });
+  });
+
   it("asks for no unit on a field that has none", async () => {
     const form = await open(values());
     pick("fuel_type");
@@ -136,6 +155,12 @@ describe.each(Object.entries(FORMS))("the Unit box of %s", (_name, open) => {
     expect(entry).toMatchObject({ fieldName: "fuel_type", unit: "" });
   });
 });
+
+/** The screen keeping what is corrected on it, with no server. */
+function Page({ start }: { start: ReviewValue[] }) {
+  const [list, setList] = useState(start);
+  return <ExtractionReview engagement={engagementConfig} values={list} onValuesChange={setList} initialDocumentId="DOC-1" onSaveAsk={vi.fn()} />;
+}
 
 describe("the Unit box of Correct", () => {
   function open(list: ReviewValue[]) {
@@ -186,5 +211,72 @@ describe("the Unit box of Correct", () => {
     expect(unitBox()).not.toBeRequired();
     fireEvent.click(save());
     expect(sent.mock.calls[0][1]).toEqual({ value: "diesel", unit: "" });
+  });
+
+  it("lets a stored unit on a field that has none be cleared", () => {
+    const sent = open(values([leftover], [candidate("fuel_type", "natural_gas")]));
+    expect(unitBox()).toHaveValue("therms");
+    type("Unit", "");
+    type("Reason", "no unit on a fuel");
+    expect(unitBox()).not.toBeRequired();
+    fireEvent.click(save());
+    expect(sent.mock.calls[0][1]).toEqual({ value: "natural_gas", unit: "" });
+  });
+
+  it("can take back a unit typed on a field that has none, right after saving it", () => {
+    render(<Page start={only(candidate("fuel_type", "natural_gas"))} />);
+    const correct = (unit: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Correct" }));
+      type("Unit", unit);
+      type("Reason", "typed by mistake");
+    };
+    correct("therms");
+    fireEvent.click(save());
+    correct("");
+    expect(unitBox()).not.toBeRequired();
+    expect(save()).toBeEnabled();
+  });
+});
+
+describe("a value added by hand on a field that has no unit", () => {
+  const added = (unit: string | null) =>
+    handAddedFields(
+      [{ candidate_id: "added-1", decision: "edited", reviewed_value: "Kent", reviewed_unit: unit, live: true, reviewer_entered: true, added_by_reviewer: true,
+         candidate_snapshot: { ...candidate("facility_name", null, "therms"), candidate_id: "added-1" } } as unknown as BackendReviewDecision],
+      "CT-S1-FUELQTY"
+    );
+
+  it("does not get the unit back from how it was first added", () => {
+    expect(reviewValuesFromFields(added(null), [DOC])[0]).toMatchObject({ value: "Kent", unit: "" });
+    expect(reviewValuesFromFields(added("therms"), [DOC])[0]).toMatchObject({ unit: "therms", readUnit: "" });
+  });
+});
+
+describe("what a corrected card says the value was", () => {
+  const card = (items: BackendExtractionCandidateLike[], reviews: BackendReviewDecision[]) =>
+    render(<ExtractionReview engagement={engagementConfig} values={values(reviews, items)} onValuesChange={vi.fn()} initialDocumentId="DOC-1" onSaveAsk={vi.fn()} />);
+
+  it("is the read's value in the read's unit", () => {
+    card([QUANTITY], [edited("therms")]);
+    expect(screen.getByText("was 103.7 MMBtu")).toBeInTheDocument();
+  });
+
+  it("is the value as printed where the untouched card shows it as printed", () => {
+    const printed = [
+      { ...QUANTITY, normalized_value: 103.7, raw_value: "1,037", validation_flags: ["unit_converted"] },
+      { ...candidate("activity_unit", "MMBtu"), raw_value: "therms" },
+    ] as unknown as BackendExtractionCandidateLike[];
+    card(printed, [edited("therms")]);
+    expect(screen.getByText("was 1,037 therms")).toBeInTheDocument();
+  });
+
+  it("is the same once corrected on the page", () => {
+    render(<Page start={values([], [QUANTITY])} />);
+    fireEvent.click(screen.getByRole("button", { name: "Correct" }));
+    type("Value", "1048");
+    type("Unit", "therms");
+    type("Reason", "the bill says so");
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    expect(screen.getByText("was 103.7 MMBtu")).toBeInTheDocument();
   });
 });
