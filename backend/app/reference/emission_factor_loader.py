@@ -12,11 +12,15 @@ Lookups never guess: an unknown fuel, subregion, vehicle or gas raises
 from __future__ import annotations
 
 import json
+import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from backend.app.domain.refrigerants import read_refrigerant
 
 _EF_DIR = Path(__file__).resolve().parents[3] / "reference-data" / "emission-factors"
 
@@ -126,8 +130,12 @@ class UnknownMethaneSourceError(ValueError):
 METHANE_FOSSIL_PATH = _EF_DIR / "methane_fossil_gwp.json"
 
 # IPCC Fourth Assessment Report, 100-year GWPs of the combustion gases (WG1, Table 2.14), with its citation.
-# Like AR6, AR4 has no HFC, PFC, SF6 or NF3 values here: a reviewer enters those (refrigerant_gwps).
+# A single HFC or PFC that is a blend component is in BLEND_COMPONENT_PATH; other gases are entered by a reviewer.
 AR4_PATH = _EF_DIR / "ipcc_ar4_gwp.json"
+# AR4 and AR6 GWPs of the blend components, and the blends Hub Table 12 does not list.
+BLEND_COMPONENT_PATH = _EF_DIR / "gwp_blend_components.json"
+BLENDS_NOT_IN_HUB_PATH = _EF_DIR / "refrigerant_blends_not_in_hub.json"
+_PART = re.compile(r"\s*([\d.]+)\s*%\s*(.+?)\s*$")
 
 # The gas groups reported separately (GHG Protocol / SB 253): CO2, CH4, N2O, HFCs, PFCs, SF6, NF3.
 GAS_GROUPS = ("CO2", "CH4", "N2O", "HFCs", "PFCs", "SF6", "NF3")
@@ -145,6 +153,23 @@ def gas_group_of(name: str) -> str | None:
     return {"co2": "CO2", "carbon dioxide": "CO2", "ch4": "CH4", "methane": "CH4", "n2o": "N2O",
             "nitrous oxide": "N2O", "sf6": "SF6", "sulfur hexafluoride": "SF6", "nf3": "NF3",
             "nitrogen trifluoride": "NF3"}.get(low)
+
+
+def outside_scope(component: str) -> bool:
+    """A blend component that is neither an HFC nor a PFC (an HCFC, a hydrocarbon, an HFO): never counted in Scope 1
+    (Claire, Q7)."""
+
+    return gas_group_of(component) not in ("HFCs", "PFCs")
+
+
+@dataclass(frozen=True)
+class BlendGwp:
+    """A blend's GWP worked from its components in one set: what counts (the HFCs and PFCs) and, apart, the GWP per tonne
+    of blend of the components outside Scope 1 whose value the set holds."""
+
+    value: float
+    excluded: float
+    counted: tuple[tuple[str, float, float], ...]  # (component, mass share, GWP)
 
 
 class EmissionFactorNotFoundError(LookupError):
@@ -208,6 +233,50 @@ class EmissionFactorReference:
             raise EmissionFactorNotFoundError(f"The {gwp_set} set has no GWP for fossil methane.")
         return Factor(value, "kg CO2e per kg", f"{GWP_DATABASE}, Methane – fossil (CH4), {gwp_set}")
 
+    def blend_parts(self, gas: str) -> list[tuple[str, float]] | None:
+        """A blend's components and mass shares (Hub Table 12, else ``refrigerant_blends_not_in_hub.json``), or None for
+        a single gas or a blend whose make-up is not known."""
+
+        row = self._gwp.get(_norm(gas))
+        if row is None:
+            row = next((r for r in _blends_not_in_hub() if _norm(r["ashrae"]) == _norm(gas)), None)
+        if row is None or "composition" not in row:
+            return None
+        found = [_PART.match(part) for part in str(row["composition"]).split(",")]
+        parts = [(m.group(2), float(m.group(1)) / 100) for m in found if m]
+        if len(parts) != len(found) or not math.isclose(sum(share for _, share in parts), 1.0, abs_tol=1e-8):
+            raise ValueError(f"The composition of {gas} cannot be read, or does not add up to 100%: {row['composition']!r}.")
+        return parts
+
+    def hcfc_or_hydrocarbon_parts(self, gas: str) -> list[str]:
+        """The components that rule out one GWP for a whole blend: it would count them with the rest. (An HFO's GWP is
+        about 1, so a whole-blend value stands for R-448A.)"""
+
+        return [name for name, _ in self.blend_parts(gas) or []
+                if outside_scope(name) and not name.startswith("HFO-")]
+
+    def blend_gwp(self, gas: str, gwp_set: str) -> BlendGwp:
+        """Σ mass share × GWP of each HFC and PFC, all from ``gwp_set``. One without a value in the set: the blend has no
+        GWP (never 0, never another set's), and the error names the gas."""
+
+        counted: list[tuple[str, float, float]] = []
+        missing: list[str] = []
+        excluded = 0.0
+        for name, share in self.blend_parts(gas) or []:
+            try:
+                value = self._set_gwp(name, gwp_set).value
+            except EmissionFactorNotFoundError:
+                if not outside_scope(name):
+                    missing.append(name)
+                continue
+            if outside_scope(name):
+                excluded += share * value
+            else:
+                counted.append((name, share, value))
+        if missing:
+            raise EmissionFactorNotFoundError(f"No {gwp_set} GWP for {' and '.join(missing)}, in {gas}.")
+        return BlendGwp(sum(share * value for _, share, value in counted), excluded, tuple(counted))
+
     def gwp(self, gas: str, gwp_set: str | None = DEFAULT_GWP_SET, source: str | None = None) -> Factor:
         """A gas's or blend's GWP in a set. Methane also needs the emission ``source``: see ``methane_gwp``."""
 
@@ -215,46 +284,64 @@ class EmissionFactorReference:
             return self.methane_gwp(gwp_set, source)
         return self._set_gwp(gas, gwp_set)
 
+    def _known_as(self, gas: str) -> str:
+        """The name the reference holds a gas under: "R-116" is PFC-116."""
+
+        # The Hub's own names, which the AR4 and AR6 values are not keyed by.
+        if formula := {"sulfur hexafluoride": "SF6", "nitrous oxide": "N2O"}.get(_norm(gas)):
+            return formula
+        if _norm(gas) in self._gwp or _norm(gas) in _blend_component_values():
+            return gas
+        found = read_refrigerant(gas)
+        return found.gas if found is not None else gas
+
     def _set_gwp(self, gas: str, gwp_set: str | None) -> Factor:
         if gwp_set is None:  # no GWP set accepted: unknown, so no CO2e can come out of it
             return Factor(float("nan"), "kg CO2e per kg", "")
+        gas = self._known_as(gas)
+        row = self._gwp.get(_norm(gas))
+        # Hub Table 12 prints a blend's AR5 GWP; in every other case it is worked from the components.
+        if gwp_set in GWP_SETS and not (gwp_set == "AR5" and row is not None) and self.blend_parts(gas):
+            blend = self.blend_gwp(gas, gwp_set)
+            worked = " + ".join(f"{share * 100:g}% {name} × {value:,g}" for name, share, value in blend.counted)
+            return Factor(blend.value, "kg CO2e per kg",
+                          f"{GWP_DATABASE}, {gas} = {worked or 'no HFC or PFC'}, {gwp_set}")
         if gwp_set == "AR6":
             return _ar6_gwp(gas)
         if gwp_set == "AR4":
             return _ar4_gwp(gas)
         if gwp_set != "AR5":
             raise EmissionFactorNotFoundError(f"Unknown GWP set {gwp_set!r}; use one of {GWP_SETS}.")
-        row = self._gwp.get(_norm(gas))
+        if row is None and (listed := _component_factor(gas, "AR5")) is not None:
+            return listed  # a gas the Hub lacks that the GWP Values document gives
         if row is None:
             raise EmissionFactorNotFoundError(f"No GWP for {gas!r} in {self.dataset} (Tables 11-12).")
         if "ashrae" in row:  # a Table 12 blend: the GWP file has no blends, so the Hub's own table and row stay
             return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", _cite(self.dataset, row["source"]) + " (IPCC AR5)")
         return Factor(float(row["gwp_100yr"]), "kg CO2e per kg", gwp_file_cite(row["name"], row.get("formula"), "AR5"))
 
-    def gas_groups(self, gas: str, gwp_set: str = "AR5") -> dict[str, dict[str, Any]] | None:
+    def gas_groups(self, gas: str, gwp_set: str = "AR5",
+                   values: Mapping[str, float] | None = None) -> dict[str, dict[str, Any]] | None:
         """Which reported gas groups a gas or refrigerant blend is made of.
 
         Returns {group: {"mass_fraction": f, "co2e_fraction": g}}: a pure gas is one group at
-        1.0; a Table 12 blend splits by its composition, mass by weight percent and CO2e by
+        1.0; a blend splits by its composition, mass by weight percent and CO2e by
         each component's share of the blend's CO2e (weight percent x the component's GWP in
-        ``gwp_set``), so the groups add up to the blend's own CO2e. Components outside the groups
-        (HCFCs, hydrocarbons) carry mass but no CO2e here, as in Table 12. ``co2e_fraction`` is
+        ``gwp_set``, or the one in ``values``, decided for the line), so the groups add up to the blend's own CO2e. Components outside the groups
+        (HCFCs, hydrocarbons, HFOs) carry mass but no CO2e here. ``co2e_fraction`` is
         None in every group when the split needs component GWPs and the set lacks one: no other
-        set's value is used. None when the gas is not in the Hub (its split is unknown).
+        set's value is used. None when the gas's make-up is not known (its split is unknown).
         """
 
-        row = self._gwp.get(_norm(gas))
-        if row is None:
-            group = gas_group_of(gas)
+        gas = self._known_as(gas)
+        parts = self.blend_parts(gas)
+        if parts is None:  # a single gas
+            found = read_refrigerant(gas)
+            if found is not None and found.family == "mixture":
+                return None
+            row = self._gwp.get(_norm(gas))
+            group = gas_group_of(gas) if row is None else gas_group_of(row["name"]) or gas_group_of(row["formula"])
             return {group: {"mass_fraction": 1.0, "co2e_fraction": 1.0}} if group else None
-        if "composition" not in row:  # Table 11: a single gas
-            group = gas_group_of(row["name"]) or gas_group_of(row["formula"])
-            return {group: {"mass_fraction": 1.0, "co2e_fraction": 1.0}} if group else None
-        parts: list[tuple[str, float]] = []
-        for part in str(row["composition"]).split(","):
-            match = re.match(r"\s*([\d.]+)\s*%\s*(.+?)\s*$", part)
-            if match:
-                parts.append((match.group(2), float(match.group(1)) / 100))
         weights: dict[str, float] = {}
         masses: dict[str, float] = {}
         lacking = False
@@ -264,7 +351,8 @@ class EmissionFactorReference:
                 continue
             masses[group] = masses.get(group, 0.0) + fraction
             try:
-                gwp = self.gwp(component, gwp_set, source="fugitive_refrigerants").value
+                gwp = values[component] if values and component in values else \
+                    self.gwp(component, gwp_set, source="fugitive_refrigerants").value
             except EmissionFactorNotFoundError:
                 gwp, lacking = 0.0, True
             weights[group] = weights.get(group, 0.0) + fraction * gwp
@@ -450,19 +538,43 @@ def _ar4_values() -> tuple[dict[str, float], str]:
 _GAS_NAMES = {"CO2": "Carbon dioxide", "CH4": "Methane", "N2O": "Nitrous oxide"}
 
 
+@lru_cache(maxsize=1)
+def _blends_not_in_hub() -> list[dict[str, Any]]:
+    data = json.loads(BLENDS_NOT_IN_HUB_PATH.read_text(encoding="utf-8"))
+    return list(data["blends"])
+
+
+@lru_cache(maxsize=1)
+def _blend_component_values() -> dict[str, dict[str, Any]]:
+    data = json.loads(BLEND_COMPONENT_PATH.read_text(encoding="utf-8"))
+    return {**{_norm(v["formula"]): v for v in data["values"]}, **{_norm(v["name"]): v for v in data["values"]}}
+
+
+def _component_factor(gas: str, gwp_set: str) -> Factor | None:
+    row = _blend_component_values().get(_norm(gas))
+    if row is None or gwp_set not in row:
+        return None
+    return Factor(float(row[gwp_set]), "kg CO2e per kg",
+                  f"{gwp_file_cite(row['name'], row['formula'], gwp_set)}, page {row['page']}")
+
+
 def _ar4_gwp(gas: str) -> Factor:
     values, _ = _ar4_values()
     value = values.get(_norm(gas))
+    if value is None and (component := _component_factor(gas, "AR4")) is not None:
+        return component
     if value is None:
-        raise EmissionFactorNotFoundError(f"The AR4 set has no GWP for {gas!r} (it covers CO2, CH4, N2O).")
+        raise EmissionFactorNotFoundError(f"The AR4 set has no GWP for {gas!r} (it covers CO2, CH4, N2O and the blend components).")
     return Factor(value, "kg CO2e per kg", gwp_file_cite(_GAS_NAMES.get(gas.upper(), gas), gas.upper(), "AR4"))
 
 
 def _ar6_gwp(gas: str) -> Factor:
     hit = _ar6_values().get(_norm(gas))
+    if hit is None and (component := _component_factor(gas, "AR6")) is not None:
+        return component
     if hit is None:
         raise EmissionFactorNotFoundError(
-            f"The AR6 set in emission_factor_library.json has no GWP for {gas!r} (it covers CO2, CH4, N2O)."
+            f"The AR6 set in emission_factor_library.json has no GWP for {gas!r} (it covers CO2, CH4, N2O and the blend components)."
         )
     return Factor(hit[0], "kg CO2e per kg", hit[1])
 

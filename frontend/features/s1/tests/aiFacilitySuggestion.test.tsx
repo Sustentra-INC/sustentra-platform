@@ -128,11 +128,9 @@ describe("Claude's facility suggestion on the review screen", () => {
       values={manufacturerValues}
       onValuesChange={vi.fn()}
       initialDocumentId={manufacturerValues[0].documentId}
-      initialDocumentName="Käserei_Zürich_Generator_Log_2025.csv"
       typeItem={typeItem}
       onPlaceOnFacility={onPlace}
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
     />
   );
 

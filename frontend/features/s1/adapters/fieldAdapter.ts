@@ -16,6 +16,7 @@ export interface BackendExtractionCandidateLike {
   validation_flags?: string[] | null;
   /** The document was re-read and an earlier decision on this value no longer applies: review it again. */
   review_reread_changed?: boolean;
+  outside_record?: "no_place" | "taken_out";
   /** With the flag ai_disagrees: the other reader's value (read-only). `read_by: "rules"`: AI-first mode, where the
    *  value above is Sustentra's AI's and this is the existing reader's; absent: the value above is the rules'. */
   ai_alternative?: {
@@ -92,6 +93,7 @@ export function mapBackendCandidateToExtractedField(
     valueOrigin: "extracted",
     recordIndex: candidate.record_index ?? null,
     ...(candidate.review_reread_changed ? { rereadChanged: true } : {}),
+    ...(candidate.outside_record ? { outsideRecord: candidate.outside_record } : {}),
     ...((candidate.validation_flags ?? []).includes(VALUE_CHANGED_FLAG) ? { valueChangedSinceReview: true } : {}),
   };
 }

@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { type Recalculation, type RecalculationReference, type RecalcNeedsInput } from "../api/recalculation";
 import type { RecalculationSettings } from "../types";
 import type { ResultLine } from "../types/verificationResults";
+import { facilityShown } from "../utils/facilityInputs";
 import { lineReported } from "../utils/verificationTable";
 import { Dropdown } from "./Dropdown";
 
@@ -104,7 +105,9 @@ function NumberLine({
   readOnly: boolean;
 }) {
   const saved = current === undefined ? "" : String(current);
-  const [text, setText] = useState(saved);
+  // What is typed and not saved yet; without it the field shows the value that counts, whoever saved it.
+  const [typed, setTyped] = useState<string | null>(null);
+  const text = typed ?? saved;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const n = steamNumber(text);
@@ -112,13 +115,14 @@ function NumberLine({
     setBusy(true);
     const failure = await store(value);
     setError(failure);
-    if (!failure && value === null) setText("");
+    // Anything typed while the save ran is kept.
+    if (!failure) setTyped((now) => (now === typed ? null : now));
     setBusy(false);
   };
   return (
     <Line error={error}>
       <span>{label}</span>
-      <input className="s1-input s1-ni__input" inputMode="decimal" aria-label={ariaLabel} placeholder={placeholder} value={text} disabled={readOnly} onChange={(e) => setText(e.target.value)} />
+      <input className="s1-input s1-ni__input" inputMode="decimal" aria-label={ariaLabel} placeholder={placeholder} value={text} disabled={readOnly} onChange={(e) => setTyped(e.target.value)} />
       <button className="s1-button s1-button--compact" type="button" disabled={readOnly || busy || !text.trim() || text.trim() === saved || !valid(n)} onClick={() => void run(n)}>
         Save
       </button>
@@ -191,6 +195,11 @@ export function rowsBlockedByInput(result: Recalculation): Set<string> {
   return rows;
 }
 
+/** The saved refrigerant_gwps key for a gas, which the recalculation matches ignoring case. */
+export function savedGwpKey(settings: RecalculationSettings, gas: string): string {
+  return Object.keys(settings.refrigerant_gwps ?? {}).find((k) => k.trim().toLowerCase() === gas.toLowerCase()) ?? gas;
+}
+
 /**
  * How many inputs are still open per Results row: unanswered asks and missing reported totals. Saved choices, typed
  * totals and the optional certificates line are settled, so they are not counted.
@@ -200,7 +209,7 @@ export function openInputCounts(result: Recalculation, reference: RecalculationR
   const bump = (row: string) => (counts[row] = (counts[row] ?? 0) + 1);
   for (const ask of result.needs_input) {
     if (ask.kind === "fuel_choice") bump((ask.key ?? "").startsWith("mobile") ? "s1-mobile" : "s1-stationary");
-    else if (ask.kind === "refrigerant_gwp") bump("s1-fugitive");
+    else if (ask.kind === "refrigerant_gwp" || ask.kind === "refrigerant_gwp_not_used") bump("s1-fugitive");
     else if (ask.kind === "steam_heat_content") bump("s2l-steam");
   }
   for (const line of lines) {
@@ -246,11 +255,14 @@ export function neededInputRows({
     add(mobile ? "s1-mobile" : "s1-stationary", <SavedFuelLine key={`fuelsaved|${key}`} fuelKey={key} fuel={fuel} options={(mobile ? reference.mobile_fuels : reference.stationary_fuels) ?? []} settings={settings} save={save} readOnly={readOnly} />);
   }
 
-  // Refrigerant GWP: asked, or saved under the set the refrigerants use (another set's entries stay as entered).
+  // Refrigerant GWP: asked, saved under the set the refrigerants use (another set's entries stay as entered), or
+  // saved and not counted, whatever its set, so it can be cleared.
   const savedGwp = Object.entries(settings.refrigerant_gwps ?? {}).filter(([, v]) => entryOf(v).gwp_set === activeSet);
-  const gases = [...new Set([...asks.filter((a) => a.kind === "refrigerant_gwp").map((a) => a.key ?? ""), ...savedGwp.map(([g]) => g)])];
+  const unused = asks.filter((a) => a.kind === "refrigerant_gwp_not_used").map((a) => savedGwpKey(settings, a.key ?? ""));
+  const gases = [...new Set([...asks.filter((a) => a.kind === "refrigerant_gwp").map((a) => a.key ?? ""), ...unused, ...savedGwp.map(([g]) => g)])];
   for (const key of gases) {
     const saved = settings.refrigerant_gwps?.[key];
+    const shown = saved !== undefined && (unused.includes(key) || entryOf(saved).gwp_set === activeSet);
     add(
       "s1-fugitive",
       <NumberLine
@@ -260,7 +272,7 @@ export function neededInputRows({
         ariaLabel={`GWP of ${key}`}
         readOnly={readOnly}
         valid={(n) => n >= 0}
-        current={saved !== undefined && entryOf(saved).gwp_set === activeSet ? entryOf(saved).value : undefined}
+        current={shown ? entryOf(saved).value : undefined}
         store={(n) => {
           const refrigerant_gwps = { ...(settings.refrigerant_gwps ?? {}) };
           if (n === null) delete refrigerant_gwps[key];
@@ -273,14 +285,15 @@ export function neededInputRows({
 
   // Steam heat content: asked, or saved.
   const sites = [...new Set([...asks.filter((a) => a.kind === "steam_heat_content").map((a) => a.key ?? ""), ...Object.keys(settings.steam_heat_content ?? {})])];
-  for (const key of sites)
+  for (const key of sites) {
+    const site = facilityShown(result, key);
     add(
       "s2l-steam",
       <NumberLine
         key={`steam|${key}`}
-        label={`Steam heat content, ${key}`}
+        label={`Steam heat content, ${site}`}
         placeholder="Btu per lb, e.g. 1,194"
-        ariaLabel={`Steam heat content: ${key}`}
+        ariaLabel={`Steam heat content: ${site}`}
         readOnly={readOnly}
         valid={(n) => n >= 500 && n <= 1600}
         current={settings.steam_heat_content?.[key]}
@@ -292,6 +305,7 @@ export function neededInputRows({
         }}
       />
     );
+  }
 
   // Certificates: market-based electricity reads them, so the line stays by its row, with what is saved.
   const hasElectricity = lines.some((l) => l.id === "s2m-electricity" && !l.locked && l.facilities);

@@ -46,11 +46,14 @@ export function SignOffControl({
   target,
   name,
   compact = false,
+  canSign = true,
 }: {
   target: SignoffTarget;
   name: string;
   /** A tight header (the Verification boxes): the pill drops the time, and below 64rem the date too; the tooltip has it all. */
   compact?: boolean;
+  /** False while what would be signed still has values to review: an existing sign-off still shows. */
+  canSign?: boolean;
 }) {
   const ctx = useContext(SignOffContext);
   const [confirming, setConfirming] = useState<"cancel" | "again" | null>(null);
@@ -109,6 +112,7 @@ export function SignOffControl({
   ) : null;
 
   if (!signed || !state?.by) {
+    if (!canSign) return null;
     if (ctx.readOnly === "archived") {
       return (
         <span ref={box} className="s1-signoff">
@@ -198,7 +202,7 @@ export function SignOffControl({
         </span>
       ) : canWrite ? (
         <>
-          {stale ? (
+          {stale && canSign ? (
             <button
               type="button"
               className={`s1-button s1-signoff__again${compact ? " s1-button--compact" : ""}`}

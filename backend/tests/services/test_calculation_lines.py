@@ -930,7 +930,7 @@ def _refused(lines: list[dict], match: str, **kwargs: Any) -> None:
 
 def test_a_line_on_a_setup_facility_is_accepted_and_an_unknown_facility_is_refused() -> None:
     _check([_line()])
-    _refused([_line(anchor_id="fac-gone")], "facility isn't in the facility list")
+    _refused([_line(anchor_id="fac-gone")], "Pick a facility from the list on Methodology review")
 
 
 def test_a_facility_without_a_facility_id_is_anchored_by_its_name() -> None:
@@ -938,7 +938,7 @@ def test_a_facility_without_a_facility_id_is_anchored_by_its_name() -> None:
     anchor = cl.facility_anchor_id(nameless)
     assert anchor == "name-m-ller-k-serei-z-rich"
     _check([_line(anchor_id=anchor)], facilities=[nameless])
-    _refused([_line(anchor_id="name-other")], "facility isn't in the facility list", facilities=[nameless])
+    _refused([_line(anchor_id="name-other")], "Pick a facility from the list on Methodology review", facilities=[nameless])
 
 
 def test_an_engagement_with_no_facilities_refuses_facility_lines_but_not_company_wide_ones() -> None:
@@ -967,7 +967,7 @@ def test_a_vehicle_group_line_follows_the_groups_in_the_same_settings() -> None:
 def test_company_anchor_is_for_contractual_and_company_wide_fuels_and_contractual_may_sit_on_a_facility() -> None:
     _check([_line(category="contractual", level2_label="PPAs", anchor_kind="company", anchor_id=None)])
     _check([_line(category="contractual", level2_label="PPAs", anchor_id="fac-kc01")])
-    _refused([_line(category="contractual", level2_label="PPAs", anchor_id="fac-gone")], "facility isn't in the facility list")
+    _refused([_line(category="contractual", level2_label="PPAs", anchor_id="fac-gone")], "Pick a facility from the list on Methodology review")
     _check([_line(anchor_kind="company", anchor_id=None)])  # PRO-97: a fuel may be calculated for the whole company
     for category, label in (("biogenic", "Wood"), ("purchased_energy", "Steam")):
         _refused([_line(category=category, level2_label=label, anchor_kind="company", anchor_id=None)],

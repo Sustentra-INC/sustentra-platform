@@ -6,6 +6,8 @@ import { IconSearch, IconSparkle, IconTrash } from "./icons";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { ApiError } from "../../../lib/api";
+import { getBoundaryApproach } from "../api/engagements";
 import type { EngagementConfig } from "../types";
 import { formatReportingPeriod } from "../utils/formatPeriod";
 import { useAssignTask } from "../../tasks/AssignTaskContext";
@@ -48,6 +50,8 @@ const ROLE_LABEL: Record<WorkpaperUser["role"], string> = {
 };
 
 interface S1ChromeProps {
+  /** Changes when Methodology review is read or saved: the accepted boundary approach is read again (PRO-125). */
+  methodologyData?: unknown;
   engagement: EngagementConfig;
   /** The engagement has not loaded yet: the context bar shows a placeholder, not "Company not set". */
   engagementLoading?: boolean;
@@ -74,6 +78,8 @@ interface S1ChromeProps {
   search?: SearchData & { onOpenDocument: (documentId: string) => void };
   /** Backend mode: the sidebar's "Switch engagement" lists the engagements the user can open. */
   switcher?: EngagementSwitcher;
+  /** A document is open in the panel over the screen. */
+  documentOpen?: boolean;
 }
 
 /** The engagements the user can open (GET /engagements), the open one, and how to open another. */
@@ -123,11 +129,14 @@ export function S1Chrome({
   navCounts,
   search,
   switcher,
+  documentOpen = false,
+  methodologyData,
 }: S1ChromeProps) {
-  // A tablet (768 to 1024 px) starts with the icon rail, so the screens keep their width. The toggle still opens it.
+  // A tablet (768 to 1024 px) starts with the icon rail, so the screens keep their width, and so does any screen while a
+  // document is open over the tree, so the other documents' names stay in view. The toggle still opens it.
   const onTablet = useSyncExternalStore(subscribeTablet, isTablet, () => false);
   const [navChoice, setNavChoice] = useState<boolean | null>(null);
-  const navExpanded = navChoice ?? !onTablet;
+  const navExpanded = navChoice ?? !(onTablet || documentOpen);
   const [ctxExpanded, setCtxExpanded] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const assistantPanelId = useId();
@@ -223,6 +232,8 @@ export function S1Chrome({
           onToggle={() => setCtxExpanded((v) => !v)}
           user={user}
           onSignOut={onSignOut}
+          page={current}
+          methodologyData={methodologyData}
         />
         {children}
       </section>
@@ -650,6 +661,8 @@ function ContextBar({
   onToggle,
   user,
   onSignOut,
+  page,
+  methodologyData,
 }: {
   engagement: EngagementConfig;
   loading: boolean;
@@ -657,10 +670,13 @@ function ContextBar({
   onToggle: () => void;
   user?: WorkpaperUser;
   onSignOut?: () => void;
+  page?: NavKey;
+  methodologyData?: unknown;
 }) {
   const assign = useAssignTask();
   const contextTitle = loading ? { title: "Loading…", sub: "" } : contextBarTitle(engagement);
   const detail = (value: string) => (loading ? "—" : value);
+  const boundaryApproach = useBoundaryApproach(engagement.engagementId, expanded, page, methodologyData);
   return (
     <div className={`s1-ctx${expanded ? " s1-ctx--open" : ""}`}>
       <div className="s1-ctx__bar">
@@ -748,11 +764,33 @@ function ContextBar({
           />
           <CtxItem label="Regulation" value={detail(engagement.regulation)} />
           <CtxItem label="Assurance level" value={detail(engagement.assuranceLevel)} />
-          <CtxItem label="Boundary approach" value={detail(engagement.boundaryApproach)} />
+          <CtxItem label="Boundary approach" value={detail(boundaryApproach)} />
         </div>
       ) : null}
     </div>
   );
+}
+
+/** The approach accepted on Methodology review, read only while the Details are open, and again on each change of page
+ *  (it is accepted on one of them). */
+function useBoundaryApproach(engagementId: string, open: boolean, page?: NavKey, methodologyData?: unknown): string {
+  const [answer, setAnswer] = useState<{ id: string; value: string } | null>(null);
+  useEffect(() => {
+    if (!open || !engagementId) return;
+    let live = true;
+    const show = (value: string) => {
+      if (live) setAnswer({ id: engagementId, value });
+    };
+    getBoundaryApproach(engagementId)
+      .then((approach) => show(approach || "Not set"))
+      // A server without the route (the demo) has no accepted approach to show.
+      .catch((error: unknown) => show(error instanceof ApiError && error.status === 404 ? "Not set" : "Couldn't load"));
+    return () => {
+      live = false;
+    };
+  }, [engagementId, open, page, methodologyData]);
+  if (!engagementId) return "Not set";
+  return answer?.id === engagementId ? answer.value : "—";
 }
 
 /** What the context bar leads with. The company when it is set; otherwise the

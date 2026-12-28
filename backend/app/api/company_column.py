@@ -36,7 +36,7 @@ from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import calc_line_review as line_store
-from backend.app.services import category_lock
+from backend.app.services import category_lock, reported_totals
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
 from backend.app.services.company_column import column, locate as locator, values as cv
@@ -176,6 +176,14 @@ def _states(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return column.by_line(events)
 
 
+def _inventory_workbooks(engagement_id: str) -> list[str]:
+    """The ids of the documents last read as the company's inventory workbook: what Read workbook starts on."""
+
+    runs = documents_api.latest_pipeline_runs(engagement_id)
+    return sorted(document_id for document_id, run in runs.items()
+                  if run.get("canonical_type_id") == reported_totals.WORKBOOK_TYPE_ID)
+
+
 @router.get("/engagements/{engagement_id}/company-workbook", response_model=dict[str, Any])
 async def get_company_values(
     engagement_id: str,
@@ -198,6 +206,7 @@ async def get_company_values(
                                                         tolerance, levels=(cv.LINE,))
     located = (shared or {}).get("located") or {}
     return {"document_id": located.get("document_id"), "located_at": located.get("located_at"), "lines": lines,
+            "inventory_workbooks": await run_in_threadpool(_inventory_workbooks, engagement_id),
             "engagement": column.company_values(None, shared, None, tolerance, levels=(cv.ENGAGEMENT,),
                                                 totals=column.engagement_totals(result))}
 

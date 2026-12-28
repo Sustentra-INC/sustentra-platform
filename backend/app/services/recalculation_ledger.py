@@ -72,3 +72,5 @@ class Ledger:
     # refrigerant -> the GWP the fugitive category counted it with ({value, source}). A refrigerant with records but no
     # GWP (the category asked for one) is not here, and its lines count nothing.
     refrigerant_gwp: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # a GWP entered for a whole blend that cannot be used: (the value, the parts that rule it out)
+    refrigerant_unused: dict[str, tuple[float, list[str]]] = field(default_factory=dict)

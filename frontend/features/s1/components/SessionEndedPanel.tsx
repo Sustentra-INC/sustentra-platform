@@ -5,6 +5,7 @@ import { useState } from "react";
 import { AuthShell } from "../../auth/AuthShell";
 import styles from "../../auth/auth.module.css";
 import { isOrgSlug, signInPath } from "../../auth/lastRealm";
+import { SESSION_ENDED } from "../document-panel/afterLeaving";
 
 /**
  * Shown when the workpaper's session has ended and this browser does not know
@@ -15,11 +16,17 @@ export function SessionEndedPanel({
   next = "/",
   title = "Sign in to continue",
   subtitle = "Your session has ended. Sign in again through your organization.",
+  unsaved = null,
+  signIn = null,
   onNavigate = (path: string) => window.location.assign(path),
 }: {
   next?: string;
   title?: string;
   subtitle?: string;
+  /** What went with the session: something typed, or a change sent that got no answer. */
+  unsaved?: keyof typeof SESSION_ENDED | null;
+  /** Where this browser signs in, when it knows: the organization is then not asked for. */
+  signIn?: string | null;
   /** Injectable for tests. */
   onNavigate?: (path: string) => void;
 }) {
@@ -32,6 +39,10 @@ export function SessionEndedPanel({
         className={styles.form}
         onSubmit={(e) => {
           e.preventDefault();
+          if (signIn) {
+            onNavigate(signIn);
+            return;
+          }
           const value = slug.trim().toLowerCase();
           if (!isOrgSlug(value)) {
             setError("Enter your organization's sign-in name, e.g. acme-foods.");
@@ -40,13 +51,18 @@ export function SessionEndedPanel({
           onNavigate(signInPath({ kind: "org", slug: value }, next));
         }}
       >
+        {unsaved ? (
+          <p className={styles.error} role="alert">
+            {SESSION_ENDED[unsaved]}
+          </p>
+        ) : null}
         {error ? (
           <p className={styles.error} role="alert">
             {error}
           </p>
         ) : null}
 
-        <div className={styles.field}>
+        {signIn ? null : <div className={styles.field}>
           <label className="s1-field-label" htmlFor="org-slug">
             Organization
           </label>
@@ -63,15 +79,17 @@ export function SessionEndedPanel({
             autoCapitalize="none"
             spellCheck={false}
           />
-        </div>
+        </div>}
 
         <button className={`s1-button s1-button--pri s1-button--lg ${styles.submitBtn}`} type="submit">
           Continue
         </button>
 
-        <a className={styles.link} href={signInPath({ kind: "provider" }, next)}>
-          Provider admin sign-in
-        </a>
+        {signIn ? null : (
+          <a className={styles.link} href={signInPath({ kind: "provider" }, next)}>
+            Provider admin sign-in
+          </a>
+        )}
       </form>
     </AuthShell>
   );

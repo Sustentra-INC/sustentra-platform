@@ -40,7 +40,7 @@ def test_choose_the_conversion_audit_it_and_nothing_moves(act_as, rows: Rows, wi
         key = line_of(client, "natural-gas")["key"]
         trace = client.get(f"{RUN}/lines/{key}/trace").json()["trace"]
         pick = next(c for c in trace["choices"] if c["id"] == "unit_conversion")
-        assert [o["label"] for o in pick["options"]] == ["CCF → scf × 100"] and pick["chosen_by"] == "default"
+        assert [o["label"] for o in pick["options"]] == ["CCF → scf · × 100"] and pick["chosen_by"] == "default"
         # 422: a conversion of another unit (and one that does not exist)
         wrong = client.post(f"{BASE}/{key}/choices/unit_conversion", json={"action": "choose", "option_id": "therm_to_mmbtu"})
         assert wrong.status_code == 422 and "does not apply" in wrong.json()["detail"]

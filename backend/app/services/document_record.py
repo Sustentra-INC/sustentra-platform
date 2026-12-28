@@ -33,13 +33,14 @@ from typing import Any
 from uuid import uuid4
 
 from backend.app.domain import fuel_units
-from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
+from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
     MOBILE,
     REVIEWED,
     STATIONARY,
     Resolution,
+    ReviewedRecord,
     group_reviewed_records,
     resolve_decisions,
     to_date,
@@ -220,6 +221,35 @@ def standing(items: list[dict[str, Any]], resolutions: list[Resolution]) -> dict
     return out
 
 
+# Why a quantity made of several records is empty: nothing is converted or assumed, so it is not added up.
+UNITS_DIFFER, UNIT_MISSING, NUMBER_MISSING = "units_differ", "unit_missing", "number_missing"
+
+
+def quantity_gap(stands: list[dict[str, tuple[Any, Any]]]) -> str | None:
+    """Why the total of these records' quantities is empty, or None when it is not, or when there is one record (its own
+    boxes show what it lacks). ``stands``: each record's values as they stand (``_standing``)."""
+
+    if len(stands) < 2:
+        return None
+    units: set[str] = set()
+    no_number = False
+    for stand in stands:
+        number, unit = stand.get("activity_quantity", (None, None))
+        if _blank(unit):
+            unit = stand.get("activity_unit", (None, None))[0]
+        if _blank(unit) and _blank(number):  # nothing was read for it: neither is missing beside the other
+            no_number = True
+        elif _blank(unit):
+            return UNIT_MISSING
+        else:
+            text = str(unit).strip()
+            units.add(str(fuel_units.canonical_unit(text) or fuel_units.find_unit(text) or text.casefold()))
+            no_number = no_number or _number(number) is None
+    if len(units) > 1:
+        return UNITS_DIFFER
+    return NUMBER_MISSING if no_number else None
+
+
 def _places(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, dict[str, Any] | None]:
     """Field name -> the highlight location (in the record's form) of the decision that stands on it, as the reviewer gave
     it (``reviewed_location``); None where the standing decision has none."""
@@ -289,6 +319,40 @@ def _other_quantity_first(stand: dict[str, tuple[Any, Any]]) -> dict[str, tuple[
     return {**stand, "activity_quantity": second, "activity_unit": (second[1], None), ALTERNATE_FIELD: (first[0], unit)}
 
 
+def counting_quantities(canonical_type_id: str, items: list[dict[str, Any]],
+                        decisions: list[dict[str, Any]]) -> tuple[set[Any], set[Any]]:
+    """(the records whose second quantity is the one that counts (E7), the records whose quantity that counts was
+    rejected), as ``record_index``. The one place the record judges either, by the rule the values are counted by
+    (``group_reviewed_records``): a bill whose first quantity was rejected and whose second was accepted counts. Of a
+    figure read twice, one reading left standing is enough."""
+
+    records = group_reviewed_records({}, canonical_type_id, items, decisions)
+    return {r.record_index for r in records if r.swapped}, {r.record_index for r in records if is_turned_down(r)}
+
+
+def is_turned_down(record: ReviewedRecord) -> bool:
+    """Whether the quantity of the record that counts was rejected (``counting_quantities``): no total holds its figures."""
+
+    quantity = record.fields.get("activity_quantity")
+    return quantity is not None and all(f.status == "rejected" for f in (quantity, *quantity.siblings))
+
+
+def has_another_figure(record: ReviewedRecord) -> bool:
+    """Whether the record has a second quantity or a distance that nobody rejected."""
+
+    return any(f.counts_as_value and f.status != "rejected"
+               for name in (ALTERNATE_FIELD, FIELD_OF_OTHER[DISTANCE]) if name in record.fields
+               for f in record.fields[name].each())
+
+
+def added_up(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> int:
+    """How many of the document's records its total adds up: those with a usage figure nobody rejected."""
+
+    turned_down = counting_quantities(canonical_type_id, items, decisions)[1]
+    return sum(1 for r in records_of(items)[0] if r[0].get("record_index") not in turned_down
+               and any(i.get("field_name") in ("activity_quantity", "distance") for i in r))
+
+
 def _merged(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> tuple[
         dict[str, tuple[Any, Any]], dict[str, dict[str, Any] | None], list[tuple[str, str]], bool]:
     """(the document's values, their highlight places, further Reference values, whether it totals several records).
@@ -308,15 +372,10 @@ def _merged(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
         return standing(some, [resolved_of[id(i)] for i in some])
 
     stands = [stand_of(r) for r in records]
-    if any(i.get("field_name") == BASIS_FIELD for i in items):  # E7: of a bill's two quantities, add up the one that counts
-        swapped = {r.record_index for r in group_reviewed_records({}, canonical_type_id, items, decisions) if r.swapped}
-        stands = [_other_quantity_first(s) if r[0].get("record_index") in swapped else s for r, s in zip(records, stands)]
-    usage = []
-    for record, stand in zip(records, stands):
-        quantity = [resolved_of[id(i)].decision for i in record if i.get("field_name") == "activity_quantity"]
-        rejected = bool(quantity) and all(d is not None and d.get("decision") == "rejected" for d in quantity)
-        if not rejected and ("activity_quantity" in stand or "distance" in stand):
-            usage.append(stand)
+    swapped, turned_down = counting_quantities(canonical_type_id, items, decisions)
+    stands = [_other_quantity_first(s) if r[0].get("record_index") in swapped else s for r, s in zip(records, stands)]
+    usage = [s for r, s in zip(records, stands) if r[0].get("record_index") not in turned_down
+             and ("activity_quantity" in s or "distance" in s)]
     everywhere = [*stands, stand_of(loose)]
 
     def distinct(name: str, among: list[dict[str, tuple[Any, Any]]]) -> list[tuple[Any, Any]]:
@@ -467,23 +526,26 @@ def _text(value: Any, limit: int = MAX_TEXT) -> str | None:
 PLAIN_NUMBER = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$")
 
 
-def _checked_number(value: Any) -> Any:
-    """A plain number: digits with an optional decimal point, thousands commas only in groups of three. Never negative,
-    never a currency sign, a space or a comma used as the decimal mark (422 ``value_invalid``)."""
+def _checked_number(value: Any, credit: bool = False) -> Any:
+    """A plain number: digits with an optional decimal point, thousands commas only in groups of three. Never a currency
+    sign, a space or a comma used as the decimal mark (422 ``value_invalid``), and negative only where the document's own
+    figure is (``credit``)."""
 
     if _blank(value):
         return None
     if isinstance(value, bool):
         raise RecordInvalid("value_invalid")
     if isinstance(value, (int, float)):
-        if not math.isfinite(value) or value < 0:
+        if not math.isfinite(value) or (value < 0 and not credit):
             raise RecordInvalid("value_invalid")
         return value
     text = str(value).strip()
+    minus = credit and text.startswith("-")
+    text = text[1:] if minus else text
     if not PLAIN_NUMBER.match(text):
         raise RecordInvalid("value_invalid")
-    number = float(text.replace(",", ""))
-    return int(number) if "." not in text else number
+    number = float(text.replace(",", "")) if "." in text else int(text.replace(",", ""))
+    return -number if minus else number
 
 
 def _checked_date(value: Any) -> str | None:
@@ -503,19 +565,37 @@ def _place(raw: Any) -> dict[str, Any] | None:
     return dict(raw) if isinstance(raw, dict) and raw else None
 
 
-def _pair(raw: Any) -> dict[str, Any]:
+def _pair(raw: Any, credit: bool = False) -> dict[str, Any]:
     raw = raw or {}
-    return {"number": _checked_number(raw.get("number")), "unit": _text(raw.get("unit"), 40),
+    return {"number": _checked_number(raw.get("number"), credit), "unit": _text(raw.get("unit"), 40),
             "number_location": _place(raw.get("number_location")), "unit_location": _place(raw.get("unit_location"))}
 
 
-def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None = None) -> dict[str, Any]:
+def figures_of(record: dict[str, Any]) -> dict[str, Any]:
+    """The record's numbers by the value they belong to: ``quantity``, ``quantity_second``, each other value's type."""
+
+    pairs = [(name, record.get(name)) for name in ("quantity", "quantity_second")]
+    pairs += [(str(one.get("type")), one) for one in record.get("other_values") or [] if isinstance(one, dict)]
+    return {name: pair.get("number") for name, pair in pairs if isinstance(pair, dict)}
+
+
+def credits_of(*records: dict[str, Any]) -> set[str]:
+    """The values these versions of the record hold as a negative number (a credit)."""
+
+    return {name for record in records for name, number in figures_of(record).items()
+            if isinstance(number, (int, float)) and number < 0}
+
+
+def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None = None,
+            credits: set[str] | None = None) -> dict[str, Any]:
     """The record the reviewer sent, trimmed and validated, with an id on every other value and reference pair that has
     none. Empty fields are kept (the reviewer may be half way through): Accept is what needs them filled. Only the other
-    values the document's category offers are accepted, and those the stored version already holds (``kept``). Raises ``RecordInvalid`` (``value_invalid``, ``duplicate_value``,
+    values the document's category offers are accepted, and those the stored version already holds (``kept``). ``credits``:
+    the values that may be negative (``credits_of``). Raises ``RecordInvalid`` (``value_invalid``, ``duplicate_value``,
     ``too_many_values``, ``id_repeated``)."""
 
     allowed = {*allowed_other_types(TYPES[canonical_type_id]["category"]), *(kept or set())}
+    credits = credits or set()
 
     others_in = raw.get("other_values") or []
     reference_in = raw.get("reference") or []
@@ -549,8 +629,8 @@ def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None =
             if kind_of in named_seen:
                 raise RecordInvalid("duplicate_value")
             named_seen.add(kind_of)
-        pair = _pair(one) if kind_of in HAS_UNIT else {"number": None, "unit": None, "number_location": None,
-                                                        "unit_location": None}
+        pair = _pair(one, kind_of in credits) if kind_of in HAS_UNIT else {
+            "number": None, "unit": None, "number_location": None, "unit_location": None}
         if kind_of == MODEL_YEAR:
             year = _text(one.get("value"))
             if year is not None and not YEAR.match(year):
@@ -573,8 +653,8 @@ def checked(raw: dict[str, Any], canonical_type_id: str, kept: set[str] | None =
         "fuel_location": _place(raw.get("fuel_location")) if level2 else None,
         "period_location": _place(raw.get("period_location")) if kind == PERIOD else None,
         "date_location": _place(raw.get("date_location")) if kind == DATE else None,
-        "quantity": _pair(raw.get("quantity")),
-        "quantity_second": None if second is None else _pair(second),
+        "quantity": _pair(raw.get("quantity"), "quantity" in credits),
+        "quantity_second": None if second is None else _pair(second, "quantity_second" in credits),
         "other_values": others,
         "description": _text(raw.get("description"), MAX_DESCRIPTION),
         "reference": [{"id": identity(one.get("id"), "r"), "label": _text(one.get("label")),
@@ -907,12 +987,13 @@ def differences(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
 
 
 def refreshed(before: dict[str, Any], now: dict[str, Any]) -> dict[str, Any]:
-    """``before`` with every value the read gives taken from ``now`` (the figures, the dates, the other values and
-    Reference pairs that have a read field). What only the reviewer wrote is kept: the Level 2, the description, carbon
-    content, the generic values and their own Reference pairs."""
+    """``before``, made of other records of the document, with every value the read gives taken from ``now`` (the figures,
+    the dates, the other values and Reference pairs that have a read field) and the fuel: one the reviewer typed was for
+    those records. What only the reviewer wrote is kept: the description, carbon content, the generic values and their own
+    Reference pairs."""
 
     return {
-        **before, **{k: now[k] for k in FIGURES},
+        **before, **{k: now[k] for k in (*FIGURES, "fuel", "fuel_location")},
         "other_values": [o for o in now["other_values"] if o["type"] in FIELD_OF_OTHER]
         + [o for o in before.get("other_values") or [] if o["type"] not in FIELD_OF_OTHER],
         "reference": [*now["reference"], *(p for p in before.get("reference") or []

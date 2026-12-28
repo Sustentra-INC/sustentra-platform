@@ -13,7 +13,8 @@ Which values: the ones the document-review screen shows (``services/review_bulk_
 a locked emission category (BE-14) is not refused: every value with no decision is left, reason ``category_locked``.
 A partly read document (C-1: its latest read stopped in it, nobody resolved that) is not refused either: every value with
 no decision is left, reason ``partly_read``, whatever ``include_flagged`` says.
-Refused: a document set aside (409 ``document_set_aside``), a Block 1 reference document (409 ``reference_document``), a document still
+Refused: a document set aside (409 ``document_set_aside``), a document wholly in Block 1 (409 ``reference_document``;
+of a split document the records in Block 1 are left out and the others are accepted), a document still
 being read (409 ``document_processing``), an archived engagement (409 ``engagement_archived``), another org's
 engagement or document (404).
 
@@ -26,6 +27,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import DBAPIError
@@ -130,7 +132,7 @@ async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: 
     if aside is not None:
         raise _refuse(409, "document_set_aside")
     assert state is not None
-    if cl.in_summary_block(state.slots):
+    if cl.wholly_in_summary_block(state.slots):
         raise _refuse(409, "reference_document")
     if str(state.document.get("processing_status") or "").lower() in READING_STATES:
         raise _refuse(409, "document_processing")
@@ -183,7 +185,8 @@ def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, A
     return plan_accept_all(
         results, visible(decisions, user), include_flagged=include_flagged, field_keys=field_keys,
         document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None,
-        locked=locked, partly_read=partly_read_now, fuel_differs=fuel_differs, placing=placing)
+        locked=locked, partly_read=partly_read_now, fuel_differs=fuel_differs, placing=placing,
+        reference=frozenset(r.record_index for r in cl.reference_records(state.slots, state.records)))
 
 
 def _partly_read(document: dict[str, Any], decision: dict[str, Any] | None) -> bool:
@@ -295,9 +298,10 @@ async def accept_all(
         return planned
 
     try:
-        records, skipped = reviews_api.current_service().accept_document(
-            document_id, reviewer_id=user.email, org_id=org_of(user), audit=context, plan=plan,
-            summary_for=summary_for, expected_count=body.expected_count)
+        # off the event loop: it waits for the document's lock, and the request that holds it may need the loop to finish
+        records, skipped = await run_in_threadpool(
+            reviews_api.current_service().accept_document, document_id, reviewer_id=user.email, org_id=org_of(user),
+            audit=context, plan=plan, summary_for=summary_for, expected_count=body.expected_count)
     except CountChanged as changed:
         return JSONResponse(status_code=409, content={"detail": "count_changed", "current_count": changed.current})
     except EvidenceOwnedElsewhere:

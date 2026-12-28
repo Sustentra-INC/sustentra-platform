@@ -67,6 +67,9 @@ sips -s format heic backend/tests/services/data/textract_regression/electric_bil
    Organizational boundary box shows that list; a facility the workbook marks out of scope is under the exclusions item
    instead, with the reason the workbook gives. Each row shows the facility's name, grid
    region and share; its address, account and meter numbers are kept but not shown.
+   Add a note under the table and upload it again: the box says "1 row in Sites.xlsx could
+   not be read: ..." with its text, and no facility is excluded until the file is fixed.
+   Give two sites the same name in different cities: both are listed, each with its address in the name.
 4. Accept the consolidation approach, set each facility's grid region, and accept the list.
    Reload: the list is still there. Change a grid region that was set, rename a facility and use "Add a facility":
    each is saved and the box asks for Accept again. Refresh the page by its link: the box still opens.
@@ -93,7 +96,17 @@ sips -s format heic backend/tests/services/data/textract_regression/electric_bil
 3. Add a note and reload: the note is kept.
 4. Open a document: the preview loads. Download: the file is identical to the one uploaded.
 
-## 5. Extraction review
+## 5. Document review
+
+A document opens in a panel over the tree. One with a record (fuel, mobile, electricity, contractual
+instruments):
+
+- Click a field: its source is circled on the document. Click a highlight: its field is selected.
+- Select words on the document: the menu fills the number, the unit, a date or a reference.
+- Accept: the stamp shows initials and the time, and the card turns green. Edit a field: the accept is gone.
+- Empty a required field and Accept: it turns red and nothing is accepted.
+
+A document without a record is reviewed value by value:
 
 1. Each value shows its source, and the figure is highlighted on the document.
 2. Accept a value: its state changes and the counts update.
@@ -164,15 +177,15 @@ sips -s format heic backend/tests/services/data/textract_regression/electric_bil
 
 ### 7a. Calculation panels (stationary, mobile, electricity)
 
-1. Under the boxes, "Scope 1 › Stationary combustion" (and Mobile, and Scope 2 › Purchased
-   electricity) show Reported, Recomputed and Difference. One panel is open at a time.
+1. Click a row in a box (Natural gas, a mobile fuel, Electricity): its lines open in the panel on the
+   right, and add up to the panel's Recomputed. There is no list of lines at the bottom of the page.
 2. Open a line: Step 1 to 3 and Results are tabs. Step 3 lists one row per gas.
 3. Change the GWP set above Step 3 to AR6: it saves, the page reloads, and only GWP-dependent
    numbers change.
 4. "Edit company figures": enter the company's annual activity (for example 650,000 therms) and
    total. A non-number answers in words. After saving, the Company side fills in.
-5. Click a document name in Step 1: Extraction review opens at that value. Click a factor: its
-   source shows.
+5. On a mobile or electricity line, click a record's period in Step 1, then "Open in Supporting documents":
+   the document opens over the panel, and Escape closes the document only. Click a factor: its source shows.
 6. Record an examination and add a note on a line. Reload: both are still there.
 
 ## 8. Output
@@ -208,16 +221,11 @@ Needs the evidence-tree API (feat/evidence-tree-api) deployed.
    to a document or the data point review and back.
 2. Choose a facility: only its documents remain, in every category. Switch to "By document
    type": today's table (set type, facility, notes) is still there.
-3. Open a line's data point review icon: coverage by month, source identifiers, accepted values and the
-   line history show. Click a month: its document opens. Click a value's document icon: the
-   review opens at that value. Back returns to the tree as you left it.
-   Schedule v2 (needs feat/schedule-v2-api): the values table has one row per record, with the
-   unit in each cell, dates as MM/DD/YY and spans as "start – end · N days". A value not yet
-   accepted is grey and says "Not reviewed" (or "Rejected" / "Needs more evidence"). "Saved by
-   <name> · <date>" is grey at the row end. A grey note names the activity quantity. Each
-   identifier says "n of N documents"; click it to group the documents by value, with a "Not
-   found" group, and open any of them. Facility says how it was matched. Nothing on the page
-   can be edited.
+3. Open a line's data point review icon: the accepted values and the line history show. The table has
+   Period / Date, Activity quantity, Other values and Description (when a row has one), Source and
+   Accepted by, earliest first. Click a value: its document opens in the panel at that value. Hover
+   the clock: initials and the time. A long table scrolls with the page. Close the panel, then Back
+   returns to the tree as you left it. Nothing on the page can be edited.
 4. Document menu, "Move to…": move one document to another line. A move that touches a line asks
    "This changes the calculation for …". Reload: the move is kept; the Activity log lists it.
 5. "+ New calculation line in <fuel>" and "+ New fuel": the line appears tagged "Added by a

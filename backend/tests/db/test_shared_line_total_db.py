@@ -19,10 +19,11 @@ COMPANY = "s1:stationary:natural-gas:company"
 
 def _counted(store: FakeStore, engagement_id: str) -> dict:  # noqa: F811
     settings = {**call("GET", f"{BASE}/{engagement_id}", "a_member").json()["settings"],
-                "facilities": [{**KENT, "sharePct": 40, "jointVenturePct": 40}],
+                "facilities": [{**KENT, "sharePct": 40, "jointVenturePct": 40,
+                                "controlShare": {"approach": "Financial Control", "pct": 40}}],
                 line_plan.SETTINGS_KEY: _plan(stationary__natural_gas=[_entry()])}
     engagement = {**_engagement(), "id": engagement_id, "settings": settings,
-                  cb.ATTACHED: {"approach": "Financial Control", "entities": [], "mapping": {},
+                  cb.ATTACHED: {"approach": "Financial Control", "entities": [], "mapping": {}, "control_shares": {"F1": 40.0},
                                 "facility_shares": cb.facility_shares(settings),
                                 "facility_jv": cb.joint_ventures(settings)}}
     moves = {DOC: {"placements": [{"from": "supporting:unassigned", "to": COMPANY}]}}
@@ -38,9 +39,10 @@ def test_an_accepted_total_counts_at_its_facilitys_share(store: FakeStore, namel
         del second["facility_name"]
     rows_of(store, engagement_id, [meter(100, "GM-1"), second])
     accept(engagement_id)
+    quantity = 100 if nameless else 150  # a record on no facility is never added to one that is (PRO-124)
     result = _counted(store, engagement_id)
     line = next(ln for ln in result["calculation_lines"] if ln["key"] == COMPANY)
-    assert [r["counted_quantity"] for r in line["step1"]["rows"]] == [150]  # the one accepted total
+    assert [r["counted_quantity"] for r in line["step1"]["rows"]] == [quantity]  # the one accepted record
     assert line["consolidated_share_pct"] == 40
-    assert line["results"]["mass_t"]["CO2"] == total_co2(150)
-    assert result["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == total_co2(60)
+    assert line["results"]["mass_t"]["CO2"] == total_co2(quantity)
+    assert result["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == total_co2(quantity * 0.4)

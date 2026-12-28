@@ -1,18 +1,19 @@
 "use client";
 
-import { isLockedLine, type CalculationLine } from "../api/recalculation";
+import { isLockedLine, type CalculationLine, type CalcUnplaced } from "../api/recalculation";
 import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { IconLock } from "./icons";
 import { Children, isValidElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SignOffContext } from "./SignOff";
 
-import { formatSignedTonnes, lineRecomputed, lineReported } from "../utils/verificationTable";
+import { lineRecomputed, lineReported } from "../utils/verificationTable";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
 import {
   documentsBasis,
   efSourceLabels,
   getRecalculation,
   gwpLabel,
+  gwpSetName,
   getRecalculationReference,
   resolveQualityFinding,
   pluralCount,
@@ -28,7 +29,12 @@ import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig, RecalculationSettings } from "../types";
 import type { Finding } from "../types/verification";
 import type { VerificationStore } from "../verification/verificationStore";
-import { CalculationPanels, panelIds } from "./CalculationPanels";
+import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromise";
+import type { AskDraft } from "../requests/requestsStore";
+import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
+import { CalculationPanels, panelHeader, panelIds } from "./CalculationPanels";
+import { lineTarget, reportingYear } from "./SupportingSchedule";
+import { useToast } from "./Toast";
 import { openFlagChecks, QualityChecksPanel, QualityFlagLines } from "./QualityChecksPanel";
 import { SHOW_RECALCULATION_INPUTS_BOX } from "../constants/features";
 import { neededInputRows, openInputCounts, rowsBlockedByInput } from "./NeededInputs";
@@ -36,20 +42,12 @@ import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
 import type { RowExtra } from "./VerificationWorkspace";
 
-/** The Results row and crumb a finding raised on a calculation line belongs to (the line's own category). */
-function findingPlace(line: CalculationLine): { rowId: string; crumb: string } {
-  switch (line.counts_toward) {
-    case "stationary":
-      return { rowId: "s1-stationary", crumb: "Scope 1 · Stationary combustion" };
-    case "mobile":
-      return { rowId: "s1-mobile", crumb: "Scope 1 · Mobile combustion" };
-    case "fugitive":
-      return { rowId: "s1-fugitive", crumb: "Scope 1 · Fugitive emissions" };
-    case "steam":
-      return { rowId: "s2l-steam", crumb: "Scope 2, location-based" };
-    default:
-      return { rowId: `s2l-${line.level2.trim().toLowerCase()}`, crumb: "Scope 2, location-based" };
-  }
+/** The Results row whose panel holds a calculation line: the row whose total counts it. An electricity bill on a Heating or
+ *  Cooling line counts in purchased electricity; steam is the only other energy with calculation lines. */
+function rowOfLine(line: Pick<CalculationLine, "counts_toward">): string {
+  if (line.counts_toward === "steam") return "s2l-steam";
+  if (line.counts_toward !== "purchased_energy") return `s1-${line.counts_toward}`;
+  return "s2l-electricity";
 }
 
 /** The Results row a data quality finding's category belongs to. */
@@ -63,12 +61,11 @@ function rowOfCategory(category: string): string | null {
   return energy ? `s2l-${energy[1]}` : null;
 }
 
-/** The Results rows whose drawer shows the per-line calculation panel (row id to panel id). */
-const DRAWER_PANELS: Record<string, string> = {
-  "s1-stationary": "stationary",
-  "s1-mobile": "mobile",
-  "s2l-electricity": "purchased_energy:electricity",
-};
+/** The calculation panels a Results row opens, by its lines (and records on no line): one per energy type on the row. */
+function panelsOfRow(row: string, lines: CalculationLine[], unplaced: CalcUnplaced[]): string[] {
+  const own = (l: CalculationLine | CalcUnplaced) => rowOfLine(l) === row;
+  return panelIds(lines.filter(own), unplaced.filter(own));
+}
 
 /**
  * Verification results in backend mode: the demo's boxes and calculation panel, filled from
@@ -97,7 +94,15 @@ export function BackendVerificationResults({
   onOpenEvidenceTree,
   canDecide = true,
   saveProblem = null,
+  onSaveAsk,
+  serverRecordsActor = false,
+  revision = 0,
 }: {
+  /** Saves a request; with it, a stationary line's panel offers Add to request. */
+  onSaveAsk?: (draft: AskDraft) => MaybePromise<unknown>;
+  serverRecordsActor?: boolean;
+  /** Goes up when a document open over this page saved something: the figures and the open line's working are read again. */
+  revision?: number;
   /** The last save that failed (an examination or a finding), shown at the top of the page. */
   saveProblem?: { title: string; message: string } | null;
   /** False for a role that cannot write (provider_admin): decision states show, no action does. */
@@ -123,6 +128,9 @@ export function BackendVerificationResults({
   const signOffs = useContext(SignOffContext);
   const engagementId = engagement.engagementId;
   const [result, setResult] = useState<Recalculation | null>(null);
+  const [asking, setAsking] = useState<AddToRequestsTarget | null>(null);
+  const askingOpen = useStillOpen(asking);
+  const { show: flash, toast } = useToast();
   const [reference, setReference] = useState<RecalculationReference | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -155,7 +163,7 @@ export function BackendVerificationResults({
     return () => {
       live = false;
     };
-  }, [engagementId, attempt, decided]);
+  }, [engagementId, attempt, decided, revision]);
 
   /** Saves and refetches. Resolves to the error message, or null when saved (or the session ended). */
   async function save(next: RecalculationSettings, { quiet = false }: { quiet?: boolean } = {}): Promise<string | null> {
@@ -215,6 +223,8 @@ export function BackendVerificationResults({
   // A line whose category is not in scope for this engagement is a stub (no results): listed, never opened.
   const openLines = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l));
   const lockedLines = (result.calculation_lines ?? []).filter(isLockedLine);
+  const unplaced = result.calculation_unplaced ?? [];
+  const focused = openLines.find((l) => l.key === focusLineKey);
   // The compact lines by their rows: the inputs with no other screen, and the open duplicate and overlap flags.
   // `save` reads a ref only when a field is saved, never while rendering.
   const needed = SHOW_RECALCULATION_INPUTS_BOX
@@ -255,12 +265,14 @@ export function BackendVerificationResults({
     }
   }
   const calculationProps = {
+    revision,
     engagementId: result.engagement_id,
     lines: openLines,
     unplaced: result.calculation_unplaced,
     inputs: result.calculation_line_inputs,
     comparisons: result.comparisons,
     gwpSet: gwpLabel(result),
+    gwpSetName: gwpSetName(result),
     settings: engagement.recalculation ?? {},
     onSave: (next: RecalculationSettings) => save(next, { quiet: true }),
     store,
@@ -273,10 +285,32 @@ export function BackendVerificationResults({
       signOffs?.refresh();
     },
     canDecide,
+    onAddToRequest:
+      onSaveAsk && canDecide
+        ? (line: CalculationLine) =>
+            setAsking(lineTarget({ key: line.key, label: line.label, level2_label: line.level2, facility_id: line.facility_id }, reportingYear(engagement.reportingPeriod), engagement))
+        : undefined,
   };
 
   return (
     <>
+      {asking && onSaveAsk ? (
+        <AddToRequestsModal
+          target={asking}
+          engagement={engagement}
+          serverRecordsActor={serverRecordsActor}
+          onCancel={() => setAsking(null)}
+          onAdd={(draft) => {
+            const mine = asking;
+            return andThen(onSaveAsk(draft), () => {
+              if (!askingOpen(mine)) return;
+              setAsking(null);
+              flash("Added to requests · not yet sent");
+            });
+          }}
+        />
+      ) : null}
+      {toast}
       <VerificationSaveProblem problem={saveProblem} />
       {result.gwp_blocked ? (
         <p className="s1-vw-red" role="alert">
@@ -292,11 +326,18 @@ export function BackendVerificationResults({
       onOpenDocument={onOpenDocument}
       liveMateriality={result.tolerance_pct / 100}
       registerFindings
+      readOnly={!canDecide}
       onSaveFinding={onSaveFinding}
+      opens={new Set([...openLines, ...unplaced].map(rowOfLine))}
+      focus={focused ? { row: rowOfLine(focused), key: focused.key } : undefined}
+      lineHead={(line) => {
+        const only = panelsOfRow(line.id, openLines, unplaced);
+        return only.length ? panelHeader(only, openLines, unplaced, result.comparisons) : null;
+      }}
       lineDetail={(line, tools) => {
-        const only = DRAWER_PANELS[line.id];
+        const only = panelsOfRow(line.id, openLines, unplaced);
         // No line (and no unplaced record) in this panel: the drawer keeps its facility table.
-        if (!only || !panelIds(openLines, result.calculation_unplaced).includes(only)) return null;
+        if (!only.length) return null;
         const reported = lineReported(line);
         const recomputed = lineRecomputed(line);
         return (
@@ -304,31 +345,12 @@ export function BackendVerificationResults({
             only={only}
             totals={{ reported, recomputed, difference: reported === null || recomputed === null ? null : recomputed - reported }}
             {...calculationProps}
-            onRegisterFinding={only === "stationary" && tools.registerFinding ? () => tools.registerFinding?.() : undefined}
+            focusLineKey={focused && rowOfLine(focused) === line.id ? focused.key : undefined}
+            onRegisterFinding={only[0] === "stationary" && tools.registerFinding ? () => tools.registerFinding?.() : undefined}
           />
         );
       }}
-      panels={(tools) =>
-        openLines.length || lockedLines.length ? (
-          <>
-            {openLines.length ? (
-              <CalculationPanels
-                {...calculationProps}
-                focusLineKey={focusLineKey}
-                onRegisterFinding={(l) => {
-                  const where = findingPlace(l);
-                  tools.registerFinding({
-                    dataPointId: `vr:${where.rowId}`,
-                    label: `${where.crumb} · ${l.level2}`,
-                    delta: l.difference_t === null ? null : `${formatSignedTonnes(l.difference_t)} tCO₂e`,
-                  });
-                }}
-              />
-            ) : null}
-            <LockedLines lines={lockedLines} />
-          </>
-        ) : null
-      }
+      under={<LockedLines lines={lockedLines} />}
       rowExtras={rowExtras}
       inputs={
         SHOW_RECALCULATION_INPUTS_BOX ? (

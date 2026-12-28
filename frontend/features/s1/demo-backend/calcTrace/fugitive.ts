@@ -149,7 +149,7 @@ function fugitiveWorking(line: CalculationLine, decided: DemoDecided): { trace: 
     const effective = R404A.components.reduce((s, c) => s + c.share * c.gwp, 0);
     note = `The ${gas} GWP (${smb.gwp.value.toLocaleString("en-US")}, 2025 GHG Emission Factors Hub, Table 12) counts in the totals. The split by component (${Number(effective.toPrecision(6)).toLocaleString("en-US")}: each component's share × GWP) is shown for reference.`;
   }
-  const share = line.consolidated_share_pct;
+  const share = line.consolidated_share_pct!;
   inputs.share = { id: "share", label: "Consolidated share", symbol: "share", kind: "methodology", required_for: [], recomputed: { ...side(share, "%", share !== 100 ? "accepted" : "derived"), source: { kind: "methodology", field: "consolidated_share", label: "Consolidated share" } }, decidable: false, why_not: "the consolidated share is set under Recalculation inputs" };
   const totalTerms = (v: number | null): Term[] => [{ op: null, operand: operand("co2e", v, "t CO2e", { step_ref: "co2e" }) }, { op: "×", operand: operand("share", share / 100, undefined, { input_id: "share" }) }];
   const total = operation(totalTerms(num(co2e.result.value)), "total", "t CO2e");
@@ -199,7 +199,7 @@ export function balanceWithDecisions(line: CalculationLine, decided: DemoDecided
     if (rows.length) terms.P_S = rows.reduce((a, b) => a + b, 0);
   }
   const emitted = terms.P_N - terms.C_N + terms.P_S + terms.C_D - terms.R_D;
-  return emitted * smb.factor * smb.gwp.value * (line.consolidated_share_pct / 100);
+  return emitted * smb.factor * smb.gwp.value * (line.consolidated_share_pct! / 100);
 }
 
 /** The line as the chosen method leaves it: its route is the method's once that method can be worked. While the

@@ -118,6 +118,6 @@
  },
  "needs_input": [
   "moved_across_share | moved_across_share:GAS-STL:GAS-STL.pdf | GAS-STL.pdf: this record belongs to St Louis Plant (40%), but it was moved to Kansas City Plant (100%), so it counts at 100%. Confirm it.",
-  "not_on_a_line | not_on_a_line:stationary_combustion:facility_not_in_setup | 1 accepted record not counted in this category: its facility is not in Setup. Add it in Setup."
+  "not_on_a_line | not_on_a_line:stationary_combustion:facility_not_in_setup | 1 accepted record not counted in this category: Somewhere Else Ltd is not in Setup. Add it in Setup."
  ]
 }

@@ -454,7 +454,7 @@
       "distance": {
         "quantity": 90000,
         "unit": "mi",
-        "source": "Vehicle group distance entered under Recalculation inputs"
+        "source": "Vehicle group distance entered in Engagement setup"
       },
       "source": null,
       "implied_fuel_economy": {

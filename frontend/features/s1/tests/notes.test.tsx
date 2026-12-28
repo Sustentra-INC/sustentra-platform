@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -62,10 +62,15 @@ afterEach(() => setDemoComments(null));
 function WithNotes({ api: given, isAdmin = false, children }: { api?: NotesApi; isAdmin?: boolean; children: ReactNode }) {
   const [api] = useState<NotesApi>(() => given ?? demoNotesApi());
   const [counts, setCounts] = useState<ReadonlyMap<string, number>>(new Map());
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
   const read = useCallback(() => {
-    void demoApi<{ items: { target_type: string; target_key: string; count: number }[] }>(`/engagements/${E}/comments/summary`).then(({ items }) =>
-      setCounts(new Map(items.map((i) => [summaryKey(i), i.count])))
-    );
+    void demoApi<{ items: { target_type: string; target_key: string; count: number }[] }>(`/engagements/${E}/comments/summary`).then(({ items }) => {
+      if (mounted.current) setCounts(new Map(items.map((i) => [summaryKey(i), i.count]))); // an answer after the test ended has no page
+    });
   }, []);
   useEffect(read, [read]);
   return <NotesContext.Provider value={{ api, counts, me: { userId: DEMO_USER_ID, isAdmin }, onChanged: read }}>{children}</NotesContext.Provider>;
@@ -141,6 +146,27 @@ describe("the note icon and its popover", () => {
   it("shows nothing without the app's notes", () => {
     render(<NoteButton target={BOUNDARY} name="Organizational boundary" />);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says Note beside the icon in a header or a foot, and is the icon alone in a table or on a calculation box", () => {
+    render(
+      <WithNotes>
+        <NoteButton target={{ type: "verification_block", key: "scope1" }} name="Scope 1" />
+        <NoteButton target={{ type: "calc_line", key: "a" }} name="Foot" />
+        <NoteButton target={{ type: "calc_box", key: "b" }} name="Step 1" />
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <NoteButton target={{ type: "calc_line", key: "c" }} name="Row" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </WithNotes>
+    );
+    const text = (name: string) => screen.getByRole("button", { name: `Add a note on ${name}` }).textContent;
+    expect(["Scope 1", "Foot", "Step 1", "Row"].map(text)).toEqual(["Note", "Note", "", ""]);
   });
 
   it("adds a note with Cmd+Enter; the count comes from the summary; Escape closes and gives focus back", async () => {
@@ -280,12 +306,16 @@ describe("notes on Verification", () => {
       </WithNotes>
     );
     const scope1 = await screen.findByRole("button", { name: "Add a note on Scope 1" });
-    for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂", "Scope 1 › Stationary combustion"]) {
+    for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"]) {
       expect(screen.getByRole("button", { name: `Add a note on ${name}` })).toBeInTheDocument();
     }
     // A line's notes sit in the row of the panels that keep a lines table (Stationary's are inside its line, at the end).
-    const region = screen.getByRole("region", { name: "Calculation by line" });
-    fireEvent.click(within(region).getByRole("button", { name: /^Scope 2 › Purchased electricity/ }));
+    const boxes = within(screen.getByRole("region", { name: "Reported vs recomputed" }));
+    fireEvent.click(boxes.getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!);
+    fireEvent.click(boxes.getAllByRole("button", { name: "Electricity" })[0]);
+    // The category's own notes are in the panel's header.
+    expect(screen.getByRole("button", { name: "Add a note on Scope 2 › Purchased electricity" })).toBeInTheDocument();
+    const region = screen.getByRole("region", { name: "Scope 2 › Purchased electricity by line" });
     const lineIcons = within(region).getAllByRole("button", { name: /^Add a note on (?!Scope)/ });
     expect(lineIcons.length).toBeGreaterThan(0);
 

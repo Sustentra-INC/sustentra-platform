@@ -78,12 +78,13 @@ SCENARIOS: dict[str, tuple[Any, dict[str, Any], dict[str, Any]]] = {
 
 
 def _engagement(settings: dict[str, Any], approach: str | None) -> dict[str, Any]:
-    full = {"facilities": FACILITIES, **settings}
+    full = golden.with_chosen_shares({"facilities": FACILITIES, **settings}, approach)
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
                   "settings": full}
     if approach is not None:  # as ``consolidation_basis.load_basis`` attaches it
         engagement[cb.ATTACHED] = {"approach": approach, "entities": [], "mapping": {},
-                                   "facility_shares": cb.facility_shares(full), "facility_jv": cb.joint_ventures(full)}
+                                   "facility_shares": cb.facility_shares(full), "facility_jv": cb.joint_ventures(full),
+                                   "control_shares": cb.control_shares(approach, full)}
     return engagement
 
 

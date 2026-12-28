@@ -35,7 +35,7 @@ APP_URL = os.environ.get("TEST_APP_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not (ADMIN_URL and APP_URL), reason="TEST_DATABASE_URL / TEST_APP_DATABASE_URL not set")
 
 BACKEND = Path(__file__).resolve().parents[2]
-NEW, OLD = "0062_company_wide_lines", "0061_ai_read_progress_ai_first"
+NEW, OLD = "0062_company_wide_lines", "0063_evidence_line_signoff"
 ORG = uuid.UUID("dddddddd-0000-0000-0000-000000006201")
 ORG_B = uuid.UUID("dddddddd-0000-0000-0000-000000006203")
 ENG = uuid.UUID("dddddddd-0000-0000-0000-000000006202")

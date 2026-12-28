@@ -253,7 +253,7 @@ export function coverageView(rule: CoverageRule): CoverageView {
  * them), else the first of those documents, else nothing (the caller opens Evidence).
  */
 export function firstValueToReview(values: ReviewValue[], documentIds?: string[]): { documentId: string; valueId?: string } | null {
-  const waiting = values.filter((v) => !v.withdrawn && v.reviewState === "to_review");
+  const waiting = values.filter((v) => !v.withdrawn && !v.outsideRecord && v.reviewState === "to_review");
   if (!documentIds?.length) return waiting[0] ? { documentId: waiting[0].documentId, valueId: waiting[0].id } : null;
   const own = waiting.find((v) => documentIds.includes(v.documentId));
   return own ? { documentId: own.documentId, valueId: own.id } : { documentId: documentIds[0] };
@@ -270,7 +270,7 @@ export function dashboardFigures(input: {
   calculatedIds?: string[];
 }): DashboardFigures {
   const documents = input.evidence.filter((e) => e.disposition !== "withdrawn");
-  const values = input.values.filter((v) => !v.withdrawn);
+  const values = input.values.filter((v) => !v.withdrawn && !v.outsideRecord);
   const rules = input.coverage?.filter((r) => !METHOD_CHECK_RULE_IDS.includes(r.ruleId)) ?? null;
   const calculated = input.calculatedIds ?? [];
   const views = rules?.map(coverageView) ?? [];

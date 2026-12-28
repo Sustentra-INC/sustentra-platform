@@ -4,9 +4,11 @@ import { useState } from "react";
 
 import { gwpLabel, leftOutMessage, reportedSourceWords, type Recalculation, type RecalculationReference, type ReportedSource } from "../api/recalculation";
 import type { RecalculationCertificate, RecalculationSettings } from "../types";
+import { facilitySavedAs, facilityShown } from "../utils/facilityInputs";
 import { Dropdown } from "./Dropdown";
 import { FindingLine, FoldedList } from "./FindingLine";
 import { draftProblem, draftsFrom, settingsFrom, VehicleGroupsFieldset, withSavedIds, type VehicleGroupDraft } from "./VehicleGroupsFieldset";
+import { savedGwpKey } from "./NeededInputs";
 
 /** Btu per lb as typed: suppliers write "1,194". */
 const steamNumber = (text: string) => Number(text.replace(/,/g, "").trim());
@@ -53,15 +55,19 @@ export function RecalculationInputs({
     setVehicleDrafts(next);
   }
   // A refrigerant GWP belongs to the set it was entered under; a plain number (saved without a set) belongs to
-  // none and is asked about again. Only entries of the set the refrigerants use show here; the others stay as entered.
+  // none and is asked about again. Only entries of the set the refrigerants use show here, and any saved value that
+  // is not counted, so it can be cleared; the others stay as entered.
   const activeSet = result.gwp_refrigerant_set ?? result.gwp_set;
   const entryOf = (v: number | { value: number; gwp_set: string }) =>
     typeof v === "number" ? { value: v, gwp_set: "" } : v;
+  const unused = result.needs_input
+    .filter((a) => a.kind === "refrigerant_gwp_not_used")
+    .map((a) => savedGwpKey(settings, a.key ?? ""));
   const [gwpText, setGwpText] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       Object.entries(settings.refrigerant_gwps ?? {})
         .map(([gas, v]) => [gas, entryOf(v)] as const)
-        .filter(([, e]) => e.gwp_set === activeSet)
+        .filter(([gas, e]) => e.gwp_set === activeSet || unused.includes(gas))
         .map(([gas, e]) => [gas, String(e.value)])
     )
   );
@@ -75,7 +81,7 @@ export function RecalculationInputs({
   const facilities = Array.from(
     new Set([
       ...asks.filter((a) => a.kind === "grid_region").map((a) => a.key),
-      ...(result.categories.purchased_electricity_location_based?.lines.map((l) => l.key) ?? []),
+      ...(result.categories.purchased_electricity_location_based?.lines.map((l) => facilitySavedAs(result, l.key)) ?? []),
       ...Object.keys(draft.grid_regions ?? {}),
     ])
   );
@@ -117,6 +123,9 @@ export function RecalculationInputs({
       if (entry.gwp_set !== activeSet) refrigerant_gwps[gas] = v; // another set's, or one saved without a set, stays as entered
     }
     for (const [gas, text] of Object.entries(gwpText)) {
+      const before = settings.refrigerant_gwps?.[gas];
+      // a value shown only to be cleared keeps its own set while it is left as it was
+      if (before !== undefined && text === String(entryOf(before).value) && entryOf(before).gwp_set !== activeSet) continue;
       if (text.trim() && activeSet) refrigerant_gwps[gas] = { value: Number(text), gwp_set: activeSet };
       else delete refrigerant_gwps[gas];
     }
@@ -210,11 +219,11 @@ export function RecalculationInputs({
                   return (
                     <label key={facility} className="s1-rc__field">
                       <span>
-                        {facility}
+                        {facilityShown(result, facility)}
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
                       <Dropdown
-                        ariaLabel={`Grid region: ${facility}`}
+                        ariaLabel={`Grid region: ${facilityShown(result, facility)}`}
                         value={draft.grid_regions?.[facility] ?? ""}
                         onChange={(next) => setRegion(facility, next)}
                         options={[{ value: "", label: "Choose a subregion" }, ...choices.map((r) => ({ value: r.egrid_subregion, label: `${r.egrid_subregion} · ${r.name}` }))]}
@@ -261,7 +270,11 @@ export function RecalculationInputs({
 
             {gases.length ? (
               <fieldset className="s1-rc__group">
-                <legend>Refrigerant GWP (not in the reference data for {gwpLabel(result)})</legend>
+                <legend>
+                Refrigerant GWP ({gases.every((gas) => gwpAsks.some((a) => a.key === gas && a.not_in_reference))
+                  ? `not in the reference data for ${gwpLabel(result)}`
+                  : gwpLabel(result)})
+              </legend>
                 {gases.map((gas) => {
                   const ask = gwpAsks.find((a) => a.key === gas);
                   return (
@@ -293,7 +306,7 @@ export function RecalculationInputs({
                   return (
                     <label key={site} className="s1-rc__field">
                       <span>
-                        {site}
+                        {facilityShown(result, site)}
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
                       <input

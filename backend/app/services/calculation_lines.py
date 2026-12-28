@@ -30,7 +30,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from backend.app.domain import fuel_units
-from backend.app.domain.refrigerants import find_refrigerant
+from backend.app.domain.refrigerants import read_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import facility_identifiers
@@ -38,6 +38,7 @@ from backend.app.services.facility_tables import key_of
 from backend.app.services.reviewed_evidence import (
     ELECTRICITY,
     MOBILE,
+    NOT_FOR_PLACEMENT,
     REFRIGERANT,
     REVIEWED,
     STATIONARY,
@@ -47,6 +48,7 @@ from backend.app.services.reviewed_evidence import (
     place_on_facility,
     resolve_fuel_name,
     to_date,
+    to_number,
 )
 from backend.app.services.refrigerant_extractor import DISPOSAL, service_type_of
 from backend.app.services.thermal_extractor import thermal_kind
@@ -548,7 +550,7 @@ def check_new_lines(lines: list[dict[str, Any]], *, stored_keys: set[str], facil
         if kind == "facility" and not facilities:
             raise ValueError("Accept the company's facility list in Methodology review first, then add the line.")
         if kind == "facility" and anchor not in facility_ids:
-            raise ValueError("That facility isn't in the facility list. Pick one from the list on Methodology review.")
+            raise ValueError("Pick a facility from the list on Methodology review.")
         if kind == "vehicle_group" and anchor not in group_ids:
             raise ValueError("That vehicle group isn't in Setup. Pick one from the list, or add it in Setup first.")
 
@@ -817,7 +819,7 @@ def _read_record(record: ReviewedRecord, ref: EmissionFactorReference, facility:
         return RecordPlacement("purchased_energy", level2, label, "facility", facility_anchor, facility)
     if kind == REFRIGERANT:
         text = str(record.best("refrigerant_type") or "").strip()
-        found_gas = find_refrigerant(text) if text else None
+        found_gas = read_refrigerant(text) if text else None
         gas = found_gas.name if found_gas is not None else text
         return RecordPlacement("fugitive", slug(gas) if gas else None, gas or None, "facility", facility_anchor,
                                facility)
@@ -1169,11 +1171,25 @@ def file_documents(documents: Iterable[tuple[str, str | None, list[RecordPlaceme
 
 
 def in_summary_block(slots: Iterable[Slot]) -> bool:
-    """Whether a document's slots put it in Block 1 (Summary documents and workbook). Block 1 is decided by where
-    the document sits, not by its type: those documents are reference only, so their values are never accepted,
-    counted or reviewed."""
+    """Whether any of a document's rows is in Block 1 (Summary documents and workbook). Block 1 is decided by where
+    a record sits, not by the document's type, and only the records there are reference only (``reference_records``):
+    a split document's records on the other side are accepted, counted and reviewed as any other."""
 
     return any(s.target == BLOCK_SUMMARY for s in slots)
+
+
+def wholly_in_summary_block(slots: Iterable[Slot]) -> bool:
+    """Whether every place of a document is in Block 1: the document itself is then reference only."""
+
+    targets = {s.target for s in slots}
+    return targets == {BLOCK_SUMMARY}
+
+
+def reference_records(slots: Iterable[Slot], records: list[ReviewedRecord]) -> list[ReviewedRecord]:
+    """The records that sit in Block 1: reference only, their values are never accepted, counted or reviewed."""
+
+    positions = {p for s in slots if s.target == BLOCK_SUMMARY for p in s.records}
+    return [record for position, record in enumerate(records) if position in positions]
 
 
 # --- numbers of a set of records ------------------------------------------------------------
@@ -1197,6 +1213,14 @@ def tally(records: Iterable[ReviewedRecord]) -> dict[str, int]:
                 else:  # rejected, needs more evidence
                     counts["issues"] += 1
     return counts
+
+
+def needs_evidence(records: Iterable[ReviewedRecord]) -> int:
+    """The values a reviewer asked for more evidence on: ``tally`` counts them as issues, beside the rejected ones,
+    but unlike those they are not reviewed yet."""
+
+    return sum(1 for record in records for field_ in record.fields.values() for item in field_.each()
+               if item.counts_as_value and item.status == "needs_more_evidence")
 
 
 def with_percentage(counts: dict[str, Any]) -> dict[str, Any]:
@@ -1299,6 +1323,46 @@ def main_unit(values: list[Covered], preferred: str | None = None) -> str | None
     if preferred and preferred in held:
         return preferred
     return max(held, key=lambda u: held[u]) if held else None
+
+
+def corrected_dates(total: ReviewedRecord) -> tuple[date | None, date | None] | None:
+    """The dates of a document's accepted total when the reviewer changed them from what its records give, else None."""
+
+    names = ("service_period_start", "service_period_end", "transaction_date")
+    if not any(name in total.fields and total.fields[name].status == "edited" for name in names):
+        return None
+    return record_period(total)
+
+
+def dates_within(own: tuple[date | None, date | None],
+                 corrected: tuple[date | None, date | None] | None) -> tuple[date | None, date | None]:
+    """The dates of a record counted in a total whose dates were ``corrected``: its own days inside them; all of them for
+    a record with no dates, or with dates the reviewer's leave out altogether. A month no record covers stays uncovered."""
+
+    if corrected is None or corrected[0] is None or corrected[1] is None:
+        return own
+    start, end = own[0] or own[1], own[1] or own[0]
+    if start is None or end is None or start > end or end < corrected[0] or start > corrected[1]:
+        return corrected
+    return max(start, corrected[0]), min(end, corrected[1])
+
+
+def covered_by(total: ReviewedRecord, quantity: float | None, unit: str | None, waiting: tuple[str, ...],
+               accepted: bool) -> list[Covered]:
+    """The days an accepted total covers: those of the records it adds up, so a month none of them covers is not shown as
+    covered. Each has its own quantity; where the reviewer changed the total, its share by days of the changed one."""
+
+    corrected = corrected_dates(total)
+    parts = [(p, dates_within(counting_period(p), corrected)) for p in total.parts
+             if (item := p.fields.get("activity_quantity")) is not None and item.status not in NOT_FOR_PLACEMENT]
+    own = [to_number(p.best("activity_quantity")) for p, _ in parts]
+    if total.fields["activity_quantity"].status == "edited" or None in own:
+        days = [(e - s).days + 1 if s is not None and e is not None and s <= e else 0 for _, (s, e) in parts]
+        if not sum(days):
+            start, end = counting_period(total)
+            return [Covered(start, end, quantity, unit, accepted, total.document_id, waiting)]
+        own = [None if quantity is None else quantity * d / sum(days) for d in days]
+    return [Covered(s, e, q, unit, accepted, total.document_id, waiting) for (_, (s, e)), q in zip(parts, own)]
 
 
 def coverage_totals(period: tuple[date | None, date | None], values: list[Covered], *,

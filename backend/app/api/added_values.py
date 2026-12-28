@@ -23,7 +23,7 @@ so both stay in ``GET /documents/{id}/reviews``.
 
 Writers only (``s1_writer``: org_admin, org_member; a provider_admin gets 403). Refused: an archived engagement
 (409 ``Engagement is archived.``, as the review route), a document being read (409 ``document_processing``), set aside (409
-``document_set_aside``), a Block 1 reference document (409 ``reference_document``), a locked emission category (409
+``document_set_aside``), a Block 1 reference record (409 ``reference_document``), a locked emission category (409
 ``category_locked``), a lock timeout (409 ``busy_try_again``), another org's document (404).
 
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
@@ -34,7 +34,7 @@ import re
 from datetime import date
 from uuid import uuid4
 from pathlib import Path
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal, NamedTuple, Union
 
 import anyio.from_thread
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -69,6 +69,7 @@ from backend.app.services.review_decision_service import AuditContext
 from backend.app.services.reviewed_evidence import (
     added_candidates,
     ADDED_BY_REVIEWER,
+    ReviewedRecord,
     added_record_numbers,
     items_with_added,
     record_key_of,
@@ -238,24 +239,33 @@ def _checked_value(value: str | int | float, value_type: str | None, field_name:
     return value
 
 
-async def _checked_state(db: AsyncSession, document: dict[str, Any], user: CurrentUser) -> None:
-    """The document where it stands on the Evidence page, refused when a value may not be added or taken back now."""
+class Place(NamedTuple):
+    reference: list[ReviewedRecord]  # the records that sit in Block 1
+    engagement: dict[str, Any]
+    decision: dict[str, Any] | None  # the reviewer's saved decision on the document (its moves)
+
+
+async def _checked_state(db: AsyncSession, document: dict[str, Any], user: CurrentUser,
+                         per_record: bool = False) -> "Place | None":
+    """The document where it stands on the Evidence page, refused when a value may not be added or taken back now.
+    With a row in Block 1 it is refused; ``per_record``: only when all of it is there, and the caller refuses the
+    records answered as being in Block 1. None: a document of no engagement."""
 
     if str(document.get("processing_status") or "").lower() in READING_STATES:
         raise _refuse(409, "document_processing")
     engagement_id = document.get("engagement_id")
     if not engagement_id:
-        return
+        return None
     from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
 
     engagement = await engagement_service.get_engagement(db, str(engagement_id))
     if engagement is None:
-        return
+        return None
     document_id = str(document["document_id"])
     try:
         service = tree_api._service()
         stamp = await service.cache_stamp(db, engagement)
-        loaded, _decisions = await tree_api.loaded_for(db, engagement, user, service, stamp)
+        loaded, decisions = await tree_api.loaded_for(db, engagement, user, service, stamp)
     except DBAPIError as exc:
         if is_lock_timeout(exc):
             raise _refuse(409, "busy_try_again") from None
@@ -265,16 +275,20 @@ async def _checked_state(db: AsyncSession, document: dict[str, Any], user: Curre
     state = next((d for d in loaded.docs if d.document_id == document_id), None)
     if state is None:
         raise HTTPException(status_code=404, detail="Document not found.")
-    if cl.in_summary_block(state.slots):
+    refused = cl.wholly_in_summary_block if per_record else cl.in_summary_block
+    if refused(state.slots):
         raise _refuse(409, "reference_document")
+    return Place(cl.reference_records(state.slots, state.records), engagement, decisions.get(document_id))
 
 
-def _guard_writable(db: AsyncSession, document: dict[str, Any], user: CurrentUser) -> None:
+def _guard_writable(db: AsyncSession, document: dict[str, Any], user: CurrentUser,
+                    per_record: bool = False) -> Place | None:
     """Archived, being read, set aside, a reference document, a locked category: refused, in that order."""
 
     documents_api.refuse_archived_document(db, document)
-    anyio.from_thread.run(_checked_state, db, document, user)
+    place = anyio.from_thread.run(_checked_state, db, document, user, per_record)
     reviews_api._refuse_if_locked(db, document, "edited", user)
+    return place
 
 
 def stored_file(document_id: str, user: CurrentUser) -> tuple[dict[str, Any], Path]:
@@ -549,6 +563,29 @@ def _new_candidate(document: dict[str, Any], latest: dict[str, Any], items: list
     return candidate
 
 
+def _refuse_if_filed_in_summary_block(place: Place | None, document: dict[str, Any], results: list[dict[str, Any]],
+                                      decisions: list[dict[str, Any]], entries: list[dict[str, Any]]) -> None:
+    """A record is filed by what it says, then by the reviewer's moves, so a new record (or one a value moves) can land
+    in Block 1, where it cannot be reviewed or taken back: refused before it is saved."""
+
+    moves = (place.decision or {}).get("placements") if place else None
+    if place is None or not any(isinstance(m, dict) and m.get("to") == cl.BLOCK_SUMMARY for m in moves or []):
+        return
+    from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
+
+    planned = [{"review_decision_id": f"planned-{n}", "candidate_id": e["candidate"]["candidate_id"],
+                "candidate_snapshot": e["candidate"], "document_id": str(document["document_id"]),
+                "field_name": e["candidate"]["field_name"], "decision": e["decision"],
+                "reviewed_value": e["reviewed_value"], "reviewed_unit": e["reviewed_unit"], **e["extra"]}
+               for n, e in enumerate(entries)]
+    records = tree_api._service().summary_block_records(place.engagement, document, results, [*decisions, *planned],
+                                                        place.decision)
+    # a decision taken back is not saved there: its candidate may have moved to Block 1 with a re-read
+    saving = {str(e["candidate"]["candidate_id"]) for e in entries if e["decision"] != "retracted"}
+    if any(v.candidate_id in saving for r in records for f in r.fields.values() for v in f.each()):
+        raise _refuse(409, "reference_document")
+
+
 @router.post("/documents/{document_id}/added-values", status_code=201)
 def add_value(
     document_id: str,
@@ -563,7 +600,8 @@ def add_value(
     (the record's current index) and, for a record a reviewer built, ``added_record`` (its identity)."""
 
     document = _visible_document(document_id, user)
-    _guard_writable(db, document, user)
+    standing_at = _guard_writable(db, document, user, per_record=True)
+    reference = standing_at.reference if standing_at else []
     service = reviews_api.current_service()
 
     results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
@@ -575,6 +613,9 @@ def add_value(
     canonical = latest.get("canonical_type_id")
     added = added_candidates(decisions)
     numbers = added_record_numbers(items_with_added(items, decisions))
+    index = payload.record_index if payload.record is None else numbers.get(payload.record)
+    if index != "new" and index in {r.record_index for r in reference}:
+        raise _refuse(409, "reference_document")
     merged = items_with_added(items, decisions)  # the decision that stands on each candidate, judged in its record
     standing = {str(i.get("candidate_id")): r.decision for i, r in zip(merged, resolve_decisions(merged, decisions))}
     fresh = f"added-{uuid4().hex[:12]}" if payload.record_index == "new" else None
@@ -643,9 +684,12 @@ def add_value(
             entries.append({**entries[-1], "candidate": twin_candidate})
     for entry in entries:
         require_evidence(str(entry["candidate"]["evidence_id"]), user)
+    _refuse_if_filed_in_summary_block(standing_at, document, results, decisions, entries)
     audit = _audit(request, user, document, evidence_id, run_id or reviews_api._latest_run_id(evidence_id, document_id))
+    placing = reviews_api.placing_of(db, document)
+
     def checked_entries(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        reviews_api.refuse_counted_in_total(db, document, results, visible(stored, user), [e["candidate"] for e in entries])
+        reviews_api.refuse_counted_in_total(placing, document, results, visible(stored, user), [e["candidate"] for e in entries])
         return entries
 
     try:
@@ -681,16 +725,21 @@ def remove_value(
     value of this document, 409 ``already_removed`` for one taken back already."""
 
     document = _visible_document(document_id, user)
-    _guard_writable(db, document, user)
+    standing_at = _guard_writable(db, document, user, per_record=True)
+    reference = standing_at.reference if standing_at else []
     service = reviews_api.current_service()
     first = next((d for d in visible(service.list_by_document(document_id), user)
                   if str(d.get("review_decision_id")) == review_decision_id and d.get("reviewer_entered")
                   and d.get("decision") == "edited"), None)
     if first is None:
         raise _refuse(404, "added_value_not_found")
+    candidate_id = str(first["candidate_snapshot"].get("candidate_id"))
+    if any(v.candidate_id == candidate_id for r in reference for f in r.fields.values() for v in f.each()):
+        raise _refuse(409, "reference_document")
     evidence_id = str(first.get("evidence_id") or "")
     require_evidence(evidence_id, user)
     results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
+    placing = reviews_api.placing_of(db, document)
 
     def plan(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # worked out from the decisions as read under the document's lock: a request that comes second sees the first's
@@ -704,7 +753,7 @@ def remove_value(
         members = [d for d in decisions if d.get("reviewer_entered") and d.get("decision") == "edited"
                    and str(d.get("review_decision_id")) not in gone
                    and (d is target or (group and d.get("entered_group") == group))]
-        reviews_api.refuse_counted_in_total(db, document, results, decisions, [d["candidate_snapshot"] for d in members])
+        reviews_api.refuse_counted_in_total(placing, document, results, decisions, [d["candidate_snapshot"] for d in members])
         return [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email,
                  "org_id": org_of(user), "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
                 for d in members]

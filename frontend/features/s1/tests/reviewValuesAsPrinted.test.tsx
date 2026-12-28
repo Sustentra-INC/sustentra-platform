@@ -7,10 +7,12 @@ import { useState } from "react";
 import { encodeReviewCandidateToken, type BackendExtractionCandidateLike } from "../adapters/fieldAdapter";
 import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
 import { EvidenceRequests } from "../components/EvidenceRequests";
-import { ExtractionReview } from "../components/ExtractionReview";
+import { ExtractionReview, twoQuantities } from "../components/ExtractionReview";
+import { asPrinted, toForm, toRecord } from "../document-panel/recordForm";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import { useRequestsStore } from "../requests/requestsStore";
+import type { DocumentRecord, RecordFields } from "../document-panel/recordClient";
 import type { EvidenceItem, ExtractedField } from "../types";
 import type { ReviewValue } from "../types/review";
 import { formatDocumentPeriod, formatPrintedDate, periodAsData, readablePeriod } from "../utils/formatPeriod";
@@ -122,6 +124,41 @@ describe("backend values as printed", () => {
     expect(small.asPrinted).toBeUndefined();
   });
 
+  it("shows a bill's second quantity in the unit it is counted in, never in the first one's unit", () => {
+    const values = reviewValuesFromFields(
+      [
+        field(candidate("activity_quantity", "1,000", 1000, { unit: "ccf" })),
+        field(candidate("activity_unit", "ccf", "ccf")),
+        field(candidate("alternate_quantity", "1,037", 103.7, { unit: "MMBtu", validation_flags: ["unit_converted"] })),
+        field(candidate("quantity_basis", "alternate", "alternate", { validation_flags: ["two_quantities"] })),
+      ],
+      [DOC]
+    );
+    const [first, , second, basis] = values;
+    // The Quantity to count buttons.
+    expect(twoQuantities(values, basis)).toEqual({ primary: "1,000 ccf", alternate: "103.7 MMBtu" });
+    // Accepted values and Data point review.
+    expect(asPrinted("activity_quantity", "1000", "ccf", values)).toEqual({ number: "1,000", unit: "ccf" });
+    expect(asPrinted("alternate_quantity", "103.7", "MMBtu", values)).toEqual({ number: "103.7", unit: "MMBtu" });
+    expect([first.asPrinted?.unit, second.asPrinted]).toEqual(["ccf", undefined]);
+
+    // The boxes: unedited, each goes back as it was read; edited, in the unit the box shows; and an edit undone is the read again.
+    const pair = { number_location: null, unit_location: null };
+    const record: DocumentRecord = {
+      fuel: "Natural gas", date_kind: "period", period_start: "2025-01-01", period_end: "2025-01-31", date: null, fuel_location: null, period_location: null, date_location: null,
+      quantity: { number: 1000, unit: "ccf", ...pair }, quantity_second: { number: 103.7, unit: "MMBtu", ...pair }, other_values: [], description: null, reference: [],
+    };
+    const fields: RecordFields = { category: "stationary", quantity_label: "Fuel quantity", quantity_second_label: "Second", level2: true, reference_labels: [], add_a_value: [] };
+    const form = toForm(record, values);
+    expect([form.quantity, form.second].map((p) => `${p?.number} ${p?.unit}`)).toEqual(["1,000 ccf", "103.7 MMBtu"]);
+    expect(toRecord(form, fields, values)).toEqual(record);
+    const edited = toRecord({ ...form, second: { ...form.second!, number: "104" } }, fields, values);
+    expect(edited.quantity_second).toMatchObject({ number: "104", unit: "MMBtu" });
+    expect(toRecord({ ...form, quantity: { ...form.quantity, number: "1,040" } }, fields, values).quantity).toMatchObject({ number: "1,040", unit: "ccf" });
+    const redone = toForm({ ...record, quantity_second: { number: 104, unit: "MMBtu", ...pair } }, values);
+    expect(`${redone.second?.number} ${redone.second?.unit}`).toBe("104 MMBtu");
+  });
+
   it("takes each record's own printed unit on a log of several", () => {
     const values = reviewValuesFromFields(
       [
@@ -157,7 +194,6 @@ describe("a backend card as printed", () => {
           initialDocumentId="DOC-1"
           initialValueId={values[0].id}
           onSaveAsk={onSaveAsk}
-          onBack={vi.fn()}
           onPersistAccept={onPersistAccept}
           onPersistCorrect={() => Promise.resolve()}
         />
@@ -192,10 +228,8 @@ describe("a backend card as printed", () => {
     const onSaveAsk = vi.fn();
     const { card } = renderBill(undefined, onSaveAsk);
     fireEvent.click(within(card()).getByRole("button", { name: "Request" }));
-    // The message to the client quotes the value as printed and the period as a person reads it.
-    const message = (screen.getByRole("textbox") as HTMLTextAreaElement).value;
-    expect(message).toContain(" · 182,400 kWh · ");
-    expect(message).toContain(" · Feb 2025: ");
+    // A plain sentence that quotes the value as printed: the file, facility and period are the request's own facts (R1).
+    expect(screen.getByRole("textbox")).toHaveValue('Please confirm. We have "182,400 kWh".');
     expect(document.querySelector(".s1-req-add__facts")?.textContent).toContain("Feb 2025");
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
     // The request's own period is the ISO range it always was.

@@ -169,8 +169,11 @@ def test_without_a_lock_nothing_is_checked_and_nothing_is_caught(env: dict[str, 
     def never(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("no lock: no check")
 
+    async def nothing_saved(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:  # read to place the record, lock or not
+        return []
+
     monkeypatch.setattr(reviews_api.engagement_service, "get_engagement", open_engagement)
-    monkeypatch.setattr(reviews_api.workpaper_item_service, "get_items", never)
+    monkeypatch.setattr(reviews_api.workpaper_item_service, "get_items", nothing_saved)
     monkeypatch.setattr(EvidenceTreeService, "document_targets", never)
     assert _single(env, "D", "activity_quantity").status_code == 200
     # an error while there is no lock is not turned into a lock answer: it propagates as it always did

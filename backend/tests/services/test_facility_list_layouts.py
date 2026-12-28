@@ -29,7 +29,7 @@ def read(sheets: dict[str, Rows], existing: list[dict[str, Any]] | None = None) 
             for c, text in enumerate(row, start=1):
                 if text:
                     grid.add(sheet, r, c, text)
-    return facility_list.suggest([], facility_tables.from_grid(grid, "doc-1", "Inventory.xlsx", OURS), [], existing or [])
+    return facility_list.suggest([], facility_tables.from_grid(grid, "doc-1", "Inventory.xlsx", OURS), existing or [])
 
 
 def check(sheets: dict[str, Rows], listed: list[str], excluded: list[str], unread: int = 0) -> None:
@@ -130,7 +130,7 @@ def test_whose_inventory_it_is(client: str | None, start: date | None, end: date
 
 
 def test_a_table_with_two_rows_for_a_facility_has_no_status_about_facilities() -> None:
-    check({"Sites": [[*H, "Status"], [*K, "Included"], [*K, "Excluded"], [*R, "Excluded"]]}, [KENT, RENO], [])
+    check({"Sites": [[*H, "Status"], [*K, "Included"], [*K, "Excluded"], [*R, "Excluded"]]}, [KENT, RENO], [], 1)
 
 
 @pytest.mark.parametrize("above", [
@@ -139,7 +139,7 @@ def test_a_table_with_two_rows_for_a_facility_has_no_status_about_facilities() -
 ])
 def test_a_group_header_or_title_about_something_else_keeps_the_facility(above: Rows) -> None:
     table = [[*H, "Included?"], [*R, "No"]]
-    check({"Sites": [*above, *table]}, [RENO], [])
+    check({"Sites": [*above, *table]}, [RENO], [], sum(len(list(filter(None, line))) > 1 for line in above))  # one cell is a title
     below = read({"Sites": [H, K, [], *above, *table]})
     assert RENO in [f["name"] for f in below["facilities"]] and below["excluded"] == []
 
@@ -175,17 +175,26 @@ def test_any_other_title_or_sheet_name_excludes_nothing(title: str) -> None:
 
 
 @pytest.mark.parametrize("after", [
-    [[], H, K], [H, K], [["Operating facilities"], K], [["Operating facilities"], H, K],
+    [[], H, K], [H, K], [["Operating facilities"], H, K],
     [[], ["Included sites"], H, K], [[], ["Facility list"], H, K],
 ])
 def test_an_excluded_section_ends_at_a_blank_row_a_one_cell_row_or_a_new_header(after: Rows) -> None:
     check({"Sites": [["Excluded sites"], H, R, *after]}, [KENT], [RENO])
 
 
+def test_nobody_is_left_out_while_a_row_is_unread() -> None:
+    check({"Sites": [["Excluded sites"], H, R, ["Operating facilities"]]}, [RENO], [], 1)
+    check({"Sites": [["Excluded sites"], H, R, ["Operating facilities"], K]}, ["Operating facilities", KENT], [RENO])  # a full row follows
+    status = [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]
+    check({"Sites": status}, [KENT], [RENO])
+    check({"Sites": status, "Offices": [["Office", "Address"], ["Troy", "1 A St"]]}, [KENT, RENO], [], 2)
+
+
 def test_a_table_not_directly_under_the_heading_is_not_its_table() -> None:
-    check({"Sites": [["Excluded sites"], ["As of December 2025"], H, K]}, [KENT], [])
+    check({"Sites": [["Excluded sites"], ["As of December 2025"], H, K]}, [], [KENT])  # a note between them changes nothing
+    check({"Sites": [["Excluded sites"], ["As of Right Mall"], H, K]}, [KENT], [], 1)
     check({"Sites": [["Excluded sites"], [], H, K]}, [KENT], [])
-    check({"Sites": [H, K, ["Excluded sites"], ["North America"], R]}, [KENT, "North America", RENO], [])
+    check({"Sites": [H, K, ["Excluded sites"], ["North America"], R]}, [KENT, "North America", RENO], [], 1)
 
 
 def test_when_the_documents_disagree_the_facility_stays() -> None:
@@ -198,34 +207,43 @@ def test_when_the_documents_disagree_the_facility_stays() -> None:
 
 # --- rows -------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize(("rows", "listed", "unread"), [
-    ([H, K, [RENO]], [KENT, RENO], 0),  # only a name
-    ([H, K, [], [RENO]], [KENT, RENO], 0),
+    ([H, K[:1], [RENO]], [KENT, RENO], 0),  # a list of names
+    ([H, K, [RENO], B], [KENT, RENO, BOSTON], 0), ([H, [RENO], [], K], [RENO, KENT], 0),  # no address, and a full row follows
+    ([H, K, [RENO]], [KENT], 1), ([H, K, [], [RENO]], [KENT], 1), ([H, K, [RENO], H, B], [KENT, BOSTON], 1),  # after the last one
+    ([H, K[:1], [], ["Source: company records"]], [KENT], 1),
     ([H, K, [], [], R, B], [KENT, RENO, BOSTON], 0),
     ([H, K, [], [], [], [], R], [KENT, RENO], 0),
-    ([H, K, ["Total Energies Terminal", "x"], ["Total Wine"]], [KENT, "Total Energies Terminal", "Total Wine"], 0),
-    ([H, K, ["1042", "x"], ["1043"]], [KENT, "1042", "1043"], 0),
-    ([H, K, ["Kent Total", "4 Hill Rd"], ["Average Joe Gym"]], [KENT, "Kent Total", "Average Joe Gym"], 0),
-    ([H, K, [], ["Source: company records"], ["Prepared by J. Smith"], ["* leased"]], [KENT], 0),
+    ([H, K, ["Total Energies Terminal", "x"], ["Total Wine", "y"]], [KENT, "Total Energies Terminal", "Total Wine"], 0),
+    ([H, K, ["1042", "x"], ["1043", "y"]], [KENT, "1042", "1043"], 0),
+    ([H, K, ["Kent Total", "4 Hill Rd"], ["Average Joe Gym", "x"]], [KENT, "Kent Total", "Average Joe Gym"], 0),
+    ([H, K, [], ["Source: company records"], ["Prepared by J. Smith"], ["* leased"]], [KENT], 3),
     ([H, K, ["", "9 Port Way"], ["N/A", "9 Port Way"]], [KENT], 2),  # an address with no name
-    ([H, K, ["Fugitive emissions excluded"], R], [KENT, RENO], 1),
-    ([H, K, ["Excluded sites: Reno Depot"], B], [KENT, BOSTON], 1),
-    ([H, K, ["Out of scope"], R], [KENT, RENO], 1),
+    ([H, K, ["N/A"], ["Excluded sites"], R], [KENT, RENO], 2),
+    ([H, K, ["Fugitive emissions excluded"]], [KENT], 1),
+    ([H, K, ["Excluded sites: Reno Depot"]], [KENT], 1),
+    ([H, K, ["Out of scope"]], [KENT], 1),
     ([H, K, ["Excluded sites", "None"], R], [KENT, RENO], 1),
-    ([H, K, ["Reno was sold in 2024"], B], [KENT, BOSTON], 1),
-    ([H, K, [], ["Month", "Usage"], ["January", "100"]], [KENT], 0),  # another table
-    ([H, K, [], ["Site", "Month", "Therms"], ["Kent", "Jan", "100"]], [KENT], 0),
+    ([H, K, ["Reno was sold in 2024"]], [KENT], 1),
+    ([H, K, [], ["Month", "Usage"], ["January", "100"]], [KENT], 2),  # another table
+    ([H, K, [], ["Site", "Month", "Therms"], ["Kent", "Jan", "100"]], [KENT], 2),
 ])
 def test_every_row_of_a_table_is_read_or_counted(rows: Rows, listed: list[str], unread: int) -> None:
     check({"Inventory": rows}, listed, [], unread)
 
 
 @pytest.mark.parametrize("name", [
-    "Total", "Totals", "Grand total", "Subtotal", "Sub-total", "Subtotal - West", "West subtotal", "Corporate total",
+    "Subtotal - West", "West subtotal", "Corporate total",
     "Total facilities", "Total sites: 12", "Total number of sites", "TOTAL (all sites)", "Average", "Count", "Sum",
     "N/A", "TBD", "-", "None", "Various", "See notes", "Confidential", "Copyright 2025 Acme",
 ])
-def test_a_sum_or_a_placeholder_is_not_a_facility(name: str) -> None:
-    check({"Sites": [[*H, "Sq ft"], [*K, "10"], [name, "", "10"], [name], [*R, "5"]]}, [KENT, RENO], [])
+def test_a_sum_or_a_placeholder_is_not_a_facility_and_is_counted(name: str) -> None:
+    check({"Sites": [[*H, "Sq ft"], [*K, "10"], [name, "", "10"], [name], [*R, "5"]]}, [KENT, RENO], [], 2)
+
+
+@pytest.mark.parametrize("name", ["Total", "Totals", "Grand total", "Subtotal", "Sub-total", "TOTAL:"])
+def test_a_plain_total_is_skipped(name: str) -> None:
+    check({"Sites": [[*H, "Sq ft"], [*K, "10"], [name, "", "10"], [name], ["", name, "10"], [*R, "5"]]}, [KENT, RENO], [])
+    check({"Sites": [H, [name, "1 A St"]]}, [], [], 1)
 
 
 # --- ids and names ---------------------------------------------------------------------------------------------------
@@ -259,7 +277,8 @@ def test_new_ids_do_not_depend_on_the_order_of_the_rows() -> None:
 def test_a_match_by_the_documents_name_comes_before_one_by_the_edited_name() -> None:
     old = {"facilityId": "F1", "name": "Kent Plant", "listKey": "kent cannery", "gridRegion": "NWPP"}
     found = read({"Sites": [H, ["Kent Plant", "b"], K]}, [old])["facilities"]
-    assert [(f["facilityId"], f["listKey"]) for f in found] == [("facility-kent-plant", "kent plant"), ("F1", "kent cannery")]
+    assert [(f["facilityId"], f["listKey"]) for f in found] == [
+        ("facility-kent-plant", "kent plant @@ b"), ("F1", "kent cannery @@ 12 dock rd")]
     assert "gridRegion" not in found[0] and found[1]["gridRegion"] == "NWPP"
 
 
@@ -268,7 +287,7 @@ def test_a_name_the_reviewer_edited_stays_when_the_documents_change() -> None:
            {"facilityId": "F2", "name": "reno depot", "listKey": "reno depot"}]
     found = read({"Sites": [H, [KENT, "new address"], R]}, old)["facilities"]
     assert [(f["facilityId"], f["name"], f["listKey"]) for f in found] == [
-        ("F1", "Kent Main", "kent cannery"), ("F2", RENO, "reno depot")]
+        ("F1", "Kent Main", "kent cannery @@ new address"), ("F2", RENO, "reno depot @@ 9 port way")]
 
 
 # --- size and state ----------------------------------------------------------------------------------------------------
@@ -280,28 +299,23 @@ def long_list(count: int, filler: str = "") -> dict[str, Any]:
     return read({"Sites": [head, *rows]})
 
 
-def test_500_facilities_with_several_numbers_fit_and_a_list_over_the_limit_says_so() -> None:
+def test_500_facilities_with_several_numbers_fit_and_a_longer_list_is_never_cut() -> None:
     found = long_list(500)
-    assert len(found["facilities"]) == 500 and facility_list.view(found, {})["too_large"] is False
+    assert len(found["facilities"]) == 500
     assert len(json.dumps(found["facilities"])) < facility_list.MAX_LIST_BYTES
     assert 2 * facility_list.MAX_LIST_BYTES + 100_000 < 1_000_000  # the list and a draft fit the proxy's 1 MB body
-    over = long_list(1500)
-    assert facility_list.view(over, {})["too_large"] is True and len(over["facilities"]) == 1500  # whole, never cut
-    draft = {"facilityDraft": {"signature": over["signature"], "facilities": over["facilities"][:300]}}
-    assert facility_list.view(over, draft)["too_large"] is False  # what the reviewer left is what is accepted
+    over = long_list(1500)["facilities"]
+    assert len(over) == 1500 and facility_list.size_of(over) > facility_list.MAX_LIST_BYTES  # whole, never cut
 
 
 def test_an_accepted_list_stands_while_the_documents_are_gone() -> None:
     now = read({"Sites": [H, K]})
-    nothing = facility_list.suggest([], [], [], [])
-    names = facility_list.suggest([], [], facility_list.from_entities({"entity:a": {"suggestion": {
-        "value": {"facilities": ["Boston"], "included": "Yes"}}}}), [])
-    accepted = {"facilityList": {"signature": now["signature"], "names_only": False}}
-    changed = {"facilityList": {"signature": "older", "names_only": False}}
+    nothing = facility_list.suggest([], [], [])
+    accepted = {"facilityList": {"signature": now["signature"]}}
+    changed = {"facilityList": {"signature": "older"}}
     assert facility_list.state_of(now, {}) == "pending" and facility_list.state_of(nothing, {}) == "none"
     assert facility_list.state_of(now, accepted) == "accepted" and facility_list.state_of(now, changed) == "pending"
-    for left in (nothing, names):
-        assert facility_list.state_of(left, changed) == "accepted"
+    assert facility_list.state_of(nothing, changed) == "accepted"
 
 
 @pytest.mark.parametrize(("document_id", "is_list", "held"), [("gave", False, True), ("new", True, True), ("other", False, False)])
@@ -318,9 +332,11 @@ def test_only_a_facility_list_or_a_file_that_gave_facilities_holds_back_an_updat
 
 @pytest.mark.parametrize(("share", "expected"), [(50, 40.0), (0, 0), (100, 100), (None, None)])
 def test_a_share_that_was_the_joint_ventures_follows_a_change_in_the_document(share: Any, expected: Any) -> None:
-    old = {"facilityId": "F1", "name": KENT, "jointVenturePct": 50.0, **({} if share is None else {"sharePct": share})}
+    old = {"facilityId": "F1", "name": KENT, "jointVenturePct": 50.0, "sharePct": 50,
+           **({} if share is None else {"controlShare": {"approach": "Financial Control", "pct": share}})}
     found = read({"Sites": [[*H, "Ownership %"], [*K, "40%"]]}, [old])["facilities"][0]
-    assert found["jointVenturePct"] == 40.0 and found.get("sharePct") == expected
+    assert found["jointVenturePct"] == 40.0 and (found.get("controlShare") or {}).get("pct") == expected
+    assert found["sharePct"] == 50  # the Equity Share % is the reviewer's own
 
 
 # --- what the reviewer did stays ---------------------------------------------------------------------------------------
@@ -330,7 +346,7 @@ def after(settings: dict[str, Any], sheets: dict[str, Rows], **more: Any) -> dic
         for r, row in enumerate(rows, start=1):
             for c, text in enumerate(row, start=1):
                 grid.add(sheet, r, c, text)
-    return facility_list.suggest([], facility_tables.from_grid(grid, "doc-1", "Inventory.xlsx", OURS), [],
+    return facility_list.suggest([], facility_tables.from_grid(grid, "doc-1", "Inventory.xlsx", OURS),
                                  **facility_list.reviewer_of(settings), **more)
 
 
@@ -364,6 +380,58 @@ def test_a_removed_facility_added_again_by_hand_is_in_the_list() -> None:
     assert [f["facilityId"] for f in after(settings, FULL)["facilities"] if f["name"] == RENO] == ["new-1"]
 
 
+@pytest.mark.parametrize("draft", [False, True])
+def test_an_accepted_facility_the_documents_stop_listing_stays_until_it_is_removed(draft: bool) -> None:
+    accepted = [{"facilityId": "F1", "name": KENT, "listKey": "kent cannery"},
+                {"facilityId": "F2", "name": "Reno Main", "listKey": "reno depot", "sharePct": 40}]
+    settings: dict[str, Any] = {"facilities": accepted, "facilityList": {"signature": "s"}}
+    if draft:
+        settings["facilityDraft"] = {"signature": "older", "facilities": accepted[:1]}
+    sheets: dict[str, Rows] = {"Sites": [H, K, B]}
+    found = after(settings, sheets)
+    assert [f["name"] for f in found["facilities"]] == [KENT, BOSTON, "Reno Main"] and found["facilities"][2] == accepted[1]
+    assert found["signature"] == read(sheets)["signature"] and facility_list.state_of(found, settings) == "pending"
+    gone = {**settings, "facilityDraft": {"signature": found["signature"], "facilities": found["facilities"][:2], "removed": ["reno depot"]}}
+    assert [f["name"] for f in after(gone, sheets)["facilities"]] == [KENT, BOSTON]
+    out = {"Sites": [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]}  # one the documents now leave out is named there
+    assert names_of(after({k: v for k, v in settings.items() if k != "facilityDraft"}, out)) == ([KENT], [RENO])
+
+
+def test_a_facility_typed_in_and_accepted_before_the_lists_stays_and_can_be_removed() -> None:
+    typed = {"facilityId": "F9", "name": "Typed in"}
+    settings = {"facilities": [typed], "facilityShares": {"shares": {facility_anchor_id(typed): 100}}}
+    found = after(settings, {"Sites": [H, K]})["facilities"]
+    assert [f["name"] for f in found] == [KENT, "Typed in"] and found[1]["listKey"] == "typed in"
+    draft = {"signature": "s", "facilities": found[:1], "removed": ["typed in"]}
+    assert [f["name"] for f in after({**settings, "facilityDraft": draft}, {"Sites": [H, K]})["facilities"]] == [KENT]
+
+
+def names_of(found: dict[str, Any]) -> tuple[list[str], list[str]]:
+    return [f["name"] for f in found["facilities"]], [e["name"] for e in found["excluded"]]
+
+
+@pytest.mark.parametrize("where", ["facilities", "facilityDraft"])
+def test_an_added_facility_a_document_excludes_is_in_the_list_and_not_in_the_exclusions(where: str) -> None:
+    sheets: dict[str, Rows] = {"Sites": [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]}
+    mine = {**ADDED, "name": RENO}
+    settings: dict[str, Any] = {"facilities": [mine]} if where == "facilities" else {"facilityDraft": {"signature": "s", "facilities": [mine]}}
+    for exclusions in (None, RENO):
+        found = after(settings, sheets, exclusions=exclusions)
+        assert names_of(found) == ([KENT, RENO], []) and found["facilities"][1]["facilityId"] == "new-1"
+        assert found["signature"] == after({}, sheets, exclusions=exclusions)["signature"]  # not the documents' doing
+    assert names_of(after({}, sheets)) == ([KENT], [RENO])
+
+
+def test_a_region_chosen_earlier_by_name_becomes_the_facilitys_own_in_the_companys_list() -> None:
+    typed = [{"facilityId": "F1", "name": "KENT CANNERY"}, {"facilityId": "F2", "name": RENO, "gridRegion": "RFCE"},
+             {"facilityId": "F3", "name": BOSTON}]
+    settings = {"facilities": typed, "recalculation": {
+        "grid_regions": {"KENT CANNERY": "NWPP", RENO: "NYUP", BOSTON: "not a region"}}}
+    found = after(settings, FULL)["facilities"]
+    assert [(f["facilityId"], f["name"], f.get("gridRegion")) for f in found] == [
+        ("F1", KENT, "NWPP"), ("F2", RENO, "RFCE"), ("F3", BOSTON, None)]
+
+
 def test_facilities_typed_before_the_list_are_replaced_by_it() -> None:
     assert [f["name"] for f in after({"facilities": [{"facilityId": "F9", "name": "Typed in"}]}, FULL)["facilities"]] == [KENT, RENO, BOSTON]
 
@@ -372,8 +440,26 @@ def test_a_facility_is_left_out_only_when_the_exclusions_item_names_it() -> None
     sheets = {"Sites": [[*H, "Status"], ["Kent", "a", "Excluded"], ["Kent Plant", "b", "Excluded"], [*B, "Included"]]}
     def out(text: str | None) -> list[str]:
         return [e["name"] for e in after({}, sheets, exclusions=text)["excluded"]]
-    assert out(None) == ["Kent", "Kent Plant"] == out("Kent (sold); KENT  plant")
-    assert out("We leave out Kent Plant.") == ["Kent Plant"] and out("None") == out("") == []
+    assert out(None) == ["Kent", "Kent Plant"] == out("Kent (sold); KENT  plant") == out("Kent (sold; closed);Kent Plant")
+    assert out("Troy; Kent Plant (sold)") == ["Kent Plant"] and out("None") == out("") == []
+    for text in ("None. Kent is included in full.", "None. Kent", "We leave out Kent Plant.", "Kent and Kent Plant", "Not Kent",
+                 "Kent is included; Kent Plant too"):
+        assert out(text) == [], text
+
+
+@pytest.mark.parametrize("entry", ["Reno Depot (still counted)", "Reno Depot (included in full)", "Reno Depot (not excluded)",
+                                   "reno depot (sold, but we run it)", "Reno Depot ()", "Reno Depot (landlord pays)"])
+def test_an_exclusion_with_a_reason_we_do_not_know_keeps_the_facility_and_is_unread(entry: str) -> None:
+    sheets = {"Sites": [[*H, "Status"], [*K, "Excluded"], [*R, "Excluded"], [*B, "Included"]]}
+    found = after({}, sheets, exclusions=f"Kent Cannery (sold); {entry}")
+    assert names_of(found) == ([KENT, RENO, BOSTON], [])  # nobody is left out while something is unread
+    assert (found["unread"], found["unread_rows"]) == (1, [{"file_name": None, "count": 1, "rows": [entry]}])
+    for reason in ("sold", "Closed in 2024.", "leased out", "not controlled", "sold; closed"):
+        assert names_of(after({}, sheets, exclusions=f"Reno Depot ({reason})")) == ([KENT, BOSTON], [RENO])
+
+
+def test_exclusions_that_do_not_name_a_facility_leave_it_in() -> None:
+    sheets = {"Sites": [[*H, "Status"], ["Kent", "a", "Excluded"], ["Kent Plant", "b", "Excluded"], [*B, "Included"]]}
     listed = after({}, sheets, exclusions="None")
     assert [f["name"] for f in listed["facilities"]] == ["Kent", "Kent Plant", BOSTON]
     assert listed["signature"] != after({}, sheets)["signature"]  # an accepted list without them is suggested again
@@ -392,6 +478,12 @@ LISTED = [{"facilityId": "F1", "name": KENT, "listKey": "kent cannery", "gridReg
 STORED = {"facilities": LISTED, "facilityList": {"signature": "s1", "at": "t"},
           "facilityDraft": {"signature": "s2", "facilities": []}}
 REV = facility_list.rev_of(STORED)
+
+
+def test_the_version_changes_with_the_list_the_draft_and_the_accept() -> None:
+    others = ({"facilities": LISTED[:1]}, {"facilityDraft": None}, {"facilityList": {"signature": "s1", "at": "later"}})
+    assert len({REV, *(facility_list.rev_of({**STORED, **other}) for other in others)}) == 4
+    assert facility_list.rev_of({**STORED, "regulation": "x", "facilityShares": {}}) == REV  # nothing else is its business
 
 
 def test_a_save_that_does_not_send_the_facility_list_leaves_it() -> None:

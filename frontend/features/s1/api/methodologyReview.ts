@@ -1,5 +1,5 @@
 import type { FacilityOption } from "../types";
-import type { AcceptedFacilityList } from "../types/engagement";
+import type { AcceptedFacilityList, RecalculationSettings } from "../types/engagement";
 import { api } from "../../../lib/api";
 import { NO_REASON, type AiExplanation } from "./aiExplanation";
 
@@ -188,16 +188,20 @@ export interface MethodologyRecord {
   }[];
 }
 
+/** An entity row. PRO-4: no screen draws one, so none counts as waiting; the server accepts none. */
+export const isEntityRow = (fieldId: string): boolean => fieldId.startsWith("entity:");
+
 /**
  * A box is accepted when at least one of its lines is accepted and none waits: no edit, no open suggestion, no open issue.
- * A line with no value does not count either way (the server has nothing to accept on it).
+ * A line with no value does not count either way (the server has nothing to accept on it), nor does an entity row.
  */
 export function boxAccepted(records: (MethodologyRecord | undefined)[]): boolean {
   const waits = (r: MethodologyRecord | undefined) => {
     const status = r?.decision?.status ?? "pending";
     return status === "edited" || (status === "pending" && (r?.suggestion != null || r?.decision?.value != null)) || openIssue(r) !== null;
   };
-  return records.some((r) => r?.decision?.status === "accepted") && !records.some(waits);
+  const drawn = records.filter((r) => !r || !isEntityRow(r.fieldId));
+  return drawn.some((r) => r?.decision?.status === "accepted") && !drawn.some(waits);
 }
 
 export type AiReasonCode = "off" | "not_configured" | "cap_reached" | "no_documents";
@@ -259,6 +263,9 @@ export interface UnplacedNote {
   notesKey: string;
   notesCount: number;
   latestNoteAt: string | null;
+  /** An entity row's note (PRO-4): the line it was filed on, and its name. Absent for a section's note. */
+  targetType?: "methodology_field";
+  label?: string;
 }
 
 /** One facility's share in the Organizational boundary box (PRO-20, the server's `facility_shares.rows`). */
@@ -277,10 +284,13 @@ export interface FacilityShares {
   approach: string | null;
   state: "no_approach" | "pending" | "accepted";
   rows: FacilityShareRow[];
+  /** By facility id: the % a facility of the shown list counts at while none is entered (PRO-4; Equity Share only). */
+  carried?: Record<string, number>;
 }
 
-/** One facility of the company's list, with where the documents name it. */
-export type SuggestedFacility = FacilityOption & { source: { documentId: string; fileName: string; quote: string } };
+/** One facility of the company's list, with where the documents name it. One a reviewer added or accepted, which no document
+ *  names, has no `source`. */
+export type SuggestedFacility = FacilityOption & { source?: { documentId: string; fileName: string; quote: string } };
 
 /** The company's facility list as its documents give it (PRO-121). "pending": it waits for the box's Accept. */
 export interface FacilityList {
@@ -291,14 +301,14 @@ export interface FacilityList {
   excluded: { name: string }[];
   /** The names (`listKey`) of the company's facilities a reviewer removed: they stay out of the list. */
   removed?: string[];
-  /** Rows of the documents' lists that could not be read as a facility. */
+  /** How many rows could not be read as a facility; while there is one, no facility is left out. */
   unread?: number;
+  /** Those rows by file (null: an entry of the exclusions field), each with the text of its first ones. */
+  unread_rows?: { file_name: string | null; count: number; rows: string[] }[];
   /** Workbooks that could not be read at all, by file name. */
   unread_documents?: string[];
   /** Of an accepted list: the unreadable workbooks that hold back an updated one. */
   blocked_by?: string[];
-  /** The list is over the size limit, so it cannot be accepted. */
-  too_large?: boolean;
 }
 
 export interface MethodologyReviewData {
@@ -342,7 +352,7 @@ type WireRecord = { field_id: string; user_added?: boolean; display_state?: stri
   "fieldId" | "userAdded" | "displayState" | "databaseName"
 >;
 type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string };
-type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null };
+type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null; target_type?: "methodology_field"; label?: string };
 type WireDef = { field_id: string; group_label: string; allowed_labels?: CatalogField["allowedLabels"]; user_added?: boolean } & Omit<
   CatalogField,
   "fieldId" | "groupLabel" | "allowedLabels" | "userAdded"
@@ -364,6 +374,7 @@ type WireFacilityShares = {
   approach: string | null;
   state: FacilityShares["state"];
   rows: { facility_id: string; share_pct: number | null; changed_from_pct: number | null; corrected_from_pct: number | null }[];
+  carried?: Record<string, number>;
 };
 
 function readFacilityShares(wire: WireFacilityShares): FacilityShares {
@@ -371,16 +382,19 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
     approach: wire.approach,
     state: wire.state,
     rows: wire.rows.map((r) => ({ facilityId: r.facility_id, sharePct: r.share_pct, changedFromPct: r.changed_from_pct, correctedFromPct: r.corrected_from_pct })),
+    ...(wire.carried ? { carried: wire.carried } : {}),
   };
 }
 
 type WireSource = { document_id?: string | null; file_name?: string | null; quote?: string | null };
-type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities: (FacilityOption & { source: WireSource })[] };
+type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities?: (FacilityOption & { source?: WireSource | null })[] };
 
 function readFacilityList(wire: WireFacilityList): FacilityList {
   return {
     ...wire,
-    facilities: wire.facilities.map((f) => ({ ...f, source: { documentId: f.source.document_id ?? "", fileName: f.source.file_name ?? "", quote: f.source.quote ?? "" } })),
+    facilities: (wire.facilities ?? []).map(({ source, ...f }) =>
+      source?.document_id ? { ...f, source: { documentId: source.document_id, fileName: source.file_name ?? "", quote: source.quote ?? "" } } : f
+    ),
   };
 }
 
@@ -388,6 +402,8 @@ function readFacilityList(wire: WireFacilityList): FacilityList {
 export interface AcceptedFacilities {
   facilities?: FacilityOption[];
   facilityList?: AcceptedFacilityList;
+  /** The recalculation inputs as they follow the list: what was saved for a facility goes by its id. */
+  recalculation?: RecalculationSettings;
   rev?: string;
   updatedAt?: string;
 }
@@ -399,11 +415,12 @@ export async function acceptFacilityShares(
   engagementId: string,
   shown: { signature: string; facilities: FacilityOption[] }
 ): Promise<FacilityShares & AcceptedFacilities> {
-  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; facilities_rev?: string; updated_at?: string }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown });
+  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; recalculation?: RecalculationSettings; facilities_rev?: string; updated_at?: string }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown });
   return {
     ...readFacilityShares(wire),
     ...(wire.facilities ? { facilities: wire.facilities } : {}),
     ...(wire.accepted_list ? { facilityList: wire.accepted_list } : {}),
+    ...(wire.recalculation ? { recalculation: wire.recalculation } : {}),
     rev: wire.facilities_rev,
     updatedAt: wire.updated_at,
   };
@@ -427,7 +444,7 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
     ...(wire.facility_shares ? { facilityShares: readFacilityShares(wire.facility_shares) } : {}),
     ...(wire.facility_list ? { facilityList: readFacilityList(wire.facility_list) } : {}),
     boxes: (wire.boxes ?? []).map(readBox),
-    unplacedNotes: (wire.unplaced_notes ?? []).map((n) => ({ notesKey: n.notes_key, notesCount: n.notes_count, latestNoteAt: n.latest_note_at ?? null })),
+    unplacedNotes: (wire.unplaced_notes ?? []).map((n) => ({ notesKey: n.notes_key, notesCount: n.notes_count, latestNoteAt: n.latest_note_at ?? null, ...(n.target_type ? { targetType: n.target_type, label: n.label } : {}) })),
     autoRead: wire.auto_read ?? null, ai: wire.ai, groups: wire.groups, rowGroups: wire.row_groups, catalog: wire.catalog.map(readDef), fields: wire.fields.map(readRecord) };
 }
 

@@ -108,23 +108,21 @@ def columns_of(rows: list[dict[str, Any]]) -> list[str]:
 
 
 def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], source_of: Any, place_of: Any = None) -> dict[str, Any]:
-    """``on_line``: (document, the records of it on the line). One row for each document whose record (its accepted
-    total, else its first record, as ``document_record`` builds it) is on the line and accepted. ``source_of(record)``: where the
+    """``on_line``: (document, the records of it on the line). One row for each Accept that holds on a record of the line:
+    a document's accepted total, or its record's own values. A document whose accepted record is on another line has no
+    row here: each line shows only its own values (sheet, Supporting Documents). ``source_of(record)``: where the
     record's activity quantity was read (page, sheet and cell). ``place_of(record, field name)``: where one value of the
     record was read, with its document and highlight, or None."""
 
     rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, Any]] = set()
     for doc, records in on_line:
-        if doc.document_id in seen or doc.accept is None:
-            continue
-        indexes = [r.record_index for r in doc.records if r.record_index is not None]
-        first = min(indexes) if indexes else None
-        mine = next((r for r in records if r.record_index == first), None)
-        if mine is None:
-            continue
-        seen.add(doc.document_id)
-        rows.append(row_of(doc.document_id, doc.document.get("file_name"), source_of(mine), doc.accept,
-                           (lambda name, rec_=mine, d=doc: place_of(d, rec_, name)) if place_of else (lambda _n: None)))
+        for accept in doc.accepts:
+            mine = next((r for r in records if (r.record_index, r.holds_total) == (accept.record_index, accept.total)), None)
+            if mine is None or (doc.document_id, accept.record_index) in seen:
+                continue
+            seen.add((doc.document_id, accept.record_index))
+            rows.append(row_of(doc.document_id, doc.document.get("file_name"), source_of(mine), accept,
+                               (lambda name, rec_=mine, d=doc: place_of(d, rec_, name)) if place_of else (lambda _n: None)))
     rows.sort(key=sort_key)
     return {"columns": columns_of(rows), "rows": rows}

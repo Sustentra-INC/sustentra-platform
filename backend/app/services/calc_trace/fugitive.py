@@ -12,13 +12,13 @@ conversion to metric tons, Step 3 the GWP. The lb to metric ton factor is the on
 The GWP (rulings for C4, Q1):
 
 * A refrigerant the category counted uses the category's GWP: 2025 GHG Emission Factors Hub, Table 12 for a blend (R-404A 3,943), Table 11 for
-  a single gas, or the GWP entered for the engagement under Recalculation inputs. That is the value that counts.
+  a single gas, or the GWP entered in the inputs on the Fugitive emissions row. That is the value that counts.
+* Under AR4 and AR6, and for a blend Table 12 does not list, the blend's GWP is Σ share × GWP of its HFCs and PFCs, each
+  from the accepted set. HCFCs, hydrocarbons and HFOs never count (Claire, Q7); their CO2e is the excluded part.
 * A blend's split into its components (Table 12's composition, each component's Table 11 GWP) is shown beside it for
   reference: 44% × 3,170 + 52% × 4,800 + 4% × 1,300 = 3,942.8 for R-404A. The step's note says which value counts.
-* A blend Table 12 does not list but whose composition is known (``refrigerant_blends_not_in_hub.json``, R-448A) is
-  worked from its components. A component Table 11 lacks (an HFO) needs a GWP a reviewer enters for the line, with its
-  source (``component_gwp.<name>``). Until every one is entered the line is blocked ("Awaiting review: component
-  GWPs"); then the blend's GWP is Σ share × GWP and the line counts (``line_totals``).
+* A component GWP can be decided for the line (``component_gwp.<name>``), with its source, and is used instead of the
+  set's; an HFC or PFC with no value in the set blocks the line ("Awaiting review: component GWPs") until one is.
 * Any other refrigerant without a GWP stays blocked until one is entered for the engagement (as before).
 
 A negative balance is kept as it is and flagged (Q3): check the service records.
@@ -66,8 +66,8 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.domain import fuel_units
-from backend.app.domain.refrigerants import mass_unit
-from backend.app.reference.emission_factor_loader import EmissionFactorReference
+from backend.app.domain.refrigerants import mass_unit, read_refrigerant
+from backend.app.reference.emission_factor_loader import EmissionFactorReference, outside_scope
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import _annotate, reference_source, row_facts
 from backend.app.services.calc_trace._share import share_input
@@ -646,7 +646,21 @@ def _figures(again: LineTrace, line: Mapping[str, Any], picks: Mapping[str, str]
     elif (picks or {}).get("method") == SCREENING:
         kind = screening_factors().get((picks or {}).get(EQUIPMENT_CHOICE) or "")
         route = FIRE_ROUTE if kind is not None and kind.fire else SCREENING_ROUTE
-    return {"emitted": result("emitted"), "emitted_t": result("emitted_t"), "gwp": float(gwp.value),
+    # the components' GWPs as the line now has them: the HFCs and PFCs split the gas groups, the rest is the excluded part
+    values: dict[str, float] = {}
+    shares: dict[str, float] = {}
+    for input_id in again.inputs:
+        if not input_id.startswith("share."):
+            continue
+        name = input_id.removeprefix("share.")
+        item = again.inputs.get(f"{COMPONENT_GWP}{name}") or again.inputs.get(f"gwp.{name}")
+        value = _number_of(item) if item is not None else None
+        share = _number_of(again.inputs[input_id])
+        if value is not None and share is not None:
+            values[name], shares[name] = value, share
+    return {"components": {c: v for c, v in values.items() if not outside_scope(c)},
+            "excluded_per_t": sum(shares[c] * v for c, v in values.items() if outside_scope(c)),
+            "emitted": result("emitted"), "emitted_t": result("emitted_t"), "gwp": float(gwp.value),
             "co2e": result("co2e"), "total": result("results.total"), "route": route}
 
 
@@ -1012,12 +1026,16 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
     if blend is not None and len(blend.components) < 2:
         blend = None
     parts_gwp: list[tuple[Component, float | None, str]] = []
+    moved: set[str] = set()  # decided component GWPs that differ from the set's own
+    # A component's GWP is a reviewer's to change (``component_gwp.``) wherever the blend is not simply the Hub's own
+    # AR5 figure: under AR4 and AR6, and where an HCFC or a hydrocarbon rules out one value for the whole blend.
+    editable = ref is not None and blend is not None and (gwp_set != "AR5" or bool(ref.hcfc_or_hydrocarbon_parts(gas)))
     for c in blend.components if blend else ():
         hub = _component_gwp(c.name, ref, gwp_set)
         inputs[f"share.{c.name}"] = TraceInput(f"share.{c.name}", f"{c.name} share of {gas}", "reference",
                                                symbol="share", recomputed=Side(c.share, None, "reference",
                                                                                blend.source if blend else None))
-        if hub is not None:
+        if hub is not None and not editable:
             input_id = f"gwp.{c.name}"
             inputs[input_id] = TraceInput(input_id, f"{c.name} GWP", "reference", symbol="GWP",
                                           recomputed=Side(hub[0], GWP_UNIT, "reference", hub[1]))
@@ -1026,23 +1044,33 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
         input_id = f"{COMPONENT_GWP}{c.name}"
         entered: float | None = None
         side = Side(None, GWP_UNIT, "awaiting_review")
+        if hub is not None:
+            entered, side = hub[0], Side(hub[0], GWP_UNIT, "reference", hub[1])
         if input_id in decided:
             entered, side = decided[input_id]
-        inputs[input_id] = TraceInput(input_id, f"{c.name} GWP ({gwp_set}, 100-year)", "reviewer_entered", symbol="GWP",
-                                      required_for=[METHOD], recomputed=side, source_hint="the safety data sheet, say")
+            # Confirming a component at its own value changes nothing: the blend keeps the GWP it counts on.
+            if hub is None or entered is None or not math.isclose(entered, hub[0], rel_tol=1e-12, abs_tol=0.0):
+                moved.add(input_id)
+        inputs[input_id] = TraceInput(input_id, f"{c.name} GWP ({gwp_set}, 100-year)",
+                                      "reference" if hub is not None else "reviewer_entered", symbol="GWP",
+                                      required_for=[] if outside_scope(c.name) else [METHOD], recomputed=side,
+                                      source_hint="the safety data sheet, say")
         parts_gwp.append((c, entered, input_id))
-    missing = [c.name for c, v, _ in parts_gwp if v is None]
-    effective = sum(c.share * v for c, v, _ in parts_gwp if v is not None) if blend and not missing else None
+    # Only the HFCs and PFCs make the blend's GWP; the rest is shown and never counted (Claire, Q7).
+    kyoto = [p for p in parts_gwp if not outside_scope(p[0].name)]
+    missing = [c.name for c, v, _ in kyoto if v is None]
+    effective = sum(c.share * v for c, v, _ in kyoto if v is not None) if blend and not missing else None
+    by_components = any(input_id in moved for _, _, input_id in kyoto)
 
     counted = smb.get("gwp")
     gwp_id = f"gwp.{gas}"
     gwp_value: float | None
-    if counted is not None:
+    if counted is not None and not by_components:
         gwp_value = float(counted["value"])
         gwp_side = Side(gwp_value, GWP_UNIT, "reference", reference_source(str(counted.get("source") or "")))
     elif effective is not None and blend is not None:
         gwp_value = effective
-        gwp_side = Side(effective, GWP_UNIT, "derived", SourceRef("derived", from_=[i for _, _, i in parts_gwp]))
+        gwp_side = Side(effective, GWP_UNIT, "derived", SourceRef("derived", from_=[i for _, _, i in kyoto]))
     else:
         gwp_value, gwp_side = None, Side(None, GWP_UNIT, "awaiting_review")
     inputs[gwp_id] = TraceInput(gwp_id, f"{gas} GWP" + (" (blend)" if blend else ""), "reference", symbol="GWP",
@@ -1065,7 +1093,11 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
     if company_co2e is not None and gwp_value is not None and emitted_t is not None:
         _annotate(co2e_op, company_co2e)
     label = f"{gas} · blend GWP" if blend else gas
-    step3 = [TraceBlock("co2e", label + (" (counts)" if blend else ""), gwp_columns, recomputed=co2e_op,
+    found = read_refrigerant(gas)
+    left_out = (found is not None and found.family == "other") or (
+        blend is not None and all(outside_scope(c.name) for c in blend.components))
+    mark = " (not counted)" if left_out else " (counts)" if blend else ""
+    step3 = [TraceBlock("co2e", label + mark, gwp_columns, recomputed=co2e_op,
                         company=company_co2e)]
     if blend is not None:
         component_terms: list[Term] = []
@@ -1081,17 +1113,20 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
                 else _open(terms(emitted_t), "co2e", "t CO2e")
             theirs = ops.make_operation(terms(company_t), "co2e", "t CO2e") \
                 if part_gwp is not None and company_t is not None else None
+            outside = outside_scope(c.name)
             if theirs is not None and emitted_t is not None:
                 _annotate(mine, theirs)
+            if theirs is not None and emitted_t is not None and not outside:
                 company_terms_sum.append(Term("+" if company_terms_sum else None, Operand(
                     "co2e", theirs.result.value, "t CO2e", step_ref=f"component.{c.name}")))
-            if part_gwp is not None and emitted_t is not None:
+            if part_gwp is not None and emitted_t is not None and not outside:
                 component_terms.append(Term("+" if component_terms else None, Operand(
                     "co2e", mine.result.value, "t CO2e", step_ref=f"component.{c.name}")))
-            step3.append(TraceBlock(f"component.{c.name}", f"{c.name} · {_g(c.pct)}% of the blend", [
+            step3.append(TraceBlock(f"component.{c.name}", f"{c.name} · {_g(c.pct)}% of the blend"
+                                    + (" (not counted)" if outside else ""), [
                 Column("emitted_t", "Emitted", "t"), Column("share", "Share of blend"), Column("gwp", "GWP", GWP_UNIT),
                 Column("co2e", "CO₂e", "t CO2e", True, {"dp": 2})], recomputed=mine, company=theirs))
-        if not missing and emitted_t is not None:
+        if not missing and component_terms and emitted_t is not None:
             summed = ops.make_operation(component_terms, "sum", "t CO2e")
             summed_company = ops.make_operation(company_terms_sum, "sum", "t CO2e") \
                 if len(company_terms_sum) == len(component_terms) else None
@@ -1100,16 +1135,16 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
             step3.append(TraceBlock("components.sum", "Components added", [
                 Column("co2e", "CO₂e", "t CO2e"), Column("sum", "Sum", "t CO2e", True, {"dp": 2})],
                 recomputed=summed, company=summed_company))
-    if counted is not None and blend is not None and effective is not None:
-        note = (f"The {gas} GWP ({_g(gwp_value or 0.0)}, {_cited(counted)}) counts in the totals. The split by "
-                f"component ({_g(effective)}: each component's share × GWP) is shown for reference.")
+    if by_components and blend is not None and effective is not None:
+        note = f"{gas} GWP: {_g(effective)}, from the component GWPs decided on this line."
+    elif counted is not None and blend is not None and effective is not None:
+        note = (f"{gas} counts {_g(gwp_value or 0.0)} ({_cited(counted)}). The split by component ({_g(effective)}) "
+                "is for reference.")
     elif counted is not None and blend is not None:
-        note = (f"The {gas} GWP ({_g(gwp_value or 0.0)}, {_cited(counted)}) counts in the totals. The split by component "
-                f"is not shown: {', '.join(missing)} {'has' if len(missing) == 1 else 'have'} no {gwp_set} GWP in "
-                "Sustentra's reference data.")
+        note = (f"{gas} counts {_g(gwp_value or 0.0)} ({_cited(counted)}). No {gwp_set} GWP for "
+                f"{', '.join(missing)}, so no split by component.")
     elif blend is not None:
-        note = (f"{gas} is not in the 2025 GHG Emission Factors Hub, Table 12: its GWP is the sum of each component's share × GWP. A component "
-                "the 2025 GHG Emission Factors Hub, Table 11 lacks needs a GWP entered by a reviewer, with its source.")
+        note = f"Each HFC's and PFC's share × GWP. A missing {gwp_set} value is entered by a reviewer, with its source."
     else:
         note = "Emitted × global warming potential"
 
@@ -1130,7 +1165,8 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
                                        "total", "t CO2e") if company_co2e is not None else None
     if company_total is not None:
         _annotate(total_op, company_total)
-    results = TraceStep("results", None, "Results", [TraceBlock("results.total", "Line total", [
+    results = TraceStep("results", None, "Results", [TraceBlock("results.total", "Line total" + (
+        " (not counted)" if left_out else ""), [
         Column("co2e", "CO₂e", "t CO2e"), Column("share", "Consolidated share"),
         Column("total", "Total", "t CO2e", True, {"dp": 2})], recomputed=total_op, company=company_total)])
 
@@ -1163,10 +1199,11 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
             flags.add(COMPONENTS_FLAG)
         else:
             blocking.append(Blocking(gwp_id, (
-                f"the {gas} GWP. Sustentra's reference data has no {gwp_set} GWP for {gas}: enter it under "
-                "Recalculation inputs.")))
+                f"the {gas} GWP. Sustentra's reference data has no {gwp_set} GWP for {gas}: enter it in "
+                "the inputs on the Fugitive emissions row.")))
     else:
         flags.discard(NO_GWP_FLAG)
+        flags.discard(COMPONENTS_FLAG)
     if emitted is not None and emitted < 0:
         flags.add(NEGATIVE_FLAG)
     else:

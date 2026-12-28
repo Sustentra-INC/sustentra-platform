@@ -30,7 +30,7 @@ export const SHOW_RECALCULATION_INPUTS_BOX: boolean = false;
  * SHOW_FACILITY_ADDRESS_AND_NUMBERS: a facility's address (with its ZIP hint), account numbers and meter numbers (with the
  * "on two facilities" note) on Methodology review. Off: Claire's sheet (row 6) gives the list two columns, Facility and
  * Share. The data stays, is saved with every edit and is still used to place documents. The grid region is not covered: it
- * always shows, as it decides the Scope 2 factor and can be corrected nowhere else. true brings them back.
+ * always shows, as it decides the Scope 2 factor and no other screen sets it. true brings them back.
  */
 export const SHOW_FACILITY_ADDRESS_AND_NUMBERS: boolean = false;
 

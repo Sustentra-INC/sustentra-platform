@@ -145,6 +145,13 @@
         "null"
       ],
       "description": "PRO-124: on the first decision of an Accept only, its sign-off: by, user_id, at, the record as accepted, level2 and, for a total, built_from (a digest of the figures it was built from). Null otherwise."
+    },
+    "left_out": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "On the first decision of an Accept of a document's record: the values the read has for the record that the accepted record does not hold, by field name. They are no values to review while this decision stands. Null otherwise."
     }
   }
 }

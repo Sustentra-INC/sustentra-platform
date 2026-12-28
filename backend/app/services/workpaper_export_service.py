@@ -24,7 +24,7 @@ import hashlib
 import io
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import lru_cache
@@ -45,8 +45,12 @@ from backend.app.services.reviewed_evidence import add_exact_copies, exact_copie
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _LINK_FONT = Font(color="0563C1", underline="single")
+_STILL_COUNTS = " It still counts in the totals."  # left off where that total is empty
 _REASON_NO_SPLIT = ("Sustentra's reference data has no {set} GWP for a component of this blend, so CO₂e is not split "
-                    "by gas. It still counts in the totals.")
+                    "by gas." + _STILL_COUNTS)
+_REASON_UNKNOWN_SPLIT = ("A refrigerant's gases are not known, so its split into the seven gases is open."
+                         + _STILL_COUNTS)
+_NO_SPLIT_REASONS = ("gas_split_no_component_gwp", "gas_split_unknown")
 _STATUS = {
     "within_tolerance": "Held",
     "exceeds_tolerance": "Exception",
@@ -60,9 +64,12 @@ _STATUS = {
 # Roll-up flags a reader needs in words: why the gas rows don't add up to their total.
 _ROLLUP_FLAGS = {
     "gas_split_no_component_gwp": _REASON_NO_SPLIT,
-    "kyoto_share_uses_ar5_blend_gwp": ("A blend with an HCFC or hydrocarbon share is counted at the 2025 GHG Emission "
-                                       "Factors Hub's AR5 blend GWP, not the entered one."),
+    "gas_split_unknown": _REASON_UNKNOWN_SPLIT,
+    "excluded_gas": "Has a gas outside the seven, which is not counted.",
 }
+# The per-gas data points, in the words the screen uses for them.
+_PER_GAS_NOT_COMPARED = ("Not compared: per-gas HFC, PFC and SF6 totals are not compared yet. Refrigerant emissions are "
+                         "recalculated under Direct emissions from fugitive sources.")
 _GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds (Claire's Q2 note)
     "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),
     "scope2_location": ("purchased_electricity_location", "purchased_steam_location", "purchased_heating_location"),
@@ -72,12 +79,24 @@ _GATE_PREFIXES["inventory_location"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES
 _GATE_PREFIXES["inventory_market"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES["scope2_market"]
 
 
-def _comparison_outcome(item: dict[str, Any]) -> Any:
-    """A Data points outcome. A figure held for its factor or for Methodology review says that, not its status."""
+def _waits(output: Mapping[str, Any]) -> bool:
+    """A final output empty because its evidence waits for a reviewer's input: it is not "no reviewed evidence"."""
+
+    return output.get("status") == "no_evidence" and output.get("reason") == "awaiting_inputs"
+
+
+def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = ()) -> Any:
+    """A Data points outcome. A figure held for its factor or for Methodology review says that, not its status.
+    ``waiting``: the keys of the final outputs that wait for an input."""
+
+    if item.get("status") == "no_evidence" and item.get("key") in waiting:
+        return _SOURCE_STATUS["awaiting_inputs"]
 
     reason = str(item.get("reason"))
     if reason in ("factor_not_available", "methodology_not_accepted"):
         return _REASON[reason]
+    if item.get("status") == "not_recalculated" and str(item.get("key")).endswith(("_hfcs", "_pfcs", "_sf6", "_nf3")):
+        return _PER_GAS_NOT_COMPARED
     return _STATUS.get(str(item.get("status")), item.get("status"))
 
 
@@ -85,6 +104,15 @@ def _source_status(category: dict[str, Any]) -> Any:
     if category.get("status") == "awaiting_methodology" and category.get("reason") == "factor_not_available":
         return "Not available"
     return _SOURCE_STATUS.get(str(category.get("status")), category.get("status"))
+
+
+def _working_input(name: str, item: dict[str, Any]) -> str:
+    """One input of a Working sheet step. A figure that is not there says so: never "None" or "nan"."""
+
+    value = item.get("value")
+    if value is None or value != value:
+        return f"{name} = not available"
+    return f"{name} = {value} {item.get('unit') or ''}".strip()
 
 
 def _category_words(key: str) -> str:
@@ -97,6 +125,7 @@ _REASON = {
     "reported_zero": "Reported as 0",
     "partial_total": "Missing categories could still change the result",
     "gas_split_no_component_gwp": _REASON_NO_SPLIT,
+    "gas_split_unknown": _REASON_UNKNOWN_SPLIT,
     "unit_unconfirmed": "Set whether the company reported tonnes of gas or t CO2e",
     "not_built": "Category not built yet",
     "no_evidence": "No reviewed evidence",
@@ -132,6 +161,7 @@ _LEFT_OUT = {
     "superseded": "Superseded by a newer document",
     "not_on_a_calculation_line": "Not on a calculation line",
     "montreal_protocol_gas": "A CFC or HCFC (Montreal Protocol gas), reported outside Scope 1",
+    "outside_seven_gases": "Not one of the seven gases, not counted in Scope 1",
 }
 
 
@@ -349,18 +379,26 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
     categories = rollup.get("categories") or {}
     labels = {key: str(c.get("label") or key) for key, c in categories.items()}
     gwp_set = str(rollup.get("gwp_set"))
+    scope1 = (rollup.get("nodes") or {}).get("scope1_total")
+    scope1_empty = scope1 is not None and scope1.get("co2e_t") is None
+
+    def words(text: str) -> str:
+        text = text.replace("{set}", gwp_set)
+        return text.replace(_STILL_COUNTS, "") if scope1_empty else text
 
     def outcome(o: dict[str, Any]) -> Any:
-        if o.get("status") == "incomplete" and o.get("reason") == "gas_split_no_component_gwp":
+        if o.get("status") == "incomplete" and o.get("reason") in _NO_SPLIT_REASONS:
             return "Not concluded (no split by gas)"  # nothing is missing from the total
+        if _waits(o):
+            return _SOURCE_STATUS["awaiting_inputs"]
         return _STATUS.get(str(o.get("status")), o.get("status"))
 
     def why(o: dict[str, Any]) -> Any:
         text = _REASON.get(str(o.get("reason")), o.get("reason"))
-        return text.replace("{set}", gwp_set) if isinstance(text, str) else text
+        return words(text) if isinstance(text, str) else text
 
     def flag_words(flags: list[str] | None) -> str:
-        return ", ".join(_ROLLUP_FLAGS.get(f, f).replace("{set}", gwp_set) for f in flags or [])
+        return ", ".join(words(_ROLLUP_FLAGS.get(f, f)) for f in flags or [])
 
     _sheet(
         book, "Final outputs",
@@ -549,7 +587,7 @@ def _method_row(item: Mapping[str, Any]) -> tuple[int, list[Any]] | None:
     if field_id == methodology_review.META_KEY or not isinstance(record, Mapping) or record.get("removed"):
         return None
     field = methodology_review.catalog_field(field_id) or methodology_review.row_field(field_id)
-    if field is None:
+    if field is None or methodology_review.is_hidden_waiting(field_id, record):
         return None
     decision = record.get("decision") if isinstance(record.get("decision"), Mapping) else None
     suggestion = record.get("suggestion") if isinstance(record.get("suggestion"), Mapping) else None
@@ -1130,7 +1168,8 @@ _SIGNOFFS_NOTE = ("The latest sign-off on each page, block and calculation line 
                   "and its lines cover the engagement's values, calculation lines, methodology, settings and documents "
                   "as a whole; the methodology page covers the methodology answers. Display only: no number on any "
                   "other sheet comes from here.")
-_SIGNOFF_KIND = {"page": "Page", "verification_block": "Data point review block", "calc_line": "Calculation line"}
+_SIGNOFF_KIND = {"page": "Page", "verification_block": "Data point review block", "calc_line": "Calculation line",
+                 "evidence_line": "Supporting evidence line"}
 _SIGNOFF_PAGE = {"methodology_review": "Methodology review", "verification": "Data point review (verification)"}
 
 
@@ -1143,7 +1182,7 @@ def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[st
     from backend.app.services.signoff_service import PART_NAMES, parts_of
 
     lines, _boxes = _line_places(recalculation, source_entries, lambda key: key)
-    order = {"page": 0, "verification_block": 1, "calc_line": 2}
+    order = {"page": 0, "verification_block": 1, "calc_line": 2, "evidence_line": 3}
     listed = []
     for state in states:
         if not state.get("signed") or not isinstance(state.get("by"), Mapping):
@@ -1152,17 +1191,17 @@ def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[st
         link: str | None = None
         if kind == "page":
             where = _SIGNOFF_PAGE.get(key, key)
-        elif kind == "calc_line" and key in lines:
+        elif kind in ("calc_line", "evidence_line") and key in lines:
             where, row = lines[key]
             link = f"'Sources'!A{row}" if row is not None else None
-        elif kind == "calc_line":
+        elif kind in ("calc_line", "evidence_line"):
             where = f"Calculation line (no longer on the engagement): {key}"
         else:
             where = f"Data point review, block: {key}"
         by = state["by"]
         covered = ", ".join(PART_NAMES[p] for p in parts_of(kind, key))
         stale = bool(state.get("stale"))
-        listed.append((order.get(kind, 3), where.lower(), [
+        listed.append((order.get(kind, 4), where.lower(), [
             where, _SIGNOFF_KIND.get(kind, _plain(kind)), by.get("name"), by.get("initials") or None,
             _plain(state.get("role")) if state.get("role") else None, _when_utc(state.get("at")),
             "Changed since signing" if stale else "Current",
@@ -1287,6 +1326,8 @@ def build_workbook_with_fingerprint(
         *_ef_source_rows(recalculation),
         ["Scope 1 recalculated (t CO2e)", total("scope1")],
         *zero_note("scope1", "Scope 1"),
+        *[["  Note on Scope 1", str(i.get("message"))] for i in recalculation.get("needs_input") or []
+          if isinstance(i, Mapping) and i.get("kind") == "refrigerant_gwp_not_used"],
         ["Scope 2 location-based recalculated (t CO2e)", total("scope2_location")],
         *zero_note("scope2_location", "Scope 2 location-based"),
         ["Scope 2 market-based recalculated (t CO2e)", total("scope2_market")],
@@ -1317,12 +1358,13 @@ def build_workbook_with_fingerprint(
     if rollup:
         _rollup_sheets(book, rollup, to_sources)
 
+    waiting = {str(o.get("key")) for o in rollup.get("final_outputs") or [] if _waits(o)}
     _sheet(
         book, "Data points",
         ["Workbook row", "Data point", "Unit", "Reported", "Recalculated", "Difference", "Difference %",
          "Outcome", "Inputs incomplete"],
         [[c.get("workbook_row"), c.get("data_point"), c.get("unit"), c.get("reported"), c.get("recalculated"),
-          c.get("difference"), c.get("difference_pct"), _comparison_outcome(c),
+          c.get("difference"), c.get("difference_pct"), _comparison_outcome(c, waiting),
           "yes" if c.get("inputs_incomplete") else ""]
          for c in recalculation.get("comparisons") or []],
         [12, 52, 10, 14, 14, 14, 13, 44, 16],
@@ -1344,20 +1386,27 @@ def build_workbook_with_fingerprint(
     )
 
     working: list[list[Any]] = []
+    splits = ((rollup or {}).get("categories") or {}).get("fugitive_refrigerants", {}).get("gas_split") or {}
+    # a gas none of which is in a total says so on its line
+    left_out = {gas for gas, split in splits.items()
+                if "excluded_gas" in (split.get("flags") or []) and not split.get("groups")}
     for key, category in (recalculation.get("categories") or {}).items():
         if not category:
             continue
         for line in category.get("lines") or []:
             for step in line.get("steps") or []:
                 inputs = "; ".join(
-                    f"{name} = {i.get('value')} {i.get('unit') or ''}".strip()
+                    _working_input(name, i)
                     + (f" [{i.get('source')}]" if i.get("source") else "")
                     for name, i in (step.get("inputs") or {}).items()
                 )
-                working.append([key, line.get("key"), step.get("label"), step.get("formula"), inputs,
+                named = line.get("key")
+                if key == "fugitive_refrigerants" and named in left_out:
+                    named = f"{named} (not counted)"
+                working.append([key, named, step.get("label"), step.get("formula"), inputs,
                                 step.get("result"), step.get("result_unit")])
         for step in category.get("steps") or []:
-            inputs = "; ".join(f"{name} = {i.get('value')} {i.get('unit') or ''}".strip()
+            inputs = "; ".join(_working_input(name, i)
                                for name, i in (step.get("inputs") or {}).items())
             working.append([key, "(category total)", step.get("label"), step.get("formula"), inputs,
                             step.get("result"), step.get("result_unit")])

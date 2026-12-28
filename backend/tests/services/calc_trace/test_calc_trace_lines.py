@@ -58,6 +58,10 @@ def _settled(value: Any) -> Any:
         # "ef_sources_used": the sources the counted categories were calculated on (R-3, added since)
         # "includes_counted_as_zero" / "totals_counted_as_zero" and the scope totals' "counted_as_zero": which totals
         # include categories counted as 0 (R-6, added since; no number moves)
+        # "facility_labels", and "facility" on the two questions asked per facility, whose "key" is now the facility's id
+        # (PRO-121): the name it was before is read back. No number moves
+        if value.get("kind") in ("grid_region", "steam_heat_content") and "facility" in value:
+            value = {**{k: v for k, v in value.items() if k != "facility"}, "key": value["facility"]}
         scope_total = "total_co2e" in value and "includes_counted_as_zero" in value
         finding = "check" in value and "trigger" in value
         return {k: _settled(v) for k, v in value.items()
@@ -73,7 +77,7 @@ def _settled(value: Any) -> Any:
                 and not (k == "partly_read_documents" and v == [])
                 and not (k == "ef_sources_used" and isinstance(v, dict) and "scopes" in v)
                 and k not in ("share_basis", "consolidation_approach", "includes_counted_as_zero", "totals_counted_as_zero",
-                              "methodology_gate", "company_source")  # Q2 (16 Dec), company_source: additive; no number moves
+                              "methodology_gate", "company_source", "facility_labels")  # Q2 (16 Dec), company_source: additive; no number moves
                 and not (k == "counted_as_zero" and scope_total)}
     if isinstance(value, list):
         return [_settled(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")]
@@ -85,6 +89,9 @@ def _digest(response: dict) -> str:
     text = json.dumps(settled, sort_keys=True, separators=(",", ":"), default=str)
     # 17 Dec: the built-in natural gas folder is named "Natural gas" (was the EPA sheet's "Natural Gas"). A name only;
     # the recorded digests were made with the old one, so it is read back as it was.
+    # 27 Dec (V2): two sources no longer name the removed "Recalculation inputs" box. Wording only, read back the same way.
+    text = text.replace("chosen by a reviewer", "chosen under Recalculation inputs")
+    text = text.replace("distance entered in Engagement setup", "distance entered under Recalculation inputs")
     return hashlib.sha256(text.replace("Natural gas", "Natural Gas").encode()).hexdigest()
 
 

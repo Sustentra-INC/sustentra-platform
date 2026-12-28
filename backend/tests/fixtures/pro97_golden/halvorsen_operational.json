@@ -4,18 +4,6 @@
   "fugitive_refrigerants": {
    "biogenic_co2_t": 0.0,
    "details": {
-    "consolidated_share": {
-     "0": {
-      "excluded_from_boundary": true,
-      "share_pct": 0.0,
-      "source": {}
-     },
-     "1": {
-      "excluded_from_boundary": true,
-      "share_pct": 0.0,
-      "source": {}
-     }
-    },
     "inputs": {
      "0": {
       "documents": {
@@ -106,7 +94,7 @@
      "equations": {},
      "flags": {},
      "mass_t": {
-      "HFC-134a": 0.0
+      "HFC-134a": 0.004173049804
      },
      "steps": {
       "0": {
@@ -137,26 +125,6 @@
         }
        },
        "result": 5.4249647452000005
-      },
-      "3": {
-       "inputs": {
-        "Halvorsen Boise Depot": {
-         "value": 0.0
-        }
-       },
-       "result": 0.0
-      },
-      "4": {
-       "inputs": {
-        "GWP": {
-         "value": 1300.0
-        },
-        "mass": {
-         "source": null,
-         "value": 0.0
-        }
-       },
-       "result": 0.0
       }
      }
     },
@@ -204,7 +172,7 @@
      "equations": {},
      "flags": {},
      "mass_t": {
-      "R-410A": 0.0045359237
+      "R-410A": 0.006667807839
      },
      "steps": {
       "0": {
@@ -235,32 +203,6 @@
         }
        },
        "result": 12.828862282236
-      },
-      "3": {
-       "inputs": {
-        "Halvorsen Boise Depot": {
-         "value": 0.0
-        },
-        "Halvorsen Fresno DC": {
-         "value": 0.001587573295
-        },
-        "Halvorsen Reno Plant": {
-         "value": 0.002948350405
-        }
-       },
-       "result": 0.0045359237
-      },
-      "4": {
-       "inputs": {
-        "GWP": {
-         "value": 1924.0
-        },
-        "mass": {
-         "source": null,
-         "value": 0.0045359237
-        }
-       },
-       "result": 8.727117198799998
       }
      }
     }
@@ -270,7 +212,7 @@
      "inputs": {
       "HFC-134a": {
        "source": null,
-       "value": 0.0
+       "value": 5.4249647452000005
       },
       "R-404A": {
        "source": null,
@@ -278,22 +220,22 @@
       },
       "R-410A": {
        "source": null,
-       "value": 8.727117198799998
+       "value": 12.828862282236
       }
      },
-     "result": 256.43640521383503
+     "result": 265.96311504247103
     }
    },
-   "total_co2e": 256.43640521383503,
+   "total_co2e": 265.96311504247103,
    "total_co2e_t": {
-    "HFC-134a": 0.0,
+    "HFC-134a": 5.4249647452000005,
     "R-404A": 247.709288015035,
-    "R-410A": 8.727117198799998
+    "R-410A": 12.828862282236
    },
    "total_mass_t": {
-    "HFC-134a": 0.0,
+    "HFC-134a": 0.004173049804,
     "R-404A": 0.062822543245,
-    "R-410A": 0.0045359237
+    "R-410A": 0.006667807839
    }
   },
   "mobile_combustion": {
@@ -778,13 +720,6 @@
   "purchased_electricity_location_based": {
    "biogenic_co2_t": 0.0,
    "details": {
-    "consolidated_share": {
-     "0": {
-      "excluded_from_boundary": true,
-      "share_pct": 0.0,
-      "source": {}
-     }
-    },
     "inputs": {
      "0": {
       "documents": {
@@ -897,9 +832,9 @@
      "equations": {},
      "flags": {},
      "mass_t": {
-      "CH4": 0.0,
-      "CO2": 0.0,
-      "N2O": 0.0
+      "CH4": 0.03532698605655397,
+      "CO2": 413.2635875343597,
+      "N2O": 0.005233627563933921
      },
      "steps": {
       "0": {
@@ -964,30 +899,6 @@
         }
        },
        "result": 0.005233627563933921
-      },
-      "6": {
-       "inputs": {
-        "Halvorsen Boise Depot": {
-         "value": 0.0
-        }
-       },
-       "result": 0.0
-      },
-      "7": {
-       "inputs": {
-        "Halvorsen Boise Depot": {
-         "value": 0.0
-        }
-       },
-       "result": 0.0
-      },
-      "8": {
-       "inputs": {
-        "Halvorsen Boise Depot": {
-         "value": 0.0
-        }
-       },
-       "result": 0.0
       }
      }
     },
@@ -1147,7 +1058,7 @@
      "inputs": {
       "Halvorsen Boise Depot": {
        "source": null,
-       "value": 0.0
+       "value": 413.2635875343597
       },
       "Halvorsen Fresno DC": {
        "source": null,
@@ -1158,7 +1069,7 @@
        "value": 82.11001660150049
       }
      },
-     "result": 511.76544855802814
+     "result": 925.0290360923879
     },
     "1": {
      "inputs": {
@@ -1167,16 +1078,16 @@
       },
       "mass": {
        "source": null,
-       "value": 511.76544855802814
+       "value": 925.0290360923879
       }
      },
-     "result": 511.76544855802814
+     "result": 925.0290360923879
     },
     "2": {
      "inputs": {
       "Halvorsen Boise Depot": {
        "source": null,
-       "value": 0.0
+       "value": 0.03532698605655397
       },
       "Halvorsen Fresno DC": {
        "source": null,
@@ -1187,7 +1098,7 @@
        "value": 0.0070190055429053535
       }
      },
-     "result": 0.03161825620741897
+     "result": 0.06694524226397293
     },
     "3": {
      "inputs": {
@@ -1196,16 +1107,16 @@
       },
       "mass": {
        "source": null,
-       "value": 0.03161825620741897
+       "value": 0.06694524226397293
       }
      },
-     "result": 0.8853111738077311
+     "result": 1.874466783391242
     },
     "4": {
      "inputs": {
       "Halvorsen Boise Depot": {
        "source": null,
-       "value": 0.0
+       "value": 0.005233627563933921
       },
       "Halvorsen Fresno DC": {
        "source": null,
@@ -1216,7 +1127,7 @@
        "value": 0.0010398526730230153
       }
      },
-     "result": 0.003991762752764649
+     "result": 0.00922539031669857
     },
     "5": {
      "inputs": {
@@ -1225,51 +1136,44 @@
       },
       "mass": {
        "source": null,
-       "value": 0.003991762752764649
+       "value": 0.00922539031669857
       }
      },
-     "result": 1.057817129482632
+     "result": 2.444728433925121
     },
     "6": {
      "inputs": {
       "CH4": {
        "source": null,
-       "value": 0.8853111738077311
+       "value": 1.874466783391242
       },
       "CO2": {
        "source": null,
-       "value": 511.76544855802814
+       "value": 925.0290360923879
       },
       "N2O": {
        "source": null,
-       "value": 1.057817129482632
+       "value": 2.444728433925121
       }
      },
-     "result": 513.7085768613185
+     "result": 929.3482313097043
     }
    },
-   "total_co2e": 513.7085768613185,
+   "total_co2e": 929.3482313097043,
    "total_co2e_t": {
-    "CH4": 0.8853111738077311,
-    "CO2": 511.76544855802814,
-    "N2O": 1.057817129482632
+    "CH4": 1.874466783391242,
+    "CO2": 925.0290360923879,
+    "N2O": 2.444728433925121
    },
    "total_mass_t": {
-    "CH4": 0.03161825620741897,
-    "CO2": 511.76544855802814,
-    "N2O": 0.003991762752764649
+    "CH4": 0.06694524226397293,
+    "CO2": 925.0290360923879,
+    "N2O": 0.00922539031669857
    }
   },
   "purchased_electricity_market_based": {
    "biogenic_co2_t": 0.0,
    "details": {
-    "consolidated_share": {
-     "0": {
-      "excluded_from_boundary": true,
-      "share_pct": 0.0,
-      "source": {}
-     }
-    },
     "coverage": 0.0,
     "coverage_steps": {
      "0": {
@@ -1404,9 +1308,9 @@
      "equations": {},
      "flags": {},
      "mass_t": {
-      "CH4": 0.0,
-      "CO2": 0.0,
-      "N2O": 0.0
+      "CH4": 0.03532698605655397,
+      "CO2": 413.2635875343597,
+      "N2O": 0.005233627563933921
      },
      "steps": {
       "0": {
@@ -1484,33 +1388,6 @@
         }
        },
        "result": 0.005233627563933921
-      },
-      "7": {
-       "inputs": {
-        "ratio": {
-         "source": null,
-         "value": 0.0
-        }
-       },
-       "result": 0.0
-      },
-      "8": {
-       "inputs": {
-        "ratio": {
-         "source": null,
-         "value": 0.0
-        }
-       },
-       "result": 0.0
-      },
-      "9": {
-       "inputs": {
-        "ratio": {
-         "source": null,
-         "value": 0.0
-        }
-       },
-       "result": 0.0
       }
      }
     },
@@ -1696,7 +1573,7 @@
      "inputs": {
       "Halvorsen Boise Depot": {
        "source": null,
-       "value": 0.0
+       "value": 413.2635875343597
       },
       "Halvorsen Fresno DC": {
        "source": null,
@@ -1707,7 +1584,7 @@
        "value": 82.11001660150049
       }
      },
-     "result": 511.76544855802814
+     "result": 925.0290360923879
     },
     "1": {
      "inputs": {
@@ -1716,16 +1593,16 @@
       },
       "mass": {
        "source": null,
-       "value": 511.76544855802814
+       "value": 925.0290360923879
       }
      },
-     "result": 511.76544855802814
+     "result": 925.0290360923879
     },
     "2": {
      "inputs": {
       "Halvorsen Boise Depot": {
        "source": null,
-       "value": 0.0
+       "value": 0.03532698605655397
       },
       "Halvorsen Fresno DC": {
        "source": null,
@@ -1736,7 +1613,7 @@
        "value": 0.0070190055429053535
       }
      },
-     "result": 0.03161825620741897
+     "result": 0.06694524226397293
     },
     "3": {
      "inputs": {
@@ -1745,16 +1622,16 @@
       },
       "mass": {
        "source": null,
-       "value": 0.03161825620741897
+       "value": 0.06694524226397293
       }
      },
-     "result": 0.8853111738077311
+     "result": 1.874466783391242
     },
     "4": {
      "inputs": {
       "Halvorsen Boise Depot": {
        "source": null,
-       "value": 0.0
+       "value": 0.005233627563933921
       },
       "Halvorsen Fresno DC": {
        "source": null,
@@ -1765,7 +1642,7 @@
        "value": 0.0010398526730230153
       }
      },
-     "result": 0.003991762752764649
+     "result": 0.00922539031669857
     },
     "5": {
      "inputs": {
@@ -1774,51 +1651,44 @@
       },
       "mass": {
        "source": null,
-       "value": 0.003991762752764649
+       "value": 0.00922539031669857
       }
      },
-     "result": 1.057817129482632
+     "result": 2.444728433925121
     },
     "6": {
      "inputs": {
       "CH4": {
        "source": null,
-       "value": 0.8853111738077311
+       "value": 1.874466783391242
       },
       "CO2": {
        "source": null,
-       "value": 511.76544855802814
+       "value": 925.0290360923879
       },
       "N2O": {
        "source": null,
-       "value": 1.057817129482632
+       "value": 2.444728433925121
       }
      },
-     "result": 513.7085768613185
+     "result": 929.3482313097043
     }
    },
-   "total_co2e": 513.7085768613185,
+   "total_co2e": 929.3482313097043,
    "total_co2e_t": {
-    "CH4": 0.8853111738077311,
-    "CO2": 511.76544855802814,
-    "N2O": 1.057817129482632
+    "CH4": 1.874466783391242,
+    "CO2": 925.0290360923879,
+    "N2O": 2.444728433925121
    },
    "total_mass_t": {
-    "CH4": 0.03161825620741897,
-    "CO2": 511.76544855802814,
-    "N2O": 0.003991762752764649
+    "CH4": 0.06694524226397293,
+    "CO2": 925.0290360923879,
+    "N2O": 0.00922539031669857
    }
   },
   "stationary_combustion": {
    "biogenic_co2_t": 0.0,
    "details": {
-    "consolidated_share": {
-     "0": {
-      "excluded_from_boundary": true,
-      "share_pct": 0.0,
-      "source": {}
-     }
-    },
     "inputs": {
      "0": {
       "documents": {
@@ -1929,9 +1799,9 @@
      "equations": {},
      "flags": {},
      "mass_t": {
-      "CH4": 0.024960200000000002,
-      "CO2": 1324.3882120000003,
-      "N2O": 0.0024960200000000003
+      "CH4": 0.0270222,
+      "CO2": 1433.797932,
+      "N2O": 0.0027022200000000004
      },
      "steps": {
       "0": {
@@ -1969,48 +1839,6 @@
         }
        },
        "result": 0.0027022200000000004
-      },
-      "3": {
-       "inputs": {
-        "Halvorsen Boise Depot": {
-         "value": 0.0
-        },
-        "Halvorsen Fresno DC": {
-         "value": 715.72634
-        },
-        "Halvorsen Reno Plant": {
-         "value": 608.6618720000001
-        }
-       },
-       "result": 1324.3882120000003
-      },
-      "4": {
-       "inputs": {
-        "Halvorsen Boise Depot": {
-         "value": 0.0
-        },
-        "Halvorsen Fresno DC": {
-         "value": 0.013489
-        },
-        "Halvorsen Reno Plant": {
-         "value": 0.0114712
-        }
-       },
-       "result": 0.024960200000000002
-      },
-      "5": {
-       "inputs": {
-        "Halvorsen Boise Depot": {
-         "value": 0.0
-        },
-        "Halvorsen Fresno DC": {
-         "value": 0.0013489
-        },
-        "Halvorsen Reno Plant": {
-         "value": 0.0011471200000000002
-        }
-       },
-       "result": 0.0024960200000000003
       }
      }
     }
@@ -2020,10 +1848,10 @@
      "inputs": {
       "Natural Gas": {
        "source": null,
-       "value": 1324.3882120000003
+       "value": 1433.797932
       }
      },
-     "result": 1324.3882120000003
+     "result": 1433.797932
     },
     "1": {
      "inputs": {
@@ -2032,19 +1860,19 @@
       },
       "mass": {
        "source": null,
-       "value": 1324.3882120000003
+       "value": 1433.797932
       }
      },
-     "result": 1324.3882120000003
+     "result": 1433.797932
     },
     "2": {
      "inputs": {
       "Natural Gas": {
        "source": null,
-       "value": 0.024960200000000002
+       "value": 0.0270222
       }
      },
-     "result": 0.024960200000000002
+     "result": 0.0270222
     },
     "3": {
      "inputs": {
@@ -2053,19 +1881,19 @@
       },
       "mass": {
        "source": null,
-       "value": 0.024960200000000002
+       "value": 0.0270222
       }
      },
-     "result": 0.6988856000000001
+     "result": 0.7566216
     },
     "4": {
      "inputs": {
       "Natural Gas": {
        "source": null,
-       "value": 0.0024960200000000003
+       "value": 0.0027022200000000004
       }
      },
-     "result": 0.0024960200000000003
+     "result": 0.0027022200000000004
     },
     "5": {
      "inputs": {
@@ -2074,39 +1902,39 @@
       },
       "mass": {
        "source": null,
-       "value": 0.0024960200000000003
+       "value": 0.0027022200000000004
       }
      },
-     "result": 0.6614453000000001
+     "result": 0.7160883000000001
     },
     "6": {
      "inputs": {
       "CH4": {
        "source": null,
-       "value": 0.6988856000000001
+       "value": 0.7566216
       },
       "CO2": {
        "source": null,
-       "value": 1324.3882120000003
+       "value": 1433.797932
       },
       "N2O": {
        "source": null,
-       "value": 0.6614453000000001
+       "value": 0.7160883000000001
       }
      },
-     "result": 1325.7485429000003
+     "result": 1435.2706418999999
     }
    },
-   "total_co2e": 1325.7485429000003,
+   "total_co2e": 1435.2706418999999,
    "total_co2e_t": {
-    "CH4": 0.6988856000000001,
-    "CO2": 1324.3882120000003,
-    "N2O": 0.6614453000000001
+    "CH4": 0.7566216,
+    "CO2": 1433.797932,
+    "N2O": 0.7160883000000001
    },
    "total_mass_t": {
-    "CH4": 0.024960200000000002,
-    "CO2": 1324.3882120000003,
-    "N2O": 0.0024960200000000003
+    "CH4": 0.0270222,
+    "CO2": 1433.797932,
+    "N2O": 0.0027022200000000004
    }
   }
  },
@@ -2133,9 +1961,9 @@
     "N2O": null
    },
    "share_adjusted": null,
-   "share_pct": 0.0,
+   "share_pct": 100.0,
    "sum_co2e_t": 5.4249647452000005,
-   "total_co2e_t": 0.0
+   "total_co2e_t": 5.4249647452
   },
   "s1:fugitive:r-404a:f-fresno": {
    "activity": {
@@ -2211,9 +2039,9 @@
     "N2O": null
    },
    "share_adjusted": null,
-   "share_pct": 0.0,
+   "share_pct": 100.0,
    "sum_co2e_t": 4.101745083435999,
-   "total_co2e_t": 0.0
+   "total_co2e_t": 4.101745083435999
   },
   "s1:fugitive:r-410a:f-fresno": {
    "activity": {
@@ -2343,19 +2171,19 @@
    "share_adjusted": {
     "biogenic_co2_t": 0.0,
     "co2e_t": {
-     "CH4": 0.0,
-     "CO2": 0.0,
-     "N2O": 0.0
+     "CH4": 0.057736,
+     "CO2": 109.40972000000001,
+     "N2O": 0.054643000000000004
     },
     "mass_t": {
-     "CH4": 0.0,
-     "CO2": 0.0,
-     "N2O": 0.0
+     "CH4": 0.002062,
+     "CO2": 109.40972000000001,
+     "N2O": 0.00020620000000000002
     }
    },
-   "share_pct": 0.0,
+   "share_pct": 100.0,
    "sum_co2e_t": 109.52209900000001,
-   "total_co2e_t": 0.0
+   "total_co2e_t": 109.52209900000001
   },
   "s1:stationary:natural-gas:f-fresno": {
    "activity": {
@@ -2455,9 +2283,9 @@
     "N2O": 0.005233627563933921
    },
    "share_adjusted": null,
-   "share_pct": 0.0,
+   "share_pct": 100.0,
    "sum_co2e_t": 415.6396544483857,
-   "total_co2e_t": 0.0
+   "total_co2e_t": 415.6396544483857
   },
   "s2:purchased_energy:electricity:f-fresno": {
    "activity": {
@@ -2517,9 +2345,9 @@
    "biogenic_co2_t": 0.0,
    "categories": {},
    "co2e_t": {
-    "CH4": 0.6988856000000001,
-    "CO2": 1427.5734700600003,
-    "N2O": 0.6614453000000001
+    "CH4": 0.7566216,
+    "CO2": 1536.98319006,
+    "N2O": 0.7160883000000001
    },
    "counted_as_zero": {
     "0": {},
@@ -2528,19 +2356,19 @@
    },
    "includes_counted_as_zero": true,
    "mass_t": {
-    "CH4": 0.024960200000000002,
-    "CO2": 1427.5734700600003,
-    "N2O": 0.0024960200000000003
+    "CH4": 0.0270222,
+    "CO2": 1536.98319006,
+    "N2O": 0.0027022200000000004
    },
-   "total_co2e": 1685.3702061738354
+   "total_co2e": 1804.4190150024708
   },
   "scope2_location": {
    "biogenic_co2_t": 0.0,
    "categories": {},
    "co2e_t": {
-    "CH4": 0.8853111738077311,
-    "CO2": 511.76544855802814,
-    "N2O": 1.057817129482632
+    "CH4": 1.874466783391242,
+    "CO2": 925.0290360923879,
+    "N2O": 2.444728433925121
    },
    "counted_as_zero": {
     "0": {},
@@ -2549,19 +2377,19 @@
    },
    "includes_counted_as_zero": true,
    "mass_t": {
-    "CH4": 0.03161825620741897,
-    "CO2": 511.76544855802814,
-    "N2O": 0.003991762752764649
+    "CH4": 0.06694524226397293,
+    "CO2": 925.0290360923879,
+    "N2O": 0.00922539031669857
    },
-   "total_co2e": 513.7085768613185
+   "total_co2e": 929.3482313097043
   },
   "scope2_market": {
    "biogenic_co2_t": 0.0,
    "categories": {},
    "co2e_t": {
-    "CH4": 0.8853111738077311,
-    "CO2": 511.76544855802814,
-    "N2O": 1.057817129482632
+    "CH4": 1.874466783391242,
+    "CO2": 925.0290360923879,
+    "N2O": 2.444728433925121
    },
    "counted_as_zero": {
     "0": {},
@@ -2570,11 +2398,11 @@
    },
    "includes_counted_as_zero": true,
    "mass_t": {
-    "CH4": 0.03161825620741897,
-    "CO2": 511.76544855802814,
-    "N2O": 0.003991762752764649
+    "CH4": 0.06694524226397293,
+    "CO2": 925.0290360923879,
+    "N2O": 0.00922539031669857
    },
-   "total_co2e": 513.7085768613185
+   "total_co2e": 929.3482313097043
   }
  },
  "uncounted": [

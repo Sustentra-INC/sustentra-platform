@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict
 
 from backend.app.adapters.llm.base import LlmClient, StructuredReply
 from backend.app.core.config import Settings
-from backend.app.domain.refrigerants import find_refrigerant
+from backend.app.domain.refrigerants import find_refrigerant, is_mixture
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import ai_usage
 from backend.app.services import calculation_lines as cl
@@ -668,7 +668,7 @@ def _level2(level: Level, views: Mapping[str, DocumentView], ref: EmissionFactor
         known = ("purchased_energy", "electricity", "Electricity")
     elif level.category == "fugitive":
         gas = find_refrigerant(name)
-        if gas is None:
+        if gas is None or is_mixture(name):
             return None
         known = ("fugitive", cl.slug(gas.name), gas.name)
     elif level.category == "process":

@@ -13,7 +13,7 @@ The downgrade drops the column and the kind, and is refused while any ``line_pla
 again writes nothing where the list is already there. Deploy order is migrate, then swap containers.
 
 Revision ID: 0062_company_wide_lines
-Revises: 0061_ai_read_progress_ai_first
+Revises: 0063_evidence_line_signoff
 Create Date: 2026-12-27
 """
 
@@ -32,8 +32,8 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "0062_company_wide_lines"
-# Re-point when another PR lands first: the head of staging when this was written.
-down_revision: str | None = "0061_ai_read_progress_ai_first"
+# Re-point when another PR lands first.
+down_revision: str | None = "0063_evidence_line_signoff"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

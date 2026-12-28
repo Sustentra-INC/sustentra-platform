@@ -65,7 +65,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
-from backend.app.services import calculation_lines, facility_list, facility_tables
+from backend.app.services import calculation_lines, facility_choices, facility_list, facility_tables
 from backend.app.services import calc_line_review as line_store
 from backend.app.services.engagement_recalculation_service import validate_facilities
 from backend.app.services import methodology_issues as issues
@@ -446,23 +446,32 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
 
 
 async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[dict[str, Any]]:
-    """The live notes on a section key that is not a box of the page now (the old combined ``scope2`` group): one
-    entry per key, ``{notes_key, notes_count, latest_note_at}``. They are never moved to another box: a note stays
-    on the key it was written under (ruling Q2). Empty when every note sits on a box."""
+    """The live notes the page has no line or box for: on a section key that is not a box now (the old combined
+    ``scope2`` group) and on an entity row, which no screen draws (PRO-4). One entry per key, ``{notes_key,
+    notes_count, latest_note_at}``; an entity row's also has ``target_type`` and ``label``. Notes are never moved: one
+    stays on the key it was written under (ruling Q2). Empty when every note sits on a box."""
+
+    def entry(key: str, n: int) -> dict[str, Any]:
+        latest = getattr(n, "latest", None)
+        return {"notes_key": key, "notes_count": int(n), "latest_note_at": latest.isoformat() if latest else None}
 
     counts = await comment_service.section_note_counts(db, engagement["id"])
-    return [{"notes_key": key, "notes_count": int(n),
-             "latest_note_at": getattr(n, "latest").isoformat() if getattr(n, "latest", None) is not None else None}
-            for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
+    out = [entry(key, n) for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
+    entities = await comment_service.entity_note_counts(db, engagement["id"])
+    out += [{**entry(key, n), "target_type": "methodology_field",
+             "label": f"{rules.BOX_LABELS['boundary']} › Entity"} for key, n in sorted(entities.items())]
+    return out
 
 
-# (document id, content hash, whose inventory) -> the facility rows of a workbook, so a page load parses each file once.
-_WORKBOOK_ROWS: dict[tuple[str, str, facility_tables.Inventory], list[dict[str, Any]]] = {}
+# (document id, content hash, whose inventory, whether it is the facility list) -> the facility rows of a workbook, so a page load parses each file once.
+_WORKBOOK_ROWS: dict[tuple[str, str, facility_tables.Inventory, bool], list[dict[str, Any]]] = {}
 _WORKBOOK_ROWS_MAX = 128
 
 
-def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventory) -> list[dict[str, Any]] | None:
-    """The facility rows of one stored workbook or CSV (none for any other file); None for one that cannot be read."""
+def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventory,
+                   is_list: bool = False) -> list[dict[str, Any]] | None:
+    """The facility rows of one stored workbook or CSV (none for any other file); None for one that cannot be read.
+    ``is_list``: it is the company's facility list, so every row of it is accounted for."""
 
     try:
         storage = documents_api.current_upload_service().storage_service
@@ -474,15 +483,17 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
         if ParserService.parser_kind(path, document.get("mime_type")) not in (*WORKBOOK_KINDS, "csv"):
             return []
         document_id = str(document["document_id"])
-        key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri), inventory)
+        key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri), inventory, is_list)
         if key not in _WORKBOOK_ROWS:
-            grid = facility_tables.grid_of(ParserService().parse_document(
-                path, document_id, "facility-list", mime_type=document.get("mime_type")))
+            parsed = ParserService().parse_document(path, document_id, "facility-list", mime_type=document.get("mime_type"))
+            grid = facility_tables.grid_of(parsed)
             if not grid.sheets:  # the parser answers a damaged file with no cells
                 raise ValueError("no cells")
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
-            _WORKBOOK_ROWS[key] = facility_tables.from_grid(grid, document_id, document.get("file_name"), inventory)
+            _WORKBOOK_ROWS[key] = facility_tables.from_grid(
+                grid, document_id, document.get("file_name"), inventory, is_list) + facility_tables.hidden_lists(
+                parsed, document_id, document.get("file_name"), is_list)
         return _WORKBOOK_ROWS[key]
     except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
         logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",
@@ -510,7 +521,7 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
     a facility list."""
 
     if loaded is None:  # not "the documents list nothing": nothing is suggested from what is left
-        return facility_list.suggest([], [], [])
+        return facility_list.suggest([], [])
     docs = list(loaded.docs)
     tables: list[dict[str, Any]] = []
     unread: list[dict[str, Any]] = []
@@ -519,13 +530,13 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
     for doc in docs:
         is_list = doc.canonical_type_id in facility_list.LIST_TYPES
         if is_list or doc.canonical_type_id in calculation_lines.SUMMARY_TYPES or calculation_lines.in_summary_block(doc.slots):
-            rows = await run_in_threadpool(_workbook_rows, doc.document, inventory)
+            rows = await run_in_threadpool(_workbook_rows, doc.document, inventory, is_list)
             if rows is None:
                 unread.append({"document_id": str(doc.document_id), "file_name": doc.document.get("file_name") or "",
                                "is_list": is_list})
             tables += rows or []
     return facility_list.suggest(
-        facility_list.from_records(docs), tables, facility_list.from_entities(stored), unread_documents=unread,
+        facility_list.from_records(docs), tables, unread_documents=unread,
         exclusions=known.exclusions_of(stored.get(known.EXCLUSION_ID)), **facility_list.reviewer_of(engagement.get("settings")))
 
 
@@ -589,11 +600,23 @@ async def get_methodology_review(
         # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
         "ef_sources": ef_source.choice_from_records(stored),
         # PRO-20: the Organizational boundary box's share column (one row per facility) and the list's one Accept
-        "facility_shares": await _facility_shares(db, engagement, stored),
+        "facility_shares": await _facility_shares(db, engagement, stored, suggestion),
         # PRO-121: the company's facility list as its documents give it, and whether it waits for Accept
         "facility_list": facility_list.view(suggestion, engagement.get("settings")),
         "ai": await ai_status(db, engagement, user),
     }
+
+
+@router.get("/engagements/{engagement_id}/methodology-review/boundary-approach", response_model=dict[str, Any])
+async def get_boundary_approach(
+    engagement_id: str,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """PRO-125: the accepted organizational boundary approach, else ``null``. Small: the header reads it."""
+
+    engagement = await _visible(db, engagement_id, user)
+    return {"approach": await consolidation_basis.accepted_approach(db, engagement["id"])}
 
 
 @router.get("/engagements/{engagement_id}/methodology-review/auto-read", response_model=dict[str, Any])
@@ -677,18 +700,23 @@ async def reveal_field(
     return {"field_id": field_id, "shown": True}
 
 
-async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored: dict[str, Any]) -> dict[str, Any]:
+async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored: dict[str, Any],
+                           suggestion: dict[str, Any]) -> dict[str, Any]:
     basis = consolidation_basis.basis_from_records(stored)
     if basis is not None:  # the mapping feeds the pre-PRO-20 carry-over of an entity's equity %
         from backend.app.services import consolidation_mapping
         basis["mapping"] = await consolidation_mapping.current(db, engagement["id"])
-    return consolidation_basis.list_view((basis or {}).get("approach"), engagement.get("settings"), basis)
+    approach, settings = (basis or {}).get("approach"), engagement.get("settings") or {}
+    shown = (facility_list.waiting(suggestion, settings)[0]  # the list the box shows
+             if facility_list.state_of(suggestion, settings) == "pending" else settings.get("facilities"))
+    return {**consolidation_basis.list_view(approach, settings, basis),
+            "carried": consolidation_basis.carried_shares(approach, shown, basis)}
 
 
 def _list_changed() -> HTTPException:
     return HTTPException(status_code=409, detail={
         "code": "facility_list_changed",
-        "message": "The company's facility list changed. Reload the page and accept it again."})
+        "message": "The facility list changed, so check it and accept it again."})
 
 
 def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: str | None,
@@ -707,8 +735,10 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: 
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     out = {k: v for k, v in settings.items() if k != facility_list.DRAFT_KEY}
     out["facilities"] = facilities
+    if "recalculation" in out:
+        out["recalculation"] = facility_choices.keep_with_sites(out["recalculation"], settings.get("facilities") or [], facilities)
     out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
-                                       "names_only": suggestion["names_only"], "documents": suggestion["documents"],
+                                       "documents": suggestion["documents"],
                                        "removed": removed}
     return out
 
@@ -742,8 +772,9 @@ async def accept_facility_shares(
         settings = _take_over(settings, suggestion, body.signature if body else None, user)
     basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
     approach = (basis or {}).get("approach")
+    chosen = consolidation_basis.control_choices(approach, settings)
     for facility in settings.get("facilities") or [] if pending else []:
-        entered = consolidation_basis.share_pct(facility.get("sharePct"))
+        entered = chosen.get(calculation_lines.facility_anchor_id(facility))
         if entered is not None and not consolidation_basis.allowed(
                 approach, entered, consolidation_basis.share_pct(facility.get("jointVenturePct"))):
             raise HTTPException(status_code=409, detail={
@@ -754,6 +785,9 @@ async def accept_facility_shares(
     except consolidation_basis.AcceptRefused as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
     settings[consolidation_basis.ACCEPTED_KEY] = record
+    # A share chosen under another control approach ends here: back under it, the facility is at 100 until one is chosen again.
+    settings["facilities"] = [{k: v for k, v in f.items() if k != "controlShare" or (v or {}).get("approach") == approach}
+                              for f in settings.get("facilities") or []]
     row = await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
     await write_audit_event(
         db, "facility_shares_accepted", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
@@ -762,8 +796,10 @@ async def accept_facility_shares(
         ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
     return {**consolidation_basis.list_view(approach, settings, basis),
+            "carried": consolidation_basis.carried_shares(approach, settings.get("facilities"), basis),
             "facilities": settings.get("facilities") or [],
             "accepted_list": settings.get(facility_list.ACCEPTED_KEY),
+            "recalculation": settings.get("recalculation") or {},  # its inputs by facility follow the list
             # the engagement this leaves: the page's next save of the box is made from it (``facility_list.merge_save``)
             "facilities_rev": facility_list.rev_of(row.get("settings")), "updated_at": row["updated_at"].isoformat()}
 

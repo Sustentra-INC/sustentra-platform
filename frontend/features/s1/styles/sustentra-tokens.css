@@ -100,6 +100,7 @@
   --hl-requested:          rgba(160, 170, 185, 0.35);
   --hl-requested-hover:    rgba(160, 170, 185, 0.55);
   --hl-requested-stroke:   rgba(78, 93, 108, 0.5);
+  --hl-reference-line:     #63666F;   /* reference information: a grey dashed underline, no fill */
   --hl-missing:            rgba(251, 234, 234, 0.9);
   --hl-passage:            #FFF1DE;   /* PDF passage highlight background */
   --hl-selected-halo:      rgba(61, 131, 199, 0.18);
@@ -277,6 +278,7 @@
   --provisional-marker-padding-block: 1px;
   --underline-offset: 2px;
   --menu-min-width: 190px;
+  --menu-max-width: 320px;  /* menus whose items are a client's own words: a longer one wraps */
   --menu-w:         250px;   /* floating action menu panel width */
   --menu-item-h:     34px;   /* action menu item row height */
   --menu-sep-my:      5px;   /* separator vertical margin */
@@ -287,19 +289,18 @@
   --button-h-md:     40px;   /* dialog footer button height */
   --dlg-icon-box:    22px;   /* small dialog leading icon box */
   --rail-min-w:      72px;   /* collapsed icon rail (document view) */
-  --xr-nav-w:       240px;   /* document navigator width */
   --xr-addform-page-col: 70px;   /* page-number field width in the add-value form */
-  --xr-nav-min:     200px;   /* navigator minimum (flex clamp lower bound) */
   --xr-panel-w:     380px;   /* review panel width */
+  --dp-w:          min(66.6667vw, 100vw - 440px);   /* document panel: about two thirds of the screen (Claire's sheet, document review B5), less where the tree's names would be cut */
+  --dp-w-min:      660px;   /* document panel: narrowest at which the document and its boxes sit side by side */
+  --dp-card-w:     clamp(320px, 50vw - 260px, 380px);   /* document panel: the Record and Reference information boxes */
   --dd-hlform-w:    296px;   /* extract pick popover width */
 
   /* Supporting schedule: page actions */
   --page-action-h:    42px;   /* page header action buttons */
   --card-pad-lg:      20px;   /* large card padding */
   --sch-table-min-w: 760px;   /* accepted values table minimum width */
-  --sch-col-days:     70px;   /* accepted values: days column */
-  --sch-col-doc:     150px;   /* accepted values: document column */
-  --sch-col-period-min: 150px; /* accepted values: service period floor */
+  --sch-col-icon:     96px;   /* accepted values: the Source and Accepted by columns */
   --table-row-h-lg:   48px;   /* roomy table row */
   --avatar-sm:        26px;   /* small person avatar in table rows */
   --avatar-md:        34px;   /* person avatar in activity rows */
@@ -366,7 +367,6 @@
   --cr-req-table-min-w: 720px; /* requests table: scrolls inside its card below this */
   --sch-row-action-h:   30px; /* small row action buttons */
   --cr-resolve-field-basis: 260px; /* resolve panel field flex basis */
-  --xr-panel-min:   320px;   /* review panel minimum (flex clamp lower bound) */
   --cv-sheet-max-w: 760px;   /* spreadsheet card max width */
   --cv-doc-max-w:   620px;   /* PDF / drawn document card max width */
   --icon-btn-lg:     44px;   /* large icon button: rail items + expand toggle */
@@ -522,10 +522,11 @@
   /* --- Evidence tree columns and layout --------------------------------------- */
 
   --et-col-docs:      110px;
-  --et-col-bar:       170px;
-  --et-col-pct:       124px;   /* fits "97.1% accepted" on one line */
+  --et-col-bar:       138px;
+  --et-col-pct:       168px;   /* "1000 of 1000 accepted", or a waiting count and Review, on one line */
   --ws-stack-gap:      16px;   /* Evidence: between header, toolbar and cards (exact px) */
-  --et-col-act:        40px;
+  --et-col-act:        88px;   /* two icon buttons */
+  --et-col-date:      176px;   /* "Dec 15, 2024 – Jan 14, 2025" */
   --et-indent-step:    22px;
   --et-tag-w:          34px;
   --et-tag-h:          18px;

@@ -1,15 +1,16 @@
 import { ApiError, api } from "../../../lib/api";
 
 /**
- * Reviewer sign-off (comments-and-signoff.md, Sign-off): a page, a verification block or a calculation line. Signing
+ * Reviewer sign-off (comments-and-signoff.md, Sign-off): a page, a verification block, a calculation line, or a
+ * calculation line's supporting documents (evidence_line). Signing
  * and cancelling are add-only events; a target's state is its latest event. A sign-off goes stale when anything it
  * depends on changed after it was signed; it stays the current one ("signed, needs review again"). Errors are codes.
  */
 
-export type SignoffTargetType = "page" | "verification_block" | "calc_line";
+export type SignoffTargetType = "page" | "verification_block" | "calc_line" | "evidence_line";
 
 /** The page keys are fixed (methodology_review, verification); a verification block's key is the page's own stable
- *  key (the same as its notes target); a calc_line's is the line key. */
+ *  key (the same as its notes target); a calc_line's and an evidence_line's is the line key. */
 export interface SignoffTarget {
   type: SignoffTargetType;
   key: string;

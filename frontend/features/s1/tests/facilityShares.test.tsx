@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -7,6 +7,7 @@ import type { FacilityList, FacilityShares } from "../api/methodologyReview";
 import { FacilitiesEditor, facilityAnchor } from "../components/FacilitiesEditor";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, FacilityOption } from "../types/engagement";
+import { choose, optionsOf, valueOf } from "./dropdown";
 
 const CANNERY: FacilityOption = { facilityId: "F1", name: "Kent Cannery", sharePct: 40 };
 const PLANT: FacilityOption = { facilityId: "F2", name: "Kent Plant" };
@@ -144,8 +145,31 @@ describe("The company's facility list (PRO-121)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Share (Financial Control), Kent Cannery" }));
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["100%", "0%", "50% (joint venture)"]);
     fireEvent.click(screen.getByRole("option", { name: "50% (joint venture)" }));
-    expect(saved.mock.lastCall![0].facilityDraft.facilities[0].sharePct).toBe(50);
+    expect(saved.mock.lastCall![0].facilityDraft.facilities[0].controlShare).toEqual({ approach: "Financial Control", pct: 50 });
+    expect(saved.mock.lastCall![0].facilityDraft.facilities[0]).not.toHaveProperty("sharePct");
     expect(screen.getByLabelText("Joint venture %, Kent Cannery")).toBeTruthy();
+  });
+
+  it.each([
+    ["Operational Control", 0, undefined],
+    ["Financial Control", 0, undefined],
+    ["Financial Control", 40, 40],
+  ])("shows 100% under %s until another share is chosen under it (%s stored)", (approach, sharePct, jointVenturePct) => {
+    const saved = vi.fn();
+    const old: FacilityOption = { ...CANNERY, sharePct, jointVenturePct, controlShare: { approach: "Another approach", pct: 0 } };
+    render(
+      <FacilitiesEditor
+        engagement={{ ...engagementConfig, facilities: [old] }}
+        onChange={saved}
+        shares={{ approach, state: "pending", rows: [] }}
+        onAccept={() => {}}
+      />,
+    );
+    const share = screen.getByLabelText(`Share (${approach}), Kent Cannery`);
+    expect(share.textContent).toBe("100%");
+    fireEvent.click(share);
+    fireEvent.click(screen.getByRole("option", { name: "0%" }));
+    expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({ facilities: [{ ...old, controlShare: { approach, pct: 0 } }] }));
   });
 });
 
@@ -199,18 +223,74 @@ describe("An accepted company list (PRO-121)", () => {
     expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual([{ ...CANNERY, ...hidden, name: "Kent Main", gridRegion: "NWPP" }, { ...PLANT, gridRegion: "NWPP" }]);
   });
 
-  it("says which rows and documents could not be read", () => {
-    show({ unread: 1, unread_documents: ["Old.xlsx"], blocked_by: ["Sites.xlsx"] });
-    expect(screen.getByText("1 row in the company's documents could not be read.")).toBeTruthy();
-    expect(screen.getByText("Old.xlsx could not be read.")).toBeTruthy();
-    expect(screen.getByText("Sites.xlsx could not be read. An updated facility list can't be accepted until it is replaced or set aside.")).toBeTruthy();
+  describe("with a region chosen earlier under Recalculation inputs", () => {
+    const REGIONS = [{ code: "NWPP", name: "Northwest" }, { code: "RFCE", name: "East" }];
+    function Editing({ facilities }: { facilities: FacilityOption[] }) {
+      const [engagement, setEngagement] = useState<EngagementConfig>({ ...engagementConfig, facilities, facilityList: accepted, recalculation: { grid_regions: { [CANNERY.name]: "NWPP" } } });
+      return (
+        <>
+          <FacilitiesEditor engagement={engagement} onChange={setEngagement} gridRegions={REGIONS} />
+          <output>{JSON.stringify(engagement.facilities)}</output>
+        </>
+      );
+    }
+    const regions = () => screen.getAllByRole("button", { name: /Grid region/ });
+    const kept = () => JSON.parse(screen.getByRole("status").textContent!) as FacilityOption[];
+
+    it("shows it while the facility has none of its own, and a region picked here is the facility's own", () => {
+      render(<Editing facilities={[CANNERY, PLANT]} />);
+      expect(regions().map(valueOf)).toEqual(["NWPP", ""]);
+      expect(optionsOf(regions()[0]).map((o) => o.value)).toEqual(["NWPP", "RFCE"]); // "Not set" would not be true
+      expect(kept()).toEqual([CANNERY, PLANT]); // showing it saves nothing
+      choose(regions()[0], "RFCE");
+      expect(regions().map(valueOf)).toEqual(["RFCE", ""]);
+      expect(kept()).toEqual([{ ...CANNERY, gridRegion: "RFCE" }, PLANT]);
+    });
+
+    it("shows the facility's own region when the two differ", () => {
+      render(<Editing facilities={[{ ...CANNERY, gridRegion: "RFCE" }]} />);
+      expect(regions().map(valueOf)).toEqual(["RFCE"]);
+    });
+
+    it("goes by the facility's id, and by a name only while one facility has it", () => {
+      const twins = [{ ...CANNERY, facilityId: "A", name: "Warehouse" }, { ...PLANT, facilityId: "B", name: "Warehouse" }];
+      const show = (grid_regions: Record<string, string>, facilities: FacilityOption[]) => {
+        cleanup();
+        render(<FacilitiesEditor engagement={{ ...engagementConfig, facilities, facilityList: accepted, recalculation: { grid_regions } }} onChange={() => {}} gridRegions={REGIONS} />);
+        return regions().map(valueOf);
+      };
+      expect(show({ B: "RFCE" }, twins)).toEqual(["", "RFCE"]);
+      expect(show({ Warehouse: "NWPP", "Warehouse (1)": "NWPP" }, twins)).toEqual(["", ""]);
+      expect(show({ Warehouse: "NWPP" }, twins.slice(1))).toEqual(["NWPP"]);
+    });
+
+    it("keeps it through a rename, and gives it to no other facility typed through that name", () => {
+      render(<Editing facilities={[CANNERY, PLANT]} />);
+      const type = (row: number, name: string) => fireEvent.change(screen.getAllByLabelText("Facility name")[row], { target: { value: name } });
+      type(0, "Kent Canner");
+      type(0, "Kent Main");
+      for (const name of ["Kent", "Kent Cannery", "Kent Cannery Annex"]) type(1, name);
+      expect(kept()).toEqual([{ ...CANNERY, name: "Kent Main", gridRegion: "NWPP" }, { ...PLANT, name: "Kent Cannery Annex" }]);
+      expect(regions().map(valueOf)).toEqual(["NWPP", ""]);
+    });
   });
 
-  it("does not offer Accept for a list over the limit, and says so", () => {
-    const source = { documentId: "d", fileName: "List.xlsx", quote: "Kent" };
-    show({ state: "pending", too_large: true, facilities: [{ ...CANNERY, source }] });
-    expect(screen.getByText("The facility list is over the size limit, so it can't be accepted.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  it("says which rows and documents could not be read", () => {
+    show({
+      unread: 7,
+      unread_rows: [
+        { file_name: "Sites.xlsx", count: 5, rows: ["* Kent plant", "As of Right Mall", "Riverside Distribution Center North, 1 Industrial Parkway"] },
+        { file_name: "List.pdf", count: 1, rows: ["9 Port Way"] },
+        { file_name: null, count: 1, rows: ["Reno (still counted)"] },
+      ],
+      unread_documents: ["Old.xlsx"],
+      blocked_by: ["Sites.xlsx"],
+    });
+    expect(screen.getByText("5 rows in Sites.xlsx could not be read: '* Kent plant', 'As of Right Mall', 'Riverside Distribution Center North, 1 I…' and 2 more.")).toBeTruthy();
+    expect(screen.getByText("1 row in List.pdf could not be read: '9 Port Way'.")).toBeTruthy();
+    expect(screen.getByText("1 entry in the excluded facilities could not be read: 'Reno (still counted)'.")).toBeTruthy();
+    expect(screen.getByText("Old.xlsx could not be read.")).toBeTruthy();
+    expect(screen.getByText("Replace or set aside Sites.xlsx to accept the updated facility list.")).toBeTruthy();
   });
 });
 

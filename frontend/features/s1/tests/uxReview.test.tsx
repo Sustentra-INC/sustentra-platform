@@ -232,7 +232,6 @@ describe("extraction review: a value the reading missed", () => {
           onValuesChange={setValues}
           initialDocumentId={first.documentId}
           onSaveAsk={vi.fn()}
-          onBack={vi.fn()}
           reviewerName="R. Iqbal"
         />
       );
@@ -259,9 +258,9 @@ describe("extraction review: one card per reading", () => {
     const { useState } = await import("react");
     const elec = manufacturerValues.filter((v) => v.documentId === "DOC-modesto-elec-nov");
     expect(elec.map((v) => v.scope).sort()).toEqual(["scope2_location", "scope2_market"]);
-    let latest = manufacturerValues;
+    let latest = elec;
     function Harness() {
-      const [values, setValues] = useState(manufacturerValues);
+      const [values, setValues] = useState(elec);
       latest = values;
       return (
         <ExtractionReview
@@ -270,7 +269,6 @@ describe("extraction review: one card per reading", () => {
           onValuesChange={setValues}
           initialDocumentId="DOC-modesto-elec-nov"
           onSaveAsk={vi.fn()}
-          onBack={vi.fn()}
         />
       );
     }
@@ -282,8 +280,9 @@ describe("extraction review: one card per reading", () => {
 
     fireEvent.click(within(card()[0]).getByRole("button", { name: "Accept" }));
     expect(latest.filter((v) => v.documentId === "DOC-modesto-elec-nov").map((v) => v.reviewState)).toEqual(["accepted", "accepted"]);
-    // Nothing else of this document is open, so the review moves on to the next open one.
-    expect(card()).toHaveLength(0);
+    // The panel shows one document: its card stays, decided.
+    expect(card()).toHaveLength(1);
+    expect(within(card()[0]).queryByRole("button", { name: "Accept" })).toBeNull();
   });
 });
 
@@ -296,9 +295,8 @@ describe("extraction review: compact cards", () => {
         engagement={engagementConfig}
         values={manufacturerValues}
         onValuesChange={vi.fn()}
-        initialDocumentId="DOC-modesto-elec-nov"
+        initialDocumentId="DOC-WORKBOOK"
         onSaveAsk={vi.fn()}
-        onBack={vi.fn()}
       />
     );
     const cards = () => Array.from(container.querySelectorAll<HTMLElement>(".s1-xr-card"));
@@ -338,7 +336,6 @@ describe("extraction review: the document's key, pinned with the cards", () => {
         onValuesChange={vi.fn()}
         initialDocumentId="DOC-PARTIAL"
         onSaveAsk={vi.fn()}
-        onBack={vi.fn()}
         drawnWhole={() => true}
         renderPage={(_id, _span, _box, _marks, pick) => {
           seen.push(pick?.highlighting);
@@ -391,7 +388,6 @@ describe("extraction review: the document's key, pinned with the cards", () => {
         onValuesChange={vi.fn()}
         initialDocumentId="DOC-UP"
         onSaveAsk={vi.fn()}
-        onBack={vi.fn()}
         renderPage={(_id, _span, _box, pageMarks) => {
           marks.push(pageMarks?.length ?? 0);
           return <div>uploaded page</div>;
@@ -416,7 +412,6 @@ describe("extraction review: the document's key, pinned with the cards", () => {
         onValuesChange={vi.fn()}
         initialDocumentId="DOC-UP"
         onSaveAsk={vi.fn()}
-        onBack={vi.fn()}
         renderPage={() => null}
       />
     );
@@ -427,7 +422,7 @@ describe("extraction review: the document's key, pinned with the cards", () => {
     const { ExtractionReview } = await import("../components/ExtractionReview");
     const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
     render(
-      <ExtractionReview engagement={engagementConfig} values={manufacturerValues} onValuesChange={vi.fn()} onSaveAsk={vi.fn()} onBack={vi.fn()} />
+      <ExtractionReview engagement={engagementConfig} values={manufacturerValues} onValuesChange={vi.fn()} onSaveAsk={vi.fn()} />
     );
     expect(screen.queryByRole("group", { name: "Highlights on the document" })).toBeNull();
   });
@@ -552,7 +547,6 @@ describe("highlight a figure the reading missed", () => {
           onValuesChange={setValues}
           initialDocumentId="DOC-PARTIAL"
           onSaveAsk={vi.fn()}
-          onBack={vi.fn()}
           reviewerName="R. Iqbal"
           onValueAdded={onValueAdded}
           renderPage={(_id, _span, _box, _marks, pick) => {

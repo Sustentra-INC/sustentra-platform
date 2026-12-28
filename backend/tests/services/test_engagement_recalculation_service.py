@@ -187,7 +187,9 @@ def _workbook_example_store() -> FakeStore:
 def test_grid_region_is_required_and_never_defaulted() -> None:
     result = _service(_workbook_example_store()).recalculate(_engagement(), _own)
     assert result["categories"]["purchased_electricity_location_based"] is None
-    asks = {item["key"]: item for item in result["needs_input"] if item["kind"] == "grid_region"}
+    # saved under the facility's id, and said by its name
+    assert {item["key"] for item in result["needs_input"]} == {"fac-facility-a", "fac-facility-b"}
+    asks = {item["facility"]: item for item in result["needs_input"] if item["kind"] == "grid_region"}
     assert set(asks) == {"Facility A", "Facility B"}
     assert "NYUP" in asks["Facility A"]["options"] and "Albany, NY" in asks["Facility A"]["message"]
     assert _by_key(result)["scope2_location_total"]["status"] == "no_evidence"
@@ -293,7 +295,7 @@ def test_documents_reviewed_is_decided_per_document() -> None:
     quantity = next(item for item in result["needs_input"] if item["kind"] == "quantity")
     assert quantity["document_id"] == "ELEC-THERM"
     region = next(item for item in result["needs_input"] if item["kind"] == "grid_region")
-    assert region["key"] == "Facility B" and "document_id" not in region
+    assert (region["key"], region["facility"]) == ("fac-facility-b", "Facility B") and "document_id" not in region
     assert result["documents_considered"] == 4
     assert result["documents_reviewed"] == 2  # fully reviewed: ELEC-OK and ELEC-B
     # The partly reviewed CSV is not fully reviewed, yet its reviewed record feeds the totals.
@@ -845,7 +847,115 @@ def test_a_zip_with_several_subregions_asks_with_just_those() -> None:
     result = _service(store).recalculate(_engagement(**chosen), _own)
     assert result["needs_input"] == []
     source = result["categories"]["purchased_electricity_location_based"]["details"]["inputs"][0]["grid_region_source"]
-    assert source == "chosen under Recalculation inputs"
+    assert source == "chosen by a reviewer"
+
+
+@pytest.mark.parametrize("own, chosen, expected", [
+    ("RFCE", "NYUP", ("RFCE", "set in Setup")),  # PRO-121: the facility's own wins over the choice saved earlier
+    ("RFCE", None, ("RFCE", "set in Setup")),
+    ("NYUP", "NYUP", ("NYUP", "set in Setup")),
+    (None, "NYUP", ("NYUP", "chosen by a reviewer")),
+    ("", "NYUP", ("NYUP", "chosen by a reviewer")),
+    (None, None, None),
+])
+def test_a_facility_has_one_grid_region_its_own_before_a_choice_saved_earlier(
+        own: str | None, chosen: str | None, expected: tuple[str, str] | None) -> None:
+    store = FakeStore()
+    store.add_document("BILL-C", "CT-S2-ELEC", [_elec(500, "Facility C", "1 Main St, Ardsley, NY 10501")])
+    result = _service(store).recalculate(_engagement(
+        facilities=[{"facilityId": "F1", "name": "Facility C", "gridRegion": own}],
+        recalculation={"grid_regions": {"Facility C": chosen} if chosen else {}}), _own)
+    location = result["categories"]["purchased_electricity_location_based"]
+    if expected is None:
+        assert location is None and [n["kind"] for n in result["needs_input"]] == ["grid_region"]
+        return
+    used = location["details"]["inputs"][0]
+    assert (used["grid_region"], used["grid_region_source"]) == expected and result["needs_input"] == []
+    alone = _service(store).recalculate(_engagement(facilities=[
+        {"facilityId": "F1", "name": "Facility C", "gridRegion": expected[0]}]), _own)
+    assert location["total_co2e_t"] == alone["categories"]["purchased_electricity_location_based"]["total_co2e_t"]
+
+
+KENT_ADDRESS, ST_LOUIS_ADDRESS = "12 Dock Rd, Kent, WA 98032", "9 Main St, St. Louis, MO 63101"
+
+
+def _two_with_one_name(kent_first: bool, *, addresses: bool = True, regions: bool = True, **settings: Any) -> dict[str, Any]:
+    store = FakeStore()
+    bills = [("KENT", 1000, KENT_ADDRESS), ("STL", 2000, ST_LOUIS_ADDRESS)]
+    for name, mwh, address in bills if kent_first else bills[::-1]:
+        store.add_document(name, "CT-S2-ELEC", [_elec(mwh, "Warehouse", address)])
+    facilities = [{"facilityId": "F1", "name": "Warehouse", "address": KENT_ADDRESS, "gridRegion": "NWPP"},
+                  {"facilityId": "F2", "name": "Warehouse", "address": ST_LOUIS_ADDRESS, "gridRegion": "SRMW"}]
+    chosen = {"KENT": {"facilityId": "F1"}, "STL": {"facilityId": "F2"}}
+    kept = [{k: v for k, v in f.items() if (addresses or k != "address") and (regions or k != "gridRegion")} for f in facilities]
+    return _service(store).recalculate(_engagement(facilities=kept, **settings), _own, chosen)
+
+
+@pytest.mark.parametrize("kent_first", [True, False])
+@pytest.mark.parametrize("addresses", [True, False])
+def test_two_facilities_with_one_name_are_added_up_apart(kent_first: bool, addresses: bool) -> None:
+    result = _two_with_one_name(kent_first, addresses=addresses)
+    location = result["categories"]["purchased_electricity_location_based"]
+    kent, st_louis = (("Warehouse (12 Dock Rd, Kent, WA 98032)", "Warehouse (9 Main St, St. Louis, MO 63101)") if addresses
+                      else ("Warehouse (1)", "Warehouse (2)"))
+    assert {line["key"]: round(sum(t * location["gwp"][gas]["value"] for gas, t in line["mass_t"].items()), 2) for line in location["lines"]} == {kent: 288.18, st_louis: 1131.30}
+    assert sum(location["total_co2e_t"].values()) == pytest.approx(1419.48, abs=0.01)
+    assert {i["fuel"]: (i["grid_region"], i["quantity"]) for i in location["details"]["inputs"]} == {
+        kent: ("NWPP", 1000), st_louis: ("SRMW", 2000)}
+    lines = {line["facility_id"]: line["results"]["total_co2e_t"] for line in result["calculation_lines"] if line["results"]}
+    assert {k: round(v, 2) for k, v in lines.items()} == {"F1": 288.18, "F2": 1131.30}
+    assert result["needs_input"] == [] and result["quality_checks"] == []
+
+
+def test_a_region_is_saved_by_facility_and_an_old_one_by_name_only_counts_for_one_facility() -> None:
+    def regions(saved: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+        result = _two_with_one_name(True, addresses=False, regions=False, recalculation={"grid_regions": saved})
+        location = result["categories"]["purchased_electricity_location_based"]
+        return {i["fuel"]: i["grid_region"] for i in location["details"]["inputs"] if i["grid_region_source"] == "chosen by a reviewer"}, [
+            n["key"] for n in result["needs_input"]]
+
+    assert regions({"F2": "SRMW", "F1": "NWPP"}) == ({"Warehouse (1)": "NWPP", "Warehouse (2)": "SRMW"}, [])
+    # neither the name both have nor a numbered label (which follows the order of the list) says which site is meant
+    assert regions({"Warehouse": "RFCE", "Warehouse (2)": "RFCE"})[0] == {}
+
+
+STEAM = {"A": (1000, 1000), "B": (5000, 1200), "C": (2000, 1100)}  # klb, Btu per lb
+
+
+@pytest.mark.parametrize("address", [None, "A", "B", "C"])
+@pytest.mark.parametrize("order", ["AB", "BA", "ABC", "ACB", "BAC", "BCA", "CAB", "CBA", "BC", "CB"])
+def test_the_heat_content_of_steam_stays_with_its_site_in_any_order(order: str, address: str | None) -> None:
+    store = FakeStore()
+    for site in order:
+        store.add_document(f"S{site}", "CT-S2-THERMAL", [{
+            "energy_type": ("steam", None), "activity_quantity": (STEAM[site][0], "klb"), "activity_unit": ("klb", None), "facility_name": ("Warehouse", None),
+            "service_period_start": ("2025-01-01", None), "service_period_end": ("2025-01-31", None)}])
+    facilities = [{"facilityId": f, "name": "Warehouse", **({"address": KENT_ADDRESS} if f == address else {})} for f in order]
+    placed = {f"S{f}": {"facilityId": f} for f in order}
+    result = _service(store).recalculate(_engagement(facilities=facilities, recalculation={
+        "steam_heat_content": {f: btu for f, (_, btu) in STEAM.items()}}), _own, placed)
+    lines = {line["facility_id"]: line["results"]["total_co2e_t"] for line in result["calculation_lines"]}
+    per_mmbtu = 464.79 / 7000  # A's 1,000 and B's 6,000 MMBtu
+    assert lines == {f: pytest.approx(STEAM[f][0] * STEAM[f][1] / 1000 * per_mmbtu, abs=0.01) for f in order}
+    assert result["needs_input"] == [] and set(result["facility_labels"]) == set(order)
+    asked = _service(store).recalculate(_engagement(facilities=facilities, recalculation={
+        "steam_heat_content": {"Warehouse": 1000, "Warehouse (1)": 1000, "Warehouse (2)": 1200}}), _own, placed)["needs_input"]
+    assert {n["key"] for n in asked} == set(order)  # each site is asked for, and answers under its id
+
+
+def test_a_duplicate_a_reviewer_cleared_stays_cleared_when_its_facility_is_called_something_else() -> None:
+    def checks(name: str, resolutions: dict[str, Any] | None = None) -> dict[str, Any]:
+        store = FakeStore()
+        for document in ("ONE", "TWO"):
+            store.add_document(document, "CT-S2-ELEC", [_elec(1000, "Warehouse", KENT_ADDRESS)])
+        facility = {"facilityId": "F1", "name": name, "address": KENT_ADDRESS, "gridRegion": "NWPP"}
+        result = _service(store).recalculate(_engagement(facilities=[facility]), _own, {d: {"facilityId": "F1"} for d in ("ONE", "TWO")},
+                                             quality_resolutions=resolutions)
+        return next(c for c in result["quality_checks"] if "record_pairs" in c)
+
+    found = checks("Warehouse")
+    cleared = {found["id"]: {"resolution": "not_duplicate", "signature": found["signature"]}}
+    assert found["open"] and not checks("Warehouse", cleared)["open"] and not checks("Warehouse (12 Dock Rd, Kent, WA)", cleared)["open"]
 
 
 # --- review findings: records that would net a negative or vanish silently --------------------
@@ -993,3 +1103,24 @@ def test_refrigerant_amounts_in_kilograms_and_pounds_add_up_exactly() -> None:
                   _refrigerant("R-410A", "2025-05-09", added=10, unit="kg")])
     assert mixed == pytest.approx(all_lb, rel=1e-12)
     assert mixed == pytest.approx((12.5 * LB + 10 / 1000) * 1924)
+
+
+def test_the_records_of_a_total_put_on_another_facility_carry_that_facilitys_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A finding about them is signed with the id: with the first facility's, a resolution would hold for the wrong site."""
+
+    from types import SimpleNamespace
+
+    from backend.app.services import calculation_lines
+    from backend.app.services.data_quality_checks import EvidenceRecord
+
+    def seen(site: str, facility: str) -> EvidenceRecord:
+        return EvidenceRecord(category="stationary_combustion", document_id="D", file_name="D.pdf", label="D.pdf", facility=facility, site=site,
+                              item=None, account=None, start=None, end=None, amounts=(1.0,), unit="MMBtu", periodic=True)
+
+    service = _service(FakeStore())
+    monkeypatch.setattr(service, "_evidence_record", lambda part: part)
+    monkeypatch.setattr(calculation_lines, "corrected_dates", lambda total: None)
+    for status, expected in (("edited", ("B", "Reno")), ("accepted", ("A", "Kent"))):
+        total = SimpleNamespace(parts=[seen("A", "Kent")], fields={"facility_name": SimpleNamespace(status=status)})
+        [one] = service._counted_through(total, seen("B", "Reno"))  # type: ignore[arg-type]
+        assert (one.site, one.facility) == expected

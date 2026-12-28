@@ -16,6 +16,18 @@ from typing import Any
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "pro97_golden"
 # The consolidation approaches every scenario is worked under (None: none accepted).
+def with_chosen_shares(settings: dict, approach: str | None) -> dict:
+    """PRO-121: under a control approach a facility counts 100% until a share is chosen for it under that approach and
+    the list is accepted with it. The shares these scenarios enter, chosen and accepted."""
+
+    if approach not in ("Operational Control", "Financial Control"):
+        return settings
+    facilities = [f if f.get("sharePct") is None else {**f, "controlShare": {"approach": approach, "pct": f["sharePct"]}}
+                  for f in settings.get("facilities") or []]
+    accepted = {str(f.get("facilityId")): f["sharePct"] for f in facilities if f.get("sharePct") is not None}
+    return {**settings, "facilities": facilities, "facilityShares": {"approach": approach, "shares": accepted}}
+
+
 APPROACHES: tuple[tuple[str, str | None], ...] = (
     ("none", None), ("operational", "Operational Control"), ("financial", "Financial Control"),
     ("equity", "Equity Share"))

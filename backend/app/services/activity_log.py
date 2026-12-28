@@ -178,7 +178,7 @@ TARGET_KEYS: dict[str, str] = {
 _ONLY_FOR = {"category": "request\\_category\\_%", "user": "engagement\\_member\\_%"}
 _ONLY_PREFIX = {"category": "request_category", "user": "engagement_member"}
 # Things only a comment or a sign-off can be about (their metadata names the type and key).
-ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section", "calc_box")
+ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section", "calc_box", "evidence_line")
 TARGET_TYPES = ("engagement", *TARGET_KEYS, *ABOUT_ONLY_TYPES)
 _COMMENT = re.compile(r"^(comment|signoff)_")  # events about a thing named by metadata target_type/target_key
 
@@ -602,6 +602,8 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
         return methodology_rules.BOX_LABELS.get(str(key)) or _legacy_box_label(key) or sentence_case(humanize(key))
     if kind == "calc_line":
         return _line(ctx, key)
+    if kind == "evidence_line":
+        return f"the supporting documents of {_line(ctx, key)}"
     if kind == "document":
         return ctx.documents.get(str(key)) or DELETED
     if kind == "request":
@@ -848,6 +850,7 @@ def _target(event: str, meta: Mapping[str, Any], ctx: Context, engagement_id: st
     if _COMMENT.match(event) and meta.get("target_key") is not None:
         kind, key = str(meta.get("target_type") or "comment"), str(meta["target_key"])
         name = {"document": ctx.documents.get(key) or DELETED, "calc_line": _line(ctx, key),
+                "evidence_line": _line(ctx, key),
                 "methodology_field": _field({"field_id": key}),
                 "request": ctx.requests.get(key) or DELETED}.get(kind)
         return {"type": kind, "id": key, **({"name": name} if name else {})}

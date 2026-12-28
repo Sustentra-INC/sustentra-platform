@@ -6,7 +6,7 @@ import "@testing-library/jest-dom/vitest";
 import { encodeReviewCandidateToken } from "../adapters/fieldAdapter";
 import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
 import type { EvidenceTree } from "../api/evidenceTree";
-import { placementOfDocuments } from "../api/evidenceTree";
+import { isReferenceValue, placementOfDocuments, summaryRecordsOfDocuments } from "../api/evidenceTree";
 import { ExtractionReview } from "../components/ExtractionReview";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EvidenceItem, ExtractedField } from "../types";
@@ -45,11 +45,9 @@ function review(inSummaryBlock?: boolean) {
       values={values()}
       onValuesChange={vi.fn()}
       initialDocumentId="BILL-1"
-      initialDocumentName="gas_jan.pdf"
       typeItem={BILL}
       inSummaryBlock={inSummaryBlock}
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
       onOpenMethodology={vi.fn()}
     />
   );
@@ -88,5 +86,30 @@ describe("where a document sits, read from the tree", () => {
     expect(where.get("U-1")).toBe("unassigned");
     expect(where.get("B-2")).toBe("supporting");
     expect(where.get("S-1")).toBe("supporting");
+  });
+});
+
+describe("a split document: some records in Block 1, others not", () => {
+  const split = { document_id: "LOG-1", summary_record_indexes: [2] } as never;
+  const general = { document_id: "LOG-2", summary_record_indexes: [1] } as never;
+  const tree = {
+    blocks: {
+      summary: [split, general, { document_id: "BOOK-1" } as never],
+      unassigned: [],
+      supporting: { scopes: [{ categories: [{ level2s: [{ lines: [{ documents: [{ document_id: "LOG-1" } as never] }] }] }] }], unassigned: [] },
+    },
+  } as unknown as EvidenceTree;
+  const where = placementOfDocuments(tree);
+  const records = summaryRecordsOfDocuments(tree);
+
+  it("is not a Block 1 document, wherever its other records are", () => {
+    expect([where.get("LOG-1"), where.get("LOG-2"), where.get("BOOK-1")]).toEqual(["supporting", "supporting", "summary"]);
+  });
+
+  it("leaves out the values of its Block 1 records only", () => {
+    const value = (documentId: string, recordIndex: number | null) => ({ documentId, recordIndex });
+    expect([1, 2].map((i) => isReferenceValue(value("LOG-1", i), where, records))).toEqual([false, true]);
+    expect(isReferenceValue(value("BOOK-1", null), where, records)).toBe(true);
+    expect(isReferenceValue(value("OTHER", null), where, records)).toBe(false);
   });
 });

@@ -23,8 +23,10 @@ export interface FacilityOption {
   accountNumbers?: string[];
   /** Optional meter numbers, same pattern. */
   meterNumbers?: string[];
-  /** The facility's share (%, 0-100), read only under Equity Share (PRO-20). Under either control approach every facility counts 100. */
+  /** The facility's share (%, 0-100), read only under Equity Share (PRO-20). */
   sharePct?: number;
+  /** PRO-121: a share other than 100 chosen under a control approach. It counts once the list is accepted under that approach. */
+  controlShare?: { approach: string; pct: number };
 }
 
 /** A client contact (the API's `clientContacts` entry). The first one is the recipient of every request. */
@@ -71,7 +73,6 @@ export interface AcceptedFacilityList {
   signature: string;
   by?: string;
   at: string;
-  names_only?: boolean;
 }
 
 export interface EngagementConfig {
@@ -139,7 +140,8 @@ export interface RecalculationCertificate {
 
 /** Stored by the API under settings.recalculation; the backend validates every value. */
 export interface RecalculationSettings {
-  /** Facility name (as on the bill) to eGRID subregion, e.g. { "Facility A": "NYUP" }. */
+  /** Facility id to eGRID subregion, e.g. { "fac-1": "NYUP" }: the `key` of the question in `needs_input`. The facility's
+   *  name in older engagements, and the name on the bill for one that is not in the list. */
   grid_regions?: Record<string, string>;
   /** "stationary:<fuel code>" or "mobile:<fuel code>" to the EPA fuel name chosen for it. */
   fuel_choices?: Record<string, string>;
@@ -155,7 +157,7 @@ export interface RecalculationSettings {
   absent_sources?: Record<string, string>;
   /** Per-gas data point (workbook rows 23-28, 30-36) to the unit the company reported it in. */
   reported_units?: Record<string, "t" | "t CO2e">;
-  /** Facility to the heat content (Btu per lb) of the steam it buys, for steam billed by weight. */
+  /** Facility to the heat content (Btu per lb) of the steam it buys, for steam billed by weight. Keyed as `grid_regions`. */
   steam_heat_content?: Record<string, number>;
   /** Calculation line key to the company's reported total for it (t CO2e). */
   reported_lines?: Record<string, number>;

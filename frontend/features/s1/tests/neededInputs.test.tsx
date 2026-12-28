@@ -5,7 +5,8 @@ import { useState } from "react";
 
 import type { Recalculation, RecalculationReference, RecalcNeedsInput } from "../api/recalculation";
 import { neededInputRows } from "../components/NeededInputs";
-import type { RecalculationSettings } from "../types";
+import type { EngagementConfig, RecalculationSettings } from "../types";
+import { followInputs } from "../utils/facilityInputs";
 import type { ResultLine } from "../types/verificationResults";
 import { choose } from "./dropdown";
 
@@ -69,9 +70,50 @@ describe("the inputs with no other screen", () => {
     fireEvent.change(screen.getByLabelText("Steam heat content: Kent"), { target: { value: "1,194" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saved[0]?.steam_heat_content).toEqual({ Kent: 1194 }));
-    expect((screen.getByLabelText("Steam heat content: Kent") as HTMLInputElement).value).toBe("1,194");
+    await waitFor(() => expect((screen.getByLabelText("Steam heat content: Kent") as HTMLInputElement).value).toBe("1194"));
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(saved[1]?.steam_heat_content).toEqual({}));
+  });
+
+  it("a field shows the value that counts after a save, and keeps what is typed and not saved", async () => {
+    const field = (site: string) => screen.getByLabelText(`Steam heat content: ${site}`) as HTMLInputElement;
+    // The server's answer to any save: a colleague's newer value for Boise, and Reno's stays.
+    function Page() {
+      const [settings, setSettings] = useState<RecalculationSettings>({ steam_heat_content: { Reno: 1150, Boise: 1000, Kent: 1100 } });
+      const save = async () => {
+        setSettings({ steam_heat_content: { Reno: 1160, Boise: 1050, Kent: 1100 } });
+        return null;
+      };
+      return <div>{neededInputRows({ result: { needs_input: [], gwp_set: "AR5" } as unknown as Recalculation, reference: REFERENCE, settings, lines: [], save })["s2l-steam"]}</div>;
+    }
+    render(<Page />);
+    fireEvent.change(field("Kent"), { target: { value: "1300" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]);
+    await waitFor(() => expect(field("Reno").value).toBe("1160"));
+    expect(field("Boise").value).toBe("1050");
+    expect(field("Kent").value).toBe("1300");
+  });
+
+  it("steam heat content of two sites with one name is saved under each site's id", async () => {
+    const saved: RecalculationSettings[] = [];
+    const needs = [{ kind: "steam_heat_content", key: "A", facility: "Warehouse (1)" }, { kind: "steam_heat_content", key: "B", facility: "Warehouse (2)" }] as RecalcNeedsInput[];
+    render(<Harness needs={needs} saved={saved} />);
+    fireEvent.change(screen.getByLabelText("Steam heat content: Warehouse (2)"), { target: { value: "1200" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]);
+    await waitFor(() => expect(saved[0]?.steam_heat_content).toEqual({ B: 1200 }));
+    // The list in another order: the value is still B's, under the name B has now.
+    cleanup();
+    const result = { needs_input: [], gwp_set: "AR5", facility_labels: { B: "Warehouse (1)", A: "Warehouse (2)" } } as unknown as Recalculation;
+    render(<div>{neededInputRows({ result, reference: REFERENCE, settings: saved[0], lines: [], save: async () => null })["s2l-steam"]}</div>);
+    expect((screen.getByLabelText("Steam heat content: Warehouse (1)") as HTMLInputElement).value).toBe("1200");
+  });
+
+  it("a page's inputs follow the server's move to the facility's id, and keep what the page changed", () => {
+    const at = (steam: Record<string, number>) => ({ recalculation: { steam_heat_content: steam } });
+    const page = (steam: Record<string, number>) => at(steam) as unknown as EngagementConfig;
+    const [last, now] = [at({ Warehouse: 1100 }), at({ A: 1100 })];
+    expect(followInputs(page({ Warehouse: 1100 }), last, now).recalculation?.steam_heat_content).toEqual({ A: 1100 });
+    expect(followInputs(page({ Warehouse: 1200 }), last, now).recalculation?.steam_heat_content).toEqual({ A: 1100, Warehouse: 1200 });
   });
 
   it("certificates are listed once added, can be added again and removed", async () => {
@@ -128,5 +170,17 @@ describe("the inputs with no other screen", () => {
     const rows = neededInputRows({ result, reference: REFERENCE, settings: {}, lines: [], save: async () => null, readOnly: true });
     render(<div>{rows["s2l-steam"]}</div>);
     expect((screen.getByLabelText("Steam heat content: Kent") as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe("a refrigerant GWP that was entered and is not counted", () => {
+  it("is shown whatever set it was saved under, matched ignoring case, and can be cleared", async () => {
+    const saved: RecalculationSettings[] = [];
+    const needs = [{ kind: "refrigerant_gwp_not_used", key: "R-402A", message: "not counted" } as RecalcNeedsInput];
+    render(<Harness needs={needs} start={{ refrigerant_gwps: { "r-402a": { value: 2989, gwp_set: "AR4" } } }} saved={saved} />);
+    expect((screen.getByLabelText("GWP of r-402a") as HTMLInputElement).value).toBe("2989");
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].refrigerant_gwps).toEqual({});
   });
 });

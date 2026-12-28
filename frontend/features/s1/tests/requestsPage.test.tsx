@@ -12,7 +12,7 @@ import { EvidenceRequests } from "../components/EvidenceRequests";
 import { S1Chrome } from "../components/S1Chrome";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedAsks } from "../fixtures/requests/seedAsks";
-import { requestSubject, requestWords } from "../requests/requestText";
+import { messageWords, requestSubject, requestWords } from "../requests/requestText";
 import type { Ask } from "../types/requests";
 import { demoTreeApi } from "./demoRequestTree";
 
@@ -245,6 +245,14 @@ describe("Requests page", () => {
       expect(requestWords("Gas · electricity: send both March bills", DOC)).toBe("Gas · electricity: send both March bills");
       expect(requestWords("Plant A: Fresno · Gas: send it", DOC)).toBe("Plant A: Fresno · Gas: send it");
       expect(requestWords(JOINED, [null, "Other.pdf"])).toBe(JOINED);
+    });
+
+    it("sends the person's words to the client: a saved lead-in goes, a colon of their own stays", () => {
+      const from = (whatIsNeeded: string, source: object = {}) => messageWords({ ...joined(), whatIsNeeded, source: { ...joined().source, origin: "review_value", itemLabel: "Electricity · bill.pdf", ...source } });
+      expect(from("bill.pdf · 12 kWh · Plant · Jan 2025: please send: the March bill")).toBe("please send: the March bill");
+      expect(from("Please send: the March bill")).toBe("Please send: the March bill");
+      expect(from("Plant · Gas · FY 2025: the June bill", { origin: "calculation_line", itemLabel: "Plant · Gas" })).toBe("the June bill");
+      expect(from("Consolidation approach: please tell us what applies.", { origin: "methodology_row" })).toBe("please tell us what applies.");
     });
 
     it("lists the subject without repeating a part", () => {

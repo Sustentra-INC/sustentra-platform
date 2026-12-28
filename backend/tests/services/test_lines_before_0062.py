@@ -54,9 +54,24 @@ def test_the_level_2s_with_reviewer_work_are_the_ones_kept(name: str) -> None:
 WHOLE = ("accepted", "accepted_with_every_kind", "cold_storage")
 
 
+def _as_before(value: Any) -> Any:
+    """The snapshot without what staging added to the tree after the fixture was written (group 3)."""
+
+    if isinstance(value, list):
+        return [_as_before(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: _as_before(v) for k, v in value.items() if k != "needsEvidence"}
+    if "value_totals" in out:
+        kept = {k: v for k, v in out.pop("value_totals").items() if k not in ("accepted", "to_review")}
+        if kept:
+            out["value_totals"] = kept
+    return out
+
+
 @pytest.mark.parametrize("name", WHOLE)
 def test_an_engagement_with_work_on_every_level_2_is_identical(name: str) -> None:
-    assert scenes.snapshot(SCENARIOS[name], _migrated(name)) == BEFORE[name]
+    assert _as_before(scenes.snapshot(SCENARIOS[name], _migrated(name))) == BEFORE[name]
 
 
 def _tree_lines(snapshot: dict[str, Any], level2: str) -> list[dict[str, Any]]:

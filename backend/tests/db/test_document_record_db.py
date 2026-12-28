@@ -8,11 +8,15 @@ Hand-worked: natural gas is 53.06 kg CO2 per MMBtu, so 100 MMBtu is 100 x 53.06 
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
+import threading
+import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 
 from backend.app.api import added_values
@@ -32,7 +36,7 @@ from backend.app.services.review_bulk_service import candidate_of, plan_accept_a
 from backend.app.services.reviewed_evidence import without_retracted
 from backend.app.services.review_decision_service import ReviewDecisionService
 from backend.tests.added_values_support import EVIDENCE, extraction_result, gas_bill_items, make_pdf
-from backend.tests.db.test_engagements import BASE, ORG_A, _admin, _seed, call, pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import BASE, ORG_A, _admin, _call, _seed, call, pytestmark  # noqa: F401
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _engagement, _service
 
 DOC = "DOC-HL"
@@ -613,6 +617,35 @@ def test_a_value_removed_from_the_record_is_taken_back_when_it_is_accepted_again
     assert not {d["field_name"] for d in standing} & {"heat_content", "meter_number"}
 
 
+def _values_of(engagement_id: str) -> dict:
+    tree = call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member")
+    assert tree.status_code == 200, tree.text
+    return next(s["counts"] for s in tree.json()["blocks"]["supporting"]["scopes"] if s["counts"]["documents"])
+
+
+def test_a_value_cleared_before_accept_counts_nowhere_and_comes_back_on_undo(store: FakeStore) -> None:
+    """Nobody had decided the meter number the read found: cleared from the record, it is not used, not waiting, and
+    Accept all does not take it. Undo accept puts it back to review."""
+    engagement_id = make_engagement()
+    items = add_document(store, engagement_id)
+    meter = {**copy.deepcopy(next(i for i in items if i["field_name"] == "facility_name")), "field_name": "meter_number",
+             "candidate_id": f"candidate::{EVIDENCE}::{DOC}::meter_number", "normalized_value": "GM-55102"}
+    store.results[DOC][-1]["items"].append(meter)
+    before = _values_of(engagement_id)
+    record = record_of(engagement_id)["record"]
+    assert "ref-meter_number" in {p["id"] for p in record["reference"]}
+    record["reference"] = [p for p in record["reference"] if p["id"] != "ref-meter_number"]
+    put(engagement_id, record)
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    counts = _values_of(engagement_id)
+    assert counts["to_review"] == 0 and counts["accepted"] == counts["values"] > 0
+    assert "meter_number" not in {d["field_name"] for d in decisions()}
+    preview = call("GET", f"{BASE}/{engagement_id}/documents/{DOC}/accept-all/preview", "a_member").json()
+    assert preview["would_accept"] == 0 and preview["held"] == {"already_decided": 6}
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    assert _values_of(engagement_id) == before
+
+
 def test_a_period_turned_into_a_date_takes_back_the_end_date(store: FakeStore) -> None:
     engagement_id = make_engagement()
     add_document(store, engagement_id)
@@ -1176,6 +1209,28 @@ def test_a_mobile_record_with_distance_only_is_accepted(store: FakeStore) -> Non
     assert [float(d["reviewed_value"]) for d in decisions() if d["field_name"] == "distance"] == [420.0]
 
 
+def test_a_value_cleared_from_a_distance_only_record_stays_uncounted_until_undo(store: FakeStore) -> None:
+    """There is no decision on a quantity to keep what was left out: it is on the Accept's first decision, and an Accept
+    made again after another edit still says so."""
+
+    engagement_id = make_engagement()
+    mobile_rows(store, engagement_id, [{"fuel_type": "diesel", "distance": (420, "mi"), "transaction_date": "2025-03-01",
+                                        "merchant_or_supplier": "Cardlock"}])
+    before = _values_of(engagement_id)
+    record = record_of(engagement_id)["record"]
+    record["reference"] = [p for p in record["reference"] if p["value"] != "Cardlock"]
+    for description in (None, "Second look"):
+        assert put(engagement_id, {**record, "description": description}).status_code == 200
+        accept(engagement_id)
+        counts = _values_of(engagement_id)
+        assert counts["to_review"] == 0 and counts["accepted"] == counts["values"] == before["values"] - 1
+        assert "merchant_or_supplier" not in {d["field_name"] for d in decisions() if d["decision"] != "retracted"}
+        preview = call("GET", f"{BASE}/{engagement_id}/documents/{DOC}/accept-all/preview", "a_member").json()
+        assert preview["would_accept"] == 0
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    assert _values_of(engagement_id) == before
+
+
 def test_a_model_year_is_four_digits(store: FakeStore) -> None:
     engagement_id = make_engagement()
     add_mobile_document(store, engagement_id)
@@ -1262,9 +1317,9 @@ def test_a_value_in_the_total_is_logged_as_counted_in_it_and_accept_all_leaves_i
     assert preview.json()["would_accept"] == 0 and preview.json()["held"].get("counted_in_total") == 1
 
 
-def review(engagement_id: str, one: dict, value: Any, unit: str | None) -> Any:
+def review(engagement_id: str, one: dict, value: Any, unit: str | None, decision: str = "edited") -> Any:
     return call("PUT", f"/api/v1/evidence/{EVIDENCE}/fields/{one['field_name']}/review", "a_member", {
-        "candidate": candidate_of(one), "decision": "edited", "reviewed_value": value, "reviewed_unit": unit,
+        "candidate": candidate_of(one), "decision": decision, "reviewed_value": value, "reviewed_unit": unit,
         "reviewer_note": "checked"})
 
 
@@ -1587,21 +1642,82 @@ def test_the_tree_the_schedule_and_the_accepted_values_have_the_total_as_one_rec
     assert row["activity_quantity"][0]["number"] == 150.3 and row["accepted_by"]["name"]
 
 
-def test_decisions_of_the_earlier_fold_marks_never_count_and_leave_the_document_to_review(store: FakeStore) -> None:
-    engagement_id = two_meters(store)
-    accept_values(store, 0)
-    gm2 = next(i for i in items_of(store, 1) if i["field_name"] == "activity_quantity")
-    with scoped(S1Scope.tenant(ORG_A)):
-        reviews_api.current_service().submit_decision(candidate_of(gm2), "rejected", "member@acme.test", org_id=str(ORG_A))
-    asyncio.run(_admin("UPDATE s1_review_decisions SET record = record || '{\"folded_into_total\": true}'::jsonb "
-                       "WHERE record->>'decision' = 'rejected'"))
-    assert co2(store, engagement_id) == pytest.approx(0)
-    assert record_of(engagement_id)["record"]["quantity"]["number"] == 150.3
+def test_the_activity_log_counts_only_the_records_the_total_adds_up(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [meter(100.1, "GM-1"), meter(50.2, "GM-2"), meter(7, "GM-3")])
+    turned_down = next(i for i in items_of(store, 2) if i["field_name"] == "activity_quantity")
+    assert review(engagement_id, turned_down, None, None, "rejected").status_code == 200
     accept(engagement_id)
-    assert co2(store, engagement_id) == total_co2(150.3)
-    undo(engagement_id)
+    (event,) = asyncio.run(_admin("SELECT metadata FROM audit_logs WHERE event_type = 'review_values_counted_in_total'"))
+    assert json.loads(event["metadata"])["count"] == 2 and co2(store, engagement_id) == total_co2(150.3)
+
+
+def test_accept_all_waits_for_the_documents_lock_without_stopping_every_other_request(store: FakeStore) -> None:
+    """A request holds the document's lock for a second and a half: the event loop goes on answering the others."""
+
+    engagement_id = two_meters(store)
+    held, gaps = threading.Event(), []
+
+    def holds_the_lock() -> None:
+        with scoped(S1Scope.tenant(ORG_A)):
+            PostgresReviewDecisionRepository().run_locked(DOC, lambda stored: (held.set(), time.sleep(1.5), ([], [], None))[2])
+
+    async def both() -> Any:
+        other = asyncio.create_task(asyncio.to_thread(holds_the_lock))
+        await asyncio.to_thread(held.wait, 10)
+        waiting = asyncio.create_task(_call("POST", f"{BASE}/{engagement_id}/documents/{DOC}/accept-all", "a_member", {}))
+        while not waiting.done():
+            before = time.monotonic()
+            await asyncio.sleep(0.02)
+            gaps.append(time.monotonic() - before)
+        await other
+        return await waiting
+
+    assert asyncio.run(both()).status_code == 200
+    assert max(gaps) < 1, max(gaps)
+
+
+def test_nothing_waits_for_the_event_loop_while_it_holds_the_documents_lock(
+        store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement_id = two_meters(store)
+    accept(engagement_id)
+    locked: list[bool] = []
+    real_lock, real_run = PostgresReviewDecisionRepository.run_locked, anyio.from_thread.run
+
+    def run_locked(repository: Any, document_id: str, decide: Any) -> Any:
+        def under_lock(stored: list[dict]) -> Any:
+            locked.append(True)
+            try:
+                return decide(stored)
+            finally:
+                locked.pop()
+        return real_lock(repository, document_id, under_lock)
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        assert not locked, "waits for the event loop with the document's lock held"
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(PostgresReviewDecisionRepository, "run_locked", run_locked)
+    monkeypatch.setattr(anyio.from_thread, "run", run)
+    figure = next(i for i in items_of(store, 0) if i["field_name"] == "activity_quantity")
+    assert review(engagement_id, figure, 90, "MMBtu").status_code == 409
+    added = call("POST", f"/api/v1/documents/{DOC}/added-values", "a_member", {
+        "field_name": "activity_quantity", "record_index": "new", "value": 7, "unit": "MMBtu", "note": "a third meter",
+        "more": [{"field_name": n, "value": v} for n, v in meter(7, "GM-3").items() if n != "activity_quantity"]})
+    assert added.status_code == 201, added.text
+    one = next(d for d in decisions() if d.get("reviewer_entered") and d["field_name"] == "activity_quantity")
+    removed = call("DELETE", f"/api/v1/documents/{DOC}/added-values/{one['review_decision_id']}", "a_member")
+    assert removed.status_code == 200, removed.text
     accept_all(engagement_id)
-    assert co2(store, engagement_id) == total_co2(150.3)
+
+
+def test_a_total_that_is_a_credit_can_be_edited_after_accept(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [meter(100, "GM-1"), meter(-150, "GM-2")])
+    record = accept(engagement_id)["record"]
+    saved = put(engagement_id, {**record, "description": "a credit note"})
+    assert saved.status_code == 200 and saved.json()["record"]["quantity"]["number"] == -50
+    assert accept(engagement_id)["accepted"] is not None
 
 
 def test_a_fuel_log_total_that_crosses_the_reporting_period_says_so_on_its_line(store: FakeStore) -> None:
@@ -1767,3 +1883,251 @@ def test_an_accepted_total_whose_fuel_the_reviewer_typed_keeps_its_level_2(store
     kept = lines_before_0062.levels_of_work(
         {}, [], [(store.documents[0], store.results[DOC], decisions(), None)], default_emission_factor_reference())
     assert kept == ["stationary:natural-gas"]
+
+
+def test_a_split_document_with_a_total_keeps_both_rules(store: FakeStore) -> None:
+    """The second bill's first quantity is turned down, so its second waits beside the total; only Sustentra's AI read
+    where it is, so it is filed under General, and that folder is moved to the Summary documents."""
+
+    engagement_id = make_engagement()
+    second = {**meter(40, "GM-2", unit="ccf"), ALTERNATE_FIELD: (41, "MMBtu"), "quantity_basis": "primary"}
+    rows_of(store, engagement_id, [meter(100, "GM-1"), second])
+    next(i for i in items_of(store, 1) if i["field_name"] == "facility_name")["validation_flags"] = ["ai_suggested"]
+    ids = {(n, i["field_name"]): i["candidate_id"] for n in (0, 1) for i in items_of(store, n)}
+    turned_down = next(i for i in items_of(store, 1) if i["field_name"] == "activity_quantity")
+    assert review(engagement_id, turned_down, None, None, "rejected").status_code == 200
+    accept(engagement_id)
+
+    def preview(*named: str) -> dict:
+        response = call("GET", f"{BASE}/{engagement_id}/documents/{DOC}/accept-all/preview"
+                               + "".join(f"{'&' if n else '?'}field_keys={k}" for n, k in enumerate(named)), "a_member")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    offered = preview()["fields"]
+    assert ids[(1, ALTERNATE_FIELD)] in offered and not {k for (n, _), k in ids.items() if n == 0} & set(offered)
+    tree = call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()
+    accepted = tree["value_totals"]["accepted"]
+    assert tree["value_totals"]["to_review"] > 0
+
+    moved = call("POST", f"{BASE}/{engagement_id}/documents/{DOC}/placements", "a_member",
+                 {"from": "stationary:general", "to": "block:summary"})
+    assert moved.status_code == 200, moved.text
+    named = (ids[(0, "activity_quantity")], ids[(1, ALTERNATE_FIELD)])
+    assert preview()["fields"] == preview(*named)["fields"] == []
+    reasons = {s["field"]: s["reason"] for s in preview(*named)["skipped"]}
+    assert (reasons[named[0]], reasons[named[1]]) == ("counted_in_total", "reference_document")
+    tree = call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()
+    assert tree["value_totals"] == {"accepted": accepted, "to_review": 0}
+    assert [row["summary_record_indexes"] for row in tree["blocks"]["summary"]] == [[1]]
+    assert co2(store, engagement_id) == total_co2(100)
+
+
+def test_the_record_names_the_documents_records_it_does_not_hold(store: FakeStore) -> None:
+    """PRO-101: a document of several sites shows its first record; the answer says which others there are."""
+
+    engagement_id = make_engagement()
+    set_sites(engagement_id, [KENT, {"facilityId": "F2", "name": "Erie Depot"}])
+    add_document(store, engagement_id)
+    assert record_of(engagement_id)["other_records"] == [] and record_of(engagement_id)["quantity_gap"] is None
+    items = [*gas_bill_items(100, record_index=1, document_id=DOC),
+             *(i for n in (2, 4) for i in gas_bill_items(250, record_index=n, document_id=DOC, plant="Erie Depot"))]
+    store.results[DOC] = [extraction_result(items, str(ORG_A), canonical_type_id="CT-S1-FUELQTY", document_id=DOC)]
+    shown = record_of(engagement_id)
+    assert shown["other_records"] == [2, 4]
+    assert shown["record"]["quantity"]["number"] == 100
+    saved = put(engagement_id, {**shown["record"], "description": "Kent only"})
+    assert saved.status_code == 200 and saved.json()["other_records"] == [2, 4]
+
+
+# --- a document split between Block 1 (reference only) and a calculation line --------------------------------------------
+def split_document(store: FakeStore) -> str:
+    """Record 1 (Kent Cannery, 100) and record 2 (Erie Depot, 250), each on its own site's line."""
+
+    engagement_id = make_engagement()
+    set_sites(engagement_id, [KENT, {"facilityId": "F2", "name": "Erie Depot"}])
+    add_document(store, engagement_id)
+    items = [*gas_bill_items(100, record_index=1, document_id=DOC),
+             *gas_bill_items(250, record_index=2, document_id=DOC, plant="Erie Depot")]
+    store.results[DOC] = [extraction_result(items, str(ORG_A), canonical_type_id="CT-S1-FUELQTY", document_id=DOC)]
+    return engagement_id
+
+
+def set_sites(engagement_id: str, facilities: list[dict]) -> None:
+    asyncio.run(_admin("UPDATE engagements SET settings = jsonb_set(settings, '{facilities}', $2::jsonb) WHERE id = $1",
+                       engagement_id, json.dumps(facilities)))
+
+
+def lines_of(engagement_id: str) -> dict[str, str]:
+    """Facility -> the key of the line its record sits on."""
+
+    tree = call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()
+    return {n["line"]["facility_id"]: n["line"]["key"] for s in tree["blocks"]["supporting"]["scopes"] for c in s["categories"]
+            for level2 in c["level2s"] for n in level2["lines"] if n["documents"]}
+
+
+def value_totals(engagement_id: str) -> dict[str, int]:
+    return call("GET", f"{BASE}/{engagement_id}/evidence-tree", "a_member").json()["value_totals"]
+
+
+def move(engagement_id: str, source: str, target: str) -> None:
+    moved = call("POST", f"{BASE}/{engagement_id}/documents/{DOC}/placements", "a_member", {"from": source, "to": target})
+    assert moved.status_code == 200, moved.text
+
+
+@pytest.mark.parametrize(("inside", "outside", "quantity"), [("F1", 2, 250), ("F2", 1, 100)])
+def test_a_split_documents_record_is_the_one_outside_block_1_and_only_that_is_accepted(
+        store: FakeStore, inside: str, outside: int, quantity: int) -> None:
+    engagement_id = split_document(store)
+    assert record_of(engagement_id)["other_records"] == [2]
+    move(engagement_id, lines_of(engagement_id)[inside], "block:summary")
+    shown = record_of(engagement_id)
+    assert shown["other_records"] == []
+    assert shown["record"]["quantity"]["number"] == quantity
+    waiting = value_totals(engagement_id)["to_review"]
+    edited = put(engagement_id, {**shown["record"], "description": "One site", "quantity": {"number": 77, "unit": "MMBtu"}})
+    assert edited.status_code == 200, edited.text
+    accepted = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert accepted.status_code == 200 and accepted.json()["accepted"], accepted.text
+    assert record_of(engagement_id)["accepted"] is not None and record_of(engagement_id)["record"]["quantity"]["number"] == 77
+    assert {d["candidate_snapshot"]["record_index"] for d in decisions()} == {outside}
+    counts = value_totals(engagement_id)  # only the record outside Block 1 is counted, and all of it is accepted
+    assert counts["to_review"] == 0 and 0 < counts["accepted"] <= waiting + 1
+    undone = call("POST", url(engagement_id, "/undo-accept"), "a_member")
+    assert undone.status_code == 200 and undone.json()["accepted"] is None
+    assert undone.json()["record"]["description"] == "One site"
+    assert value_totals(engagement_id) == {"accepted": 0, "to_review": waiting}
+    assert {d["candidate_snapshot"]["record_index"] for d in decisions()} == {outside}
+
+
+def test_a_document_that_is_whole_in_block_1_is_still_refused(store: FakeStore) -> None:
+    engagement_id = split_document(store)
+    shown = record_of(engagement_id)["record"]
+    for line in lines_of(engagement_id).values():
+        move(engagement_id, line, "block:summary")
+    for refused in (put(engagement_id, {**shown, "description": "x"}), call("POST", url(engagement_id, "/accept"), "a_member")):
+        assert (refused.status_code, refused.json()["detail"]) == (409, "reference_document")
+    assert decisions() == []
+
+
+def test_a_draft_of_the_record_moved_to_block_1_is_never_accepted_on_the_other(store: FakeStore) -> None:
+    engagement_id = split_document(store)
+    record = record_of(engagement_id)["record"]
+    assert put(engagement_id, {**record, "quantity": {"number": 999, "unit": "MMBtu"}}).status_code == 200
+    kent = lines_of(engagement_id)["F1"]
+    move(engagement_id, kent, "block:summary")
+    assert record_of(engagement_id)["record"]["quantity"]["number"] == 250
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert {(d["candidate_snapshot"]["record_index"], d["decision"]) for d in decisions()} == {(2, "accepted")}
+
+
+def test_a_record_whose_new_facility_is_on_a_line_in_block_1_is_not_accepted(store: FakeStore) -> None:
+    engagement_id = split_document(store)
+    lines = lines_of(engagement_id)
+    move(engagement_id, lines["F1"], "block:summary")
+    shown = record_of(engagement_id)["record"]
+    site = next(r for r in shown["reference"] if r["id"] == "ref-facility_name")
+    moved = {**shown, "reference": [{**r, "value": "Kent Cannery"} if r is site else r for r in shown["reference"]]}
+    assert put(engagement_id, moved).status_code == 200
+    refused = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert (refused.status_code, refused.json()["detail"]) == (409, "reference_document")
+    assert decisions() == []
+
+
+def test_a_decision_taken_back_in_block_1_does_not_refuse_the_accept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a re-read the record of an earlier Accept can sit in Block 1: only what is being saved is refused there."""
+
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from backend.app.api import added_values, evidence_tree
+
+    in_block_1 = SimpleNamespace(fields={"q": SimpleNamespace(each=lambda: [SimpleNamespace(candidate_id="old")])})
+    monkeypatch.setattr(evidence_tree, "_service",
+                        lambda: SimpleNamespace(summary_block_records=lambda *_: [in_block_1]))
+    place = SimpleNamespace(engagement={}, decision={"placements": [{"to": "block:summary"}]})
+
+    def entry(candidate: str, decision: str) -> dict[str, Any]:
+        return {"candidate": {"candidate_id": candidate, "field_name": "activity_quantity"}, "decision": decision,
+                "reviewed_value": None, "reviewed_unit": None, "extra": {}}
+
+    def check(*entries: dict[str, Any]) -> None:
+        added_values._refuse_if_filed_in_summary_block(place, {"document_id": DOC}, [], [], list(entries))  # type: ignore[arg-type]
+
+    check(entry("old", "retracted"), entry("new", "accepted"))
+    with pytest.raises(HTTPException) as refused:
+        check(entry("old", "accepted"))
+    assert refused.value.detail == "reference_document"
+
+
+@pytest.mark.parametrize(("counts", "edit", "mmbtu"), [
+    ("alternate", None, 103.7), ("alternate", {"quantity_second": {"number": "104", "unit": "MMBtu"}}, 104.0),
+    ("primary", None, None), ("primary", {"quantity": {"number": "1,040", "unit": "ccf"}}, None)])
+def test_each_quantity_of_a_bill_with_two_counts_as_it_is_shown(
+        store: FakeStore, counts: str, edit: dict[str, Any] | None, mmbtu: float | None) -> None:
+    """"Usage 1,000 CCF" and "Billed Therms 1,037" (kept as 103.7 MMBtu): an unedited Accept and an edit of each."""
+
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [{**meter(1000, "GM-1", unit="ccf"), "alternate_quantity": (103.7, "MMBtu"),
+                                    "quantity_basis": counts}])
+    record = record_of(engagement_id)["record"]
+    assert (record["quantity"]["number"], record["quantity"]["unit"]) == (1000, "ccf")
+    assert (record["quantity_second"]["number"], record["quantity_second"]["unit"]) == (103.7, "MMBtu")
+    if edit:
+        assert put(engagement_id, {**record, **edit}).status_code == 200
+    accept(engagement_id)
+    tonnes = co2(store, engagement_id)
+    if mmbtu is not None:
+        assert tonnes == pytest.approx(mmbtu * 53.06 / 1000, rel=1e-6)
+    else:  # 0.05444 kg CO2 per scf, 100 scf a ccf
+        assert tonnes == pytest.approx((1040 if edit else 1000) * 100 * 0.05444 / 1000, rel=1e-3)
+
+
+# --- two sites with one name (PRO-121 lists each with its address) -----------------------------------------------------
+MILL, DOCK = "10 Mill Rd, Kent, WA 98032", "5 Dock St, Reno, NV 89501"
+
+
+def twin_sites(store: FakeStore, *addresses: str) -> str:
+    """Two meters of "Kent Cannery" at these addresses, and two facilities with that name."""
+
+    engagement_id = make_engagement()
+    save_facilities(engagement_id, [{"facilityId": f"F-{a[:1]}", "name": f"Kent Cannery ({a})", "address": a, "street": a.split(", ")[0]}
+                                    for a in (MILL, DOCK)])
+    rows_of(store, engagement_id, [{**meter(quantity, f"GM-{n}"), "service_address": address}
+                                   for n, (quantity, address) in enumerate(zip((100, 50), addresses), 1)])
+    return engagement_id
+
+
+def counted_at(engagement_id: str) -> dict[str, float]:
+    """Facility id -> the natural gas counted on its line, as Verification asks for it (the reviewer's moves too)."""
+
+    result = call("GET", f"{BASE}/{engagement_id}/recalculation", "a_member")
+    assert result.status_code == 200, result.text
+    return {line["facility_id"]: line["step1"]["total"]["quantity"] for line in result.json()["calculation_lines"]
+            if line["step1"]["rows"]}
+
+
+def test_a_total_stays_with_its_own_site_when_two_sites_share_a_name(store: FakeStore) -> None:
+    engagement_id = twin_sites(store, DOCK, DOCK)
+    assert record_of(engagement_id)["record"]["quantity"]["number"] == 150
+    assert list(lines_of(engagement_id)) == ["F-5"]
+    accept(engagement_id)
+    assert counted_at(engagement_id) == {"F-5": 150} and co2(store, engagement_id) == total_co2(150)
+    move(engagement_id, lines_of(engagement_id)["F-5"], lines_of(engagement_id)["F-5"].replace("f-5", "f-1"))
+    assert list(lines_of(engagement_id)) == ["F-1"]
+    assert counted_at(engagement_id) == {"F-1": 150} and record_of(engagement_id)["accepted"] is not None
+    undo(engagement_id)
+    assert counted_at(engagement_id) == {} and list(lines_of(engagement_id)) == ["F-1"]
+    accept(engagement_id)
+    assert counted_at(engagement_id) == {"F-1": 150} and co2(store, engagement_id) == total_co2(150)
+
+
+def test_two_sites_with_one_name_are_never_totalled(store: FakeStore) -> None:
+    engagement_id = twin_sites(store, MILL, DOCK)
+    shown = record_of(engagement_id)
+    assert shown["record"]["quantity"]["number"] == 100 and shown["other_records"] == [1]
+    accept(engagement_id)
+    assert counted_at(engagement_id) == {"F-1": 100}
+    accept_values(store, 1)
+    assert counted_at(engagement_id) == {"F-1": 100, "F-5": 50}

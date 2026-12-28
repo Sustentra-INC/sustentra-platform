@@ -123,7 +123,7 @@ def test_certificates_are_spread_over_a_0_percent_facility_with_no_region_too() 
 def test_a_facility_with_no_share_and_no_region_is_not_taken_for_a_0_percent_one() -> None:
     facilities = [{**f, "sharePct": None} if f["name"] == CHI else f for f in SITES]
     response = _run(EQUITY, store=_bills(*ALL_THREE), regions={KC: "NYUP", STL: "RFCE"}, facilities=facilities)
-    assert [n["key"] for n in response["needs_input"] if n["kind"] == "grid_region"] == [CHI]
+    assert [n["key"] for n in response["needs_input"] if n["kind"] == "grid_region"] == ["fac-chi3"]  # PRO-121: by id
     assert response["scope_totals"]["scope2_location"] is None
 
 

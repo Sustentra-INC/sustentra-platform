@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import "../features/s1/styles/sustentra-tokens.css";
 import "../features/s1/styles/s1-workpaper.css";
+import "../features/s1/styles/s1-document-panel.css";
 import "../features/s1/styles/s1-demo-documents.css";
 
 /**

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { IconBuilding, IconPin, IconPlus, IconTrash } from "./icons";
 
@@ -31,21 +31,33 @@ const pct = (n: number) => `${Number(n.toFixed(4))}%`;
 /** The facility's key as the server keys its share (`calculation_lines.facility_anchor_id`): its id, else `name-<slug>`. */
 export function facilityAnchor(f: Pick<FacilityOption, "facilityId" | "name">): string {
   if (f.facilityId) return f.facilityId;
-  const slug = f.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
+  const slug = (f.name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
   return `name-${slug || "none"}`;
+}
+
+const SHOWN_CHARACTERS = 40;
+
+/** "3 rows in Sites.xlsx could not be read: 'As of Right Mall', 'Source: Boise' and 1 more." */
+function unreadNote({ file_name, count, rows }: NonNullable<FacilityList["unread_rows"]>[number]): string {
+  const what = file_name === null ? (count === 1 ? "entry" : "entries") : count === 1 ? "row" : "rows";
+  const shown = rows.map((text) => `'${text.length > SHOWN_CHARACTERS ? `${text.slice(0, SHOWN_CHARACTERS).trimEnd()}…` : text}'`).join(", ");
+  const more = count > rows.length ? ` and ${count - rows.length} more` : "";
+  return `${count} ${what} in ${file_name ?? "the excluded facilities"} could not be read: ${shown}${more}.`;
 }
 
 const OPERATIONAL = "Operational Control";
 const FINANCIAL = "Financial Control";
 
-/** The share under a control approach (Claire, row 6): 0 or 100, or under Financial Control the joint venture's %. A
- *  share the approach does not allow is not read: 100 (the server's `consolidation_basis.effective`). */
+/** The share under a control approach (Claire, row 6): 0 or 100, or under Financial Control the joint venture's %. It is
+ *  100 until another is chosen under this approach (`controlShare`): the Equity Share % is not read. */
 function ControlShare({ facility, approach, label, onChange }: { facility: FacilityOption; approach: string; label: string; onChange: (patch: Partial<FacilityOption>) => void }) {
   const financial = approach === FINANCIAL;
   const venture = facility.jointVenturePct;
   const [marking, setMarking] = useState(false);
-  const isVenture = financial && venture != null && facility.sharePct === venture;
-  const value = marking || (isVenture && venture !== 0 && venture !== 100) ? "jv" : facility.sharePct === 0 ? "0" : "100";
+  const chosen = facility.controlShare?.approach === approach ? facility.controlShare.pct : undefined;
+  const pick = (share: number | undefined) => ({ controlShare: share === undefined || share === 100 ? undefined : { approach, pct: share } });
+  const isVenture = financial && venture != null && chosen === venture;
+  const value = marking || (isVenture && venture !== 0 && venture !== 100) ? "jv" : chosen === 0 ? "0" : "100";
   return (
     <>
       <Dropdown
@@ -53,8 +65,8 @@ function ControlShare({ facility, approach, label, onChange }: { facility: Facil
         value={value}
         onChange={(v) => {
           setMarking(v === "jv");
-          if (v !== "jv") onChange({ sharePct: Number(v) });
-          else if (venture != null) onChange({ sharePct: venture });
+          if (v !== "jv") onChange(pick(Number(v)));
+          else if (venture != null) onChange(pick(venture));
         }}
         options={[
           { value: "100", label: "100%" },
@@ -75,7 +87,7 @@ function ControlShare({ facility, approach, label, onChange }: { facility: Facil
             const n = e.target.value === "" ? undefined : Number(e.target.value);
             const next = n !== undefined && Number.isFinite(n) ? n : undefined;
             setMarking(true);
-            onChange({ jointVenturePct: next, sharePct: next });
+            onChange({ jointVenturePct: next, ...pick(next) });
           }}
         />
       ) : null}
@@ -131,13 +143,35 @@ export function FacilitiesEditor({
     onChange(pending ? { ...engagement, facilityDraft: { signature: list.signature, facilities: next, removed: gone } } : { ...engagement, facilities: next });
   // The new facility's name field takes the cursor.
   const [added, setAdded] = useState<string | null>(null);
+  // A share box the reviewer has emptied stays empty while they are in it; then a carried share shows again (it counts).
+  const [emptied, setEmptied] = useState<string | null>(null);
   const addFacility = () => {
     const facilityId = newFacilityId();
     setAdded(facilityId);
     set([...facilities, { facilityId, name: "", added: true }]);
   };
-  const patchFacility = (facilityId: string, patch: Partial<FacilityOption>) =>
-    set(facilities.map((f) => (f.facilityId === facilityId ? { ...f, ...patch } : f)));
+  /** A region chosen earlier under Recalculation inputs: it counts, and shows, while the facility has none of its own (the
+   *  server's `electricity.facility_region`). It goes by the facility's id; an older one by its name, which counts only when
+   *  one facility can be meant (the server's `facility_choices.of`). */
+  const chosenRegion = (f: FacilityOption) => {
+    const saved = engagement.recalculation?.grid_regions ?? {};
+    const tidy = (text?: string | null) => (text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+    const stored = engagement.facilities;
+    const alone = stored.filter((o) => tidy(o.name) === tidy(f.name) || tidy(o.name).startsWith(`${tidy(f.name)} (`)).length <= 1 && !stored.some((o) => o.facilityId === f.name);
+    const code = saved[f.facilityId] ?? (alone ? saved[f.name] : undefined);
+    return gridRegions?.find((r) => r.code === code)?.code;
+  };
+  // A facility keeps that region when it is renamed: it becomes its own at the first edit of the name.
+  const renamed = useRef(new Set<string>());
+  const patchFacility = (facilityId: string, patch: Partial<FacilityOption>) => {
+    const keepsRegion = patch.name !== undefined && !renamed.current.has(facilityId);
+    if (keepsRegion) renamed.current.add(facilityId);
+    set(facilities.map((f) => {
+      if (f.facilityId !== facilityId) return f;
+      const region = keepsRegion && !f.gridRegion ? chosenRegion(f) : undefined;
+      return { ...f, ...(region ? { gridRegion: region } : {}), ...patch };
+    }));
+  };
   const removeFacility = (facility: FacilityOption) =>
     set(facilities.filter((f) => f.facilityId !== facility.facilityId), facility.listKey ? [...removed, facility.listKey] : removed);
   const shared = SHOW_FACILITY_ADDRESS_AND_NUMBERS ? sharedNumbers(facilities) : [];
@@ -183,9 +217,9 @@ export function FacilitiesEditor({
                     <span id={`grl-${f.facilityId}`} className="s1-sr-only">Grid region</span>
                     <div className="s1-fac__region-wrap">
                       <Dropdown
-                        value={f.gridRegion ?? ""}
+                        value={f.gridRegion || chosenRegion(f) || ""}
                         onChange={(v) => patchFacility(f.facilityId, { gridRegion: v || undefined })}
-                        options={[{ value: "", label: "Not set" }, ...gridRegions.map((r) => ({ value: r.code, label: `${r.code} · ${r.name}` }))]}
+                        options={[...(chosenRegion(f) ? [] : [{ value: "", label: "Not set" }]), ...gridRegions.map((r) => ({ value: r.code, label: `${r.code} · ${r.name}` }))]}
                         placeholder="Not set"
                         labelId={`grl-${f.facilityId}`}
                       />
@@ -202,8 +236,10 @@ export function FacilitiesEditor({
                         max={100}
                         step="any"
                         aria-label={`${shareHeader}, ${f.name || "facility"}`}
-                        value={f.sharePct ?? ""}
+                        value={f.sharePct ?? (emptied === f.facilityId ? "" : shares?.carried?.[facilityAnchor(f)] ?? "")}
+                        onBlur={() => setEmptied(null)}
                         onChange={(e) => {
+                          setEmptied(e.target.value === "" ? f.facilityId : null);
                           const n = e.target.value === "" ? undefined : Number(e.target.value);
                           patchFacility(f.facilityId, { sharePct: n !== undefined && Number.isFinite(n) ? n : undefined });
                         }}
@@ -247,10 +283,10 @@ export function FacilitiesEditor({
             ))}
           </ul>
         ) : null}
-        {list?.unread ? <span className="s1-muted">{list.unread === 1 ? "1 row" : `${list.unread} rows`} in the company&apos;s documents could not be read.</span> : null}
+        {list?.unread_rows?.map((file, i) => <span className="s1-muted" key={i}>{unreadNote(file)}</span>)}
         {list?.unread_documents?.length ? <span className="s1-muted">{list.unread_documents.join(", ")} could not be read.</span> : null}
         {list?.blocked_by?.length ? (
-          <span className="s1-muted">{list.blocked_by.join(", ")} could not be read. An updated facility list can&apos;t be accepted until it is replaced or set aside.</span>
+          <span className="s1-muted">Replace or set aside {list.blocked_by.join(", ")} to accept the updated facility list.</span>
         ) : null}
         {!facilities.length && list ? <p className="s1-mr-none">Not detected</p> : null}
         <button className="s1-button s1-button--soft s1-people__add" type="button" onClick={addFacility}>
@@ -259,8 +295,6 @@ export function FacilitiesEditor({
         {shares && facilities.length ? (
           shares.state === "no_approach" ? (
             pending ? <span className="s1-muted">Accept the organizational boundary approach first.</span> : null
-          ) : pending && list.too_large ? (
-            <span className="s1-muted">The facility list is over the size limit, so it can&apos;t be accepted.</span>
           ) : !pending && shares.state === "accepted" ? (
             <span className="s1-fac__share-state">Accepted</span>
           ) : onAccept ? (

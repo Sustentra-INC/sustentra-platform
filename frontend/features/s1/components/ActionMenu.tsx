@@ -56,7 +56,9 @@ export function ActionMenu({
       const height = menuRef.current?.offsetHeight ?? 320;
       const width = menuRef.current?.offsetWidth ?? 250;
       const up = box.bottom + height + 8 > window.innerHeight && box.top - height - 8 > 0;
-      setPlace({ top: up ? box.top - height - 4 : box.bottom + 4, left: Math.max(8, box.right - width), up });
+      // Too tall for either side: as low as it fits, so its last entry stays inside the window.
+      const top = up ? box.top - height - 4 : Math.max(8, Math.min(box.bottom + 4, window.innerHeight - height - 8));
+      setPlace({ top, left: Math.max(8, box.right - width), up });
     };
     measure();
     const frame = window.requestAnimationFrame(measure); // again once the menu has its size

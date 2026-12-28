@@ -11,15 +11,16 @@ import pytest
 from openpyxl import load_workbook
 
 from backend.app.reference.emission_factor_loader import Factor
+from backend.app.services import consolidation_basis
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.app.services.workpaper_export_service import build_workbook
-from backend.tests.methodology_gate_support import ef_accepted
+from backend.tests.methodology_gate_support import ef_accepted, gwp_accepted
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
 from backend.tests.services.share_basis import with_equity_shares
 from backend.tests.services.test_calculation_lines import ELEC_KC, ELEC_STL, GAS_KC, KC, STL
 from backend.tests.services.test_calculation_lines import _gas as _gas_record
-from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _diesel_purchase, _own, _refrigerant
 from backend.tests.services.test_thermal import _thermal
 
 HUB, CFR, GREEN_E = "epa_ghg_hub_2025", "epa_40cfr98_subpart_c", "green_e_residual_mix_2025"
@@ -283,6 +284,9 @@ def test_a_share_of_zero_is_zero_where_the_factor_is_unknown() -> None:
     market = response["categories"][MARKET]
     assert market["total_co2e"] == 0 and set(market["total_mass_t"].values()) == {0}
     assert response["scope_totals"]["scope2_market"]["total_co2e"] == 0
+    # nothing is missing from a share of nothing, so no line and no category says the residual mix is
+    assert "no_residual_mix_factor" not in market["flags"]
+    assert not [ln for ln in market["lines"] if "no_residual_mix_factor" in ln["flags"]]
 
 
 def test_a_line_no_run_of_which_could_be_calculated_shows_no_figure_and_moves_no_total() -> None:
@@ -298,3 +302,152 @@ def test_a_line_no_run_of_which_could_be_calculated_shows_no_figure_and_moves_no
     assert set(line["results"]["mass_t"].values()) == {None}
     assert response["scope_totals"]["scope1"]["total_co2e"] == before["scope_totals"]["scope1"]["total_co2e"]
     assert response["rollup"]["nodes"]["scope1_total"]["status"] == "partial"
+
+
+# --- a category worked beside a held one, and a facility with no share ----------------------------------------------
+def _picked(line: str, source: str) -> dict:
+    return event(line, "choice|ef_source|", "edited", source)
+
+
+def _thermal_on_subpart_c(energy: str, shares: dict[str, float] | None = None, amount: float = 1250,
+                          unit: str = "MMBtu") -> dict:
+    """Electricity picked on the Hub at both facilities; the thermal bill, at Kansas City, on Subpart C."""
+
+    store = mixed_store()
+    store.add_document(*_steam(energy, amount, unit))
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "methodology_ef_sources": ef_accepted(s2=(HUB, CFR)),
+                  "settings": {"facilities": [KC, STL], "recalculation": {"grid_regions": REGIONS}}}
+    if shares is not None:
+        engagement = with_equity_shares(engagement, shares)
+    line = f"s2:purchased_energy:{'steam' if energy == 'steam' else 'heating'}:fac-kc01"
+    decisions = [_picked(ELEC_KC, HUB), _picked(ELEC_STL, HUB), _picked(line, CFR)]
+    return EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, None, line_decisions=decisions)
+
+
+def test_a_category_worked_beside_a_held_one_keeps_its_own_figure() -> None:
+    response = _thermal_on_subpart_c("hot_water")
+    nodes = response["rollup"]["nodes"]
+    assert nodes["purchased_electricity_total"]["co2e_t"] == pytest.approx(348.14798, abs=1e-5)
+    assert nodes["purchased_electricity_market_total"]["co2e_t"] == pytest.approx(348.14798, abs=1e-5)
+    for unbuilt in ("process_total", "agricultural_total", "purchased_cooling_total", "purchased_cooling_market_total"):
+        assert nodes[unbuilt]["status"] == "not_available", unbuilt
+        assert nodes[unbuilt].get("reason") is None, unbuilt
+    for held in ("purchased_heating_total", "scope2_location_total", "scope2_co2", "inventory_location_total"):
+        assert nodes[held]["co2e_t"] is None, held
+    out = next(o for o in response["rollup"]["final_outputs"] if o["key"] == "purchased_electricity_total")
+    assert out["recalculated"] == pytest.approx(348.14798, abs=1e-5)
+
+
+@pytest.mark.parametrize("amount,unit", [(1250, "MMBtu"), (5000, "lb")], ids=["energy", "weight_no_heat_content"])
+def test_a_missing_factor_at_a_facility_with_no_share_holds_nothing(amount: float, unit: str) -> None:
+    response = _thermal_on_subpart_c("steam", {"fac-kc01": 0.0}, amount, unit)
+    for basis in ("location", "market"):
+        assert response["scope_totals"][f"scope2_{basis}"]["total_co2e"] == pytest.approx(216.66246, abs=1e-5)
+        assert response["rollup"]["nodes"][f"scope2_{basis}_total"]["co2e_t"] == pytest.approx(216.66246, abs=1e-5)
+    assert not response["methodology_gate"]["categories"]
+
+
+def test_the_working_sheet_and_the_blend_note_never_print_a_figure_that_is_not_there(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    _fixture_residual(monkeypatch, {"CO2": Factor(1000.0, "lb per MWh", "fixture")})
+    response = run(mixed_store(), s2=(HUB, GREEN_E))
+    book = load_workbook(BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=response,
+                                                register={}, items=[], exported_by="x")))
+    inputs = [str(row[4]) for row in book["Working"].iter_rows(min_row=2, values_only=True)]
+    assert any("not available" in text for text in inputs)
+    assert not [text for text in inputs if "None" in text or "nan t" in text]
+    outcomes = {row[1]: row[7] for row in book["Data points"].iter_rows(min_row=2, values_only=True)}
+    assert outcomes["Scope 1 HFCs"].startswith("Not compared: per-gas HFC, PFC and SF6 totals are not compared yet.")
+
+
+@pytest.mark.parametrize("s1,counts", [((HUB,), True), ((), False)], ids=["total_shown", "total_empty"])
+def test_an_unsplit_blend_says_it_counts_only_where_the_total_has_a_figure(s1: tuple[str, ...],
+                                                                           counts: bool) -> None:
+    store = mixed_store()
+    store.add_document("REF", "CT-S1-REFRSVC", [
+        {**_refrigerant("R-454B", "2025-01-22", added=45), "facility_name": (KC["name"], None)}])
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "methodology_gwp": gwp_accepted("AR4"), "methodology_ef_sources": ef_accepted(s1=s1),
+                  "settings": {"facilities": [KC, STL], "recalculation": {
+                      "grid_regions": REGIONS, "vehicle_groups": [GROUP_ROAD],
+                      "refrigerant_gwps": {"R-454B": {"value": 500, "gwp_set": "AR4"}}}}}
+    response = EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
+    book = load_workbook(BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=response,
+                                                register={}, items=[], exported_by="x")))
+    text = " ".join(str(cell) for name in ("Roll-up", "Categories")
+                    for row in book[name].iter_rows(values_only=True) for cell in row if cell)
+    assert "so its split into the seven gases is open." in text
+    assert ("It still counts in the totals." in text) is counts
+
+
+@pytest.mark.parametrize("named", ["printed_on_the_record", "set_on_the_document"])
+def test_a_vehicle_group_line_counts_in_full_whatever_facility_its_record_names(named: str) -> None:
+    """Diesel on a vehicle group's line at a 0% facility is counted at 100%: without its factor Scope 1 is unknown."""
+
+    store = FakeStore()
+    diesel = _diesel_purchase(600)
+    if named == "printed_on_the_record":
+        diesel = {**diesel, "facility_name": (KC["name"], None)}
+    store.add_document("FLEET", "CT-S1-MOBFUEL", [diesel])
+    store.add_document("GAS", "CT-S1-FUELQTY", [_gas_record(1000, plant=STL["name"])])
+    documents = ({"FLEET": {"documentId": "FLEET", "facilityId": "fac-kc01", "note": "x"}}
+                 if named == "set_on_the_document" else None)
+    engagement = with_equity_shares({
+        "id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+        "methodology_ef_sources": ef_accepted(s1=(CFR,)),
+        "settings": {"facilities": [KC, STL], "recalculation": {
+            "grid_regions": REGIONS, "vehicle_groups": [GROUP_ROAD]}}}, {"fac-kc01": 0.0})
+    response = EngagementRecalculationService(store, store, store).recalculate(engagement, _own, documents)
+    assert response["rollup"]["nodes"]["scope1_total"]["co2e_t"] is None
+    assert response["scope_totals"]["scope1"] is None or response["scope_totals"]["scope1"]["total_co2e"] is None
+
+
+def _held_scope_1(unmapped: bool = False) -> dict:
+    """Fuel oil on Subpart C (no factor for it) beside natural gas worked on the Hub."""
+
+    store = mixed_store()
+    store.add_document("OIL", "CT-S1-FUELQTY", [
+        {**_gas_record(1000, fuel="Distillate Fuel Oil No. 2"), "activity_quantity": (1000, "gal"),
+         "activity_unit": ("gal", None)}])
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "methodology_ef_sources": ef_accepted(s1=(CFR, HUB)),
+                  "settings": {"facilities": [KC, STL], "recalculation": {
+                      "grid_regions": REGIONS, "vehicle_groups": [GROUP_ROAD]}}}
+    if unmapped:  # Equity Share, and no share entered for the facility the fuel oil is at
+        engagement = with_equity_shares(engagement, {})
+        engagement[consolidation_basis.ATTACHED]["facility_shares"].pop("fac-kc01")
+    decisions = [_picked("s1:stationary:distillate-fuel-oil-no-2:fac-kc01", CFR), _picked(GAS_KC, HUB),
+                 _picked("s1:stationary:natural-gas:fac-stl2", HUB), _picked("s1:mobile:diesel-fuel:vg-heavy-trucks", HUB)]
+    return EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, None, line_decisions=decisions)
+
+
+@pytest.mark.parametrize("unmapped", [False, True], ids=["no_approach", "share_unmapped"])
+def test_a_held_category_keeps_no_figure_of_its_own(unmapped: bool) -> None:
+    """Its natural gas is worked, its fuel oil is not. An unmapped share is not a 0% share."""
+
+    response = _held_scope_1(unmapped)
+    for held in ("stationary_combustion_total", "scope1_total"):
+        node = response["rollup"]["nodes"][held]
+        assert (node["co2e_t"], node["status"], node["reason"]) == (None, "incomplete", "factor_not_available"), held
+    assert response["methodology_gate"]["categories"]["stationary_combustion"]["reason"] == "factor_not_available"
+
+
+def test_a_scope_that_also_waits_for_methodology_review_keeps_no_worked_category() -> None:
+    store = mixed_store()
+    store.add_document(*_steam())
+    store.add_document("HOT", *_steam("hot_water", 100)[1:])
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "methodology_ef_sources": ef_accepted(s2=(HUB, "egrid_2023", CFR)),
+                  "settings": {"facilities": [KC, STL], "recalculation": {"grid_regions": REGIONS}}}
+    decisions = [_picked("s2:purchased_energy:steam:fac-kc01", HUB),
+                 _picked("s2:purchased_energy:heating:fac-kc01", CFR)]  # electricity: two tables, none picked
+    response = EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, None, line_decisions=decisions)
+    worked = [ln for ln in response["calculation_lines"] if ":steam:" in ln["key"]]
+    assert worked and worked[0]["results"]["total_co2e_t"] > 0  # steam itself is worked
+    gate = response["methodology_gate"]["categories"]
+    assert {c["reason"] for c in gate.values()} == {"methodology_not_accepted", "factor_not_available"}
+    assert response["rollup"]["nodes"]["purchased_steam_total"]["co2e_t"] is None

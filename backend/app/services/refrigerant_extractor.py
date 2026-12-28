@@ -32,7 +32,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from backend.app.domain.refrigerants import Mass, Refrigerant, find_refrigerant, mass_unit, parse_mass
+from backend.app.domain.refrigerants import Mass, Refrigerant, find_refrigerant, is_mixture, mass_unit, parse_mass, read_refrigerant
 from backend.app.services.stationary_combustion_extractor import (
     _ALL_LABELS as _BASE_LABELS,
 )
@@ -580,6 +580,8 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         if gas_cell is None:
             return None
         gas = find_refrigerant(gas_cell.text)
+        if gas is not None and is_mixture(gas_cell.text):
+            gas = read_refrigerant(gas_cell.text)
         if gas is None:
             return None
         unit_cell = cell("unit")
@@ -866,6 +868,8 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         record = ServiceRecord(refrigerant=None)
         if gas_loc is not None:
             found_gas = find_refrigerant(gas_loc.raw)
+            if found_gas is not None and is_mixture(gas_loc.raw):
+                found_gas = read_refrigerant(gas_loc.raw)
             record.refrigerant = (gas_loc, found_gas) if found_gas is not None else None
         for name, groups in (("added", ADDED_LABELS), ("recovered", RECOVERED_LABELS),
                              ("capacity", CAPACITY_LABELS)):

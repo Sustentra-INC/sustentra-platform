@@ -92,20 +92,19 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
 };
 
 /** Live data: what each page does, without figures (the page itself shows them). */
-const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> = {
+export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> = {
   dashboard: {
     title: "The dashboard shows this engagement as it stands.",
     points: [
-      "Documents held, values reviewed, open requests and checks ready come from the engagement's own records.",
-      "Recalculated emissions by category use reviewed values only, on the 2025 GHG Emission Factors Hub.",
-      "The phase tracker shows how far Engagement setup, evidence intake, review and verification have got.",
+      "Evidence intake, Review and Assessment show how far this engagement has got, from its own records; Opinion says Not issued.",
+      "Below them is what needs you and the requests waiting on the client, each with a link to its page.",
     ],
   },
   setup: {
     title: "Engagement setup defines what the engagement covers.",
     points: [
       "Records count with their full stated quantity, including a bill that crosses the reporting period or falls outside it.",
-      "Each facility can carry its address and eGRID subregion; bills are matched to facilities by name or address.",
+      "Facilities, each with its address and eGRID subregion, are on Methodology review; bills are matched to them by name or address.",
       "The materiality threshold is the tolerance used on Verification.",
     ],
   },
@@ -121,20 +120,20 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
   evidence: {
     title: "Supporting documents holds every document.",
     points: [
-      "Grouped by facility and document type, with what was read from each document.",
+      "Shown by scope, category, fuel and calculation line, with what was read from each document.",
       "Set a document's facility or type, withdraw it, mark it as a duplicate or superseded: these decisions change what is counted.",
-      "Open a document in Extraction review to accept, correct or enter its values.",
+      "Open a document from Supporting documents to accept, correct or enter its values.",
     ],
   },
   requests: {
     title: "Requests are the asks to the client.",
     points: [
       "Each request records what is asked, who raised it and when.",
-      "Nothing is sent from the product: copy the message or open it in your mail.",
+      "Tick the contacts and press Send, and Sustentra emails them your message; or copy the message or open it in your mail.",
     ],
   },
   coverage: {
-    title: "Check coverage shows what the recalculation could and could not check.",
+    title: "Coverage checks show what the recalculation could and could not check.",
     points: [
       "Each row says whether its inputs are present, missing (and which), not applicable, or out of scope.",
       "It restates the recalculation's own result; nothing on it is assumed.",
@@ -144,9 +143,10 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     title: "Verification compares each reported data point with its recalculated value.",
     points: [
       "Recalculation uses reviewed values only, following the equations in the GHG Required Data workbook.",
-      "Held is within the materiality tolerance, Exception exceeds it, Could not check means a reported value, a review or an input is missing.",
-      "Show working lists the formula, each input with its source document, and each factor with its EPA table and row.",
-      "Recalculation inputs (at the top) takes grid regions, fuel choices, certificates, refrigerant GWPs and the reported values.",
+      "Each scope total that can be compared says above materiality, below materiality or agrees. Not entered: the client's reported figure has not been entered. Incomplete: evidence is still open, or a category is not in scope, so the total is not compared. Not in scope: left out in Engagement setup. Not calculated yet: Sustentra does not calculate it yet.",
+      "Open a row to see its calculation: the formula, each input with its source document, and each factor with its EPA table and row.",
+      "Grid regions are set on each facility and the GWP set on Methodology review; vehicle groups are in Engagement setup.",
+      "A fuel choice, refrigerant GWP, steam heat content, renewable energy certificates or a missing reported total is entered beside the Verification row that needs it.",
     ],
   },
   output: {
@@ -158,26 +158,26 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
   },
 };
 
-const LIVE_KB: { keys: string[]; answer: string }[] = [
+export const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["materiality", "misstatement", "threshold", "tolerance"],
     answer:
-      "The materiality threshold comes from Engagement setup. Each reported data point is compared with its recalculated value: a difference within the threshold is Held, beyond it is an Exception. The tiles on Verification add up the identified and uncorrected misstatement on the Scope 1 and Scope 2 (location-based) totals. While anything is awaiting review or an input, the conclusion stays provisional.",
+      "The materiality threshold comes from Engagement setup. On Verification each recalculated value is compared with the reported one, and each scope total is marked above materiality or below materiality.",
   },
   {
     keys: ["emission factor", "factor", "egrid", "epa", "gwp"],
     answer:
-      "Factors come from the emission factor source accepted on Methodology review for each scope, and GWPs from the GWP set accepted there. Show working names the table and row of every factor used.",
+      "Factors come from the emission factor source accepted on Methodology review for each scope, and GWPs from the GWP set accepted there. A row's calculation on Verification names the table and row of every factor used.",
   },
   {
     keys: ["scope 2", "location", "market", "location-based", "market-based", "electricity", "certificate"],
     answer:
-      "Scope 2 is purchased electricity, reported two ways. Location-based multiplies each facility's MWh by its eGRID subregion factor. Market-based first applies the renewable energy certificates entered under Recalculation inputs, then the same factors to the electricity they do not cover.",
+      "Scope 2 is purchased electricity, reported two ways. Location-based multiplies each facility's MWh by its eGRID subregion factor. Market-based first applies the renewable energy certificates entered beside the market-based electricity row on Verification, then the same factors to the electricity they do not cover.",
   },
   {
     keys: ["scope 1", "combustion", "gas", "diesel", "fuel", "vehicle"],
     answer:
-      "Scope 1 is direct emissions. Fuel burned on site and vehicle fuel are recalculated from reviewed bills and fuel records; refrigerants and fire-suppression gases from reviewed service records. Vehicle CH₄ and N₂O are added once you enter vehicle groups under Recalculation inputs: on-road vehicles by distance and model year, non-road equipment by the fuel it used. Process emissions are not recalculated yet.",
+      "Scope 1 is direct emissions. Fuel burned on site and vehicle fuel are recalculated from reviewed bills and fuel records; refrigerants and fire-suppression gases from reviewed service records. Vehicle CH₄ and N₂O are added once you enter vehicle groups in Engagement setup: on-road vehicles by distance and model year, non-road equipment by the fuel it used. Process emissions are not recalculated yet.",
   },
   {
     keys: ["refrigerant", "fugitive", "hfc", "r-22", "r-410a", "fire suppression"],
@@ -188,17 +188,17 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
     keys: COVERAGE_KEYS,
     answer: !SHOW_COVERAGE
       ? COVERAGE_HIDDEN_ANSWER
-      : "Check coverage shows, for each part of the recalculation, whether its inputs are present, missing (and which ones), not applicable, or out of scope. It restates the recalculation's own result.",
+      : "Coverage checks show, for each part of the recalculation, whether its inputs are present, missing (and which ones), not applicable, or out of scope. It restates the recalculation's own result.",
   },
   {
     keys: ["held", "exception", "could not check", "outcome", "out of scope"],
     answer:
-      "Held: the recalculated value is within the materiality tolerance of the reported one. Exception: it is beyond it. Could not check: the reported value is not entered, a value is awaiting review, or an input is missing. Out of scope: not recalculated yet.",
+      "Each scope total that can be compared says above materiality, below materiality or agrees. Not entered: the client's reported figure has not been entered. Incomplete: evidence is still open, or a category is not in scope, so the total is not compared. Not in scope: left out in Engagement setup. Not calculated yet: Sustentra does not calculate it yet.",
   },
   {
     keys: ["highlight", "extraction", "document", "cross-check", "cross check", "source", "review", "accept"],
     answer:
-      "In Extraction review each value shows where it was read on the page. Accept it, correct it, or enter it when the extractor did not find it. Only accepted or corrected values reach the numbers.",
+      "On a document opened from Supporting documents, each value shows where it was read on the page. Accept it, correct it, or enter it when the extractor did not find it. Only accepted or corrected values reach the numbers.",
   },
   {
     keys: ["period", "prorate", "prorated", "outside"],
@@ -208,12 +208,12 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["withdraw", "duplicate", "supersede", "left out"],
     answer:
-      "In Supporting documents you can withdraw a document, mark it as a duplicate, or say a newer one supersedes it. Those documents are left out of the numbers and listed with the reason under Recalculation inputs.",
+      "In Supporting documents you can withdraw a document, mark it as a duplicate, or say a newer one supersedes it. Those documents are left out of the numbers and listed with the reason under Excluded documents in Supporting documents.",
   },
   {
     keys: ["requests", "request", "email", "client ask"],
     answer:
-      "Requests are the asks to the client, each with who raised it and when. Nothing sends from the product: copy the message or open it in your mail.",
+      "Requests are the asks to the client, each with who raised it and when. Tick the contacts and press Send, and Sustentra emails them your message; or copy the message or open it in your mail.",
   },
   {
     keys: ["excel", "export", "download", "workpaper"],

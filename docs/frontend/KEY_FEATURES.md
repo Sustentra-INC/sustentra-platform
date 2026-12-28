@@ -15,7 +15,38 @@ Line format (the script reads it, so keep it exact):
 Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the screens on staging
 `fc5f4915`. Removing a line needs the same sign-off as removing the feature (MASTER.md, rule 1).
 
-## Extraction review and the page view
+## Document panel (Document review)
+
+- Opens over the tree as a panel; Escape closes it and the focus goes back to the row — `frontend/features/s1/tests/documentPanel.test.tsx` › "takes the focus, is not modal, closes on Escape and gives the focus back to the row"
+- The record in the sheet's fields, then Reference information — `frontend/features/s1/tests/documentPanel.test.tsx` › "shows the sheet's fields: Level 2 with no label on screen, period, quantity and unit, then reference information"
+- One Accept for the document, stamped with initials and the time; Undo accept — `frontend/features/s1/tests/documentPanel.test.tsx` › "accepts with one click: the stamp has initials and the time, and Undo accept takes it back"
+- A required field left empty stops Accept and turns red — `frontend/features/s1/tests/documentPanel.test.tsx` › "does not accept with a required field empty: it turns red and takes the focus"
+- An edit takes the accept back and saves by itself — `frontend/features/s1/tests/documentPanel.test.tsx` › "an edit un-accepts at once and saves by itself, keeping what was typed"
+- Undo and redo — `frontend/features/s1/tests/documentPanel.test.tsx` › "undoes and redoes, from the buttons and the keyboard; typing on is one step"
+- Add a value, a description, reference information — `frontend/features/s1/tests/documentPanel.test.tsx` › "adds a description and reference information of the reviewer's own"
+- A failed save keeps the text and can be tried again — `frontend/features/s1/tests/documentPanel.test.tsx` › "a failed save says so, keeps the text, and Retry saves it"
+- Two people changed the same field: the reviewer chooses — `frontend/features/s1/tests/documentPanel.test.tsx` › "both changed the same field: the reviewer chooses, and theirs is one Undo away"
+- A field circles where it was read; a highlight goes to its field — `frontend/features/s1/tests/documentPanel.test.tsx` › "a field circles where it was read, number and unit both; a highlight goes to its field"
+- What Sustentra's AI read differently, under the field, until the field holds it — `frontend/features/s1/tests/documentPanel.test.tsx` › "says what the other reader read, until the box holds it"
+- A suggested value, an estimated reading and a warning, under the field — `frontend/features/s1/tests/documentPanel.test.tsx` › "marks what the AI suggested, an estimated reading and a warning, while the box holds what was read"
+- A warning with no field, and the suggested type, at the top of the Record box — `frontend/features/s1/tests/documentPanel.test.tsx` › "puts a warning with no field at the top of the Record box, named, and nothing for a value taken out of the record"
+- A bill with two quantities: choose the one that counts — `frontend/features/s1/tests/documentPanel.test.tsx` › "asks which of two printed quantities counts, and saves the choice"
+- Select words or draw a box in the document to fill a field — `frontend/features/s1/tests/documentPanel.test.tsx` › "a box drawn on a scan offers Record and Reference information, and links the place"
+- A document with several records: the others are reviewed one by one — `frontend/features/s1/tests/documentPanel.test.tsx` › "the record is the first one's, as the server says; the others are reviewed one by one, and named"
+- Accept stops when a colleague's change came in, shows it, and is pressed again — `frontend/features/s1/tests/documentPanel.test.tsx` › "Accept stops when saving first took in a colleague's change: it shows, and Accept is pressed again"
+- Leaving with something typed asks first, from the side menu, another document, another engagement and Sign out — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "the side menu asks first; Go back stays with the text, Close without saving leaves"
+- A correction being typed in the value by value review asks too — `frontend/features/s1/tests/documentPanel.test.tsx` › "closing with a correction typed asks; Go back keeps it, Close without saving closes"
+- A session that ends says the last change wasn't saved — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "says the last change wasn't saved, and keeps nothing of it"
+- A correction that fails after its document was left is said, with the document's name — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "a correction is said to be lost, by its document's name"
+- An Undo accept that fails after its document was left is said — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "an Undo accept is said"
+- A save that got no answer is never said to have failed — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "with no answer, nothing is said to have failed: a correction, an Accept and the last save"
+- A session that ends before a save is answered says it may not have been saved — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "a session that ends before a save is answered says it may not have been saved"
+- A field that blocks the save is named — `frontend/features/s1/tests/documentPanel.test.tsx` › "a credit read from the document saves, and a field that blocks the save is named"
+- Why the quantity of several records is empty — `frontend/features/s1/tests/documentPanel.test.tsx` › "says why the quantity of several records is empty, until it is filled in"
+- The selection menu stays on the screen — `frontend/features/s1/tests/documentRecordForm.test.ts` › "stays on the screen: it flips, and scrolls when it is taller than the room"
+- A document split between Block 1 and a line opens with the record on the line only — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "opens with its record; one that is in Block 1 whole does not"
+
+## Value by value review and the page view
 
 - Yellow highlights on the page, coloured by review state, the selected one ringed — `frontend/features/s1/tests/highlightStates.test.tsx` › "are drawn by review state, the selected one ringed, with no separate amber box"
 - Click a box on the page to pick its value — `frontend/features/s1/tests/pageMarks.test.tsx` › "draws a box for every value on the page and picks the one clicked"
@@ -37,7 +68,6 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Who did it: Read by AI, Checked by system, a person — `frontend/features/s1/tests/provenanceLabels.test.tsx` › "reads Read by AI, Checked by system, and a person's action with their name"
 - Accept all names a value Sustentra's AI read differently and counts it as needing a look — `frontend/features/s1/tests/feBackupA.test.tsx` › "counts ai_disagrees among the values that need a look, and names what the AI read"
 - Accept all on a document — `frontend/features/s1/tests/acceptAll.test.tsx` › "counts from the preview, lists its fields, sends one POST with that count, and records each accept"
-- Fold the document list and the review panel to their edge, and bring them back; the choice is remembered per person — `frontend/features/s1/tests/reviewPanes.test.tsx` › "remembers the choice for the signed-in person, and opens with it next time"
 - Keyboard ↑/↓ through the values — `frontend/features/s1/tests/keyboardNavigation.test.ts` › "moves down without passing the final row"
 - Page filter chips — no test yet
 - Document-only view for a summary document — `frontend/features/s1/tests/summaryBlockReview.test.tsx` › "opens document-only with the summary note, and offers no values to accept"
@@ -52,19 +82,22 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - A document type the contract names shows by its name, never "Unmapped document type" — `frontend/features/s1/tests/copyCompliance.test.ts` › "names every document type the contract names, and prefers the server's name"
 - "New fuel" is offered in every category except a locked one — `frontend/features/s1/tests/evidenceTree.test.tsx` › "offers no New fuel in a locked category, and still offers it in the others"
 - Add to requests offers "replace document" first for a document dated before the engagement's own reporting period — `frontend/features/s1/tests/preselectRequestType.test.ts` › "offers replace document only when the document is dated before the engagement's reporting period"
-- Open a document from the tree — `frontend/features/s1/tests/evidenceTree.test.tsx` › "opens a document in the extraction review"
+- Open a document from the tree — `frontend/features/s1/tests/evidenceTree.test.tsx` › "opens a document from its row, for the line the row sits on"
 - Move a document, asked first when it changes a calculation — `frontend/features/s1/tests/evidenceTree.test.tsx` › "asks before a move that changes a calculation, then saves it once"
 - A moved document is read again with its line — `frontend/features/s1/tests/rereadOnMove.test.tsx` › "saves the move, then queues the read with the line's type, and shows Re-reading as <type>… until it ends"
 - Move and New fuel dialogs — `frontend/features/s1/tests/evidenceTree.test.tsx` › "draws the Move and New fuel dialogs as it always has"
 - Withdraw a document, only after confirming — `frontend/features/s1/tests/withdrawDialog.test.tsx` › "withdraws only after Withdraw is clicked in the window"
 - Documents that arrived from requests are listed while values wait — `frontend/features/s1/tests/supportingArrivals.test.tsx` › "lists a document from a request while values wait, newest first"
-- Documents list (By document type) with its filters — no test yet
+- Supporting documents filters (page counts, facility) — no test yet
 - Upload: the file picker offers only what can be read — `frontend/features/s1/tests/uploadDialog.test.tsx` › "lets the file picker offer only what can be read"
 - Upload: the accepted extensions match the upload route — `frontend/features/s1/tests/uploadTypes.test.ts` › "accepts exactly the extensions the upload route accepts"
 - Upload: a retry stores one document — `frontend/features/s1/tests/uploadResilience.test.tsx` › "sends the same upload id on a retry of the same file, so one document is stored"
 
 ## Data point review (line schedule)
 
+- Accepted values in the sheet's columns — `frontend/features/s1/tests/acceptedValuesTable.test.tsx` › "has the sheet's columns; Other values and Description only when a row has one"
+- Each value opens the document at that value — `frontend/features/s1/tests/acceptedValuesTable.test.tsx` › "each value opens the document at that value, and the file icon opens the file"
+- Who accepted it, by initials, never an email — `frontend/features/s1/tests/acceptedValuesTable.test.tsx` › "says who accepted it on hover and to the keyboard: initials, never an email"
 - An accepted value whose record still waits on a field is listed, "Not counted yet — waiting on <field>" — `frontend/features/s1/tests/evidenceTree.test.tsx` › "lists an accepted value whose record still waits on a field, as Not counted yet"
 - A record with no accepted service period shows the red dot "No service period: check the bill's dates", on Data point review and Step 1 — `frontend/features/s1/tests/feBackupA.test.tsx` › "shows the words for a record with no accepted service period, and nothing otherwise"
 - Opening a line's schedule from a link — `frontend/features/s1/tests/scheduleDeepLink.test.tsx` › "waits for the workspace, then shows the schedule, never Evidence"

@@ -1,8 +1,9 @@
 "use client";
 
-import { Fragment, useContext, useState, type ReactNode } from "react";
+import { Fragment, useContext, useRef, useState, type ReactNode } from "react";
 
-import { type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation } from "../../api/calcTrace";
+import { decideInput, type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceColumn, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation, type TraceOperator } from "../../api/calcTrace";
+import type { CalcLineFailedRun, CalcLineStep1Row } from "../../api/recalculation";
 import { NoteButton } from "../Notes";
 import { signoffKey } from "../../api/signoffs";
 import { isExamined } from "../../types/verification";
@@ -13,13 +14,15 @@ import { COMPANY_SOURCE_TEXT, CompanyValueControls, useWorkbookReader, WorkbookR
 import { InputActions } from "./InputActions";
 import { LineHistory } from "./LineHistory";
 import { NotAppliedNote, NotAppliedProvider } from "./NotApplied";
+import { Dropdown } from "../Dropdown";
+import { ReasonRow, useTraceActions } from "./TraceActions";
 import { TraceSourceNote } from "./TraceSourceNote";
 import { OperandValue } from "./TracePanel";
-import { differenceText, operandText } from "./format";
+import { alignedDisplay, formatNumber, operandText, periodText, prettyUnit } from "./format";
 
 /**
- * Claire's stationary calculation panel (13 Dec 2026), drawn from a stationary line's trace: Calculation
- * method, Step 1 (record, company values, recomputed), Step 2, Step 3 per gas, Results per gas, the line's
+ * Claire's stationary calculation panel (spec of 24 Dec 2026), drawn from a stationary line's trace: Calculation
+ * method, Step 1 (period, operator, company values, recomputed), Step 2, Step 3 per gas, Results per gas, the line's
  * Total, then Accept and Notes. Every number, difference and source is the backend's (`LineTrace`); nothing is
  * calculated here.
  */
@@ -29,19 +32,52 @@ type Inputs = Record<string, TraceInput>;
 type Side = "company" | "recomputed";
 
 export const DASH = "—";
+/** A figure the accepted source has no factor for: never 0, never a formula with the blank filled in. */
+export const NOT_AVAILABLE = <span className="s1-muted">Not available</span>;
 const GAS_LABEL: Record<string, string> = { CO2: "CO₂", CH4: "CH₄", N2O: "N₂O" };
-/** The order Claire's design lists the gases in. */
-const GAS_ORDER = ["CH4", "N2O", "CO2"];
-const METHOD_EQUATION = "Emissions (mtCO₂e) = Σ per gas [ Fuel × emission factor × GWP ], equation chosen per gas";
+/** The order of the gases in Step 3, Results and the Total (Claire's spec, PRO-108). */
+export const GAS_ORDER = ["CO2", "CH4", "N2O"] as const;
 
-/** The method as the backend names it: its chosen route, with the edition of the factors it cites. */
-function methodLabel(trace: LineTrace): string {
-  const method = (trace.choices ?? []).find((c) => c.id === "method");
-  const option = method?.options.find((o) => o.id === method.chosen);
-  if (!option) return DASH;
-  const cite = option.citation;
-  const source = cite?.citation ?? cite?.dataset;
-  return source ? `${option.label} · ${source}` : option.label;
+/** The Calculation method box, the same on every stationary line: "Fixed value (for now)" (Claire's sheet, row 5). */
+export function CalculationMethod({ aside }: { aside?: ReactNode }) {
+  return (
+    <Section title="Calculation method" aside={aside}>
+      <span className="s1-sp-pill">EPA stationary combustion guidance (2023)</span>
+      <p className="s1-sp-eqline">
+        <span className="s1-sp-pick__label">Equation:</span> <span className="s1-sp-code">Emissions (mtCO₂e) = Σ per gas [ Fuel × emission factor × GWP ], equation chosen per gas</span>
+      </p>
+    </Section>
+  );
+}
+
+/** The equations as the sheet names them (row 12). Eq3 is an option for CO₂ only. */
+export const EQUATION_NAME: Record<string, string> = { eq_1: "Eq1 · Fuel × EF", eq_2: "Eq2 · Fuel × HHV × EF", eq_3: "Eq3 · Fuel × CC × 44/12" };
+const equationChoice = (choice: TraceChoice, gas: string): TraceChoice => ({
+  ...choice,
+  options: choice.options.filter((o) => gas === "CO2" || o.id !== "eq_3" || o.id === choice.chosen).map((o) => ({ ...o, label: EQUATION_NAME[o.id] ?? o.label })),
+});
+
+/** Step 3's unit conversions (row 20): from the emission factor's mass unit to mt. */
+export const MASS_CONVERSION = [
+  { value: "kg", label: "kg → mt · × 0.001" },
+  { value: "g", label: "g → mt · × 0.000001" },
+  { value: "short_ton", label: "short tons → mt · × 0.907185" },
+] as const;
+type MassUnit = (typeof MASS_CONVERSION)[number]["value"];
+const MASS_NAME: Record<MassUnit, string> = { kg: "kg", g: "g", short_ton: "short tons" };
+export const massUnit = (unit: string | undefined): MassUnit | null => MASS_CONVERSION.find((m) => m.value === unit)?.value ?? null;
+
+/** Step 2's units as the sheet writes them (row 10). */
+const UNIT_NAME: Record<string, string> = { therm: "therms", Dth: "dekatherms", MMBtu: "mmBtu", ccf: "CCF", lb: "pounds", metric_ton: "metric tons", short_ton: "short tons" };
+
+/** Step 2's factor in the sheet's words: "therms → mmBtu · × 0.1"; its unit is written "to/from". */
+export function conversionText(operand: Pick<TraceOperand, "value" | "unit"> | undefined): string | undefined {
+  if (!operand || !isNumber(operand.value) || !operand.unit) return undefined;
+  const [to, from] = operand.unit.split("/");
+  const factor = `× ${formatNumber(operand.value, { sig: 6 })}`;
+  if (!from) return undefined;
+  if ((UNIT_NAME[to] ?? to) === (UNIT_NAME[from] ?? from)) return operand.value === 1 ? `No conversion · ${factor}` : factor;
+  return `${UNIT_NAME[from] ?? prettyUnit(from)} → ${UNIT_NAME[to] ?? prettyUnit(to)} · ${factor}`;
 }
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -65,7 +101,7 @@ export interface Col {
   heat?: boolean;
 }
 
-export function EquationTable({ cols, name, wide = false }: { cols: Col[]; name: string; wide?: boolean }) {
+export function EquationTable({ cols, name, even = false }: { cols: Col[]; name: string; /** Equal columns, so the same table drawn once per gas lines up. */ even?: boolean }) {
   const cells = (side: Side) =>
     cols.map((c, i) => (
       <Fragment key={`${side}${i}`}>
@@ -75,7 +111,7 @@ export function EquationTable({ cols, name, wide = false }: { cols: Col[]; name:
     ));
   return (
     <div className="s1-vw-scroll">
-      <table className={`s1-sp-eq${wide ? " s1-sp-eq--wide" : ""}`} aria-label={name}>
+      <table className={`s1-sp-eq${even ? " s1-sp-eq--even" : ""}`} aria-label={name}>
         <thead>
           <tr>
             <th className="s1-sp-sidecol" />
@@ -102,6 +138,15 @@ export function EquationTable({ cols, name, wide = false }: { cols: Col[]; name:
   );
 }
 
+/** Why a line whose records add up to 0 or less is in no total: the sentence the workpaper export has for it. */
+export function NotCounted() {
+  return (
+    <p className="s1-cp-note" role="status">
+      Not counted: the accepted records add up to 0 or less.
+    </p>
+  );
+}
+
 export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="s1-sp-sec" aria-label={title}>
@@ -114,10 +159,10 @@ export function Section({ title, aside, children }: { title: string; aside?: Rea
   );
 }
 
-/** The Notes button of a block, when the backend gives the box a thread. */
-function BlockNotes({ block, name }: { block: TraceBlock | undefined; name: string }) {
-  if (!block?.notes_key) return null;
-  return <NoteButton target={{ type: "calc_box", key: block.notes_key }} name={name} />;
+/** The Notes icon of a box (one per box, at its top right), when the backend gives the box a thread. */
+function BoxNotes({ box, name, onlyWithNotes }: { box: { notes_key?: string | null } | undefined; name: string; /** A part of a box: shown only while it holds notes, so none is lost. */ onlyWithNotes?: boolean }) {
+  if (!box?.notes_key) return null;
+  return <NoteButton target={{ type: "calc_box", key: box.notes_key }} name={name} onlyWithNotes={onlyWithNotes} />;
 }
 
 /* ------------------------------------------ a block as columns ------------------------------------------ */
@@ -127,6 +172,7 @@ const HEADS: Record<string, string> = {
   ef: "Emission factor",
   hhv: "Heat content (HHV)",
   cc: "Carbon content (CC)",
+  co2_per_c: "44/12",
   conversion: "Unit conversion",
   mass: "Mass (mt)",
   gwp: "GWP",
@@ -135,55 +181,106 @@ const HEADS: Record<string, string> = {
 interface Ctx {
   inputs: Inputs;
   onOpenDocument?: OpenDocument;
+  /** Opens the data point review of this line: the source of Step 1's recomputed records. */
+  onOpenRecords?: () => void;
+  /** Part of the line could not be calculated: the worked part is not compared with the company's whole figure. */
+  partial?: boolean;
+}
+
+/** A column as its two cells are written: with the same decimals, where both hold a number in the same unit. */
+function alignedColumn(column: TraceColumn | undefined, a: TraceOperand | undefined, b: TraceOperand | undefined): TraceColumn | undefined {
+  if (!column || !a || !b || a.unit !== b.unit) return column;
+  return { ...column, display: alignedDisplay(column.display, a.value, b.value) };
+}
+
+/** A GWP is a plain number (row 22: no unit). */
+const shownOperand = (operand: TraceOperand): TraceOperand => (operand.column === "gwp" ? { ...operand, unit: undefined } : operand);
+
+/** Step 3's Unit conversion: the option the factor's own mass unit needs. Another one would give a wrong mass, so it can't be picked. */
+function MassConversion({ from, name }: { from: MassUnit; name: string }) {
+  const actions = useTraceActions();
+  return (
+    <Dropdown
+      ariaLabel={name}
+      value={from}
+      disabled={!actions}
+      onChange={() => undefined}
+      options={MASS_CONVERSION.map((m) => ({ ...m, disabled: m.value !== from, description: m.value === from ? undefined : `The emission factor starts from ${MASS_NAME[from]}` }))}
+    />
+  );
+}
+
+/** A working's terms as the sheet writes them, and the mass unit its Unit conversion starts from (null: shown as the trace has it). */
+function termsOf(op: TraceOperation | undefined): { terms: TraceOperation["terms"]; from: MassUnit | null } {
+  const terms = op?.terms ?? [];
+  const unit = terms.find((t) => t.operand.column === "conversion")?.operand.unit;
+  const from = massUnit(unit?.startsWith("t/") ? unit.slice(2) : unit?.endsWith("/t") ? unit.slice(0, -2) : undefined);
+  // Eq3 works through kg and percent on the server; the sheet has one Unit conversion, short tons to mt.
+  const viaKg = terms.some((t) => t.operand.column === "fuel_to_kg" && t.operand.unit === "kg/short_ton") && from === "kg";
+  if (!viaKg) return { terms, from };
+  return { terms: terms.filter((t) => t.operand.column !== "fuel_to_kg" && t.operand.column !== "percent"), from: "short_ton" };
 }
 
 /**
- * A block's working as columns: each term, then its result. The Company cell is "—" where the company gave no
- * working. `heads` replaces the trace's column labels by key.
+ * A block's working as columns: each term, then its result. A side the line has no working for is empty ("—"), except
+ * for the values it does have (`known`, by column), so a line waiting for a source keeps its columns. `heads` replaces the
+ * trace's column labels by key. A difference goes on the result only (the sheet's "on outputs only").
  */
-function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = HEADS): Col[] {
-  const shape = block.recomputed ?? block.company;
-  if (!shape) return [];
+function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = HEADS, known: Record<string, ReactNode> = {}): Col[] {
   const columns = new Map(block.columns.map((c) => [c.key, c]));
   const companyHasValue = hasValue(block.company);
   const head = (key: string) => heads[key] ?? columns.get(key)?.label ?? key;
-  const cell = (side: Side, op: TraceOperation | undefined, operand: TraceOperand | undefined, isResult: boolean): ReactNode => {
-    if (!op || !operand) return side === "company" ? DASH : <em className="s1-muted">Awaiting review</em>;
+  const sides = { company: termsOf(block.company), recomputed: termsOf(block.recomputed) };
+  const other = (side: Side, key: string, isResult: boolean) => {
+    const opposite = side === "company" ? "recomputed" : "company";
+    return isResult ? block[opposite]?.result : sides[opposite].terms.find((t) => t.operand.column === key)?.operand;
+  };
+  const cell = (side: Side, key: string, operand: TraceOperand | undefined, isResult: boolean): ReactNode => {
+    if (!operand) return side === "recomputed" ? (known[key] ?? DASH) : DASH;
+    const { from } = sides[side];
+    if (key === "conversion" && from) return side === "recomputed" ? <MassConversion from={from} name={`Unit conversion · ${block.label}`} /> : MASS_CONVERSION.find((m) => m.value === from)?.label;
     return (
       <OperandValue
-        operand={operand}
-        column={columns.get(operand.column)}
+        operand={shownOperand(operand)}
+        text={key === "factor" ? conversionText(operand) : key === "co2_per_c" ? "44/12" : undefined}
+        column={alignedColumn(columns.get(operand.column), operand, other(side, key, isResult))}
         side={side}
         inputs={ctx.inputs}
-        withDifference={side === "recomputed" && companyHasValue}
+        withDifference={side === "recomputed" && companyHasValue && !ctx.partial}
         isResult={isResult}
-        allDifferences
+        empty={DASH}
         onOpenDocument={ctx.onOpenDocument}
       />
     );
   };
-  const single = isSingle(shape);
+  // The columns are the recomputed working's; the company's, where it has a term more (it used a heat content).
+  const theirs = sides.company.terms.length > sides.recomputed.terms.length;
+  const op = theirs ? block.company : (block.recomputed ?? block.company);
+  const shape = op ? termsOf(op) : null;
+  const termOf = (side: Side, key: string) => sides[side].terms.find((t) => t.operand.column === key)?.operand;
+  const terms = op ? shape!.terms.map((t) => ({ key: t.operand.column, op: t.operand.column === "conversion" && shape!.from ? "×" : (t.op ?? "×") })) : block.columns.filter((c) => !c.is_result).map((c) => ({ key: c.key, op: "×" }));
+  const result = op?.result.column ?? block.columns.find((c) => c.is_result)?.key;
   const out: Col[] = [];
-  if (!single) {
-    shape.terms.forEach((t, i) => {
-      const next = shape.terms[i + 1];
+  if (!op || !isSingle(op)) {
+    terms.forEach((t, i) => {
       out.push({
-        key: `${block.id}:${t.operand.column}:${i}`,
-        head: head(t.operand.column),
-        company: cell("company", block.company, block.company?.terms[i]?.operand, false),
-        recomputed: cell("recomputed", block.recomputed, block.recomputed?.terms[i]?.operand, false),
-        op: next ? (next.op ?? "×") : "=",
-        heat: t.operand.column === "hhv",
+        key: `${block.id}:${t.key}:${i}`,
+        head: head(t.key),
+        company: cell("company", t.key, termOf("company", t.key), false),
+        recomputed: cell("recomputed", t.key, termOf("recomputed", t.key), false),
+        op: terms[i + 1]?.op ?? "=",
+        heat: t.key === "hhv",
       });
     });
   }
-  out.push({
-    key: `${block.id}:${shape.result.column}`,
-    head: head(shape.result.column),
-    company: cell("company", block.company, block.company?.result, true),
-    recomputed: cell("recomputed", block.recomputed, block.recomputed?.result, true),
-    result: true,
-  });
+  if (result)
+    out.push({
+      key: `${block.id}:${result}`,
+      head: head(result),
+      company: cell("company", result, block.company?.result, true),
+      recomputed: cell("recomputed", result, block.recomputed?.result, true),
+      result: true,
+    });
   return out;
 }
 
@@ -192,49 +289,154 @@ function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = 
 const confirmed = (v: CompanyValue | undefined): v is CompanyValue & { value: number } =>
   Boolean(v) && (v?.status === "accepted" || v?.status === "edited") && isNumber(v?.value);
 
-function Step1({ block, ctx, trace, companyFigures, companySource }: { trace: LineTrace; block: TraceBlock; ctx: Ctx; companyFigures?: StationaryExtras["companyFigures"]; companySource?: StationaryExtras["companySource"] }) {
-  const reader = useWorkbookReader();
-  const shape = block.recomputed ?? block.company;
-  const input = shape?.result.input_id ? ctx.inputs[shape.result.input_id] : undefined;
-  const rows: TraceInputRow[] = input?.rows ?? [];
-  const column = block.columns.find((c) => c.key === shape?.result.column);
-  const values = trace.company_values ?? [];
-  const valueOf = (id: string) => values.find((v) => v.id === id);
-  const total = valueOf("activity.total");
-  const companyTotal = confirmed(total)
-    ? operandText({ column: column?.key ?? "", value: total.value, unit: total.unit ?? undefined }, column)
-    : hasValue(block.company)
-      ? operandText(block.company!.result, column)
-      : null;
-  const recomputedTotal = block.recomputed ? (
-    <OperandValue operand={block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company) || confirmed(total)} isResult allDifferences onOpenDocument={ctx.onOpenDocument} />
-  ) : (
-    <em className="s1-muted">Awaiting review</em>
-  );
+/** The value a record counts at: its size, the sign being its operator's (a credit of −5,000 reads − and 5,000). */
+export const recordSize = (value: number | string, operator: TraceOperator | undefined) => (operator && typeof value === "number" ? Math.abs(value) : value);
 
+/** A Step 1 record: its Period / Date, its two values, and beside the recomputed one its + or − (a button where the reviewer can act). */
+function RecordRow({ input, row, company, children }: { input: TraceInput; row: TraceInputRow; company: ReactNode; /** The recomputed cell. */ children: ReactNode }) {
+  const actions = useTraceActions();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const { operator } = row;
+  const other: TraceOperator = operator === "+" ? "−" : "+";
+  const label = `Operator of ${[row.period, row.label].filter(Boolean).join(" · ")}`;
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  return (
+    <>
+      <tr>
+        <td className="s1-sp-period">{row.period ?? DASH}</td>
+        <td>{company}</td>
+        <td className="s1-sp-plus s1-sp-shade">
+          {operator && actions && input.decidable === true ? (
+            <button ref={button} className="s1-button s1-button--icon s1-sp-add" type="button" aria-label={`${label}: ${operator}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+              {operator}
+            </button>
+          ) : (
+            operator
+          )}
+        </td>
+        <td className="s1-sp-shade">{children}</td>
+      </tr>
+      {open && actions ? (
+        <tr>
+          <td colSpan={4}>
+            <ReasonRow
+              label={`Reason: ${label}`}
+              placeholder="Why is this value changed?"
+              submitLabel={`Use ${other}`}
+              onCancel={close}
+              onSubmit={async (reason) => {
+                const message = await actions.act(
+                  () => decideInput(actions.engagementId, actions.lineKey, `${input.id}/${row.id}`, "operator", { action: "edit", value: other, reason }),
+                  { inline: true, entered: other },
+                );
+                if (!message) close();
+                return message;
+              }}
+            />
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
+function Step1({ blocks, ctx, trace, companyFigures, companySource, leftOut }: { trace: LineTrace; /** One block, or one per unit or fuel on a line that mixes them. */ blocks: TraceBlock[]; ctx: Ctx; companyFigures?: StationaryExtras["companyFigures"]; companySource?: StationaryExtras["companySource"]; leftOut?: StationaryExtras["leftOut"] }) {
+  const reader = useWorkbookReader();
   return (
     <Section
       title="Step 1 · Activity data"
       aside={
         <>
           {companyFigures?.button}
-          <WorkbookReader reader={reader} />
-          <BlockNotes block={block} name="Step 1" />
+          {blocks.length ? <WorkbookReader reader={reader} /> : null}
+          {blocks.slice(1).map((b) => (
+            <BoxNotes key={b.id} box={b} name={`Step 1 · ${b.label}`} onlyWithNotes />
+          ))}
+          {blocks.length ? <BoxNotes box={blocks[0]} name="Step 1" /> : null}
         </>
       }
     >
+      {/* A line of which nothing could be calculated has no working: its records show all the same. */}
+      {blocks.length ? null : <Records first ctx={ctx} trace={trace} companySource={companySource} leftOut={leftOut} />}
+      {blocks.map((b, i) => (
+        <Records key={b.id} block={b} first={i === 0} ctx={ctx} trace={trace} companySource={i === 0 ? companySource : undefined} leftOut={i === 0 ? leftOut : undefined} />
+      ))}
+      <WorkbookReadResult reader={reader} />
+      {companyFigures?.form}
+    </Section>
+  );
+}
+
+/** How a record's quantity is written where the line has no working to say it. */
+const QUANTITY: TraceColumn = { key: "activity", label: "Activity data", is_result: false, display: { dp: 2 } };
+
+/** The records of one Step 1 block and their Total. */
+function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { trace: LineTrace; /** Absent where nothing of the line could be calculated. */ block?: TraceBlock; /** The company's own figures are the line's: they go with its first block. */ first: boolean; ctx: Ctx; companySource?: StationaryExtras["companySource"]; leftOut?: StationaryExtras["leftOut"] }) {
+  const shape = block?.recomputed ?? block?.company;
+  const tag = block?.id.includes("#") ? block.id.slice(block.id.indexOf("#")) : "";
+  const input = ctx.inputs[`activity.total${tag}`] ?? (first && shape?.result.input_id ? ctx.inputs[shape.result.input_id] : undefined) ?? (first ? ctx.inputs["activity.total"] : undefined);
+  const rows: TraceInputRow[] = input?.rows ?? [];
+  const column = block?.columns.find((c) => c.key === shape?.result.column);
+  const values = first ? (trace.company_values ?? []) : [];
+  const valueOf = (id: string) => values.find((v) => v.id === id);
+  const total = valueOf("activity.total");
+  const companyTotal = confirmed(total)
+    ? operandText({ column: column?.key ?? "", value: total.value, unit: total.unit ?? undefined }, column)
+    : hasValue(block?.company)
+      ? operandText(block!.company!.result, column)
+      : null;
+  // With a record that could not be calculated, the working's total leaves it out: it is not the records' total.
+  const recomputedTotal = leftOut.length ? (
+    DASH
+  ) : block?.recomputed ? (
+    <OperandValue operand={block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company) || confirmed(total)} isResult onOpenDocument={ctx.onOpenDocument} />
+  ) : (
+    <em className="s1-muted">Awaiting review</em>
+  );
+  // A recomputed record comes from an accepted value: its source is this line's data point review.
+  const openRecord = ctx.onOpenRecords ? () => ctx.onOpenRecords?.() : ctx.onOpenDocument;
+
+  const leftOutAt = (at: (before: number) => boolean) =>
+    leftOut.filter((x) => at(x.before)).map(({ row }, i) => (
+      <tr key={`${row.document_id}:${row.candidate_id ?? i}`}>
+        <td className="s1-sp-period">{(row.date_missing ? null : periodText(row.period_start, row.period_end)) ?? DASH}</td>
+        <td>
+          <Missing />
+        </td>
+        <td className="s1-sp-plus s1-sp-shade">{row.operator}</td>
+        <td className="s1-sp-shade">
+          {row.quantity === null ? (
+            DASH
+          ) : (
+            <TraceSourceNote
+              label={operandText({ column: column?.key ?? "", value: recordSize(row.counted_quantity, row.operator), unit: row.unit }, column ?? QUANTITY) ?? DASH}
+              source={{ kind: "document", document_id: row.document_id, candidate_id: row.candidate_id ?? undefined, file_name: row.file_name ?? undefined }}
+              onOpenDocument={openRecord}
+            />
+          )}
+        </td>
+      </tr>
+    ));
+
+  return (
       <div className="s1-vw-scroll">
         <table className="s1-sp-t1" aria-label="Step 1 · Activity data">
           <thead>
             <tr>
-              <th>Record</th>
-              <th aria-hidden />
+              <th>Period / Date</th>
               <th>Company values</th>
+              <th>
+                <span className="s1-cp-sr">Operator</span>
+              </th>
               <th>Recomputed (accepted values)</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => {
+            {input && rows.map((r, i) => {
               const own = valueOf(`activity.record.${i + 1}`);
               const co = confirmed(own)
                 ? operandText({ column: column?.key ?? "", value: own.value, unit: own.unit ?? undefined }, column)
@@ -242,77 +444,126 @@ function Step1({ block, ctx, trace, companyFigures, companySource }: { trace: Li
                   ? operandText({ column: column?.key ?? "", value: r.company.value, unit: r.company.unit }, column)
                   : null;
               const rc = r.recomputed && r.recomputed.value !== null && r.recomputed.value !== undefined && r.recomputed.status !== "awaiting_review" && r.recomputed.status !== "suggested"
-                ? operandText({ column: column?.key ?? "", value: r.recomputed.value, unit: r.recomputed.unit }, column)
+                ? operandText({ column: column?.key ?? "", value: recordSize(r.recomputed.value, r.operator), unit: r.recomputed.unit }, column)
                 : null;
-              const diff = confirmed(own) ? own.comparison?.difference : r.difference;
-              const shown = diff === undefined || diff === null ? null : differenceText(diff, r.recomputed?.value, column?.display);
               return (
-                <tr key={r.id}>
-                  <td className="s1-cp-wrap">{r.label}</td>
-                  <td className="s1-sp-plus" />
-                  <td>
-                    {co ? (confirmed(own) && own.source ? <TraceSourceNote label={co} side="company" source={own.source} onOpenDocument={ctx.onOpenDocument} /> : co) : <Missing />}
-                    {own ? <CompanyValueControls value={own} /> : null}
-                  </td>
-                  <td className="s1-sp-shade">
-                    {rc === null ? (
-                      <em className="s1-muted">Awaiting review</em>
-                    ) : input ? (
-                      <InputActions input={input} row={r} onOpenDocument={ctx.onOpenDocument}>
-                        <TraceSourceNote label={rc} source={r.recomputed?.source} onOpenDocument={ctx.onOpenDocument} />
-                      </InputActions>
-                    ) : (
-                      rc
-                    )}
-                    {shown ? <span className="s1-cp-diff"> ({shown})</span> : null}
-                  </td>
-                </tr>
+                <Fragment key={r.id}>
+                {leftOutAt((before) => before === i)}
+                <RecordRow
+                  input={input}
+                  row={r}
+                  company={
+                    <>
+                      {co ? (confirmed(own) && own.source ? <TraceSourceNote label={co} side="company" source={own.source} onOpenDocument={ctx.onOpenDocument} /> : co) : <Missing />}
+                      {own ? <div><CompanyValueControls value={own} /></div> : null}
+                    </>
+                  }
+                >
+                  {rc === null ? (
+                    <em className="s1-muted">Awaiting review</em>
+                  ) : (
+                    <InputActions input={input} row={r} onOpenDocument={ctx.onOpenDocument}>
+                      <TraceSourceNote label={rc} source={r.recomputed?.source} onOpenDocument={openRecord} />
+                    </InputActions>
+                  )}
+                </RecordRow>
+                </Fragment>
               );
             })}
+            {leftOutAt((before) => before >= rows.length)}
             <tr className="s1-sp-t1__total">
               <td>Total</td>
-              <td className="s1-sp-plus">=</td>
               <td>
-                {companyTotal ? (confirmed(total) && total.source ? <TraceSourceNote label={companyTotal} side="company" source={total.source} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : <Missing />}
-                {total ? <CompanyValueControls value={total} /> : null}
+                {companyTotal ? (confirmed(total) && total.source ? <TraceSourceNote label={companyTotal} side="company" source={total.source} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : companySource ? null : <Missing />}
+                {total ? <div><CompanyValueControls value={total} /></div> : null}
                 {companySource ? <span className="s1-muted"> {COMPANY_SOURCE_TEXT[companySource]}</span> : null}
               </td>
+              <td className="s1-sp-plus s1-sp-shade">=</td>
               <td className="s1-sp-shade is-result">
-                {input?.recomputed && block.recomputed ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{recomputedTotal}</InputActions> : recomputedTotal}
+                {input?.recomputed && block?.recomputed ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{recomputedTotal}</InputActions> : recomputedTotal}
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <WorkbookReadResult reader={reader} />
-      {companyFigures?.form}
-    </Section>
   );
 }
 
 /* ------------------------------------------ Step 2 ------------------------------------------ */
 
-function Step2({ trace, block, ctx }: { trace: LineTrace; block: TraceBlock; ctx: Ctx }) {
-  const cols = blockCols(block, ctx, { activity: "Activity data", factor: "Unit conversion", converted: "Activity data (unit converted)" });
+const STEP2_HEADS = { activity: "Activity data", factor: "Unit conversion", converted: "Activity data (unit converted)" };
+
+/** One conversion, or one per unit or fuel on a line that mixes them. */
+function Step2({ trace, blocks, ctx }: { trace: LineTrace; blocks: TraceBlock[]; ctx: Ctx }) {
+  const [block, ...others] = blocks;
+  const cols = blockCols(block, ctx, STEP2_HEADS);
   const choice = block.choice_id ? (trace.choices ?? []).find((c) => c.id === block.choice_id) : undefined;
-  // The unit conversion the reviewer picks sits on the recomputed side, where Claire's design puts the select.
-  const withSelect = choice && choice.options.length > 1 ? cols.map((c) => (c.key.includes(":factor:") ? { ...c, recomputed: <ChoicePills choice={choice} compact as="select" onOpenDocument={ctx.onOpenDocument} /> } : c)) : cols;
+  const input = ctx.inputs.unit_conversion;
+  const decision = input?.recomputed?.decision?.status;
+  // The unit conversion is a dropdown; a factor a reviewer typed instead is shown as typed (its menu reverts it).
+  const typed = decision === "edited" || decision === "accepted";
+  const withSelect =
+    choice && !typed
+      ? cols.map((c) => {
+          if (!c.key.includes(":factor:")) return c;
+          const select = <ChoicePills choice={choice} compact as="select" onOpenDocument={ctx.onOpenDocument} />;
+          return { ...c, recomputed: input ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
+        })
+      : cols;
   return (
-    <Section title="Step 2 · Conversion" aside={<BlockNotes block={block} name="Step 2" />}>
+    <Section
+      title="Step 2 · Conversion"
+      aside={
+        <>
+          {others.map((b) => (
+            <BoxNotes key={b.id} box={b} name={`Step 2 · ${b.label}`} onlyWithNotes />
+          ))}
+          <BoxNotes box={block} name="Step 2" />
+        </>
+      }
+    >
       <EquationTable cols={withSelect} name="Step 2 · Conversion" />
+      {others.map((b) => (
+        <EquationTable key={b.id} cols={blockCols(b, ctx, STEP2_HEADS)} name="Step 2 · Conversion" />
+      ))}
     </Section>
   );
 }
 
 /* ------------------------------------------ Step 3 ------------------------------------------ */
 
-/** "eq_1" reads "Eq1": the short names Claire's design lists as Options. */
-const shortEq = (option: TraceChoice["options"][number]) => option.id.replace(/^eq_(\d)$/, "Eq$1");
+/**
+ * The heat content source is asked only where a reviewer has something to choose: a choice saved earlier (so it can be
+ * reverted), a line with no heat content to be calculated from, or an Eq2 line on the source's typical value because
+ * neither the company nor every bill gives one, while some bills do. Anywhere else it would repeat the value shown.
+ */
+function asksHeatSource(trace: LineTrace, choice: TraceChoice): boolean {
+  if ((choice.decision && choice.decision.status !== "pending") || choice.suggestion) return true;
+  const usable = choice.options.filter((o) => o.available);
+  if (trace.state === "blocked") return usable.length > 0 && !isNumber(trace.inputs?.hhv?.recomputed?.value);
+  const eq2 = (trace.choices ?? []).some((c) => c.id.startsWith("equation:") && c.chosen === "eq_2");
+  return eq2 && usable.length > 1 && choice.chosen === "default" && !choice.company;
+}
 
 /** A gas's emissions and CO₂e on one row: the emission working to its mass, then × GWP = CO₂e. */
-function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined, ctx: Ctx): Col[] {
-  const first = blockCols(emissions, ctx);
-  const second = gwp ? blockCols(gwp, ctx, { gwp: "GWP" }) : [];
+function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined, ctx: Ctx, converted: ReactNode): Col[] {
+  // What a line waiting for its source or GWP set does have: its converted activity, and any value entered on it.
+  const own = (id: string, column: string) => {
+    const input = ctx.inputs[id];
+    const side = input?.recomputed;
+    if (!input || !side) return undefined;
+    // Nothing to show and nothing to enter: the dash still says why (a GWP waits for the GWP set).
+    if (side.value === null && input.decidable === false) return <InputActions input={input}>{DASH}</InputActions>;
+    return <OperandValue operand={shownOperand({ column, value: side.value ?? null, unit: side.unit, input_id: id })} side="recomputed" inputs={ctx.inputs} withDifference={false} empty={DASH} onOpenDocument={ctx.onOpenDocument} />;
+  };
+  const mixed = emissions.id.includes("#");
+  const ef = `${emissions.columns.some((c) => c.key === "hhv") ? "ef2" : "ef"}.${gas}`;
+  const from = massUnit(ctx.inputs[ef]?.recomputed?.unit?.split("/")[0]);
+  const known: Record<string, ReactNode> = mixed
+    ? { activity: converted }
+    : { activity: converted, ef: own(ef, "ef"), hhv: own("hhv", "hhv"), cc: own("cc", "cc"), conversion: from ? <MassConversion from={from} name={`Unit conversion · ${emissions.label}`} /> : undefined };
+  const first = blockCols(emissions, ctx, HEADS, known);
+  const second = gwp ? blockCols(gwp, ctx, { gwp: "GWP" }, mixed ? {} : { gwp: own(`gwp.${gas}`, "gwp") }) : [];
   const mass = first[first.length - 1];
   const gwpCol = second.find((c) => c.key.includes(":gwp:"));
   const co2e = second[second.length - 1];
@@ -323,10 +574,18 @@ function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined
   return out;
 }
 
-function Step3({ trace, blocks, gwpSet, efSource, ctx }: { trace: LineTrace; blocks: TraceBlock[]; gwpSet: string; efSource: string | null; ctx: Ctx }) {
-  const emissions = (gas: string) => blocks.find((b) => b.id === `emissions.${gas}`);
-  const gwpOf = (gas: string) => blocks.find((b) => b.id === `gwp.${gas}`);
-  const gases = GAS_ORDER.filter((g) => emissions(g));
+const conversionsOf = (blocks: TraceBlock[]) => blocks.filter((b) => b.id.split("#")[0] === "conversion");
+
+function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: LineTrace; blocks: TraceBlock[]; gwpSet: string | null; efSource: string | null; ctx: Ctx; noFactor?: boolean }) {
+  // One per gas, or one per unit or fuel of the gas on a line that mixes them.
+  const emissions = (gas: string) => blocks.filter((b) => b.id.split("#")[0] === `emissions.${gas}`);
+  const gwpOf = (block: TraceBlock) => blocks.find((b) => b.id === block.id.replace(/^emissions\./, "gwp."));
+  const gases = GAS_ORDER.filter((g) => emissions(g).length);
+  // Each unit or fuel of a mixed line has its own conversion, in the order its emissions are in.
+  const converted = conversionsOf(blocks).map((b) => {
+    const result = b.recomputed?.result;
+    return (result && operandText(result, b.columns.find((c) => c.key === result.column))) || undefined;
+  });
   const efChoice = (trace.choices ?? []).find((c) => c.id === "ef_source");
   const hhvChoice = (trace.choices ?? []).find((c) => c.id === "hhv_source");
   return (
@@ -344,22 +603,24 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx }: { trace: LineTrace; blo
               <span className="s1-sp-pick__label">Emission factor source</span> {efSource ?? DASH}
             </span>
           )}
-          {hhvChoice ? (
+          {hhvChoice && asksHeatSource(trace, hhvChoice) ? (
             <span className="s1-sp-pick">
               <span className="s1-sp-pick__label">Heat content source</span>
               <ChoicePills choice={hhvChoice} compact as="select" onOpenDocument={ctx.onOpenDocument} />
             </span>
           ) : null}
           <span className="s1-sp-pick">
-            <span className="s1-sp-pick__label">GWP set</span> {gwpSet}
+            <span className="s1-sp-pick__label">GWP set</span> {gwpSet ?? DASH}
           </span>
+          <BoxNotes box={trace.box_notes?.step3} name="Step 3" />
         </>
       }
     >
+      {noFactor && !gases.length ? NOT_AVAILABLE : null}
       {gases.map((gas) => {
-        const block = emissions(gas)!;
+        const runs = emissions(gas);
+        const block = runs[0];
         const choice = block.choice_id ? (trace.choices ?? []).find((c) => c.id === block.choice_id) : undefined;
-        const available = choice?.options.filter((o) => o.available) ?? [];
         return (
           <div key={gas} className="s1-sp-gas">
             <div className="s1-sp-gas__head">
@@ -367,13 +628,16 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx }: { trace: LineTrace; blo
               {choice ? (
                 <>
                   <span className="s1-sp-pick__label">Equation</span>
-                  <ChoicePills choice={choice} compact as="select" onOpenDocument={ctx.onOpenDocument} />
-                  <span className="s1-sp-gas__opts">Options: {available.map(shortEq).join(", ")}</span>
+                  <ChoicePills choice={equationChoice(choice, gas)} compact as="select" onOpenDocument={ctx.onOpenDocument} />
                 </>
               ) : null}
-              <BlockNotes block={block} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
+              {runs.map((b) => (
+                <BoxNotes key={b.id} box={b} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} onlyWithNotes />
+              ))}
             </div>
-            <EquationTable cols={gasCols(gas, block, gwpOf(gas), ctx)} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
+            {runs.map((b, i) => (
+              <EquationTable key={b.id} cols={gasCols(gas, b, gwpOf(b), ctx, converted[i])} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
+            ))}
           </div>
         );
       })}
@@ -383,46 +647,105 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx }: { trace: LineTrace; blo
 
 /* ------------------------------------------ Results ------------------------------------------ */
 
-function Results({ blocks, ctx }: { blocks: TraceBlock[]; ctx: Ctx }) {
-  const total = blocks.find((b) => b.id === "results.total");
-  const sum = blocks.find((b) => b.id === "results.sum");
-  const emissions = (gas: string) => blocks.find((b) => b.id === `emissions.${gas}`);
-  const gwpOf = (gas: string) => blocks.find((b) => b.id === `gwp.${gas}`);
-  const gases = GAS_ORDER.filter((g) => emissions(g));
-  const lastOf = (b: TraceBlock | undefined) => (b ? blockCols(b, ctx).slice(-1) : []);
-  // Per gas: its mass and CO₂e, as the backend gives them. The per-gas share-adjusted figures need backend work.
-  const perGas = (gas: string): Col[] => {
-    const mass = lastOf(emissions(gas))[0];
-    const co2e = lastOf(gwpOf(gas))[0];
-    return [...(mass ? [{ ...mass, head: "Mass (mt)" }] : []), ...(co2e ? [{ ...co2e, head: `${GAS_LABEL[gas] ?? gas} (mtCO₂e)` }] : [])];
+/** One figure of a block's working, with the column it is shown by. */
+interface Figure {
+  operand?: TraceOperand;
+  column?: TraceColumn;
+}
+const figureOf = (block: TraceBlock | undefined, side: Side, pick: (op: TraceOperation) => TraceOperand | undefined): Figure => {
+  const op = block?.[side];
+  const operand = op && pick(op);
+  return { operand, column: block?.columns.find((c) => c.key === operand?.column) };
+};
+const isKnown = (f: Figure) => f.operand?.value !== null && f.operand?.value !== undefined;
+const resultOf = (op: TraceOperation) => op.result;
+const termOf = (column: string) => (op: TraceOperation) => op.terms.find((t) => t.operand.column === column)?.operand;
+
+/** The gas heads of the Total: "CO₂ (mtCO₂e) (share-adjusted)". */
+export const totalHead = (gas: string) => `${GAS_LABEL[gas] ?? gas} (mtCO₂e) (share-adjusted)`;
+export const RESULT_HEADS = { mass: "Mass (mt)", co2e: "mtCO₂e", share: "Consolidated share (%)", massShare: "Mass (mt) (share-adjusted)", co2eShare: "mtCO₂e (share-adjusted)", total: "Total (mtCO₂e)" };
+
+function Results({ blocks, ctx, notCounted, noFactor }: { blocks: TraceBlock[]; ctx: Ctx; notCounted?: boolean; noFactor?: boolean }) {
+  const find = (id: string) => blocks.find((b) => b.id === id);
+  const total = find("results.total");
+  const gasTotal = find("results.gas_total");
+  const sum = find("results.sum");
+  const gases = GAS_ORDER.filter((g) => find(`emissions.${g}`) || find(`results.gas.${g}.mass`));
+
+  // A figure the line does not have is empty on either side, never 0. A difference goes on an output only.
+  const cells = (figure: (side: Side) => Figure, output = false, repeated = false): Pick<Col, Side> => {
+    const [company, recomputed] = [figure("company"), figure("recomputed")];
+    const cell = (side: Side, f: Figure) =>
+      f.operand && isKnown(f) ? (
+        <OperandValue operand={f.operand} column={alignedColumn(f.column, company.operand, recomputed.operand)} side={side} inputs={ctx.inputs} withDifference={output && isKnown(company) && !ctx.partial} isResult={output} repeated={repeated} onOpenDocument={ctx.onOpenDocument} />
+      ) : (
+        DASH
+      );
+    return { company: cell("company", company), recomputed: cell("recomputed", recomputed) };
   };
-  const heads = { co2e: "mtCO₂e", sum: "Gases added (mtCO₂e)", share: "Consolidated share", total: "Total (mtCO₂e)" };
+
+  // The share is known before the line has results: it is then read from its input.
+  const shareInput = ctx.inputs.share?.recomputed?.value;
+  const share: Figure = isNumber(shareInput) ? { operand: { column: "share", value: shareInput / 100, input_id: "share" }, column: { key: "share", label: "Share", is_result: false } } : {};
+
+  const perGas = (gas: string): Col[] => {
+    const mass = find(`results.gas.${gas}.mass`);
+    const co2e = find(`results.gas.${gas}.co2e`);
+    const either = (first: Figure, second: Figure) => (isKnown(first) ? first : second);
+    return [
+      { key: "mass", head: RESULT_HEADS.mass, ...cells((side) => either(figureOf(mass, side, termOf("mass")), figureOf(find(`emissions.${gas}`), side, resultOf))) },
+      { key: "co2e", head: RESULT_HEADS.co2e, ...cells((side) => either(figureOf(co2e, side, termOf("co2e")), figureOf(find(`gwp.${gas}`), side, resultOf))), op: "×" },
+      { key: "share", head: RESULT_HEADS.share, ...cells((side) => either(figureOf(mass, side, termOf("share")), side === "recomputed" ? share : {}), false, gas !== gases[0]), op: "=" },
+      { key: "mass_share", head: RESULT_HEADS.massShare, ...cells((side) => figureOf(mass, side, resultOf), true), op: "gap", result: true },
+      { key: "co2e_share", head: RESULT_HEADS.co2eShare, ...cells((side) => figureOf(co2e, side, resultOf), true), result: true },
+    ];
+  };
+
+  const ofGas = (gas: string) => (op: TraceOperation) => op.terms.find((t) => t.operand.step_ref === `results.gas.${gas}.co2e`)?.operand;
+  const totalCols: Col[] = [
+    ...gases.map((gas, i) => ({ key: gas, head: totalHead(gas), ...cells((side) => figureOf(gasTotal, side, ofGas(gas))), op: i < gases.length - 1 ? "+" : "=" })),
+    // Without the per-gas total (a line the backend could not add it to), the line's own total.
+    { key: "total", head: RESULT_HEADS.total, ...cells((side) => figureOf(gasTotal?.recomputed || gasTotal?.company ? gasTotal : total, side, resultOf), true), result: true },
+  ];
+  if (noFactor && !isKnown(figureOf(gasTotal, "recomputed", resultOf)) && !isKnown(figureOf(total, "recomputed", resultOf))) totalCols[totalCols.length - 1].recomputed = NOT_AVAILABLE;
+  const totalName = gasTotal?.display_name ?? total?.display_name ?? total?.label;
+
   return (
-    <Section title="Results" aside={<BlockNotes block={total} name="Results" />}>
-      {gases.map((gas) => (
-        <div key={gas} className="s1-sp-gas">
-          <div className="s1-sp-gas__head">
-            <strong>{GAS_LABEL[gas] ?? gas}</strong>
-            <BlockNotes block={gwpOf(gas)} name={`Results · ${GAS_LABEL[gas] ?? gas}`} />
+    <Section
+      title="Results"
+      aside={
+        <>
+          {/* "Gases added" is not in the spec: its box is gone, the notes people left on it stay reachable. */}
+          <BoxNotes box={sum} name="Results · gases added" onlyWithNotes />
+          <BoxNotes box={total} name="Results" />
+        </>
+      }
+    >
+      {gases.map((gas) => {
+        const biogenic = find(`results.gas.${gas}.biogenic`);
+        return (
+          <div key={gas} className="s1-sp-gas">
+            <div className="s1-sp-gas__head">
+              <strong>{GAS_LABEL[gas] ?? gas}</strong>
+              {blocks
+                .filter((b) => b.id.split("#")[0] === `gwp.${gas}`)
+                .map((b) => (
+                  <BoxNotes key={b.id} box={b} name={`Results · ${GAS_LABEL[gas] ?? gas}`} onlyWithNotes />
+                ))}
+            </div>
+            <EquationTable cols={perGas(gas)} name={`Results · ${GAS_LABEL[gas] ?? gas}`} even />
+            {biogenic ? <EquationTable cols={blockCols(biogenic, ctx, { share: RESULT_HEADS.share })} name={biogenic.display_name ?? biogenic.label} /> : null}
           </div>
-          <EquationTable cols={perGas(gas).map((c, i, all) => ({ ...c, op: i < all.length - 1 ? "gap" : undefined }))} name={`Results · ${GAS_LABEL[gas] ?? gas}`} />
-        </div>
-      ))}
-      {sum ? (
+        );
+      })}
+      {noFactor && !gases.length ? NOT_AVAILABLE : null}
+      {totalName ? (
         <div className="s1-sp-gas">
           <div className="s1-sp-gas__head">
-            <strong>Gases added</strong>
-            <BlockNotes block={sum} name="Results · gases added" />
+            <strong>{totalName}</strong>
           </div>
-          <EquationTable cols={blockCols(sum, ctx, heads)} name="Results · gases added" />
-        </div>
-      ) : null}
-      {total ? (
-        <div className="s1-sp-gas">
-          <div className="s1-sp-gas__head">
-            <strong>{total.display_name ?? total.label}</strong>
-          </div>
-          <EquationTable cols={blockCols(total, ctx, heads)} name={total.display_name ?? total.label} />
+          {notCounted ? <NotCounted /> : null}
+          <EquationTable cols={totalCols} name={totalName} even />
         </div>
       ) : null}
     </Section>
@@ -439,20 +762,32 @@ export interface AcceptProps {
   key: string;
   rollup?: { key: string; siblings: string[] };
   store: VerificationStore;
+  /** A role that cannot write: no Accept and no Undo. A signed line still says so. */
+  readOnly?: boolean;
 }
 
 /** What a stationary panel gets from the page besides the trace: its Accept, the company-figures entry, Register finding. */
 export interface StationaryExtras {
   /** "Kent Cannery · Natural gas": what the sign-off and notes name. */
   name: string;
-  /** The backend's GWP wording (Methodology review's choice), shown as given. */
-  gwpSet: string;
+  /** The engagement's GWP set as the sheet writes it ("IPCC AR6"); null while none is accepted. */
+  gwpSet: string | null;
+  /** The line's records add up to 0 or less, so it is in no total: said at the top of the panel. */
+  notCounted?: boolean;
+  /** The parts of the line the accepted source has no factor for: the line has no total, and the panel says why. */
+  noFactor?: CalcLineFailedRun[];
+  /** The records of the parts that could not be calculated: the trace has the worked ones only. `before`: how many of the first Step 1 box's records come before it. */
+  leftOut?: { row: CalcLineStep1Row; before: number }[];
   accept: AcceptProps;
   /** "Edit company figures" until the "+" works: a small button in the Step 1 header, and its form under the table. */
   companyFigures?: { button: ReactNode; form: ReactNode };
   /** The line's `company_source`: where its company figures came from; null or absent when it shows none. */
   companySource?: "workbook" | "typed" | null;
   registerFinding?: () => void;
+  /** Opens the Add to requests window about this line. */
+  addToRequest?: () => void;
+  /** Opens the line's data point review. */
+  openRecords?: () => void;
 }
 
 /**
@@ -480,12 +815,12 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   return (
     <>
       {signed ? <SignOffControl target={target} name={name} /> : null}
-      {examined && signed ? null : (
+      {accept.readOnly || (examined && signed) ? null : (
         <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} onClick={() => void run()}>
           Accept
         </button>
       )}
-      {examined ? (
+      {examined && !accept.readOnly ? (
         <button
           className="s1-linklike"
           type="button"
@@ -506,11 +841,16 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   );
 }
 
-/** Accept, Notes, then Register finding: the foot of a stationary panel (the trace's and the summary's). */
+/** Accept, Add to request, Notes, then Register finding: the foot of a stationary panel (the trace's and the summary's). */
 export function StationaryFoot({ extras, lineKey }: { extras: StationaryExtras; lineKey: string }) {
   return (
     <div className="s1-sp-foot">
       <AcceptButton accept={extras.accept} target={{ type: "calc_line", key: lineKey }} name={extras.name} />
+      {extras.addToRequest ? (
+        <button className="s1-button" type="button" onClick={extras.addToRequest}>
+          Add to request
+        </button>
+      ) : null}
       <NoteButton target={{ type: "calc_line", key: lineKey }} name={extras.name} />
       {extras.registerFinding ? (
         <button className="s1-button" type="button" onClick={extras.registerFinding}>
@@ -537,11 +877,11 @@ export function StationaryTrace({
   /** Set where the line's history can be read. */
   engagementId?: string;
 }) {
-  const { gwpSet } = extras;
-  const ctx: Ctx = { inputs: trace.inputs ?? {}, onOpenDocument };
+  const { gwpSet, noFactor = [] } = extras;
+  const ctx: Ctx = { inputs: trace.inputs ?? {}, onOpenDocument, onOpenRecords: extras.openRecords, partial: Boolean(extras.leftOut?.length) };
   const blocks = (trace.steps ?? []).flatMap((s) => s.blocks ?? []);
-  const step1 = blocks.find((b) => b.id === "activity");
-  const step2 = blocks.find((b) => b.id === "conversion");
+  const step1 = blocks.filter((b) => b.id.split("#")[0] === "activity");
+  const step2 = conversionsOf(blocks);
   const efSource = Object.values(trace.inputs ?? {}).find((i) => i.id.startsWith("ef."))?.recomputed?.source;
   const efLabel = efSource ? (efSource.citation ?? efSource.dataset) || null : null;
   // A not-applied decision is said on its input or choice; one whose target is gone is said on the line.
@@ -553,10 +893,11 @@ export function StationaryTrace({
   return (
     <NotAppliedProvider entries={notApplied}>
       <div className="s1-sp-detail" data-trace-state={trace.state}>
+        {extras.notCounted ? <NotCounted /> : null}
         <NotAppliedNote entries={onLine} />
         {(trace.blocking ?? []).map((b) => (
           <p key={b.input_id} className="s1-cp-note" role="status">
-            Awaiting review: {b.message}
+            {noFactor.some((f) => f.message === b.message || f.why === b.message) ? "Not available" : "Awaiting review"}: {b.message}
           </p>
         ))}
         {trace.state === "partial" ? (
@@ -565,17 +906,12 @@ export function StationaryTrace({
           </p>
         ) : null}
 
-        <Section title="Calculation method">
-          <span className="s1-sp-pill">{methodLabel(trace)}</span>
-          <p className="s1-sp-eqline">
-            <span className="s1-sp-pick__label">Equation</span> <span className="s1-sp-code">{METHOD_EQUATION}</span>
-          </p>
-        </Section>
+        <CalculationMethod aside={<BoxNotes box={trace.box_notes?.method} name="Calculation method" />} />
 
-        {step1 ? <Step1 trace={trace} block={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} /> : null}
-        {step2 ? <Step2 trace={trace} block={step2} ctx={ctx} /> : null}
-        <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} />
-        <Results blocks={blocks} ctx={ctx} />
+        {step1.length || extras.leftOut?.length ? <Step1 trace={trace} blocks={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} leftOut={extras.leftOut} /> : null}
+        {step2.length ? <Step2 trace={trace} blocks={step2} ctx={ctx} /> : null}
+        <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} noFactor={noFactor.length > 0} />
+        <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} />
 
         {engagementId ? <LineHistory engagementId={engagementId} lineKey={lineKey} version={trace} /> : null}
         <StationaryFoot extras={extras} lineKey={lineKey} />
