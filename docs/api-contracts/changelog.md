@@ -1,5 +1,11 @@
 # Changelog
 
+## Two narrow cases after the second review (PRO-97, 27 Dec 2026)
+
+- A company-wide electricity line whose consumption, a 0% facility with no grid region included, adds up to 0 or less shows the `negative_activity_total` item instead of failing the recalculation. A market-based figure that cannot be calculated is an open item, never an error.
+- A Setup non-road group that used all of a fuel follows edits on the fuel's other lines also when its own line holds no record.
+- The mobile category no longer carries `ch4_n2o_need_vehicle_groups` when its CH4 and N2O come from each record.
+
 ## The Company-wide line is the default (PRO-97, 27 Dec 2026)
 
 - **Default line:** one "Company-wide" line per fuel, electricity and refrigerant (`<scope>:<category>:<level2>:company`) unless the company's line plan splits it. Biogenic burned on site, steam, heat and cooling stay one line per facility; vehicle biofuel is company-wide. A vehicle fuel that a Setup vehicle group uses stays on the group's line while Setup has vehicle groups.

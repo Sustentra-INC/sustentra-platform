@@ -1167,12 +1167,21 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
 
     # Results
     sum_block, total_block = blocks["results.sum"], blocks["results.total"]
-    assert sum_block.recomputed is not None and total_block.recomputed is not None
-    summed = _redo(sum_block.recomputed, [
-        co2e[t.operand.step_ref.split(".", 1)[1]] if t.operand.step_ref and t.operand.step_ref.startswith("gwp.")
-        else t.operand.value for t in sum_block.recomputed.terms])
-    _set(sum_block, summed)
-    share_value = total_block.recomputed.terms[1].operand.value
+    # PRO-97: a Setup group's line with no record of its own shows no sum or total; its figures follow the group's fuel
+    no_rows = sum_block.recomputed is None and other_fuel is not None
+    if not no_rows:
+        assert sum_block.recomputed is not None and total_block.recomputed is not None
+        summed = _redo(sum_block.recomputed, [
+            co2e[t.operand.step_ref.split(".", 1)[1]] if t.operand.step_ref and t.operand.step_ref.startswith("gwp.")
+            else t.operand.value for t in sum_block.recomputed.terms])
+        _set(sum_block, summed)
+    share_value: Any
+    if no_rows:
+        own_share = trace.inputs.get("share")
+        share_value = _f(own_share.recomputed.value) / 100.0 if own_share is not None and own_share.recomputed else 1.0
+    else:
+        assert total_block.recomputed is not None
+        share_value = total_block.recomputed.terms[1].operand.value
     run_pct = {run: run_weighted[run] / total_of if total_of else 100.0 for run, total_of in run_total.items()}
     row_share: float | None = None
     if run_change and len({pct for _, pct in row_info.values()}) > 1:  # the changed records move the line's share
@@ -1195,11 +1204,16 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
                                                                                        for k in mass}}
         co2e = {g: sum(v for k, v in co2e.items() if k.partition("#")[0] == g) for g in {k.partition("#")[0]
                                                                                        for k in co2e}}
-    scaled = _redo(total_block.recomputed, [summed.result.value, share_value])
-    _set(total_block, scaled)
-    line_total = _f(scaled.result.value)
+    if no_rows:
+        sum_co2e = sum(co2e.values())
+        line_total = sum_co2e * _f(share_value)
+    else:
+        assert total_block.recomputed is not None
+        scaled = _redo(total_block.recomputed, [summed.result.value, share_value])
+        _set(total_block, scaled)
+        sum_co2e, line_total = _f(summed.result.value), _f(scaled.result.value)
     company = trace.result.company
     trace.result = TraceResult(trace.result.unit, company, line_total,
                                ops.difference(line_total, company, "t CO2e", "t CO2e"))
-    return Figures(mass_t=mass, gas_co2e_t=co2e, sum_co2e_t=_f(summed.result.value), total_co2e_t=line_total, biogenic_co2_t=biogenic, activity=converted, activity_total=total,
+    return Figures(mass_t=mass, gas_co2e_t=co2e, sum_co2e_t=sum_co2e, total_co2e_t=line_total, biogenic_co2_t=biogenic, activity=converted, activity_total=total,
                    row_share_pct=row_share, runs=runs_out, rows=rows_out, step2_factor=factor[0] if factor is not None else None)

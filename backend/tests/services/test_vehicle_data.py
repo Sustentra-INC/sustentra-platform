@@ -308,11 +308,12 @@ def test_km_and_litres_are_converted() -> None:
         (621.371192237334 * road["ch4_g_per_mile"] + 100 / 3.785411784 * off["ch4_g_per_gallon"]) / 1e6, rel=1e-9)
 
 
-def _split_fleet(**kwargs: Any) -> dict[str, Any]:
-    """A lone Setup non-road group with 100 gal on its own line and 200 gal moved to a line a reviewer made."""
+def _split_fleet(own_gallons: float = 100, **kwargs: Any) -> dict[str, Any]:
+    """A lone Setup non-road group with ``own_gallons`` on its own line and 200 gal moved to a line a reviewer made."""
 
     store = FakeStore()
-    store.add_document("S1", "CT-S1-MOBFUEL", [_record("d", "kc", 100, None, None, None, None)])
+    if own_gallons:
+        store.add_document("S1", "CT-S1-MOBFUEL", [_record("d", "kc", own_gallons, None, None, None, None)])
     store.add_document("S2", "CT-S1-MOBFUEL", [_record("d", "kc", 200, None, None, None, None)])
     group = {k: v for k, v in world.GROUP_OFF.items() if k not in ("fuel_quantity", "fuel_unit")}
     own = cl.normalize_evidence_lines([{"category": "mobile", "level2_label": "Diesel Fuel", "anchor_kind": "facility",
@@ -362,3 +363,17 @@ def test_scope_1_keeps_the_ch4_that_stationary_gives_and_the_data_point_of_an_un
 def test_a_record_line_never_shows_the_vehicle_group_flag() -> None:
     [line] = _run([("X1", "d", "kc", 100, None, None, None, None)], None, split=False)["calculation_lines"]
     assert "ch4_n2o_need_vehicle_groups" not in line["flags"] and "ch4_n2o_not_calculated" in line["flags"]
+
+
+def test_a_lone_group_whose_own_line_is_empty_still_follows_the_fuel() -> None:
+    lines = _split_fleet(0, with_traces=True)["calculation_lines"]
+    edited = next(ln for ln in lines if ln["key"].endswith(":fac-kc01"))
+    edit = event(edited["key"], "input|activity.total|recomputed", "edited", 2000, "gal")
+    result = _split_fleet(0, line_decisions=[edit], with_traces=True)
+    assert result["categories"]["mobile_combustion"]["total_co2e"] == pytest.approx(20.773, abs=5e-4)
+    assert sum(ln["results"]["total_co2e_t"] for ln in result["calculation_lines"]) == pytest.approx(20.773, abs=5e-4)
+
+
+def test_a_mobile_category_of_record_lines_only_never_asks_for_vehicle_groups() -> None:
+    result = _run([("X1", "d", "kc", 100, None, None, None, None)], None, split=False)
+    assert "ch4_n2o_need_vehicle_groups" not in result["categories"]["mobile_combustion"]["flags"]

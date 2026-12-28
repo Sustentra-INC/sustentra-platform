@@ -1086,7 +1086,7 @@ class EngagementRecalculationService:
             categories[f"{source}_location_based"] = location
             categories[f"{source}_market_based"] = market
         certificates: list[calc.Certificate] = []
-        if electricity and sum(f.consumption.value for f in electricity) <= 0:
+        if electricity and sum(f.consumption.value for f in electricity) + self._ledger.boundary_mwh <= 0:
             # every facility counted nets to 0 or below (a decision brought a line back with a negative net): no
             # figure, never an error
             needs_input.append({"kind": "negative_activity_total", "key": "electricity", "category": "purchased_electricity",
@@ -1101,9 +1101,15 @@ class EngagementRecalculationService:
                             for i, c in enumerate(inputs.certificates, start=1)]
             if "contractual" in locked:  # BE-14: contractual instruments are locked, so no certificate applies
                 certificates = []
-            categories["purchased_electricity_market_based"] = calc.electricity_market_based(
-                electricity, certificates, self.reference, gwp_set=inputs.gwp_set,
-                uncounted_mwh=self._ledger.boundary_mwh)
+            try:
+                categories["purchased_electricity_market_based"] = calc.electricity_market_based(
+                    electricity, certificates, self.reference, gwp_set=inputs.gwp_set,
+                    uncounted_mwh=self._ledger.boundary_mwh)
+            except calc.CalculationError as exc:  # no market-based figure and an open item, never the whole page
+                log.warning("market-based electricity failed: %s", type(exc).__name__)
+                needs_input.append({
+                    "kind": "calculation_line", "key": "electricity:market", "category": "purchased_electricity",
+                    "message": "Electricity: the market-based figure could not be calculated. Check the records."})
             # Which reviewed bills each facility's MWh came from, as for the fuel categories.
             facility_inputs = [{"fuel": f.facility, "unit": "MWh", "quantity": f.consumption.value,
                                 "documents": bills.get(f.facility, []), "grid_region": f.egrid_subregion,
@@ -1742,7 +1748,9 @@ class EngagementRecalculationService:
                         self.reference, self._ledger, placed, inputs, settings, decisions, materiality_tolerance(settings),
                         {}, self._facilities, self._company, filing, False, by_line, None)
                     figures = {str(item.line["key"]): item.figures.activity_total for item in probe.decided
-                               if item.family in ("stationary", "mobile", "electricity") and item.line.get("key")}
+                               if item.family in ("stationary", "mobile", "electricity") and item.line.get("key")
+                               # PRO-97: a Setup group's line can be worked with no record or decision of its own
+                               and not (item.family == "mobile" and str(item.line["key"]) not in by_line)}
                     # decisions decide: a line they bring above 0 has its figure back, one they bring to 0 or below
                     # loses it
                     bad = {key for key in bad if figures.get(key, 0.0) <= 0} | {
@@ -2197,7 +2205,9 @@ class EngagementRecalculationService:
                                      **({"ef_source": source} if source != DEFAULT_SOURCE_ID else {}),
                                      **{k: v for k, v in e.items() if k not in ("flags", "ledger")}}
                                     for (fuel, base, source), e in totals.items()]
-        result.flags = sorted({*result.flags, *(f for line in result.lines for f in line.flags)})
+        # (the calculator's vehicle-group flag was taken off the lines above that do not need it: the category follows)
+        result.flags = sorted({*(f for f in result.flags if f != "ch4_n2o_need_vehicle_groups"),
+                               *(f for line in result.lines for f in line.flags)})
         return result
 
     def _per_record_vehicles(self, totals: dict[tuple[str, str, str], dict[str, Any]], inputs: RecalculationInputs,

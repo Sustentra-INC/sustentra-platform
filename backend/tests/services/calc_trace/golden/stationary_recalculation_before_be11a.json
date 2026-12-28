@@ -14520,7 +14520,6 @@
     },
     "flags": [
      "ch4_n2o_need_vehicle_data",
-     "ch4_n2o_need_vehicle_groups",
      "fuel_auto_matched"
     ],
     "gwp": {

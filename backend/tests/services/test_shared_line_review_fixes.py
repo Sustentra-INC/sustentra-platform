@@ -161,3 +161,17 @@ def test_a_changed_kwh_record_is_converted_and_the_traces_share_follows() -> Non
     total = next(b for s in after["trace"]["steps"] for b in s["blocks"] if b["id"] == "results.total")
     assert total["recomputed"]["terms"][1]["operand"]["value"] == pytest.approx(pct / 100)
     assert total["recomputed"]["result"]["value"] == pytest.approx(after["results"]["total_co2e_t"], rel=1e-9)
+
+
+@pytest.mark.parametrize("certificates", [[], [{"label": "RECs", "mwh": 950}]])
+def test_a_negative_0_percent_facility_with_no_region_is_an_open_item_not_a_crash(certificates: list) -> None:
+    store = _bills(("E1", 1000, "MWh", KC), ("E2", 2000, "MWh", STL), ("E3", -5000, "MWh", CHI))
+    settings = {"facilities": SITES, line_plan.SETTINGS_KEY: PLAN, "recalculation": {
+        "grid_regions": {KC: "NYUP", STL: "RFCE"}, "certificates": certificates}}
+    moves = {d["document_id"]: {"placements": [{"from": "supporting:unassigned", "to": POWER}]}
+             for d in store.documents}
+    response = EngagementRecalculationService(store, store, store).recalculate(
+        world._engagement(settings, EQUITY), _own, moves)
+    assert [n["kind"] for n in response["needs_input"] if n.get("category") == "purchased_electricity"
+            and n["kind"] == "negative_activity_total"] == ["negative_activity_total"]
+    assert response["scope_totals"]["scope2_market"] is None and response["scope_totals"]["scope1"] is None

@@ -794,6 +794,8 @@ class _Builder:
                     "has not decided. Choose it again to confirm; until then the line stays on Eq. 1.")})
             if self.with_traces:
                 out["trace"] = decided.trace
+            if regrouped and sub is None:  # PRO-97: the group's line holds no record of its own
+                sub = self._whole_group(bucket)
             if decided.figures is not None and sub is not None:
                 runs = []
                 if family == "electricity" and id(out) in self.run_shares:
