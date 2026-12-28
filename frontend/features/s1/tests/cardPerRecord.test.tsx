@@ -13,6 +13,7 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EvidenceItem } from "../types";
 import type { ExtractedField } from "../types/extraction";
 import type { ReviewValue } from "../types/review";
+import { withRecordPeriods } from "../utils/recordPeriods";
 import { valueCards } from "../utils/valueCards";
 
 beforeAll(() => {
@@ -212,5 +213,84 @@ describe("a keyed value says highlighted only when it was", () => {
   it("names the page it was highlighted on", () => {
     expect(label({ span: spot })).toContain("highlighted on page 1");
     expect(label({ anchor: { kind: "line", line: 2 } })).toContain("highlighted on page 1");
+  });
+});
+
+describe("a read record beside records added by hand", () => {
+  const read = (name: string, v: string) => field(null as unknown as number, name, { value: v });
+  const added = (record: number, start: string, end: string) => month(record, start, end).map((f) => ({ ...f, addedByHand: true }));
+  const single = [read("activity_quantity", "100"), read("service_period_start", "2024-05-01"), read("service_period_end", "2024-05-31")];
+
+  it("has its own period, as each added record does", () => {
+    expect(periodsOf([...single, ...added(2, "2024-09-01", "2024-09-28")])).toEqual([
+      "2024-05-01 to 2024-05-31", "2024-09-01 to 2024-09-28",
+    ]);
+  });
+
+  it("gives no record period to the document-wide values beside the read's numbered records", () => {
+    const loose = field(null as unknown as number, "supplier_name", { value: "Fictional Gas" });
+    const out = reviewValuesFromFields([loose, ...month(1, "2024-05-01", "2024-05-31"), ...month(2, "2024-06-01", "2024-06-30")], [DOC]);
+    expect(out.find((v) => v.methodologyFieldId === "supplier_name")?.recordPeriod).toBeUndefined();
+  });
+});
+
+describe("a record period with one end rejected", () => {
+  const rejected = { reviewStatus: "rejected" as const };
+  const other = month(2, "2025-09-01", "2025-09-30");
+  const one = (start: Partial<ExtractedField>, end: Partial<ExtractedField>) =>
+    periodsOf([field(1, "activity_quantity", { value: "5" }), field(1, "service_period_start", { value: "2025-07-01", ...start }),
+      field(1, "service_period_end", { value: "2025-07-31", ...end }), ...other])[0];
+
+  it("is just the date that is left, not one that wasn't read", () => {
+    expect(one({}, rejected)).toBe("2025-07-01");
+    expect(one(rejected, {})).toBe("2025-07-31");
+    expect(one({}, { outsideRecord: "taken_out" })).toBe("2025-07-01");
+  });
+
+  it("still says an end was not read when it was not", () => {
+    expect(one({}, { value: null })).toBe("2025-07-01 to end not read");
+  });
+});
+
+describe("a date corrected in the session", () => {
+  const date = (id: string, name: string, v: string, record: number) =>
+    value({ id, recordIndex: record, methodologyFieldId: name, whatItIs: name, value: v, originalValue: v, reviewState: "corrected" });
+
+  function Live({ initial }: { initial: ReviewValue[] }) {
+    const [values, setValues] = useState(initial);
+    return <ExtractionReview engagement={engagementConfig} values={withRecordPeriods(values)} onValuesChange={setValues} initialDocumentId="DOC-1" onSaveAsk={vi.fn()} />;
+  }
+
+  it("changes that record's period on its cards at once", async () => {
+    render(<Live initial={[date("s1", "service_period_start", "2025-08-01", 1), date("e1", "service_period_end", "2025-08-31", 1),
+      date("s2", "service_period_start", "2025-09-01", 2), date("e2", "service_period_end", "2025-09-30", 2)]} />);
+    const periods = () => Array.from(document.querySelectorAll(".s1-xr-period")).map((el) => el.textContent);
+    expect(periods()).toEqual(["Aug 2025", "Aug 2025", "Sep 2025", "Sep 2025"]);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-value-id="s1"]')!);
+    correctTo("2025-08-15");
+    await waitFor(() => expect(periods()[0]).toBe("15 Aug – 31 Aug 2025"));
+    expect(periods().slice(2)).toEqual(["Sep 2025", "Sep 2025"]);
+  });
+});
+
+describe("more than 60 cards", () => {
+  const many = (extra: Partial<ReviewValue>) =>
+    Array.from({ length: 65 }, (_, i) => value({ id: `v${i}`, value: String(i + 1), recordIndex: i + 1, reviewState: "accepted", ...extra }));
+  const cards = () => document.querySelectorAll(".s1-xr-card").length;
+
+  it("lists every decided value under its state's filter", () => {
+    render(<Page initial={many({})} />);
+    expect(cards()).toBe(60);
+    fireEvent.click(screen.getByRole("button", { name: /Accepted/, pressed: false }));
+    expect(cards()).toBe(65);
+    expect(document.querySelector(".s1-xr-more")).toBeNull();
+  });
+
+  it("points to highlighted figures only when the document has some", () => {
+    render(<Page initial={many({})} />);
+    expect(document.querySelector(".s1-xr-more")?.textContent).toBe("Showing 60 of 65.");
+    cleanup();
+    render(<Page initial={many({ span: spot }).map((v, i) => ({ ...v, span: { ...spot, y: i / 100 } }))} />);
+    expect(document.querySelector(".s1-xr-more")?.textContent).toContain("Pick any highlighted figure");
   });
 });

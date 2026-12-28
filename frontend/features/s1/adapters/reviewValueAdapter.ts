@@ -5,6 +5,7 @@ import type { Ask } from "../types/requests";
 import { resolveCanonicalTypeDisplayName } from "./evidenceAdapter";
 import { periodAsData } from "../utils/formatPeriod";
 import { anchorOf } from "../utils/sourceAnchor";
+import { withRecordPeriods } from "../utils/recordPeriods";
 import { decodeReviewCandidateToken } from "./fieldAdapter";
 import { asPrinted, printedUnitsByRecord } from "./printedValue";
 import { warningFlags } from "../utils/valueWarnings";
@@ -72,11 +73,10 @@ const readSomething = (value: unknown): boolean => value !== null && value !== u
 export function reviewValuesFromFields(fields: ExtractedField[], evidence: EvidenceItem[]): ReviewValue[] {
   const documents = new Map(evidence.map((item) => [item.documentId, item]));
   const periods = periodsByDocument(fields);
-  const recordPeriods = periodsByRecord(fields);
   const printedUnits = printedUnitsByRecord(fields);
   const seen = new Map<string, number>();
 
-  return fields
+  const values = fields
     .filter(
       // The same rule as the backend's `value_counts`: a value that was read, one with a decision, a field the read
       // missed that the reviewer must enter, or one the read flagged `field_not_found`. Any other empty field is no card.
@@ -117,7 +117,6 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         facilityId: null,
         notYetKnown: true,
         period: periods.get(field.documentId) ?? "Period not extracted",
-        ...(recordPeriods.has(recordKey(field)) ? { recordPeriod: recordPeriods.get(recordKey(field)) } : {}),
         whatItIs: field.fieldLabel,
         scope: scopeOf(field.canonicalTypeId, fieldNameOf(field)),
         value: (corrected ? field.correctedValue : field.value) ?? "",
@@ -184,6 +183,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         ...(field.valueChangedSinceReview ? { valueChangedSinceReview: true } : {}),
       } satisfies ReviewValue;
     });
+  return withRecordPeriods(values);
 }
 
 /** Where a reviewer put a value, as the content views mark it. */
@@ -240,38 +240,6 @@ function periodsByDocument(fields: ExtractedField[]): Map<string, string> {
       const sorted = [...dates].sort();
       out.set(documentId, sorted[0] === sorted.at(-1) ? sorted[0] : `${sorted[0]} to ${sorted.at(-1)}`);
     }
-  });
-  return out;
-}
-
-const recordKey = (field: ExtractedField) => `${field.documentId}|${field.recordIndex ?? ""}`;
-
-/** Each record's own period, where a document has several records: none for a record with no date left. */
-function periodsByRecord(fields: ExtractedField[]): Map<string, string> {
-  const records = new Map<string, ExtractedField[]>();
-  for (const field of fields) {
-    if (field.recordIndex === null || field.recordIndex === undefined) continue;
-    records.set(recordKey(field), [...(records.get(recordKey(field)) ?? []), field]);
-  }
-  const perDocument = new Map<string, number>();
-  records.forEach(([first]) => perDocument.set(first.documentId, (perDocument.get(first.documentId) ?? 0) + 1));
-  const out = new Map<string, string>();
-  records.forEach((own, key) => {
-    if ((perDocument.get(own[0].documentId) ?? 0) < 2) return;
-    // The reviewer's date before the read one; a date they rejected or took out of the record is gone.
-    const rank = (f: ExtractedField) => (f.reviewStatus === "corrected" || f.reviewStatus === "keyed_by_reviewer" ? 2 : f.reviewStatus === "accepted" ? 1 : 0);
-    const dates = own
-      .filter((f) => f.reviewStatus !== "rejected" && f.outsideRecord !== "taken_out" && (f.correctedValue ?? f.value))
-      .sort((a, b) => rank(b) - rank(a));
-    const find = (...names: string[]) => dates.find((f) => names.includes(fieldNameOf(f) ?? ""));
-    const start = find("service_period_start");
-    const end = find("service_period_end");
-    const date = find("transaction_date", "service_date");
-    const text = (f: ExtractedField | undefined) => (f ? f.correctedValue ?? f.value ?? "" : "");
-    const entered = (f: ExtractedField | undefined) => Boolean(f) && rank(f!) === 2;
-    const usePeriod = (start || end) && !(entered(date) && !entered(start) && !entered(end));
-    const period = usePeriod ? periodAsData(text(start), text(end)) : text(date);
-    if (period) out.set(key, period);
   });
   return out;
 }

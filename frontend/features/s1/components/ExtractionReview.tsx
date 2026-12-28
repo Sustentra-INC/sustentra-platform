@@ -762,7 +762,8 @@ export function ExtractionReview({
   // The cards as listed, so arrow keys can move through them.
   const groups = groupValues(filtered).map((group) => {
     const cards = valueCards(group.values);
-    const capped = cards.slice(0, REVIEW_CAP);
+    // Under a decided state's filter every card is listed: past the cap a decided value had no other way to be reached.
+    const capped = filter && filter !== "to_review" ? [...cards] : cards.slice(0, REVIEW_CAP);
     // A value picked on the document beyond the cap still gets its card.
     const picked = cards.find((vs) => vs.some((x) => x.id === selectedId));
     if (picked && !capped.includes(picked)) capped.push(picked);
@@ -1090,7 +1091,8 @@ export function ExtractionReview({
                   ))}
                   {hidden > 0 ? (
                     <div className="s1-xr-more">
-                      Showing {capped.length} of {cards.length}. Pick any highlighted figure on the document to open its value.
+                      Showing {capped.length} of {cards.length}.
+                      {group.values.some((v) => v.span || v.anchor || v.docAnchor) ? " Pick any highlighted figure on the document to open its value." : null}
                     </div>
                   ) : null}
                 </div>

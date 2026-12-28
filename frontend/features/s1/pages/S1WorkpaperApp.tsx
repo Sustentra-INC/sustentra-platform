@@ -24,6 +24,7 @@ import { BATCH_NOT_CREATED, useBatchProgress } from "../hooks/useBatchProgress";
 import { readAfterUpload, withAutoRead, withReadingState } from "../utils/readingState";
 import { useAutoRead } from "../hooks/useAutoRead";
 import { reviewValuesFromFields, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
+import { withRecordPeriods } from "../utils/recordPeriods";
 import {
   getRecalculation,
   getRecalculationReference,
@@ -2154,7 +2155,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // What sits in Block 1 is reference only: none of its values is offered for review or counted.
     // A document replaced from Requests stays on record and opens read-only: the tree's superseded rows say which.
     const supersededBy = new Map((requestRows?.superseded ?? []).map((r) => [r.document_id, r.supersededBy?.file_name ?? "a newer document"]));
-    const settled = withRequestsFromAsks(reviewValues, requests.asks)
+    // The record periods are worked out again here, so a date decided in the session shows on its record's cards.
+    const settled = withRecordPeriods(withRequestsFromAsks(reviewValues, requests.asks))
       .map((v) => (supersededBy.has(v.documentId) ? { ...v, withdrawn: true, withdrawnReason: `Superseded by ${supersededBy.get(v.documentId)}. Kept on record.` } : v))
       .filter((v) => !isReferenceValue(v, placements, summaryRecords));
     if (dataMode !== "backend") return settled;
