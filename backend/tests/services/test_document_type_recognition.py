@@ -270,6 +270,21 @@ def test_a_reporting_year_title_does_not_stop_an_out_of_scope_site_being_left_ou
     assert {r["name"]: r["excluded"] for r in rows if not r.get("unread")} == {"Elm Works": False, "Birch Yard": left_out}
 
 
+@pytest.mark.parametrize("header", [
+    ["Quantity", "Unit", "Fuel type", "Fuel used charge"], ["Quantity", "Unit", "Lifetime fuel used"],
+    ["Usage", "Unit", "Fuel used"], ["Volume", "Fuel used"], ["Fuel used", "Amount", "UOM"],
+    ["Cum. fuel used (gal)"], ["Fuel used - running (gal)"], ["Lifetime fuel used (gal)"],
+    ["Fuel burned at full load (gal)"], ["Budgeted fuel used (gal)"], ["Fuel used (gal)", "Unit", "Reading"],
+])
+def test_only_a_plain_used_header_with_no_other_quantity_is_a_run_logs_quantity(header: list[str]) -> None:
+    assert StationaryCombustionExtractor._fuel_added_index(["Date", "Generator ID", "Run hours", *header]) is None
+
+
+@pytest.mark.parametrize("header", ["Fuel used", "Fuel consumed", "Gallons used", "Diesel used (gal)", "Fuel burned (gal)"])
+def test_a_plain_used_header_is_read(header: str) -> None:
+    assert StationaryCombustionExtractor._fuel_added_index(["Date", "Generator ID", "Run hours", header]) == 3
+
+
 @pytest.mark.parametrize("data", [BILLS, LOG])
 def test_one_activity_sheet_with_a_co2_column_keeps_its_type(tmp_path: Path, data: list[list[Any]]) -> None:
     with_co2 = [data[0], [*data[1], "CO2e (t)"], *([*row, 0.5] for row in data[2:])]

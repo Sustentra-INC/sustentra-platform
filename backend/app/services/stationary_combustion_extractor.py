@@ -572,19 +572,22 @@ _FUEL_ADDED_RE = re.compile(
     r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|fuel)\s*(?:added|refilled|filled|put in)\b"
     r"|\b(?:added|refill(?:ed)?)\s*\(?(?:gal(?:lon)?s?|lit(?:re|er)s?)\b"
 )
+# A "used" column counts only when its whole header is a plain one, with nothing but a unit beside the words.
+_UNITS = r"(?:gal(?:lon)?s?|l|lit(?:re|er)s?|ccf|mcf|scf|therms?|mmbtu)"
 _FUEL_USED_RE = re.compile(
-    r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|fuel|diesel|propane)\s*(?:used|consumed|burned)\b"
-    r"|\b(?:used|consumed|burned)\s*\(?(?:gal(?:lon)?s?|lit(?:re|er)s?)\b")
-# A rate, a running total, money or a percentage is no quantity; water, coolant or another oil is not the fuel used.
-_NOT_A_QUANTITY_RE = re.compile(
-    r"[/$%\u00a3\u20ac]|\b(?:per|hourly|hour|hr|rate|[gl]ph|ytd|to date|cumulative|running total|cost|price|percent|"
-    r"average|avg)\b")
-_NOT_A_USE_RE = re.compile(
-    _NOT_A_QUANTITY_RE.pattern + r"|\b(?:water|coolant|def)\b|(?<!fuel )(?<!heating )\boil\b")
+    rf"(?:(?:fuel|diesel|propane|gasoline|natural gas|gas|fuel oil|heating oil)|(?:gal(?:lon)?s?|lit(?:re|er)s?))"
+    rf" (?:used|consumed|burned)(?: ?\({_UNITS}\)|,? {_UNITS})?")
+# Another column that could be the quantity.
 _OTHER_QUANTITY_RE = re.compile(
-    r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|l|ccf|mcf|scf|therms?|mmbtu|dth|m3|kg|lbs?)\b"
-    r"|\b(?:fuel|diesel|propane)\s+(?:qty|quantity|amount|total|volume|metered|delivered)\b"
-    r"|\btotal\s+(?:fuel|diesel|propane)\b|\brefill|\bdeliver|\brefrigerant")
+    r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|l|ccf|mcf|scf|therms?|mmbtu|dth|m3|kg|lbs?|quantity|qty|usage|volume|amount|"
+    r"consumption)\b"
+    r"|\b(?:fuel|diesel|propane)\s+(?:metered|delivered)\b|\btotal\s+(?:fuel|diesel|propane)\b|\brefill|\bdeliver"
+    r"|\brefrigerant")
+# Beside a Unit column any column of numbers could be one, so only these may stand beside the used column there.
+_UNIT_HEADER_RE = re.compile(r"(?:unit|units|uom|unit of measure)")
+_NO_QUANTITY_HEADER_RE = re.compile(
+    r"date|time|run (?:hours|time)|runtime.*|hour meter.*|fuel|fuel type|generator(?: id)?|equipment(?: id)?|location|"
+    r"site|reason.*|notes?|comments?|operator|type|id")
 # A level, a before/after reading or a stock figure is not fuel added.
 _NOT_ADDED_RE = re.compile(r"\b(?:level|before|after|on hand|remaining|balance|capacity|start|end|opening|closing)\b")
 # What a run log is about, and what rules it out: a vehicle, a machine or a fleet is not a standby generator.
@@ -1646,13 +1649,16 @@ class StationaryCombustionExtractor:
             plain = re.sub(r"\b(?:added|refill(?:ed)?|filled)\s+(?:after|following|at the end of|at end of)\b", " ", text)
             if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(plain):
                 return index
-        # no column of fuel added: the fuel each run used is the log's quantity, but only when it is the table's one
-        # quantity. Beside any other (gallons, a delivery, a metered or total figure) the log is read as before.
-        used = [i for i, t in enumerate(keyed)
-                if _FUEL_USED_RE.search(t) and not _NOT_ADDED_RE.search(t) and not _NOT_A_USE_RE.search(t)]
-        if len(used) != 1 or any(
-                _OTHER_QUANTITY_RE.search(t) and not _NOT_ADDED_RE.search(t) and not _NOT_A_QUANTITY_RE.search(t)
-                for i, t in enumerate(keyed) if i != used[0]):
+        # no column of fuel added: the fuel each run used is the log's quantity, but only under a plain header and when
+        # no other column could be the quantity. Anything else is read as before.
+        used = [i for i, t in enumerate(keyed) if _FUEL_USED_RE.fullmatch(t)]
+        if len(used) != 1:
+            return None
+        others = [t for i, t in enumerate(keyed) if i != used[0]]
+        if any(_OTHER_QUANTITY_RE.search(t) and not _NOT_ADDED_RE.search(t) for t in others):
+            return None
+        if any(_UNIT_HEADER_RE.fullmatch(t) for t in others) and any(
+                t and not (_UNIT_HEADER_RE.fullmatch(t) or _NO_QUANTITY_HEADER_RE.fullmatch(t)) for t in others):
             return None
         return used[0]
 
