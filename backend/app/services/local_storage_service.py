@@ -1,12 +1,40 @@
 from __future__ import annotations
 
+import hashlib
 import re
+import unicodedata
 from pathlib import Path
 
 from backend.app.services import page_cache
 
 _SAFE_COMPONENT_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_DISK_NAME_BYTES = 255  # what a file system takes for one name
+# A file name keeps letters, digits and marks of every script, and ``.``, ``_``, ``-``; all else is ``_``.
+_REPLACED = "\0"
+
+
+def name_characters(name: str) -> str:
+    """``name`` in the characters a file is stored and shown under. Invisible formatting characters (those that turn
+    the reading direction among them) are dropped; a run of anything else not kept is one ``_``."""
+
+    text = unicodedata.normalize("NFC", name)
+    kept = "".join(
+        ch if ch in "._-" or unicodedata.category(ch)[0] in "LMN" else _REPLACED
+        for ch in text if unicodedata.category(ch) != "Cf"
+    )
+    return re.sub(_REPLACED + "+", "_", kept)
+
+
+def disk_name(name: str, limit: int = _DISK_NAME_BYTES) -> str:
+    """The name a file is kept under on disk: its own while it fits ``limit`` bytes, else its start, a digest of the
+    whole name and its extension. The name shown and the storage URI keep the whole of it."""
+
+    raw = name.encode("utf-8", "surrogatepass")
+    if len(raw) <= limit:
+        return name
+    suffix = Path(name).suffix
+    tail = "-" + hashlib.sha256(raw).hexdigest()[:12] + (suffix if len(suffix.encode("utf-8")) <= 16 else "")
+    return raw[: limit - len(tail.encode("utf-8"))].decode("utf-8", "ignore") + tail
 
 
 class LocalStorageService:
@@ -115,6 +143,8 @@ class LocalStorageService:
         else:
             suffix_parts = uri_parts
 
+        if suffix_parts:
+            suffix_parts = (*suffix_parts[:-1], disk_name(suffix_parts[-1]))
         candidate = self._storage_root.joinpath(*suffix_parts).resolve()
         if not self._is_within_root(candidate):
             raise ValueError("storage_uri resolves outside of storage root.")
@@ -153,7 +183,7 @@ class LocalStorageService:
         return path.exists() and path.is_file()
 
     def _safe_target_path(self, relative_suffix: Path) -> Path:
-        target = self._storage_root.joinpath(relative_suffix).resolve()
+        target = self._storage_root.joinpath(relative_suffix.with_name(disk_name(relative_suffix.name))).resolve()
         if not self._is_within_root(target):
             raise ValueError("Resolved upload path escapes storage root.")
         return target
@@ -180,9 +210,7 @@ class LocalStorageService:
         if not isinstance(file_name, str) or not file_name.strip():
             raise ValueError("file_name is required.")
 
-        basename = file_name.strip().replace("\\", "/").split("/")[-1]
-        basename = _SAFE_FILENAME_RE.sub("_", basename)
-        basename = basename.strip(" ")
+        basename = name_characters(file_name.strip().replace("\\", "/").split("/")[-1])
         if not basename or basename in {".", ".."}:
             raise ValueError("file_name is invalid after sanitization.")
         return basename

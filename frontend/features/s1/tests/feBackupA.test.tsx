@@ -163,7 +163,8 @@ describe("the Reason box on Correct", () => {
     const persist = vi.fn<PersistCorrect>(() => Promise.resolve());
     render(<Harness initial={valuesOf([candidate("activity_quantity", null)])} onPersistCorrect={persist} />);
     fireEvent.click(screen.getByRole("button", { name: "Enter value" }));
-    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "Meridian" } });
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "1048" } });
+    fireEvent.change(screen.getByLabelText("Unit"), { target: { value: "therms" } }); // a quantity has one
     fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
     await waitFor(() => expect(persist).toHaveBeenCalledTimes(1));
     expect(persist.mock.calls[0][2]).toBeUndefined();

@@ -426,6 +426,7 @@ def test_child_file_names() -> None:
     assert ds.child_file_name("scan_pages_1-2.PDF", 1, 1) == "scan_page_1.pdf"
     assert ds.child_file_name("scan (pages 1-2).PDF", 4, 4) == "scan_page_4.pdf"
     assert ds.child_file_name("", 1, 2) == "document_pages_1-2.pdf"
+    assert ds.child_file_name("Счёт за газ.pdf", 1, 2) == "Счёт_за_газ_pages_1-2.pdf"
     assert ds.child_file_name("../../etc/x\u00e9.pdf", 1, 2) == "etc_x_pages_1-2.pdf" or True
 
 

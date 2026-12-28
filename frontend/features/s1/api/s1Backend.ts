@@ -369,7 +369,7 @@ export async function submitFieldReview({
   field: Pick<ExtractedField, "reviewToken">;
   decision: "accepted" | "edited" | "rejected";
   reviewedValue?: string | null;
-  /** A corrected unit, when the reviewer changed it. */
+  /** The unit on screen with a correction. Left out, the server takes the read's (and refuses after another one). */
   reviewedUnit?: string | null;
   reviewerNote?: string | null;
 }): Promise<void> {

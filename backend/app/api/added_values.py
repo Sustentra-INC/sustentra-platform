@@ -65,7 +65,7 @@ from backend.app.services.extraction_target_service import ExtractionTargetServi
 from backend.app.services.note_text import NoteInvalid, clean_note, has_forbidden_control
 from backend.app.services.parser_service import ParserService
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
-from backend.app.services.review_decision_service import AuditContext
+from backend.app.services.review_decision_service import UNIT_LEFT_OUT, AuditContext, unit_left_out
 from backend.app.services.reviewed_evidence import (
     added_candidates,
     ADDED_BY_REVIEWER,
@@ -690,6 +690,8 @@ def add_value(
 
     def checked_entries(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
         reviews_api.refuse_counted_in_total(placing, document, results, visible(stored, user), [e["candidate"] for e in entries])
+        if unit_left_out(results, visible(stored, user), entries):
+            raise HTTPException(status_code=422, detail=UNIT_LEFT_OUT)
         return entries
 
     try:
