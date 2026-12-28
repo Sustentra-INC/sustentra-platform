@@ -53,7 +53,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
   const companyShare = company && line.consolidated_share_source?.kind !== "entered" ? share : DASH;
   // What a reviewer decided on a record: its operator (the row keeps the record's own sign) and its value.
   const applied = line.decisions?.applied ?? [];
-  const decided = (r: CalcLineStep1Row, side: "operator" | "recomputed") => applied.find((e) => e.id === `activity.total/${r.document_id}/${r.candidate_id}` && e.side === side && e.status !== "rejected")?.value;
+  const decided = (r: CalcLineStep1Row, side: "operator" | "recomputed") => applied.find((e) => e.id.replace(/^activity\.total#[^/]*/, "activity.total") === `activity.total/${r.document_id}/${r.candidate_id}` && e.side === side && e.status !== "rejected")?.value;
   const record = (r: CalcLineStep1Row) => {
     const value = decided(r, "recomputed");
     const counted = typeof value === "number" ? value : r.counted_quantity;
