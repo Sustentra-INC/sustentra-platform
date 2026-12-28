@@ -39,6 +39,14 @@ def chosen_by_a_person(document_item: Mapping[str, Any] | None, reviews: Iterabl
         or any(r.get("decision") in ("accepted", "edited") for r in without_retracted([dict(r) for r in reviews]))
 
 
+def counts_as_work(kind: str, payload: Mapping[str, Any]) -> bool:
+    """Whether a saved workpaper item can be reviewer work: a calculation-line stream holding only a suggestion is not,
+    since nobody decided anything on it."""
+
+    record = payload.get("record") or {}
+    return kind != "calc_line" or bool(record.get("decision") or record.get("history"))
+
+
 def levels_of_work(settings: Mapping[str, Any], work: Iterable[Any],
                    documents: Iterable[tuple[Mapping[str, Any], list[dict[str, Any]], list[dict[str, Any]],
                                              Mapping[str, Any] | None]],

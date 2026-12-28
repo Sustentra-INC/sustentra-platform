@@ -1,5 +1,11 @@
 # Changelog
 
+## Calculation line suggestions run (PRO-97, 27 Dec 2026)
+
+- New: `POST .../evidence-lines/suggest` and `.../evidence-lines/suggest/dismiss`; `GET .../evidence-tree` has `line_suggestion: {state: "ask"}` when there is something to ask (absent otherwise). See supporting-documents.md.
+- The first suggestion runs after the automatic read of the summary documents. A fuel or energy type with reviewer work keeps its lines.
+- New audit event `line_suggestion` ("Calculation line suggestions" in the activity log); AI usage under the feature `line_suggest`, within the monthly limit.
+
 ## Existing engagements keep the lines that hold reviewer work (PRO-97, 27 Dec 2026)
 
 - Migration 0062 writes `settings.linesBefore0062` (a list of `<category>:<level2>`) on each existing engagement that has reviewer work: a company figure, a factor-source pick, a line decision, a sign-off, note, finding or request naming a line, a line a reviewer made or deleted, a chosen placement or facility, or an accepted or edited value (the fuel of that document). Server-owned: a settings save keeps it and cannot write it.

@@ -60,10 +60,8 @@ def _kept(engagement_id: Any, settings: dict[str, Any], company: str | None, ref
 
     eid = str(engagement_id)
     items = _query("SELECT kind, item_key, payload FROM workpaper_items WHERE engagement_id = CAST(:e AS uuid)", e=eid)
-    # (a calculation-line stream holding only a suggestion is no person's work: nobody decided anything on it)
     work: list[Any] = [[key, payload] for kind, key, payload in items
-                       if kind != "calc_line" or (payload.get("record") or {}).get("decision")
-                       or (payload.get("record") or {}).get("history")]
+                       if lines_before_0062.counts_as_work(kind, payload)]
     for table in ("engagement_comments", "engagement_signoffs"):
         work += [row[0] for row in _query(f"SELECT target_key FROM {table} WHERE engagement_id = CAST(:e AS uuid)", e=eid)]
     decisions = {key: payload for kind, key, payload in items if kind == "document"}

@@ -709,6 +709,16 @@ Tree additions from PR #397 (merged) are listed in [requests.md](requests.md#evi
 - Errors: `404 Engagement not found.`
 - UI notes: the whole Evidence screen. Re-fetch after every Evidence action, review or upload. Treat unknown fields as ignorable.
 
+### Calculation line suggestions (PRO-97)  `[merging: PRO-97]`
+
+Sustentra's AI suggests the calculation lines from the summary documents (Block 1). The first run starts by itself after the automatic read of those documents (not when the organization switched automatic reading off). Later runs happen only when asked. `GET .../evidence-tree` has `line_suggestion: {"state": "ask"}` only when a run has happened and a Block 1 document arrived that no run has read and nobody dismissed; otherwise the key is absent.
+
+`POST /api/v1/engagements/{engagement_id}/evidence-lines/suggest` (writer; open engagement): `{"state": "started"}`, or `{"state": "joined"}` when a run is under way. `409` with a sentence when it cannot be asked (switched off, not set up, monthly limit, no summary documents). The run is in the background; the tree shows its result.
+
+`POST /api/v1/engagements/{engagement_id}/evidence-lines/suggest/dismiss` ("Not now"; writer; open engagement): `{"line_suggestion": null}`.
+
+A run never changes the lines of a fuel or energy type that holds reviewer work (accepted values, a move, a facility choice, a sign-off, note, finding, request, company figure, line decision or a reviewer's line). A run that fails, is over the limit or finds nothing readable changes nothing. What the run read and checked is never in a response.
+
 ### Evidence actions
 
 Every action below locks the engagement, changes one thing, writes an audit event, and answers with the new state. Two people editing take turns. The answer carries the full changed collection (`evidenceLines`, `evidenceFolders` or `evidenceLevel2Names`): replace your local copy with it. A document's saved decision (`payload`) can hold: `documentId`, `placements` (`[{from, to}]`), `folderId`, `facilityId`, `rereadPending`, and the reviewers' other keys (disposition, relationships).
