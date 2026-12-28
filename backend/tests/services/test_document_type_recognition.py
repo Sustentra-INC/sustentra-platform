@@ -108,3 +108,21 @@ def test_a_refrigerant_log_workbook_with_a_summary_sheet_stays_a_refrigerant_log
     _, typed, _ = _read(path)
 
     assert typed["primary_canonical_type_id"] == "CT-S1-REFRSVC"
+
+
+STATEMENT = [
+    "Northfield Combined Billing", "Statement date July 3, 2025", "Total amount due", "$1,940.10",
+    "Electricity this period", "12,400 kWh", "June 1 to June 30, 2025", "Fuel cost recovery $310.00",
+]
+
+
+def test_an_electricity_statement_that_uses_no_vocabulary_words_is_electricity(tmp_path: Path) -> None:
+    _, typed, _ = _read(_lines(tmp_path / "statement_june.txt", STATEMENT))
+
+    assert (typed["status"], typed["primary_canonical_type_id"]) == ("classified", "CT-S2-ELEC")
+
+
+def test_a_statement_with_steam_is_not_typed_by_the_electricity_cue(tmp_path: Path) -> None:
+    _, typed, _ = _read(_lines(tmp_path / "statement_june.txt", [*STATEMENT, "Steam 40 MMBtu"]))
+
+    assert typed["primary_canonical_type_id"] != "CT-S2-ELEC"
