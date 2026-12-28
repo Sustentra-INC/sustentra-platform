@@ -165,7 +165,7 @@ export function SignOffControl({
     const who = signature.initials || signature.name;
     const when = line ? formatStampTime(signature.at) : formatSavedAt(signature.at);
     const stale = signature.stale;
-    const explain = `${line ? "Accepted by" : "Signed off as reviewer by"} ${signature.name} · ${when}${stale ? `. ${staleText(signature)}` : ""}`;
+    const explain = `${line ? "Accepted by" : "Signed off as reviewer by"} ${signature.name.includes("@") ? who : signature.name} · ${when}${stale ? `. ${staleText(signature)}` : ""}`;
     const asking = signature.mine ? confirming : null;
     return (
       <span key={signature.user_id ?? `${signature.name}|${index}`} className="s1-signoff__row">

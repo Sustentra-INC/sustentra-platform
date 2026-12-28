@@ -139,6 +139,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
                 kind: "human" as const,
                 code: (accepted ? "accepted" : rejected ? "rejected" : field.value === null ? "keyed" : "corrected") as ProvenanceAction,
                 actor: field.reviewedBy ?? "Reviewer",
+                ...(field.reviewedByInitials ? { initials: field.reviewedByInitials } : {}),
                 at: field.reviewedAt ?? "",
                 action: field.addedDecisionId && corrected
                   ? "added by hand"

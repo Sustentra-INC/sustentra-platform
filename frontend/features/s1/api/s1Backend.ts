@@ -86,6 +86,8 @@ export interface BackendReviewDecision {
   reviewed_value: string | number | boolean | null;
   reviewed_unit?: string | null;
   reviewer_id?: string | null;
+  /** Who decided, as initials (Engagement setup); null when there is no reviewer. */
+  reviewer_initials?: string | null;
   reviewed_at?: string | null;
   /** Why a value was rejected (required for a rejection). */
   reviewer_note?: string | null;
@@ -133,7 +135,7 @@ export function fieldsFromExtraction(
       };
       const review = candidate.candidate_id ? latestReviewByCandidate.get(candidate.candidate_id) : undefined;
       if (!review) return field;
-      const who = { reviewedBy: review.reviewer_id ?? null, reviewedAt: review.reviewed_at ?? null };
+      const who = { reviewedBy: review.reviewer_id ?? null, reviewedByInitials: review.reviewer_initials ?? null, reviewedAt: review.reviewed_at ?? null };
       if (review.decision === "accepted") {
         return { ...field, ...who, reviewStatus: "accepted" as const };
       }
@@ -187,7 +189,7 @@ export function handAddedFields(reviews: BackendReviewDecision[], canonicalTypeI
       addedRecord: review.added_record ?? null,
       ...(entered?.review_decision_id ? { addedDecisionId: entered.review_decision_id } : {}),
     };
-    const who = { reviewedBy: review.reviewer_id ?? null, reviewedAt: review.reviewed_at ?? null };
+    const who = { reviewedBy: review.reviewer_id ?? null, reviewedByInitials: review.reviewer_initials ?? null, reviewedAt: review.reviewed_at ?? null };
     if (edited) {
       out.push({ ...shared, ...who, value: null, correctedValue: String(review.reviewed_value), correctedUnit: review.reviewed_unit ?? unit, reviewStatus: "keyed_by_reviewer" });
     } else if (review.decision === "accepted") {

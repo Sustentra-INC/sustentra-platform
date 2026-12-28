@@ -13,6 +13,8 @@ export type SourceKind = "pdf" | "image" | "spreadsheet" | "text";
 export interface ValueRecordEntry {
   kind: "machine" | "human";
   actor: string;
+  /** The actor's initials, as the server says them. */
+  initials?: string;
   at: string;
   action: string;
   /** What the person did, as a code (never read from `action`'s words). Without one, no provenance label is drawn for it. */

@@ -43,6 +43,16 @@ No migration, no new route. **No recomputed figure, line total, category or roll
 - New on a company operand: `source` (the workbook cell, or `kind: "entered"`).
 - `difference` / `differs` are on a block's result only, in the recomputed unit; a term no longer carries one on a stationary line.
 - The activity typed in Setup shows in Step 1, as before, and in no other box unless the workbook states values too.
+## A Reference information line added by hand now counts on Accept (28 Dec 2026)
+
+No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.
+
+- `POST …/record/accept`: a line added under a label the document type reads ("Facility or site name", "Meter number", …) now writes that field's review decision, so the calculation and the Evidence tree use it. See `supporting-documents.md`.
+- A record accepted before this has no such decision: Undo accept and Accept again.
+
+## Reviewer initials on review decisions (PRO-76, 28 Dec 2026)
+
+No migration, no new route. `GET /documents/{id}/reviews` and each `reviews` list of `GET /engagements/{id}/documents/review-state` carry a new key on every decision, `reviewer_initials` (string or null): the Engagement setup team member's initials for `reviewer_id`, else initials worked from the e-mail; null when there is no reviewer, or the decision is stored under an id that names nobody. `reviewer_id` is unchanged, and so is the workpaper.
 
 ## Sign-offs after eGRID2023 and Green-e (PRO-151, PRO-154, 28 Dec 2026)
 

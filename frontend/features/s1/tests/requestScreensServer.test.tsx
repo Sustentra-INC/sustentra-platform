@@ -1013,7 +1013,7 @@ describe("Extraction review waits for the server", () => {
     expect(within(modal).queryByText("Raised by")).toBeNull();
     fireEvent.click(within(modal).getByRole("button", { name: "Add to requests" }));
 
-    await waitFor(() => expect(view.lines()).toContain("Claire Ng · added to requests"));
+    await waitFor(() => expect(view.lines()).toContain("CN · added to requests"));
     expect(view.live.values.find((v) => v.documentId === DOC)!.record.at(-1)).toMatchObject({
       actor: "Claire Ng",
       at: "2026-10-28T16:04:00.000Z",
@@ -1027,6 +1027,6 @@ describe("Extraction review waits for the server", () => {
     const modal = view.openWindow();
     expect(within(modal).getByLabelText("Raised by")).toBeInTheDocument();
     fireEvent.click(within(modal).getByRole("button", { name: "Add to requests" }));
-    expect(view.lines()).toContain("Thanishque · added to requests");
+    expect(view.lines()).toContain("T · added to requests");
   });
 });
