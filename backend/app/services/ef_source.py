@@ -419,8 +419,9 @@ def not_accepted_why(source_id: str) -> str:
 
 
 def _unread_because(words: str) -> str:
-    """Why an accepted row's words name no source: ``which`` (only "EPA" or "emission factors": no source is meant in
-    particular), ``year`` (the source is known, its year is missing or there are two) or ``unknown``."""
+    """Why an accepted row's words name no source: ``which`` (no one source is meant: only "EPA" or "emission factors",
+    or more than one named), ``year`` (the source is known, its year is missing, doubled or only a date) or
+    ``unknown``."""
 
     outside = _EGRID_ASIDE.sub(" ", words)  # "(eGRID2023)" describes the source before it
     if sum(bool(p.search(outside)) for p in _PATTERNS.values()) > 1:
@@ -429,10 +430,14 @@ def _unread_because(words: str) -> str:
     if not families:
         return "which" if _NO_PARTICULAR_SOURCE.fullmatch(words) else "unknown"
     years = set(_YEAR.findall(words))
-    if families == {"hub"}:
-        # the year written on "eGRID2023" is eGRID's, so a Hub beside it may have none of its own
-        years = set(_YEAR.findall(re.sub(r"\begrid\s*20\d\d", " ", words, flags=re.I)))
-        return "year" if len(years) != 1 else "unknown"
+    # the year written on "eGRID2023" is eGRID's, so a Hub beside it may have none of its own
+    if families == {"hub"} and len(set(_YEAR.findall(_EGRID_YEAR.sub(" ", words)))) != 1:
+        return "year"
+    outside = _EGRID_ASIDE.sub(" ", words)  # "(eGRID2023)" describes the source before it
+    if sum(bool(p.search(outside)) for p in (_CFR, _HUB, _EGRID, _GREEN_E, _UK)) > 1:
+        return "which"
+    if families == {"egrid"} and years and not _EGRID_YEAR.search(words):
+        return "year"  # "EPA eGRID (June 2025)": a date, not the edition
     return "year" if len(years) > 1 else "unknown"
 
 

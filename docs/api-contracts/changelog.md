@@ -1,5 +1,13 @@
 # Changelog
 
+## Accepted sources that cannot be read, initials on notes, and screen wording (flags 41 to 43, 65 and 67, 28 Dec 2026)
+
+No migration or new route. **No figure or count moves.**
+
+- An accepted emission factor source that is not read stays held as before. `methodology_gate` gains `unread` (`{"ef_source_s1": "…"}`, only when there is one), and that sentence replaces "Awaiting Accept …" in `messages`, each category, the lines and the workpaper: the source is not one Sustentra has, its year is unclear, or it is not clear which source is meant.
+- Comments gain `author_initials` (see `comments-and-signoff.md`).
+- Screen wording: "Organizational boundary approach"; the Evidence tree names each category's own Level 2; messages about facilities point to Methodology review, not Setup.
+
 ## Green-e is read only from the residual mix's own name (28 Dec 2026)
 
 No migration or route. Green-e is read from the residual mix's own name, in its common written forms. Certificate and tariff wordings that do not say "residual mix" are ignored. An accepted Scope 2 row that mentions a residual mix and can't be read as the 2025 Green-e residual mix (another year, European or AIB, "not available", a second source in the same row) leaves **market-based electricity empty**, never on another row's source; location-based and Scope 1 are unchanged. The reason is in `ef_sources.scopes.s2.residual_unread`, the market-based category's `details.residual_unread` and the comparison's `message`. Certificates that cover all consumption still give 0. Saved sign-offs read as needing review (calculation rules version).
