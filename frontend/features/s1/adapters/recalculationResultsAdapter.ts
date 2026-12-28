@@ -772,7 +772,10 @@ function lineCounts(result: Recalculation, row: string, facilities: FacilityResu
     // A company figure entered for the category only leaves its lines nothing to compare: the category still differs.
     const compared = figured.filter((l) => (l.difference_t ?? null) !== null);
     const differingLines = compared.length ? compared.filter((l) => differs(l.difference_t)).length : differs(difference) ? 1 : 0;
-    return { calculatedLines: figured.length, differingLines };
+    // One purchased-energy line can hold several sites' bills (the company's, or a named group's). The market-based box
+    // has no lines of its own and counts the sites; the location-based box then counts the same sites.
+    const sites = row.startsWith("s2l-") && figured.some((l) => !l.facility_id) ? facilities.filter((f) => f.recomputed !== null).length : 0;
+    return { calculatedLines: Math.max(figured.length, sites), differingLines };
   }
   const figured = facilities.filter((f) => f.recomputed !== null);
   const compared = figured.filter((f) => f.reported !== null);
