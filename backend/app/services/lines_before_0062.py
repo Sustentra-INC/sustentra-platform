@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import Any
 from urllib.parse import unquote
 
@@ -61,10 +62,11 @@ def counts_as_work(kind: str, payload: Mapping[str, Any]) -> bool:
 def levels_of_work(settings: Mapping[str, Any], work: Iterable[Any],
                    documents: Iterable[tuple[Mapping[str, Any], list[dict[str, Any]], list[dict[str, Any]],
                                              Mapping[str, Any] | None]],
-                   ref: EmissionFactorReference, company: str | None = None) -> list[str]:
+                   ref: EmissionFactorReference, company: str | None = None, *, with_lines: bool = False) -> list[str]:
     """The Level 2s (``<category>:<level2>``) to keep. ``work``: every saved item that may name a line (its key and
     payload, any shape). ``documents``: each as (document, extraction results oldest first, review decisions oldest
-    first, its saved decision)."""
+    first, its saved decision). ``with_lines``: also ``line:<key>`` for each vehicle line of a kept Level 2 as it was,
+    so a line made later is told apart (``vehicle_data.before_0062``)."""
 
     kept: set[str] = set()
     named = [work, {k: v for k, v in settings.items() if k not in ("calculationLines", SETTINGS_KEY)}]
@@ -84,7 +86,7 @@ def levels_of_work(settings: Mapping[str, Any], work: Iterable[Any],
     saved: dict[str, dict[str, Any]] = {}
     for document, results, reviews, item in documents:
         by_person = chosen_by_a_person(item, reviews)
-        if not results or not (by_person or boxes):
+        if not results or not (by_person or boxes or with_lines):
             continue
         document_id = str(document.get("document_id"))
         saved[document_id] = dict(item or {})
@@ -110,6 +112,12 @@ def levels_of_work(settings: Mapping[str, Any], work: Iterable[Any],
             lines = [*cl.default_lines(placed, facilities, inputs.vehicle_groups, plan),
                      *cl.user_lines(dict(settings))]
             kept.update(cl.level2_id(ln.category, ln.level2) for ln in lines if box_prefix(ln.key) in boxes)
+    if with_lines and kept:
+        plan = replace(read_plan(dict(settings)), kept=frozenset(kept))
+        placed = [place(record, saved, plan) for record in every]
+        kept |= {f"line:{ln.key}" for ln in [*cl.default_lines(placed, facilities, inputs.vehicle_groups, plan),
+                                             *cl.user_lines(dict(settings))]
+                 if ln.family == "mobile" and cl.level2_id(ln.category, ln.level2) in kept}
     return sorted(kept)
 
 

@@ -78,7 +78,8 @@ def _kept(engagement_id: Any, settings: dict[str, Any], company: str | None, ref
     ids = [document_id for document_id, _ in documents]
     results, reviews = _by_document("s1_extraction_results", ids), _by_document("s1_review_decisions", ids)
     return lines_before_0062.levels_of_work(
-        settings, work, [(record, results[i], reviews[i], decisions.get(i)) for i, record in documents], ref, company)
+        settings, work, [(record, results[i], reviews[i], decisions.get(i)) for i, record in documents], ref, company,
+        with_lines=True)
 
 
 def _has_column() -> bool:

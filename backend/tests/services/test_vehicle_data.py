@@ -318,7 +318,9 @@ def _split_fleet(own_gallons: float = 100, **kwargs: Any) -> dict[str, Any]:
     group = {k: v for k, v in world.GROUP_OFF.items() if k not in ("fuel_quantity", "fuel_unit")}
     own = cl.normalize_evidence_lines([{"category": "mobile", "level2_label": "Diesel Fuel", "anchor_kind": "facility",
                                         "anchor_id": "fac-kc01", "label": "Pumps"}])
-    engagement = world._engagement({"evidenceLines": own, "recalculation": {"vehicle_groups": [group]}}, None)
+    # an arrangement from before 0062: the reviewer's line keeps what it had, and the group gives the fuel's CH4 and N2O
+    engagement = world._engagement({"evidenceLines": own, "recalculation": {"vehicle_groups": [group]},
+                                    "linesBefore0062": ["mobile:diesel-fuel", f"line:{own[0]['key']}"]}, None)
     moves = {"S2": {"placements": [{"from": "s1:mobile:diesel-fuel:vg-forklifts", "to": own[0]["key"]}]}}
     return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, moves, **kwargs)
 

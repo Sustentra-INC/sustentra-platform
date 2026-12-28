@@ -1,5 +1,11 @@
 # Changelog
 
+## Every vehicle line takes each record's own vehicle data (PRO-97, 28 Dec 2026)
+
+- CH4 and N2O come from each record's vehicle type, model year and distance on every vehicle line made from now on: Company-wide, suggested, named, and a reviewer's facility line (before: a reviewer's facility line had none). Only a Setup vehicle group's line keeps the group's figures.
+- A vehicle line that was there when migration 0062 ran (`lines_before_0062` now also holds `line:<key>` entries) keeps what it had: a Setup group's CH4 and N2O where the fuel has one, else none. With none: the `vehicle_data` open item (`vehicle_data:<fuel>:earlier_lines`, no advice to add anything), line flags `ch4_n2o_need_vehicle_data` / `ch4_n2o_not_calculated`, rollup gap `vehicle_data_missing`; never `ch4_n2o_need_vehicle_groups`.
+- A document moved off such a line takes its own data; moved onto it, its CH4 and N2O are not calculated.
+
 ## A document's records on different planned lines are not one total (PRO-124 with PRO-97, 28 Dec 2026)
 
 - When the line plan puts a document's records on different calculation lines (two meters, two named trucks), the record's shape is `separate`, as for records at several facilities: nothing is added up and each line gets its own records. No field changes.

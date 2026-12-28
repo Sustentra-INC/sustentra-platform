@@ -50,7 +50,7 @@ from backend.app.services import line_fuel
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
 from backend.app.services import (
-    category_lock, consolidation_basis, evidence_cache, line_totals, partly_read, recalculation_lines, share_totals,
+    category_lock, consolidation_basis, evidence_cache, line_plan, line_totals, partly_read, recalculation_lines, share_totals,
     vehicle_data,
 )
 from backend.app.services.document_reads import DocumentReads, gc_paused
@@ -979,6 +979,7 @@ class EngagementRecalculationService:
         overrides = {key: found for key, records_of in by_line.items()
                      if (found := ef_source.line_override(records_of)) is not None}
         self._filing = filing
+        self._kept_lines = line_plan.read_plan(settings).kept
         self._fuel_views: dict[int, tuple[ReviewedRecord, line_fuel.FuelType]] = {}  # B-11: each record's fuel type, worked out once (``_fuel_type``)
         self._fuel_choices = inputs.fuel_choices
         self._line_decisions = by_line
@@ -2293,9 +2294,9 @@ class EngagementRecalculationService:
             line.flags.extend(sorted(entry["flags"]))
             if indexed_groups.get((fuel, base)):  # the fuel's groups may all sit on its other source's run
                 line.flags = [f for f in line.flags if f != "ch4_n2o_need_vehicle_groups"]
-            if fuel.lower() in per_record:
+            if fuel.lower() in per_record or any(c.per_record for c in entry.get("ledger", [])):
                 line.flags = [f for f in line.flags if f != "ch4_n2o_need_vehicle_groups"]
-                if any(c.vehicle is None for c in entry.get("ledger", [])):
+                if any(c.per_record and c.vehicle is None for c in entry.get("ledger", [])):
                     line.flags.append(vehicle_data.SOME_MISSING)
         result.details["inputs"] = [{"fuel": fuel, "unit": base,
                                      **({"ef_source": source} if source != DEFAULT_SOURCE_ID else {}),
@@ -2321,10 +2322,20 @@ class EngagementRecalculationService:
             return filing.known.get(slot.target) if slot is not None else None
 
         contributions = [c for entry in totals.values() for c in entry.get("ledger", [])]
-        fuels = {c.sub[0].lower() for c in contributions if vehicle_data.per_record_line(line_of(c))}
+        old = {id(c) for c in contributions if vehicle_data.before_0062(line_of(c), self._kept_lines)}
+        fuels = {c.sub[0].lower() for c in contributions
+                 if id(c) not in old and vehicle_data.per_record_line(line_of(c))}
+        grouped = {str(g.get("fuel", "")).strip().lower() for g in inputs.vehicle_groups}
+        earlier: dict[str, list[str]] = {}
+        for c in contributions:
+            # no CH4 or N2O, as before: never from its record. A fuel Setup's groups still give keeps their figure.
+            if id(c) in old and (c.sub[0].lower() in fuels or c.sub[0].lower() not in grouped):
+                c.per_record, c.vehicle = True, None
+                earlier.setdefault(c.sub[0], []).append(c.record.label)
+        needs_input.extend(vehicle_data.old_line_item(fuel, labels) for fuel, labels in earlier.items())
         missing: dict[str, list[tuple[str, str]]] = {}
         for c in contributions:
-            if c.sub[0].lower() not in fuels:
+            if c.sub[0].lower() not in fuels or id(c) in old:
                 continue
             c.per_record = True
             c.vehicle, lacks, flags = vehicle_data.of_record(c.record, c.sub[0], c.counted, c.unit, self.reference)

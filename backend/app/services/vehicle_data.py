@@ -37,11 +37,21 @@ _MILES = {"mi": "mi", "mile": "mi", "miles": "mi", "km": "km", "kms": "km", "kil
 
 
 def per_record_line(line: cl.CalculationLine | None) -> bool:
-    """Whether a line's records bring their own CH4 and N2O."""
+    """Whether a line's records bring their own CH4 and N2O: every vehicle line but a Setup vehicle group's, whoever
+    made it. A line from before 0062 is asked about first (``before_0062``)."""
 
     if line is None or line.family != "mobile":
         return False
-    return cl.spans_facilities(line) or (line.anchor_kind == "facility" and not line.created_by_user)
+    return line.anchor_kind != "vehicle_group" or cl.spans_facilities(line)
+
+
+def before_0062(line: cl.CalculationLine | None, kept: frozenset[str]) -> bool:
+    """Whether a line was there before 0062 (``LinePlan.kept``) and has no vehicle group of its own: it keeps the CH4
+    and N2O it had, which is none."""
+
+    if line is None or line.family != "mobile" or not ("*" in kept or f"line:{line.key}" in kept):
+        return False
+    return line.anchor_kind != "vehicle_group" or cl.spans_facilities(line)
 
 
 def _words(value: Any) -> str:
@@ -124,6 +134,15 @@ def missing_item(fuel: str, missing: list[tuple[str, str]]) -> dict[str, Any]:
     count = "1 record has" if len(missing) == 1 else f"{len(missing)} records have"
     return {"kind": "vehicle_data", "key": f"vehicle_data:{fuel}",
             "message": f"{fuel}: {count} no CH₄ or N₂O in the total. Add to each what it lacks. {shown}{more}."}
+
+
+def old_line_item(fuel: str, records: list[str]) -> dict[str, Any]:
+    """The open item of a fuel's records on lines from before 0062: nothing added to them would change the line."""
+
+    count = "1 record has" if len(records) == 1 else f"{len(records)} records have"
+    more = f"; and {len(records) - 5} more" if len(records) > 5 else ""
+    return {"kind": "vehicle_data", "key": f"vehicle_data:{fuel}:earlier_lines",
+            "message": f"{fuel}: {count} no CH₄ or N₂O in the total. {'; '.join(records[:5])}{more}."}
 
 
 def unworked(category: Any) -> set[str]:
