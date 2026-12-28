@@ -419,6 +419,26 @@ describe("a GWP set with no stated horizon and a use note", () => {
   });
 });
 
+describe("the emission factor sources offered on a factor row", () => {
+  it("shows each source by its name, never by its id, and sends the id", async () => {
+    const d = fixture() as { catalog: Record<string, unknown>[] };
+    const def = d.catalog.find((c) => c.field_id === "factor:scope1:r1")!;
+    def.parts = [
+      { key: "database", label: "Database", kind: "text" },
+      {
+        key: "source_id", label: "Emission factor source used", kind: "enum", optional: true,
+        allowed: ["epa_ghg_hub_2025", "egrid_2023"],
+        allowed_labels: { epa_ghg_hub_2025: "2025 GHG Emission Factors Hub", egrid_2023: "eGRID2023" },
+      },
+    ];
+    await open(vi.fn(), d);
+    rowAction(row("Scope 1 factor row 1"), "Edit", "Scope 1 factor row 1");
+    const source = screen.getByLabelText("Scope 1 factor row 1: Emission factor source used");
+    expect(optionsOf(source).map((o) => o.label)).toEqual(["Not stated", "2025 GHG Emission Factors Hub", "eGRID2023"]);
+    expect(optionsOf(source).map((o) => o.value)).toEqual(["", "epa_ghg_hub_2025", "egrid_2023"]);
+  });
+});
+
 describe("a reporting period with an implied start", () => {
   const impliedFixture = (value: unknown, quote = "for the year ended December 31, 2024") => {
     const d = fixture() as { fields: Record<string, unknown>[] };

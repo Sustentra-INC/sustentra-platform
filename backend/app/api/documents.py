@@ -613,11 +613,14 @@ REVIEW_STATE_TOO_MANY = "This engagement has more than 2,000 documents: the revi
 
 
 @router.get("/engagements/{engagement_id}/documents/review-state")
-async def documents_review_state(engagement_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
+async def documents_review_state(engagement_id: str, user: CurrentUser = Depends(s1_reader),
+                                 db: AsyncSession = Depends(get_db_session, scope="function")) -> dict:
     """What the Supporting documents screen reads for every document of the engagement, in one request: for each
     document, exactly what the three per-document reads answer (``GET /pipeline/evidence/{id}/latest-run``,
     ``GET /documents/{id}/extraction-result/latest``, ``GET /documents/{id}/reviews``), null where those answer 404.
     Same visibility as the per-document reads; the engagement guard has already run on the path."""
+
+    settings = (await engagement_service.get_engagement(db, engagement_id) or {}).get("settings")
 
     def build() -> dict:
         from backend.app.api.reviews import current_service as review_service
@@ -644,7 +647,7 @@ async def documents_review_state(engagement_id: str, user: CurrentUser = Depends
                 "latest_run": (plain_pipeline_run(run) or run) if run else None,
                 "extraction_result": extraction_result_view(visible_results, visible_decisions)
                 if visible_results else None,
-                "reviews": document_reviews_view(visible_results, visible_decisions),
+                "reviews": document_reviews_view(visible_results, visible_decisions, settings),
             })
         return {"engagement_id": engagement_id, "items": items}
 
