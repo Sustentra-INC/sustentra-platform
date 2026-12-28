@@ -122,7 +122,7 @@ def test_method_shows_what_the_reviewer_decided_and_what_is_only_suggested() -> 
         _item("exclusion:boundary", suggestion=None, decision=None),
     ]
     rows = {(r["Question"]): r for r in _rows(_book(items=items), "Method")}
-    accepted = rows["Consolidation approach"]
+    accepted = rows["Organizational boundary approach"]
     assert accepted["Group"] == "Organizational boundary" and accepted["Status"] == "Accepted"
     assert accepted["Answer"] == "Operational Control"
     assert accepted["Quote"] == SUGGESTION["quote"] and accepted["Document"] == "report.pdf"

@@ -296,7 +296,7 @@ def _field(field_id: str, group: str, label: str, kind: str, allowed: Any = None
 def _static_fields() -> list[dict[str, Any]]:
     fields = [
         _field("reporting_period", "boundary", "Reporting period", "date_range"),
-        _field("consolidation_approach", "boundary", "Consolidation approach", "enum",
+        _field("consolidation_approach", "boundary", "Organizational boundary approach", "enum",
                list(CONSOLIDATION_APPROACHES)),
         # Sheet row 10: Scope 1, Scope 2 location-based and Scope 2 market-based (ruling Q5).
         _field(SCOPES_ID, "boundary", "Scopes covered", "multiselect", list(SCOPE_OPTIONS)),
