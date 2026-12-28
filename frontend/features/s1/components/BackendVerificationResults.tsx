@@ -322,6 +322,7 @@ export function BackendVerificationResults({
       onOpenDocument={onOpenDocument}
       liveMateriality={result.tolerance_pct / 100}
       registerFindings
+      readOnly={!canDecide}
       onSaveFinding={onSaveFinding}
       opens={new Set([...openLines, ...unplaced].map(rowOfLine))}
       focus={focused ? { row: rowOfLine(focused), key: focused.key } : undefined}

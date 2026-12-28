@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import { inputsOpenByDefault } from "../components/VerificationWorkspace";
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 const responses = vi.hoisted(() => ({ byPath: {} as Record<string, unknown> }));
@@ -320,6 +320,33 @@ describe("calculation panels in Verification results", () => {
     };
     expect(await openBoth(true)).toEqual({ stationary: 2, other: 1 });
     expect(await openBoth(false)).toEqual({ stationary: 0, other: 0 });
+  });
+
+  it("gives a role that can only read no Record examination, on a line and on a facility's card, and still says who examined", async () => {
+    const drawer = () => document.querySelector<HTMLElement>(".s1-vw-panel")!;
+    const buttons = () => within(drawer()).queryAllByRole("button", { name: /^(Record examination|Undo)$/ }).length;
+    const counts = async (canDecide: boolean, examined: boolean) => {
+      const { store, view } = renderScreen({ canDecide });
+      await screen.findByRole("region", { name: "Reported vs recomputed" });
+      if (examined) {
+        act(() => store.current.recordExamination("vr:calc:" + ELECTRICITY));
+        view.rerender(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} canDecide={canDecide} />);
+      }
+      await panel("Scope 2 › Purchased electricity");
+      expand(within(drawer()).getByRole("button", { name: / · (MWh|kWh)$/ }));
+      const line = buttons();
+      if (examined) expect(drawer().querySelector(".s1-vw-examined-by")).toBeTruthy();
+      // A category with no calculation line keeps its facility cards.
+      fireEvent.click(within(screen.getByRole("region", { name: "Reported vs recomputed" })).getAllByRole("button", { name: /R-410A/ })[0]!);
+      expect(drawer().querySelector(".s1-vw-card")).toBeTruthy();
+      const card = buttons();
+      view.unmount();
+      return { line, card };
+    };
+    for (const examined of [false, true]) {
+      expect(await counts(true, examined)).toEqual({ line: 1, card: 1 });
+      expect(await counts(false, examined)).toEqual({ line: 0, card: 0 });
+    }
   });
 
   it("opens the line's data point review from the source of a Step 1 record", async () => {

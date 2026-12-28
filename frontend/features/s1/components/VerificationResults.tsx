@@ -32,8 +32,10 @@ export function VerificationResults({
   lineHead,
   opens,
   focus,
+  readOnly,
   rowExtras,
 }: {
+  readOnly?: boolean;
   /** A compact line under a row's name (an input or open flag that row needs), by row id. */
   rowExtras?: Record<string, RowExtra>;
   store: VerificationStore;
@@ -96,6 +98,7 @@ export function VerificationResults({
         detailHead={lineHead}
         opens={opens}
         focus={focus}
+        readOnly={readOnly}
         rowExtras={rowExtras}
       />
       {under}

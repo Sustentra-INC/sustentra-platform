@@ -931,11 +931,13 @@ function LineDetail({
               <span className="s1-vw-examined-by">
                 <ProvenanceLabel source="human" action="examined" by={examination?.examinedBy} at={examination?.examinedAt} />
               </span>
-              <button className="s1-button s1-vw-action" type="button" onClick={() => store.clearExamination(key)}>
-                Undo
-              </button>
+              {readOnly ? null : (
+                <button className="s1-button s1-vw-action" type="button" onClick={() => store.clearExamination(key)}>
+                  Undo
+                </button>
+              )}
             </>
-          ) : (
+          ) : readOnly ? null : (
             <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "examination"} onClick={() => setBox(box === "examination" ? null : "examination")}>
               <ClipboardCheck className="s1-vw-ico" aria-hidden />
               Record examination

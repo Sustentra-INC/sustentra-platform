@@ -111,8 +111,11 @@ export function VerificationWorkspace({
   detailHead,
   opens,
   focus,
+  readOnly = false,
   rowExtras,
 }: {
+  /** A role that cannot record an examination: its button is not shown. */
+  readOnly?: boolean;
   /** Live results: what stands in a line's panel header beside its figures. */
   detailHead?: (line: ResultLine) => PanelHead | null;
   /** Live results: the rows whose panel has something to show although nothing is reported or recalculated yet. */
@@ -263,6 +266,7 @@ export function VerificationWorkspace({
                 material={selectedMaterial}
                 detail={detail}
                 head={detailHead?.(selected) ?? null}
+                readOnly={readOnly}
               />
             </section>
             <section ref={sourcePane} className="s1-vw-pane s1-vw-pane--source" aria-label="Source">
@@ -1055,7 +1059,9 @@ function CalculationPane({
   material,
   detail,
   head,
+  readOnly,
 }: {
+  readOnly: boolean;
   head: PanelHead | null;
   maximized: boolean;
   onToggleMaximized: () => void;
@@ -1228,6 +1234,7 @@ function CalculationPane({
                           source={source}
                           onOpenSource={onOpenSource}
                           onRegisterFinding={registerFinding}
+                          readOnly={readOnly}
                         />
                       </td>
                     </tr>
@@ -1345,7 +1352,9 @@ function CalculationCard({
   source,
   onOpenSource,
   onRegisterFinding,
+  readOnly,
 }: {
+  readOnly: boolean;
   line: ResultLine;
   facility: FacilityResult;
   examination: Examination | undefined;
@@ -1399,15 +1408,17 @@ function CalculationCard({
         </div>
       ) : null}
       <div className="s1-vw-actions">
-        <button
-          className={`s1-button s1-vw-action${examined ? " is-done" : ""}`}
-          type="button"
-          aria-expanded={box === "examination"}
-          onClick={() => setBox(box === "examination" ? null : "examination")}
-        >
-          <ClipboardCheck className="s1-vw-ico" aria-hidden />
-          Record examination
-        </button>
+        {readOnly ? null : (
+          <button
+            className={`s1-button s1-vw-action${examined ? " is-done" : ""}`}
+            type="button"
+            aria-expanded={box === "examination"}
+            onClick={() => setBox(box === "examination" ? null : "examination")}
+          >
+            <ClipboardCheck className="s1-vw-ico" aria-hidden />
+            Record examination
+          </button>
+        )}
         <NoteButton target={{ type: "data_point", key }} name={title} />
         {onRegisterFinding ? (
           <button className="s1-button s1-vw-action" type="button" onClick={onRegisterFinding}>
