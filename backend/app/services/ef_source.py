@@ -254,6 +254,7 @@ def sources_named(database: Any, edition: Any = None) -> Named:
     mentioned = [family for family, pattern in _PATTERNS.items() if pattern.search(said)]
     if len(mentioned) < 2:
         return Named(tuple(taken))
+    left: list[tuple[str | None, str]]
     if listed is not None:  # recognised as a whole: only a source kept out above is left
         left = [(s, label_of(s)) for s in listed if s not in taken]
     else:
