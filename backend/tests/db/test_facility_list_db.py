@@ -552,11 +552,13 @@ def test_a_mailing_address_never_sets_the_grid_region(monkeypatch: pytest.Monkey
 @pytest.mark.parametrize("saved_by", ["id", "name"])
 def test_steam_stays_with_its_site_when_a_new_list_names_another(monkeypatch: pytest.MonkeyPatch, saved_by: str) -> None:
     workbook(monkeypatch, KENT_SITE)
-    eid = create()["id"]
+    kent = "facility-warehouse"
+    key = kent if saved_by == "id" else "Warehouse"  # by name only in what was stored before
+    inputs = {"steam_heat_content": {key: 1100}, "grid_regions": {key: "NWPP"}}
+    eid = create(settings={"recalculation": inputs} if saved_by == "name" else {})["id"]
     approach(eid, "Operational Control")
-    kent = accept_now(eid)["Warehouse"]["facilityId"]
-    key = kent if saved_by == "id" else "Warehouse"
-    assert patch(eid, recalculation={"steam_heat_content": {key: 1100}, "grid_regions": {key: "NWPP"}}).status_code == 200
+    assert accept_now(eid)["Warehouse"]["facilityId"] == kent
+    assert saved(patch(eid, recalculation=inputs))["recalculation"] == inputs
     before = figures(eid, (kent, "CT-S2-THERMAL", steam(1000)))
     assert before == {kent: 73.04}
     workbook(monkeypatch, RENO_SITE, KENT_SITE)
@@ -569,6 +571,37 @@ def test_steam_stays_with_its_site_when_a_new_list_names_another(monkeypatch: py
     # Kent is removed: what was saved for it goes with it, never to the site that is left
     saved(patch(eid, facilities=[now[AT_RENO]]))
     assert figures(eid, (reno, "CT-S2-THERMAL", steam(1000))) == {}
+
+
+@pytest.mark.parametrize("value", [1100, 1150])  # the old page's autosave, and one that changes the value
+@pytest.mark.parametrize("saved_by", ["id", "name"])
+def test_a_page_opened_before_the_list_changed_never_gives_its_value_to_another_site(
+        monkeypatch: pytest.MonkeyPatch, saved_by: str, value: int) -> None:
+    documents_now(monkeypatch)
+    key = "facility-warehouse" if saved_by == "id" else "Warehouse"
+    eid = create(settings={"facilities": [{"facilityId": "facility-warehouse", "name": "Warehouse", "added": True}],
+                           "recalculation": {"steam_heat_content": {key: 1100}, "grid_regions": {key: "NWPP"}}})["id"]
+    old = {"steam_heat_content": {key: value, "Truro": 1000}, "grid_regions": {key: "NWPP", "Truro": "NEWE"}}  # Truro: on a bill only
+    assert saved(patch(eid, recalculation=old))["recalculation"] == old  # a name may be saved again while it is stored
+    page = call("GET", f"{BASE}/{eid}", "a_member").json()
+
+    def save_old_page() -> dict[str, Any]:
+        sent = {k: v for k, v in page["settings"].items() if k not in ("facilities", "facilityDraft")}
+        done = call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": sent, "facilities_rev": page["facilities_rev"]})
+        return dict(saved(done)["recalculation"])
+
+    new = {"facilityId": "facility-new", "name": "Warehouse", "added": True}
+    # renamed, and another site typed in under the old name
+    saved(patch(eid, facilities=[{**facilities_of(eid)[0], "name": "Kent WH"}, new]))
+    now = save_old_page()
+    kept = {"facility-warehouse"} if saved_by == "id" else set()  # by the old name it is asked again, for each site
+    assert set(now["steam_heat_content"]) == set(now["grid_regions"]) == {*kept, "Truro"}
+    assert set(figures(eid, ("facility-new", "CT-S2-THERMAL", steam(1000)), ("facility-warehouse", "CT-S2-THERMAL", steam(1000)))) == kept
+    # the first removed: neither its name nor its id comes back
+    saved(patch(eid, facilities=[new]))
+    now = save_old_page()
+    assert set(now["steam_heat_content"]) == set(now["grid_regions"]) == {"Truro"}
+    assert figures(eid, ("facility-new", "CT-S2-THERMAL", steam(1000))) == {}
 
 
 @pytest.mark.parametrize("order", ["ABC", "BAC", "CBA", "CAB"])

@@ -531,10 +531,10 @@ def hidden_lists(parser_output: Mapping[str, Any], document_id: str, file_name: 
 
 
 def _lists_sites(rows: Iterable[Sequence[Cell]], sheet: str, is_list: bool = False) -> bool:
-    """Whether a sheet named as a facility list, or one of the company's facility list, has a header that may name sites
+    """Whether a sheet with a word for a site in its name ("Plants", "Our sites"), or one of the company's facility list, has a header that may name sites
     ("Plant, Location"), whether or not we can read it."""
 
-    named = is_list or _LIST_SHEET.match(key_of(sheet)) or _OUT_HEADING.match(key_of(sheet))
+    named = is_list or _OUT_HEADING.match(key_of(sheet)) or {*_SITE_WORD.findall(_label(sheet))} - {"name", "names"}
     return bool(named) and any(_wide_kind(c) == "name" or _may_name_a_site(c) for row in rows for c in row)
 
 

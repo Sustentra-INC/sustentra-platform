@@ -5,12 +5,15 @@ is in the list. Before, they went by the facility's name; one of those counts on
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from backend.app.services.calculation_lines import facility_anchor_id
 
 BY_FACILITY = ("grid_regions", "steam_heat_content")
+# The ids the app gives a facility, as against a name on a bill: a removed one can be told by its form alone.
+_OUR_ID = re.compile(r"^(?:facility|fac|name)-[a-z0-9-]+$")
 
 
 def _called(facility: Mapping[str, Any], name: str) -> bool:
@@ -65,4 +68,27 @@ def keep_with_sites(recalculation: Any, before: Iterable[Any], after: Iterable[A
         kept = {k: v for k, v in saved.items() if k in ids or not any(str(f["name"]) == k for f in old)}
         kept.update({facility_anchor_id(dict(f)): value for f in old if (value := of(saved, f, old)) is not None})
         out[field] = {k: v for k, v in kept.items() if k not in gone}
+    return out
+
+
+def as_saved(sent: Any, stored: Any, before: Sequence[Any], after: Sequence[Any]) -> Any:
+    """The recalculation inputs of a save that leaves the list at ``after`` (``before``: as stored). The page may have been
+    opened before the list changed, so a facility's name counts only while the stored inputs still go by it, and an id only
+    while its facility is in the list. What is dropped is asked again; a name on a bill, of no facility listed, stays."""
+
+    if not isinstance(sent, Mapping):
+        return sent
+    listed = [f for f in (*before, *after) if isinstance(f, Mapping) and f.get("name")]
+    ids = {facility_anchor_id(dict(f)) for f in listed}
+    now = {facility_anchor_id(dict(f)) for f in after if isinstance(f, Mapping)}
+    out = dict(sent)
+    for field in BY_FACILITY:
+        if isinstance(given := sent.get(field), Mapping):
+            held = (stored.get(field) if isinstance(stored, Mapping) else None) or {}
+            out[field] = {k: v for k, v in given.items() if k in ids or k in held or not _named(listed, k)}
+    if list(before) != list(after):
+        out = keep_with_sites(out, before, after)
+    for field in BY_FACILITY:
+        if isinstance(kept := out.get(field), Mapping):
+            out[field] = {k: v for k, v in kept.items() if k in now or not _OUR_ID.match(k)}
     return out

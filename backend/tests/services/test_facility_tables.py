@@ -453,6 +453,18 @@ def test_a_tab_named_as_a_list_is_not_skipped_for_its_header() -> None:
     assert text == ["Hidden sheet Plants"] and ft.hidden_lists(hidden([["Month", "kWh"], ["May", "3"]], "Sites"), "d", "GHG.xlsx") == []
 
 
+@pytest.mark.parametrize("header", ["Plant", "Location name"])
+@pytest.mark.parametrize("tab", ["Plants", "Plant list", "Locations", "Location list", "Properties", "Buildings", "Warehouses", "Stores", "Our sites", "Site list 2025",
+                                 "Company facilities", "Facilities 2025", "Site info", "SITE_LIST", "Branches"])
+def test_a_tab_with_a_word_for_a_site_in_its_name_is_never_skipped_silently(tab: str, header: str) -> None:
+    rows = [[header, "State"], ["Troy", "NY"]]
+    assert seen({"Facilities": [H, K], tab: rows}, is_list=False) == ([KENT], [f"{header}, State", "Troy, NY"])
+    assert [r["text"] for r in ft.hidden_lists(hidden(rows, tab), "d", "GHG.xlsx")] == [f"Hidden sheet {tab}"]
+    fuel = [["Month", "kWh"], ["May", "3"]]  # nothing in it can name a site
+    assert seen({"Facilities": [H, K], tab: fuel}, is_list=False) == ([KENT], []) and not ft.hidden_lists(hidden(fuel, tab), "d", "GHG.xlsx")
+    assert seen({"Facilities": [H, K], "Names": rows}, is_list=False) == ([KENT], [])
+
+
 @pytest.mark.parametrize("header", ["Plant", "Plant name", "Location name", "Site manager, Plant", "Site manager name", "Site notes", "Plant comments", "Site owner site", "Manager plant", "Former site", "Site partner"])
 def test_a_column_that_may_name_another_site_is_still_unread(header: str) -> None:
     assert seen({"Sites": [[*H, header], [*K, "Reno"], R]}) == ([RENO], [", ".join([*K, "Reno"])])

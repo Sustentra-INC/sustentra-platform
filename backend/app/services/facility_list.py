@@ -525,6 +525,18 @@ def rev_of(settings: Mapping[str, Any] | None) -> str:
 
 def merge_save(sent: Mapping[str, Any], stored: Mapping[str, Any] | None,
                made_from: str | None) -> tuple[dict[str, Any], bool]:
+    """``_merged_box``, with the inputs saved per facility (``facility_choices``) made to fit the list it leaves."""
+
+    out, refused = _merged_box(sent, stored, made_from)
+    if "recalculation" in out:
+        before = stored or {}
+        out["recalculation"] = facility_choices.as_saved(
+            out["recalculation"], before.get("recalculation"), before.get("facilities") or [], out.get("facilities") or [])
+    return out, refused
+
+
+def _merged_box(sent: Mapping[str, Any], stored: Mapping[str, Any] | None,
+                made_from: str | None) -> tuple[dict[str, Any], bool]:
     """The settings of a save with the facility list it leaves, and whether facility changes in it were not taken.
 
     ``facilities`` and ``facilityDraft`` are sent only by a page that edited them, whole: without them the stored ones
@@ -550,8 +562,6 @@ def merge_save(sent: Mapping[str, Any], stored: Mapping[str, Any] | None,
                 gone -= {g for g in gone for name in _names(f) if _may_be(g, list_key(name, _address_of(f))) and (
                     again or bool(_parts(g)[1]) == bool(_address_of(f)))}
             out[ACCEPTED_KEY] = {**accepted, "removed": sorted(gone)}
-        if "recalculation" in out:
-            out["recalculation"] = facility_choices.keep_with_sites(out["recalculation"], current, out["facilities"])
     if DRAFT_KEY in changed:
         out.pop(DRAFT_KEY, None)
         if draft := changed[DRAFT_KEY]:
