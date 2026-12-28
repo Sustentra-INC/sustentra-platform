@@ -3,7 +3,7 @@
 import { Fragment, useContext, useRef, useState, type ReactNode } from "react";
 
 import { decideInput, type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceColumn, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation, type TraceOperator } from "../../api/calcTrace";
-import type { CalcLineFailedRun } from "../../api/recalculation";
+import type { CalcLineFailedRun, CalcLineStep1Row } from "../../api/recalculation";
 import { NoteButton } from "../Notes";
 import { signoffKey } from "../../api/signoffs";
 import { isExamined } from "../../types/verification";
@@ -18,7 +18,7 @@ import { Dropdown } from "../Dropdown";
 import { ReasonRow, useTraceActions } from "./TraceActions";
 import { TraceSourceNote } from "./TraceSourceNote";
 import { OperandValue } from "./TracePanel";
-import { alignedDisplay, formatNumber, operandText, prettyUnit } from "./format";
+import { alignedDisplay, formatNumber, operandText, periodText, prettyUnit } from "./format";
 
 /**
  * Claire's stationary calculation panel (spec of 24 Dec 2026), drawn from a stationary line's trace: Calculation
@@ -342,7 +342,7 @@ function RecordRow({ input, row, company, children }: { input: TraceInput; row: 
   );
 }
 
-function Step1({ blocks, ctx, trace, companyFigures, companySource }: { trace: LineTrace; /** One block, or one per unit or fuel on a line that mixes them. */ blocks: TraceBlock[]; ctx: Ctx; companyFigures?: StationaryExtras["companyFigures"]; companySource?: StationaryExtras["companySource"] }) {
+function Step1({ blocks, ctx, trace, companyFigures, companySource, leftOut }: { trace: LineTrace; /** One block, or one per unit or fuel on a line that mixes them. */ blocks: TraceBlock[]; ctx: Ctx; companyFigures?: StationaryExtras["companyFigures"]; companySource?: StationaryExtras["companySource"]; leftOut?: StationaryExtras["leftOut"] }) {
   const reader = useWorkbookReader();
   return (
     <Section
@@ -359,7 +359,7 @@ function Step1({ blocks, ctx, trace, companyFigures, companySource }: { trace: L
       }
     >
       {blocks.map((b, i) => (
-        <Records key={b.id} block={b} first={i === 0} ctx={ctx} trace={trace} companySource={i === 0 ? companySource : undefined} />
+        <Records key={b.id} block={b} first={i === 0} ctx={ctx} trace={trace} companySource={i === 0 ? companySource : undefined} leftOut={i === 0 ? leftOut : undefined} />
       ))}
       <WorkbookReadResult reader={reader} />
       {companyFigures?.form}
@@ -368,7 +368,7 @@ function Step1({ blocks, ctx, trace, companyFigures, companySource }: { trace: L
 }
 
 /** The records of one Step 1 block and their Total. */
-function Records({ block, first, ctx, trace, companySource }: { trace: LineTrace; block: TraceBlock; /** The company's own figures are the line's: they go with its first block. */ first: boolean; ctx: Ctx; companySource?: StationaryExtras["companySource"] }) {
+function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { trace: LineTrace; block: TraceBlock; /** The company's own figures are the line's: they go with its first block. */ first: boolean; ctx: Ctx; companySource?: StationaryExtras["companySource"]; leftOut?: StationaryExtras["leftOut"] }) {
   const shape = block.recomputed ?? block.company;
   const tag = block.id.includes("#") ? block.id.slice(block.id.indexOf("#")) : "";
   const input = ctx.inputs[`activity.total${tag}`] ?? (first && shape?.result.input_id ? ctx.inputs[shape.result.input_id] : undefined) ?? (first ? ctx.inputs["activity.total"] : undefined);
@@ -382,13 +382,38 @@ function Records({ block, first, ctx, trace, companySource }: { trace: LineTrace
     : hasValue(block.company)
       ? operandText(block.company!.result, column)
       : null;
-  const recomputedTotal = block.recomputed ? (
+  // With a record that could not be calculated, the working's total leaves it out: it is not the records' total.
+  const recomputedTotal = leftOut.length ? (
+    DASH
+  ) : block.recomputed ? (
     <OperandValue operand={block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company) || confirmed(total)} isResult onOpenDocument={ctx.onOpenDocument} />
   ) : (
     <em className="s1-muted">Awaiting review</em>
   );
   // A recomputed record comes from an accepted value: its source is this line's data point review.
   const openRecord = ctx.onOpenRecords ? () => ctx.onOpenRecords?.() : ctx.onOpenDocument;
+
+  const leftOutAt = (at: (before: number) => boolean) =>
+    leftOut.filter((x) => at(x.before)).map(({ row }, i) => (
+      <tr key={`${row.document_id}:${row.candidate_id ?? i}`}>
+        <td className="s1-sp-period">{(row.date_missing ? null : periodText(row.period_start, row.period_end)) ?? DASH}</td>
+        <td>
+          <Missing />
+        </td>
+        <td className="s1-sp-plus s1-sp-shade">{row.operator}</td>
+        <td className="s1-sp-shade">
+          {row.quantity === null ? (
+            DASH
+          ) : (
+            <TraceSourceNote
+              label={operandText({ column: column?.key ?? "", value: recordSize(row.counted_quantity, row.operator), unit: row.unit }, column) ?? DASH}
+              source={{ kind: "document", document_id: row.document_id, candidate_id: row.candidate_id ?? undefined, file_name: row.file_name ?? undefined }}
+              onOpenDocument={openRecord}
+            />
+          )}
+        </td>
+      </tr>
+    ));
 
   return (
       <div className="s1-vw-scroll">
@@ -415,8 +440,9 @@ function Records({ block, first, ctx, trace, companySource }: { trace: LineTrace
                 ? operandText({ column: column?.key ?? "", value: recordSize(r.recomputed.value, r.operator), unit: r.recomputed.unit }, column)
                 : null;
               return (
+                <Fragment key={r.id}>
+                {leftOutAt((before) => before === i)}
                 <RecordRow
-                  key={r.id}
                   input={input}
                   row={r}
                   company={
@@ -434,8 +460,10 @@ function Records({ block, first, ctx, trace, companySource }: { trace: LineTrace
                     </InputActions>
                   )}
                 </RecordRow>
+                </Fragment>
               );
             })}
+            {leftOutAt((before) => before >= rows.length)}
             <tr className="s1-sp-t1__total">
               <td>Total</td>
               <td>
@@ -739,6 +767,8 @@ export interface StationaryExtras {
   notCounted?: boolean;
   /** The parts of the line the accepted source has no factor for: the line has no total, and the panel says why. */
   noFactor?: CalcLineFailedRun[];
+  /** The records of the parts that could not be calculated: the trace has the worked ones only. `before`: how many of the first Step 1 box's records come before it. */
+  leftOut?: { row: CalcLineStep1Row; before: number }[];
   accept: AcceptProps;
   /** "Edit company figures" until the "+" works: a small button in the Step 1 header, and its form under the table. */
   companyFigures?: { button: ReactNode; form: ReactNode };
@@ -869,7 +899,7 @@ export function StationaryTrace({
 
         <CalculationMethod aside={<BoxNotes box={trace.box_notes?.method} name="Calculation method" />} />
 
-        {step1.length ? <Step1 trace={trace} blocks={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} /> : null}
+        {step1.length ? <Step1 trace={trace} blocks={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} leftOut={extras.leftOut} /> : null}
         {step2.length ? <Step2 trace={trace} blocks={step2} ctx={ctx} /> : null}
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} noFactor={noFactor.length > 0} />
         <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} />

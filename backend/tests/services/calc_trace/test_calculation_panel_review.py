@@ -310,6 +310,30 @@ def test_a_facility_with_no_share_has_no_company_total_either() -> None:
     assert line["company"]["results"]["sum_co2e_t"] > 0  # what the company did give stays
 
 
+
+@pytest.mark.parametrize("quantities, switched, total", [((4000, -5000), False, -1000), ((5000, 9000), True, -4000)])
+def test_a_line_at_0_or_less_with_no_share_has_no_share_and_no_working(quantities: tuple[int, int], switched: bool,
+                                                                       total: float) -> None:
+    """Its share is unknown (null), never 0, so no view can draw "x 0% = 0.00". It stays "not counted", and Step 1
+    keeps the reviewer's switch, so its total is the one that is 0 or less."""
+
+    basis = boundary.basis("Equity Share", {boundary.A: 100.0, boundary.B: 50.0})  # no share for Chicago
+    records = FakeStore()
+    records.add_document("JAN", "CT-S1-FUELQTY", [_gas(quantities[0], "2025-01-01", "2025-01-31", plant="Chicago Plant")])
+    records.add_document("FEB", "CT-S1-FUELQTY", [_gas(quantities[1], "2025-02-01", "2025-02-28", plant="Chicago Plant")])
+    key = boundary.line(boundary.run(boundary.gas_store(), basis), boundary.C, "natural-gas")["key"]
+    events = [{**switch(FEB, "−"), "line_key": key}] if switched else []
+    for with_traces in (True, False):
+        result = boundary.run(records, basis, with_traces=with_traces, line_decisions=events,
+                              reported_activity={key: {"quantity": 46000, "unit": "MMBtu"}})
+        line = boundary.line(result, boundary.C, "natural-gas")
+        assert line["consolidated_share_pct"] is None and line["results"] is None and line.get("trace") is None
+        assert line["status"] == "negative_activity_total" and line["difference_t"] is None
+        assert line["step1"]["total"] == {"quantity": total, "unit": "MMBtu"}
+        assert [e["value"] for e in (line.get("decisions") or {}).get("applied", [])] == (["−"] if switched else [])
+        assert {"negative_activity_total", "consolidated_share_unmapped"} <= {i["kind"] for i in result["needs_input"]}
+
+
 # --- a record edited while its operator is switched keeps its own sign -----------------------------------------------
 @pytest.mark.parametrize("automatic, earlier, typed, stored", [
     (5000, None, -4800, 4800), (5000, None, 4800, 4800), (-5000, None, 4800, -4800), (5000, -4900, 4800, -4800)])

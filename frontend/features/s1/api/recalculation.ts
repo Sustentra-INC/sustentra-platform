@@ -335,6 +335,8 @@ export interface CalcLineStep1Row {
   date_missing?: boolean;
   /** Whether the record is added or subtracted at its size. */
   operator?: "+" | "−";
+  /** The calculation of the line the record is in (`step1.runs[].run`); null when it is in none. */
+  run?: number | null;
 }
 
 /** The company's side of a line: its annual activity run through the same steps and factors. */
@@ -366,7 +368,8 @@ export interface CalculationLine {
   /** A line whose records add up to 0 or less is served without `method`, `step2` and `step3`, with `results` null and a
    *  Step 1 total that can have no quantity: check them before reading a line that may be one. */
   method: { route: string; equations: Partial<Record<CalcGas, string>> };
-  step1: { rows: CalcLineStep1Row[]; total: CalcQuantity };
+  /** `runs`: the line's calculations, one per fuel or unit; `calculated` is false for one that could not be worked. */
+  step1: { rows: CalcLineStep1Row[]; total: CalcQuantity; runs?: { run: number; calculated: boolean }[] };
   step2: CalcLineStep2;
   step3: { gases: CalcLineGas[] };
   results: CalcLineResults;

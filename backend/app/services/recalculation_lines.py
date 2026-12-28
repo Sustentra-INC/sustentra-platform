@@ -533,6 +533,8 @@ class _Builder:
         credit on it and undo it. The line itself still has no ``results``, so no category or scope counts it."""
 
         out = self._no_figure_line(bucket, share_pct)
+        if bucket.unmapped:  # its share is not known: never 0
+            out["consolidated_share_pct"] = None
         decided = bucket.line is not None and bool(self.line_decisions.get(bucket.line.key))
         if not (self.with_traces or self.proposal is not None or decided):
             return out
@@ -548,7 +550,7 @@ class _Builder:
             del self.decided[counted:], self.needs_input[asked:]  # nothing of it is counted or asked twice
         for held in (self.parts, self.sources):
             held.pop(id(worked), None)
-        for key in ("trace", "decisions"):
+        for key in ("decisions",) if bucket.unmapped else ("trace", "decisions"):  # no share, no working (null_unmapped)
             if key in worked:
                 out[key] = worked[key]
         return out

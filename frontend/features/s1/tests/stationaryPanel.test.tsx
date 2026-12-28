@@ -556,6 +556,62 @@ describe("what the review of 27 December found", () => {
     expect(grid("Step 1 · Activity data").at(-1)!.at(-1)).toBe("—"); // never the other records' sum
   });
 
+  /** The line as the page shows it, opened: first its summary, then (`working`) what the server answers for its working. */
+  async function openLine(name: keyof typeof real.lines, trace: LineTrace | null) {
+    server.trace = trace;
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<CalculationPanels engagementId="E1" lines={[lineOf(name)]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    fireEvent.click(screen.getByRole("button", { name: /^(Kansas City|Chicago) Plant/ }));
+  }
+
+  it("lists the record the source has no factor for, with no total and no difference, on the working as on its summary", async () => {
+    const rows = [
+      ["01/01/25 – 01/31/25", "not reported", "+", "1,000.00 gal"],
+      ["02/01/25 – 02/28/25", "not reported", "+", "100.00 MMBtu"],
+    ];
+    const check = () => {
+      const table = grid("Step 1 · Activity data").slice(1);
+      expect(table.slice(0, -1)).toEqual(rows);
+      const total = table.at(-1)!;
+      expect([total[1]?.startsWith("500.00 MMBtu"), total.at(-1)]).toEqual([true, "—"]);
+    };
+    await openLine("no_factor_mixed_company", traceOf("no_factor_mixed_company"));
+    expect(document.querySelector('[data-trace-state="summary"]')).toBeTruthy();
+    check();
+    await waitFor(() => expect(document.querySelector('[data-trace-state="partial"]')).toBeTruthy());
+    check();
+    // A line every record of which was worked has each record once, and its total.
+    cleanup();
+    await openLine("net", traceOf("net"));
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    expect(grid("Step 1 · Activity data").slice(1).map((r) => r[0])).toEqual(["01/01/25 – 01/31/25", "02/01/25", "Total"]);
+    expect(grid("Step 1 · Activity data").at(-1)!.at(-1)).toMatch(/^−4,000\.00 MMBtu/);
+  });
+
+  it("draws no share and no 0 for a line that is not counted at a facility with no share, before and after its working is asked for", async () => {
+    const check = () => {
+      expect(screen.getByText("Not counted: the accepted records add up to 0 or less.")).toBeTruthy();
+      expect(grid("Step 1 · Activity data").slice(1).map((r) => r.at(-1))).toEqual(["4,000.00 MMBtu", "5,000.00 MMBtu", "−1,000.00 MMBtu"]);
+      for (const gas of ["CO₂", "CH₄", "N₂O"]) expect(grid(`Results · ${gas}`)[2]).toEqual(["Recomputed", "—", "—", "×", "—", "=", "—", "", "—"]);
+      expect(grid("Total")[2].at(-1)).toBe("—");
+      expect(document.body.textContent).not.toMatch(/\d%|\b0\.00\b|null|NaN/);
+    };
+    await openLine("net_unmapped", null); // the server has no working for it, so its summary stays
+    check();
+    await waitFor(() => expect(server.gets).toBeGreaterThan(0));
+    await new Promise((done) => setTimeout(done, 0));
+    check();
+  });
+
+  it("says why the source has no factor in the note and in the list, not on the emission factor source button", async () => {
+    server.trace = traceOf("no_factor");
+    render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), noFactor: lineOf("no_factor").failed_runs }} />);
+    const button = await screen.findByRole("button", { name: "Emission factor source" });
+    expect(button.textContent).toBe("40 CFR Part 98 Subpart C (Tables C-1 and C-2)");
+    fireEvent.click(button);
+    expect(screen.getByRole("option", { selected: true }).textContent).toMatch(/has no per-gallon factor/);
+  });
+
   it("does not take a GWP before a set is accepted, and says where it is chosen", async () => {
     await open(traceOf("waiting_gwp"));
     expect(screen.queryByRole("button", { name: /^Actions for .*warming potential/ })).toBeNull();

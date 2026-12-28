@@ -304,6 +304,19 @@ function SourceNote({
 const noFactorOf = (line: CalculationLine) =>
   line.counts_toward === "stationary" && (line.results?.total_co2e_t ?? null) === null ? (line.failed_runs ?? []).filter((f) => f.no_factor) : [];
 
+/** Step 1's records of the parts that could not be calculated, each with how many of the working's own first records come before it. */
+function leftOutOf(line: CalculationLine): StationaryExtras["leftOut"] {
+  if (!line.failed_runs?.length) return [];
+  const worked = (line.step1.runs ?? []).filter((r) => r.calculated).map((r) => r.run);
+  const left: NonNullable<StationaryExtras["leftOut"]> = [];
+  let before = 0;
+  for (const row of line.step1.rows) {
+    if (row.run === worked[0]) before += 1;
+    else if (!worked.some((run) => run === row.run)) left.push({ row, before });
+  }
+  return left;
+}
+
 /** "(+344.9)": the backend's own difference, shown beside the recomputed figure. Nothing when it gives none. */
 function Paren({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined || !differs(value)) return null;
@@ -850,6 +863,7 @@ function LineDetail({
     gwpSet: gwpSetName,
     notCounted: line.status === "negative_activity_total",
     noFactor: noFactorOf(line),
+    leftOut: leftOutOf(line),
     accept: {
       key,
       rollup: { key: examinationKey("s1-stationary", fuelSlug(line.level2)), siblings: siblings.filter((l) => l.level2 === line.level2 && l.category !== "biogenic").map((l) => examinationKey("calc", l.key)) },
