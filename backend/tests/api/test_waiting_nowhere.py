@@ -110,3 +110,29 @@ def test_the_calculation_is_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
         old.setattr(rev, "_one_by_one", lambda kind, rows, resolved: {r.get("record_index") for r in rows})
         before = run()
     assert run() == before
+
+
+def test_a_record_added_by_hand_leaves_the_screen_and_the_count_agreeing() -> None:
+    """Two records at one place, the second with an empty capacity that has no box. A third record, added by hand
+    without a place, changes which are reviewed one by one: the screen's list has to follow the count."""
+
+    read = [_item("B", f, v, index=i) for i, amount in ((1, 40), (2, 50)) for f, v in (
+        ("fuel_type", "natural_gas"), ("facility_name", "Kansas City"), ("activity_quantity", amount),
+        ("equipment_capacity", None))]
+    made = _item("B", "activity_quantity", 60, index=None)
+    made |= {"candidate_id": "candidate::B::added-0123456789ab::activity_quantity", "added_record": "added-0123456789ab",
+             "record_key": "r3:added-0123456789ab", "validation_flags": [rev.ADDED_BY_REVIEWER]}
+    decision = {"candidate_id": made["candidate_id"], "decision": "edited", "reviewed_value": 60,
+                "field_name": "activity_quantity", "document_id": "B", "candidate_snapshot": made,
+                "reviewed_at": "2026-01-02T00:00:00+00:00"}
+
+    def left_out(reviews: list[dict[str, Any]]) -> tuple[list[Any], list[Any]]:
+        whole = rev.items_with_added(read, reviews)
+        counted = rev.outside_record("CT-S1-FUELQTY", whole, rev.resolve_decisions(whole, reviews))
+        return ([i.get("outside_record") for i in rev.mark_reread_items(read, reviews, "CT-S1-FUELQTY")],
+                counted[:len(read)])
+
+    screen, alone = left_out([])
+    assert screen == alone and alone[-1] == "no_place"
+    screen, count = left_out([decision])
+    assert screen == count and count != alone
