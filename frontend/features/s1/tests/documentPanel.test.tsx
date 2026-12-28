@@ -510,6 +510,7 @@ describe("two people, one record", () => {
     expect(await screen.findByText("The document changed: Natural gas is now Propane.")).toBeInTheDocument();
     await wait(50);
     expect(server.calls).not.toContain("accept");
+    expect(server.most).toBe(1);
   });
 
   it("a second change under the notice is added to it, not put in its place", async () => {
@@ -532,7 +533,8 @@ describe("two people, one record", () => {
       let go = () => undefined as void;
       server.hold = new Promise((r) => (go = r));
       type("Fuel quantity", `1,30${n}`);
-      await wait(620);
+      await wait(760);
+      expect(server.open).toBe(1); // the save is on its way
       type("Fuel quantity", `1,31${n}`);
       go();
       await wait(20);
@@ -550,8 +552,10 @@ describe("two people, one record", () => {
     server.record = { ...RECORD, quantity: { ...RECORD.quantity, number: 2200 } };
     type("Fuel quantity", "1,300");
     await screen.findByRole("button", { name: "Keep my changes" }, { timeout: 3000 });
+    const asked = server.calls.length;
     type("Fuel quantity", "1,301");
     await wait(800);
+    expect(server.calls).toHaveLength(asked);
     expect(server.puts).toHaveLength(0);
     press("Keep my changes");
     await saved();
@@ -642,6 +646,7 @@ describe("a value reviewed one by one in the panel", () => {
 
   it("closing with a correction typed asks; Go back keeps it, Close without saving closes", async () => {
     const { onClosed, value } = await correct();
+    expect(guard.current?.unsaved()).toBe(true); // what a session that ends asks
     press("Close document view");
     const ask = await screen.findByRole("dialog", { name: "Your changes aren't saved" });
     fireEvent.click(within(ask).getByRole("button", { name: "Go back" }));
@@ -764,8 +769,15 @@ describe("highlights and selected text (PRO-102)", () => {
 describe("a document with records of several fuels", () => {
   it("two sites of one fuel are named too: the server says which records the record does not hold", async () => {
     server.others = [2];
-    await openPanel({ readings: [1, 2].map((n) => reading({ id: `candidate:s${n}`, recordIndex: n, methodologyFieldId: "service_address", value: `${n} Main St` })) });
+    await openPanel({
+      readings: [1, 2].flatMap((n) => [
+        reading({ id: `candidate:s${n}`, recordIndex: n, methodologyFieldId: "service_address", value: `${n} Main St` }),
+        reading({ id: `candidate:q${n}`, recordIndex: n, methodologyFieldId: "activity_quantity", value: String(100 * n), span: { page: 1, x: 0.1, y: 0.1 * n, w: 0.1, h: 0.02 } }),
+      ]),
+    });
     await ready();
+    // Only the record's own quantity is marked.
+    expect(await screen.findAllByRole("button", { name: /^Select Fuel quantity/ })).toHaveLength(1);
     const picks = await screen.findByRole("group", { name: "Records on this document" });
     fireEvent.click(within(picks).getByRole("button", { name: "Record 2" }));
     expect(await screen.findByText("Values one by one: 2")).toBeInTheDocument();

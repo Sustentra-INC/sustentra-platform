@@ -73,7 +73,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
     if (m[2].startsWith("/workpaper-items")) return json(200, { items: [] });
   }
   if (/\/pages$/.test(path)) return json(200, { pages: 1 });
-  return json(404, { detail: "Not found." });
+  return server.signedOut ? json(401, { detail: "Not authenticated" }) : json(404, { detail: "Not found." });
 });
 
 async function settle() {
@@ -204,6 +204,18 @@ describe("a session that ends", () => {
     server.signedOut = false;
     await openDocument();
     expect(await quantity()).toHaveValue("1284");
+  });
+
+  it("says so of a correction that was being saved in the review of the values one by one", async () => {
+    server.record = false;
+    await openDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Correct" }));
+    const boxes = within(document.querySelector<HTMLFormElement>(".s1-xr-edit")!).getAllByRole("textbox");
+    fireEvent.change(boxes[0], { target: { value: "412" } });
+    fireEvent.change(boxes[boxes.length - 1], { target: { value: "Read wrong" } });
+    server.signedOut = true;
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    expect(await screen.findByText("Your last change wasn't saved.", undefined, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it("says nothing of it when nothing was unsaved", async () => {

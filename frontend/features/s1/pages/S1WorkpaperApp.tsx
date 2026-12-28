@@ -310,6 +310,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       if (savesPending.current === 0) setTreeNudge((n) => n + 1);
     }
   }, []);
+  // Decisions on their way: a correction's form closes as it is sent, so a session that ends then loses what it held.
+  const decisionsSending = useRef(0);
   const [auditIntents, setAuditIntents] = useState<SessionAuditEntry[]>([]);
   const [demoState, setDemoState] = useState<ContainerState>(dataMode === "backend" ? "loading" : "populated");
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>(
@@ -753,12 +755,25 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     ended.current = true;
     const path = signInAgainPath(window.location.pathname + window.location.search);
     // Something typed goes with the session: the page says so, and nothing of the client's stays behind.
-    const unsaved = leaveGuard.current?.unsaved() ?? false;
+    const unsaved = decisionsSending.current > 0 || (leaveGuard.current?.unsaved() ?? false);
     clearKeptEdits();
     if (unsaved) setEndedUnsaved({ signIn: path });
     setSessionEnded(true);
     if (path && !unsaved) window.location.assign(path);
     return true;
+  }
+
+  /** Saves a decision on one value; a failure is thrown in words for the card, unless the session ended. */
+  async function saveDecision(review: Parameters<typeof submitFieldReview>[0]): Promise<void> {
+    decisionsSending.current += 1;
+    try {
+      await countedSave(submitFieldReview(review));
+    } catch (error) {
+      if (handleSessionEnded(error)) return;
+      throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
+    } finally {
+      decisionsSending.current -= 1;
+    }
   }
 
   useEffect(() => {
@@ -2260,20 +2275,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const close = () => leaving(() => goBack({ name: "evidence" }));
     const lost = (message: string) => setLostEdit({ title: `Your changes to ${item?.filename ?? "the document"} weren't saved`, message });
 
-    const correctValue = async (value: ReviewValue, next: { value: string; unit: string }, reason?: string) => {
-      try {
-        await countedSave(submitFieldReview({
-          field: { reviewToken: value.reviewToken },
-          decision: "edited",
-          reviewedValue: next.value,
-          reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
-          reviewerNote: reason,
-        }));
-      } catch (error) {
-        if (handleSessionEnded(error)) return;
-        throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
-      }
-    };
+    const correctValue = (value: ReviewValue, next: { value: string; unit: string }, reason?: string) =>
+      saveDecision({
+        field: { reviewToken: value.reviewToken },
+        decision: "edited",
+        reviewedValue: next.value,
+        reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
+        reviewerNote: reason,
+      });
 
     /** Today's review of a document's values one by one, for a type that has no record; `line`: only that calculation line's records. */
     const fieldReview = (line: { label?: string; records: number[] } | null, onGuard: (guard: LeaveGuard | null) => void = setLeaveGuard, facts?: MethodologyFacts) => {
@@ -2355,14 +2364,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             onPersistAccept={
               dataMode === "backend"
-                ? async (value) => {
-                    try {
-                      await countedSave(submitFieldReview({ field: { reviewToken: value.reviewToken }, decision: "accepted" }));
-                    } catch (error) {
-                      if (handleSessionEnded(error)) return;
-                      throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
-                    }
-                  }
+                ? (value) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "accepted" })
                 : undefined
             }
             acceptAll={
@@ -2380,14 +2382,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             onPersistReject={
               dataMode === "backend"
-                ? async (value, reason) => {
-                    try {
-                      await countedSave(submitFieldReview({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason }));
-                    } catch (error) {
-                      if (handleSessionEnded(error)) return;
-                      throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
-                    }
-                  }
+                ? (value, reason) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason })
                 : undefined
             }
             onPersistCorrect={
