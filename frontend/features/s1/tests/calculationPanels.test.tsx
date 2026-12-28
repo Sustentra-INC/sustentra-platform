@@ -1044,11 +1044,16 @@ describe("company workbook column on the stationary panel (placeholder controls)
 });
 
 describe("PRO-79: a calculation line someone else accepted", () => {
-  it("shows who, offers Accept for one's own, and no Undo of theirs", async () => {
-    const theirs = { name: "Ana Reyes", initials: "AR", user_id: "a", at: "2026-12-28T15:49:00.000Z", mine: false, stale: false, stale_reason: null, stale_parts: [] };
-    const { post, foot } = await openFoot({ stale: false, signatures: [theirs] } as { stale: boolean }, () => Promise.resolve(SIGNED));
+  const theirs = (stale: boolean) => ({ name: "Ana Reyes", initials: "AR", user_id: "a", at: "2026-12-28T15:49:00.000Z", mine: false, stale, stale_reason: stale ? "values" : null, stale_parts: stale ? ["values"] : [] });
+
+  it("shows their stamp, with no Accept and no Undo accept", async () => {
+    const { foot } = await openFoot({ stale: false, signatures: [theirs(false)] } as { stale: boolean }, () => Promise.resolve(SIGNED));
     expect(foot().textContent).toContain("Accepted by AR · ");
-    expect(within(foot()).queryByRole("button", { name: /Undo accept/ })).toBeNull();
+    expect(within(foot()).queryByRole("button", { name: /Accept/ })).toBeNull();
+  });
+
+  it("brings Accept back when it needs review again, and signs without cancelling theirs", async () => {
+    const { post, foot } = await openFoot({ stale: true, signatures: [theirs(true)] } as { stale: boolean }, () => Promise.resolve(SIGNED));
     fireEvent.click(within(foot()).getByRole("button", { name: /^Accept / }));
     await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["sign"]));
   });

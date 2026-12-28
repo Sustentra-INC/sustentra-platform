@@ -12,7 +12,8 @@ import { StateIndicator } from "./StateIndicator";
  * The reviewer sign-off on Methodology review and the Verification scope boxes (W-10), on the server
  * (comments-and-signoff.md): "Review", then "Reviewed by MO · Nov 28, 9:30 PM" with a way to cancel it. A sign-off
  * that went stale keeps its pill and says "Needs review again"; "Sign again" cancels it and signs anew. Several
- * reviewers can sign one thing (PRO-79): each is listed under Review in signing order, and cancels only their own. The app gives
+ * reviewers can sign one thing (PRO-79): each is listed under Review in signing order, and cancels only their own. A
+ * calculation line is accepted once. The app gives
  * the states (GET …/signoffs) and the route through SignOffContext; without it (a screen on its own, a test) nothing
  * shows.
  */
@@ -40,6 +41,9 @@ export const SignOffContext = createContext<SignOffContextValue | null>(null);
 
 /** Why a sign-off needs review again: the server's reason, and its parts when it lists them. */
 function staleText(state: Pick<Signature, "stale_parts" | "stale_reason">): string {
+  // A summary document's (PRO-62) has two things that can change.
+  if (state.stale_parts?.includes("reading")) return "The document was read again.";
+  if (state.stale_parts?.includes("accept")) return "Its Accept was undone.";
   const parts = state.stale_parts?.length ? state.stale_parts.join(", ") : null;
   const reason = state.stale_reason && state.stale_reason !== parts ? state.stale_reason : null;
   return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
@@ -94,7 +98,7 @@ export function SignOffControl({
     if (code === "already_signed") {
       const current = currentOf(error);
       if (current) ctx.onState(current);
-      setProblem("You already signed this off.");
+      setProblem(line ? "Someone signed this off first." : "You already signed this off.");
       return;
     }
     if (code === "not_signed") {
@@ -140,7 +144,7 @@ export function SignOffControl({
 
   const canWrite = !ctx.readOnly && !statusOnly;
   const review =
-    !mine && canSign && canWrite ? (
+    (line ? !signatures.length : !mine) && canSign && canWrite ? (
       <button
         type="button"
         className="s1-button s1-signoff__review"
@@ -216,7 +220,7 @@ export function SignOffControl({
               Keep
             </button>
           </span>
-        ) : canWrite && signature.mine ? (
+        ) : canWrite && (signature.mine || (line && stale)) ? (
           <>
             {stale && canSign ? (
               <button
@@ -224,21 +228,23 @@ export function SignOffControl({
                 className={`s1-button s1-signoff__again${compact ? " s1-button--compact" : ""}`}
                 aria-label={line ? `Accept ${name}` : `Sign ${name} off again`}
                 disabled={busy}
-                onClick={() => (line ? void run(["cancel", "sign"], ".s1-state") : setConfirming("again"))}
+                onClick={() => (line ? void run(signature.mine ? ["cancel", "sign"] : ["sign"], ".s1-state") : setConfirming("again"))}
               >
                 {line ? "Accept" : "Sign again"}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="s1-button s1-button--icon s1-signoff__cancel"
-              title={undo}
-              aria-label={`${undo} on ${name}`}
-              disabled={busy}
-              onClick={() => setConfirming("cancel")}
-            >
-              <IconClose size={16} aria-hidden />
-            </button>
+            {signature.mine ? (
+              <button
+                type="button"
+                className="s1-button s1-button--icon s1-signoff__cancel"
+                title={undo}
+                aria-label={`${undo} on ${name}`}
+                disabled={busy}
+                onClick={() => setConfirming("cancel")}
+              >
+                <IconClose size={16} aria-hidden />
+              </button>
+            ) : null}
           </>
         ) : null}
       </span>

@@ -675,8 +675,8 @@ def test_sign_and_cancel_show_in_the_activity_feed() -> None:
     got = [i for i in feed.json()["items"] if i["event_type"].startswith("signoff_")]
     assert [i["event_type"] for i in got] == ["signoff_cancelled", "signoff_signed"]
     assert [i["label"] for i in got] == ["Sign-off cancelled", "Signed off"]
-    assert got[1]["target"] == {"type": "page", "id": "verification"}
-    assert got[1]["summary"].endswith("signed off the engagement")
+    assert got[1]["target"] == {"type": "page", "id": "verification", "name": "Data point review"}
+    assert got[1]["summary"].endswith("signed off Data point review")
     assert call("GET", f"{BASE}/{engagement}/activity", "b_member").status_code == 404
 
 
@@ -850,3 +850,28 @@ def test_the_workbook_lists_each_reviewer_in_signing_order() -> None:
     assert response.status_code == 200, response.text
     sheet = load_workbook(io.BytesIO(response.content))["Sign-offs"]
     assert [r[2].value for r in sheet.iter_rows(min_row=3)] == ["member@acme.test", "Taylor Quinn"]
+
+
+def test_a_calculation_line_is_accepted_once_and_again_only_when_it_needs_review(lines: list[str]) -> None:
+    engagement = create()["id"]
+    assert post(engagement, "calc_line", LINE).status_code == 201
+    second = post(engagement, "calc_line", LINE, token="a_member_2")
+    assert (second.status_code, second.json()["detail"]) == (409, "already_signed")
+    assert post(engagement, "calc_line", LINE, "cancel", token="a_member_2").json() == {"detail": "not_signed"}
+    add_value_decision(engagement, datetime.now(UTC))
+    assert post(engagement, "calc_line", LINE).json()["detail"] == "already_signed"  # one's own: cancel, then sign
+    again = post(engagement, "calc_line", LINE, token="a_member_2")
+    assert again.status_code == 201, again.text
+    assert signers(again.json()) == [("Taylor Quinn", True, False)]
+    assert post(engagement, "calc_line", LINE, "cancel", token="a_member_2").json()["signed"] is False
+
+
+@pytest.mark.parametrize(("key", "name"), [("verification", "Data point review"), ("methodology_review", "Methodology review")])
+def test_the_activity_log_names_the_page_signed(key: str, name: str) -> None:
+    engagement = create()["id"]
+    post(engagement, target_key=key)
+    post(engagement, target_key=key, action="cancel")
+    feed = call("GET", f"{BASE}/{engagement}/activity", "a_member").json()["items"]
+    got = [i for i in feed if i["event_type"].startswith("signoff_")]
+    assert got[0]["summary"].endswith(f"cancelled the sign-off of {name}")
+    assert got[1]["summary"].endswith(f"signed off {name}") and got[1]["target"]["name"] == name

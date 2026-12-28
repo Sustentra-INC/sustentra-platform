@@ -66,3 +66,15 @@ describe("PRO-62: Accept and sign-off on a summary document", () => {
     expect(css).toMatch(/\.s1-et-doc__accept \{[^}]*flex-wrap: wrap/);
   });
 });
+
+describe("PRO-62: why a document's sign-off needs review again, in plain words", () => {
+  it.each([
+    [["reading", "accept"], "The document was read again."],
+    [["accept"], "Its Accept was undone."],
+  ] as const)("%j", (parts, words) => {
+    const signature = { name: "Ana Reyes", initials: "AR", user_id: "a", at: "2026-12-28T10:00:00Z", mine: false, stale: true, stale_reason: "the document, its Accept", stale_parts: [...parts] };
+    const state: SignoffState = { target_type: "summary_document", target_key: "d1", role: "reviewer", signed: true, by: signature, at: signature.at, stale: true, stale_reason: signature.stale_reason, stale_parts: [...parts], signatures: [signature] };
+    draw(STAMP, { states: new Map([["summary_document|d1", state]]) });
+    expect(screen.getByText("Needs review again")).toHaveAttribute("title", words);
+  });
+});

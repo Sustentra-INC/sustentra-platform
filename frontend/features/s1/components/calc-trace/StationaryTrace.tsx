@@ -828,11 +828,11 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   const examined = isExamined(accept.store.examinations[accept.key]);
   const signatures = signaturesOf(sign?.states.get(signoffKey(target)));
   const signed = signatures.length > 0;
-  // Several reviewers can accept a line (PRO-79): Accept and Undo accept act for the signed-in person's own.
+  // One Accept is enough (PRO-79): someone else's leaves nothing to press, and only one's own can be undone.
   const mine = signatures.find((s) => s.mine) ?? null;
-  const others = signatures.some((s) => !s.mine);
+  const theirs = signed && !mine;
   // Signed before something it depends on changed: it is accepted again.
-  const stale = Boolean(mine?.stale);
+  const stale = signatures.some((s) => s.stale);
   const siblings = accept.rollup?.siblings.filter((k) => k !== accept.key) ?? [];
   const [saving, setSaving] = useState(false);
 
@@ -868,10 +868,10 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
     setProblem(null);
     accept.store.recordExamination(accept.key);
     if (accept.rollup && siblings.every((k) => isExamined(accept.store.examinations[k]))) accept.store.recordExamination(accept.rollup.key);
-    if (!sign || sign.readOnly || (mine && !stale)) return;
+    if (!sign || sign.readOnly || (signed && !stale)) return;
     await save(
       async (ctx) => {
-        if (stale) await cancel(ctx);
+        if (stale && mine) await cancel(ctx);
         ctx.onState(await ctx.post(target, "sign"));
       },
       (error) => {
@@ -884,11 +884,8 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   const canCancel = Boolean(mine) && Boolean(sign && !sign.readOnly);
   async function undo() {
     setProblem(null);
-    // Someone else's Accept keeps the line accepted.
-    if (!others) {
-      accept.store.clearExamination(accept.key);
-      if (accept.rollup) accept.store.clearExamination(accept.rollup.key);
-    }
+    accept.store.clearExamination(accept.key);
+    if (accept.rollup) accept.store.clearExamination(accept.rollup.key);
     if (!canCancel) return;
     await save(async (ctx) => {
       if (!(await cancel(ctx))) ctx.refresh();
@@ -897,12 +894,12 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   return (
     <>
       {signed ? <SignOffControl target={target} name={name} statusOnly /> : null}
-      {accept.readOnly || (examined && mine && !stale) ? null : (
+      {accept.readOnly || (signed && !stale && (examined || theirs)) ? null : (
         <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} disabled={saving} onClick={() => void run()}>
           Accept
         </button>
       )}
-      {((examined && !others) || canCancel) && !accept.readOnly ? (
+      {(examined || canCancel) && !theirs && !accept.readOnly ? (
         <button className="s1-linklike" type="button" disabled={saving} onClick={() => void undo()}>
           Undo accept
         </button>

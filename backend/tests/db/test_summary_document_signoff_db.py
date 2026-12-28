@@ -191,3 +191,20 @@ def test_the_migration_goes_down_and_up() -> None:
     assert down.returncode == 0, down.stderr
     up = alembic("upgrade", "head")
     assert up.returncode == 0, up.stderr
+
+
+def test_the_activity_log_says_accept_and_sign_off_and_names_the_file(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    accept(engagement_id)
+    post(engagement_id)
+    post(engagement_id, "cancel")
+    post(engagement_id, "cancel", "preparer")
+    url = f"{BASE}/{engagement_id}/activity?target_type=summary_document"
+    response = call("GET", url, "a_member")
+    assert response.status_code == 200, response.text
+    got = response.json()["items"][::-1]
+    ends = ("accepted bill.pdf", "signed off bill.pdf", "cancelled the sign-off of bill.pdf", "undid the accept of bill.pdf")
+    assert len(got) == 4 and all(i["summary"].endswith(end) for i, end in zip(got, ends, strict=True)), [i["summary"] for i in got]
+    assert [i["label"] for i in got] == ["Document accepted", "Signed off", "Sign-off cancelled", "Document Accept undone"]
+    assert all(i["target"] == {"type": "summary_document", "id": SUMMARY, "name": "bill.pdf"} for i in got)
+    assert len(call("GET", f"{url}&target_id={SUMMARY}", "a_member").json()["items"]) == 4

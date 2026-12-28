@@ -5,6 +5,8 @@
 No migration, no new route, no stored row changes. **No figure or count moves.** Details in `comments-and-signoff.md`.
 
 - A second person's `sign` adds to the first; `409 already_signed` is only for the same person again. `cancel` takes back one's own only (`409 not_signed` otherwise; before, anyone could cancel).
+- A `calc_line` keeps one signature: another person's `sign` replaces it only once it needs review again.
+- Activity log: sign-off events name the page; a summary document's read "accepted / undid the accept of / signed off / cancelled the sign-off of <file>", and `target_type=summary_document` filters.
 - Sign-off states gain `signatures`. The workpaper's Sign-offs sheet has one row per reviewer.
 - A cancel of someone else's sign-off saved before this still counts.
 

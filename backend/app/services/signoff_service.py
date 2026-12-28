@@ -327,9 +327,11 @@ def _person(event: Mapping[str, Any]) -> str:
 
 def standing(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The signatures that stand on one target, in signing order, from its events in order. A person cancels their own.
-    A cancel by someone with none standing was written when a target had one signature that anyone could cancel
+    A calculation line is accepted once: its latest event is the only signature (PRO-79). On the others a cancel by someone with none standing was written when a target had one signature that anyone could cancel
     (before PRO-79): it takes that one back."""
 
+    if events and events[0].get("target_type") == "calc_line":
+        return events[-1:] if events[-1]["action"] == "signed" else []
     held: dict[str, dict[str, Any]] = {}
     for event in events:
         person = _person(event)
@@ -534,7 +536,12 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         return SignoffError(409, "already_signed", {"current": _state(events, await basis_now(), user)})
 
     before = await stream()
-    if verb == "sign" and held(before) is not None:
+    taken = held(before) is not None
+    if kind == "calc_line" and role == DEFAULT_ROLE and verb == "sign" and before and standing(before):
+        # one Accept is enough on a line; one that needs review again is replaced by another person's
+        holder = standing(before)[0]
+        taken = _person(holder) == str(user.id) or not _stale(holder, await basis_now())["stale"]
+    if verb == "sign" and taken:
         raise await already_signed(before)
     if verb == "cancel" and held(before) is None:
         raise SignoffError(409, "not_signed")
