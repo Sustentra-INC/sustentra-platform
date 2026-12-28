@@ -43,6 +43,9 @@ class ReviewDecision(BaseModel):
     # bounding_box}`` (a PDF or image), ``{sheet_name, cell_or_range}`` (a workbook or CSV) or ``{line}`` (Word, text,
     # email). None for a value typed with no place, and for every decision made before B-1.
     reviewed_location: dict | None = None
+    # PRO-131: a quantity's unit spelled other than its canonical name ("Therms"), in a decision made since units are
+    # read by name everywhere. None on every other decision, and on one made before: that keeps counting as it did.
+    unit_by_name: bool | None = None
     # B-1 phase 2 (no read candidate): always False in phase 1.
     added_by_reviewer: bool = False
     # B-1: True when the decision was made through POST /documents/{id}/added-values (the only ones that can be removed).

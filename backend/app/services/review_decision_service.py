@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
+from backend.app.domain import fuel_units
 from backend.app.domain.review import ReviewDecision
 from backend.app.repositories.review_repository import InMemoryReviewDecisionRepository
 from backend.app.services.review_bulk_service import INVALID
@@ -38,6 +39,11 @@ ADDED_EVENT_TYPE = "review_value_added"
 # The keys a caller of ``submit_decision`` may add to the record (B-1); anything else is refused.
 EXTRA_KEYS = frozenset({"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id",
                         "added_record", "entered_group", "accept_id", "document_total", "accept", "left_out"})
+
+
+def _unit_to_read_by_name(field_name: str, unit: str | None) -> bool:
+    return field_name in ("activity_quantity", "alternate_quantity") and unit is not None \
+        and unit not in fuel_units.SUPPORTED_UNITS
 
 
 class CountChanged(Exception):
@@ -265,6 +271,13 @@ class ReviewDecisionService:
             self._write_audit_after({}, written[-1])
         return records, skipped
 
+    def preview_decisions(self, entries: list[dict[str, Any]]) -> list[dict]:
+        """The records ``submit_decisions`` would save for ``entries``. Nothing is saved."""
+
+        return [self._decision_record(e["candidate"], e["decision"], e["reviewer_id"], e.get("reviewed_value"),
+                                      e.get("reviewed_unit"), e.get("reviewer_note"), e.get("org_id"), e.get("extra"))
+                for e in entries]
+
     def _decision_record(
         self,
         candidate: dict,
@@ -316,9 +329,14 @@ class ReviewDecisionService:
             **extra,
         }
 
+        if _unit_to_read_by_name(str(record["field_name"]), resolved_unit):
+            record["unit_by_name"] = True
+
         # Validate against the strict domain model before persisting.
-        model = ReviewDecision(**record)
-        return model.model_dump()
+        saved = ReviewDecision(**record).model_dump()
+        if saved["unit_by_name"] is None:
+            del saved["unit_by_name"]
+        return saved
 
     def _write_audit_after(self, saved: dict, event: dict[str, Any]) -> None:
         try:
