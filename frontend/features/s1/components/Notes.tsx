@@ -37,20 +37,34 @@ export interface NotesContextValue {
 
 export const NotesContext = createContext<NotesContextValue | null>(null);
 
-/** The note icon: muted with "Add a note", accent with a count once there are notes. */
+/** Targets whose button is the icon alone: a calculation box (Claire's spec: a Notes icon) and a Methodology review line. */
+const ICON_ONLY: ReadonlySet<CommentTarget["type"]> = new Set(["calc_box", "methodology_field"]);
+/** Targets whose button stands among full-size buttons, at the foot of a panel. */
+const FULL_SIZE: ReadonlySet<CommentTarget["type"]> = new Set(["calc_line", "data_point"]);
+
+/**
+ * The note button: the icon with the word "Note" in a header or a foot, the icon alone in a table's cell (PRO-49).
+ * Muted with "Add a note", accent with a count once there are notes.
+ */
 export function NoteButton({ target, name, onlyWithNotes = false }: { target: CommentTarget; name: string; /** Shown only once the target has notes (a line whose notes live on its box's Note button). */ onlyWithNotes?: boolean }) {
   const notes = useContext(NotesContext);
   // The open popover's anchor: this button.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [inCell, setInCell] = useState(false);
+  const place = useCallback((node: HTMLButtonElement | null) => {
+    if (node) setInCell(Boolean(node.closest("td, th")));
+  }, []);
   if (!notes) return null;
   const count = notes.counts.get(summaryKey(target)) ?? 0;
   if (onlyWithNotes && !count && !anchor) return null;
+  const iconOnly = inCell || ICON_ONLY.has(target.type);
   const label = count ? `${count} ${count === 1 ? "note" : "notes"}` : "Add a note";
   return (
     <>
       <button
+        ref={place}
         type="button"
-        className={`s1-button s1-button--icon s1-notebtn${count ? " has-notes" : ""}`}
+        className={`s1-button${iconOnly ? " s1-button--icon" : FULL_SIZE.has(target.type) ? "" : " s1-button--compact"} s1-notebtn${count ? " has-notes" : ""}`}
         aria-label={`${label} on ${name}`}
         title={label}
         aria-haspopup="dialog"
@@ -62,6 +76,7 @@ export function NoteButton({ target, name, onlyWithNotes = false }: { target: Co
         }}
       >
         <IconNote size={16} aria-hidden />
+        {iconOnly ? null : "Note"}
         {count ? <CountBadge>{count}</CountBadge> : null}
       </button>
       {anchor ? (

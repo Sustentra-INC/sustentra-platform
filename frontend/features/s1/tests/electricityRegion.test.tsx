@@ -69,7 +69,7 @@ describe("electricity grid region (C8)", () => {
   it("offers a choice only for a ZIP code in two subregions", async () => {
     const t = await trace();
     expect(t.choices.some((c) => c.id === "grid_region")).toBe(false);
-    const two = traceFromLine(line, { region: "RFCE", source: "chosen under Recalculation inputs", zip: "07401", candidates: ["RFCE", "NYUP"], companyRegionText: null });
+    const two = traceFromLine(line, { region: "RFCE", source: "chosen by a reviewer", zip: "07401", candidates: ["RFCE", "NYUP"], companyRegionText: null });
     const choice = two.choices.find((c) => c.id === "grid_region")!;
     expect(choice.options.map((o) => o.id)).toEqual(["RFCE", "NYUP"]);
     expect(choice.chosen).toBe("RFCE");

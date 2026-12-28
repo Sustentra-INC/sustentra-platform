@@ -304,7 +304,7 @@ def test_the_setup_region_outside_the_zips_subregions_is_still_an_option() -> No
 
 
 @pytest.mark.parametrize("own, chosen, used, source", [
-    ("CAMX", "NYUP", "CAMX", "set in Setup"), (None, "NYUP", "NYUP", "chosen under Recalculation inputs")])
+    ("CAMX", "NYUP", "CAMX", "set in Setup"), (None, "NYUP", "NYUP", "chosen by a reviewer")])
 @pytest.mark.parametrize("bills", [True, False])
 def test_the_line_uses_the_facilitys_own_region_before_a_choice_saved_earlier(
         own: str | None, chosen: str, used: str, source: str, bills: bool) -> None:

@@ -732,7 +732,7 @@ calculation_lines: [{
 - `evidence_code` is `null`: the app has no evidence codes for documents yet; use `document_id` and `file_name`.
 - `step2.source` cites the unit conversion (`"fuel_units conversion table"`), `null` when the factor is 1.
 - `step2.distance` is `null` except on an on-road mobile line: the distance the vehicle group states
-  ("Vehicle group distance entered under Recalculation inputs"), an input and not a conversion.
+  ("Vehicle group distance entered in Engagement setup"), an input and not a conversion.
   `step2.implied_fuel_economy` is that distance over the fuel on the line, a reasonableness check only;
   it is `null` when the line holds only part of the fuel or the fuel is shared by several groups.
 - `difference_pct_of_base` is on the percent scale (4.6 means 4.6%). `status` and `difference_pct_of_base`

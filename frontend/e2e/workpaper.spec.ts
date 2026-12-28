@@ -185,9 +185,10 @@ test("create an engagement -> accept the company's facility list -> upload a bil
   await test.step("Verification recomputes the natural gas line", async () => {
     // W-01 renamed "Verification results" to "Verification".
     await page.getByRole("button", { name: "Verification", exact: true }).click();
-    const lines = page.getByRole("region", { name: "Calculation by line" });
     await expect(page.getByText("1 recomputed line")).toBeVisible();
     // 128.4 MMBtu x 53.06 kg CO2/MMBtu (EPA 2025, natural gas) plus CH4 and N2O: about 6.8 tCO2e.
-    await expect(lines).toContainText(/Recomputed\s*6\.8/);
+    // The line is in the panel its row opens.
+    await page.getByRole("region", { name: "Reported vs recomputed" }).getByRole("button", { name: /^natural gas$/i }).click();
+    await expect(page.getByRole("region", { name: "Scope 1 › Stationary combustion by line" }).getByRole("row").nth(1)).toContainText("6.8");
   });
 });

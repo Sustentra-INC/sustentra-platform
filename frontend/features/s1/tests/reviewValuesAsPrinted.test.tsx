@@ -191,10 +191,8 @@ describe("a backend card as printed", () => {
     const onSaveAsk = vi.fn();
     const { card } = renderBill(undefined, onSaveAsk);
     fireEvent.click(within(card()).getByRole("button", { name: "Request" }));
-    // The message to the client quotes the value as printed and the period as a person reads it.
-    const message = (screen.getByRole("textbox") as HTMLTextAreaElement).value;
-    expect(message).toContain(" · 182,400 kWh · ");
-    expect(message).toContain(" · Feb 2025: ");
+    // A plain sentence that quotes the value as printed: the file, facility and period are the request's own facts (R1).
+    expect(screen.getByRole("textbox")).toHaveValue('Please confirm. We have "182,400 kWh".');
     expect(document.querySelector(".s1-req-add__facts")?.textContent).toContain("Feb 2025");
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
     // The request's own period is the ISO range it always was.

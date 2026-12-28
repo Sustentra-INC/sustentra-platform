@@ -33,7 +33,7 @@ vi.mock("../../../lib/api", async (importActual) => ({
 import { ApiError } from "../../../lib/api";
 import type { LineTrace, TraceInputRow } from "../api/calcTrace";
 import type { CalculationLine } from "../api/recalculation";
-import { CalculationPanels } from "../components/CalculationPanels";
+import { CalculationPanels, panelIds } from "../components/CalculationPanels";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
 import { StationaryFallback } from "../components/calc-trace/StationaryFallback";
 import type { StationaryExtras } from "../components/calc-trace/StationaryTrace";
@@ -406,10 +406,9 @@ describe("a line whose records add up to 0 or less", () => {
   it("does not take the page down: its records show, everything after them is empty", async () => {
     server.trace = null; // the server has no working for it
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<CalculationPanels engagementId="E1" lines={[lineOf("zero")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    render(<CalculationPanels only={["stationary"]} engagementId="E1" lines={[lineOf("zero")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
     const row = screen.getByRole("button", { name: "Kansas City Plant · MMBtu" });
     expect(Array.from(row.closest("tr")!.children).slice(3).map((c) => c.textContent)).toEqual(["—", "—"]);
-    fireEvent.click(row);
     await waitFor(() => expect(server.gets).toBe(1));
     expect(grid("Step 1 · Activity data")[1].slice(0, 3)).toEqual(["01/01/25 – 01/31/25", "not reported", "+"]);
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "—", "—", "×", "100%", "=", "—", "", "—"]);
@@ -452,10 +451,9 @@ describe("what the review of 27 December found", () => {
     const sentence = "Not counted: the accepted records add up to 0 or less.";
     server.trace = traceOf("net");
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<CalculationPanels engagementId="E1" lines={[lineOf("net")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    render(<CalculationPanels only={["stationary"]} engagementId="E1" lines={[lineOf("net")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
     const row = screen.getByRole("button", { name: "Kansas City Plant · MMBtu" });
     expect(Array.from(row.closest("tr")!.children).slice(2).map((c) => c.textContent)).toEqual(["2,500.0", "—", "—"]);
-    fireEvent.click(row);
     expect(screen.getByText(sentence)).toBeTruthy(); // the summary, before the working arrives
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     // Once at the top, and once more under the Total's heading, where the negative total is.
@@ -560,8 +558,8 @@ describe("what the review of 27 December found", () => {
   async function openLine(name: keyof typeof real.lines, trace: LineTrace | null) {
     server.trace = trace;
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<CalculationPanels engagementId="E1" lines={[lineOf(name)]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
-    fireEvent.click(screen.getByRole("button", { name: /^(Kansas City|Chicago) Plant/ }));
+    render(<CalculationPanels only={panelIds([lineOf(name)])} engagementId="E1" lines={[lineOf(name)]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    expect(screen.getByRole("button", { name: /^(Kansas City|Chicago) Plant/ }).getAttribute("aria-expanded")).toBe("true"); // the panel opens on it
   }
 
   it("lists the record the source has no factor for, with no total and no difference, on the working as on its summary", async () => {

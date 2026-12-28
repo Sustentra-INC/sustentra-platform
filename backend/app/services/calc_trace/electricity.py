@@ -31,7 +31,7 @@ from backend.app.services.calc_trace.model import (
 REGION_CHOICE = "grid_region"
 REGION_INPUT = "grid_region"
 COMPANY_REGION_STREAM = "input|grid_region|company"
-SET_ON_FACILITY, CHOSEN_BEFORE = "set in Setup", "chosen under Recalculation inputs"
+SET_ON_FACILITY, CHOSEN_BEFORE = "set in Setup", "chosen by a reviewer"
 GASES = ("CO2", "CH4", "N2O")
 # "NWPP", "NWPP · WECC Northwest", "NWPP - WECC Northwest", "NWPP (WECC Northwest)": a code, then at most its name.
 _CODE_THEN_NAME = re.compile(r"([A-Za-z0-9]{3,8})(?:\s*[-–—·:(]?\s*(.*?)\)?)?")
@@ -189,7 +189,7 @@ def _single(column: str, value: str | None, input_id: str) -> Operation:
 
 def _choice(ctx: Mapping[str, Any], ref: EmissionFactorReference) -> Choice | None:
     """One option per subregion EPA gives the facility's ZIP code, and the region in use when it is none of them (a
-    region chosen under Recalculation inputs or set in Setup). Only a ZIP code with two or more is a choice."""
+    region chosen by a reviewer or set on the facility). Only a ZIP code with two or more is a choice."""
 
     used = ctx.get("grid_region")
     candidates = [c for c in ctx.get("zip_regions") or [] if canonical(c, ref) is not None]
@@ -231,8 +231,8 @@ def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTr
             candidates = ctx.get("zip_regions") or []
             where = (f" ZIP {ctx['zip']} is served by {' or '.join(candidates)}: choose by the facility's electric "
                      "utility." if len(candidates) > 1 else "")
-            trace.blocking = [Blocking(REGION_INPUT, "No eGRID subregion is known for this facility. Choose it on "
-                                                     f"Methodology review.{where}")]
+            trace.blocking = [Blocking(REGION_INPUT, "No eGRID subregion is known for this facility. Choose it on the "
+                                                     f"facility in Methodology review.{where}")]
         return trace
     step = next((s for s in trace.steps if s.id == "activity"), None)
     if step is not None:

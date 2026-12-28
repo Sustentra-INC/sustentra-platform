@@ -13,6 +13,7 @@ import type {
 } from "../types/verificationResults";
 import { formatQuantity } from "../utils/calculationChains";
 import { formatInputQuantity } from "../utils/verificationTable";
+import { InfoTip } from "./InfoTip";
 
 /**
  * Verification results, right pane: the document behind an underlined input, opened
@@ -40,8 +41,8 @@ export function VerificationSource({
       <div className="s1-xr-src-empty">
         <MousePointerClick className="s1-vw-ico s1-vw-src-empty__icon" aria-hidden />
         <p className="s1-muted">
-          Any underlined input opens here at its cited location. When the selected input has no document, this pane shows
-          its determination basis instead.
+          Select an underlined input to see its source.{" "}
+          <InfoTip label="Source">It opens here at its cited location. An input with no document shows its determination basis instead.</InfoTip>
         </p>
       </div>
     );
