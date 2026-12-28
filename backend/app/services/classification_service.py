@@ -151,9 +151,11 @@ def _activity_sources(sheets: dict[str, list[list[Any]]], summary: str) -> set[s
         heading = " ".join([name, *(str(c) for row in rows[:4] for c in row if c is not None)]).lower()
         if name == summary or "factor" in heading or "scope 1" in heading:
             continue
+        if not any("co2" in str(c).lower() for row in rows for c in row if c is not None):
+            continue  # a meter, boiler, unit or price list beside one activity sheet is no second source
         if any(re.fullmatch(r"\$?\d[\d,]*(?:\.\d+)?", str(c).strip()) for row in rows for c in row if c is not None):
             found.update([source for source, pattern in _SOURCES if pattern.search(heading)][:1])
-    return found
+    return found - {"fuel"} if "fleet" in found else found  # a fleet log's totals by fuel are the fleet again
 
 
 class ClassificationService:

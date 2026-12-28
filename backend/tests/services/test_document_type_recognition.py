@@ -296,3 +296,31 @@ def test_one_activity_sheet_with_a_co2_column_keeps_its_type(tmp_path: Path, dat
     _, typed, _ = _read(path)
 
     assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
+
+
+FLEET = [["Fleet fuel log 2025"], ["Date", "Vehicle", "Gallons", "Fuel type", "CO2e (t)"],
+         ["2025-01-05", "TRK-1", 20, "Diesel", 0.2], ["2025-02-05", "TRK-1", 21, "Diesel", 0.2]]
+GAS_BILLS = [["Example Gas Company natural gas usage"], ["Service month", "Meter", "Therms used", "Amount", "CO2e (t)"],
+             ["January 2025", "M-1", 100, "$90.00", 0.5], ["February 2025", "M-1", 110, "$91.00", 0.5],
+             ["March 2025", "M-1", 120, "$92.00", 0.5]]
+
+
+@pytest.mark.parametrize(("data", "name", "helper"), [
+    (FLEET, "By fuel", [["Fuel", "Gallons", "CO2e (t)"], ["Diesel", 41, 0.4]]),
+    (FLEET, "Monthly", [["Month", "Gallons"], ["Total", 41]]),
+    (FLEET, "Prices", [["Fuel", "Price per gallon"], ["Diesel", 3.9]]),
+    (GAS_BILLS, "Meters", [["Meter", "Utility", "Service no"], ["M-1", "Example Gas & Electric", 12]]),
+    (GAS_BILLS, "Boilers", [["Boiler", "Backup fuel oil tank (gal)"], ["B-1", 500]]),
+    (GAS_BILLS, "Conversions", [["From", "To", "Value"], ["kWh", "Btu", 3412]]),
+])
+def test_a_helper_tab_beside_one_activity_sheet_is_no_second_source(
+    tmp_path: Path, data: list[list[Any]], name: str, helper: list[list[Any]],
+) -> None:
+    path = _workbook(tmp_path / "activity.xlsx", {
+        "Log": data, name: helper, "Emission factors": [["Emission factors used", "Value"], ["Fuel", "5.3 kg per unit"]],
+        "Emissions summary": [["Emissions summary 2025"], ["Metric tons CO2e"], ["Category", "Total CO2e"],
+                              ["Scope 1", 1.2], ["Scope 2 (location-based)", 2.1]]})
+
+    _, typed, _ = _read(path)
+
+    assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
