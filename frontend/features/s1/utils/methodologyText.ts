@@ -1,5 +1,8 @@
 import type { CatalogField, MethodologyValue } from "../api/methodologyReview";
 
+/** A label's words, without case, spacing or punctuation. */
+const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+
 export function valueText(value: MethodologyValue | undefined): string {
   if (value === null || value === undefined || value === "") return "";
   if (Array.isArray(value)) {
@@ -10,7 +13,7 @@ export function valueText(value: MethodologyValue | undefined): string {
           v !== null && typeof v === "object" && !Array.isArray(v) && typeof v.source_type === "string"
             ? `${v.source_type}: ${valueText(v.method as MethodologyValue)}`
             : v !== null && typeof v === "object" && !Array.isArray(v) && typeof v.option === "string"
-              ? `${v.option}${v.wording ? ` (${valueText(v.wording as MethodologyValue)})` : ""}`
+              ? optionText(v.option, valueText(v.wording as MethodologyValue))
               : valueText(v as MethodologyValue)
         )
         .join("; ");
@@ -45,6 +48,12 @@ export function valueText(value: MethodologyValue | undefined): string {
       .join(" · ");
   }
   return String(value);
+}
+
+
+/** An option with the company's wording beside it; wording that only repeats the option's own words is left off. */
+function optionText(option: string, wording: string): string {
+  return wording && words(wording) !== words(option) ? `${option} (${wording})` : option;
 }
 
 

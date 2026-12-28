@@ -4258,6 +4258,10 @@ th .s1-cp-unit { white-space: nowrap; }
 
 /* ===== Dropdown ===== */
 .s1-dd { display: inline-block; vertical-align: top; }
+/* Several choices: the field takes its row and wraps them, so none is cut off. */
+.s1-dd--multi { display: block; flex: 1 1 100%; max-width: 28rem; }
+.s1-dd--multi .s1-dd__trigger { height: auto; min-height: var(--input-h); padding-top: var(--sp-1-5); padding-bottom: var(--sp-1-5); }
+.s1-dd--multi .s1-dd__primary { white-space: normal; }
 .s1-setup-field .s1-dd,
 .s1-modal__field .s1-dd { display: block; width: 100%; }
 .s1-setup-field > .s1-input, .s1-setup-field .s1-dd__trigger { height: var(--input-h); border-radius: var(--r-ctl); padding: 0 var(--setup-field-pad-x); }
