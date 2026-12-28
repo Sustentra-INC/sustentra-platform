@@ -38,7 +38,9 @@ from backend.app.services.stationary_combustion_extractor import (
 )
 from backend.app.services.stationary_combustion_extractor import (
     _TOTAL_ROW_WORDS,
+    BILL_TO_LABELS,
     CONF_DOCUMENT_SCAN,
+    CONF_NEXT_CELL,
     CONF_TABLE,
     HALT_UNREADABLE,
     HALT_UNSUPPORTED,
@@ -49,6 +51,7 @@ from backend.app.services.stationary_combustion_extractor import (
     StationaryCombustionExtractor,
     _PRODUCT_HEADERS,
     _norm,
+    _only_a_date,
     parse_date,
 )
 
@@ -106,6 +109,13 @@ EQUIPMENT_LABELS: tuple[tuple[str, ...], ...] = (
 DATE_LABELS: tuple[tuple[str, ...], ...] = (
     ("service date", "date of service", "date serviced", "work date", "date completed", "completion date",
      "visit date", "date performed", "invoice date", "date"),
+)
+# The labels that say when the work was done (not when it was billed), and the headings over the place it was done
+# that a service invoice uses and a utility bill does not.
+WORK_DATE_LABELS: tuple[tuple[str, ...], ...] = (DATE_LABELS[0][:-2],)
+WORK_SITE_LABELS: tuple[tuple[str, ...], ...] = (
+    ("work performed at", "work carried out at", "work done at", "work site", "work location", "job site",
+     "job location"),
 )
 SERVICE_TYPE_LABELS: tuple[tuple[str, ...], ...] = (
     ("service type", "type of service", "work type", "work performed", "reason for service", "reason for visit",
@@ -836,8 +846,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         order itself, not on each line."""
 
         # Only when no line has its own value: a log's lines each carry their date and unit.
-        date = None if any(r.date for r in records) else self._find_labeled(
-            rows, DATE_LABELS, accept=lambda v: parse_date(v) is not None)
+        date = None if any(r.date for r in records) else self._work_date(rows)
         parsed = parse_date(date.raw) if date is not None else None
         equipment = None if any(r.equipment for r in records) else self._equipment(rows)
         service = None if any(r.service_type for r in records) else self._service_type(rows)
@@ -853,6 +862,35 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                     record.flags.setdefault("equipment", []).append("filled_from_document")
             if service is not None:
                 record.service_type = service
+
+    def _work_date(self, rows: Sequence[Row]) -> Located | None:
+        """The day the work was done. A work-date label counts with or without a colon ("Service date 3 May 2024"), and
+        comes before the document's own date."""
+
+        return (self._find_labeled(rows, WORK_DATE_LABELS, accept=lambda v: parse_date(v) is not None,
+                                   accept_bare=lambda v: _only_a_date(v) is not None)
+                or self._find_labeled(rows, DATE_LABELS, accept=lambda v: parse_date(v) is not None))
+
+    def _facility(self, rows: Sequence[Row]) -> tuple[Located | None, Located | None]:
+        """As for a bill, and a block headed by where the work was done ("Work performed at") is the site, ahead of
+        the customer billed for it."""
+
+        facility, address = super()._facility(rows)
+        if facility is not None and not facility.last_resort:
+            return facility, address
+        bill_to = self._party_key(rows, BILL_TO_LABELS, beside=True)
+        for label_cell, row, lines in self._label_blocks(rows, WORK_SITE_LABELS, beside=True):
+            name, street = self._site_in_block(lines, bill_to)
+            if name is None:
+                continue
+            cell, text = name
+            site, split_address = self._split_name_address(Located(
+                text, [cell], row, CONF_NEXT_CELL, label_cell=label_cell, context=f"{label_cell.text} {text}"))
+            if split_address is None and street is not None:
+                split_address = Located(street, [cell], row, CONF_NEXT_CELL - 0.05, label_cell=label_cell,
+                                        context=f"{label_cell.text} {street}")
+            return site, split_address
+        return facility, address
 
     # --- single work orders -----------------------------------------------------------
     def _labeled_record(self, rows: Sequence[Row], document_unit: str | None) -> ServiceRecord | None:
@@ -881,7 +919,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                     record.unit_missing.add(name)
         if record.refrigerant is None and record.added is None and record.recovered is None:
             return None
-        date = self._find_labeled(rows, DATE_LABELS, accept=lambda v: parse_date(v) is not None)
+        date = self._work_date(rows)
         if date is not None and (parsed := parse_date(date.raw)):
             record.date = (date, parsed[0])
         record.equipment = self._equipment(rows)
