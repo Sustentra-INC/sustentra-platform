@@ -1085,6 +1085,7 @@ export function ExtractionReview({
                   {capped.map((vs) => (
                     <ValueCard
                       key={vs[0].id}
+                      team={engagement.engagementTeam}
                       vs={vs}
                       request={linkedAsk(vs, asks)}
                       askById={askById}
@@ -1378,6 +1379,7 @@ function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?:
 /* =============================== value card =============================== */
 
 function ValueCard({
+  team,
   vs,
   request,
   askById,
@@ -1392,6 +1394,8 @@ function ValueCard({
   onTyped,
   onAddToRequests,
 }: {
+  /** The engagement's Setup team: the initials beside an entry in the record are theirs. */
+  team?: EngagementConfig["engagementTeam"];
   /** One reading: the values it feeds (two when location- and market-based share it). */
   vs: ReviewValue[];
   /** The ask the reading was added to, if any (the latest one). */
@@ -1539,7 +1543,7 @@ function ValueCard({
                   <span className="s1-xr-rec__mk" aria-hidden />
                 ) : (
                   <span className="s1-xr-rec__who" title={r.actor}>
-                    {initials(r.actor)}
+                    {team?.find((m) => m.name === r.actor || m.login === r.actor)?.initials || initials(r.actor)}
                   </span>
                 )}
                 <span className="s1-xr-rec__act">
