@@ -11,8 +11,9 @@ address is another facility):
 
 1. facility list documents (``CT-GHG-FACSRCLIST``, ``CT-FACILITY-NAME``): the name and location of each extracted record
    (a rejected value is not read);
-2. workbook and CSV tables (``facility_tables``), which are also the only place a facility is left out from;
-3. only when neither gives a facility, the facilities the AI read of the summary documents named on the entity rows.
+2. workbook and CSV tables (``facility_tables``), which are also the only place a facility is left out from.
+
+When neither gives a facility there is no suggested list: the reviewer's own stands, whole.
 
 What the reviewer did stays when the documents change: a name they gave, a facility they added, one they removed.
 
@@ -80,21 +81,6 @@ def from_records(docs: Iterable[Any]) -> list[dict[str, Any]]:
             status, _ = _field_value(record, "operating_status")
             out.append(row_of(name, {**source, "quote": name, "source_reference": found.source_reference},
                               address=address, excluded=False if says_in(status) else None))
-    return out
-
-
-# --- the AI read's entity rows (names only) -------------------------------------------------------------------------
-def from_entities(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for key, record in records.items():
-        suggestion = record.get("suggestion")
-        if not str(key).startswith("entity:") or record.get("removed") or not isinstance(suggestion, Mapping):
-            continue
-        value = suggestion.get("value")
-        if not isinstance(value, Mapping):
-            continue
-        source = {k: suggestion.get(k) for k in ("document_id", "file_name", "quote", "source_reference")}
-        out += [row_of(clean(n), source) for n in value.get("facilities") or [] if clean(n)]
     return out
 
 
@@ -324,11 +310,11 @@ def _name_apart(facilities: Iterable[dict[str, Any]], given: Mapping[str, int]) 
             facility["name"] = with_address(name, str(facility["address"])) if shared else name
 
 
-def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]], entities: Sequence[dict[str, Any]],
+def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
             existing: Sequence[Mapping[str, Any]] = (), unread_documents: Sequence[Mapping[str, Any]] = (), *,
             earlier: Sequence[Mapping[str, Any]] = (), accepted: Sequence[Mapping[str, Any]] = (),
             removed: Collection[str] = (), exclusions: str | None = None) -> dict[str, Any]:
-    """``{signature, facilities, excluded, removed, repeated, unread, unread_rows, unread_documents, documents, names_only}``.
+    """``{signature, facilities, excluded, removed, repeated, unread, unread_rows, unread_documents, documents}``.
 
     ``existing``: the list as the reviewer has it. A suggested facility that matches one of it by name keeps its id
     (placements survive), a name the reviewer gave it, and what the document does not give (grid region, shares, numbers,
@@ -338,7 +324,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     out. ``exclusions``: see ``_said_excluded``. ``repeated``: how many rows name a facility another row gave. ``unread``: how
     many rows could not be read (``unread_rows``: their first ones by file); while there is one, nobody is left out.
     ``unread_documents``: the workbooks that could not be read (``{document_id, file_name, is_list}``); ``documents``: the
-    ids of the documents that gave a facility; ``names_only``: no document lists one, the names are the entity rows'."""
+    ids of the documents that gave a facility."""
 
     as_tables = {r["source"].get("document_id") for r in tables}  # their records are the same rows, read once more
     in_tables = {(r["source"].get("document_id"), key_of(r["name"])) for r in tables if not r.get("unread")}
@@ -356,7 +342,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     unread += [unread_row(r["line"], r["source"]) for i, r in enumerate(r for r in read if "rest" in r) if i in differ]
     listed_rows += [r for r in read if "rest" not in r] + [
         r for i, r in enumerate(r for r in read if "rest" in r) if i not in differ]
-    merged, repeated, unclear = _merged(listed_rows or entities)
+    merged, repeated, unclear = _merged(listed_rows)
     unread += unclear
     said, not_read = _said_excluded([r for r in merged.values() if r["excluded"]], exclusions)
     unread += not_read
@@ -381,7 +367,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     facilities: list[dict[str, Any]] = []
     for key, row in listed.items():
         old = matched.get(key) or {}
-        entry: dict[str, Any] = {k: old[k] for k in ("gridRegion", "sharePct", "jointVenturePct", "codes", "added",
+        entry: dict[str, Any] = {k: old[k] for k in ("gridRegion", "sharePct", "controlShare", "jointVenturePct", "codes", "added",
                                                      ids.KINDS[ids.ACCOUNT][0], ids.KINDS[ids.METER][0],
                                                      "address") if old.get(k) not in (None, "", [])}
         # A name that is not the one the document gave is the reviewer's.
@@ -396,11 +382,12 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
             if numbers:
                 entry[ids.KINDS[kind][0]] = numbers[:ids.MAX_PER_FACILITY]
         if row["jv"] is not None and math.isfinite(row["jv"]):
-            if old.get("sharePct") is not None and old.get("sharePct") == old.get("jointVenturePct"):
-                entry["sharePct"] = row["jv"]  # the share was the joint venture's %, which the document now changes
+            chosen = old.get("controlShare")
+            if isinstance(chosen, dict) and chosen.get("pct") not in (None, 0, 100) and chosen["pct"] == old.get("jointVenturePct"):
+                entry["controlShare"] = {**chosen, "pct": row["jv"]}  # it was the joint venture's %, which the document changes
             entry["jointVenturePct"] = row["jv"]
         facilities.append(entry)
-    if facilities or left_out:  # with nothing from the documents there is no list to suggest, and the reviewer's stands
+    if facilities:  # with none from the documents there is no list to suggest, and the reviewer's stands
         used = {id(f) for f in matched.values()}
         facilities += [dict(f) for f in existing if f.get("added") and id(f) not in used]
         stay = _left([f for f in accepted if not f.get("added") and id(f) not in used], [k for k, r in merged.items() if r["excluded"]])
@@ -409,8 +396,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     _name_apart(facilities, Counter(_parts(k)[0] for k in merged))
     return {"signature": signature, "facilities": facilities, "excluded": left_out, "removed": sorted(still),
             "repeated": repeated, "unread": len(unread), "unread_rows": _by_file(unread), "unread_documents": [dict(d) for d in unread_documents],
-            "documents": sorted({str(r["source"].get("document_id")) for r in listed_rows}),
-            "names_only": bool(facilities) and not listed_rows}
+            "documents": sorted({str(r["source"].get("document_id")) for r in listed_rows})}
 
 
 def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -434,9 +420,11 @@ def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     held = {facility_anchor_id(e) for e in edited}
     before = {key_of(r) for r in (accepted_of(settings) or {}).get("removed") or []}
     taken_out = [r for r in draft.get("removed") or [] if key_of(r) not in before]  # from the waiting list
+    kept = {facility_anchor_id(f) for f in agreed} & held  # accepted, and in the edits: they stay when the documents change
     return {"existing": edited, "removed": draft.get("removed") or [],
             "earlier": [f for f in current if facility_anchor_id(f) not in held],
-            "accepted": _left([f for f in agreed if facility_anchor_id(f) not in held], taken_out)}
+            "accepted": [*(e for e in edited if facility_anchor_id(e) in kept),
+                         *_left([f for f in agreed if facility_anchor_id(f) not in held], taken_out)]}
 
 
 # --- what waits for Accept -------------------------------------------------------------------------------------------
@@ -506,8 +494,7 @@ def state_of(suggestion: Mapping[str, Any], settings: Mapping[str, Any] | None) 
     accepted = accepted_of(settings)
     if accepted is not None and (
             not suggestion.get("facilities") or blocking(suggestion, settings)
-            or accepted.get("signature") == suggestion["signature"]
-            or (suggestion.get("names_only") and not accepted.get("names_only"))):
+            or accepted.get("signature") == suggestion["signature"]):
         return "accepted"
     return "pending" if suggestion.get("facilities") else "none"
 
@@ -528,8 +515,10 @@ def merge_save(sent: Mapping[str, Any], stored: Mapping[str, Any] | None,
     """``_merged_box``, with the inputs saved per facility (``facility_choices``) made to fit the list it leaves."""
 
     out, refused = _merged_box(sent, stored, made_from)
+    before = stored or {}
+    if made_from != rev_of(before):  # an older page: what it holds for each facility may be of another list
+        out = facility_choices.with_stored(out, before)
     if "recalculation" in out:
-        before = stored or {}
         out["recalculation"] = facility_choices.as_saved(
             out["recalculation"], before.get("recalculation"), before.get("facilities") or [], out.get("facilities") or [])
     return out, refused

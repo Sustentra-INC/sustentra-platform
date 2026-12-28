@@ -23,8 +23,10 @@ export interface FacilityOption {
   accountNumbers?: string[];
   /** Optional meter numbers, same pattern. */
   meterNumbers?: string[];
-  /** The facility's share (%, 0-100), read only under Equity Share (PRO-20). Under either control approach every facility counts 100. */
+  /** The facility's share (%, 0-100), read only under Equity Share (PRO-20). */
   sharePct?: number;
+  /** PRO-121: a share other than 100 chosen under a control approach. It counts once the list is accepted under that approach. */
+  controlShare?: { approach: string; pct: number };
 }
 
 /** A client contact (the API's `clientContacts` entry). The first one is the recipient of every request. */
@@ -71,7 +73,6 @@ export interface AcceptedFacilityList {
   signature: string;
   by?: string;
   at: string;
-  names_only?: boolean;
 }
 
 export interface EngagementConfig {

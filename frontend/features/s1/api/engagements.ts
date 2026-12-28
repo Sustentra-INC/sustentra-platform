@@ -165,8 +165,8 @@ export function rebaseFacilities(
 /**
  * What a save sends. PATCH replaces `settings` as a whole, so it is the complete `settings` of the server's last
  * answer (`base`, from GET or the previous PATCH) with the page's edits laid over it: a key this page doesn't know is
- * sent back as it came. The facility list goes only when this page changed it, with the version it was changed from
- * (`rev`): the server refuses a change made from an older one. Entries go back with their ids. A new contact with no name or email yet stays on the page.
+ * sent back as it came. The facility list goes only when this page changed it. Every save says which version of the list
+ * the page has (`rev`): from an older one, the server takes no change of the list or of the inputs saved per facility. Entries go back with their ids. A new contact with no name or email yet stays on the page.
  */
 export function engagementToBackend(config: EngagementConfig, base: Record<string, unknown> = {}, rev?: string): EngagementPayload {
   const settings: Record<string, unknown> = { ...base };
@@ -193,7 +193,7 @@ export function engagementToBackend(config: EngagementConfig, base: Record<strin
     reporting_period_start: config.reportingPeriod.start || null,
     reporting_period_end: config.reportingPeriod.end || null,
     settings,
-    ...(rev && Object.keys(facilities).length ? { facilities_rev: rev } : {}),
+    ...(rev ? { facilities_rev: rev } : {}),
   };
 }
 

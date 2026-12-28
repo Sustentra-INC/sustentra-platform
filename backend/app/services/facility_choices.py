@@ -92,3 +92,16 @@ def as_saved(sent: Any, stored: Any, before: Sequence[Any], after: Sequence[Any]
         if isinstance(kept := out.get(field), Mapping):
             out[field] = {k: v for k, v in kept.items() if k in now or not _OUR_ID.match(k)}
     return out
+
+
+def with_stored(settings: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings with the inputs per facility as they are stored."""
+
+    out = dict(settings)
+    before = stored.get("recalculation")
+    held = {field: before[field] for field in BY_FACILITY if field in before} if isinstance(before, Mapping) else {}
+    given = out.get("recalculation")
+    if held or isinstance(given, Mapping):
+        rest = {k: v for k, v in given.items() if k not in BY_FACILITY} if isinstance(given, Mapping) else {}
+        out["recalculation"] = {**rest, **held}
+    return out

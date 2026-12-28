@@ -26,7 +26,7 @@ const LISTED = [
   { facilityId: "facility-kent", name: "Kent", listKey: "kent", source: { document_id: "d1", file_name: "List.xlsx", quote: "Kent" } },
   { facilityId: "facility-reno", name: "Reno", listKey: "reno", source: { document_id: "d1", file_name: "List.xlsx", quote: "Reno" } },
 ];
-const ACCEPTED = { signature: "s1", by: "u1", at: "2026-12-27T10:00:00Z", names_only: false };
+const ACCEPTED = { signature: "s1", by: "u1", at: "2026-12-27T10:00:00Z" };
 
 let row: BackendEngagement;
 let calls: { what: string; body: Record<string, unknown> }[] = [];
@@ -457,8 +457,8 @@ describe("What a save carries of the facility list", () => {
     const body = sent({ ...page, regulation: "CSRD" });
     for (const key of ["facilities", "facilityDraft", "facilityList"]) expect(body.settings).not.toHaveProperty(key);
     expect(body.settings.regulation).toBe("CSRD");
-    expect(body).not.toHaveProperty("facilities_rev");
-    expect(sent({ ...page, facilities: [{ ...page.facilities[0], listKey: "kent" }] })).not.toHaveProperty("facilities_rev"); // the server's own
+    expect(body.facilities_rev).toBe("r1"); // the server keeps its inputs per facility when that is an older version
+    expect(sent({ ...page, facilities: [{ ...page.facilities[0], listKey: "kent" }] }).settings).not.toHaveProperty("facilities"); // the server's own
   });
 
   it("the whole changed list, or the changed draft, and the version it was changed from", () => {
