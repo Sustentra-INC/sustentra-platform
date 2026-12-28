@@ -8,6 +8,33 @@ No migration or new route. **No figure or count moves.**
 - Comments gain `author_initials` (see `comments-and-signoff.md`).
 - Screen wording: "Organizational boundary approach"; the Evidence tree names each category's own Level 2; messages about facilities point to Methodology review, not Setup.
 
+## Green-e is read only from the residual mix's own name (28 Dec 2026)
+
+No migration, route or field. A Methodology row that mentions Green-e or a residual mix in other words (certificates, RECs, a tariff, another market's residual mix, "not available") no longer names the residual mix, so **market-based figures that used it go back to what they are without it**. Saved sign-offs read as needing review (calculation rules version).
+
+## Sign-offs after eGRID2023 and Green-e (PRO-151, PRO-154, 28 Dec 2026)
+
+The calculation rules version is now `2026-12-28-egrid-and-green-e`. Verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.
+
+## The 2025 Green-e residual mix is loaded (PRO-154, 28 Dec 2026)
+
+No migration, no new route, field or flag. **No figure moves for an engagement that has not accepted Green-e**, and no company wording names a different source than before.
+
+- `ef_sources` (`GET /reference/recalculation`): `green_e_residual_mix_2025` is `available: true` (`dataset`, `source_file`, `source_sha256`, `stationary_fuel_count` 0). It is the "Adjusted System Mix" rate of the 27 eGRID subregions, lb CO2 per MWh. A factor is cited "2025 Green-e Residual Mix Emissions Rates (2023 Data), page 2, row 4" (PDF page, row of that page's table).
+- With Green-e accepted for Scope 2, market-based electricity not covered by certificates reads it alone: CO2 has a figure; CH4, N2O and the CO2e total are `null` (never 0, never eGRID's), flag `no_residual_mix_factor`, and so are the Scope 2 market-based and market-based inventory totals. Certificates covering everything give 0. Location-based never reads it. A region picked on a line moves the residual rate with it. A region it has no rate for ("US Average") stays `null`.
+- It is never a calculation line's source: not in a line's `ef_source` choice or in `ef_sources.options`. Green-e accepted with no location source (Hub or eGRID2023) leaves electricity empty.
+
+## eGRID2023 electricity factors are loaded (28 Dec 2026)
+
+No migration, no new route, field or flag. **No figure moves for an engagement that has not accepted eGRID2023.** One that already had it accepted for Scope 2 now gets figures where they were empty.
+
+- `ef_sources` (`GET /reference/recalculation`): `egrid_2023` is `available: true`, with `dataset` "eGRID2023", `source_file`, `source_sha256` and `stationary_fuel_count` 0. It supplies `electricity_location` only: the 27 subregions' total output rates (lb/MWh) of sheet SRL23.
+- A factor is cited "eGRID2023, sheet SRL23, row 21" (trace `SourceRef`: `dataset` "eGRID2023", `table` "sheet SRL23", `row` the Excel row, `edition` "2023").
+- eGRID2023 alone: electricity is worked location-based, and market-based for the part certificates do not cover. Steam and heat stay empty. With the Hub also accepted, the electricity line waits for a pick (`ef_source` choice); steam and heat use the Hub. An accepted Green-e residual mix still never falls back to eGRID.
+- A facility whose grid region is "US Average" has no eGRID2023 factor: its figure and the electricity totals are empty, with a `grid_region` item saying so.
+- Fuel lines do not list eGRID2023 among their source options unless it is accepted for their scope.
+- Free text naming eGRID and another loaded source that is not the Hub or Green-e (40 CFR Part 98) now reads as naming two sources, so it maps to neither; eGRID beside DESNZ, which is not loaded, reads as eGRID2023.
+
 ## Several reviewers sign one thing (PRO-79, 28 Dec 2026)
 
 No migration, no new route, no stored row changes. **No figure or count moves.** Details in `comments-and-signoff.md`.

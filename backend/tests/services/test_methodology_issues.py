@@ -121,7 +121,8 @@ def test_the_message_names_the_database_and_both_figures() -> None:
 
 @pytest.mark.parametrize("database", [
     "", "Some in-house table", "EPA Hub", "EPA Hub 2025 and 40 CFR Part 98",
-    "eGRID2023", "DEFRA 2026",  # listed, but their values are not loaded
+    "DEFRA 2026",  # listed, but their values are not loaded
+    "eGRID2023", "Green-e residual mix",  # loaded, and hold no fuel factor to compare with
 ])
 def test_no_stated_source_or_one_not_in_our_database_raises_nothing(database: str) -> None:
     assert codes(FACTOR, row(FACTOR, {"database": database}), OFF) == []

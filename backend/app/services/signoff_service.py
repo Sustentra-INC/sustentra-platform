@@ -160,7 +160,9 @@ PART_NAMES = {
 # record counts in full, whatever the reporting period.
 # "lines-company-wide": PRO-97, a company-wide vehicle line takes CH4 and N2O from each record's own data. It comes
 # after "heat-content-after-sf6".
-CALCULATION_RULES_VERSION = "2026-12-28-lines-company-wide"
+# "egrid-and-green-e": PRO-151, PRO-154, eGRID2023 and the 2025 Green-e residual mix have factors, so electricity on
+# either is worked where it was empty before. It comes after "lines-company-wide".
+CALCULATION_RULES_VERSION = "2026-12-28-plain-residual-mix"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from openpyxl import load_workbook
 
-from backend.app.services import ef_source
+from backend.app.services import ef_source, methodology_gate
 from backend.app.services.methodology_gwp import choice_from_records
 from backend.app.services.workpaper_export_service import build_workbook
 from backend.tests.services.calc_trace.recalc_scenarios import _diesel_purchase, _elec_record, _gas_record
@@ -17,8 +17,11 @@ from backend.tests.services.test_engagement_recalculation_service import FakeSto
 from backend.tests.services.test_methodology_gate import _gwp_row
 from backend.tests.services.test_recalculation_lines import _engagement, _service
 
-NAMES = {"unreadable": "Our own factors", "unclear": "EPA", "no year": "EPA Hub",
-         "conflicting": "Hub 2025 and 40 CFR 98"}
+NAMES = {"no such source": "Our own factors", "no such edition": "eGRID2022",
+         "year unclear": "EPA Hub", "two years": "EPA Hub 2024 and Hub 2025",
+         "which: only EPA": "EPA", "which: factors": "EPA Emission Factors",
+         "which: either": "EPA Hub 2025 or eGRID2023", "which: denied": "eGRID2023; not EPA Hub 2025",
+         "which: two sources": "Hub 2025 and 40 CFR 98"}
 
 
 def _documents(store: FakeStore, kind: str) -> None:
@@ -77,3 +80,9 @@ def test_no_total_opens_and_the_reason_is_said(kind: str, name: str) -> None:
 @pytest.mark.parametrize("kind", ["refrigerant", "refrigerant and gas", "electricity", "mobile"])
 def test_the_same_documents_do_give_totals_with_a_source_that_is_read(kind: str) -> None:
     assert totals(_result(kind, "EPA Hub 2025"))["scopes"]
+
+
+def test_an_accepted_row_with_no_source_read_never_opens_the_gate() -> None:
+    choice = {s: {"origin": "methodology", "accepted_source_ids": [], "tables": {}} for s in ef_source.SCOPES}
+    gwp = choice_from_records({"gwp": _gwp_row()})
+    assert methodology_gate.gate_of(gwp, choice).missing == {methodology_gate.EF_S1, methodology_gate.EF_S2}
