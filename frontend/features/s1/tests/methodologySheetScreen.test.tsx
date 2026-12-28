@@ -127,3 +127,12 @@ describe("Chosen options (PRO-85)", () => {
     expect(JSON.stringify(call[1])).toContain("monthly PDF bills");
   });
 });
+
+describe("Row buttons (PRO-82)", () => {
+  it("ends every row's buttons with Revert", async () => {
+    await open();
+    const groups = Array.from(document.querySelectorAll(".s1-mb-table .s1-mb-actions"));
+    expect(groups.length).toBeGreaterThan(4);
+    for (const g of groups) expect(g.lastElementChild?.getAttribute("aria-label")).toMatch(/^Revert: /);
+  });
+});

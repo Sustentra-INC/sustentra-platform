@@ -817,10 +817,6 @@ export function FieldRow({
             Resolve
           </button>
         ) : null}
-        {/* Revert shows on every line; it has nothing to return to until the line is decided or edited. */}
-        <button type="button" className="s1-button s1-button--icon" disabled={busy || pendingStatus} aria-label={`Revert: ${def.label}`} title="Revert" onClick={() => finish(() => revertField(engagementId, def.fieldId))}>
-          <IconRetry size={16} aria-hidden />
-        </button>
         {record.userAdded ? (
           <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Remove row: ${def.label}`} onClick={() => finish(() => removeRow(engagementId, def.fieldId))}>
             Remove row
@@ -830,6 +826,10 @@ export function FieldRow({
         <span className="s1-mb-notes">
           <NoteButton target={{ type: "methodology_field", key: def.fieldId }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} onlyWithNotes />
         </span>
+        {/* Last, so the icons line up down the table (PRO-82). Revert shows on every line; it has nothing to return to until the line is decided or edited. */}
+        <button type="button" className="s1-button s1-button--icon" disabled={busy || pendingStatus} aria-label={`Revert: ${def.label}`} title="Revert" onClick={() => finish(() => revertField(engagementId, def.fieldId))}>
+          <IconRetry size={16} aria-hidden />
+        </button>
       </span>
     ) : null;
   const issueCell = (
