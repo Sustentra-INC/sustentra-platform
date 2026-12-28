@@ -526,7 +526,7 @@ export function uncountedHint(reason: UncountedReason, records: number): string 
   const hints: Record<UncountedReason, string> = {
     not_on_a_line: `Place ${it} in Supporting documents.`,
     awaiting_reread: "Re-read in Supporting documents.",
-    no_calculation_line: "Answer the fuel or energy type question in Supporting documents.",
+    no_calculation_line: `Open ${it} from Supporting documents, correct ${one ? "its" : "their"} fuel, energy or refrigerant type, and accept ${it}.`,
     no_vehicle_group: `Place ${it} in Supporting documents.`,
     fuel_shared_by_vehicle_groups: `Place ${it} in Supporting documents.`,
     facility_not_in_setup: `Add ${it} in Methodology review.`,

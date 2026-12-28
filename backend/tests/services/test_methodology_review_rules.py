@@ -703,9 +703,11 @@ def test_choosing_a_listed_source_fills_a_blank_database_with_its_catalog_name()
         m.validate_value(factor, {"database": " "})  # type: ignore[arg-type]
 
 
-def test_the_source_field_names_every_offered_id() -> None:
+def test_the_source_field_names_every_id_a_row_may_hold_and_offers_no_retired_one() -> None:
     source = next(f for f in m._PARTS["factor"] if f["key"] == "source_id")
-    assert set(source["allowed_labels"]) == set(source["allowed"])
+    assert set(source["allowed_labels"]) == set(m.EF_SOURCE_IDS)
+    assert source["allowed_labels"]["epa_ghg_hub_2024"] == "EPA GHG Emission Factors Hub 2024"
+    assert "epa_ghg_hub_2024" not in source["allowed"]
     assert all(label and label not in source["allowed"] for label in source["allowed_labels"].values())
 
 

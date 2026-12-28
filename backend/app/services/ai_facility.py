@@ -527,9 +527,9 @@ def explanation(found: Mapping[str, Any], facility_name: str, file_name: str, do
     checks = [
         f"The quote was found in {where} of {file_name} when it was read." if file_name else
         f"The quote was found in {where} when it was read.",
-        f"{facility_name} is one of the facilities in Setup.",
-        f"The quote holds a word that points at {facility_name} and at no other Setup facility.",
-        "The bill names no facility or address of its own, and no account or meter number matched a Setup facility.",
+        f"{facility_name} is one of the facilities in Methodology review.",
+        f"The quote holds a word that points at {facility_name} and at no other listed facility.",
+        "The bill names no facility or address of its own, and no account or meter number matched a listed facility.",
     ]
     read_in_part = str(found.get("read_in_part") or "") or None
     if read_in_part:

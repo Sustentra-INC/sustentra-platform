@@ -552,7 +552,7 @@ def check_new_lines(lines: list[dict[str, Any]], *, stored_keys: set[str], facil
         if kind == "facility" and anchor not in facility_ids:
             raise ValueError("Pick a facility from the list on Methodology review.")
         if kind == "vehicle_group" and anchor not in group_ids:
-            raise ValueError("That vehicle group isn't in Setup. Pick one from the list, or add it in Setup first.")
+            raise ValueError("That vehicle group isn't on this engagement. Pick one from the list.")
 
 
 def user_lines(settings: dict[str, Any] | None) -> list[CalculationLine]:
