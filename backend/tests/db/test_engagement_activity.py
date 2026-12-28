@@ -111,6 +111,22 @@ def test_the_feed_is_newest_first_with_plain_english_items(documents: dict[str, 
     assert created["target"]["type"] == "engagement" and created["target"]["name"] == "FY2024 GHG verification"
 
 
+def test_only_what_the_same_undo_wrote_is_folded_into_its_line(documents: dict[str, dict[str, Any]]) -> None:
+    """Events as already stored: nothing marks them but the transaction time, request, actor and document."""
+
+    eng = create()["id"]
+    doc, other = put_document(documents, eng, "ticket.pdf"), put_document(documents, eng, "other.pdf")
+    removed = {"field_name": "activity_quantity", "document_id": doc}
+    ev(eng, "document_record_accept_undone", {"document_id": doc})
+    ev(eng, "review_value_removed", removed)  # the Undo's own: folded
+    ev(eng, "review_value_removed", {**removed, "document_id": other})  # another document
+    ev(eng, "review_value_removed", removed, actor=A_ADMIN, role="org_admin")  # another person
+    ev(eng, "review_value_removed", removed, at=T0 + timedelta(microseconds=1))  # only a close time
+    ev(eng, "review_value_edited", removed)  # not a removal
+    ids = [i["id"] for i in items(eng) if i["event_type"] == "review_value_removed"]
+    assert len(ids) == 3
+
+
 def test_a_deleted_document_is_shown_as_deleted(documents: dict[str, dict[str, Any]]) -> None:
     eng = create()["id"]
     ev(eng, "review_values_bulk_accepted", {"document_id": "gone-1", "engagement_id": eng, "count": 1})
