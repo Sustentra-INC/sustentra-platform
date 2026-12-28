@@ -174,6 +174,13 @@ def find_unit(text: str | None, thermal: bool = False) -> str | None:
     return None
 
 
+def unit_named(text: str | None, thermal: bool = False) -> str | None:
+    """The unit a printed or typed quantity unit stands for, as the recalculation reads it: the whole label ("Therms",
+    "CCF"), else a unit mentioned in it; None when it names none."""
+
+    return canonical_unit(text, thermal) or find_unit(text, thermal)
+
+
 def dimension_of(unit: str) -> str:
     try:
         return _UNITS[unit][0]

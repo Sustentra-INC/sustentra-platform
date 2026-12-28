@@ -27,9 +27,10 @@ from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values, with_read_outcome
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
+    company_dimension,
     parse_inputs,
-    setup_facilities,
     record_key_of,
+    setup_facilities,
 )
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
@@ -188,6 +189,21 @@ class EvidenceTreeService:
 
         records, slots = self._filed_alone(engagement, document, results, reviews, decision)
         return cl.reference_records(slots, records)
+
+    def counted_on_their_lines(self, engagement: dict[str, Any], document: dict[str, Any],
+                               results: list[dict[str, Any]], reviews: list[dict[str, Any]],
+                               decision: dict[str, Any] | None) -> list[ReviewedRecord]:
+        """ONE document's counted records with the quantity that counts as the recalculation has it (E7): each in the
+        unit its line's company counts in, unless a person chose."""
+
+        records, slots = self._filed_alone(engagement, document, results, reviews, decision)
+        inputs = parse_inputs(engagement.get("settings") or {})
+        for slot in slots:
+            dimension = company_dimension(inputs, slot.target)
+            if dimension is not None:
+                for index in slot.records:
+                    records[index].count_dimension(dimension)
+        return records
 
     def _filed_alone(self, engagement: dict[str, Any], document: dict[str, Any], results: list[dict[str, Any]],
                      reviews: list[dict[str, Any]],

@@ -17,6 +17,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
+from backend.app.services.document_record import turned_over
 from backend.tests.added_values_support import item
 
 DOC = "DOC-HL"
@@ -27,7 +28,8 @@ BASIS = "basis"  # which of a meter's two quantities counts, when a person accep
 FIELD = {"quantity": "activity_quantity", "second": "alternate_quantity"}
 SPANS = (("2025-01-01", "2025-01-31"), ("2025-01-01", "2025-01-31"), ("2025-01-15", "2025-02-14"), ("2025-03-01", "2025-03-31"),
          ("2024-11-01", "2024-11-30"))
-IN_MMBTU = {"MMBtu": 1.0, "therms": 0.1}
+IN_MMBTU = {"MMBtu": 1.0, "therms": 0.1, "Therms": 0.1, "therm": 0.1, "THERM": 0.1, "mmbtu": 1.0, "MMBTU": 1.0}
+TYPED_UNITS = tuple(IN_MMBTU)  # as printed on a bill or typed by a person
 SETUPS: dict[str, list[dict[str, Any]]] = {
     # account 1 is always Kent's; account 2 is Kent's too, Boise's, or not listed yet
     "one": [{"facilityId": "F1", "name": KENT, "accountNumbers": ["11111111", "22222222"]}],
@@ -172,6 +174,7 @@ class Model:
     numbered: bool = True
     draft: dict[str, Any] | None = None
     serial: int = 0
+    page: bool | None = None  # which quantity was in the main box of a page left open
 
     # --- the document as it stands ---------------------------------------------------------------------------------
     @staticmethod
@@ -284,7 +287,9 @@ class Model:
 
         out: dict[tuple[str, str], list[float]] = defaultdict(list)
         held = [(self.meters[0], self.total["value"])] if self.total_stands() and self.total is not None else [
-            (m, self.value_of(m, "quantity")[0]) for m in self.meters if self.own_holds(m)]  # type: ignore[index]
+            # (the first quantity turned down and the second counting: the row has the second alone)
+            (m, (self.value_of(m, "quantity") or self.value_of(m, "second"))[0]) for m in self.meters  # type: ignore[index]
+            if self.own_holds(m) and self.figure(m) is not None]  # nothing counting, no row
         for m, value in held:
             if site := self.site(m):
                 out[(site, FUEL_LEVEL2[m.fuel])].append(value)
@@ -295,7 +300,7 @@ class Model:
 
         found = [f for m in self.meters if (f := self.figure(m)) is not None] if self.is_total() else [
             f for f in [self.value_of(self.meters[0], "quantity")] if f is not None]
-        if not found or len({u for _, u in found}) > 1:
+        if not found or len({IN_MMBTU[u] for _, u in found}) > 1:  # one unit, however it is spelled
             return None, None
         return round(sum(v for v, _ in found), 6), found[0][1]
 
@@ -350,6 +355,21 @@ class Model:
             entry = self.now(first, "unit", without_own=True)
             unit = first.unit if entry is None else str(entry.value)
         return value, unit
+
+    def turned(self) -> bool:
+        """One meter's own record with its second quantity counting has that one in the main box (PRO-131): the one that
+        counts once the record is accepted, which is the one counting now while an Accept stands. A total is added up
+        with the counting quantity first."""
+
+        if self.is_total() or not self.meters:
+            return False
+        first = self.meters[0]
+        if self.own_holds() or self.now(first, BASIS) is not None:
+            return self.counting(first) == "second"
+        if not self.shown_second():  # Accept writes no second quantity: none other can count
+            return False
+        # Accept accepts both: the read's choice then stands; a first quantity with no figure stays turned down
+        return first.basis == "alternate" or self.shown()[0] is None
 
     def shown_second(self) -> bool:
         """Whether the first meter's own record holds its second quantity. One saved or accepted without it (it was turned
@@ -419,9 +439,15 @@ class Model:
         self.serial += 1
         by, first = self.serial, self.meters[0]
         self.owns[first.key] = by
-        same = (value, unit) == self.read(first, "quantity")
-        self.note(first, "quantity", "accepted" if same else "edited", value, unit, by)
-        self.note(first, "unit", "accepted" if unit == first.unit else "edited", unit, by=by)
+        if value is None and unit == "None":  # no figure in the first quantity's box: its unit is still the read's
+            unit = first.unit
+        read = self.read(first, "quantity")
+        same = value == read[0] and str(unit).casefold() == str(read[1]).casefold()  # the same words, whatever their case
+        if value is not None:  # turned down, with the second quantity counting: the rejection stands
+            self.note(first, "quantity", "accepted" if same else "edited", value, unit, by)
+            said = self.log[(first.key, "quantity")]
+            said[-1] = replace(said[-1], unit=unit)  # the record keeps the unit as typed
+        self.note(first, "unit", "accepted" if str(unit).casefold() == first.unit.casefold() else "edited", unit, by=by)
         self.note(first, "fuel", "accepted", by=by)
         self.note(first, "rest", "accepted", by=by)
         if first.second is not None:
@@ -470,6 +496,9 @@ def check(model: Model, driver: Driver, where: str) -> None:
     assert {k: sorted(v) for k, v in rows.items() if v} == {k: sorted(v) for k, v in wanted.items()}, \
         f"{where}: the Accepted values show {rows}, not {wanted}"
     value, unit = model.shown()
+    if not model.is_total():
+        assert shown["second_in_main"] == model.turned(), f"{where}: which quantity is in the main box"
+    shown["record"] = turned_over(shown["record"]) if model.turned() else shown["record"]
     pair = shown["record"]["quantity"]
     assert close(pair["number"], value) and (value is None or pair["unit"] == unit), f"{where}: shows {pair}, not {value} {unit}"
     if not model.is_total():
@@ -539,7 +568,7 @@ def run_sequence(driver: Driver, seed: int, steps: int, faults: bool = True) -> 
     driver.setup(SETUPS[model.setup])
     driver.read_again(items_of(model.read_meters, not model.first_is_none()))
     moves = ["accept"] * 6 + ["save", "type", "type", "undo", "undo", "undo", "accept_all", "accept_meter", "edit_meter", "reject_meter",
-                              "accept_second", "reject_second", "add_by_hand", "remove_added",
+                              "accept_second", "reject_second", "add_by_hand", "remove_added", "old_page", "old_page",
                               "read_adds", "read_changes", "read_removes", "read_fuel", "read_unit", "read_order", "setup", "setup"]
     if twice:
         moves += [*["reject_meter"] * 3, *["accept"] * 6, "accept_second", "reject_second", "accept_all"]
@@ -565,12 +594,15 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
     if move in ("save", "type"):
         shown = driver.show()
         record, (value, unit), has_second = shown["record"], model.shown(), model.shown_second()
+        turned = model.turned()
+        record = turned_over(record) if turned else record  # the model keeps each quantity where the read has it
         record["description"] = f"note {len(done)}"
         if move == "type":
-            value, unit = rng.choice([155, 12.5, 100.1, 150.3]), unit or "MMBtu"
+            value, unit = rng.choice([155, 12.5, 100.1, 150.3]), rng.choice([unit or "MMBtu", *TYPED_UNITS])
             record["quantity"] = {**record["quantity"], "number": value, "unit": unit}
         takes_back = model.total is not None or bool(model.replaceable())
-        status, body = driver.save(record, shown["version"])
+        sent = {**(turned_over(record) if turned else record), "second_in_main": shown["second_in_main"]}
+        status, body = driver.save(sent, shown["version"])
         if takes_back and lost:
             assert status == 503, (where, body)
             if fault == "after":
@@ -582,13 +614,24 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
             return
         assert status == 200, (where, body)
         model.keep_draft((value, unit), has_second)
+    elif move == "old_page":  # a page opened some steps ago and not read again since
+        shown = driver.show()
+        if model.page is None or model.page == shown["second_in_main"]:
+            model.page = shown["second_in_main"]
+            return
+        # its boxes are the other way round: what is typed in one would be saved as the other quantity
+        record = turned_over(shown["record"])
+        record["quantity"] = {**record["quantity"], "number": 77.7, "unit": record["quantity"]["unit"] or "MMBtu"}
+        status, body = driver.save({**record, "second_in_main": model.page}, shown["version"])
+        assert status == 409 and body["detail"] == "record_out_of_date", (where, body)
+        model.page = None
     elif move == "accept":
         held = model.total_stands() or model.own_holds()
         (value, unit), has_second = model.shown(), model.shown_second()
         stale_accept = not held and (model.total is not None or bool(model.replaceable()))
         old = not held and (model.draft_is_old() if model.draft is not None else stale_accept)
         moved = old and model.draft is not None and not close(model.draft["value"][0], value)
-        before = driver.warnings()
+        before, main = driver.warnings(), driver.show()["record"]["quantity"]
         status, body = driver.accept()
         if held:
             assert status == 200, (where, body)
@@ -604,8 +647,10 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
         # with every meter turned down there is no period to fill in either, unless the saved record has one
         no_period = model.is_total() and not any(model.figure(m) for m in model.meters) and status == 422
         no_fuel = not model.meters[0].fuel
-        if value is None or no_period or no_fuel:
-            missing = "fuel" if no_fuel else "quantity.number" if value is None else "period_start"
+        # the main box is the counting quantity's (PRO-131): with the second one counting, the first is not required
+        empty = value is None and not model.turned()
+        if empty or no_period or no_fuel:
+            missing = "fuel" if no_fuel else "quantity.number" if empty else "period_start"
             assert status == 422 and missing in body["missing"], (where, body)
             done[-1] += ":422"
             return
@@ -615,6 +660,11 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
                 model.accepted(value, str(unit))
             return
         assert status == 200 and body["accepted"], (where, body)
+        # what the main box showed before Accept is what it holds, and counts, after it
+        after = driver.show()["record"]["quantity"]
+        same = main["number"] is None or (after["number"] is not None and close(float(after["number"]), float(main["number"])))
+        assert same and after["unit"] == main["unit"], \
+            f"{where}: the main box was {main}, after Accept {after}"
         # a figure the reviewer changed is another figure; of a total, what its records say is still what is checked
         as_read = model.is_total() or close(value, model.base()[0])
         model.accepted(value, str(unit))

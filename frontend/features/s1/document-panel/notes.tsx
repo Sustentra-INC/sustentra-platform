@@ -44,11 +44,11 @@ function boxText(v: ReviewValue, field: string | null, form: RecordForm): string
     case "transaction_date":
       return form.dateKind === "date" ? form.date : null;
     case "activity_unit":
-      return form.quantity.unit;
+      return (form.secondInMain ? form.second : form.quantity)?.unit ?? null;
     case "activity_quantity":
-      return form.quantity.number;
+      return (form.secondInMain ? form.second : form.quantity)?.number ?? null;
     case "alternate_quantity":
-      return form.second ? form.second.number : null;
+      return (form.secondInMain ? form.quantity : form.second)?.number ?? null;
     default:
       return field === null ? null : partText(field, form);
   }
@@ -162,6 +162,12 @@ export interface NoteSources {
   onChooseQuantity?: ChooseQuantity;
 }
 
+/** What the boxes hold of the read's first quantity and of its second, for the choice of which one counts. */
+function quantityTexts(form: RecordForm): Record<"primary" | "alternate", string> {
+  const [main, other] = [partText("quantity", form), partText("quantity_second", form)];
+  return form.secondInMain ? { primary: other, alternate: main } : { primary: main, alternate: other };
+}
+
 export function RecordNotes({
   form,
   fields,
@@ -210,7 +216,7 @@ export function RecordNotes({
     return (
       <>
         {list}
-        <QuantityToCount basis={basis} texts={{ primary: partText("quantity", form), alternate: partText("quantity_second", form) }} open={!accepted} onChoose={onChooseQuantity} />
+        <QuantityToCount basis={basis} counting={form.secondInMain ? "alternate" : "primary"} texts={quantityTexts(form)} open={!accepted} onChoose={onChooseQuantity} />
       </>
     );
   };
@@ -226,8 +232,10 @@ export function TopNotes() {
 export type ChooseQuantity = (value: ReviewValue, basis: "primary" | "alternate", isOpen: () => boolean) => Promise<void>;
 
 /** E7: a bill that prints one usage in two quantities, and which of them counts. */
-function QuantityToCount({ basis, texts, open, onChoose }: {
+function QuantityToCount({ basis, counting, texts, open, onChoose }: {
   basis: ReviewValue;
+  /** The one that counts: the main box's. The read's own default can differ (the line's company unit decides then). */
+  counting: "primary" | "alternate";
   texts: Record<"primary" | "alternate", string>;
   open: boolean;
   onChoose?: ChooseQuantity;
@@ -258,8 +266,8 @@ function QuantityToCount({ basis, texts, open, onChoose }: {
       {open && basis.reviewState === "to_review" && basis.warnings?.includes("two_quantities") ? <div>{TWO_QUANTITIES}</div> : null}
       <div className="s1-ws-factabs" role="group" aria-label="Quantity to count">
         {(["primary", "alternate"] as const).map((one) => (
-          <button key={one} type="button" className={`s1-ws-factab${basis.value === one ? " is-on" : ""}`} aria-pressed={basis.value === one}
-            disabled={busy || !onChoose || basis.value === one} onClick={() => void choose(one)}>
+          <button key={one} type="button" className={`s1-ws-factab${counting === one ? " is-on" : ""}`} aria-pressed={counting === one}
+            disabled={busy || !onChoose || counting === one} onClick={() => void choose(one)}>
             {texts[one]}
           </button>
         ))}

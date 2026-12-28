@@ -98,6 +98,7 @@ _ONE_LINE_PER_FACILITY = frozenset({
     "db/test_ask_sustentra_db.py",
     "db/test_consolidation_mapping_db.py",
     "db/test_document_total_sequences_db.py",
+    "db/test_two_quantities_record_db.py",
     "db/test_evidence_actions.py",
     "db/test_evidence_fuels.py",
     "db/test_evidence_general.py",

@@ -24,9 +24,10 @@ export function asPrinted(
   if (value === null || !candidate) return undefined;
   const raw = candidate.raw_value;
   const converted = (candidate.validation_flags ?? []).includes("unit_converted");
-  // The printed unit is the first quantity's. A second one ("Billed therms 1,037") is sent without its own, so it shows as it is counted.
-  if (candidate.field_name === "activity_quantity" && converted && typeof candidate.normalized_value === "number" && raw !== null && raw !== undefined && NUMBER.test(String(raw).trim())) {
-    const unit = printedUnits.get(recordKeyOf(field.documentId, candidate.candidate_id));
+  // The unit field is the first quantity's. A second one ("Billed therms 1,037") comes with its own (`printedUnit`).
+  const quantity = candidate.field_name === "activity_quantity" || candidate.field_name === "alternate_quantity";
+  if (quantity && converted && typeof candidate.normalized_value === "number" && raw !== null && raw !== undefined && NUMBER.test(String(raw).trim())) {
+    const unit = candidate.field_name === "alternate_quantity" ? field.printedUnit : printedUnits.get(recordKeyOf(field.documentId, candidate.candidate_id));
     if (unit) return { value: grouped(String(raw).trim()), unit, converted: true };
   }
   if (converted && typeof candidate.normalized_value === "string" && typeof raw === "string" && raw.trim() && raw.trim() !== value) {
