@@ -268,3 +268,16 @@ def test_a_reporting_year_title_does_not_stop_an_out_of_scope_site_being_left_ou
     rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory)
 
     assert {r["name"]: r["excluded"] for r in rows if not r.get("unread")} == {"Elm Works": False, "Birch Yard": left_out}
+
+
+@pytest.mark.parametrize("data", [BILLS, LOG])
+def test_one_activity_sheet_with_a_co2_column_keeps_its_type(tmp_path: Path, data: list[list[Any]]) -> None:
+    with_co2 = [data[0], [*data[1], "CO2e (t)"], *([*row, 0.5] for row in data[2:])]
+    path = _workbook(tmp_path / "activity.xlsx", {
+        "Data": with_co2, "Emission factors": [["Emission factors used", "Value"], ["Natural gas", "5.3 kg per therm"]],
+        "Emissions summary": [["Emissions summary 2025"], ["Metric tons CO2e"], ["Category", "Total CO2e"],
+                              ["Scope 1", 3.4], ["Scope 2 (location-based)", 2.1]]})
+
+    _, typed, _ = _read(path)
+
+    assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
