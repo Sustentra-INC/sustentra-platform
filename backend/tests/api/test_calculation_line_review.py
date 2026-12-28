@@ -4,6 +4,7 @@ behaves like the add-only table (the SQL has its own tests, ``tests/db/test_calc
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -21,6 +22,11 @@ from backend.app.services.review_field import ReviewConflict
 from backend.tests.api.conftest import ORG_A, ORG_B
 from backend.tests.api.test_recalculation import ENGAGEMENT, wired  # noqa: F401 - the fixture
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
+
+
+def without_ids(audit_rows: object) -> str:
+    """The rows as text without their random ids, which can hold any digits."""
+    return re.sub(r"[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}", "", repr(audit_rows))
 
 BASE = "/v1/engagements/ENG-1/calculation-lines"
 
@@ -137,7 +143,7 @@ def test_choose_the_default_edit_an_input_and_see_both_on_the_trace(act_as, rows
                            json={"action": "choose", "option_id": choice["chosen"]}).status_code == 200
     assert [a["metadata"]["action"] for a in rows.audit] == ["choose", "edit", "choose"]
     assert all(a["event_type"] == "calc_line_decision" and a["target_id"] == "ENG-1" for a in rows.audit)
-    blob = repr(rows.audit)
+    blob = without_ids(rows.audit)
     assert "Corrected from invoice" not in blob and "1300" not in blob  # never a value or reason
 
 

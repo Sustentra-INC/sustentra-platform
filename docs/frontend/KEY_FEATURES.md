@@ -88,7 +88,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Move and New fuel dialogs — `frontend/features/s1/tests/evidenceTree.test.tsx` › "draws the Move and New fuel dialogs as it always has"
 - Withdraw a document, only after confirming — `frontend/features/s1/tests/withdrawDialog.test.tsx` › "withdraws only after Withdraw is clicked in the window"
 - Documents that arrived from requests are listed while values wait — `frontend/features/s1/tests/supportingArrivals.test.tsx` › "lists a document from a request while values wait, newest first"
-- Documents list (By document type) with its filters — no test yet
+- Supporting documents filters (page counts, facility) — no test yet
 - Upload: the file picker offers only what can be read — `frontend/features/s1/tests/uploadDialog.test.tsx` › "lets the file picker offer only what can be read"
 - Upload: the accepted extensions match the upload route — `frontend/features/s1/tests/uploadTypes.test.ts` › "accepts exactly the extensions the upload route accepts"
 - Upload: a retry stores one document — `frontend/features/s1/tests/uploadResilience.test.tsx` › "sends the same upload id on a retry of the same file, so one document is stored"

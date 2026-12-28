@@ -5,6 +5,7 @@ the add-only table. The recomputed side must not move: the trace's numbers are t
 
 from __future__ import annotations
 
+import re
 import json
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,11 @@ from backend.tests.api.test_calculation_line_review import Rows, rows  # noqa: F
 from backend.tests.api.test_recalculation import ENGAGEMENT, wired  # noqa: F401 - the fixture
 from backend.tests.services.test_calculation_lines import GAS_KC, KC, STL, _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
+
+
+def without_ids(audit_rows: object) -> str:
+    """The rows as text without their random ids, which can hold any digits."""
+    return re.sub(r"[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}", "", repr(audit_rows))
 
 BASE = "/v1/engagements/ENG-1/company-workbook"
 SCHEMA = json.loads((Path(__file__).parents[3] / "contracts" / "calculation_trace.schema.json").read_text())
@@ -141,7 +147,7 @@ def test_locate_review_and_the_trace(act_as, company: Rows) -> None:  # noqa: AN
     assert [a["event_type"] for a in company.audit] == [
         "company_workbook_located", "company_workbook_located", "company_value_decision", "company_value_decision"]
     assert company.audit[1]["metadata"]["written"] == 0
-    blob = repr(company.audit)
+    blob = without_ids(company.audit)
     assert "1000" not in blob and "Kansas City" not in blob  # never a value or a cell's text
 
 

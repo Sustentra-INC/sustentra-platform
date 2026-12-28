@@ -187,3 +187,63 @@ def test_a_mixture_does_not_take_what_was_saved_on_one_of_its_gases(written: str
     response = run((written, KC_PLANT), gwps={"R-454B": {"value": 466, "gwp_set": "AR6"},
                                               "R-407C": {"value": 1700, "gwp_set": "AR6"}})
     assert response["categories"]["fugitive_refrigerants"] is None
+
+
+SF6_SPELLINGS = ["Sulphur hexafluoride", "Sulfur hexafluoride", "SULFUR HEXAFLUORIDE", "SF6", "SF₆"]
+SF6_GWP = {"AR4": 22800, "AR5": 23500, "AR6": 24300}
+
+
+def _row(response: dict, group: str) -> float:
+    """What the refrigerant lines put in one of the seven gases' rows, t CO2e."""
+
+    lines = response["rollup"]["categories"]["fugitive_refrigerants"]["gas_split"].values()
+    return sum(line["groups"][group]["co2e_t"] for line in lines if group in line["groups"])
+
+
+@pytest.mark.parametrize("gwp_set", SF6_GWP)
+@pytest.mark.parametrize("written", SF6_SPELLINGS)
+def test_sf6_counts_however_it_is_spelled(written: str, gwp_set: str) -> None:
+    found = read_refrigerant(written)
+    assert found is not None and (found.gas, found.family) == ("SF6", "sf6")
+    response = run((written, KC_PLANT), gwp_set=gwp_set)
+    assert response["needs_input"] == []
+    assert scope1(response) == pytest.approx(T * SF6_GWP[gwp_set])
+    assert _row(response, "SF6") == pytest.approx(T * SF6_GWP[gwp_set])
+
+
+@pytest.mark.parametrize("written,key", [("Sulfur hexafluoride", "sulfur-hexafluoride"), ("SF₆", "sf"),
+                                         ("Sulphur hexafluoride", "sf6"), ("SF6 sulfur hexafluoride", "sf6")])
+def test_sf6_keeps_stagings_line_key_and_what_was_entered_on_it(written: str, key: str) -> None:
+    response = run((written, KC_PLANT))
+    assert [ln["key"] for ln in response["calculation_lines"] if ln["counts_toward"] == "fugitive"] \
+        == [f"s1:fugitive:{key}:fac-kc01"]
+    if key != "sf6":  # staging asked for a value under the written name
+        entered = run((written, KC_PLANT), gwps={written: {"value": 1000, "gwp_set": "AR6"}})
+        assert scope1(entered) == pytest.approx(T * 1000)
+
+
+@pytest.mark.parametrize("gwp_set,gwp", [("AR4", 25), ("AR5", 28), ("AR6", 27)])
+@pytest.mark.parametrize("written", ["Methane", "CH4"])
+def test_methane_written_as_the_refrigerant_does_not_stop_the_recalculation(written: str, gwp_set: str,
+                                                                            gwp: float) -> None:
+    response = run(("R-410A", KC_PLANT), (written, KC_PLANT), gwp_set=gwp_set)
+    blend = scope1(run(("R-410A", KC_PLANT), gwp_set=gwp_set))
+    assert response["needs_input"] == []
+    assert scope1(response) == pytest.approx(blend + T * gwp)
+    assert _row(response, "CH4") == pytest.approx(T * gwp)
+
+
+@pytest.mark.parametrize("gwp_set,gwp", [("AR4", 298), ("AR5", 265), ("AR6", 273)])
+@pytest.mark.parametrize("written,key", [("Nitrous oxide", "nitrous-oxide"), ("N2O", "n2o")])
+def test_nitrous_oxide_counts_by_name_as_by_formula(written: str, key: str, gwp_set: str, gwp: float) -> None:
+    response = run((written, KC_PLANT), gwp_set=gwp_set)
+    assert response["needs_input"] == []
+    assert scope1(response) == pytest.approx(T * gwp)
+    assert _row(response, "N2O") == pytest.approx(T * gwp)
+    assert [ln["key"] for ln in response["calculation_lines"] if ln["counts_toward"] == "fugitive"] \
+        == [f"s1:fugitive:{key}:fac-kc01"]
+
+
+def test_a_gwp_entered_for_nitrous_oxide_by_name_still_counts() -> None:
+    entered = run(("Nitrous oxide", KC_PLANT), gwps={"Nitrous oxide": {"value": 1000, "gwp_set": "AR6"}})
+    assert scope1(entered) == pytest.approx(T * 1000)

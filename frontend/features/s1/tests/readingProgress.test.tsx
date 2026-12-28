@@ -14,6 +14,7 @@ import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
 import type { EvidenceItem } from "../types";
 import { RUN_MESSAGE_CODES, readAfterUpload, withReadingState } from "../utils/readingState";
 import { choose } from "./dropdown";
+import { treeOfDocuments } from "./treeOfDocuments";
 
 // The upload goes over XMLHttpRequest, which jsdom cannot serve; everything else is the real client.
 vi.mock("../api/s1Backend", async (importOriginal) => ({
@@ -395,6 +396,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (path === "/engagements/ENG-1/documents") return json(200, { items: server.documents });
   if (path === "/engagements/ENG-1/processing-runs") return json(200, { engagement_id: "ENG-1", items: server.runs });
   if (path === "/engagements/ENG-1/workpaper-items") return json(200, { items: [] });
+  if (path.startsWith("/engagements/ENG-1/evidence-tree")) return json(200, treeOfDocuments(server.documents));
   if (path.startsWith("/engagements/ENG-1/workpaper-items/") && init?.method === "PUT") return json(200, {});
   const readOf = path.match(/^\/documents\/([^/]+)\/processing-runs$/);
   if (readOf && init?.method === "POST") return server.readRequest(readOf[1]);
@@ -422,9 +424,6 @@ async function openEvidence() {
   await settle();
   fireEvent.click(sidebarItem("Supporting documents"));
   await settle();
-  // These tests are about the table by document type (the tree has its own tests).
-  fireEvent.click(screen.getByRole("button", { name: "By document type" }));
-  await settle();
 }
 
 /** The sidebar's destinations (the page has other buttons with the same words). */
@@ -443,14 +442,12 @@ async function uploadFiles(...names: string[]) {
 
 /** The reviewer sets the type of the (only) document on screen, which reads it again as that type. */
 async function setTypeOfOnlyDocument() {
-  openGroups();
   choose(screen.getByLabelText("Set document type"), "Stationary fuel consumption record");
   await settle();
 }
 
-function openGroups() {
-  for (const toggle of document.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(toggle);
-}
+/** The tree row of the (first) document on screen. */
+const treeRow = () => document.querySelector(".s1-et-doc") as HTMLElement;
 
 describe("S1WorkpaperApp: reads in the background", () => {
   beforeEach(() => {
@@ -482,22 +479,20 @@ describe("S1WorkpaperApp: reads in the background", () => {
 
     // The upload is over and no read was asked for: the run came back with the upload.
     expect(server.requests).not.toContain("POST /documents/DOC-1/processing-runs");
-    openGroups();
     expect(screen.getByText("Waiting to be read")).toBeInTheDocument();
-    const row = document.querySelector("tbody tr") as HTMLElement;
+    const row = treeRow();
     expect(within(row).getByText("Reading…")).toBeInTheDocument();
 
     // The reader takes it; the page follows, then shows what the read produced.
     server.runs = [run({ status: "in_progress", started_at: "2026-10-28T10:00:05Z" })];
     await advance(2000);
     expect(screen.queryByText("Waiting to be read")).toBeNull();
-    expect(within(document.querySelector("tbody tr") as HTMLElement).getByText("Reading…")).toBeInTheDocument();
+    expect(within(treeRow()).getByText("Reading…")).toBeInTheDocument();
 
     server.documents = [{ ...STORED, processing_status: "completed" }];
     server.runs = [run({ status: "completed", evidence_id: "EV-1", completed_at: "2026-10-28T10:00:09Z" })];
     await advance(2000);
-    expect(within(document.querySelector("tbody tr") as HTMLElement).queryByText("Reading…")).toBeNull();
-    expect(within(document.querySelector("tbody tr") as HTMLElement).getByText("Extracted")).toBeInTheDocument();
+    expect(within(treeRow()).queryByText("Reading…")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -562,9 +557,8 @@ describe("S1WorkpaperApp: reads in the background", () => {
     server.runs = [run({ status: "in_progress", started_at: "2026-10-28T10:00:05Z" })];
 
     await openEvidence();
-    openGroups();
 
-    const row = document.querySelector("tbody tr") as HTMLElement;
+    const row = treeRow();
     expect(within(row).getByText("Reading…")).toBeInTheDocument();
     expect(within(row).queryByText("Waiting to be read")).toBeNull();
   });
@@ -619,8 +613,7 @@ describe("S1WorkpaperApp: reads in the background", () => {
     await setTypeOfOnlyDocument();
 
     expect(server.requests).toContain("POST /documents/DOC-1/processing-runs");
-    openGroups(); // the document moved to the group of the type it was set to
-    expect(within(document.querySelector("tbody tr") as HTMLElement).getByText("Reading…")).toBeInTheDocument();
+    expect(within(treeRow()).getByText("Reading…")).toBeInTheDocument();
     expect(screen.queryByRole("status")).toBeNull();
 
     server.documents = [{ ...STORED, processing_status: "failed" }];
