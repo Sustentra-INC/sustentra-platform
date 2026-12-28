@@ -401,7 +401,7 @@ function LineHistory({ history, total }: { history: LineSchedule["history"]; tot
                       </span>
                     ) : (
                       <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${h.actor_name ? avatarTone(h.actor_name) : 3}`} aria-hidden>
-                        {h.actor_name ? initials(h.actor_name) : null}
+                        {h.actor_name ? h.actor_initials || initials(h.actor_name) : null}
                       </span>
                     )}
                     <span className="s1-sch-hist__text">

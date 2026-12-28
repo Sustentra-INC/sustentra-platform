@@ -63,6 +63,7 @@ from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
 from backend.app.services import engagement_service, request_service, workpaper_item_service
 from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
+from backend.app.services.engagement_setup import initials_of_signer, team_initials_for
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
     LEFT_OUT,
@@ -400,6 +401,7 @@ def _accept_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser, a
     total = loaded.shape == dt.TOTAL
     actor = request_service.actor_of(user)
     signed: dict[str, Any] = {"by": actor.name, "user_id": actor.user_id, "at": request_service.stamp(datetime.now(UTC)),
+                              "initials": team_initials_for(loaded.engagement.get("settings"), actor.login, actor.name),
                               "record": record, "level2": loaded.level2}
     if total:
         signed["built_from"] = dt.built_from(loaded.canonical, loaded.items, loaded.decisions)
@@ -626,7 +628,8 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "document_id": str(loaded.document["document_id"]),
         "record": loaded.as_shown(_shown_record(state, loaded)),
         "second_in_main": loaded.second_in_main,
-        "accepted": {"by": signed.by, "at": signed.at} if signed else None,
+        "accepted": {"by": signed.by, "at": signed.at, "initials": initials_of_signer(
+            loaded.engagement.get("settings"), signed.by, signed.initials)} if signed else None,
         # Undo accept has something to take back: an Accept that holds, or one that no longer holds (``accepted`` is
         # null) whose decisions are still kept
         "can_undo_accept": bool(_undoable(loaded, loaded.accepts)),

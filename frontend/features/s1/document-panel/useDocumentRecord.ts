@@ -38,7 +38,7 @@ export type RecordNotice =
   /** The document's values changed; the record shows them now. */
   | { kind: "changed"; changes: RecordChange[] }
   /** The reviewer's unsaved edits meet a change of someone else's: they choose. */
-  | { kind: "conflict"; changes: RecordChange[]; acceptedBy: { by: string; at: string } | null };
+  | { kind: "conflict"; changes: RecordChange[]; acceptedBy: { by: string; initials?: string; at: string } | null };
 
 interface Model {
   status: "loading" | "ready" | "no_record" | "not_read" | "failed";
@@ -124,7 +124,7 @@ export interface DocumentRecordState {
   message: string | null;
   answer: RecordAnswer | null;
   form: RecordForm | null;
-  accepted: { by: string; at: string } | null;
+  accepted: { by: string; initials?: string; at: string } | null;
   canUndoAccept: boolean;
   canUndo: boolean;
   canRedo: boolean;

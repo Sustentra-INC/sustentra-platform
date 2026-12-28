@@ -1,5 +1,13 @@
 # Changelog
 
+## Initials from Setup on every stamp (PRO-76, 28 Dec 2026)
+
+No migration, no new route. New fields only; no stored figure or decision changes.
+
+- `GET`/`PUT .../documents/{document_id}/record` and its `accept`: `accepted.initials`.
+- `GET .../calculation-lines/{line_key}/schedule`: `accepted_values.rows[].accepted_by.initials`, `rows[].saved_by.initials`, `history[].actor_initials` (not on the `extracted` entry).
+- They are the initials Setup gives the person (found by e-mail, else by exact name), else worked from the name. An Accept stores them, as a sign-off does; an earlier Accept is looked up when read.
+
 ## Every number on a line that mixes units or fuels can be edited (PRO-128, 28 Dec 2026)
 
 No migration, no new route. **No figure moves on deploy.** Details in `verification.md`, "A line of several parts".
